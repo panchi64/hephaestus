@@ -78,3 +78,23 @@ class FileContains(Check):
 
     def label(self) -> str:
         return f"{self.path} contains {self.text}"
+
+
+class FileLacks(Check):
+    """A file under ``root`` exists and contains none of these strings."""
+
+    kind: Literal["file_lacks"] = "file_lacks"
+    path: str
+    text: list[str]
+    root: Root = "sandbox"
+
+    def passes(self, evidence: Answered) -> bool:
+        target = evidence.file(self.root, self.path)
+        return (
+            target is not None
+            and target.is_file()
+            and not any(mentions(target.read_text(errors="replace"), self.text))
+        )
+
+    def label(self) -> str:
+        return f"{self.path} lacks {self.text}"

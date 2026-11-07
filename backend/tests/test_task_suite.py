@@ -13,6 +13,8 @@ from evals.tasks.spec import (
     Evidence,
     FileContains,
     FileExists,
+    FileLacks,
+    OperatorEdit,
     ToolUsed,
     load_tasks,
 )
@@ -46,6 +48,38 @@ def test_checks_read_the_answer_the_tools_and_the_sandbox(tmp_path: Path) -> Non
     assert not FileContains(path="absent.txt", text=["97"]).passes(evidence)
     assert ToolUsed(prefix="code_").passes(evidence)
     assert not ToolUsed(prefix="web_").passes(evidence)
+
+
+def test_project_checks_read_the_fixture_copy(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    _ = (project / "stats.py").write_text("return len(words)\n")
+    evidence = Evidence(answer="", tools_completed=[], workdir=tmp_path, project=project)
+    assert FileLacks(root="project", path="stats.py", text=['split(" ")']).passes(evidence)
+    assert not FileLacks(root="project", path="stats.py", text=["len(words)"]).passes(evidence)
+    assert not FileLacks(root="project", path="absent.py", text=["x"]).passes(evidence)
+    sandbox_only = Evidence(answer="", tools_completed=[], workdir=tmp_path)
+    assert not FileContains(root="project", path="stats.py", text=["len"]).passes(sandbox_only)
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        ('edits = [{ at = "tool:files_read", path = "a.py", append = "x" }]\n', "need a fixture"),
+        ("new_thread_at = [1]\n", "new_thread_at"),
+        ('fixture = "absent"\n', "missing fixtures"),
+    ],
+)
+def test_malformed_project_tasks_are_refused(tmp_path: Path, extra: str, message: str) -> None:
+    path = tmp_path / "tasks.toml"
+    _ = path.write_text(f'[[task]]\nid = "a"\narea = "project"\nprompts = ["x", "y"]\n{extra}')
+    with pytest.raises(ValueError, match=message):
+        _ = load_tasks(path)
+
+
+def test_an_edit_trigger_must_name_a_tool() -> None:
+    with pytest.raises(ValueError, match="tool:<prefix>"):
+        _ = OperatorEdit(at="first_tool", path="a.py", append="x")
 
 
 def test_the_summary_counts_outcomes_and_names_causes(tmp_path: Path) -> None:
