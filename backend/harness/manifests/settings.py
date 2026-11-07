@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from harness.manifest import DormantCategory, FeatureManifest, FeatureRuntime, HarnessContext
+from harness.manifest import FeatureManifest, FeatureRuntime, HarnessContext
 from services.platform_settings import PlatformSettings
 from services.registry import ModelRegistry
 from services.reindex import EmbeddingReindexer
@@ -25,12 +25,5 @@ MANIFEST = FeatureManifest(
     name="settings",
     after=("skills", "embedding"),
     toolsets=(("settings", settings_toolset),),
-    dormant=(
-        DormantCategory(
-            "settings",
-            "read the platform's settings, and change the model a role runs on, a chat "
-            + "preference or a platform skill when the operator asks",
-        ),
-    ),
     build=_build,
 )

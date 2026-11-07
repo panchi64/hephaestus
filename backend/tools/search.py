@@ -55,7 +55,7 @@ def web_toolset() -> FunctionToolset[RunDeps]:
     async def search(
         ctx: RunContext[RunDeps],
         query: str,
-        limit: int = 5,
+        limit: int = 10,
         time_range: Literal["day", "week", "month", "year"] | None = None,
     ) -> SearchResults | str:
         """Searches the public web and returns ranked results, each with a title, URL and
@@ -75,7 +75,7 @@ def web_toolset() -> FunctionToolset[RunDeps]:
         Args:
             query: What to search for, phrased as you would type it into a search
                 engine.
-            limit: The most results to return. Default 5.
+            limit: The most results to return. Default 10.
             time_range: Restrict results to pages from the last day, week, month or
                 year, for a question about recent events.
         """

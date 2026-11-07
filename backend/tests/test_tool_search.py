@@ -40,8 +40,11 @@ OWNER = "operator"
 
 #: What the manifests declare dormant, restated here so a category that quietly joins or
 #: leaves the set is a failing test rather than a silent change in what every request
-#: costs. Pinned against the booted app below, and only ever a *subset* claim about the
-#: catalog — this file has no business asserting the whole of it.
+#: costs. Pinned against the booted app below.
+DECLARED = frozenset({"plugins"})
+
+#: A dormant set for exercising the mechanism on real categories, wider than what the app
+#: declares so a reveal, a disabled tool and the index each have groups to act on.
 DORMANT = {
     "agents": "spawn agents to do self-contained work",
     "browse": "drive a real browser",
@@ -115,10 +118,10 @@ def _reveal_browse(steps: list[set[str]]) -> FunctionModel:
 
 async def test_the_declared_dormant_set_is_what_the_app_assembles():
     async with client_app() as (_, app):
-        assert {entry.category for entry in _dormant(app)} == set(DORMANT)
+        assert {entry.category for entry in _dormant(app)} == DECLARED
         # Every one of them is a registered category, so the index can never advertise a
         # group whose reveal comes back empty.
-        assert set(DORMANT) <= set(_registered(app))
+        assert DECLARED <= set(_registered(app))
 
 
 async def test_dormant_tools_are_deferred_and_the_rest_are_not():
@@ -261,10 +264,10 @@ async def test_the_catalog_marks_the_dormant_rows():
 async def test_the_tools_route_reports_dormancy():
     async with client_app() as (client, _):
         rows = {s(obj(row)["name"]): obj(row) for row in json_list(await client.get("/tools"))}
-        assert rows["browse_click"]["dormant"] is True
+        assert rows["plugins_write"]["dormant"] is True
         # Dormant is not disabled: the operator's own switch is still on.
-        assert rows["browse_click"]["enabled"] is True
-        assert rows["builtin_now"]["dormant"] is False
+        assert rows["plugins_write"]["enabled"] is True
+        assert rows["browse_click"]["dormant"] is False
 
 
 # --- the engine composes the real thing this way -------------------------------------

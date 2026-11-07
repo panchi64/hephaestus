@@ -6,7 +6,6 @@ worker seals message content, so it parks while the vault is locked rather than 
 from __future__ import annotations
 
 from harness.manifest import (
-    DormantCategory,
     FeatureManifest,
     FeatureRuntime,
     HarnessContext,
@@ -101,13 +100,6 @@ MANIFEST = FeatureManifest(
     after=("notifications",),
     routers=(mail_routes.router,),
     toolsets=(("mail", mail_toolset),),
-    dormant=(
-        DormantCategory(
-            "mail",
-            "read and act on the operator's email — search the inbox, open a message, "
-            + "mark it, draft a reply, send",
-        ),
-    ),
     available=_available,
     tool_sensitivity=_SENSITIVITY,
     projections=_PROJECTIONS,

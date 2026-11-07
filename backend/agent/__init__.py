@@ -1,12 +1,7 @@
-"""Pillar III — the agent engine (Pydantic AI's Agent plus our meta-loop).
-
-Within a turn we drive ``agent.iter()`` and translate its node stream into our
-event protocol (Pillar II). Around it we will own the meta-loop: the deliverable
-deliverable verifier, the no-progress loop-breaker, history processors for
-context reduction, and model fallback. RunDeps/RunContext carry
-per-run policy and capability handles to the tools.
-
-See docs/architecture/README.md (Pillar III).
+"""The agent engine: Pydantic AI's ``Agent`` driven through ``agent.iter()``, its node
+stream translated into run events, with the deliverable verifier, the loop breaker,
+compaction and model fallback around it. ``RunDeps`` carries per-run policy and capability
+handles to the tools. See docs/architecture/README.md (Pillar III).
 """
 
 from __future__ import annotations

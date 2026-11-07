@@ -7,23 +7,19 @@ assembled catalog (core plus every manifest's export), through the same
 ``agent.overhead`` sizing the context gauge draws from, so the unit here and the unit the
 operator reads stay one unit.
 
-Since the dormant categories landed there are two numbers, not one. A **fresh request**
-carries ~35.6k characters across 34 tools — call it ~8.7k tokens — because five categories
-(``browse``, ``calendar``, ``mail``, ``research``, ``vault``) ship with their schemas
-withheld until the model asks for the group. The **corpus** behind it, every dormant group
-revealed, is ~68k across 70; ``browse`` alone is 18 tools and most of the difference, which
-is why it is dormant. A Plan-level turn is handed less of the corpus than an acting one, because
-everything above ``read`` is withheld outright rather than offered and refused — but not
-the ``plan`` and ``tasks`` categories, which a read-only turn needs precisely because it
-is read-only.
+There are two numbers. A **fresh request** carries every built-in tool: the operator chose
+a model that sees all its tools from the first request over the saving deferral bought.
+The **corpus** adds the one dormant group, the operator's published plugin tools, which
+load when the model asks for them. A Plan-level turn is handed less of the corpus than an
+acting one, because everything above ``read`` is withheld outright rather than offered and
+refused — but not the ``plan`` and ``tasks`` categories, which a read-only turn needs
+precisely because it is read-only.
 
 Three things are pinned. A **ceiling on the fresh request**, which is what a turn actually
 pays. A looser **ceiling on the corpus**, because a tool added to a dormant group is
 invisible to the first ceiling and still costs the turn that opens the group. And the
-**narrowing**, so the withholding that makes Plan cheap stays real: it is enforcement first
-and a saving second, and a regression would be invisible from either side alone. A failure
-here is not necessarily a bug, but it is always a decision somebody should make
-deliberately.
+**narrowing**, so the withholding that makes Plan cheap stays real. A failure here is not
+necessarily a bug, but it is always a decision somebody should make deliberately.
 """
 
 from __future__ import annotations
@@ -99,7 +95,12 @@ from .test_tool_policy import stub_offline
 #: **Raised a seventh time, from 74k, for pydantic-ai 2.58's `read_file`**, which can return
 #: images and PDFs: the `BinaryContent` type it now names is rendered into `run_code`'s
 #: signature list. It took a fresh request to 75.9k characters.
-CATALOG_CEILING_CHARS = 77_000
+#:
+#: **Raised an eighth time, from 77k, when every built-in group stopped being dormant**
+#: (browse, calendar, mail, routines, vault, settings, agents): the operator put a model
+#: that sees its whole toolkit above the ~14k tokens deferral saved. It took a fresh request
+#: to 133.4k characters; the tool consolidation that follows is what brings it down.
+CATALOG_CEILING_CHARS = 136_000
 
 #: The same for the whole corpus — every dormant group revealed. Deferral moves a group's
 #: cost from every turn to the turns that want it; it does not make the group free, and a
@@ -109,8 +110,10 @@ CATALOG_CEILING_CHARS = 77_000
 #: from 84k for the dormant `routines` group, whose schedule is one compact string rather
 #: than a nested object for that reason; then from 88k for the shell in every thread; then
 #: from 92k for the voice rewrite of every tool description and the memory catalog's two
-#: tools; then from 124k for `read_file`'s `BinaryContent` return type.
-CORPUS_CEILING_CHARS = 127_000
+#: tools; then from 124k for `read_file`'s `BinaryContent` return type; then from 127k when
+#: the built-in groups stopped being dormant, since `run_code` lists the signature of every
+#: tool on the fresh request and they joined it.
+CORPUS_CEILING_CHARS = 140_000
 
 
 def _dormant_categories() -> tuple[str, ...]:
@@ -186,18 +189,6 @@ async def test_the_whole_corpus_stays_inside_its_ceiling():
         f"the tool corpus now costs {chars} characters "
         f"(~{int(chars / CHARS_PER_TOKEN_JSON)} tokens) once every dormant group is open — "
         "either take something out, or raise the ceiling on purpose"
-    )
-
-
-async def test_the_dormant_groups_are_most_of_what_a_turn_no_longer_pays():
-    """The saving is the whole reason the groups are dormant, so it is pinned rather than
-    left to be re-derived from two ceilings that move independently. Raised from 0.6 with
-    the ceilings above: the `BinaryContent` schema lands in `run_code`, which is never
-    dormant."""
-    fresh, corpus = await _catalog("auto")
-    assert fresh[1] < corpus[1] * 0.61, (
-        f"a fresh request carries {fresh[1]} characters of the corpus' {corpus[1]} — "
-        "deferral has stopped deferring most of what it used to"
     )
 
 

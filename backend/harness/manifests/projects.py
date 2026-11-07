@@ -29,6 +29,7 @@ from services.home.leases import WriteLeases
 from services.projects import ProjectStore, WorktreeManager
 from services.projects.legacy_branches import rename_legacy_branches
 from services.settings_store import SettingsStore
+from tools.briefing import project_instructions
 from tools.projects import project_toolset
 
 
@@ -79,5 +80,6 @@ MANIFEST = FeatureManifest(
     # by default.
     api_scopes=(ScopeClaim("projects", ("/projects", "/worktrees")),),
     toolsets=(("project", project_toolset),),
+    instructions=(project_instructions,),
     build=_build,
 )

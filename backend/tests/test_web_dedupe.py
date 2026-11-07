@@ -128,8 +128,8 @@ class TestSearch:
         _ = await _call("search", ctx, query="cpi release", time_range="day")
         _ = await _call("search", ctx, query="cpi release", limit=20, time_range="day")
         assert svc.calls == [
-            ("cpi release", 5, "year"),
-            ("cpi release", 5, "day"),
+            ("cpi release", 10, "year"),
+            ("cpi release", 10, "day"),
             ("cpi release", 20, "day"),
         ]
         # The identical request is still refused.

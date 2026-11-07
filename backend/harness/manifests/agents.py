@@ -4,7 +4,7 @@ resolves an agent through (built-ins, the project's files, stored agents)."""
 from __future__ import annotations
 
 from core.api_scopes import ScopeClaim
-from harness.manifest import DormantCategory, FeatureManifest, FeatureRuntime, HarnessContext
+from harness.manifest import FeatureManifest, FeatureRuntime, HarnessContext
 from routes import agent_models as agent_models_routes
 from routes import agents as agents_routes
 from services.agent_models import AgentModels
@@ -32,13 +32,5 @@ MANIFEST = FeatureManifest(
     api_scopes=(ScopeClaim("knowledge", ("/agents",)),),
     toolsets=(("agents", agents_toolset),),
     gated_tools=GATED_TOOLS,
-    dormant=(
-        DormantCategory(
-            "agents",
-            "spawn agents to do self-contained work on their own and report back, message "
-            + "the agents of your delegation tree, or draft a new agent for the operator to "
-            + "publish",
-        ),
-    ),
     build=_build,
 )

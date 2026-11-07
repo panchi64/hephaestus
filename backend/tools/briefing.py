@@ -1,9 +1,11 @@
-"""A project's own instruction files, handed over the first time a thread touches it.
+"""A project's own instruction files: the operator's for the thread's own project, material
+for any other.
 
-A project's `CLAUDE.md` and `AGENTS.md` say how to work in it, so they reach the agent with
-the first file or shell result that lands in the project, rather than in the standing
-brief, which stays the same in every thread and keeps the inference engine's cached
-prefix. A project counts as briefed while its brief is still in the history the run
+The thread's own project (its checkout or its worktree) is the operator's, so its
+`CLAUDE.md` and `AGENTS.md` are an instruction block (:func:`project_instructions`),
+re-read every request and never stored in the history. Any other project or worktree the
+thread touches hands its files over with the first file or shell result that lands there,
+as data. Such a place counts as briefed while its brief is still in the history the run
 replays: once a compaction folds it away, the next touch hands it over again.
 """
 
@@ -15,10 +17,13 @@ from pydantic_ai import RunContext
 from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart
 
 from core.envelopes import BRIEF_KEY
+from prompts.agent import PROJECT_INSTRUCTIONS
 from services.home.paths import HOME, Place
 from services.home.table import RunHome
+from services.projects.worktree import WorktreeBusyError
 
 from .deps import RunDeps
+from .home import resolve_run_home
 from .repo_instructions import repo_instruction_text
 
 
@@ -30,8 +35,11 @@ async def brief_for(ctx: RunContext[RunDeps], home: RunHome, places: Iterable[Pl
     """The instruction files of each project or worktree in ``places`` this thread has not
     been shown yet, or ``""``."""
     briefs: list[str] = []
+    own = own_place(home, ctx.deps.project_id)
     for place in places:
         if place.kind not in ("projects", "worktrees") or place in ctx.deps.briefed:
+            continue
+        if place == own:
             continue
         ctx.deps.briefed.add(place)
         header = _header(place)
@@ -61,6 +69,29 @@ async def with_brief_payload(
     """``payload`` carrying the brief for ``places`` under :data:`BRIEF_KEY`."""
     brief = await brief_for(ctx, home, places)
     return {**payload, BRIEF_KEY: brief} if brief else payload
+
+
+def own_place(home: RunHome, project_id: str | None) -> Place | None:
+    """The thread's own project place: its worktree, else its checkout."""
+    default = home.default
+    mount = home.mount(default)
+    if project_id is None or mount is None or mount.project_id != project_id:
+        return None
+    return default if default.kind in ("projects", "worktrees") else None
+
+
+async def project_instructions(ctx: RunContext[RunDeps]) -> str:
+    """The thread's own project's instruction files, as the operator's instructions."""
+    try:
+        home = await resolve_run_home(ctx.deps)
+    except WorktreeBusyError:
+        return ""
+    own = own_place(home, ctx.deps.project_id) if home is not None else None
+    mount = home.mount(own) if home is not None and own is not None else None
+    if own is None or mount is None:
+        return ""
+    text = await repo_instruction_text(mount.root)
+    return PROJECT_INSTRUCTIONS.format(path=own.path, text=text) if text else ""
 
 
 def _shown(messages: Sequence[ModelMessage], header: str) -> bool:

@@ -10,9 +10,10 @@ propose is the wrong posture, and a model that does not know why its tools are m
 reads a deliberately narrowed catalog as a broken installation and says so. At **Manual**
 every change stops on the operator, so how the work is *shaped* changes: ten separate
 edits are ten interruptions, and the model is the only thing that can group them. At
-**Auto** the model is told the rule, so it prefers work inside the VM and waits on a
-stop rather than routing around it. At **Yolo** nothing parks, so the fragment has to say
-both that nothing will stop the work and that the VM still bounds it.
+**Auto** the model is told that work inside the VM runs freely and that a stop is a
+decision point, so it waits rather than routing around it. At **Yolo** nothing parks, so
+the fragment has to say both that nothing will stop the work and that the VM still bounds
+it.
 
 **A fragment is delivered at its level in every workspace, so it may claim nothing about the
 catalog.** An operator can switch the shell off; a sentence beginning "every shell command"
@@ -68,16 +69,14 @@ of it."""
 
 
 # Auto: the rule is deterministic (`services/permissions/decide.py`), so the model is told
-# it plainly. The last sentence is the load-bearing one: a stop routed around (the same
-# act through another tool) is the failure this level can't catch.
+# it plainly. The last sentence is the load-bearing one: a stop routed around (the same act
+# through another tool) is the failure this level can't catch.
 AUTO_LEVEL = """\
-This thread is at the Auto level: your commands and code run on their own in the VM, held \
-to the folders it mounts and its default hosts (package registries and source hosts). The \
-host, any further network access, a project's own working copy and anything outside the \
-VM stop for the operator, unless they have already allowed that act for this thread. \
-Prefer the approach that stays inside the VM. A stop is the operator's decision point, so \
-when something stops for them, wait for their answer rather than reaching the same result \
-another way."""
+This thread is at the Auto level: everything you do inside your computer runs on its \
+own, in the project folders included. Acts that leave it stop for the operator, unless \
+they have already allowed that act for this thread. A stop is the operator's decision \
+point, so when something stops for them, wait for their answer rather than reaching the \
+same result another way."""
 
 
 # Yolo: nothing parks, and the model is the last thing standing between the operator and

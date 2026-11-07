@@ -12,7 +12,6 @@ import logging
 from agent.recompose import ParkedFacts, Recomposed, RecomposeError, register_recompose
 from core.api_scopes import ScopeClaim
 from harness.manifest import (
-    DormantCategory,
     FeatureManifest,
     FeatureRuntime,
     HarnessContext,
@@ -159,13 +158,6 @@ MANIFEST = FeatureManifest(
     ),
     routers=(tasks_routes.router,),
     toolsets=(("routines", routines_toolset),),
-    dormant=(
-        DormantCategory(
-            "routines",
-            "schedule work to run later or on repeat — drafting routines, listing them, "
-            + "running one now",
-        ),
-    ),
     gated_tools=ROUTINES_GATED,
     api_scopes=(ScopeClaim("tasks", ("/tasks",)),),
     # The webhook trigger is auth-exempt: the per-task unguessable path token is the

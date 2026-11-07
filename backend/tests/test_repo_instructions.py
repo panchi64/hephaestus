@@ -23,7 +23,7 @@ from runs import Run, RunStream
 from services.home.backend import Mount
 from services.home.paths import SCRATCH, Place
 from services.home.table import RunHome
-from tools.briefing import with_brief, with_brief_payload
+from tools.briefing import project_instructions, with_brief, with_brief_payload
 from tools.deps import RunDeps
 from tools.repo_instructions import (
     INSTRUCTIONS_BYTE_BUDGET,
@@ -151,3 +151,52 @@ async def test_a_brief_still_in_the_history_is_not_handed_over_again(tmp_path: P
     assert await with_brief_payload(_ctx(replayed), home, [API], {"ok": True}) == {"ok": True}
     again = await with_brief_payload(_ctx(), home, [API], {"ok": True})
     assert again[BRIEF_KEY] == brief
+
+
+# --- the thread's own project: the operator's instructions ----------------------------
+
+
+def _own_ctx(home: RunHome, project_id: str | None) -> RunContext[RunDeps]:
+    ctx = _ctx()
+    ctx.deps.project_id = project_id
+    ctx.deps.home = home
+    return ctx
+
+
+def _own_home(project: Path, other: Path, scratch: Path) -> RunHome:
+    return RunHome(
+        mounts=(
+            Mount(SCRATCH, scratch, writable=True),
+            Mount(API, project, writable=True, project_id="p-api"),
+            Mount(Place("projects", "web"), other, writable=True, project_id="p-web"),
+        ),
+        default=API,
+        key="conv-1",
+    )
+
+
+async def test_the_threads_own_project_instructions_are_the_operators(tmp_path: Path):
+    project, other = tmp_path / "api", tmp_path / "web"
+    project.mkdir()
+    other.mkdir()
+    _ = (project / "CLAUDE.md").write_text("Run the tests with `make check`.\n")
+    _ = (other / "AGENTS.md").write_text("Deploy with `make ship`.\n")
+    home = _own_home(project, other, tmp_path / "scratch")
+    ctx = _own_ctx(home, "p-api")
+
+    block = await project_instructions(ctx)
+    assert "make check" in block and "The operator's instructions" in block
+    # Never handed over again as material in a tool result.
+    assert await with_brief(ctx, home, [API], "file contents") == "file contents"
+    # Another project's files still arrive as data.
+    other_brief = await with_brief(ctx, home, [Place("projects", "web")], "x")
+    assert isinstance(other_brief, str) and "make ship" in other_brief
+
+
+async def test_a_thread_outside_a_project_has_no_instruction_block(tmp_path: Path):
+    project = tmp_path / "api"
+    project.mkdir()
+    _ = (project / "CLAUDE.md").write_text("Run the tests with `make check`.\n")
+    home = _own_home(project, tmp_path / "web", tmp_path / "scratch")
+    assert await project_instructions(_own_ctx(home, None)) == ""
+    assert await project_instructions(_own_ctx(home, "p-other")) == ""

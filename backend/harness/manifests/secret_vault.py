@@ -6,7 +6,6 @@ there is deliberately nothing more to wire here."""
 from __future__ import annotations
 
 from harness.manifest import (
-    DormantCategory,
     FeatureManifest,
     FeatureRuntime,
     HarnessContext,
@@ -43,13 +42,6 @@ MANIFEST = FeatureManifest(
     name="secret-vault",
     routers=(secret_vault_routes.router,),
     toolsets=(("vault", vault_toolset),),
-    dormant=(
-        DormantCategory(
-            "vault",
-            "the operator's stored secrets — list what is held, and read one credential "
-            + "by name when a task needs it",
-        ),
-    ),
     available=_available,
     build=_build,
 )

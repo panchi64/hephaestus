@@ -210,11 +210,9 @@ def build_agent(
     @agent.instructions(name="level", on_change="append")
     def _level_posture(ctx: RunContext[RunDeps]) -> str:
         """What the thread's permission level means for how the model works, read off the
-        level's registry so its prose lives with the rest of its declaration. The level is
-        *enforced* whether or not the model is told (Plan by withholding the tools, the rest by
-        parking), so this is not a control; it is the explanation for what the model is about to run
-        into. Two of the four levels have nothing to add and resolve to "" (see
-        `prompts/levels.py`), which is why this is unconditional."""
+        level's registry. The level is enforced whether or not the model is told, so this
+        explains what the model will run into rather than controlling it. A level with
+        nothing to add resolves to "" (`prompts/levels.py`)."""
         return permission_spec(ctx.deps.permission).instructions
 
     # The literal brief passed to `Agent(instructions=…)` must stay the only static part:
