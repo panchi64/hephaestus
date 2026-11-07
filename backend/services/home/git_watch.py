@@ -3,9 +3,10 @@
 A nested `.git` is code the host runs: the operator's editor and their git read its config
 and hooks (`core.fsmonitor`, `filter.*`, a `pre-commit` hook) when they touch that folder.
 The guest can't write a checkout's own `config`, `hooks/` or `info/` (bound read-only, and
-it has no root), but it can create a `.git` anywhere it can write. So each writable checkout
-or worktree a conversation machine mounts is watched while that machine runs, and a new
-nested `.git` is moved out to a quarantine folder outside every mount, never deleted.
+it has no root), but it can create a `.git` anywhere it can write, or a bare repository
+git discovers without one. So each writable checkout or worktree a conversation machine
+mounts is watched while that machine runs, and a new nested repository is moved out to a
+quarantine folder outside every mount, never deleted.
 """
 
 from __future__ import annotations
@@ -32,16 +33,18 @@ logger = logging.getLogger(__name__)
 _DEBOUNCE_MS = 300
 #: How much of a `.git` file is read to tell a submodule link from anything else.
 _GITLINK_MAX_BYTES = 4096
+#: The entries that make a folder a bare repository, lowercased.
+_BARE_ENTRIES = frozenset({"head", "objects", "refs"})
 
 
 @dataclass(frozen=True, slots=True)
 class Quarantined:
-    """A nested `.git` moved out of a shared folder."""
+    """A nested repository moved out of a shared folder."""
 
     key: str
     #: The watched folder it was found in, on the host.
     root: Path
-    #: Its path below ``root``, ending in `.git`.
+    #: Its path below ``root``: a `.git`, or a bare repository's folder.
     rel: Path
     #: Where it is now, outside every mount.
     kept_at: Path
@@ -56,19 +59,40 @@ class Quarantined:
         )
 
 
+def is_git_dir_name(name: str) -> bool:
+    """Whether git would find ``name`` as a `.git`: the operator's Mac matches names
+    case-insensitively, so `.GIT` is one too."""
+    return name.lower() == ".git"
+
+
+def is_bare_repo(path: Path) -> bool:
+    """What git's discovery accepts as a repository with no `.git` name: `HEAD`, `objects/`
+    and `refs/` side by side. Run inside one, the operator's git reads its `config`."""
+    return (path / "HEAD").is_file() and (path / "objects").is_dir() and (path / "refs").is_dir()
+
+
 def nested_git(root: Path, changed: Path) -> Path | None:
-    """The nested `.git` a change at ``changed`` falls in, or None; ``root``'s own `.git`
-    is not nested."""
+    """The nested repository a change at ``changed`` falls in, or None: a `.git` in any
+    letter case, or a bare repository. ``root`` itself and its own `.git` are not nested."""
     try:
         parts = changed.relative_to(root).parts
     except ValueError:
         return None
-    if not parts or parts[0] == ".git":
+    if not parts or is_git_dir_name(parts[0]):
         return None
     for i, part in enumerate(parts):
-        if part == ".git":
+        if is_git_dir_name(part):
             return root.joinpath(*parts[: i + 1])
+        if i > 0 and part.lower() in _BARE_ENTRIES and is_bare_repo(root.joinpath(*parts[:i])):
+            return root.joinpath(*parts[:i])
     return None
+
+
+def watched_change(_change: Change, path: str) -> bool:
+    """Whether a change could be part of a nested repository; everything else is skipped."""
+    return any(
+        is_git_dir_name(part) or part.lower() in _BARE_ENTRIES for part in Path(path).parts
+    )
 
 
 def _own_git_dir(root: Path) -> Path | None:
@@ -182,12 +206,9 @@ class NestedRepoGuard:
             await cancel_and_wait(watch.task, STOP_TIMEOUT_S)
 
     async def _run(self, key: str, roots: frozenset[Path], stop: asyncio.Event) -> None:
-        def under_git(_change: Change, path: str) -> bool:
-            return "/.git/" in path or path.endswith("/.git")
-
         try:
             async for changes in awatch(
-                *roots, watch_filter=under_git, stop_event=stop, debounce=self._debounce_ms
+                *roots, watch_filter=watched_change, stop_event=stop, debounce=self._debounce_ms
             ):
                 found = {
                     (root, nested)

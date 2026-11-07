@@ -28,6 +28,9 @@ ROOT = Path("/host/app")
         ("vendor/lib/.git", "vendor/lib/.git"),
         ("vendor/lib/.git/hooks/pre-commit", "vendor/lib/.git"),
         ("a/.git/b/.git/config", "a/.git"),
+        ("vendor/lib/.GIT/config", "vendor/lib/.GIT"),
+        (".Git/config", None),
+        ("src/refs/types.ts", None),
         (".git/config", None),
         (".git/hooks/pre-commit", None),
         ("src/.github/workflows/ci.yml", None),
@@ -111,6 +114,32 @@ async def test_a_nested_repository_is_moved_out_and_reported(tmp_path: Path):
     assert guard.drain("conv-1") == heard
     assert guard.drain("conv-1") == []
     assert "~/projects/app/vendor/.git" in moved.describe("~/projects/app")
+
+
+async def test_a_bare_repository_is_moved_out_too(tmp_path: Path):
+    """Git finds a bare repository with no `.git` name when run inside it, and reads its
+    `config` (`core.fsmonitor` runs a program), so it is the same plant."""
+    root = tmp_path / "app"
+    root.mkdir()
+    _git(root, "init", "-q")
+    heard: list[Quarantined] = []
+
+    async def notify(moved: Quarantined) -> None:
+        heard.append(moved)
+
+    guard = NestedRepoGuard(tmp_path / "quarantine", notify, debounce_ms=50)
+    guard.watch("conv-1", [root])
+    try:
+        await asyncio.sleep(0.3)
+        (root / "docs").mkdir()
+        _git(root / "docs", "init", "-q", "--bare", "store")
+        await _until(lambda: heard)
+    finally:
+        await guard.stop()
+
+    assert heard[0].rel == Path("docs/store")
+    assert not (root / "docs" / "store").exists()
+    assert (heard[0].kept_at / "HEAD").is_file()
 
 
 async def test_the_checkouts_own_repository_is_left_alone(tmp_path: Path):
