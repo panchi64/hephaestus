@@ -533,18 +533,12 @@ export const TOOLS: Record<string, ToolEntry> = {
     preparing: "Picking a skill to open",
   },
 
-  vault_get_entry: {
+  vault_get: {
     icon: "key",
-    label: "Secret",
-    keys: ["entry_id"],
-    preparing: "Asking for a secret",
-  },
-  vault_list_entries: {
-    icon: "lock",
     label: "Vault",
-    keys: ["reason"],
+    keys: ["entry_id", "reason"],
     noun: ["entry", "entries"],
-    preparing: "Asking to list the vault",
+    preparing: "Asking for a secret",
   },
 
   view_show: {

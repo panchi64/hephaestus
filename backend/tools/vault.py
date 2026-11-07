@@ -41,43 +41,31 @@ def vault_toolset() -> FunctionToolset[RunDeps]:
     toolset: FunctionToolset[RunDeps] = FunctionToolset()
 
     @toolset.tool(requires_approval=True)
-    async def list_entries(ctx: RunContext[RunDeps], reason: str) -> dict[str, object]:
-        """Lists the entries in the operator's password vault: each one's `id`, `name`,
-        `username` and `url`, never the passwords.
+    async def get(
+        ctx: RunContext[RunDeps], reason: str, entry_id: str | None = None
+    ) -> dict[str, object]:
+        """Returns one vault entry, its password included, by `entry_id`, or lists the
+        entries without passwords (`id`, `name`, `username`, `url`) when no `entry_id` is
+        given. Stops for the operator's approval.
 
-        Call it to find the entry a task needs before reading it with `vault_get_entry`.
-        When the vault is locked, the result says so; only the operator can unlock it,
-        so ask them rather than retrying.
+        Use a secret only where the task needs it, such as signing in or configuring a
+        service, never in a reply or a file. When the vault is locked, the result says so;
+        only the operator can unlock it, so ask them rather than retrying.
 
         Args:
-            reason: Which credential you are looking for and what task needs it.
+            reason: Which credential you need, what you will do with it, and where.
+            entry_id: The entry's `id`, from a listing.
         """
         del reason  # Read by the approval card from the call's arguments, not by this body.
         service = ctx.deps.caps.get_optional(SecretVaultService)
         if service is None:
             return {"ok": False, "error": _UNAVAILABLE}
-        try:
-            views = await service.list_entries(ctx.deps.owner_id)
-        except SecretVaultLocked:
-            return {"ok": False, "error": _LOCKED}
-        return {"ok": True, "entries": [_summary(v) for v in views]}
-
-    @toolset.tool(requires_approval=True)
-    async def get_entry(ctx: RunContext[RunDeps], entry_id: str, reason: str) -> dict[str, object]:
-        """Returns one vault entry in full, its password included.
-
-        Use it only when the task needs the secret itself, such as signing in or
-        configuring a service, and never to show the operator a password they can open
-        themselves.
-
-        Args:
-            entry_id: The entry's `id`, from `vault_list_entries`.
-            reason: What you will do with this credential, and where it will be used.
-        """
-        del reason  # Read by the approval card from the call's arguments, not by this body.
-        service = ctx.deps.caps.get_optional(SecretVaultService)
-        if service is None:
-            return {"ok": False, "error": _UNAVAILABLE}
+        if entry_id is None:
+            try:
+                views = await service.list_entries(ctx.deps.owner_id)
+            except SecretVaultLocked:
+                return {"ok": False, "error": _LOCKED}
+            return {"ok": True, "entries": [_summary(v) for v in views]}
         try:
             view = await service.get(ctx.deps.owner_id, entry_id)
         except SecretVaultLocked:

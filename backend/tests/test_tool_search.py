@@ -225,13 +225,13 @@ async def test_the_index_names_every_live_group_and_the_way_in():
 
 async def test_the_index_drops_a_group_the_operator_switched_off_entirely():
     categories = full_tool_categories()
-    all_vault = frozenset(f"vault_{name}" for name in category_names(categories)["vault"])
-    text = await _index(all_vault)
-    assert "- vault:" not in text
+    all_mail = frozenset(f"mail_{name}" for name in category_names(categories)["mail"])
+    text = await _index(all_mail)
+    assert "- mail:" not in text
     assert "- browse:" in text
     # One tool of a group still leaves the group worth naming — the rest of it works.
-    partial = await _index(frozenset({next(iter(all_vault))}))
-    assert "- vault:" in partial
+    partial = await _index(frozenset({next(iter(all_mail))}))
+    assert "- mail:" in partial
 
 
 async def test_the_index_is_empty_when_every_group_is_off():

@@ -65,7 +65,7 @@ class TestReach:
         assert reach_of("files_write_file") is Reach.INSIDE
 
     def test_acting_as_the_operator_is_an_exit(self):
-        for name in ("mail_mark", "calendar_save", "browse_click", "vault_get_entry"):
+        for name in ("mail_mark", "calendar_save", "browse_click", "vault_get"):
             assert reach_of(name) is Reach.EXIT
 
     def test_an_external_tool_is_the_trust_lists_to_answer(self):
@@ -105,7 +105,7 @@ class TestPlanNarrowsTheCatalog:
             "mail_send",
             "memory_remember",
             "shell_run_command",
-            "vault_get_entry",
+            "vault_get",
         } <= permission_disabled_tools("plan")
 
 

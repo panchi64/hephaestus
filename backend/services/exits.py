@@ -133,8 +133,7 @@ _CORE: Mapping[Reach, frozenset[str]] = {
             "project_set_hook",
             "settings_change",
             "shell_request_egress",
-            "vault_get_entry",
-            "vault_list_entries",
+            "vault_get",
         }
     ),
 }

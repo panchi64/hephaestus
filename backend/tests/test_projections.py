@@ -116,8 +116,8 @@ def test_page_javascript_is_measured_for_the_reason_typing_is():
 
 def test_a_vault_read_names_the_entry_and_carries_the_stated_reason():
     args: dict[str, object] = {"entry_id": "v-2", "reason": "to sign in to the registry"}
-    assert "v-2" in _summary("vault_get_entry", args)
-    assert _detail("vault_get_entry", args) == "reason: to sign in to the registry"
+    assert "v-2" in _summary("vault_get", args)
+    assert _detail("vault_get", args) == "reason: to sign in to the registry"
 
 
 def test_a_delegated_task_is_named_by_its_agent_and_carried_whole():

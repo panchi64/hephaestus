@@ -34,8 +34,7 @@ async def test_statically_marked_tools_are_scopes():
     names = _names(body)
     assert {
         "mail_send",
-        "vault_list_entries",
-        "vault_get_entry",
+        "vault_get",
         "skills_edit",
     } <= names
 

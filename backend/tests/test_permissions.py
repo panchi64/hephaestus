@@ -58,7 +58,7 @@ OWNER = "operator"
 
 READ = "web_search"
 INSIDE = "shell_run_command"
-EXIT = "vault_get_entry"
+EXIT = "vault_get"
 EXTERNAL = "external_someserver_do_a_thing"
 UNKNOWN = "someones_brand_new_tool"
 ONCE = {ONCE_KEY: "Reads one of your private chats."}

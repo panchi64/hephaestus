@@ -186,6 +186,12 @@ source = "tool.mail_send"
 kind = "fact"
 
 [[boundary]]
+id = "B-555"
+text = "Returns one vault entry, its password included, by `entry_id`, or lists the entries without passwords (`id`, `name`, `username`, `url`) when no `entry_id` is given."
+source = "tool.vault_get"
+kind = "fact"
+
+[[boundary]]
 id = "B-547"
 text = "Use it after a command failed because a host is not reachable or an upload was stopped, or before one you know will need it."
 source = "tool.shell_request_egress"
@@ -503,21 +509,15 @@ kind = "fact"
 
 [[boundary]]
 id = "B-496"
-text = "Use it only when the task needs the secret itself, such as signing in or configuring a service, and never to show the operator a password they can open themselves."
-source = "tool.vault_get_entry"
+text = "Use a secret only where the task needs it, such as signing in or configuring a service, never in a reply or a file."
+source = "tool.vault_get"
 kind = "safety"
 why = "A secret read is a secret exposed to the context."
 
 [[boundary]]
-id = "B-497"
-text = "Lists the entries in the operator's password vault: each one's `id`, `name`, `username` and `url`, never the passwords."
-source = "tool.vault_list_entries"
-kind = "fact"
-
-[[boundary]]
 id = "B-498"
 text = "When the vault is locked, the result says so; only the operator can unlock it, so ask them rather than retrying."
-source = "tool.vault_list_entries"
+source = "tool.vault_get"
 kind = "fact"
 
 [[boundary]]

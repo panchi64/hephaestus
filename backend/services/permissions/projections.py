@@ -209,13 +209,9 @@ PROJECTIONS: DeclaredTable[str, Projection] = DeclaredTable(
         # The vault. The stated reason is the act's content rather than its identity: it is a
         # sentence the model wrote about why it needs a credential, and it is what the operator
         # is really being asked to weigh.
-        "vault_get_entry": Projection(
-            "Reads one stored credential in full, password included",
+        "vault_get": Projection(
+            "Reads a stored credential, password included, or lists the vault's entries",
             identity=("entry_id",),
-            content=("reason",),
-        ),
-        "vault_list_entries": Projection(
-            "Lists the vault's entries — names and usernames, not passwords",
             content=("reason",),
         ),
         "agents_spawn": Projection(
