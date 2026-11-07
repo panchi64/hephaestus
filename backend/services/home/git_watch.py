@@ -33,8 +33,8 @@ logger = logging.getLogger(__name__)
 _DEBOUNCE_MS = 300
 #: How much of a `.git` file is read to tell a submodule link from anything else.
 _GITLINK_MAX_BYTES = 4096
-#: The entries that make a folder a bare repository, lowercased.
-_BARE_ENTRIES = frozenset({"head", "objects", "refs"})
+#: The entries git's discovery looks for in a bare repository, lowercased.
+_BARE_ENTRIES = frozenset({"head", "objects", "refs", "commondir"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,9 +66,22 @@ def is_git_dir_name(name: str) -> bool:
 
 
 def is_bare_repo(path: Path) -> bool:
-    """What git's discovery accepts as a repository with no `.git` name: `HEAD`, `objects/`
-    and `refs/` side by side. Run inside one, the operator's git reads its `config`."""
-    return (path / "HEAD").is_file() and (path / "objects").is_dir() and (path / "refs").is_dir()
+    """What git's discovery accepts as a repository with no `.git` name, read loosely: a
+    `HEAD` of any kind (git takes a dangling symlink), and `objects` and `refs` beside it
+    or in the folder a `commondir` file names. Run inside one, the operator's git reads its
+    `config`."""
+    head = path / "HEAD"
+    if not (head.is_symlink() or head.exists()):
+        return False
+    common = path
+    link = path / "commondir"
+    if link.is_file():
+        try:
+            target = link.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            return True
+        common = path / target
+    return (common / "objects").exists() and (common / "refs").exists()
 
 
 def nested_git(root: Path, changed: Path) -> Path | None:
@@ -88,11 +101,33 @@ def nested_git(root: Path, changed: Path) -> Path | None:
     return None
 
 
-def watched_change(_change: Change, path: str) -> bool:
-    """Whether a change could be part of a nested repository; everything else is skipped."""
-    return any(
+def watched_change(change: Change, path: str) -> bool:
+    """Whether a change could be part of a nested repository; everything else is skipped.
+    Every addition counts, because a folder renamed in arrives as one event for its top."""
+    return change == Change.added or any(
         is_git_dir_name(part) or part.lower() in _BARE_ENTRIES for part in Path(path).parts
     )
+
+
+def nested_below(root: Path, added: Path) -> list[Path]:
+    """The nested repositories inside a folder that appeared under ``root`` whole, as a
+    rename does: built where the watch doesn't look (the checkout's own `.git/objects`),
+    then moved in under any name."""
+    try:
+        parts = added.relative_to(root).parts
+    except ValueError:
+        return []
+    if not parts or is_git_dir_name(parts[0]) or added.is_symlink() or not added.is_dir():
+        return []
+    found: list[Path] = []
+    for current, dirs, files in added.walk():
+        if current != root and is_bare_repo(current):
+            found.append(current)
+            dirs.clear()
+            continue
+        found.extend(current / name for name in (*dirs, *files) if is_git_dir_name(name))
+        dirs[:] = [name for name in dirs if not is_git_dir_name(name)]
+    return found
 
 
 def _own_git_dir(root: Path) -> Path | None:
@@ -216,6 +251,11 @@ class NestedRepoGuard:
                     for root in roots
                     if (nested := nested_git(root, Path(raw))) is not None
                 }
+                added = _topmost(Path(raw) for change, raw in changes if change == Change.added)
+                for root in roots:
+                    for top in added:
+                        below = await asyncio.to_thread(nested_below, root, top)
+                        found.update((root, nested) for nested in below)
                 for root, nested in sorted(found):
                     _ = await self._quarantine(key, root, nested)
         except asyncio.CancelledError:
@@ -244,6 +284,15 @@ class NestedRepoGuard:
             except Exception:  # the move stands whether or not the operator heard of it
                 logger.exception("git watch: could not notify about %s", nested)
         return moved
+
+
+def _topmost(paths: Iterable[Path]) -> list[Path]:
+    """``paths`` without any that sits inside another, so a clone's burst is walked once."""
+    kept: list[Path] = []
+    for path in sorted(set(paths)):
+        if not kept or not path.is_relative_to(kept[-1]):
+            kept.append(path)
+    return kept
 
 
 def _move(source: Path, target: Path) -> None:

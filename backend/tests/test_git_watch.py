@@ -13,7 +13,9 @@ import pytest
 from services.home.git_watch import (
     NestedRepoGuard,
     Quarantined,
+    is_bare_repo,
     is_own_submodule,
+    nested_below,
     nested_git,
     shared_roots,
 )
@@ -140,6 +142,60 @@ async def test_a_bare_repository_is_moved_out_too(tmp_path: Path):
     assert heard[0].rel == Path("docs/store")
     assert not (root / "docs" / "store").exists()
     assert (heard[0].kept_at / "HEAD").is_file()
+
+
+def test_git_finds_a_bare_repository_however_its_parts_are_spelled(tmp_path: Path):
+    linked = tmp_path / "linked"
+    (linked / "objects").mkdir(parents=True)
+    (linked / "refs").mkdir()
+    (linked / "HEAD").symlink_to("refs/heads/none")
+    assert is_bare_repo(linked)
+
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    _ = (shared / "HEAD").write_text("ref: refs/heads/main\n")
+    _ = (shared / "commondir").write_text("../linked\n")
+    assert is_bare_repo(shared)
+
+    plain = tmp_path / "plain"
+    (plain / "objects").mkdir(parents=True)
+    _ = (plain / "HEAD").write_text("not a repo\n")
+    assert not is_bare_repo(plain)
+
+
+def test_a_folder_renamed_in_is_searched_for_repositories(tmp_path: Path):
+    root = tmp_path / "app"
+    top = root / "vendor"
+    (top / "pkg" / ".git").mkdir(parents=True)
+    _git(top, "init", "-q", "--bare", "deep/store")
+    assert sorted(nested_below(root, top)) == [top / "deep" / "store", top / "pkg" / ".git"]
+    assert nested_below(root, root / ".git") == []
+
+
+async def test_a_repository_built_in_the_own_git_and_renamed_in_is_moved_out(tmp_path: Path):
+    """The checkout's own `.git/objects` is writable and unwatched, and a rename reports only
+    the folder's new top, under any name."""
+    root = tmp_path / "app"
+    root.mkdir()
+    _git(root, "init", "-q")
+    staged = root / ".git" / "objects" / "zz" / "store"
+    _git(root, "init", "-q", "--bare", str(staged))
+    heard: list[Quarantined] = []
+
+    async def notify(moved: Quarantined) -> None:
+        heard.append(moved)
+
+    guard = NestedRepoGuard(tmp_path / "quarantine", notify, debounce_ms=50)
+    guard.watch("conv-1", [root])
+    try:
+        await asyncio.sleep(0.3)
+        _ = staged.rename(root / "docs")
+        await _until(lambda: heard)
+    finally:
+        await guard.stop()
+
+    assert heard[0].rel == Path("docs")
+    assert not (root / "docs").exists()
 
 
 async def test_the_checkouts_own_repository_is_left_alone(tmp_path: Path):
