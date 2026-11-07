@@ -4,8 +4,8 @@
 through the run's workspace, so it runs in the conversation's VM. Shell commands,
 including the one fenced escape to the host, belong to the ``shell`` category.
 
-``code_request_egress`` is asked per call: reaching a host the allowlist does not name is
-an exit from the box. A grant restarts the VM on its next command, with the host allowed.
+``code_request_egress`` is asked per call: reaching a host the allowlist does not name, or
+sending data to one, is an exit from the box. A grant applies to the running VM.
 
 Without a VM ``code_execute`` reports the capability unavailable and never falls back to
 the host.
@@ -25,11 +25,12 @@ from core.config import Settings, get_settings
 from core.diagnostics import render_tool_error
 from core.exceptions import InvalidInputError
 from runs import ToolProgress
-from services.egress import EgressPolicy
+from services.egress import EgressPolicy, normalise_domain
 from services.home.paths import SCRATCH
 from services.sandbox import SandboxResult
 from services.sandbox.refusals import is_egress_denied, vm_refusal
 from services.vm import ConversationMachines
+from services.vm.egress import UploadGrants
 
 from .deps import RunDeps
 from .emit import RunEventEmitted
@@ -171,7 +172,7 @@ def _execute_description(settings: Settings, *, delegated: bool = False) -> str:
         "conversation: files you write and packages you install stay, so you can run "
         "something, hit an error, fix it and run again without starting over. Keep "
         "anything that matters there; the rest of the VM is thrown away when it is "
-        "reclaimed after a long idle stretch or restarted with new access.\n\n"
+        "reclaimed after a long idle stretch.\n\n"
         f"{files}: use them to read, write, edit, search and list files, run commands "
         "and install packages, and use this tool to run Python.\n\n"
         "The package registries and GitHub are reachable already, so fetching from them "
@@ -275,29 +276,29 @@ def code_toolset() -> FunctionToolset[RunDeps]:
 
     @toolset.tool(requires_approval=True, prepare=_only_where_there_is_someone_to_ask)
     async def request_egress(
-        ctx: RunContext[RunDeps], domains: list[str], reason: str
+        ctx: RunContext[RunDeps], domains: list[str], reason: str, uploads: bool = False
     ) -> dict[str, object]:
-        """Asks the operator to let your VM reach hosts it cannot reach yet: a package
-        index, an API, a site to download from. Call it after a run or command fails on a
-        refused host, or before one you know will need it.
+        """Asks the operator to let your VM reach hosts it cannot reach yet (a package
+        index, an API, a site to download from) or, with `uploads`, send data to them (a
+        git push, publishing a package, a form post). Call it after a command fails on a
+        refused host or a stopped upload, or before one you know will need it.
 
-        The package registries and GitHub are allowed already, so you need this only for
-        somewhere else. Ask for every host the task needs in one call rather than one per
-        failure, since each call is a separate approval.
+        The package registries and GitHub are reachable already, for reading. Ask for
+        every host the task needs in one call rather than one per failure, since each call
+        is a separate approval.
 
-        Once a domain is approved it stays reachable from your VM for the rest of this
-        conversation, so run the failed code or command again rather than asking a second
-        time. Your VM restarts with the new access on its next command, which ends any
-        background command it was running. A later call naming a different host asks
-        again. This widens your VM only: a command run on the operator's host reaches what
-        their installation allows, whatever you ask for here.
+        An approval lasts for the rest of this conversation and applies to your running VM
+        at once, so run the failed command again rather than asking a second time. A later
+        call naming a different host asks again.
 
         Returns `allowed`, every domain your VM may now reach.
 
         Args:
             domains: The hosts, as domains (`api.example.com`). In your VM a domain also
                 covers its subdomains. A URL is reduced to its host.
-            reason: What you are fetching from these hosts and what it is for.
+            reason: What you are fetching from or sending to these hosts, and what it is
+                for.
+            uploads: Also let your VM send data to these hosts.
         """
         del reason  # The approval card reads it from the call's arguments.
         policy = ctx.deps.caps.get_optional(EgressPolicy)
@@ -313,6 +314,9 @@ def code_toolset() -> FunctionToolset[RunDeps]:
             # Approval precedes parsing, so a malformed domain must come back as something
             # to fix rather than fail the turn.
             return {"ok": False, "error": str(exc)}
-        return {"allowed": sorted(allowed)}
+        grants = ctx.deps.caps.get_optional(UploadGrants)
+        if uploads and grants is not None:
+            grants.grant(ctx.deps.scratch_key, (normalise_domain(d) for d in domains))
+        return {"allowed": sorted(allowed), "uploads": uploads}
 
     return toolset

@@ -22,6 +22,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
+from services.egress import domain_covers
+
 #: An absolute web address in running text, JSON or Markdown.
 _URL = re.compile(r"https?://[^\s<>\"'`\\]+", re.IGNORECASE)
 #: A Markdown link target, absolute or relative to the page it sits on.
@@ -91,15 +93,6 @@ def urls_in(text: str, *, base: str | None = None) -> Iterable[str]:
                 yield urljoin(base, target)
 
 
-def covered_by(host: str, domains: Iterable[str]) -> bool:
-    """Whether an allowlist entry covers ``host``; an entry covers its subdomains."""
-    for domain in domains:
-        name = domain.removeprefix("*.")
-        if host == name or host.endswith(f".{name}"):
-            return True
-    return False
-
-
 _OPENER = {")": "(", "]": "["}
 
 
@@ -149,7 +142,7 @@ class UrlProvenance:
         seen = self._set(key)
         if normal in seen.urls or host in seen.granted:
             return None
-        if is_bare_origin(url) and (host in seen.hosts or covered_by(host, allowlist)):
+        if is_bare_origin(url) and (host in seen.hosts or domain_covers(host, allowlist)):
             return None
         return (
             f"it opens {url}, an address no operator message, search result or page in this "

@@ -39,8 +39,11 @@ anything that keeps running (a dev server, a watcher, a long build), use \
 `shell_start_command`.
 - Output past {SHELL_MAX_OUTPUT_CHARS:,} characters keeps its tail. A long result is saved \
 to a file under `~/scratch`, and you get its start, its end and the path.
-- The network reaches package registries and source hosts. For any other host, ask with \
-`code_request_egress`.""",
+- The network reaches package registries and source hosts, for reading, over web ports \
+(80 and 443). Sending data out (a git push, publishing a package, a form post) and any \
+other host stop for the operator's approval: ask with `code_request_egress`. HTTPS passes \
+through the VM's own certificate authority, which the system trust store holds, so a \
+client that ships its own roots must be pointed at that store.""",
     "shell_start_command": """\
 Starts a command in the background and returns its id at once.
 

@@ -8,7 +8,8 @@ import pytest
 
 from core import net
 from services.vm import ConversationMachines
-from services.vm.machines import GUEST_USER, Bind, MachineSpec
+from services.vm.guest import GUEST_USER
+from services.vm.machines import Bind, MachineSpec
 from services.vm.previews import Previews
 
 from .vm_support import install_fake_smol, ready_platform

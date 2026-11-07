@@ -15,8 +15,10 @@ import smol
 
 from core import net
 
+from .egress import EgressRules
 from .errors import VMError
-from .machines import GUEST_USER, ConversationMachines, MachineSpec
+from .guest import GUEST_USER
+from .machines import ConversationMachines, MachineSpec
 from .preview import PreviewHandle
 from .preview_tokens import PreviewTokens
 
@@ -36,11 +38,18 @@ class Previews:
         machines.on_end(self._ended)
 
     async def start(
-        self, key: str, spec: MachineSpec, *, working_dir: str, command: list[str], port: int
+        self,
+        key: str,
+        spec: MachineSpec,
+        *,
+        working_dir: str,
+        command: list[str],
+        port: int,
+        rules: EgressRules | None = None,
     ) -> PreviewHandle:
         """Run ``command`` in the conversation's machine, replacing its preview, and wait
         until it answers. Raises :class:`VMError` when it exits without serving."""
-        async with self._machines.use(key, spec, working_dir=working_dir):
+        async with self._machines.use(key, spec, working_dir=working_dir, rules=rules):
             machine = self._machines.machine(key)
             if machine is None:
                 raise VMError("the conversation's machine is gone")

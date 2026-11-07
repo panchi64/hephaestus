@@ -78,7 +78,9 @@ class TestSources:
 
     async def test_a_search_result_is_free(self):
         history = _result("web_search", '{"results":[{"url":"https://docs.rs/serde/latest"}]}')
-        assert not await _asks(_ctx(_deps(UrlProvenance()), history), "https://docs.rs/serde/latest")
+        assert not await _asks(
+            _ctx(_deps(UrlProvenance()), history), "https://docs.rs/serde/latest"
+        )
 
     async def test_a_link_on_a_read_page_is_free_relative_ones_included(self):
         page = "See [the guide](/guide/intro) and [elsewhere](https://other.org/a)."
@@ -127,7 +129,10 @@ class TestApproval:
 @pytest.mark.parametrize(
     ("text", "found"),
     [
-        ("(see https://en.wikipedia.org/wiki/Foo_(bar)).", "https://en.wikipedia.org/wiki/Foo_(bar)"),
+        (
+            "(see https://en.wikipedia.org/wiki/Foo_(bar)).",
+            "https://en.wikipedia.org/wiki/Foo_(bar)",
+        ),
         ("at https://example.com/a.", "https://example.com/a"),
         ('{"url":"https://example.com/a\\nnext"}', "https://example.com/a"),
     ],

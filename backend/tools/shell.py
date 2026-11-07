@@ -30,6 +30,7 @@ from services.permissions import VM_SHELL_TOOLS
 from services.projects.worktree import WorktreeBusyError
 from services.sandbox import HostExecutionError, host_scratch_dir, resolve_confinement, run_on_host
 from services.sandbox.refusals import host_refusal
+from services.vm.egress import EgressGate
 
 from .code import exec_result
 from .deps import RunDeps
@@ -178,7 +179,7 @@ class ShellCategory(ShellToolset[RunDeps]):
         finally:
             # Where the next command starts, which the guard places paths from.
             ctx.deps.shell_cwd = self._cwd
-        notes = await _quarantine_notes(ctx.deps)
+        notes = [*await _quarantine_notes(ctx.deps), *_egress_notes(ctx.deps)]
         if notes and isinstance(result, str):
             return "\n\n".join((result, *notes))
         return result
@@ -192,6 +193,12 @@ async def _checkpoint_home(deps: RunDeps) -> None:
         return
     if home is not None:
         await checkpoint(deps, home.mounts)
+
+
+def _egress_notes(deps: RunDeps) -> list[str]:
+    """What the egress gate stopped the machine sending since the agent last heard."""
+    gate = deps.caps.get_optional(EgressGate)
+    return [stop.describe() for stop in gate.drain(deps.workspace_key)] if gate else []
 
 
 async def _quarantine_notes(deps: RunDeps) -> list[str]:

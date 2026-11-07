@@ -35,7 +35,7 @@ from services.workspace_history import SnapshotView, WorkspaceHistoryStore, form
 
 from .deps import RunDeps
 from .emit import RunEventEmitted
-from .home_workspace import run_machine_spec
+from .home_workspace import run_machine
 
 logger = logging.getLogger(__name__)
 
@@ -135,12 +135,14 @@ async def _show_live(
             )
         )
     try:
+        spec, rules = await run_machine(ctx.deps)
         handle = await previews.start(
             ctx.deps.workspace_key,
-            await run_machine_spec(ctx.deps),
+            spec,
             working_dir=SCRATCH.path,
             command=serve,
             port=port,
+            rules=rules,
         )
     except (VMError, WorkspaceUnavailableError) as exc:
         return f"The live server did not start: {exc}"

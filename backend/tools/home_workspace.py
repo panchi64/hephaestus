@@ -20,6 +20,7 @@ from services.home.workspace import HomeWorkspace, machine_spec
 from services.offline import OfflineModeService
 from services.permissions import AutoEnv, environment_clears
 from services.projects.worktree import WorktreeBusyError
+from services.vm.egress import EgressRules
 from services.vm.machines import ConversationMachines, MachineSpec
 
 from .deps import RunDeps
@@ -39,6 +40,24 @@ async def allowed_hosts(deps: RunDeps) -> tuple[str, ...] | None:
     domains = await policy.allowed_for(deps.scratch_key)
     hosts = sorted({domain.removeprefix("*.") for domain in domains})
     return tuple(hosts) or None
+
+
+async def egress_rules(deps: RunDeps) -> EgressRules | None:
+    """What this run's machine may send out, or None for no network. At Full an upload
+    passes unasked; below it, the egress gate stops one the operator hasn't granted."""
+    hosts = await allowed_hosts(deps)
+    if hosts is None:
+        return None
+    return EgressRules(
+        scratch_key=deps.scratch_key, allow_hosts=hosts, uploads_free=deps.permission == "yolo"
+    )
+
+
+async def run_machine(deps: RunDeps) -> tuple[MachineSpec, EgressRules | None]:
+    """What this run's machine mounts and reaches, and its egress rules."""
+    rules = await egress_rules(deps)
+    spec = machine_spec(await required_home(deps), rules.allow_hosts if rules else None)
+    return spec, rules
 
 
 async def auto_env(deps: RunDeps) -> AutoEnv:
@@ -86,17 +105,12 @@ async def required_home(deps: RunDeps) -> RunHome:
     return resolved
 
 
-async def run_machine_spec(deps: RunDeps) -> MachineSpec:
-    """What this run's machine mounts and reaches, as its commands get it."""
-    return machine_spec(await required_home(deps), await allowed_hosts(deps))
-
-
 def home_workspace(deps: RunDeps) -> HomeWorkspace:
     async def home() -> RunHome:
         return await required_home(deps)
 
-    async def egress() -> tuple[str, ...] | None:
-        return await allowed_hosts(deps)
+    async def egress() -> EgressRules | None:
+        return await egress_rules(deps)
 
     return HomeWorkspace(
         deps.workspace_key, home, egress, deps.caps.get_optional(ConversationMachines)

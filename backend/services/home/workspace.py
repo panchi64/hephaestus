@@ -20,6 +20,7 @@ from pydantic_ai.workspaces import (
 )
 
 from services.projects.repo import admin_dir
+from services.vm.egress import EgressRules
 from services.vm.errors import MachineUnavailableError
 from services.vm.machines import Bind, ConversationMachines, MachineSpec
 
@@ -30,8 +31,8 @@ from .table import RunHome
 _COMMIT_DIRS = ("objects", "refs", "logs")
 
 type HomeResolver = Callable[[], Awaitable[RunHome]]
-#: The hosts the conversation may reach now, or None for no network.
-type EgressResolver = Callable[[], Awaitable[tuple[str, ...] | None]]
+#: What the run's machine may send out now, or None for no network.
+type EgressResolver = Callable[[], Awaitable[EgressRules | None]]
 
 
 def machine_spec(home: RunHome, allow_hosts: tuple[str, ...] | None) -> MachineSpec:
@@ -44,8 +45,8 @@ def machine_spec(home: RunHome, allow_hosts: tuple[str, ...] | None) -> MachineS
     worktree's own admin directory. `config`, `hooks/` and `info/` stay read-only, because
     the backend's host git reads them during a snapshot or merge, and a filter or hook
     planted there would run in the process holding the key. The guest has no root to
-    unmount these binds; ``services/home/git_watch.py`` restores those files on the host
-    if one changes anyway.
+    unmount these binds; a repository it makes elsewhere in a shared folder is moved out
+    (``services/home/git_watch.py``).
     """
     binds: list[Bind] = []
     git_dirs: set[Path] = set()
@@ -133,9 +134,12 @@ class HomeWorkspace:
         if self._machines is None:
             raise WorkspaceUnavailableError("commands are unavailable: the VM is disabled")
         home = await self._home()
-        spec = machine_spec(home, await self._egress())
+        rules = await self._egress()
+        spec = machine_spec(home, rules.allow_hosts if rules is not None else None)
         try:
-            async with self._machines.use(self._key, spec, working_dir=home.default.path) as vm:
+            async with self._machines.use(
+                self._key, spec, working_dir=home.default.path, rules=rules
+            ) as vm:
                 return await vm.run(command, shell=shell, env=env, timeout=timeout)
         except MachineUnavailableError as exc:
             raise WorkspaceUnavailableError(f"commands are unavailable: {exc}") from exc

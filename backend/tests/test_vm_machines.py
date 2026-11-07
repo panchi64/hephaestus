@@ -24,14 +24,9 @@ from services.home.workspace import machine_spec
 from services.offline import OfflineModeService
 from services.vm import ConversationMachines, GuestImage, MachineUnavailableError, Platform
 from services.vm import machines as machines_module
-from services.vm.machines import (
-    AS_AGENT,
-    AgentBackend,
-    Bind,
-    GuestOwner,
-    MachineSpec,
-    account_setup,
-)
+from services.vm.egress import EgressGate, UploadGrants
+from services.vm.guest import AS_AGENT, AgentBackend, GuestOwner, account_setup
+from services.vm.machines import Bind, MachineSpec
 from services.vm.services import public_cidrs
 from tools import RunDeps
 from tools.home_workspace import allowed_hosts
@@ -214,6 +209,97 @@ class TestCreateAndReuse:
             await _touch_use(pool, "conv-1")
 
         assert fake.machines == []
+
+
+SPEC_C = MachineSpec(binds=SPEC_B.binds, allow_hosts=("example.com", "pypi.org"))
+
+
+async def _gated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, live: bool = True
+) -> tuple[ConversationMachines, FakeSmol, EgressGate, list[tuple[str, tuple[str, ...]]]]:
+    fake = install_fake_smol(monkeypatch)
+    gate = EgressGate(UploadGrants())
+    updates: list[tuple[str, tuple[str, ...]]] = []
+
+    async def set_allowlist(name: str, hosts: tuple[str, ...]) -> bool:
+        updates.append((name, hosts))
+        return live
+
+    monkeypatch.setattr(machines_module, "set_allowlist", set_allowlist)
+    pool = ConversationMachines(
+        await ready_platform(tmp_path),
+        prefix="heph-test",
+        cpus=1,
+        memory_mb=256,
+        idle_ttl_s=3600.0,
+        reap_interval_s=3600.0,
+        max_machines=4,
+        gate=gate,
+    )
+    return pool, fake, gate, updates
+
+
+class TestEgress:
+    async def test_a_networked_machine_boots_bound_to_the_gate_and_trusting_its_ca(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        pool, fake, gate, _ = await _gated(tmp_path, monkeypatch)
+
+        await _touch_use(pool, "conv-1", SPEC_B)
+
+        (machine,) = fake.machines
+        binding = machine.config.egress_interceptor
+        assert binding is not None and binding.address.startswith("127.0.0.1:")
+        assert gate.ca_pem.strip().splitlines()[1] in machine.commands[0][-1]
+        await pool.stop()
+        await gate.stop()
+
+    async def test_a_machine_without_network_has_no_gate(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        pool, fake, gate, _ = await _gated(tmp_path, monkeypatch)
+
+        await _touch_use(pool, "conv-1", SPEC_A)
+
+        assert fake.machines[0].config.egress_interceptor is None
+        assert "ca-certificates" not in fake.machines[0].commands[0][-1]
+        await gate.stop()
+
+    async def test_a_changed_allowlist_reaches_the_running_machine(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        pool, fake, gate, updates = await _gated(tmp_path, monkeypatch)
+        await _touch_use(pool, "conv-1", SPEC_B)
+
+        await _touch_use(pool, "conv-1", SPEC_C)
+
+        assert len(fake.machines) == 1 and not fake.machines[0].deleted
+        assert updates == [("heph-test-c-conv-1", ("example.com", "pypi.org"))]
+        await _touch_use(pool, "conv-1", SPEC_C)
+        assert len(updates) == 1
+        await gate.stop()
+
+    async def test_an_allowlist_the_machine_refuses_live_restarts_it(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        pool, fake, gate, _ = await _gated(tmp_path, monkeypatch, live=False)
+        await _touch_use(pool, "conv-1", SPEC_B)
+
+        await _touch_use(pool, "conv-1", SPEC_C)
+
+        assert len(fake.machines) == 2 and fake.machines[0].deleted
+        await gate.stop()
+
+    async def test_going_online_restarts_the_machine(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        pool, fake, gate, updates = await _gated(tmp_path, monkeypatch)
+        await _touch_use(pool, "conv-1", SPEC_A)
+
+        await _touch_use(pool, "conv-1", SPEC_B)
+
+        assert len(fake.machines) == 2 and updates == []
+        await gate.stop()
 
 
 class TestRestart:

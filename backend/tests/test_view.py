@@ -29,6 +29,7 @@ from runs import EventBody, Run, RunStream
 from services.artifacts import ArtifactStore
 from services.home.scratch import ScratchDirs
 from services.vm import PreviewHandle, Previews, VMError
+from services.vm.egress import EgressRules
 from services.vm.machines import MachineSpec
 from services.workspace_history import (
     SnapshotView,
@@ -56,9 +57,16 @@ class FakeManager:
         self.stopped: list[str] = []
 
     async def start(
-        self, key: str, spec: MachineSpec, *, working_dir: str, command: list[str], port: int
+        self,
+        key: str,
+        spec: MachineSpec,
+        *,
+        working_dir: str,
+        command: list[str],
+        port: int,
+        rules: EgressRules | None = None,
     ) -> PreviewHandle:
-        del spec, working_dir
+        del spec, working_dir, rules
         self.started.append((key, tuple(command), port))
         if self.fail:
             raise VMError("address already in use")

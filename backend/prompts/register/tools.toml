@@ -192,19 +192,7 @@ kind = "fact"
 
 [[boundary]]
 id = "B-432"
-text = "Once a domain is approved it stays reachable from your VM for the rest of this conversation, so run the failed code or command again rather than asking a second time."
-source = "tool.code_request_egress"
-kind = "fact"
-
-[[boundary]]
-id = "B-433"
-text = "The package registries and GitHub are allowed already, so you need this only for somewhere else."
-source = "tool.code_request_egress"
-kind = "fact"
-
-[[boundary]]
-id = "B-434"
-text = "This widens your VM only: a command run on the operator's host reaches what their installation allows, whatever you ask for here."
+text = "An approval lasts for the rest of this conversation and applies to your running VM at once, so run the failed command again rather than asking a second time."
 source = "tool.code_request_egress"
 kind = "fact"
 

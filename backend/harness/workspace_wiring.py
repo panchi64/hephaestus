@@ -42,6 +42,7 @@ from services.settings_store import SettingsStore, TurnTuning
 from services.task_list import ConversationTasks
 from services.traces import TraceStore
 from services.vm import ConversationMachines, Platform, Previews, ServicesMachine
+from services.vm.egress import EgressGate, UploadGrants
 from services.vm.target import machine_prefix
 from services.work_summaries import WorkSummaryService
 from services.worktree_switch import WorktreeSwitch
@@ -167,6 +168,10 @@ async def wire_workspace(
         "services-machine", start=services_machine.start, stop=services_machine.stop
     )
     state.scratch = ScratchDirs(settings.scratch_dir, excludes=settings.sandbox_walk_excludes)
+    upload_grants = UploadGrants()
+    gate = EgressGate(upload_grants)
+    # Registered before the machines, so it stops after them: no machine outlives its gate.
+    lifecycle.on_stop("egress-gate", gate.stop)
     machines = (
         ConversationMachines(
             platform,
@@ -176,11 +181,14 @@ async def wire_workspace(
             idle_ttl_s=settings.sandbox_session_idle_ttl_s,
             reap_interval_s=settings.sandbox_session_reap_interval_s,
             max_machines=settings.sandbox_max_sessions,
+            gate=gate,
         )
         if settings.sandbox_enabled and settings.vm_enabled
         else None
     )
     state.machines = machines
+    agent_capabilities.add(upload_grants)
+    agent_capabilities.add(gate)
     state.previews = None
     if machines is not None:
         await lifecycle.start("conversation-machines", start=machines.start, stop=machines.stop)
