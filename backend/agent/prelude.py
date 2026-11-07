@@ -353,7 +353,7 @@ async def prepare_turn(
         if not text:
             continue
         context_texts.append(text)
-        announce_injection(run, contributor_id(provider), text, "prompt")
+        announce_injection(run, contributor_id(provider), text, "prompt", standing=True)
     # First in the tail, never ahead of the prompt, so the chassis tail stays a suffix
     # (`services/chassis_tail`). Read, not taken: the engine
     # takes it once the turn is recorded, so a prelude that fails here leaves it for the retry.

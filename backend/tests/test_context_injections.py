@@ -27,12 +27,16 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.usage import RequestUsage
 
+from agent.emit import ChassisEvent
 from agent.injections import (
     AnnounceInjections,
+    InjectionLedger,
     announce_injection,
     contributor_id,
     injected_tokens,
+    injection_body,
 )
+from agent.translate import on_chassis_event
 from runs import INJECTED_TEXT_LIMIT, ContextInjected, Run, RunStream
 from services.conversations import last_request_usage
 from tools import PromptContextRequest, RunDeps
@@ -191,6 +195,41 @@ async def test_a_block_inside_the_cap_is_carried_whole_and_says_so():
     assert injected.text == "Today is Sunday, August 30, 2026."
     assert injected.truncated is False
     assert injected.placement == "instructions"
+
+
+def test_the_ledger_reports_a_block_only_when_its_text_changes():
+    ledger = InjectionLedger()
+    assert ledger.changed("t1", "date", "Saturday") is True
+    assert ledger.changed("t1", "date", "Saturday") is False
+    assert ledger.changed("t2", "date", "Saturday") is True
+    assert ledger.changed("t1", "date", "Sunday") is True
+
+
+def test_the_ledger_forgets_its_oldest_threads_past_its_limit():
+    ledger = InjectionLedger(limit=2)
+    _ = ledger.changed("t1", "date", "x")
+    _ = ledger.changed("t2", "date", "x")
+    _ = ledger.changed("t3", "date", "x")
+    assert ledger.changed("t1", "date", "x") is True
+
+
+async def test_a_standing_block_shows_once_per_thread_until_it_changes():
+    def thread_run() -> Run:
+        return Run(
+            id="r", kind="chat", owner_id="operator", stream=RunStream(), conversation_id="t-led"
+        )
+
+    first, second, third = thread_run(), thread_run(), thread_run()
+    _ = on_chassis_event(ChassisEvent(body=injection_body("date", "Sat", "instructions")), first)
+    _ = on_chassis_event(ChassisEvent(body=injection_body("date", "Sat", "instructions")), second)
+    announce_injection(third, "tasks", "1. a", "prompt", standing=True)
+    announce_injection(third, "tasks", "1. a", "prompt", standing=True)
+    announce_injection(third, "command", "/review", "prompt")
+    announce_injection(third, "command", "/review", "prompt")
+
+    assert [i.contributor for i in _injections(first)] == ["date"]
+    assert _injections(second) == []
+    assert [i.contributor for i in _injections(third)] == ["tasks", "command", "command"]
 
 
 async def test_where_it_landed_travels_with_it():

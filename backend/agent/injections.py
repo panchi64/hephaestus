@@ -26,6 +26,14 @@ the turn's real work under a fivefold echo of its preamble. What is *not* dedupl
 a contributor whose text changed mid-turn — a task list that grew a task genuinely is
 a new injection, and seeing it arrive is the point.
 
+**A standing block is announced once per thread until it changes.** The named
+instruction providers (the date, the skill and memory catalogs) and the manifests' prompt
+contexts resolve to the same text turn after turn; a row for each on every message is
+noise. :data:`LEDGER` keeps, per thread and contributor, the digest last announced, so
+the date shows once a day and a task list shows when it changes. It is in memory only: after
+a restart each block is announced once more. Per-turn blocks (a command's expansion, file
+references, the stop notice) are always announced.
+
 **The dedup key is a digest, never the block itself.** The capability lives as long as the
 agent does — and a turn parked for approval holds it for as long as the operator takes to
 answer — so a key built from the full text would pin one retained copy of every distinct
@@ -37,6 +45,7 @@ thirty-odd bytes.
 from __future__ import annotations
 
 import hashlib
+from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import override
@@ -104,12 +113,50 @@ def injection_body(contributor: str, text: str, placement: InjectionPlacement) -
     )
 
 
+class InjectionLedger:
+    """The digest of the block each thread was last shown from each standing contributor."""
+
+    def __init__(self, limit: int = 4096) -> None:
+        self._limit: int = limit
+        self._last: OrderedDict[tuple[str, str], str] = OrderedDict()
+
+    def changed(self, thread: str, contributor: str, text: str) -> bool:
+        """Whether ``text`` differs from what ``thread`` was last shown, recording it."""
+        key = (thread, contributor)
+        digest = _digest(text)
+        unchanged = self._last.get(key) == digest
+        self._last[key] = digest
+        self._last.move_to_end(key)
+        while len(self._last) > self._limit:
+            _ = self._last.popitem(last=False)
+        return not unchanged
+
+
+LEDGER = InjectionLedger()
+
+
+def new_to_thread(run: Run, body: ContextInjected) -> bool:
+    """Whether a standing block is worth a row on ``run``: always outside a thread."""
+    if run.conversation_id is None:
+        return True
+    return LEDGER.changed(run.conversation_id, body.contributor, body.text)
+
+
 def announce_injection(
-    run: Run, contributor: str, text: str, placement: InjectionPlacement
+    run: Run,
+    contributor: str,
+    text: str,
+    placement: InjectionPlacement,
+    *,
+    standing: bool = False,
 ) -> None:
     """Put one contribution on the run's stream directly — the pre-run path, for a
-    contributor that resolves before the agent exists to emit through."""
-    _ = run.emit(injection_body(contributor, text, placement))
+    contributor that resolves before the agent exists to emit through. A ``standing``
+    block is skipped when the thread was already shown this text."""
+    body = injection_body(contributor, text, placement)
+    if standing and not new_to_thread(run, body):
+        return
+    _ = run.emit(body)
 
 
 @dataclass

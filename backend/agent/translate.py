@@ -44,6 +44,7 @@ from core.serde import jsonable
 from runs import (
     AnswerDelta,
     CitationAdded,
+    ContextInjected,
     PreparingCall,
     Run,
     StepCompleted,
@@ -66,6 +67,7 @@ from .emit import (
     OverheadMeasured,
     PrefixWatched,
 )
+from .injections import new_to_thread
 from .meta import FirstTokenTimeout, LoopBreaker
 
 #: Snippet length on the wire. A citation is a pointer for recognising the source; the full
@@ -129,7 +131,15 @@ def on_chassis_event(event: object, run: Run) -> bool:
     (``ModelRequestNode``). Everything else falls through to the handlers below.
     """
     if isinstance(event, RunEventEmitted | ChassisEvent):
-        _ = run.emit(event.body)
+        body = event.body
+        # Instruction blocks are the standing ones; the per-turn ones arrive by the prelude.
+        if (
+            isinstance(body, ContextInjected)
+            and body.placement == "instructions"
+            and not new_to_thread(run, body)
+        ):
+            return True
+        _ = run.emit(body)
         return True
     if isinstance(event, OverheadMeasured):
         run.context_overhead = event.overhead
