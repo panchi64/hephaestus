@@ -44,7 +44,7 @@ def test_calibration_samples_raise_nothing(reply: str) -> None:
 
 def test_the_prompt_examples_raise_nothing_and_match_the_doc() -> None:
     replies = _quoted(EXAMPLES)
-    assert len(replies) == 4
+    assert len(replies) == 5
     doc = VOICE_DOC.read_text()
     for reply in replies:
         assert lint_reply(reply) == [], reply
