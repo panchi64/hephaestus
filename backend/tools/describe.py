@@ -53,7 +53,7 @@ from pydantic import JsonValue
 from pydantic_ai import AbstractToolset, Tool, ToolDefinition
 
 from .deps import RunDeps
-from .descriptions import ARG_TEXT, TOOL_TEXT
+from .descriptions import ARG_TEXT, TOOL_LEAD, TOOL_TEXT
 
 #: The whole description when a docstring had both a summary and a ``Returns:`` section.
 _SUMMARY_AND_RETURNS = re.compile(
@@ -260,6 +260,9 @@ def describe_text(
     stripped = TOOL_TEXT.get(name) or strip_docstring_xml(description)
     if not stripped:
         return stripped
+    lead = TOOL_LEAD.get(name)
+    if lead is not None and not stripped.startswith(lead):
+        stripped = f"{lead}\n\n{stripped}"
     return prefix_references(stripped, names_by_category, category_of(name, names_by_category))
 
 

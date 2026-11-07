@@ -101,6 +101,28 @@ Lists a folder's entries with their type and size. To find files by name across 
 tree, use `files_find_files`.""",
 }
 
+_ACTS_AS_OPERATOR = "Acts as the operator in their signed-in browser, so it asks them first."
+
+#: Sentences put ahead of a tool's own description: what this platform adds to a harness
+#: tool whose text is otherwise the library's.
+TOOL_LEAD: Mapping[str, str] = {
+    "browse_navigate": (
+        "The browser is the operator's, signed in. An address the operator, a search or an "
+        "opened page didn't give you asks them first."
+    ),
+    **{
+        f"browse_{name}": _ACTS_AS_OPERATOR
+        for name in (
+            "click",
+            "type_text",
+            "press_key",
+            "select_option",
+            "execute_js",
+            "handle_next_dialog",
+        )
+    },
+}
+
 ARG_TEXT: Mapping[str, Mapping[str, str]] = {
     "shell_run_command": {
         "command": "The command, as you would type it in a terminal.",

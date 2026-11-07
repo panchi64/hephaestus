@@ -35,6 +35,7 @@ from tools.describe import (
     strip_docstring_xml,
     strip_schema_leaks,
 )
+from tools.descriptions import TOOL_LEAD
 
 from ._helpers import full_tool_categories
 from ._json import arr, obj, parse_json, s
@@ -367,7 +368,7 @@ def test_describe_is_idempotent():
         },
     )
     once = describe(tool_def, NAMES)
-    assert once.description == "Use `browse_snapshot`."
+    assert once.description == f"{TOOL_LEAD['browse_click']}\n\nUse `browse_snapshot`."
     assert describe(once, NAMES) == once
 
 
