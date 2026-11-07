@@ -807,3 +807,9 @@ kind = "earned"
 principle = "state"
 why = "Redoing work that already landed recurred under the principle alone; this is the point of use, beside the listing that shows what landed."
 evidence = ["H-032"]
+
+[[boundary]]
+id = "B-542"
+text = "This command was not run: your computer is unavailable right now, and commands run nowhere else."
+source = "tools.shell.NOT_IN_VM"
+kind = "fact"
