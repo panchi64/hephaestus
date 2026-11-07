@@ -46,8 +46,13 @@ export function SubagentApproval(props: {
             : [...prev, approvalFromEvent(event)],
         );
       }
-      // The replay carries both frames for approvals settled in an earlier park of the same run.
-      if (event.type === "tool.completed") {
+      // A decided call is no longer a request, though it may still be running; the replay
+      // also carries these frames for approvals settled in an earlier park of the run.
+      if (
+        event.type === "approval.decided" ||
+        event.type === "tool.completed" ||
+        event.type === "tool.failed"
+      ) {
         setApprovals((prev) =>
           prev.filter((a) => a.toolCallId !== event.tool_call_id),
         );

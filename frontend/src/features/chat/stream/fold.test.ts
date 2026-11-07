@@ -779,6 +779,33 @@ describe("a parked approval's cautions and replay", () => {
     ).toEqual(["t2"]);
   });
 
+  const started = (name: string, toolCallId = "t1"): RunEvent => ({
+    type: "tool.started",
+    seq: ++seq,
+    ts: "",
+    tool_call_id: toolCallId,
+    name,
+    args: { command: "ls" },
+  });
+
+  const phaseOf = (messages: ChatMessage[]) => {
+    const block = blocks(messages, "host_command")?.[0];
+    return block?.kind === "host_command" ? block.command.phase : undefined;
+  };
+
+  test("a terminal a grant already cleared runs without asking", () => {
+    const h = harness(turn());
+    h.fold(started("shell_run_command"));
+    expect(phaseOf(h.messages)).toBe("running");
+  });
+
+  test("a terminal that needs the operator waits on them", () => {
+    const h = harness(turn());
+    h.fold(started("shell_run_command"));
+    h.fold(asked("shell_run_command"));
+    expect(phaseOf(h.messages)).toBe("pending");
+  });
+
   test("a decided terminal leaves pending for the operator's verdict", () => {
     const h = harness(turn());
     h.fold(asked("shell_run_command"));

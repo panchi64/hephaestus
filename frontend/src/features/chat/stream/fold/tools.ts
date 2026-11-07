@@ -40,9 +40,11 @@ export function foldTools(ev: RunEvent, c: FoldContext): boolean {
   const { patchById, setMessages } = deps;
   switch (ev.type) {
     case "tool.started":
-      // Terminal tools come from the table (`ToolEntry.terminal`). tool.started fires
-      // before approval.required, so this seeds the pending terminal. A script's call
-      // nests on its card as a compact row, never a terminal.
+      // Terminal tools come from the table (`ToolEntry.terminal`). A script's call nests
+      // on its card as a compact row, never a terminal. A new terminal is seeded running:
+      // a call a grant or the level already cleared gets no `approval.required`, and one
+      // seeded pending would sit as an approval prompt for its whole run.
+      // `approval.required`, which follows when the operator is needed, makes it pending.
       if (!ev.parent_tool_call_id && isTerminalTool(ev.name)) {
         patchById(assistantId, (m) => {
           const at = m.blocks?.findIndex(
@@ -52,6 +54,7 @@ export function foldTools(ev: RunEvent, c: FoldContext): boolean {
               b.tool.id === ev.tool_call_id,
           );
           dropPreparing(m, ev.tool_call_id);
+          const seeded = findHost(m, ev.tool_call_id) !== undefined;
           upsertHost(
             m,
             ev.tool_call_id,
@@ -60,6 +63,7 @@ export function foldTools(ev: RunEvent, c: FoldContext): boolean {
               command:
                 typeof ev.args.command === "string" ? ev.args.command : "",
               explanation: commandReason(ev.args),
+              ...(seeded ? {} : { phase: "running" as const }),
             },
             at === undefined || at < 0 ? undefined : at,
           );
