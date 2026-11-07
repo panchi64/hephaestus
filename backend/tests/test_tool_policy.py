@@ -187,7 +187,6 @@ _PINNED_CATALOG = {
     "tasks_write",
     "vault_get_entry",
     "vault_list_entries",
-    "view_close",
     "view_show",
     "web_fetch",
     "web_search",

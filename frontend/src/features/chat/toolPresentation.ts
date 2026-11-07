@@ -565,11 +565,6 @@ export const TOOLS: Record<string, ToolEntry> = {
     preparing: "Asking to list the vault",
   },
 
-  view_close: {
-    icon: "close",
-    label: "Close view",
-    preparing: "Closing the view",
-  },
   view_show: {
     icon: "panel-right",
     label: "Show view",

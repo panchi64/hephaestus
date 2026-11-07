@@ -118,7 +118,6 @@ _CORE: Mapping[Reach, frozenset[str]] = {
             "skills_create",
             "skills_edit",
             "tasks_write",
-            "view_close",
             "view_show",
         }
     ),

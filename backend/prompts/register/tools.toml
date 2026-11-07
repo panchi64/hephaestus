@@ -516,18 +516,6 @@ source = "tool.vault_list_entries"
 kind = "fact"
 
 [[boundary]]
-id = "B-499"
-text = "A new `view_show` with `serve` replaces the running server on its own, so you do not need this before showing a new one."
-source = "tool.view_close"
-kind = "fact"
-
-[[boundary]]
-id = "B-500"
-text = "The saved versions stay in the View; only the server goes."
-source = "tool.view_close"
-kind = "fact"
-
-[[boundary]]
 id = "B-501"
 text = "Each call records a new version, so show meaningful milestones rather than every small edit."
 source = "tool.view_show"

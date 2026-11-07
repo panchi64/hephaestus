@@ -188,6 +188,7 @@ def view_toolset() -> FunctionToolset[RunDeps]:
         serve: list[str] | None = None,
         port: int | None = None,
         path: str | None = None,
+        stop: bool = False,
     ) -> str:
         """Shows the operator something you built in this conversation's View: a panel
         beside the chat that keeps every version you show, so they can step back and
@@ -212,6 +213,8 @@ def view_toolset() -> FunctionToolset[RunDeps]:
           by relative URL, because the View serves it
           under a path of its own and a root-relative `/app.js` misses. If its root
           would show a directory listing, pass `path` for the entry page (`index.html`).
+        - `stop=true`: stops the live server, when the operator is done with it or asks.
+          The saved versions stay. A new `serve` replaces a running server on its own.
 
         Returns a short confirmation, or the reason it could not show the result: a
         missing file, or the server's own log when it exited without serving.
@@ -222,35 +225,32 @@ def view_toolset() -> FunctionToolset[RunDeps]:
             serve: The server's argv, one list item per argument.
             port: The port the server listens on. Required with `serve`.
             path: The page to open on the live server, relative to its root.
+            stop: Stop the live server instead of showing something.
         """
-        if (file is None) == (serve is None):
+        if (file is not None) + (serve is not None) + stop != 1:
             raise ModelRetry(
                 render_tool_error(
-                    "pass exactly one of `file` or `serve`",
-                    hints=["`file` shows a file you made; `serve` runs a live server"],
+                    "pass exactly one of `file`, `serve` or `stop`",
+                    hints=[
+                        "`file` shows a file you made; `serve` runs a live server; "
+                        + "`stop` ends it"
+                    ],
                 )
             )
+        if stop:
+            return await _stop_live(ctx)
         if serve is not None:
             return await _show_live(ctx, serve, port, path, title)
         assert file is not None  # narrowed by the exactly-one check above
         return await _show_file(ctx, file, title)
 
-    @toolset.tool
-    async def close(ctx: RunContext[RunDeps]) -> str:
-        """Stops the live server shown in this conversation's View, if one is running.
-
-        Use it when the operator is done with the running app or asks you to stop it.
-        The saved versions stay in the View; only the server goes. A new `view_show`
-        with `serve` replaces the running server on its own, so you do not need this
-        before showing a new one.
-        """
-        previews = ctx.deps.caps.get_optional(Previews)
-        if previews is None:
-            return "The live view is unavailable — your computer isn't available right now."
-        await previews.stop(ctx.deps.workspace_key)
-        _ = await ctx.emit(
-            RunEventEmitted(body=ViewLiveStopped(conversation_id=ctx.deps.scratch_key))
-        )
-        return "Stopped the live view."
-
     return toolset
+
+
+async def _stop_live(ctx: RunContext[RunDeps]) -> str:
+    previews = ctx.deps.caps.get_optional(Previews)
+    if previews is None:
+        return "The live view is unavailable — your computer isn't available right now."
+    await previews.stop(ctx.deps.workspace_key)
+    _ = await ctx.emit(RunEventEmitted(body=ViewLiveStopped(conversation_id=ctx.deps.scratch_key)))
+    return "Stopped the live view."

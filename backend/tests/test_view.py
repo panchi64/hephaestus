@@ -4,8 +4,8 @@
 ``view.snapshot``; ``view_show(serve=…, port=…, path=…)`` runs the live head, emits
 ``view.live`` with the entry path baked into the url (so a static server's root no
 longer renders a directory listing), and *also* overlays a fresh version
-(``view.snapshot``) so the head has comparable code behind it; ``view_close`` emits
-``view.live.stopped``. Bad arg combinations retry; missing capabilities degrade
+(``view.snapshot``) so the head has comparable code behind it; ``view_show(stop=true)``
+emits ``view.live.stopped``. Bad arg combinations retry; missing capabilities degrade
 without an event.
 """
 
@@ -131,7 +131,7 @@ def _close_then_finish() -> _StreamFn:
         if _settled(messages):
             yield "done"
         else:
-            yield {0: DeltaToolCall(name="view_close", json_args="{}")}
+            yield {0: DeltaToolCall(name="view_show", json_args='{"stop": true}')}
 
     return stream_fn
 
