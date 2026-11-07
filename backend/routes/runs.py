@@ -299,13 +299,14 @@ async def approve_run(run_id: str, body: ApprovalDecisions, request: Request) ->
             ),
         )
 
-    # A once-only approval is the operator's alone, refused before anything below changes.
-    once = {
-        d.tool_call_id
+    # A once-only approval is the operator's alone, and so is one that replaces the call's
+    # arguments: nothing re-reads what the replacement reaches (an address no one showed
+    # the conversation, say). Refused before anything below changes.
+    if any(
+        d.approved
+        and (d.override_args is not None or is_once(parked.requests.metadata.get(d.tool_call_id)))
         for d in body.decisions
-        if d.approved and is_once(parked.requests.metadata.get(d.tool_call_id))
-    }
-    if once:
+    ):
         deps.require_operator(request)
 
     # Rendered from the parked arguments, not client prose: the client names the options

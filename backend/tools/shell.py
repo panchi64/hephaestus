@@ -17,6 +17,7 @@ from pydantic_ai_harness import LLM_API_KEY_ENV_PATTERNS
 from pydantic_ai_harness.shell import ShellToolset
 
 from services.home.git_watch import NestedRepoGuard
+from services.home.workspace import HomeWorkspace
 from services.projects.worktree import WorktreeBusyError
 from services.vm.egress import EgressGate
 
@@ -30,6 +31,16 @@ _MAX_LOG_BYTES = 100_000_000
 
 #: The tools that start something new, so a checkpoint is taken first.
 _STARTING_TOOLS = frozenset({"run_command", "start_command"})
+
+NOT_IN_VM = (
+    "This command was not run: your computer is unavailable right now, and commands run "
+    "nowhere else."
+)
+
+
+def in_vm(ctx: RunContext[RunDeps]) -> bool:
+    """Whether this run's commands reach the conversation's VM and nothing else."""
+    return isinstance(ctx.workspace.backend, HomeWorkspace)
 
 
 class ShellCategory(ShellToolset[RunDeps]):
@@ -66,6 +77,10 @@ class ShellCategory(ShellToolset[RunDeps]):
         tool: ToolsetTool[RunDeps],
     ) -> object:
         if name in _STARTING_TOOLS:
+            # A command runs unasked because the VM bounds it, so one that would run
+            # anywhere else is refused rather than run.
+            if not in_vm(ctx):
+                return NOT_IN_VM
             await _checkpoint_home(ctx.deps)
         result = cast(object, await super().call_tool(name, tool_args, ctx, tool))
         notes = [*await _quarantine_notes(ctx.deps), *_egress_notes(ctx.deps)]
