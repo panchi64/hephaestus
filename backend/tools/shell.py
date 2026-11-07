@@ -35,13 +35,7 @@ from .code import exec_result
 from .deps import RunDeps
 from .home import checkpoint, resolve_run_home
 from .home_workspace import ENV_CHANGED, still_bounded
-
-#: Long enough for a real build or test suite; anything longer belongs in `start_command`.
-SHELL_TIMEOUT_S = 300.0
-
-#: What one result keeps, from the tail; a larger result is spilled to a file
-#: (``tools/spill.py``).
-SHELL_MAX_OUTPUT_CHARS = 100_000
+from .limits import SHELL_MAX_OUTPUT_CHARS, SHELL_TIMEOUT_S
 
 #: A background command's log is emptied past this, so one that logs without end cannot
 #: fill the disk it shares with the thread's files.

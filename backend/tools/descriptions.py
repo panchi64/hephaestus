@@ -1,0 +1,116 @@
+"""The model-facing text of the harness tools this catalog offers.
+
+``pydantic_ai_harness`` writes one-line docstrings for a generic workspace. These replace
+them with what the tool does here: where it runs, what the operator sees, the limits a
+call meets and how to work past them. Our own tools carry the same kind of text in their
+docstrings. ``tools/describe.py`` applies both maps, so the agent and the settings catalog
+read the same words.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+
+from .limits import READ_PAGE_CHARS, SHELL_MAX_OUTPUT_CHARS, SHELL_TIMEOUT_S
+
+_PATHS = (
+    "`~/projects/<name>/…`, `~/worktrees/<name>/…`, `~/scratch/…`, or relative to this "
+    + "conversation's own folder."
+)
+
+TOOL_TEXT: Mapping[str, str] = {
+    "shell_run_command": f"""\
+Runs a shell command in your computer, a Linux VM, and returns its output and exit code.
+
+Your projects and worktrees are mounted live: a file you change here is the operator's \
+file, and they see it in their editor as it lands. The working directory carries over \
+between the commands of a turn, so `cd` into a project once. Environment variables and \
+shell state do not; set them in the same command.
+
+Use it for anything a terminal does: tests and builds, git, installing packages (`pip \
+install`, `npm install`, `uv add`; system packages through `sudo apt-install <name>`, \
+which takes package names alone), formatting, inspecting processes, one-off scripts. \
+Prefer the file tools for reading and editing files: the operator sees each edit as a \
+diff.
+
+- Chain dependent steps with `&&`. Independent commands can go out as parallel calls.
+- A command is stopped after `timeout_seconds` (default {SHELL_TIMEOUT_S:.0f}). For \
+anything that keeps running (a dev server, a watcher, a long build), use \
+`shell_start_command`.
+- Output past {SHELL_MAX_OUTPUT_CHARS:,} characters keeps its tail. A long result is saved \
+to a file under `~/scratch`, and you get its start, its end and the path.
+- The network reaches package registries and source hosts. For any other host, ask with \
+`code_request_egress`.""",
+    "shell_start_command": """\
+Starts a command in the background and returns its id at once.
+
+Use it for dev servers, watchers, long builds and test suites you want to keep working \
+beside. Read its output with `shell_check_command` and end it with `shell_stop_command`, \
+which also removes its logs. A server you start can be shown to the operator with \
+`view_show`. Background commands end when the VM is reclaimed after a long idle stretch.""",
+    "shell_check_command": f"""\
+Returns a background command's status, its exit code once it has one, and the last \
+{SHELL_MAX_OUTPUT_CHARS:,} characters of its output.
+
+Polling in a tight loop wastes turns: do other work and check back, or wait for a \
+specific line with an `until` loop in `shell_run_command`.""",
+    "shell_stop_command": """\
+Stops a background command started with `shell_start_command`, and everything it \
+spawned, and returns its final output.""",
+    "files_read_file": f"""\
+Reads a file and returns it with line numbers and its hash. Images and PDFs come back as \
+content you can see.
+
+- One call returns a page of at most {READ_PAGE_CHARS:,} characters. For more, pass \
+`offset` (0-based line) and `limit`; the result says where to continue.
+- Read several files at once with parallel calls.
+- Paths: {_PATHS}""",
+    "files_edit_file": """\
+Replaces exact text in a file. Each `old_text` must occur exactly once: include enough \
+surrounding lines to make it unique. The operator sees each edit as a diff, and the file \
+updates live in their editor.
+
+- Pass one `old_text`/`new_text` pair, or several as `replacements`, applied in order; \
+the file is written once all of them match.
+- Copy indentation exactly as it follows the line-number prefix, and leave the prefix out.
+- Prefer several small precise edits to rewriting a file.
+- When the operator may be editing the same file, pass the hash from your last read as \
+`expected_hash`: if the file changed since, the edit is refused and you read it again.""",
+    "files_write_file": """\
+Creates a file, or replaces an existing one entirely. Parent folders are created as \
+needed.
+
+Use `files_edit_file` to change part of a file. Documentation or summary files nobody \
+asked for belong in your reply instead. When replacing a file the operator may be \
+editing, pass the hash from your last read as `expected_hash`.""",
+    "files_search_files": """\
+Searches file contents for a regular expression and returns matching lines as \
+`path:line:text`.
+
+Use it to find where something is defined or used before reading files. Narrow with \
+`path` and `include_glob` (`*.ts`, `src/*.py`). A capped result says so; narrow the \
+search rather than reading more.""",
+    "files_find_files": """\
+Finds files by name with a glob `pattern` (`*.py`, `**/*.test.ts`), relative to `path`. \
+For content, use `files_search_files`.""",
+    "files_list_directory": """\
+Lists a folder's entries with their type and size. To find files by name across a \
+tree, use `files_find_files`.""",
+}
+
+ARG_TEXT: Mapping[str, Mapping[str, str]] = {
+    "shell_run_command": {
+        "command": "The command, as you would type it in a terminal.",
+        "timeout_seconds": f"Seconds before the command is stopped. Default {SHELL_TIMEOUT_S:.0f}.",
+    },
+    "files_search_files": {
+        "include_glob": (
+            "Only search files matching this glob, read from `path`: `inventory.py` or "
+            + "`*.py` matches that name at any depth, `src/*.py` anything under `src`."
+        ),
+    },
+    **{
+        f"files_{tool}": {"path": f"Paths: {_PATHS}"}
+        for tool in ("read_file", "write_file", "edit_file")
+    },
+}

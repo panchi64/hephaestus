@@ -112,8 +112,9 @@ CATALOG_CEILING_CHARS = 136_000
 #: from 92k for the voice rewrite of every tool description and the memory catalog's two
 #: tools; then from 124k for `read_file`'s `BinaryContent` return type; then from 127k when
 #: the built-in groups stopped being dormant, since `run_code` lists the signature of every
-#: tool on the fresh request and they joined it.
-CORPUS_CEILING_CHARS = 140_000
+#: tool on the fresh request and they joined it; then from 140k for the shell and file
+#: tools' own descriptions (``tools/descriptions.py``), which replaced the library's one-liners.
+CORPUS_CEILING_CHARS = 146_000
 
 
 def _dormant_categories() -> tuple[str, ...]:

@@ -65,6 +65,7 @@ from services.browser import BrowserSessionManager
 
 from .deps import RunDeps
 from .emit import RunEventEmitted
+from .provenance import require_seen
 from .rebound import ReboundToolset
 
 #: The tools the category contributes, unprefixed — the harness's own set. Written out so
@@ -155,6 +156,9 @@ class BrowserToolset(ReboundToolset):
         ctx: RunContext[RunDeps],
         tool: ToolsetTool[RunDeps],
     ) -> object:
+        url = tool_args.get("url")
+        if name == "navigate" and isinstance(url, str):
+            await require_seen(ctx, url)
         result = await super().call_tool(name, tool_args, ctx, tool)
         if name != "screenshot" or ctx.tool_call_id is None:
             return result

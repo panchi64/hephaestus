@@ -31,7 +31,8 @@ from runs import Run, RunStream
 from services.home.scratch import HostFiles, ScratchDirs
 from tools import RunDeps
 from tools.code_mode_marks import RUN_CODE
-from tools.files import READ_PAGE_CHARS, files_toolset
+from tools.files import files_toolset
+from tools.limits import READ_PAGE_CHARS
 
 LIMIT = 1000
 BIG = "".join(f"line {i:04d}\n" for i in range(400))

@@ -372,6 +372,36 @@ def test_describe_is_idempotent():
     assert describe(once, NAMES) == once
 
 
+#: Each core tool's opening sentence. A later rewrite that drops a tool's how-to back to a
+#: one-liner, or a harness upgrade whose docstring wins over ours, fails here.
+OPENINGS = {
+    "shell_run_command": "Runs a shell command in your computer, a Linux VM,",
+    "shell_start_command": "Starts a command in the background and returns its id at once.",
+    "shell_check_command": "Returns a background command's status,",
+    "shell_stop_command": "Stops a background command started with `shell_start_command`,",
+    "files_read_file": "Reads a file and returns it with line numbers and its hash.",
+    "files_edit_file": "Replaces exact text in a file.",
+    "files_write_file": "Creates a file, or replaces an existing one entirely.",
+    "files_search_files": "Searches file contents for a regular expression",
+    "files_find_files": "Finds files by name with a glob `pattern`",
+    "files_list_directory": "Lists a folder's entries with their type and size.",
+    "web_search": "Searches the web and returns up to `limit` ranked results,",
+    "web_fetch": "Fetches one web page, renders it, and returns its main content as Markdown.",
+    "plan_enter": "Switches this conversation into plan mode,",
+}
+
+
+async def test_each_core_tool_opens_with_its_own_how_to():
+    offered = await _offered()
+    for name, opening in OPENINGS.items():
+        assert _flatten(offered[name].description or "").startswith(opening), name
+
+
+async def test_the_shell_timeout_is_described_with_its_real_default():
+    run = _schema((await _offered())["shell_run_command"])
+    assert "Default 300." in s(_at(run, "properties", "timeout_seconds", "description"))
+
+
 def test_describe_text_matches_what_describe_puts_on_the_definition():
     assert describe_text("browse_click", _XML_DOCSTRING, NAMES) == (
         describe(ToolDefinition(name="browse_click", description=_XML_DOCSTRING), NAMES).description

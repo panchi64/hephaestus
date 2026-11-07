@@ -26,6 +26,7 @@ from services.searxng import ManagedSearxng
 from services.settings_store import SettingsStore
 from services.vm import ServicesMachine
 from services.webfetch import BrowserFetcher, ManagedBrowser, WebDistiller
+from services.webfetch.provenance import UrlProvenance
 from tools.search import web_toolset
 
 
@@ -134,9 +135,10 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
         network_tools=ctx.network_tools,
     )
     await ctx.lifecycle.start("offline", start=offline.start, stop=offline.stop)
+    provenance = UrlProvenance()
     return FeatureRuntime(
-        services=(searxng, search, browser, fetcher, offline),
-        capabilities=(search, fetcher, offline),
+        services=(searxng, search, browser, fetcher, offline, provenance),
+        capabilities=(search, fetcher, offline, provenance),
         state={
             "searxng": searxng,
             "web_client": web_client,

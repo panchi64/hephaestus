@@ -127,12 +127,9 @@ def plan_toolset() -> FunctionToolset[RunDeps]:
         """Switches this conversation into plan mode, where you investigate and write a
         plan for the operator to approve before anything changes.
 
-        Use it for work that is large, ambiguous or expensive to get wrong: a change
-        across several files, anything that rewrites or deletes what the operator has, a
-        request you can read more than one way, a choice between designs they would want
-        a say in. Call it before you start changing things, not halfway through. Skip it
-        for work you can simply do; a plan for a one-line fix only slows the operator
-        down.
+        Use it when the operator asks for a plan, or when a request is ambiguous in a way
+        only they can settle and acting on the wrong reading would waste a lot of work.
+        Ordinary large work goes ahead without it, with a task list.
 
         From the next step on, every tool that changes anything is withdrawn until the
         operator approves a plan. Read the code and the files, ask with
@@ -243,8 +240,8 @@ def plan_toolset() -> FunctionToolset[RunDeps]:
         )
         return (
             f"The operator approved this plan. The conversation is now at the {level} "
-            "level and its task list holds your steps. Carry the plan out now, marking "
-            "each task in_progress as you start it and completed as you finish it."
+            + "level and its task list holds your steps. Carry the plan out now, marking "
+            + "each task in_progress as you start it and completed as you finish it."
             + (f" The tasks' ids:{ids}" if ids else "")
         )
 

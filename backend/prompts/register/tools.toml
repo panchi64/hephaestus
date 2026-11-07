@@ -209,15 +209,22 @@ source = "tool.code_request_egress"
 kind = "fact"
 
 [[boundary]]
-id = "B-435"
-text = "The file is only written once every replacement has matched."
-source = "tool.files_edit_file"
+id = "B-539"
+text = "A capped result says so; narrow the search rather than reading more."
+source = "tool.files_search_files"
 kind = "fact"
 
 [[boundary]]
-id = "B-436"
-text = "Find files by glob pattern (name matching, not content search)."
-source = "tool.files_find_files"
+id = "B-540"
+text = "Documentation or summary files nobody asked for belong in your reply instead."
+source = "tool.files_write_file"
+kind = "preference"
+why = "A file the operator didn't ask for is clutter in their project, and the reply is where they read a summary."
+
+[[boundary]]
+id = "B-541"
+text = "Environment variables and shell state do not; set them in the same command."
+source = "tool.shell_run_command"
 kind = "fact"
 
 [[boundary]]
@@ -318,15 +325,11 @@ kind = "fact"
 
 [[boundary]]
 id = "B-452"
-text = "Call it before you start changing things, not halfway through."
+text = "Use it when the operator asks for a plan, or when a request is ambiguous in a way only they can settle and acting on the wrong reading would waste a lot of work."
 source = "tool.plan_enter"
-kind = "fact"
-
-[[boundary]]
-id = "B-453"
-text = "Skip it for work you can simply do; a plan for a one-line fix only slows the operator down."
-source = "tool.plan_enter"
-kind = "fact"
+kind = "preference"
+principle = "decision"
+why = "Plan mode always parks for the operator; entering it for work the agent can simply do turns initiative into a wait."
 
 [[boundary]]
 id = "B-454"
@@ -657,7 +660,7 @@ kind = "fact"
 
 [[boundary]]
 id = "B-507"
-text = "To click, fill a form, sign in or read a page that only appears after interaction, load the `browse` tools instead."
+text = "To click, fill a form, sign in or read a page that only appears after interaction, use the `browse` tools."
 source = "tool.web_fetch"
 kind = "fact"
 

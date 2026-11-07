@@ -22,6 +22,9 @@ A third problem is ours only in the sense that we chose the library: the harness
 them — while we run with subtasks off, so the runtime rejects every one of them. Schema
 the model is charged for and can only be punished for using is worse than no schema.
 
+The shell and file tools' text is replaced outright from ``tools/descriptions.py``: the
+library's generic one-liners say nothing of where they run or what the operator sees.
+
 One thing here goes the other way, and it is the only one: every tool is offered a
 ``narration`` property it never declared, so the work log can show the model's reason for a
 call beside the call's arguments (:data:`NARRATION_PROPERTY`). It is offered here and
@@ -50,6 +53,7 @@ from pydantic import JsonValue
 from pydantic_ai import AbstractToolset, Tool, ToolDefinition
 
 from .deps import RunDeps
+from .descriptions import ARG_TEXT, TOOL_TEXT
 
 #: The whole description when a docstring had both a summary and a ``Returns:`` section.
 _SUMMARY_AND_RETURNS = re.compile(
@@ -134,15 +138,6 @@ _PLAN_PROPERTY_TEXT: Mapping[tuple[str, str], str] = {
 _TASK_ARG_TEXT: Mapping[str, str] = {
     "items": "The complete ordered list, unchanged and finished tasks included.",
     "updates": "The status changes, applied in order.",
-}
-#: Arguments whose library text describes a path the wrapper rewrites (``tools/files.py``).
-_ARG_TEXT: Mapping[str, Mapping[str, str]] = {
-    "files_search_files": {
-        "include_glob": (
-            "Only search files matching this glob, read from `path`: `inventory.py` or "
-            + "`*.py` matches that name at any depth, `src/*.py` anything under `src`."
-        ),
-    },
 }
 
 
@@ -248,7 +243,7 @@ def strip_schema_leaks(name: str, schema: Mapping[str, JsonValue]) -> dict[str, 
         _strip_subtasks(out)
     arguments = out.get("properties")
     if isinstance(arguments, dict):
-        for argument, text in _ARG_TEXT.get(name, {}).items():
+        for argument, text in ARG_TEXT.get(name, {}).items():
             if isinstance(argument_schema := arguments.get(argument), dict):
                 argument_schema["description"] = text
     return out
@@ -262,7 +257,7 @@ def describe_text(
     """The description a tool is offered under — what the model reads, and, so that the
     operator deciding whether to allow a tool sees the same thing, what the settings
     catalog lists."""
-    stripped = strip_docstring_xml(description)
+    stripped = TOOL_TEXT.get(name) or strip_docstring_xml(description)
     if not stripped:
         return stripped
     return prefix_references(stripped, names_by_category, category_of(name, names_by_category))

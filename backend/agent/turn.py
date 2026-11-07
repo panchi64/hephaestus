@@ -43,11 +43,12 @@ from pydantic_ai.tools import DeferredToolApprovalResult
 from core.config import Settings
 from core.container import ServiceContainer
 from core.exceptions import ModelLoadError
-from runs import AnswerRetracted, LimitNotice, Run
+from runs import AnswerRetracted, LimitNotice, QueuedMessage, Run
 from runs.run import StopCause
 from services.conversations import ConversationBinding, ConversationStore
 from services.notifications import NotificationService
 from tools import NO_DISABLED_TOOLS, RunDeps
+from tools.provenance import observe_operator
 
 from .compaction_context import CompactionContext
 from .factory import TurnAgent
@@ -197,6 +198,13 @@ def _resume_point(messages: list[ModelMessage]) -> list[ModelMessage] | None:
     return history
 
 
+def _observe_queued(deps: RunDeps, queued: Sequence[QueuedMessage]) -> None:
+    """The operator's own steering messages; reports and notices are not theirs."""
+    for message in queued:
+        if message.source == "operator":
+            observe_operator(deps, message.text)
+
+
 async def drive_turn(
     run: Run,
     agent: TurnAgent,
@@ -242,6 +250,8 @@ async def drive_turn(
         ledger_prompt_message_id=ledger_prompt_message_id,
     )
     deps.reported = reported
+    if prompt is not None:
+        observe_operator(deps, prompt)
     usage_limits = _request_limits(max_requests)
     # Segments share one no-progress guard and usage accumulator, so a granted tool the
     # model keeps re-calling can't reset the guard by deferring on each hop.
@@ -277,6 +287,7 @@ async def drive_turn(
         # the store shares by reference, so appending would graft the steering text into the
         # operator's original bubble. Same invariant as `with_tail_context`.
         queued = run.drain_messages()
+        _observe_queued(deps, queued)
         if queued:
             node.request.parts = [
                 *node.request.parts,
@@ -451,6 +462,7 @@ async def drive_turn(
             # here, and a bare report would credit the operator with words they never read
             # in the history every later turn replays.
             pending = run.drain_messages()
+            _observe_queued(deps, pending)
             if pending:
                 message_history = messages + [
                     ModelRequest(parts=[UserPromptPart(injected_text(m))]) for m in pending

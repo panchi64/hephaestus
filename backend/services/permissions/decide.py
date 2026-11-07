@@ -142,9 +142,10 @@ def environment_clears(tool: str, env: AutoEnv) -> tuple[bool, str]:
 
     A classified read changes nothing. VM work is bounded by the VM, so it clears when the
     VM is up and the thread's home is known: the guest has no root, a checkout's `.git`
-    control files are watched and restored (``services/home/git_watch.py``), and each turn
-    is checkpointed. Only a classified name reads as a read: an unknown one resolves to the
-    class that reaches furthest (``tool_sensitivity``).
+    control files are mounted read-only, a nested repository is quarantined
+    (``services/home/git_watch.py``), and each turn is checkpointed. Only a classified
+    name reads as a read: an unknown one resolves to the class that reaches furthest
+    (``tool_sensitivity``).
     """
     if classified(tool) and sensitivity_of(tool) is Sensitivity.READ:
         return True, "it only reads"

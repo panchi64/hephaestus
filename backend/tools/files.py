@@ -60,13 +60,10 @@ from .home import (
     resolve_run_home,
     unmounted_project,
 )
+from .limits import READ_PAGE_CHARS
 from .run_home import home_of
 from .spill import UNTRUSTED_SUFFIX, is_untrusted_spill
 from .workspace import unavailable
-
-#: The most characters one ``read_file`` page returns, so a page of a long file, or of a
-#: saved tool result, cannot flood the context.
-READ_PAGE_CHARS = 40_000
 
 #: The tools that change a file, by their bare names.
 WRITE_TOOLS = frozenset({"write_file", "edit_file", "create_directory"})

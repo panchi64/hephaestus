@@ -39,6 +39,7 @@ from services.search import DedupeSets, SearchResults, SearchService
 from services.webfetch import BrowserFetcher, FetchedPage
 
 from .deps import RunDeps
+from .provenance import require_seen
 
 
 def _release(dedupe: DedupeSets, claim: str | None) -> None:
@@ -58,11 +59,12 @@ def web_toolset() -> FunctionToolset[RunDeps]:
         limit: int = 10,
         time_range: Literal["day", "week", "month", "year"] | None = None,
     ) -> SearchResults | str:
-        """Searches the public web and returns ranked results, each with a title, URL and
-        snippet, and `published` when the engine knows the page's date.
+        """Searches the web and returns up to `limit` ranked results, each with a title,
+        URL and snippet, and `published` when the engine knows the page's date.
 
         Use it for anything current, public or outside what you know for certain, and
-        check rather than answer from memory when a fact may have changed. For what the
+        check rather than answer from memory when a fact may have changed. A question
+        with several parts gets several searches, sent as parallel calls. For what the
         platform already holds (past conversations, memory, the operator's files), use
         `platform_search` instead.
 
@@ -107,9 +109,11 @@ def web_toolset() -> FunctionToolset[RunDeps]:
     ) -> FetchedPage | str:
         """Fetches one web page, renders it, and returns its main content as Markdown.
 
-        Use it to read a `web_search` result in full, or a URL the operator gave you. To
-        click, fill a form, sign in or read a page that only appears after interaction,
-        load the `browse` tools instead.
+        Use it to read a `web_search` result in full, a URL the operator gave you, or a
+        link on a page you already read. Any other address stops for the operator's
+        approval, which then covers its host for this conversation. To click, fill a
+        form, sign in or read a page that only appears after interaction, use the
+        `browse` tools.
 
         A long page comes back up to a fixed budget, ending in a truncation notice; call
         again with the same `url` and the `offset` the notice gives to read on. A page
@@ -131,6 +135,7 @@ def web_toolset() -> FunctionToolset[RunDeps]:
                 "web fetch is unavailable in this deployment",
                 hints=["answer from search results and what you know, and say so"],
             )
+        await require_seen(ctx, url)
         dedupe = ctx.deps.web_dedupe
         # `offset` is how a truncated page is continued, so a paging call is a different
         # read of the same URL rather than a repeat of one — and takes no key at all.
