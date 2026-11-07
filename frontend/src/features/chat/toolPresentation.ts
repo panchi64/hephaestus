@@ -526,6 +526,17 @@ export const TOOLS: Record<string, ToolEntry> = {
     preparing: "Asking for more tools",
   },
 
+  settings_read: {
+    icon: "settings",
+    label: "Settings",
+    preparing: "Reading the settings",
+  },
+  settings_change: {
+    icon: "settings",
+    label: "Change settings",
+    preparing: "Writing a settings change",
+  },
+
   shell_check_command: {
     icon: "terminal",
     label: "Check process",

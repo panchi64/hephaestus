@@ -179,6 +179,8 @@ _PINNED_CATALOG = {
     "routines_list",
     "routines_run_now",
     "routines_write",
+    "settings_change",
+    "settings_read",
     "shell_check_command",
     "shell_run_command",
     "shell_start_command",

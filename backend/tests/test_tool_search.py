@@ -49,6 +49,7 @@ DORMANT = {
     "mail": "the operator's email",
     "plugins": "the operator's published plugins",
     "routines": "schedule work to run later or on repeat",
+    "settings": "read the platform's settings",
     "vault": "the operator's stored secrets",
 }
 

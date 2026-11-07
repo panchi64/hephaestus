@@ -159,6 +159,8 @@ SENSITIVITY_CLASSES: Mapping[Sensitivity, frozenset[str]] = {
             # A spawned agent handing back its report. It ends the agent's own work and
             # reaches nothing past the agent that spawned it.
             "subagent_report",
+            # The settings the operator's own Settings screen shows; no secrets among them.
+            "settings_read",
             "tasks_read",
             # Retrieval over the network. The operator's machine and every service on it
             # are exactly as they were afterwards.
@@ -255,6 +257,9 @@ SENSITIVITY_CLASSES: Mapping[Sensitivity, frozenset[str]] = {
             # when it is called, and everything the box holds can once it has been —
             # which is the effect, and it is on the outside.
             "code_request_egress",
+            # Rebinding a model role can send every later conversation to another
+            # provider, which is an effect outside this machine.
+            "settings_change",
         }
     ),
     Sensitivity.SECRET: frozenset(
