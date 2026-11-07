@@ -364,6 +364,8 @@ Hierarchy comes from brightness, and hue is reserved for meaning (§1.3, §5). T
 
 Corners are **square.** The 1.0 system rounded controls to 3px and containers to 6px; the console register (1.2) resolved that contradiction in favour of the machined edge, and the two radius tokens are gone. Nothing takes a radius: buttons, inputs, chips, checkboxes, tabs, menus, panels, modals, popovers, toasts, rows, cells, state marks (square, not round dots) and count badges. Square is the absence of a radius, so it has no token. Outside icon glyphs (§9) and the work log's socket outlines (§8), the one curve left in the product is the scrollbar thumb.
 
+Every scroll container takes the `scrollbar-thin` utility (`ui/theme/styles/utilities.css`): a 6px bar, a `--line-strong` thumb that turns `--text-dim` on hover, and a transparent track. A scroller without it shows the platform's default bar.
+
 **Selection and hover are fills, not shapes.** Hover is the `surface-raised` fill and nothing else — no outline box, no radius, no accent. A selected row is `surface-raised` plus a 2px bright inset edge on its leading side (a tab: under it); a selected segmented cell is inverted. The edge is an inset shadow, so it costs no layout.
 
 ### Borders — the exception, not the default

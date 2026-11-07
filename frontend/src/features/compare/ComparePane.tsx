@@ -132,7 +132,7 @@ export function ComparePaneView(props: {
       <div
         ref={scrollEl}
         onScroll={onScroll}
-        class="min-h-0 flex-1 overflow-y-auto"
+        class="scrollbar-thin min-h-0 flex-1 overflow-y-auto"
       >
         <Show
           when={stream().messages.length}

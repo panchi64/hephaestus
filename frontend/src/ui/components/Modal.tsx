@@ -66,7 +66,7 @@ export function Modal(props: ModalProps): JSX.Element {
             </Show>
             <div
               class={cx(
-                "min-h-0 flex-1 overflow-auto",
+                "scrollbar-thin min-h-0 flex-1 overflow-auto",
                 local.padded !== false && "p-4",
               )}
             >

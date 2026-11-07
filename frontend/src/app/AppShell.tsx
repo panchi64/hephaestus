@@ -106,7 +106,7 @@ export function AppShell(props: { children: JSX.Element }): JSX.Element {
               away from a broken screen clears the error. */}
           <main
             class={cx(
-              "h-full overflow-y-auto px-6",
+              "scrollbar-thin h-full overflow-y-auto px-6",
               // The top and bottom insets are the ones a self-framing screen takes
               // back — see `isFlushRoute`. Everything else keeps the even margin its
               // registration marks are drawn against.

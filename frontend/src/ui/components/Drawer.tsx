@@ -61,7 +61,9 @@ export function Drawer(props: DrawerProps): JSX.Element {
                 </div>
               </header>
             </Show>
-            <div class="min-h-0 flex-1 overflow-auto p-4">{local.children}</div>
+            <div class="scrollbar-thin min-h-0 flex-1 overflow-auto p-4">
+              {local.children}
+            </div>
             <Show when={local.footer}>
               <footer class="flex items-center justify-end gap-2 px-4 pt-2 pb-4">
                 {local.footer}

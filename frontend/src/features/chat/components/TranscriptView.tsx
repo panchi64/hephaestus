@@ -102,7 +102,7 @@ export function TranscriptView(props: TranscriptViewProps): JSX.Element {
 
            Native scroll anchoring is off: `transcriptScroll.ts` keeps its own anchor and
            two would double the correction. */
-          class="min-h-0 flex-1 overflow-y-auto px-4 outline-none transition-colors [overflow-anchor:none]"
+          class="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-4 outline-none transition-colors [overflow-anchor:none]"
           style={{
             "padding-top": `calc(${props.insetTop()}px + var(--scroll-fade-band))`,
             "scroll-padding-top": `calc(${props.insetTop()}px + var(--scroll-fade-band))`,

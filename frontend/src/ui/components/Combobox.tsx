@@ -269,7 +269,7 @@ export function Combobox(props: ComboboxProps): JSX.Element {
               </div>
             </Show>
 
-            <div class="min-h-0 flex-1 overflow-y-auto py-1">
+            <div class="scrollbar-thin min-h-0 flex-1 overflow-y-auto py-1">
               <Show
                 when={filtered().length > 0}
                 fallback={
