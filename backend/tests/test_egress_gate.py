@@ -170,6 +170,11 @@ class TestNames:
         assert (await rig.request(fronted)).startswith(b"HTTP/1.1 403")
         assert rig.seen == []
 
+    async def test_an_absolute_target_naming_another_host_stops(self, rig: Rig):
+        fronted = f"GET https://evil.example.test/ HTTP/1.1\r\nhost: {HOST}\r\n\r\n".encode()
+        assert (await rig.request(fronted)).startswith(b"HTTP/1.1 403")
+        assert rig.seen == []
+
     async def test_a_name_off_the_allowlist_is_closed_after_the_handshake(self, rig: Rig):
         rig.rules(hosts=("other.test",))
         assert await rig.request(GET) == b""

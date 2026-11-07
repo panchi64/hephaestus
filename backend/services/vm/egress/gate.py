@@ -268,6 +268,13 @@ class EgressGate:
     ) -> str | None:
         rules = machine.rules
         host = request.host.lower().rstrip(".")
+        if not request.target.startswith("/") and not (
+            request.method == "OPTIONS" and request.target == "*"
+        ):
+            # A server routes an absolute-form target by its own host, past the Host header.
+            reason = "its request target names a host; send a path"
+            machine.stop(request.describe(), reason)
+            return reason
         if tls_name is not None and host != tls_name:
             reason = f"its Host header names {host}, not {tls_name}, the host it connected to"
             machine.stop(request.describe(), reason)
