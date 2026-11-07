@@ -1,4 +1,4 @@
-import { createUniqueId, type JSX } from "solid-js";
+import { Show, createUniqueId, type JSX } from "solid-js";
 import { ChoiceList, Text, type ActionButtonSpec } from "~/ui";
 import type { QuestionReply, QuestionSpec } from "../model";
 
@@ -62,12 +62,17 @@ export function QuestionPanel(props: {
 
   return (
     <div class="flex flex-col">
+      <Show when={props.question.header}>
+        <Text as="p" variant="meta" tone="dim" class="px-3 pt-3">
+          {props.question.header}
+        </Text>
+      </Show>
       <Text
         as="p"
         id={questionId}
         variant="body"
         tone="bright"
-        class="px-3 pt-3 pb-2 break-words"
+        class={`px-3 pb-2 break-words ${props.question.header ? "pt-1" : "pt-3"}`}
       >
         {props.question.question}
       </Text>

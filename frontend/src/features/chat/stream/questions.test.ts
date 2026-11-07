@@ -33,6 +33,7 @@ const question = (stale = false): AssistantBlock => ({
     stale,
     questions: [
       {
+        header: "Database",
         question: "Which database?",
         multiSelect: false,
         options: [{ label: "Postgres" }, { label: "SQLite" }],
@@ -301,8 +302,8 @@ describe("folding question.asked", () => {
       {
         type: "tool.completed",
         tool_call_id: "t9",
-        name: "builtin_ask_user",
-        result: "Q: Which database?\nA: Postgres",
+        name: "ask_user_question",
+        result: { Database: ["Postgres"] },
       },
     );
     expect(folded.blocks?.some((b) => b.kind === "question")).toBe(false);

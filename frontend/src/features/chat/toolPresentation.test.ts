@@ -148,7 +148,7 @@ describe("one-line form, for places with no room for a card", () => {
   });
 
   test("a tool with no arguments at all is just its label", () => {
-    expect(toolRowLabel(tool({ name: "builtin_now" }))).toBe("Clock");
+    expect(toolRowLabel(tool({ name: "ask_user_question" }))).toBe("Asked you");
   });
 });
 

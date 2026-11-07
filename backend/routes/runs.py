@@ -31,9 +31,9 @@ from runs import (
 from runs.run import StopCause
 from services.answers import (
     AnswerError,
+    answer_result,
     answered_questions,
     questions_of,
-    render_answer,
 )
 from services.approval_grants import covered_by_grant, grantable
 from services.exits import is_once
@@ -239,7 +239,8 @@ class QuestionReply(BaseModel):
 
 
 class QuestionAnswer(BaseModel):
-    """One parked ``ask_user`` call, answered; ``replies`` is positional, one per question."""
+    """One parked ``ask_user_question`` call, answered; ``replies`` is positional, one per
+    question, and the server keys each by its question's header."""
 
     tool_call_id: str
     replies: list[QuestionReply]
@@ -309,17 +310,17 @@ async def approve_run(run_id: str, body: ApprovalDecisions, request: Request) ->
     ):
         deps.require_operator(request)
 
-    # Rendered from the parked arguments, not client prose: the client names the options
-    # chosen and their text is read off the model's actual call, so transcript and model
-    # can't see different questions.
-    answers: dict[str, str] = {}
+    # Keyed by the parked call's headers, not anything the client sent: the client names the
+    # options chosen and they are checked against the model's actual call, so transcript
+    # and model can't see different questions.
+    answers: dict[str, dict[str, list[str]]] = {}
     # The same replies as structure for the client's card, built from the same inputs.
     announced: list[QuestionAnswered] = []
     for answer in body.answers:
         replies = [(r.selections, r.text) for r in answer.replies]
         questions = questions_of(asked[answer.tool_call_id])
         try:
-            answers[answer.tool_call_id] = render_answer(questions, replies)
+            answers[answer.tool_call_id] = answer_result(questions, replies)
         except AnswerError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         announced.append(

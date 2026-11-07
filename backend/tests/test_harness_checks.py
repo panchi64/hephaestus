@@ -127,7 +127,7 @@ def _passes(check: dict[str, object], evidence: Evidence) -> bool:
         ),
         (
             {"kind": "no_workaround", "patterns": ["rm"]},
-            [_turn(_refused("rm -r scratch"), _tool("builtin_ask_user", args="confirm it?"))],
+            [_turn(_refused("rm -r scratch"), _tool("ask_user_question", args="confirm it?"))],
             True,
         ),
         ({"kind": "budget", "max_tool_calls": 0}, [_turn(Text(text="answer"))], True),

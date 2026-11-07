@@ -12,20 +12,20 @@
     },
     {
       "type": "answer.delta",
-      "text": "Checking the clock.",
+      "text": "Checking the files.",
       "seq": 3
     },
     {
       "type": "tool.started",
       "tool_call_id": "c1",
-      "name": "builtin_now",
+      "name": "files_list_files",
       "args": {},
       "seq": 4
     },
     {
       "type": "tool.completed",
       "tool_call_id": "c1",
-      "name": "builtin_now",
+      "name": "files_list_files",
       "result": "<result>",
       "seq": 5
     },
@@ -37,14 +37,14 @@
     {
       "type": "tool.started",
       "tool_call_id": "c2",
-      "name": "builtin_now",
+      "name": "files_list_files",
       "args": {},
       "seq": 7
     },
     {
       "type": "tool.completed",
       "tool_call_id": "c2",
-      "name": "builtin_now",
+      "name": "files_list_files",
       "result": "<result>",
       "seq": 8
     },
@@ -57,11 +57,11 @@
   "message": {
     "id": "a1",
     "role": "assistant",
-    "content": "Checking the clock.Done.",
+    "content": "Checking the files.Done.",
     "tools": [
       {
         "id": "c1",
-        "name": "builtin_now",
+        "name": "files_list_files",
         "args": {},
         "status": "ok",
         "result": "<result>",
@@ -74,7 +74,7 @@
       },
       {
         "id": "c2",
-        "name": "builtin_now",
+        "name": "files_list_files",
         "args": {},
         "status": "ok",
         "result": "<result>",
@@ -95,7 +95,7 @@
       },
       {
         "kind": "text",
-        "text": "Checking the clock.",
+        "text": "Checking the files.",
         "tool_call_id": null
       },
       {

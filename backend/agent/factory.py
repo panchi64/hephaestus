@@ -223,10 +223,8 @@ def build_agent(
         """Give the agent today's date as a dynamic instruction, re-resolved each turn; a
         new day arrives as an appended change.
 
-        The zone travels with it. Everything downstream already runs on the operator's own
-        clock — `builtin_now`, a calendar tool's default timezone — and the model was the
-        one participant never told which clock that is, so "tomorrow at nine" was being
-        resolved against an assumption rather than a fact."""
+        The zone travels with it: a calendar tool's default timezone is the operator's, and
+        "tomorrow at nine" has to be resolved against that clock."""
         now = datetime.now().astimezone()
         # Avoid strftime "%-d"/"%#d" platform splits — build the day number directly so
         # this stays portable across POSIX hosts.

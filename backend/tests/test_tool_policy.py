@@ -129,8 +129,7 @@ _PINNED_CATALOG = {
     "browse_tabs",
     "browse_type_text",
     "browse_wait_for",
-    "builtin_ask_user",
-    "builtin_now",
+    "ask_user_question",
     "calendar_agenda",
     "calendar_create_event",
     "calendar_delete_event",
@@ -225,17 +224,17 @@ async def test_booted_app_assembles_the_same_catalog():
 
 
 async def test_catalog_carries_category_and_description():
-    now = next(t for t in tool_catalog(full_tool_categories()) if t.name == "builtin_now")
-    assert now.category == "builtin"
-    assert "offset from UTC" in now.description
+    grep = next(t for t in tool_catalog(full_tool_categories()) if t.name == "files_grep")
+    assert grep.category == "files"
+    assert "ripgrep" in grep.description
 
 
 async def test_operator_disabled_tool_is_absent_from_the_catalog_the_agent_sees():
     store = make_store()
-    _ = await set_tool_enabled(store, OWNER, "builtin_now", False)
+    _ = await set_tool_enabled(store, OWNER, "files_grep", False)
     disabled = await get_disabled_tools(store, OWNER)
     visible = await agent_visible(disabled)
-    assert "builtin_now" not in visible
+    assert "files_grep" not in visible
     assert "attachments_provision" in visible
 
 
@@ -273,11 +272,11 @@ def stub_offline(disabled: frozenset[str]) -> _StubOffline:
 
 async def test_operator_and_offline_sets_union_rather_than_overwrite():
     store = make_store()
-    _ = await set_tool_enabled(store, OWNER, "builtin_now", False)
+    _ = await set_tool_enabled(store, OWNER, "files_grep", False)
     offline = stub_offline(frozenset({"web_search", "web_fetch"}))
     disabled = await effective_disabled_tools(store, offline, OWNER)
     assert disabled == {
-        "builtin_now",
+        "files_grep",
         "web_search",
         "web_fetch",
     }
@@ -354,12 +353,12 @@ async def test_route_lists_the_catalog_with_enabled_state():
         assert {s(r["name"]) for r in rows} == {t.name for t in expected}
         assert all(r["enabled"] for r in rows)
 
-        resp = await client.put("/tools/builtin_now", json={"enabled": False})
+        resp = await client.put("/tools/files_grep", json={"enabled": False})
         assert resp.status_code == 200
         assert json_body(resp)["enabled"] is False
 
         rows = [obj(r) for r in json_list(await client.get("/tools"))]
-        assert next(r for r in rows if r["name"] == "builtin_now")["enabled"] is False
+        assert next(r for r in rows if r["name"] == "files_grep")["enabled"] is False
         assert next(r for r in rows if r["name"] == "memory_recall")["enabled"] is True
 
 
@@ -371,7 +370,7 @@ async def test_route_rejects_an_unknown_tool_name():
 
 async def test_chat_turn_composes_with_the_operator_set(monkeypatch: pytest.MonkeyPatch):
     async with client_app() as (client, app):
-        _ = await client.put("/tools/builtin_now", json={"enabled": False})
+        _ = await client.put("/tools/files_grep", json={"enabled": False})
         _force_offline(monkeypatch, app, "web_search")
 
         captured: dict[str, frozenset[str]] = {}
@@ -383,7 +382,7 @@ async def test_chat_turn_composes_with_the_operator_set(monkeypatch: pytest.Monk
     # The stub model declares no vision; subtract the automatic sources.
     automatic = vision_disabled_tools(False) | unconfigured
     assert captured["disabled"] - automatic == {
-        "builtin_now",
+        "files_grep",
         "web_search",
     }
 
@@ -394,7 +393,7 @@ async def test_unattended_task_turn_composes_with_the_operator_set_and_the_model
     """An unattended turn resolves its own model, so it must apply the vision gate too."""
     patch_model_resolution(monkeypatch, output_text="done")
     async with client_app() as (client, _app):
-        _ = await client.put("/tools/builtin_now", json={"enabled": False})
+        _ = await client.put("/tools/files_grep", json={"enabled": False})
 
         captured: dict[str, frozenset[str]] = {}
         monkeypatch.setattr(
@@ -407,7 +406,7 @@ async def test_unattended_task_turn_composes_with_the_operator_set_and_the_model
         )
 
     assert VISION_ONLY_TOOLS <= captured["disabled"]
-    assert "builtin_now" in captured["disabled"]
+    assert "files_grep" in captured["disabled"]
 
 
 def _install_sensitive_tool(monkeypatch: pytest.MonkeyPatch) -> None:

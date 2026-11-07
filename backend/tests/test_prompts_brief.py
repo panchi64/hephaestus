@@ -9,12 +9,10 @@ model acts on a false premise and has no way to find out.
 from __future__ import annotations
 
 import re
-from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
-from pydantic import TypeAdapter
 from pydantic_ai import ModelRequest
 from pydantic_ai.models.test import TestModel
 
@@ -25,7 +23,6 @@ from prompts.agent import INSTRUCTIONS, SPAWNED_INSTRUCTIONS, SYSTEM_PROMPT
 from prompts.levels import AUTO_LEVEL, FULL_LEVEL, PLAN_LEVEL
 from runs import Run, RunStream
 from services.permissions import PermissionLevel
-from tools.builtin import builtin_toolset
 from tools.deps import RunDeps
 
 
@@ -119,7 +116,7 @@ class TestASpawnedThread:
         how the operator names agents is noise in its head."""
         brief = await _brief(spawned=True)
         assert SPAWNED_INSTRUCTIONS in brief
-        for talos_only in ("`plan_enter`", "`builtin_ask_user`", "brief beats", "BRAX"):
+        for talos_only in ("`plan_enter`", "`ask_user_question`", "brief beats", "BRAX"):
             assert talos_only in INSTRUCTIONS
             assert talos_only not in brief
 
@@ -133,16 +130,6 @@ class TestTheDateLine:
         every tool underneath it already runs on the operator's own clock."""
         brief = await _brief()
         assert f"({local_zone_key()})" in brief
-
-
-class TestTheClock:
-    def test_now_reports_the_operators_own_time_with_its_offset(self):
-        stamp = TypeAdapter(str).validate_python(
-            builtin_toolset().tools["now"].function_schema.function()
-        )
-        parsed = datetime.fromisoformat(stamp)
-        assert parsed.utcoffset() is not None
-        assert parsed.utcoffset() == datetime.now().astimezone().utcoffset()
 
 
 class TestTheZoneLookup:

@@ -75,7 +75,7 @@ from .gating import settle_deferred
 #: Tools that stay direct at every level. Each ends or reshapes the turn (a question
 #: suspends it; a plan changes what the thread may do), which a script can neither wait for
 #: nor survive.
-NATIVE_ONLY: frozenset[str] = frozenset({"builtin_ask_user", "plan_enter", "plan_submit"})
+NATIVE_ONLY: frozenset[str] = frozenset({"ask_user_question", "plan_enter", "plan_submit"})
 
 #: Appended under the signatures, which are bare (``_NarratedCodeModeToolset``).
 _CATALOG_NOTE = (

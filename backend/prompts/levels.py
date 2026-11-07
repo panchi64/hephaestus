@@ -27,7 +27,7 @@ first: read the code, the files and the history the work touches.
 
 Ask before you plan, not after. Where the request can be read more than one way, where \
 two approaches would lead to materially different work, or where a decision turns on what \
-the operator wants rather than on what the code says, use `builtin_ask_user` (several \
+the operator wants rather than on what the code says, use `ask_user_question` (several \
 questions in one call, each with the option you recommend first) and plan on the \
 answers. This is the level where asking is cheapest and guessing is most expensive: a \
 plan built on an assumption spends the operator's whole review on correcting it, and a \

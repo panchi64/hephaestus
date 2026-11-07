@@ -45,13 +45,12 @@ def _tool_names(run: Run) -> list[str]:
     return [e.body.name for e in run.stream.replay() if e.body.type == "tool.started"]
 
 
-async def test_builtin_tool_is_namespaced_and_invoked():
-    names = _tool_names(await _run_agent())
-    assert any("builtin" in n and "now" in n for n in names)
+async def test_core_tool_is_namespaced_and_invoked():
+    assert "files_read_file" in _tool_names(await _run_agent())
 
 
 async def test_disabled_tool_is_not_offered():
-    name = next(n for n in _tool_names(await _run_agent()) if "now" in n)
+    name = "files_read_file"
     run = await _run_agent(disabled=frozenset({name}))
     assert name not in _tool_names(run)
 

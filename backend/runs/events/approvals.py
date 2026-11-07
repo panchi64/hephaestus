@@ -50,6 +50,9 @@ class QuestionOption(Body):
 class QuestionSpec(Body):
     """One question the operator is being asked."""
 
+    #: Short label naming the question; the tool's result is keyed by it. Empty on a
+    #: question from before the tool carried one.
+    header: str = ""
     question: str
     options: list[QuestionOption] = Field(default_factory=list)
     multi_select: bool = False

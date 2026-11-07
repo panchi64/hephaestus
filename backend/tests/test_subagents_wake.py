@@ -41,7 +41,7 @@ from services.subagents import FiledReport, ReportStatus, SubagentLauncher
 from tests._helpers import client_app, patch_model_resolution, settle
 from tests._json import json_body, s
 from tools import RunDeps, build_agent_toolsets
-from tools.builtin import builtin_toolset
+from tools.ask import ask_toolset
 from tools.delegation import add_delegation_tools
 from tools.report import report_toolset, require_report
 
@@ -579,7 +579,7 @@ class TestWhoIsOfferedTheReportTool:
     async def test_nothing_is_offered_once_the_report_is_filed(self):
         ctx = _validator_ctx("wake", reports=True)
         ctx.deps.reported = True
-        categories = {"subagent": report_toolset(), "builtin": builtin_toolset()}
+        categories = {"subagent": report_toolset(), "ask": ask_toolset()}
         (stack,) = build_agent_toolsets(categories)
 
         assert await stack.get_tools(ctx) == {}

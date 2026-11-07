@@ -243,6 +243,7 @@ export function foldTools(ev: RunEvent, c: FoldContext): boolean {
           question: {
             toolCallId: ev.tool_call_id,
             questions: (ev.questions ?? []).map((q) => ({
+              header: q.header ?? "",
               question: q.question,
               multiSelect: q.multi_select ?? false,
               options: (q.options ?? []).map((o) => ({

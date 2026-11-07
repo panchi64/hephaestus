@@ -633,7 +633,7 @@ def build_resume_orchestrator(
     parked: ParkedTurn,
     decisions: Mapping[str, ToolApproved | ToolDenied | bool],
     *,
-    answers: dict[str, str] | None = None,
+    answers: Mapping[str, object] | None = None,
     capabilities: ServiceContainer = NO_CAPS,
     store: ConversationStore | None = None,
     disabled_tools: frozenset[str] = NO_DISABLED_TOOLS,
@@ -651,7 +651,7 @@ def build_resume_orchestrator(
         settings = await _tuned(capabilities, run.owner_id)
         # `calls` carries values, which Pydantic AI wraps in a `ToolReturn`, so the answer
         # lands in history as the call's own result.
-        results = DeferredToolResults(approvals=dict(decisions), calls=answers or {})
+        results = DeferredToolResults(approvals=dict(decisions), calls=dict(answers or {}))
 
         # A resumed turn gets fresh timeouts too (`RunRegistry.resume`), so it needs the
         # same flush-before-force-cancel hook.

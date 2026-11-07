@@ -67,11 +67,11 @@ async def _interleaved(
     if done == 0:
         yield {0: DeltaThinkingPart(content="Let me ")}
         yield {0: DeltaThinkingPart(content="plan.")}
-        yield "Checking the clock."
-        yield {1: DeltaToolCall(name="builtin_now", json_args="{}", tool_call_id="c1")}
+        yield "Checking the files."
+        yield {1: DeltaToolCall(name="files_list_files", json_args="{}", tool_call_id="c1")}
     elif done == 1:
         yield {0: DeltaThinkingPart(content="Once more.")}
-        yield {1: DeltaToolCall(name="builtin_now", json_args="{}", tool_call_id="c2")}
+        yield {1: DeltaToolCall(name="files_list_files", json_args="{}", tool_call_id="c2")}
     else:
         yield "Done."
 

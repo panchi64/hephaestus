@@ -125,48 +125,6 @@ source = "tool.browse_type_text"
 kind = "fact"
 
 [[boundary]]
-id = "B-421"
-text = "A question written in prose ends your turn with nothing for the operator to click, and the card already shows the question, so your reply doesn't repeat it."
-source = "tool.builtin_ask_user"
-kind = "fact"
-
-[[boundary]]
-id = "B-422"
-text = "Give each question two to four concrete options, the one you recommend first, with a one-line `description` where the consequence is not obvious from the label."
-source = "tool.builtin_ask_user"
-kind = "fact"
-
-[[boundary]]
-id = "B-423"
-text = "Put every open decision into one call, up to four questions answered together, rather than asking one per turn."
-source = "tool.builtin_ask_user"
-kind = "fact"
-
-[[boundary]]
-id = "B-424"
-text = "The operator can always write their own answer, so offer the likeliest choices rather than trying to cover every case."
-source = "tool.builtin_ask_user"
-kind = "fact"
-
-[[boundary]]
-id = "B-425"
-text = "The turn resumes with their answers, and nothing you have worked out so far is lost."
-source = "tool.builtin_ask_user"
-kind = "fact"
-
-[[boundary]]
-id = "B-426"
-text = "Use it when the answer changes what you do next and only the operator can give it: a preference, a tradeoff, a reading of an ambiguous request, a choice between approaches that are each valid."
-source = "tool.builtin_ask_user"
-kind = "fact"
-
-[[boundary]]
-id = "B-427"
-text = "Your context carries the date but not the time, so call this when the time of day matters: a deadline today, \"this morning\", how long ago something happened, or a timestamp to pass to another tool."
-source = "tool.builtin_now"
-kind = "fact"
-
-[[boundary]]
 id = "B-428"
 text = "Only the fields you pass change."
 source = "tool.calendar_update_event"
@@ -207,6 +165,20 @@ id = "B-544"
 text = "Respects `.gitignore` and skips hidden files unless the glob names them."
 source = "tool.files_grep"
 kind = "fact"
+
+[[boundary]]
+id = "B-545"
+text = "Use it only for a decision that is theirs: a preference, a tradeoff, a request that reads two ways where one reading destroys something."
+source = "tool.ask_user_question"
+kind = "preference"
+why = "A question the work could have answered spends the operator's attention and stalls the turn."
+
+[[boundary]]
+id = "B-546"
+text = "Don't use it to ask permission for work they already asked for, or to ask \"should I continue?\"."
+source = "tool.ask_user_question"
+kind = "preference"
+why = "Asking to do what was already asked parks a turn the operator expected to finish."
 
 [[boundary]]
 id = "B-540"
@@ -702,7 +674,7 @@ kind = "fact"
 [[boundary]]
 id = "B-518"
 text = "No operator is available to answer in this run (it is running unattended)."
-source = "tools.builtin.NO_OPERATOR"
+source = "tools.ask.NO_OPERATOR"
 kind = "fact"
 
 [[boundary]]

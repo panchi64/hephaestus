@@ -51,8 +51,7 @@ REACH_METADATA_KEY = "reach"
 _CORE: Mapping[Reach, frozenset[str]] = {
     Reach.READ: frozenset(
         {
-            "builtin_ask_user",
-            "builtin_now",
+            "ask_user_question",
             "browse_console_messages",
             "browse_get_text",
             "browse_go_back",

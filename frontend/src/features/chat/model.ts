@@ -182,8 +182,10 @@ export interface QuestionOption {
   description?: string;
 }
 
-/** One question inside a parked `ask_user` call. */
+/** One question inside a parked `ask_user_question` call. */
 export interface QuestionSpec {
+  /** Short label naming the question; empty on one asked before it had one. */
+  header: string;
   question: string;
   options: QuestionOption[];
   /** Whether several options may be chosen together. Writing an answer instead is

@@ -10,7 +10,7 @@ See docs/architecture/README.md (Pillar III, §2.2).
 
 from __future__ import annotations
 
-from .builtin import builtin_toolset
+from .ask import ask_toolset
 from .deps import (
     NO_DISABLED_TOOLS,
     InstructionProvider,
@@ -31,7 +31,7 @@ __all__ = [
     "PromptContextProvider",
     "PromptContextRequest",
     "RunDeps",
-    "builtin_toolset",
+    "ask_toolset",
     "build_agent_toolsets",
     "CORE_GATED_TOOLS",
     "core_categories",

@@ -1,11 +1,12 @@
-"""Reading an ``ask_user`` call, writing the operator's reply into it, and reading it back.
+"""Reading an ``ask_user_question`` call, writing the operator's reply into it, and reading
+it back.
 
-One module owns every half on purpose. The questions the client renders, the prose the
+One module owns every half on purpose. The questions the client renders, the result the
 model reads and the structure the transcript redraws are derived from the *same* place —
 the arguments of the parked call — so a label the operator clicked cannot mean one thing
 on screen and another in history. The client sends back which options it chose, never the
-prose; this is where prose is made, and it is made from the parked arguments rather than
-from anything the client said.
+result; the result is keyed by the headers of the parked call, not by anything the client
+said.
 
 **Why the arguments are parsed defensively.** They are whatever the model produced. A
 badly-shaped ``questions`` list must degrade to a thin question rather than raise: the
@@ -27,16 +28,22 @@ from collections.abc import Mapping
 from pydantic import BaseModel, Field
 
 from runs.events import QuestionOption, QuestionSpec
-from services.shapes import dict_list
+from services.shapes import as_list, dict_list
 
 #: The namespaced name of the tool this format belongs to. A literal rather than an import
 #: because ``tools/`` sits above this layer; ``tests/test_ask_user.py`` pins it against the
 #: name a real run resolves.
-ASK_USER_TOOL = "builtin_ask_user"
+ASK_USER_TOOL = "ask_user_question"
 
-#: The three markers :func:`render_answer` writes and :func:`parse_answer` reads. Named
-#: once, because a round trip across two hand-written literals is a round trip that holds
-#: until somebody improves the wording on one side only.
+#: The tool's earlier name, whose result was prose (:func:`parse_answer`); stored history
+#: still carries it.
+LEGACY_ASK_USER_TOOL = "builtin_ask_user"
+
+#: What the operator wrote beside the options they picked, as the last item of the
+#: question's answer list.
+ADDED_PREFIX = "They added: "
+
+#: The markers of the legacy prose :func:`parse_answer` reads.
 _QUESTION_PREFIX = "Q: "
 _ANSWER_PREFIX = "A: "
 _WROTE_PREFIX = "   They also wrote: "
@@ -76,6 +83,7 @@ def questions_of(args: Mapping[str, object]) -> list[QuestionSpec]:
         ]
         questions.append(
             QuestionSpec(
+                header=str(raw.get("header", "")),
                 question=str(raw.get("question", "")),
                 options=options,
                 multi_select=bool(raw.get("multi_select", False)),
@@ -84,25 +92,20 @@ def questions_of(args: Mapping[str, object]) -> list[QuestionSpec]:
     return questions
 
 
-def render_answer(
+def answer_result(
     questions: list[QuestionSpec],
     replies: list[tuple[list[str], str | None]],
-) -> str:
-    """The operator's reply as the model will read it: each question restated, then what
-    they said to it.
-
-    The question is restated rather than referenced by index because this string is the
-    tool's *result*, and a result that reads "1. Postgres" is only interpretable next to a
-    call the model has to go back and re-read. Restating costs a line and removes the
-    dependency — and it is also what makes the string readable back into structure long
-    after the call's arguments have scrolled out of anyone's view (:func:`parse_answer`).
+) -> dict[str, list[str]]:
+    """The operator's reply as the tool's result, the harness ``ask_user_question`` shape:
+    each question's header with the labels picked, or the operator's own words. Words
+    written beside picked labels follow them as one item marked :data:`ADDED_PREFIX`.
 
     Raises :class:`AnswerError` if the two don't line up, an option isn't one that was
     offered, or a question came back with nothing said to it at all.
     """
     if len(replies) != len(questions):
         raise AnswerError(f"expected one reply per question ({len(questions)}), got {len(replies)}")
-    lines: list[str] = []
+    result: dict[str, list[str]] = {}
     for question, (selections, text) in zip(questions, replies, strict=True):
         offered = {opt.label for opt in question.options}
         unknown = [label for label in selections if label not in offered]
@@ -113,18 +116,40 @@ def render_answer(
         written = (text or "").strip()
         if not selections and not written:
             raise AnswerError(f"nothing was answered for {question.question!r}")
-        lines.append(f"{_QUESTION_PREFIX}{question.question}")
-        if selections:
-            lines.append(f"{_ANSWER_PREFIX}{', '.join(selections)}")
-            if written:
-                # Both: they picked, and then said something about it. Kept distinct from
-                # the choice so the model can tell an elaboration from a selection.
-                lines.append(f"{_WROTE_PREFIX}{written}")
+        if not selections:
+            result[question.header] = [written]
+        elif written:
+            result[question.header] = [*selections, f"{ADDED_PREFIX}{written}"]
         else:
-            # No option fit. Say so, so the model doesn't read the prose as a label it
-            # should have offered and try to match it against its own list.
-            lines.append(f"{_ANSWER_PREFIX}{_NO_OPTION_PREFIX}{written}")
-    return "\n".join(lines)
+            result[question.header] = list(selections)
+    return result
+
+
+def parse_result(
+    questions: list[QuestionSpec], result: Mapping[str, object]
+) -> list[AnsweredQuestion]:
+    """Read an :func:`answer_result` back into structure, for a reloaded transcript. An item
+    that is no offered label is the operator's own words. Degrades, never raises."""
+    parsed: list[AnsweredQuestion] = []
+    for question in questions:
+        items = as_list(result.get(question.header))
+        if items is None:
+            continue
+        offered = {opt.label for opt in question.options}
+        selections: list[str] = []
+        words: list[str] = []
+        for item in items:
+            text = str(item)
+            if text in offered:
+                selections.append(text)
+            else:
+                words.append(text.removeprefix(ADDED_PREFIX))
+        parsed.append(
+            AnsweredQuestion(
+                question=question.question, selections=selections, text="\n".join(words) or None
+            )
+        )
+    return parsed
 
 
 def answered_questions(
@@ -153,14 +178,8 @@ def answered_questions(
 
 
 def parse_answer(questions: list[QuestionSpec], rendered: str) -> list[AnsweredQuestion]:
-    """Read a rendered answer back into the structure it was written from.
-
-    The exact inverse of :func:`render_answer`, and the two are pinned as a round trip by
-    ``tests/test_ask_user.py``. It exists because a *settled* call carries only its
-    arguments and its result: the replies the operator sent are long gone by the time a
-    reload projects the transcript, so the result is where the answer has to come from.
-    Asking the client to parse it instead would put the format in two codebases and break
-    the day the wording improves.
+    """Read a legacy ``builtin_ask_user`` result, prose of ``Q:``/``A:`` lines, back into
+    structure for a reloaded transcript.
 
     ``questions`` supplies the labels that were offered, which is what makes a selection
     containing ", " readable — the separator and the label are otherwise the same

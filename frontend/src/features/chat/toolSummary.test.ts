@@ -34,7 +34,7 @@ describe("what the call was about", () => {
   // costs nothing — which is why guessing is not worth it.
   test("nothing salient means nothing said", () => {
     expect(describeToolArgs("mail_mark", { seen: true })).toBeUndefined();
-    expect(describeToolArgs("builtin_now", {})).toBeUndefined();
+    expect(describeToolArgs("settings_read", {})).toBeUndefined();
   });
 
   test("a multi-line value becomes its first non-empty line", () => {
@@ -120,7 +120,7 @@ describe("what came back", () => {
   });
 
   test("a short answer is simply shown; a long one is measured", () => {
-    expect(describeToolResult("builtin_now", "2026-08-30T09:35:00Z")).toBe(
+    expect(describeToolResult("settings_read", "2026-08-30T09:35:00Z")).toBe(
       "2026-08-30T09:35:00Z",
     );
     expect(describeToolResult("files_read_file", "one\ntwo\nthree\nfour")).toBe(
@@ -135,7 +135,7 @@ describe("what came back", () => {
     expect(describeToolResult("files_read_file", "\n\n  one\ntwo\n\n  ")).toBe(
       "2 lines",
     );
-    expect(describeToolResult("builtin_now", "\n  2026-08-30  \n")).toBe(
+    expect(describeToolResult("settings_read", "\n  2026-08-30  \n")).toBe(
       "2026-08-30",
     );
   });

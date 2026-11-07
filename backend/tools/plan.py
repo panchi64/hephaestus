@@ -65,7 +65,7 @@ NO_THREAD = (
 )
 
 #: What a turn that tries to plan in a run nobody is watching gets back instead of
-#: stranding itself. Belt-and-braces, exactly as ``tools/builtin.py`` is for ``ask_user``:
+#: stranding itself. Belt-and-braces, exactly as ``tools/ask.py`` is for its question:
 #: ``services/tool_policy.ATTENDED_ONLY_TOOLS`` withholds both tools from those runs, so
 #: this should be unreachable — but "unreachable" and "hangs the run until the process
 #: restarts" are too far apart to leave to one gate. Worse here than for a question, in
@@ -86,7 +86,7 @@ NO_RECORD = (
 
 ENTERED = (
     "This conversation is now in plan mode: nothing you call can change anything. "
-    "Investigate by reading, and ask the operator with `builtin_ask_user` wherever "
+    "Investigate by reading, and ask the operator with `ask_user_question` wherever "
     "the request is open to more than one reading or a choice is theirs to make — "
     "planning on a guess is what makes a plan need rewriting. Then submit with "
     "`plan_submit`."
@@ -133,7 +133,7 @@ def plan_toolset() -> FunctionToolset[RunDeps]:
 
         From the next step on, every tool that changes anything is withdrawn until the
         operator approves a plan. Read the code and the files, ask with
-        `builtin_ask_user` where the request is open or a choice is theirs, then call
+        `ask_user_question` where the request is open or a choice is theirs, then call
         `plan_submit`. The operator sees the switch.
 
         Args:
@@ -204,7 +204,7 @@ def plan_toolset() -> FunctionToolset[RunDeps]:
         out in this same turn without asking whether to begin. On a request for changes,
         revise and submit again; the conversation stays in plan mode until they approve.
 
-        Settle open questions with `builtin_ask_user` before you submit, since a plan
+        Settle open questions with `ask_user_question` before you submit, since a plan
         built on a guess is one the operator has to send back.
         """
         plans = ctx.deps.caps.get_optional(PlanMode)

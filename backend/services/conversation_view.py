@@ -38,7 +38,14 @@ from core.envelopes import ContentPart, result_parts, split_envelopes
 from core.serde import jsonable
 from core.text import chars_to_tokens
 from core.untrusted import strip_envelope_note
-from services.answers import ASK_USER_TOOL, AnsweredQuestion, parse_answer, questions_of
+from services.answers import (
+    ASK_USER_TOOL,
+    LEGACY_ASK_USER_TOOL,
+    AnsweredQuestion,
+    parse_answer,
+    parse_result,
+    questions_of,
+)
 from services.chassis_tail import operator_content
 from services.commands.spec import Invocation
 from services.notices import notice_body
@@ -127,9 +134,9 @@ class ToolView:
     result_parts: list[ContentPart] | None = None
     error: str | None = None
     images: list[ToolImageView] = field(default_factory=list)
-    # `ask_user` only: the questions asked and the operator's reply to each, parsed from
-    # the returned prose (`services/answers.py`). Matches the live `question.answered`
-    # list. Empty for other tools and for an unanswered call.
+    # `ask_user_question` only: the questions asked and the operator's reply to each, parsed
+    # from the result (`services/answers.py`). Matches the live `question.answered` list.
+    # Empty for other tools and for an unanswered call.
     answers: list[AnsweredQuestion] = field(default_factory=list)
     # The `run_code` call that made this one, rebuilt from its result (`_script_calls`);
     # None for a call the model made directly.
@@ -547,15 +554,15 @@ def _attach_tool_images(
 
 
 def _attach_answers(tool: ToolView) -> None:
-    """Put a settled ``ask_user`` call's answers back on its row, as structure.
+    """Put a settled ``ask_user_question`` call's answers back on its row, as structure.
 
-    Live, answers arrive on ``question.answered``; cold, the only record is the prose in the
-    call's result, parsed here because this side writes the format. Questions come from the
-    call's arguments and answers from its result, so an unanswered or unreadable exchange
-    leaves the row unchanged."""
-    if tool.name != ASK_USER_TOOL or not isinstance(tool.result, str):
-        return
-    tool.answers = parse_answer(questions_of(tool.args), tool.result)
+    Live, answers arrive on ``question.answered``; cold, the only record is the call's
+    result. Questions come from the call's arguments and answers from its result, so an
+    unanswered or unreadable exchange leaves the row unchanged."""
+    if tool.name == ASK_USER_TOOL and (result := as_dict(tool.result)) is not None:
+        tool.answers = parse_result(questions_of(tool.args), result)
+    elif tool.name == LEGACY_ASK_USER_TOOL and isinstance(tool.result, str):
+        tool.answers = parse_answer(questions_of(tool.args), tool.result)
 
 
 def _compaction_reason(message: object) -> str | None:

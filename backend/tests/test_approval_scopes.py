@@ -82,7 +82,7 @@ async def test_ungated_tools_are_not_scopes():
         body = json_list(await client.get("/tools/approval-scopes"))
     names = _names(body)
     ungated_names = (
-        "builtin_now",
+        "files_read_file",
         "mail_read",
         "mail_list_messages",
         # Long-term memory is the operator's own notes — the recall gate covers content

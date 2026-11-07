@@ -5,7 +5,7 @@ through the **enabled gate** so an operator-disabled tool is never offered. Ther
 relevance pre-filter: a category a manifest declares dormant is offered with its schemas
 withheld until the model asks for the group by name (``tool_search.py``).
 
-This module owns only the **core** categories (builtin tools and the sandbox code runner,
+This module owns only the **core** categories (asking, files, shell, tasks, plan and code,
 wired by ``app.py``). Every feature category arrives from its manifest's ``toolsets``
 export and is folded in at app assembly.
 
@@ -32,7 +32,7 @@ from services.exits import declared_reach
 from services.permissions import asks
 from services.tool_policy import permission_disabled_tools
 
-from .builtin import builtin_toolset
+from .ask import ask_toolset
 from .code import code_toolset
 from .deps import RunDeps
 from .describe import (
@@ -128,7 +128,7 @@ def _narrated(tool_def: ToolDefinition) -> ToolDefinition:
 def core_categories() -> dict[str, AbstractToolset[RunDeps]]:
     """The categories the harness itself contributes; everything else is a manifest's."""
     return {
-        "builtin": builtin_toolset(),
+        "ask": ask_toolset(),
         "code": code_toolset(),
         "files": files_toolset(),
         # `tasks` is the checklist kept at every level, `plan` the document a Plan-level

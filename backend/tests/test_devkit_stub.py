@@ -163,7 +163,7 @@ async def test_a_tool_call_is_never_handed_to_a_request_that_offered_no_tools(st
     client, http = stub
     await _script(
         http,
-        {"match": "clock", "tool_calls": [{"name": "builtin_now", "arguments": "{}"}], "uses": 1},
+        {"match": "clock", "tool_calls": [{"name": "files_grep", "arguments": "{}"}], "uses": 1},
         {"match": "clock", "text": "It is late."},
     )
     messages: list[ChatCompletionMessageParam] = [{"role": "user", "content": "check the clock"}]
@@ -174,7 +174,7 @@ async def test_a_tool_call_is_never_handed_to_a_request_that_offered_no_tools(st
     turn = await client.chat.completions.create(
         model=MODEL_ID,
         messages=messages,
-        tools=_offer("builtin_now"),
+        tools=_offer("files_grep"),
     )
     assert turn.choices[0].message.tool_calls is not None
 

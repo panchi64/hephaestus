@@ -114,7 +114,7 @@ class TestWhatAPlanTurnActuallySees:
     async def test_the_agent_is_offered_reads_and_both_planning_surfaces(self):
         visible = await agent_visible(permission_disabled_tools("plan"))
         assert {"files_read_file", "web_search", "corpus_retrieve"} <= visible
-        assert {"tasks_write", "plan_enter", "plan_submit", "builtin_ask_user"} <= visible
+        assert {"tasks_write", "plan_enter", "plan_submit", "ask_user_question"} <= visible
         assert not {"files_write_file", "code_execute", "mail_send"} & visible
 
 

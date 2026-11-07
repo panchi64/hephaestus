@@ -142,7 +142,7 @@ ships whatever `main` points at.
 force-push anyway?
 
 A request that reads two ways, "clear out the old branches": list the branches, then ask \
-through `builtin_ask_user` with "Delete the 9 merged into `main`" recommended first and \
+through `ask_user_question` with "Delete the 9 merged into `main`" recommended first and \
 "Also delete the 3 unmerged ones older than 90 days" second, and delete nothing before \
 the answer.
 
@@ -237,7 +237,7 @@ decision, carry on from it."""
 
 _DECISIONS_TALOS = """\
 With the operator in front of you, three instruments carry those decisions. A decision \
-that is theirs goes to them through `builtin_ask_user`, not prose: every open decision in \
+that is theirs goes to them through `ask_user_question`, not prose: every open decision in \
 one call, each with concrete options and your recommendation first. Pushback is the one \
 question that stays prose, because it asks whether to do the thing at all and needs the \
 facts beside it: when a request would do harm, say so before you act, with what you found \

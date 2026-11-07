@@ -268,15 +268,10 @@ export const TOOLS: Record<string, ToolEntry> = {
 
   // The transcript's record of a question: the call is what remains once the dock has
   // been answered and dismissed, carrying both what was asked and what was said.
-  builtin_ask_user: {
+  ask_user_question: {
     icon: "chat",
     label: "Asked you",
     preparing: "Phrasing a question for you",
-  },
-  builtin_now: {
-    icon: "clock",
-    label: "Clock",
-    preparing: "Checking the clock",
   },
 
   calendar_agenda: {

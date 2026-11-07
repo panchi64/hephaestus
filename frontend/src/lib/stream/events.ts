@@ -507,6 +507,8 @@ export interface QuestionOption {
 /** `multi_select` says whether several `options` may be chosen together; writing an
  *  answer instead is always allowed. */
 export interface QuestionSpec {
+  /** Short label naming the question; empty on a question asked before it had one. */
+  header?: string;
   question: string;
   options: QuestionOption[];
   multi_select: boolean;

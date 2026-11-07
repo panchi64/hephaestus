@@ -262,7 +262,7 @@ kind = "fact"
 
 [[boundary]]
 id = "B-143"
-text = "Where the request can be read more than one way, where two approaches would lead to materially different work, or where a decision turns on what the operator wants rather than on what the code says, use `builtin_ask_user` (several questions in one call, each with the option you recommend first) and plan on the answers."
+text = "Where the request can be read more than one way, where two approaches would lead to materially different work, or where a decision turns on what the operator wants rather than on what the code says, use `ask_user_question` (several questions in one call, each with the option you recommend first) and plan on the answers."
 source = "prompts.levels.PLAN_LEVEL"
 kind = "preference"
 principle = "decision"

@@ -16,7 +16,7 @@ from runs import Run, RunStream
 from services.agents import UNRESTRICTED, AgentStore, ToolAccess
 from tools import build_agent_toolsets
 from tools.agents import agents_toolset
-from tools.builtin import builtin_toolset
+from tools.ask import ask_toolset
 from tools.deps import RunDeps
 from tools.files import files_toolset
 
@@ -139,20 +139,20 @@ async def test_without_a_store_the_tools_say_so():
 
 
 async def _offered(ctx: RunContext[RunDeps]) -> set[str]:
-    stack = build_agent_toolsets({"files": files_toolset(), "builtin": builtin_toolset()})[0]
+    stack = build_agent_toolsets({"files": files_toolset(), "ask": ask_toolset()})[0]
     return set(await stack.get_tools(ctx))
 
 
 async def test_the_enabled_gate_honours_the_agents_tool_access():
     open_ = await _offered(_ctx(None))
     assert any(name.startswith("files_") for name in open_)
-    assert any(name.startswith("builtin_") for name in open_)
+    assert any(name.startswith("ask_") for name in open_)
 
     only_files = await _offered(_ctx(None, tool_access=ToolAccess(allow=frozenset({"files"}))))
     assert only_files == {name for name in open_ if name.startswith("files_")}
 
-    denied = await _offered(_ctx(None, tool_access=ToolAccess(deny=frozenset({"builtin"}))))
-    assert denied == {name for name in open_ if not name.startswith("builtin_")}
+    denied = await _offered(_ctx(None, tool_access=ToolAccess(deny=frozenset({"ask"}))))
+    assert denied == {name for name in open_ if not name.startswith("ask_")}
 
     one = await _offered(_ctx(None, tool_access=ToolAccess(deny=frozenset({"files_write_file"}))))
     assert "files_write_file" not in one and "files_read_file" in one

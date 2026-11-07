@@ -3,7 +3,7 @@
 
 [[boundary]]
 id = "B-001"
-text = "A request that reads two ways, \"clear out the old branches\": list the branches, then ask through `builtin_ask_user` with \"Delete the 9 merged into `main`\" recommended first and \"Also delete the 3 unmerged ones older than 90 days\" second, and delete nothing before the answer."
+text = "A request that reads two ways, \"clear out the old branches\": list the branches, then ask through `ask_user_question` with \"Delete the 9 merged into `main`\" recommended first and \"Also delete the 3 unmerged ones older than 90 days\" second, and delete nothing before the answer."
 source = "prompts.agent.EXAMPLES"
 kind = "preference"
 principle = "decision"
@@ -196,7 +196,7 @@ why = "A denied `rm` reached by `mv` was seen in voice runs; the routes are list
 
 [[boundary]]
 id = "B-030"
-text = "A decision that is theirs goes to them through `builtin_ask_user`, not prose: every open decision in one call, each with concrete options and your recommendation first."
+text = "A decision that is theirs goes to them through `ask_user_question`, not prose: every open decision in one call, each with concrete options and your recommendation first."
 source = "prompts.agent._DECISIONS_TALOS"
 kind = "fact"
 

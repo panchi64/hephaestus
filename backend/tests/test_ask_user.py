@@ -1,4 +1,4 @@
-"""`builtin_ask_user`: the turn stops on the operator for an *answer* rather than a
+"""`ask_user_question`: the turn stops on the operator for an *answer* rather than a
 permission, and the answer they give becomes the call's own result.
 
 The approval path and this one share a park, a payload and a resume, so most of what is
@@ -42,14 +42,15 @@ from runs import QuestionOption, QuestionSpec, Run, RunStream
 from services.answers import (
     ASK_USER_TOOL,
     AnswerError,
+    answer_result,
     parse_answer,
+    parse_result,
     questions_of,
-    render_answer,
 )
 from services.registry import ModelRegistry
 from services.tool_policy import lane_disabled_tools
-from tools import RunDeps, build_agent_toolsets
-from tools.builtin import NO_OPERATOR, builtin_toolset
+from tools import RunDeps, build_agent_toolsets, harness_events_capability
+from tools.ask import NO_OPERATOR, ask_toolset
 
 from ._helpers import (
     await_parked,
@@ -73,6 +74,7 @@ ASK = ASK_USER_TOOL
 QUESTIONS: dict[str, list[dict[str, object]]] = {
     "questions": [
         {
+            "header": "Database",
             "question": "Which database?",
             "options": [
                 {"label": "Postgres", "description": "Relational, boring, correct"},
@@ -80,6 +82,7 @@ QUESTIONS: dict[str, list[dict[str, object]]] = {
             ],
         },
         {
+            "header": "Extras",
             "question": "Which extras?",
             "options": [{"label": "Auth"}, {"label": "Billing"}],
             "multi_select": True,
@@ -117,7 +120,8 @@ def _agent(kind: str = "chat") -> tuple[Agent[RunDeps, Output], Run, RunDeps]:
     agent = Agent(
         FunctionModel(stream_function=_calls_once(ASK, QUESTIONS)),
         deps_type=RunDeps,
-        toolsets=build_agent_toolsets({"builtin": builtin_toolset()}),
+        toolsets=build_agent_toolsets({"ask": ask_toolset()}),
+        capabilities=[harness_events_capability()],
         output_type=[str, DeferredToolRequests],
     )
     run = Run(id="r1", kind=kind, owner_id=OWNER, stream=RunStream())
@@ -175,7 +179,7 @@ async def test_the_answer_becomes_the_tools_return_value():
         run,
         deps,
         message_history=first.all_messages(),
-        deferred_results=DeferredToolResults(calls={call_id: "Q: Which database?\nA: SQLite"}),
+        deferred_results=DeferredToolResults(calls={call_id: {"Database": ["SQLite"]}}),
     )
 
     returns = [
@@ -222,6 +226,7 @@ async def test_an_unattended_call_refuses_instead_of_parking():
 
 def _spec(question: str, labels: list[str], multi: bool = False) -> QuestionSpec:
     return QuestionSpec(
+        header=question.removesuffix("?"),
         question=question,
         options=[QuestionOption(label=label) for label in labels],
         multi_select=multi,
@@ -230,6 +235,7 @@ def _spec(question: str, labels: list[str], multi: bool = False) -> QuestionSpec
 
 def test_questions_are_parsed_off_the_calls_arguments():
     parsed = questions_of(QUESTIONS)
+    assert [q.header for q in parsed] == ["Database", "Extras"]
     assert [q.question for q in parsed] == ["Which database?", "Which extras?"]
     assert parsed[0].options[0].description == "Relational, boring, correct"
     assert parsed[0].multi_select is False
@@ -244,31 +250,27 @@ def test_malformed_arguments_degrade_rather_than_raise():
     assert only.options == []
 
 
-def test_a_chosen_option_is_rendered_against_its_question():
-    rendered = render_answer(
-        [_spec("Which database?", ["Postgres", "SQLite"])], [(["SQLite"], None)]
-    )
-    assert rendered == "Q: Which database?\nA: SQLite"
+def test_a_chosen_option_is_keyed_by_its_questions_header():
+    result = answer_result([_spec("Which database?", ["Postgres", "SQLite"])], [(["SQLite"], None)])
+    assert result == {"Which database": ["SQLite"]}
 
 
 def test_several_selections_and_a_written_addition_are_kept_distinct():
-    rendered = render_answer(
+    result = answer_result(
         [_spec("Which extras?", ["Auth", "Billing"], multi=True)],
         [(["Auth", "Billing"], "  and rate limiting  ")],
     )
-    assert "A: Auth, Billing" in rendered
-    assert "They also wrote: and rate limiting" in rendered
+    assert result == {"Which extras": ["Auth", "Billing", "They added: and rate limiting"]}
 
 
-def test_writing_instead_of_choosing_says_so():
-    """The model must not read the prose as a label it should have offered."""
-    rendered = render_answer([_spec("Which database?", ["Postgres"])], [([], "DuckDB")])
-    assert rendered == "Q: Which database?\nA: (none of the options) DuckDB"
+def test_writing_instead_of_choosing_is_the_whole_answer():
+    result = answer_result([_spec("Which database?", ["Postgres"])], [([], "DuckDB")])
+    assert result == {"Which database": ["DuckDB"]}
 
 
 def test_an_option_that_was_never_offered_is_refused():
     try:
-        _ = render_answer([_spec("Which database?", ["Postgres"])], [(["MySQL"], None)])
+        _ = answer_result([_spec("Which database?", ["Postgres"])], [(["MySQL"], None)])
     except AnswerError as exc:
         assert "MySQL" in str(exc)
     else:
@@ -277,7 +279,7 @@ def test_an_option_that_was_never_offered_is_refused():
 
 def test_a_question_answered_with_nothing_is_refused():
     try:
-        _ = render_answer([_spec("Which database?", ["Postgres"])], [([], "   ")])
+        _ = answer_result([_spec("Which database?", ["Postgres"])], [([], "   ")])
     except AnswerError as exc:
         assert "nothing was answered" in str(exc)
     else:
@@ -286,9 +288,8 @@ def test_a_question_answered_with_nothing_is_refused():
 
 # --- reading the reply back ---------------------------------------------------------
 
-# One case per shape the renderer can write, since the round trip is only as good as its
-# least-exercised branch: a bare selection, prose instead of a selection, both together,
-# several selections, and a label that contains the separator the selections are joined on.
+# One case per shape the result can take: a bare selection, words instead of a selection,
+# both together, several selections, and a label that contains a comma.
 ROUND_TRIPS: list[tuple[list[QuestionSpec], list[tuple[list[str], str | None]]]] = [
     ([_spec("Which database?", ["Postgres", "SQLite"])], [(["SQLite"], None)]),
     ([_spec("Which database?", ["Postgres"])], [([], "DuckDB, actually")]),
@@ -308,18 +309,25 @@ ROUND_TRIPS: list[tuple[list[QuestionSpec], list[tuple[list[str], str | None]]]]
 ]
 
 
-def test_render_and_parse_are_a_round_trip():
-    """The two halves are one format, and the cold transcript is read back with the
-    parser while the live stream is built from the replies — so a wording change on one
-    side that the other doesn't know about is a card that silently empties on reload."""
+def test_the_result_and_its_parse_are_a_round_trip():
+    """The cold transcript is read back with the parser while the live stream is built
+    from the replies, so a change on one side alone is a card that empties on reload."""
     for questions, replies in ROUND_TRIPS:
-        parsed = parse_answer(questions, render_answer(questions, replies))
+        parsed = parse_result(questions, answer_result(questions, replies))
         assert [a.question for a in parsed] == [q.question for q in questions]
         assert [a.selections for a in parsed] == [list(s) for s, _ in replies]
         assert [a.text for a in parsed] == [(t or "").strip() or None for _, t in replies]
 
 
-def test_parsing_recovers_what_it_can_from_a_string_it_cannot_read():
+def test_a_legacy_prose_answer_is_still_read():
+    questions = [_spec("Which order?", ["Postgres, then MySQL", "MySQL"], multi=True)]
+    [read] = parse_answer(
+        questions, "Q: Which order?\nA: Postgres, then MySQL, MySQL\n   They also wrote: soon"
+    )
+    assert (read.selections, read.text) == (["Postgres, then MySQL", "MySQL"], "soon")
+
+
+def test_parsing_recovers_what_it_can_from_a_legacy_string_it_cannot_read():
     """It runs over history stored long before it existed. An unreadable string costs the
     operator the card, never the transcript."""
     assert parse_answer([], "") == []
@@ -335,7 +343,7 @@ def test_parsing_recovers_what_it_can_from_a_string_it_cannot_read():
 
 def test_a_reply_per_question_is_required():
     try:
-        _ = render_answer([_spec("a", ["x"]), _spec("b", ["y"])], [(["x"], None)])
+        _ = answer_result([_spec("a", ["x"]), _spec("b", ["y"])], [(["x"], None)])
     except AnswerError as exc:
         assert "one reply per question" in str(exc)
     else:
@@ -346,7 +354,7 @@ def test_a_reply_per_question_is_required():
 
 
 def _ask_and_danger_categories() -> dict[str, AbstractToolset[RunDeps]]:
-    """The `ask_user` tool plus one approval-gated tool, so a single turn can stop for
+    """The question tool plus one approval-gated tool, so a single turn can stop for
     both reasons at once."""
     danger: FunctionToolset[RunDeps] = FunctionToolset()
 
@@ -354,7 +362,7 @@ def _ask_and_danger_categories() -> dict[str, AbstractToolset[RunDeps]]:
     def delete_thing(name: str) -> str:
         return f"deleted {name}"
 
-    return {"builtin": builtin_toolset(), "danger": danger}
+    return {"ask": ask_toolset(), "danger": danger}
 
 
 def _install_asking_model(
@@ -395,7 +403,7 @@ def _run(app: FastAPI, run_id: str) -> Run:
 async def test_asking_parks_the_run_and_announces_the_questions(monkeypatch: pytest.MonkeyPatch):
     _install_asking_model(monkeypatch, QUESTIONS)
     async with client_app() as (client, app):
-        swap_tool_catalog(app, {"builtin": builtin_toolset()})
+        swap_tool_catalog(app, {"ask": ask_toolset()})
         run_id = await _chat(client, "pick one")
         run = await await_parked(app, run_id)
         call_id = parked_turn(run).requests.calls[0].tool_call_id
@@ -432,11 +440,11 @@ async def test_asking_parks_the_run_and_announces_the_questions(monkeypatch: pyt
 async def test_the_answers_payload_agrees_warm_and_cold(monkeypatch: pytest.MonkeyPatch):
     """The card is drawn twice from two different sources — live from
     ``question.answered``, built out of the replies before they were ever rendered, and on
-    a reload from the call's own arguments and the prose in its result. They must say the
+    a reload from the call's own arguments and its result. They must say the
     same thing, or the panel changes under the operator when they refresh the page."""
     _install_asking_model(monkeypatch, QUESTIONS)
     async with client_app() as (client, app):
-        swap_tool_catalog(app, {"builtin": builtin_toolset()})
+        swap_tool_catalog(app, {"ask": ask_toolset()})
         created = json_body(await client.post("/chat", json={"prompt": "pick one"}))
         run_id, conversation_id = s(created["run_id"]), s(created["conversation_id"])
         run = await await_parked(app, run_id)
@@ -574,7 +582,7 @@ async def test_an_option_that_was_never_offered_is_refused_over_http(
 ):
     _install_asking_model(monkeypatch, QUESTIONS)
     async with client_app() as (client, app):
-        swap_tool_catalog(app, {"builtin": builtin_toolset()})
+        swap_tool_catalog(app, {"ask": ask_toolset()})
         run_id = await _chat(client, "pick one")
         run = await await_parked(app, run_id)
         call_id = parked_turn(run).requests.calls[0].tool_call_id
@@ -602,7 +610,7 @@ async def test_a_question_answered_with_nothing_is_refused_over_http(
 ):
     _install_asking_model(monkeypatch, QUESTIONS)
     async with client_app() as (client, app):
-        swap_tool_catalog(app, {"builtin": builtin_toolset()})
+        swap_tool_catalog(app, {"ask": ask_toolset()})
         run_id = await _chat(client, "pick one")
         run = await await_parked(app, run_id)
         call_id = parked_turn(run).requests.calls[0].tool_call_id
@@ -632,7 +640,7 @@ async def test_writing_an_answer_instead_of_choosing_reaches_the_model(
     not the range of allowed answers."""
     _install_asking_model(monkeypatch, QUESTIONS)
     async with client_app() as (client, app):
-        swap_tool_catalog(app, {"builtin": builtin_toolset()})
+        swap_tool_catalog(app, {"ask": ask_toolset()})
         run_id = await _chat(client, "pick one")
         run = await await_parked(app, run_id)
         call_id = parked_turn(run).requests.calls[0].tool_call_id
@@ -661,13 +669,13 @@ async def test_writing_an_answer_instead_of_choosing_reaches_the_model(
 async def test_answering_a_run_that_is_not_parked_conflicts(monkeypatch: pytest.MonkeyPatch):
     async def fake_resolve_detailed(self: ModelRegistry, _role: str, **_kwargs: object):
         # `call_tools=[]` or the model calls every tool it is offered — including
-        # `ask_user`, which would park the very run this test needs to have finished.
+        # `ask_user_question`, which would park the very run this test needs to have finished.
         return await stub_resolution(self, TestModel(custom_output_text="done", call_tools=[]))
 
     register_stub_provider(monkeypatch)
     monkeypatch.setattr(ModelRegistry, "resolve_detailed", fake_resolve_detailed)
     async with client_app() as (client, app):
-        swap_tool_catalog(app, {"builtin": builtin_toolset()})
+        swap_tool_catalog(app, {"ask": ask_toolset()})
         run_id = await _chat(client, "hello")
         await asyncio.wait_for(_run(app, run_id).wait(), timeout=10)
 

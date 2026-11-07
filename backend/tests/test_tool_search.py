@@ -130,7 +130,6 @@ async def test_dormant_tools_are_deferred_and_the_rest_are_not():
     tools = await stack.get_tools(ctx)
     assert tools["browse_click"].tool_def.defer_loading is True
     assert tools["mail_read"].tool_def.defer_loading is True
-    assert tools["builtin_now"].tool_def.defer_loading is False
     assert tools["files_read_file"].tool_def.defer_loading is False
 
 
@@ -144,7 +143,7 @@ async def test_a_fresh_request_carries_no_dormant_schema():
     assert not [name for name in first if name.startswith("browse_")]
     assert not [name for name in first if name.startswith("mail_")]
     # The tools that are not dormant are untouched, and the way back in is offered.
-    assert "builtin_now" in first
+    assert "files_read_file" in first
     assert "search_tools" in first
 
 
@@ -258,7 +257,7 @@ async def test_the_catalog_marks_the_dormant_rows():
     catalog = tool_catalog(full_tool_categories(), frozenset(DORMANT))
     rows = {t.name: t.dormant for t in catalog}
     assert rows["browse_click"] is True
-    assert rows["builtin_now"] is False
+    assert rows["files_read_file"] is False
 
 
 async def test_the_tools_route_reports_dormancy():

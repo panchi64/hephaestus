@@ -114,7 +114,7 @@ describe("toMessage decodes a compaction divider", () => {
 describe("toMessage replays an assistant turn in emission order", () => {
   const call = (id: string, over: Partial<ToolCallDTO> = {}): ToolCallDTO => ({
     id,
-    name: "builtin_now",
+    name: "settings_read",
     args: {},
     status: "ok",
     ...over,
@@ -200,7 +200,7 @@ describe("toMessage replays an assistant turn in emission order", () => {
           tools: [
             call("show", { name: "view_show" }),
             call("ask", {
-              name: "builtin_ask_user",
+              name: "ask_user_question",
               answers: [{ question: "Which?", selections: ["A"] }],
             }),
           ],
