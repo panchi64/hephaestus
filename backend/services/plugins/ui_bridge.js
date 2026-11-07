@@ -1,11 +1,11 @@
 // The bridge SDK a plugin window loads with <script src="__bridge.js"></script>.
 //
 // The host hands the frame one MessagePort on load; every call and event goes over it.
-// `odysseus.ready` resolves with {plugin, window, permissions} once it has arrived, and
+// `hephaestus.ready` resolves with {plugin, window, permissions} once it has arrived, and
 // calls made before then wait for it.
 (() => {
   "use strict";
-  if (window.odysseus) return;
+  if (window.hephaestus) return;
 
   let port = null;
   let nextId = 1;
@@ -19,7 +19,7 @@
   window.addEventListener("message", (event) => {
     const data = event.data;
     if (port || event.source !== window.parent) return;
-    if (!data || data.odysseus !== "init" || !event.ports[0]) return;
+    if (!data || data.hephaestus !== "init" || !event.ports[0]) return;
     port = event.ports[0];
     port.onmessage = (message) => {
       const reply = message.data;
@@ -67,7 +67,7 @@
     return () => listeners.get(event).delete(fn);
   }
 
-  window.odysseus = Object.freeze({
+  window.hephaestus = Object.freeze({
     ready,
     call,
     on,

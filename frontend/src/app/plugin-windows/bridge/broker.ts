@@ -175,7 +175,7 @@ export function connectBridge(
   };
 
   const init: BridgeInit = {
-    odysseus: "init",
+    hephaestus: "init",
     v: PROTOCOL_VERSION,
     plugin: host.plugin,
     window: host.window,

@@ -97,7 +97,7 @@ def plugins_toolset() -> AbstractToolset[RunDeps]:
         A window is a page under `ui/` (html, js, css, json, svg, images, fonts, audio),
         sandboxed with no network at all: inline everything or ship it in `ui/`. It is one
         page; navigating away from it stops the window. It loads
-        `<script src="__bridge.js"></script>` for `window.odysseus`, which reaches only what
+        `<script src="__bridge.js"></script>` for `window.hephaestus`, which reaches only what
         `permissions` lists: `storage.get/set/delete/list` (`storage`), `tools.call(name,
         args)` for this plugin's own tools (`tools`), `on("agent.status" |
         "agent.turn_finished", fn)` (`chat.read`), `chat.post(prompt)` (`chat.post`, which

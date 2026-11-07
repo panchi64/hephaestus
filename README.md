@@ -85,9 +85,9 @@ Agent workspaces are disposable; anything that leaves them (your host, your real
 
 Help is welcome. The architecture docs are the source of truth; the rationale for a trade-off, including the alternatives rejected, goes in the commit message. Requirement ids in docstrings (`XC-*`, `AE-*`) are historical; where one disagrees with the code, the code is right.
 
-## Lineage and license
+## License
 
-Hephaestus began as **Odysseus**, a rebuild of PewDiePie's original self-hosted workspace, and outgrew the name. MIT licensed; see [LICENSE](LICENSE) and [ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md).
+MIT licensed; see [LICENSE](LICENSE) and [ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md).
 
 ```
 SYSTEM  HEPHAESTUS · MIT · SELF-HOSTED ─────────────────────────────── ■ READY

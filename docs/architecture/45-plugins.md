@@ -82,7 +82,7 @@ The agent opens a window with `plugins_open_window`, which emits `plugin.window_
 
 ## The bridge
 
-The page loads `__bridge.js` (`services/plugins/ui_bridge.js`), which defines `window.odysseus`. On each frame load the host hands the page one `MessagePort` and every call goes over it. The host broker (`frontend/src/app/plugin-windows/bridge/`) validates each request, rate-limits it, answers client-side methods itself (`window.close`, `chat.open`), and forwards the rest to `POST /plugins/bridge/{method}`.
+The page loads `__bridge.js` (`services/plugins/ui_bridge.js`), which defines `window.hephaestus`. On each frame load the host hands the page one `MessagePort` and every call goes over it. The host broker (`frontend/src/app/plugin-windows/bridge/`) validates each request, rate-limits it, answers client-side methods itself (`window.close`, `chat.open`), and forwards the rest to `POST /plugins/bridge/{method}`.
 
 The route reads the plugin from the bridge token, checks that the plugin declared the method's permission, rate-limits per plugin and method, and asks the capability whether the operator must confirm. A confirmed call comes back as `outcome: confirm` with an id. Its parameters are parked server-side, so the operator confirms exactly what was asked, and the id is good once, for that window, for five minutes. Answering it needs the operator's own session (`require_operator`): anyone who can open a window holds its bridge token, an API token included. "Always allow" is stored with the digest of the plugin version it was given to, so rewritten code asks again, and is deleted with the plugin.
 

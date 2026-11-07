@@ -225,7 +225,7 @@ async def test_a_window_page_is_served_sandboxed_and_closes_with_its_plugin():
 
         sdk = await client.get(src.replace("index.html", "__bridge.js"))
         assert sdk.status_code == 200
-        assert b"window.odysseus" in sdk.content
+        assert b"window.hephaestus" in sdk.content
         assert (await client.get(src.replace("index.html", "plugin.yaml"))).status_code == 404
 
         _ = await client.post(f"/plugins/{plugin_id}/unpublish")
