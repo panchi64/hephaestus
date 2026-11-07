@@ -237,6 +237,12 @@ source = "prompts.agent._HOME"
 kind = "fact"
 
 [[boundary]]
+id = "B-537"
+text = "Their own checkout's `.git` is read-only to your VM, so work there waits for them to commit."
+source = "prompts.agent._HOME"
+kind = "fact"
+
+[[boundary]]
 id = "B-035"
 text = "The history already there is theirs, so rewriting it (amending a commit you didn't just make, a rebase, a reset, a force-push) waits for them to ask."
 source = "prompts.agent._HOME"

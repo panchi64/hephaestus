@@ -19,11 +19,15 @@ from pydantic_ai.workspaces import (
     WorkspaceUnavailableError,
 )
 
+from services.projects.repo import admin_dir
 from services.vm.errors import MachineUnavailableError
 from services.vm.machines import Bind, ConversationMachines, MachineSpec
 
 from .paths import SCRATCH, SCRATCH_ALIAS
 from .table import RunHome
+
+#: What a commit in a linked worktree writes in the shared git directory.
+_COMMIT_DIRS = ("objects", "refs", "logs")
 
 type HomeResolver = Callable[[], Awaitable[RunHome]]
 #: The hosts the conversation may reach now, or None for no network.
@@ -34,20 +38,36 @@ def machine_spec(home: RunHome, allow_hosts: tuple[str, ...] | None) -> MachineS
     """What the conversation's machine mounts and reaches: every place of the home, at
     its path, read-only where the thread may not write it.
 
-    The agent commits its own work, so a checkout's `.git` is as writable as the checkout,
-    and a worktree's git directory is bound at its host path, where the worktree's `.git`
-    file points. A writable `.git/config` or hook can run code under the operator's host
-    git, as the checkout's own scripts can under their host tools; what bounds both is
-    Auto parking VM work in a thread with a writable checkout
-    (``services/permissions/decide.py``).
+    A writable project checkout gets its `.git` bound read-only over it. A worktree's git
+    directory is bound read-only at its host path, where the worktree's `.git` file points,
+    except what a commit in that worktree writes: `objects/`, `refs/`, `logs/` and the
+    worktree's own admin directory. `config`, `hooks/` and `info/` stay read-only, because
+    the backend's host git reads them during a snapshot or merge, and a filter or hook
+    planted there would run in the process holding the key. The agent's sudo can unmount
+    any of this, so it guards against accidents only; Auto parks VM work in a thread with
+    a writable checkout (``services/permissions/decide.py``).
     """
     binds: list[Bind] = []
     git_dirs: set[Path] = set()
     for m in home.mounts:
         binds.append(Bind(str(m.root), m.place.path, read_only=not m.writable))
-        if m.git_dir is not None and m.git_dir not in git_dirs:
+        if m.writable and m.place.kind == "projects" and (m.root / ".git").is_dir():
+            binds.append(Bind(str(m.root / ".git"), f"{m.place.path}/.git", read_only=True))
+        if m.git_dir is None:
+            continue
+        if m.git_dir not in git_dirs:
             git_dirs.add(m.git_dir)
-            binds.append(Bind(str(m.git_dir), str(m.git_dir), read_only=not m.writable))
+            binds.append(Bind(str(m.git_dir), str(m.git_dir), read_only=True))
+        if not m.writable or not m.git_dir.is_dir():
+            continue
+        for name in _COMMIT_DIRS:
+            # A fresh repository may lack `logs/`, and the read-only parent can't grow it.
+            (m.git_dir / name).mkdir(exist_ok=True)
+        admin = admin_dir(m.git_dir, m.root)
+        for part in (*(m.git_dir / name for name in _COMMIT_DIRS), admin):
+            if part is not None and part.is_dir() and part not in git_dirs:
+                git_dirs.add(part)
+                binds.append(Bind(str(part), str(part), read_only=False))
     scratch = home.mount(SCRATCH)
     if scratch is not None:
         binds.append(Bind(str(scratch.root), SCRATCH_ALIAS, read_only=False))

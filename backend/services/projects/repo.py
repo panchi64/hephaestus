@@ -66,8 +66,13 @@ def linked_git_dir(root: Path, tree: Path) -> Path | None:
     the worktree, and a redirected one would hand git a config its author wrote.
     """
     common = common_dir(root)
-    admin = common / "worktrees" if common is not None else None
-    if admin is None or not admin.is_dir():
+    return admin_dir(common, tree) if common is not None else None
+
+
+def admin_dir(common: Path, tree: Path) -> Path | None:
+    """The entry under ``common``'s `worktrees/` whose `gitdir` names ``tree``, or None."""
+    admin = common / "worktrees"
+    if not admin.is_dir():
         return None
     want = (tree.resolve() / ".git").resolve()
     for entry in admin.iterdir():
@@ -142,6 +147,13 @@ async def run_git(tree: Path, *args: str, root: Path | None = None) -> tuple[int
     location = await asyncio.to_thread(_location, tree, root)
     if location is None:
         return 1, "", f"{tree} is not a worktree this project registered"
+    env = git_config_pins(os.environ)
+    if root is not None and tree.resolve() != root.resolve():
+        # A worktree's admin directory is writable from the VM, so its `commondir` file
+        # could point git at a config the agent wrote; the root's own git dir is pinned.
+        common = await asyncio.to_thread(common_dir, root)
+        if common is not None:
+            env["GIT_COMMON_DIR"] = str(common)
     try:
         proc = await asyncio.create_subprocess_exec(
             "git",
@@ -149,7 +161,7 @@ async def run_git(tree: Path, *args: str, root: Path | None = None) -> tuple[int
             *location,
             *_with_diff_pins(args),
             cwd=str(tree),
-            env=git_config_pins(os.environ),
+            env=env,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )

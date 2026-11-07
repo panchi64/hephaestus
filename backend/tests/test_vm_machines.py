@@ -532,7 +532,7 @@ class TestMachineSpec:
         assert "/home/agent/worktrees/app" in targets
         assert spec.allow_hosts is None
 
-    def test_a_worktrees_git_dir_is_bound_writable_at_its_host_path(self, tmp_path: Path):
+    def test_a_worktrees_git_dir_is_bound_read_only_at_its_host_path(self, tmp_path: Path):
         git_dir = tmp_path / "repo" / ".git"
         worktrees = [
             Mount(Place("worktrees", name), tmp_path / name, True, git_dir=git_dir)
@@ -545,7 +545,7 @@ class TestMachineSpec:
         binds = [b for b in spec.binds if b.target == str(git_dir)]
         assert len(binds) == 1
         assert binds[0].source == str(git_dir)
-        assert not binds[0].read_only
+        assert binds[0].read_only
 
     def test_scratch_is_also_bound_at_the_work_alias(self, tmp_path: Path):
         home = _home(tmp_path, [(SCRATCH, True)])
@@ -567,7 +567,7 @@ class TestMachineSpec:
         assert project.read_only is True
         assert scratch.read_only is False
 
-    def test_a_checkouts_git_dir_shares_its_checkouts_writability(self, tmp_path: Path):
+    def test_a_writable_checkout_binds_its_git_dir_read_only_after_it(self, tmp_path: Path):
         home = _home(
             tmp_path, [(Place("projects", "app"), True), (Place("projects", "lib"), False)]
         )
@@ -578,8 +578,27 @@ class TestMachineSpec:
 
         assert targets == [
             ("/home/agent/projects/app", False),
+            ("/home/agent/projects/app/.git", True),
             ("/home/agent/projects/lib", True),
         ]
+
+    def test_a_worktree_may_write_only_what_a_commit_writes(self, tmp_path: Path):
+        git_dir = tmp_path / "repo" / ".git"
+        tree = tmp_path / "app"
+        admin = git_dir / "worktrees" / "app"
+        admin.mkdir(parents=True)
+        tree.mkdir()
+        _ = (admin / "gitdir").write_text(str(tree / ".git"))
+        (git_dir / "hooks").mkdir()
+        mount = Mount(Place("worktrees", "app"), tree, True, git_dir=git_dir)
+        home = RunHome(mounts=(mount,), default=SCRATCH, key="t")
+
+        binds = {b.target: b.read_only for b in machine_spec(home, None).binds}
+
+        assert binds[str(git_dir)] is True
+        for writable in ("objects", "refs", "logs", "worktrees/app"):
+            assert binds[str(git_dir / writable)] is False
+        assert str(git_dir / "hooks") not in binds
 
     def test_a_home_without_scratch_has_no_work_alias(self, tmp_path: Path):
         home = _home(tmp_path, [(Place("projects", "app"), False)])

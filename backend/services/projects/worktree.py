@@ -5,7 +5,8 @@ worktree beside the repository. The agent edits and runs tests there, and only a
 merge the operator asks for touches their own tree.
 
 **The agent commits its own work; the chassis commits what it left.** The agent commits
-checked units of work from its VM shell with messages it writes. `snapshot` stages and
+checked units of work from its VM shell with messages it writes (the binds that allow
+it are in ``services/home/workspace.py``). `snapshot` stages and
 commits anything still uncommitted onto the conversation's branch, under a message
 naming the files, and `diff`/`merge` call it before they read. Without it a ref-to-ref
 diff reports nothing after a session that never committed, MERGE lands nothing, and the

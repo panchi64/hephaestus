@@ -20,6 +20,7 @@ from core.exceptions import InvalidInputError
 from services.projects.repo import (
     WorktreeError,
     WorktreeState,
+    admin_dir,
     branch_for,
     child_branch_for,
     commit_worktree,
@@ -454,6 +455,26 @@ class TestMissingDirectory:
             _ = await manager.diff(
                 tmp_path / "gone", base_ref="main", conversation_id="c1", project_id="p"
             )
+
+
+class TestAWritableAdminDir:
+    async def test_a_rewritten_commondir_cannot_redirect_the_backends_git(self, tmp_path: Path):
+        root = await _repo(tmp_path)
+        state = await _manager(tmp_path).acquire(
+            project_id="p", root=root, base_ref="main", conversation_id="c1"
+        )
+        decoy = tmp_path / "decoy"
+        decoy.mkdir()
+        _ = (decoy / "config").write_text("[evil]\n\tmark = planted\n")
+        admin = admin_dir(root / ".git", state.path)
+        assert admin is not None
+        _ = (admin / "commondir").write_text(str(decoy))
+
+        _code, out, _err = await run_git(state.path, "config", "--get", "evil.mark", root=root)
+        _code, common, _err = await run_git(state.path, "rev-parse", "--git-common-dir", root=root)
+
+        assert out.strip() == ""
+        assert Path(common.strip()).resolve() == (root / ".git").resolve()
 
 
 class TestCommitWorktree:
