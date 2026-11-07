@@ -225,11 +225,12 @@ def diff(before: Mapping[str, bytes], after: Mapping[str, bytes]) -> list[FileDi
         status: Literal["added", "removed", "changed"] = (
             "added" if old is None else "removed" if new is None else "changed"
         )
-        changes.append(FileDiff(path, status, _patch(path, old or b"", new or b"")))
+        changes.append(FileDiff(path, status, unified_patch(path, old or b"", new or b"")))
     return changes
 
 
-def _patch(path: str, old: bytes, new: bytes) -> str | None:
+def unified_patch(path: str, old: bytes, new: bytes) -> str | None:
+    """A unified diff of one file from ``old`` to ``new``, or None when either isn't text."""
     try:
         before, after = old.decode(), new.decode()
     except UnicodeDecodeError:

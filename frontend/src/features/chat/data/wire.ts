@@ -81,6 +81,7 @@ export interface ToolCallDTO {
   result?: unknown;
   /** The result split into typed parts; `result` stays the raw payload. */
   result_parts?: ContentPartDTO[] | null;
+  diff?: string | null;
   error?: string | null;
   images?: ToolImageDTO[];
   /** Non-empty only on a settled `ask_user` call. */

@@ -125,6 +125,8 @@ export interface ToolInvocation {
   /** The result split into typed parts, when the backend sent them. `result` stays the
    *  raw text for copy and as the fallback. */
   resultParts?: ContentPart[];
+  /** A file write's unified diff; the expanded card shows it in place of the arguments. */
+  diff?: string;
   /** Error detail shown when status='error'. */
   error?: string;
   /** The failure was the platform's own fault, not the call's or the environment's.

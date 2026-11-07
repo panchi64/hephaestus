@@ -2,6 +2,7 @@ import { For, Show, createMemo, type JSX } from "solid-js";
 import {
   CodeBlock,
   Collapse,
+  DiffView,
   Icon,
   REVEAL_BASE,
   StatusFlag,
@@ -252,15 +253,29 @@ export function ToolCallCard(props: {
               `code_execute` call's arguments ARE its script, which would
               otherwise push the result the operator opened the card for off the
               bottom of the screen. */}
-          <Text
-            as="div"
-            variant="micro"
-            tone="dim"
-            class="max-h-24 overflow-y-auto break-words"
+          {/* A file write shows what it changed; its arguments are that change restated. */}
+          <Show
+            when={props.tool.diff}
+            fallback={
+              <Text
+                as="div"
+                variant="micro"
+                tone="dim"
+                class="max-h-24 overflow-y-auto break-words"
+              >
+                <span class="text-text">{props.tool.name}</span>
+                {props.tool.args ? ` ${props.tool.args}` : ""}
+              </Text>
+            }
           >
-            <span class="text-text">{props.tool.name}</span>
-            {props.tool.args ? ` ${props.tool.args}` : ""}
-          </Text>
+            {(diff) => (
+              <DiffView
+                diff={diff()}
+                layout="hunks"
+                class="scrollbar-thin max-h-80 border border-line"
+              />
+            )}
+          </Show>
           {/* A script is a program, so it reads as one — lines and a gutter, capped
               like the dump above so the result stays within reach. */}
           <Show when={props.tool.script}>

@@ -129,6 +129,7 @@ export function toTool(dto: ToolCallDTO): ToolInvocation {
         : undefined,
     result: stringifyResult(dto.result),
     resultParts: toContentParts(dto.result_parts),
+    diff: dto.diff ?? undefined,
     error: dto.error ?? undefined,
     platform: dto.platform || undefined,
     images: toolImages(dto.images),

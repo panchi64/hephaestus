@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from pydantic_ai import ModelRetry, RunContext
+from pydantic_ai import ModelRetry, RunContext, ToolReturn
 from pydantic_ai.exceptions import ApprovalRequired
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
@@ -22,6 +22,7 @@ from core.container import ServiceContainer
 from core.db import init_db, make_engine
 from core.vault import Vault
 from runs import Run, RunStream
+from services.conversation_view import FILE_DIFF_KEY
 from services.home.changes import ThreadChanges
 from services.home.leases import WriteLeases
 from services.home.paths import Place
@@ -243,6 +244,29 @@ async def test_write_lands_in_the_conversation_workspace(tmp_path: Path):
     manager = ScratchDirs(tmp_path)
     _ = await _call("write_file", {"path": "result.txt", "content": "hello"}, manager=manager)
     assert (manager.path("conv-1") / "result.txt").read_text() == "hello"
+
+
+async def test_an_edit_records_its_diff_for_the_work_log(tmp_path: Path):
+    manager = ScratchDirs(tmp_path)
+    _ = await _call("write_file", {"path": "a.txt", "content": "one\ntwo\n"}, manager=manager)
+    args: dict[str, object] = {"path": "a.txt", "old_text": "two", "new_text": "three"}
+
+    result = await _call("edit_file", args, manager=manager)
+
+    assert isinstance(result, ToolReturn)
+    metadata = cast(dict[str, str], result.metadata)
+    diff = metadata[FILE_DIFF_KEY]
+    assert "-two" in diff and "+three" in diff
+    assert "Edited" in str(result.return_value)
+
+
+async def test_a_new_file_diffs_against_nothing(tmp_path: Path):
+    manager = ScratchDirs(tmp_path)
+
+    result = await _call("write_file", {"path": "b.txt", "content": "hi\n"}, manager=manager)
+
+    assert isinstance(result, ToolReturn)
+    assert "+hi" in cast(dict[str, str], result.metadata)[FILE_DIFF_KEY]
 
 
 async def test_a_write_creates_the_folders_it_needs(tmp_path: Path):

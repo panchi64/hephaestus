@@ -25,7 +25,14 @@ from contextlib import suppress
 from dataclasses import dataclass, replace
 from typing import cast, override
 
-from pydantic_ai import AbstractToolset, RunContext, Tool, ToolsetTool, WrapperToolset
+from pydantic_ai import (
+    AbstractToolset,
+    RunContext,
+    Tool,
+    ToolReturn,
+    ToolsetTool,
+    WrapperToolset,
+)
 from pydantic_ai.exceptions import ApprovalRequired, ModelRetry
 from pydantic_ai.workspaces import Workspace
 from pydantic_ai_harness import FileSystem
@@ -33,11 +40,14 @@ from pydantic_ai_harness.filesystem import FileSystemToolset
 
 from core.config import get_settings
 from core.diagnostics import render_tool_error
+from core.text import truncate_on_boundary
 from core.untrusted import wrap_untrusted
+from services.conversation_view import FILE_DIFF_KEY
 from services.home.backend import Mount
 from services.home.paths import HOME, SCRATCH, absolute, climbs_out
 from services.home.table import RunHome
 from services.projects.worktree import WorktreeBusyError
+from services.revisions import unified_patch
 
 from .briefing import with_brief
 from .deps import RunDeps
@@ -60,6 +70,11 @@ GATED_TOOLS = frozenset(f"files_{name}" for name in WRITE_TOOLS)
 
 #: The writes that change a file's content, which a revert can put back.
 _FILE_WRITES = frozenset({"write_file", "edit_file"})
+
+#: Files past this size get no diff in the work log: reading one twice per write is the cost.
+_DIFF_SOURCE_BYTES = 512_000
+#: The most of a diff the work log carries; the rest is cut at a line.
+_DIFF_CHARS = 40_000
 
 #: A successful text read opens with the harness's `[path | N lines | hash:…]` header; a
 #: binary read names its type and size instead, and a failure has no header.
@@ -138,6 +153,8 @@ class _HomeFiles(WrapperToolset[RunDeps]):
         log = change_log(ctx.deps) if name in _FILE_WRITES and located is not None else None
         if log is not None and located is not None:
             await log.before(located[0], [located[1]])
+        diffed = name in _FILE_WRITES and isinstance(path, str)
+        before = await _content(home, path) if diffed and isinstance(path, str) else None
         # After the ledger's snapshot, which records the folders this creates.
         parent = posixpath.dirname(path) if name == "write_file" and isinstance(path, str) else ""
         if parent and not await home.backend.exists(parent):
@@ -150,6 +167,17 @@ class _HomeFiles(WrapperToolset[RunDeps]):
         result = cast(object, await super().call_tool(name, tool_args, inward, tool))
         if log is not None and located is not None:
             await log.after(located[0], [located[1]])
+        diff = (
+            _diff(path, before, await _content(home, path))
+            if diffed and isinstance(path, str)
+            else None
+        )
+        if diff and located is not None:
+            # Metadata rides the stored tool part to the work log and never reaches the model.
+            return ToolReturn(
+                return_value=await with_brief(ctx, home, [located[0].place], result),
+                metadata={FILE_DIFF_KEY: diff},
+            )
         if name == "search_files" and UNTRUSTED_SUFFIX in str(result):
             # A match inside a saved untrusted output carries its text, so the whole result
             # reaches the model fenced, as a read of that file would.
@@ -249,6 +277,31 @@ async def _is_dir(home: RunHome, path: str) -> bool:
         return (await home.backend.stat(path)).is_dir
     except OSError, ValueError:
         return False
+
+
+async def _content(home: RunHome, path: str) -> bytes | None:
+    """A file's bytes for the work log's diff; empty for one that doesn't exist yet, None
+    for one too large to diff or unreadable."""
+    try:
+        stat = await home.backend.stat(path)
+    except FileNotFoundError:
+        return b""
+    except OSError, ValueError:
+        return None
+    if stat.is_dir or (stat.size or 0) > _DIFF_SOURCE_BYTES:
+        return None
+    try:
+        return await home.backend.read_bytes(path)
+    except OSError, ValueError:
+        return None
+
+
+def _diff(path: str, before: bytes | None, after: bytes | None) -> str | None:
+    """The change a write made, as a unified diff capped for the wire, or None for none."""
+    if before is None or after is None or before == after:
+        return None
+    patch = unified_patch(path.removeprefix("~/"), before, after)
+    return truncate_on_boundary(patch, _DIFF_CHARS) if patch else None
 
 
 async def _is_missing(home: RunHome, path: str) -> bool:

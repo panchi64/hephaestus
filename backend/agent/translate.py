@@ -56,7 +56,7 @@ from runs import (
     ToolPreparing,
     ToolStarted,
 )
-from services.conversation_view import tool_images
+from services.conversation_view import file_diff, tool_images
 from tools.emit import RunEventEmitted
 from tools.narration import strip_narration
 
@@ -193,6 +193,7 @@ def _emit_result(
     user_content: object,
     *,
     parent: str | None = None,
+    diff: str | None = None,
 ) -> None:
     """``tool.completed`` for a call that returned, then the sources it surfaced.
 
@@ -213,6 +214,7 @@ def _emit_result(
                 for image in tool_images(user_content)
             ],
             parent_tool_call_id=parent,
+            diff=diff,
         )
     )
     for citation in citations_from_tool_result(content):
@@ -357,6 +359,7 @@ def on_tool_event(
                 part.tool_name,
                 part.content,
                 getattr(event, "content", None),
+                diff=file_diff(part),
             )
 
 

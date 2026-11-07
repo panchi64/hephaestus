@@ -66,6 +66,8 @@ class ToolCompleted(Body):
     result_parts: list[ContentPart] | None = None
     images: list[ToolImage] = Field(default_factory=list)
     parent_tool_call_id: str | None = None
+    #: A file write's unified diff, for the work log. Additive to v1.
+    diff: str | None = None
 
 
 class ToolFailed(Body):

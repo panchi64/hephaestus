@@ -233,6 +233,7 @@ export interface ToolCompleted extends Base, Nestable {
   result: unknown;
   /** The result split into typed parts; `result` stays the raw payload. */
   result_parts?: ContentPartWire[] | null;
+  diff?: string | null;
   /** Images the call handed back for the model to look at — a screenshot. Base64,
    *  media type alongside; the renderer adds the data-URI scheme. */
   images?: ToolImage[];

@@ -86,6 +86,19 @@ ATTACHMENTS_MARKER_OPEN = "[Attached file(s):"
 #: names). Read by ``ConversationStore.turn_stamps``.
 COMMAND_KEY = "command"
 
+#: Tool-return metadata key holding a file write's unified diff, written by
+#: ``tools/files.py`` and read here and by the live ``tool.completed`` frame.
+FILE_DIFF_KEY = "file_diff"
+
+
+def file_diff(part: ToolReturnPart) -> str | None:
+    """The diff a file write recorded on its tool part, or None."""
+    raw: object = getattr(part, "metadata", None)
+    recorded = as_dict(raw)
+    diff = recorded.get(FILE_DIFF_KEY) if recorded is not None else None
+    return diff if isinstance(diff, str) else None
+
+
 _NO_IDS: frozenset[str] = frozenset()
 
 
@@ -123,6 +136,8 @@ class ToolView:
     parent_tool_call_id: str | None = None
     #: The failure was the platform's own fault (``core/diagnostics.py``).
     platform: bool = False
+    #: A file write's unified diff, for the work log.
+    diff: str | None = None
 
 
 def _field(item: object, name: str) -> object:
@@ -758,6 +773,7 @@ def project_tree(
                         tool.status = "ok"
                         tool.result = jsonable(part.content)
                         tool.result_parts = result_parts(tool.result)
+                        tool.diff = file_diff(part)
                         _attach_answers(tool)
                         # A script's calls follow it on the turn, each naming it as parent.
                         owner[part.tool_call_id].tools.extend(_script_calls(part))
