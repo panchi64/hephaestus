@@ -1,22 +1,8 @@
-"""The permission axis: what a level is (:mod:`levels`), what it rules and Auto's rule
-(:mod:`decide`), and the shell reading the guards and command grants share (:mod:`shell_ast`,
-:mod:`shell_scan`, :mod:`command_scope`). Imported through the package, so a caller names one
-home for all of it."""
+"""The permission axis: the three levels (:mod:`levels`) and what each does with a
+deferred call (:mod:`decide`). Imported through the package, so a caller names one home
+for all of it."""
 
-from services.permissions.command_scope import command_prefixes
-from services.permissions.decide import (
-    AUTO_KEY,
-    HOST_TOOLS,
-    VM_SHELL_TOOLS,
-    VM_TOOLS,
-    AutoEnv,
-    AutoOutcome,
-    Decision,
-    auto_decision,
-    blocked_message,
-    decide,
-    environment_clears,
-)
+from services.permissions.decide import AUTO_KEY, Decision, ask_reason, blocked_message, decide
 from services.permissions.levels import (
     ACTING_PERMISSIONS,
     COORDINATION_TOOLS,
@@ -28,23 +14,21 @@ from services.permissions.levels import (
     PERMISSIONS,
     PLANNING_TOOLS,
     STRICTEST_PERMISSION,
-    ApprovalPolicy,
     PermissionLevel,
     PermissionSpec,
-    beyond_scope,
+    asks,
     permission_level,
     permission_spec,
     stricter_permission,
-    tools_beyond_scope,
+    tools_withheld,
+    withheld,
 )
-from services.permissions.shell_ast import ShellCommand
 
 __all__ = [
     "ACTING_PERMISSIONS",
     "AUTO_KEY",
     "COORDINATION_TOOLS",
     "DEFAULT_PERMISSION",
-    "HOST_TOOLS",
     "LEVEL_EXEMPT_TOOLS",
     "OPERATOR_ONLY_TOOLS",
     "PERMISSIONS",
@@ -52,23 +36,16 @@ __all__ = [
     "PERMISSION_LEVELS",
     "PLANNING_TOOLS",
     "STRICTEST_PERMISSION",
-    "VM_SHELL_TOOLS",
-    "VM_TOOLS",
-    "ApprovalPolicy",
-    "AutoEnv",
-    "AutoOutcome",
     "Decision",
     "PermissionLevel",
     "PermissionSpec",
-    "ShellCommand",
-    "auto_decision",
-    "beyond_scope",
+    "ask_reason",
+    "asks",
     "blocked_message",
-    "command_prefixes",
     "decide",
-    "environment_clears",
     "permission_level",
     "permission_spec",
     "stricter_permission",
-    "tools_beyond_scope",
+    "tools_withheld",
+    "withheld",
 ]

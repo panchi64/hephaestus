@@ -57,18 +57,18 @@ def _run() -> Run:
 
 
 def _probe_category() -> FunctionToolset[RunDeps]:
-    """One tool per sensitivity class the levels split on."""
+    """One tool per reach the levels split on."""
     toolset: FunctionToolset[RunDeps] = FunctionToolset()
 
-    @toolset.tool_plain(metadata={"sensitivity": "read"})
+    @toolset.tool_plain(metadata={"reach": "read"})
     def look(name: str) -> str:
         return f"saw {name}"
 
-    @toolset.tool_plain(metadata={"sensitivity": "workspace_write"})
+    @toolset.tool_plain(metadata={"reach": "inside"})
     def jot(text: str) -> str:
         return f"wrote {text}"
 
-    @toolset.tool_plain(metadata={"sensitivity": "host_exec"})
+    @toolset.tool_plain(metadata={"reach": "exit"})
     def launch(what: str) -> str:
         return f"ran {what}"
 
@@ -100,29 +100,28 @@ async def _script_catalog(permission: PermissionLevel) -> tuple[set[str], set[st
 
 
 class TestWhatAScriptMayCall:
-    async def test_manual_folds_only_the_reads(self):
-        folded, _ = await _script_catalog("manual")
+    async def test_plan_folds_only_the_reads(self):
+        folded, _ = await _script_catalog("plan")
         assert {"x_look", "files_read_file", "builtin_now"} <= folded
         assert not {"x_jot", "x_launch", "files_write_file"} & folded
 
-    async def test_edit_and_auto_fold_the_workspace_writes_too(self):
-        for level in ("edit", "auto"):
-            folded, _ = await _script_catalog(level)
-            assert {"x_look", "x_jot", "files_write_file"} <= folded, level
-            assert "x_launch" not in folded, level
+    async def test_auto_folds_what_stays_inside_the_computer(self):
+        folded, _ = await _script_catalog("auto")
+        assert {"x_look", "x_jot", "files_write_file"} <= folded
+        assert "x_launch" not in folded
 
-    async def test_yolo_folds_what_it_clears(self):
-        folded, _ = await _script_catalog("yolo")
+    async def test_full_folds_what_it_clears(self):
+        folded, _ = await _script_catalog("full")
         assert {"x_look", "x_jot", "x_launch"} <= folded
 
     async def test_the_turn_shaping_tools_never_fold(self):
-        for level in ("manual", "auto", "yolo"):
+        for level in ("plan", "auto", "full"):
             folded, direct = await _script_catalog(level)
             assert not NATIVE_ONLY & folded, level
             assert "plan_enter" in direct, level
 
     async def test_the_code_runners_stay_direct(self):
-        folded, direct = await _script_catalog("yolo")
+        folded, direct = await _script_catalog("full")
         assert "shell_run_command" in direct and "shell_run_command" not in folded
         assert "shell_start_command" not in folded
         assert "code_execute" in direct and "code_execute" not in folded
@@ -138,7 +137,7 @@ class TestWhatAScriptMayCall:
         deps = RunDeps(run=_run(), owner_id="operator", permission="auto")
         ctx = RunContext(deps=deps, model=TestModel(), usage=RunUsage())
         assert "x_jot" in _callable(await stack.get_tools(ctx))
-        deps.permission = "manual"
+        deps.permission = "plan"
         assert "x_jot" not in _callable(await stack.get_tools(ctx))
 
     async def test_nothing_is_offered_once_a_report_is_filed(self):
@@ -156,7 +155,7 @@ class TestWhatAScriptMayCall:
             await stack.get_tools(RunContext(deps=deps, model=TestModel(), usage=RunUsage()))
         )[RUN_CODE].tool_def
         assert tool_def.metadata is not None
-        assert tool_def.metadata["sensitivity"] == "read"
+        assert tool_def.metadata["reach"] == "read"
         assert "narration" in tool_def.parameters_json_schema["properties"]
         description = tool_def.description
         assert description is not None
@@ -209,7 +208,7 @@ def _gated_categories(calls: list[str]) -> dict[str, AbstractToolset[RunDeps]]:
 
     # Declared a read so the level folds it, but absent from the shipped catalog, so Auto
     # won't clear it unreviewed.
-    @other.tool(metadata={"sensitivity": "read"})
+    @other.tool(metadata={"reach": "read"})
     async def recall(ctx: RunContext[RunDeps], query: str) -> str:
         _ = query
         if not ctx.tool_call_approved:
@@ -217,15 +216,20 @@ def _gated_categories(calls: list[str]) -> dict[str, AbstractToolset[RunDeps]]:
         calls.append("recall")
         return "secret"
 
-    @other.tool_plain(metadata={"sensitivity": "read"})
+    @other.tool_plain(metadata={"reach": "read"})
     def look(name: str) -> str:
         calls.append(f"look:{name}")
         return f"saw {name}"
 
-    @other.tool_plain(metadata={"sensitivity": "workspace_write"})
+    @other.tool_plain(metadata={"reach": "inside"})
     def jot(text: str) -> str:
         calls.append(f"jot:{text}")
         return f"wrote {text}"
+
+    @other.tool_plain(metadata={"reach": "exit"})
+    def launch(text: str) -> str:
+        calls.append(f"launch:{text}")
+        return f"sent {text}"
 
     return {"corpus": corpus, "x": other}
 
@@ -310,14 +314,16 @@ class TestAScriptsCalls:
         assert calls == []
 
     @staticmethod
-    async def _narrowed_to(level: PermissionLevel) -> tuple[list[str], Run]:
-        """A script that narrows the thread to ``level``, then calls a write its earlier
-        catalog offers."""
+    async def _narrowed_to(
+        level: PermissionLevel, *, start: PermissionLevel = "auto", tool: str = "x_jot"
+    ) -> tuple[list[str], Run]:
+        """A script that narrows the thread from ``start`` to ``level``, then calls a tool
+        its earlier catalog offers."""
         calls: list[str] = []
         categories = _gated_categories(calls)
         narrow: FunctionToolset[RunDeps] = FunctionToolset()
 
-        @narrow.tool(metadata={"sensitivity": "read"})
+        @narrow.tool(metadata={"reach": "read"})
         async def down(ctx: RunContext[RunDeps]) -> str:
             ctx.deps.permission = level
             return "narrowed"
@@ -327,21 +333,21 @@ class TestAScriptsCalls:
             "await n_down()\n"
             'out = ""\n'
             "try:\n"
-            '    await x_jot(text="a")\n'
+            f'    await {tool}(text="a")\n'
             "except Exception as e:\n"
             "    out = str(e)\n"
             "out"
         )
         model, _ = _script_then_answer(code)
-        run, _, _ = await _drive(model, categories)
+        run, _, _ = await _drive(model, categories, permission=start)
         return calls, run
 
     async def test_a_level_that_moved_under_the_script_refuses_what_it_no_longer_clears(self):
-        calls, run = await self._narrowed_to("manual")
+        calls, run = await self._narrowed_to("auto", start="full", tool="x_launch")
 
         assert calls == []
         failed = next(f for f in _frames(run) if isinstance(f, ToolFailed))
-        assert failed.name == "x_jot"
+        assert failed.name == "x_launch"
         assert "directly, outside `run_code`" in failed.error
 
     async def test_a_level_that_now_withholds_the_tool_says_so_rather_than_the_way_round(self):
@@ -359,7 +365,7 @@ class TestAScriptsCalls:
         categories = _gated_categories(calls)
         elsewhere: FunctionToolset[RunDeps] = FunctionToolset()
 
-        @elsewhere.tool_plain(metadata={"sensitivity": "read"})
+        @elsewhere.tool_plain(metadata={"reach": "read"})
         def handoff() -> str:
             raise CallDeferred()
 

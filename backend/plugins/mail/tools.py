@@ -13,7 +13,7 @@ nonce the content cannot predict, so a message cannot forge its own closing mark
 **Sending is sensitive.** ``mail_send`` and ``mail_reply`` are
 ``requires_approval=True``: they leave the machine, they cannot be undone, and they speak
 in the operator's name. Each carries a plain-language ``explanation`` the operator judges
-the call on, exactly like ``shell_run_on_host``. Whether any of these actually pauses is
+the call on. Whether any of these actually pauses is
 the thread's permission level to decide, so no description here claims it.
 """
 

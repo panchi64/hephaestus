@@ -25,7 +25,7 @@ from ._agent_helpers import make_stores
 def _toolset() -> FunctionToolset[RunDeps]:
     toolset: FunctionToolset[RunDeps] = FunctionToolset()
 
-    @toolset.tool_plain(metadata={"sensitivity": "read"})
+    @toolset.tool_plain(metadata={"reach": "read"})
     def step(n: int) -> str:
         return f"step {n} done"
 

@@ -136,7 +136,7 @@ class NavigationMixin(StoreCore):
             owner_id,
             title=_forked_title(source.title if source is not None else None),
             project_id=binding.project_id,
-            # A fork of a thread dropped to Manual must not come back at the default.
+            # A fork of a thread dropped to Plan must not come back at the default.
             permission=binding.permission,
             agent_name=binding.agent_name,
             private=source is not None and source.private,

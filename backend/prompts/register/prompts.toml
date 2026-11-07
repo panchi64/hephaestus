@@ -233,14 +233,6 @@ source = "prompts.levels.AUTO_LEVEL"
 kind = "fact"
 
 [[boundary]]
-id = "B-138"
-text = "Work in whole steps rather than small ones: group related changes into a single call, and related calls into a single stretch, so they approve one coherent piece of work instead of a dozen fragments of it."
-source = "prompts.levels.MANUAL_LEVEL"
-kind = "preference"
-principle = "cost"
-why = "At Manual every call costs the operator an approval."
-
-[[boundary]]
 id = "B-139"
 text = "A tool you would need in order to act is absent on purpose, not missing; say what you would have used it for, since reaching the same act another way would overrule their decision."
 source = "prompts.levels.PLAN_LEVEL"
@@ -285,40 +277,8 @@ why = "The operator's plan format."
 
 [[boundary]]
 id = "B-145"
-text = "The VM has not gone anywhere."
-source = "prompts.levels.YOLO_LEVEL"
-kind = "fact"
-
-[[boundary]]
-id = "B-146"
-text = "There is no prompt in front of you."
-source = "prompts.levels.YOLO_LEVEL"
-kind = "fact"
-
-[[boundary]]
-id = "B-147"
-text = "This thread is at the Yolo level: the operator has turned every approval off, and nothing you do here will pause for them — not a command, not a message sent, not a credential read, not an act that cannot be undone."
-source = "prompts.levels.YOLO_LEVEL"
-kind = "fact"
-
-[[boundary]]
-id = "B-148"
-text = "Use the host only where the work cannot be done inside the VM."
-source = "prompts.levels.YOLO_LEVEL"
-kind = "safety"
-why = "With approvals off, the VM is the only bound left on a command."
-
-[[boundary]]
-id = "B-149"
-text = "Work as carefully as you would if each of these were being read before it ran, because none of them will be, and say plainly in the turn what you actually did rather than leaving them to discover it."
-source = "prompts.levels.YOLO_LEVEL"
-kind = "safety"
-why = "With approvals off, nothing else reviews an act before it runs."
-
-[[boundary]]
-id = "B-150"
-text = "Your commands still run in it, held to the folders it mounts and the hosts this conversation may reach, and that is now the only bound on a command that goes wrong."
-source = "prompts.levels.YOLO_LEVEL"
+text = "Your computer has not gone anywhere: commands still run in it, held to the folders it mounts and the hosts this conversation may reach."
+source = "prompts.levels.FULL_LEVEL"
 kind = "fact"
 
 [[boundary]]

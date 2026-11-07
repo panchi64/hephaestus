@@ -79,8 +79,7 @@ def normalise_domain(raw: str) -> str:
     if not all(_LABEL.fullmatch(label) for label in labels):
         raise InvalidInputError(f"{raw!r} is not a valid domain name")
     # Two labels minimum under a letter-initial top level: `com` is a whole top level, and
-    # `127.1` or `2130706433` is an address a resolver expands. The host confinement also
-    # refuses `*.com` outright.
+    # `127.1` or `2130706433` is an address a resolver expands.
     if len(labels) < 2 or labels[-1][0].isdigit():
         message = (
             f"{raw!r} does not name a host: an allowlist entry is a domain under a "

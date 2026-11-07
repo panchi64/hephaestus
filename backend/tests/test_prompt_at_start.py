@@ -441,7 +441,7 @@ async def test_a_message_sent_mid_run_persists_behind_the_prompt_and_before_the_
     toolset: FunctionToolset[RunDeps] = FunctionToolset()
     started, proceed = asyncio.Event(), asyncio.Event()
 
-    @toolset.tool_plain(metadata={"sensitivity": "read"})
+    @toolset.tool_plain(metadata={"reach": "read"})
     async def slow(x: int) -> int:
         started.set()
         _ = await proceed.wait()

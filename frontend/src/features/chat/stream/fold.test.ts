@@ -706,15 +706,20 @@ describe("a parked approval's cautions and replay", () => {
   const blocks = (messages: ChatMessage[], kind: string) =>
     messages.find((m) => m.id === "a1")?.blocks?.filter((b) => b.kind === kind);
 
-  test("the guard and the unconfined reason land on the approval card", () => {
+  test("the once-only reason and the level's reason land on the approval card", () => {
     const h = harness(turn());
-    h.fold(asked("mail_send", { guard: "sends mail", unconfined: "no fence" }));
+    h.fold(
+      asked("mail_send", {
+        guard: "sends mail",
+        auto_reason: "it acts on your mail server",
+      }),
+    );
     const block = blocks(h.messages, "approval")?.[0];
     expect(block?.kind === "approval" && block.approval.guard).toBe(
       "sends mail",
     );
-    expect(block?.kind === "approval" && block.approval.unconfined).toBe(
-      "no fence",
+    expect(block?.kind === "approval" && block.approval.autoReason).toBe(
+      "it acts on your mail server",
     );
   });
 
@@ -731,12 +736,9 @@ describe("a parked approval's cautions and replay", () => {
 
   test("and on the terminal, where the shell asks", () => {
     const h = harness(turn());
-    h.fold(asked("shell_run_command", { guard: "g", unconfined: null }));
+    h.fold(asked("shell_run_command", { guard: "g" }));
     const block = blocks(h.messages, "host_command")?.[0];
     expect(block?.kind === "host_command" && block.command.guard).toBe("g");
-    expect(
-      block?.kind === "host_command" && block.command.unconfined,
-    ).toBeUndefined();
   });
 
   test("a replayed approval shows one card for the call", () => {

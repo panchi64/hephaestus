@@ -28,9 +28,9 @@ if TYPE_CHECKING:
     from harness.run_terminal import RunTerminalHook, SyncRunTerminalHook
     from runs.lanes import RunKind
     from services.credential_store import ServiceInfo
+    from services.exits import Reach
     from services.permissions.projections import Projection
     from services.tool_policy import AvailabilityCheck, CategoryAvailability
-    from services.tool_sensitivity import Sensitivity
     from tools import InstructionProvider, PromptContextProvider, RunDeps
     from tools.platform import PlatformSource
 
@@ -187,8 +187,8 @@ class FeatureManifest:
     network_tools: frozenset[str] = frozenset()
     # Rows this feature adds to core's process-wide tables (``harness/declarations.py``),
     # so core never names a feature's tools, kinds or keys.
-    # Namespaced tool name → what the tool can do.
-    tool_sensitivity: Mapping[str, Sensitivity] = field(default_factory=lambda: {})
+    # Namespaced tool name → how far the tool reaches (`services/exits.py`).
+    tool_reach: Mapping[str, Reach] = field(default_factory=lambda: {})
     # Namespaced tool name → how an approval card and the auto-reviewer describe a call.
     projections: Mapping[str, Projection] = field(default_factory=lambda: {})
     # Tool categories whose results may carry personal data, so they are never spilled

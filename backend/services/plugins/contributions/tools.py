@@ -22,8 +22,8 @@ from typing import override
 from jsonschema import Draft202012Validator, SchemaError
 
 from core.exceptions import PluginValidationError
+from services.exits import Reach
 from services.plugins.fields import NAME, as_mapping, description, table_list, text
-from services.tool_sensitivity import Sensitivity
 
 from .base import BundleSource, Described, TypedContribution
 from .registry import CONTRIBUTIONS
@@ -32,10 +32,11 @@ TOOLS_MAX = 32
 #: A tool is offered as ``plugins_<plugin>_<tool>``, and providers cap a tool name at 64.
 _TOOL_NAME_MAX = 64 - len("plugins__")
 _ENTRY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*")
+#: The manifest's words for how far a tool reaches.
 _SENSITIVITIES = {
-    "read": Sensitivity.READ,
-    "workspace_write": Sensitivity.WORKSPACE_WRITE,
-    "external_effect": Sensitivity.EXTERNAL_EFFECT,
+    "read": Reach.READ,
+    "workspace_write": Reach.INSIDE,
+    "external_effect": Reach.EXIT,
 }
 
 
@@ -45,7 +46,12 @@ class PluginTool:
     description: str
     entry: str
     parameters: dict[str, object]
-    sensitivity: Sensitivity
+    reach: Reach
+
+    @property
+    def sensitivity(self) -> str:
+        """The reach in the manifest's own word, as the author wrote it."""
+        return next(word for word, reach in _SENSITIVITIES.items() if reach is self.reach)
 
     @property
     def module(self) -> str:
@@ -90,7 +96,7 @@ class Tools(TypedContribution[PluginTool]):
         return {
             "name": item.name,
             "description": item.description,
-            "sensitivity": item.sensitivity.value,
+            "sensitivity": item.sensitivity,
         }
 
 
@@ -113,13 +119,13 @@ def _tool(raw: dict[str, object]) -> PluginTool:
         Draft202012Validator.check_schema(parameters)
     except SchemaError as exc:
         raise PluginValidationError("tools", f"{name}: {exc.message}") from None
-    sensitivity = _SENSITIVITIES.get(str(raw.get("sensitivity", "external_effect")))
-    if sensitivity is None:
+    reach = _SENSITIVITIES.get(str(raw.get("sensitivity", "external_effect")))
+    if reach is None:
         raise PluginValidationError(
             "tools", f"{name}: sensitivity is one of {', '.join(_SENSITIVITIES)}"
         )
     return PluginTool(
-        name, description(raw, "description", field="tools"), entry, parameters, sensitivity
+        name, description(raw, "description", field="tools"), entry, parameters, reach
     )
 
 

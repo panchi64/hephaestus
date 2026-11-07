@@ -18,7 +18,6 @@ from services.egress import EgressPolicy
 from services.home.table import RunHome
 from services.home.workspace import HomeWorkspace, machine_spec
 from services.offline import OfflineModeService
-from services.permissions import AutoEnv, environment_clears
 from services.projects.worktree import WorktreeBusyError
 from services.vm.egress import EgressRules
 from services.vm.machines import ConversationMachines, MachineSpec
@@ -49,7 +48,7 @@ async def egress_rules(deps: RunDeps) -> EgressRules | None:
     if hosts is None:
         return None
     return EgressRules(
-        scratch_key=deps.scratch_key, allow_hosts=hosts, uploads_free=deps.permission == "yolo"
+        scratch_key=deps.scratch_key, allow_hosts=hosts, uploads_free=deps.permission == "full"
     )
 
 
@@ -58,40 +57,6 @@ async def run_machine(deps: RunDeps) -> tuple[MachineSpec, EgressRules | None]:
     rules = await egress_rules(deps)
     spec = machine_spec(await required_home(deps), rules.allow_hosts if rules else None)
     return spec, rules
-
-
-async def auto_env(deps: RunDeps) -> AutoEnv:
-    """The VM facts Auto's rule reads for this run, now."""
-    machines = deps.caps.get_optional(ConversationMachines)
-    try:
-        home = await resolve_run_home(deps)
-    except WorktreeBusyError:
-        home = None
-    return AutoEnv(
-        vm_up=machines is not None and machines.platform.available, home_known=home is not None
-    )
-
-
-#: What the model is told when a call Auto cleared meets a VM that has changed since.
-ENV_CHANGED = (
-    "This command was not run: the conversation's VM became unavailable or its workspace "
-    "busy after Auto cleared it. Run it again to have it ruled on afresh."
-)
-
-
-async def env_still_clears(deps: RunDeps, tool: str) -> bool:
-    """Whether the VM still bounds a call Auto cleared for running in it."""
-    cleared, _ = environment_clears(tool, await auto_env(deps))
-    return cleared
-
-
-async def still_bounded(ctx: RunContext[RunDeps], tool: str) -> bool:
-    """False for a call Auto cleared for the VM when the VM has changed since."""
-    call_id = ctx.tool_call_id
-    if call_id is None or call_id not in ctx.deps.env_cleared:
-        return True
-    ctx.deps.env_cleared.discard(call_id)
-    return await env_still_clears(ctx.deps, tool)
 
 
 async def required_home(deps: RunDeps) -> RunHome:

@@ -32,13 +32,13 @@ from prompts.memory import (
     MEMORY_RECALLED_LIMIT,
     MEMORY_RECALLED_SIMILARITY,
 )
+from services.exits import ONCE_KEY
 from services.memory import MemoryCatalog, MemoryStore, MemoryView
-from services.permissions.guards import GUARD_KEY
 from services.private_area import PrivateArea
 
 from .deps import PromptContextRequest, RunDeps
 
-#: Grantable gates only; a write from a private chat parks as a guard, which no grant answers.
+#: Grantable gates only; a write from a private chat parks once-only, which no grant answers.
 GATED_TOOLS: frozenset[str] = frozenset({"memory_forget", "memory_consolidate"})
 
 _UNAVAILABLE = "Memory is unavailable."
@@ -82,7 +82,7 @@ async def _gate_private_write(ctx: RunContext[RunDeps], description: str | None)
     if await area.is_private(conversation_id):
         raise ApprovalRequired(
             metadata={
-                GUARD_KEY: "Saves from a private chat into memory every chat can read.",
+                ONCE_KEY: "Saves from a private chat into memory every chat can read.",
                 "explanation": f'Saves "{description}".' if description else "Edits a memory.",
             }
         )

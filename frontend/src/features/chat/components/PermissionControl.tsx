@@ -6,26 +6,22 @@ import {
   type PermissionLevel,
 } from "../model";
 
-/** Each level's square, warming as the list gives more rope: grey for the level
- *  that only reads, cool for the two that ask, amber once the model rules on its
- *  own calls, red for the one where nothing asks at all. Keyed by the type, so a
- *  further level fails to compile until it is given one. */
+/** Each level's square, warming as the list gives more rope: grey for the level that
+ *  only reads, amber for the one that asks at the computer's edge, red for the one where
+ *  nothing asks at all. Keyed by the type, so a further level fails to compile until it
+ *  is given one. */
 const SWATCH: Record<PermissionLevel, string> = {
   plan: "bg-dim",
-  manual: "bg-info",
-  edit: "bg-nominal",
   auto: "bg-warn",
-  yolo: "bg-alert",
+  full: "bg-alert",
 };
 
 /** **How far the model may go** in this thread — the composer's other axis.
  *
- *  This slot used to hold the mode picker, which was shown only while the thread
- *  was unsaved because a thread's mode is set once and never again. The level is
- *  the opposite kind of fact: it is the operator's live control over a thread
- *  already in flight, so it is offered at every moment of a thread's life and
- *  carries no such gate. Drop to Manual before something delicate, raise to Auto
- *  once the work is routine, accept a plan and carry on in place.
+ *  The level is the operator's live control over a thread already in flight, so it
+ *  is offered at every moment of a thread's life. Drop to Plan before something
+ *  delicate, raise to Full once nothing needs asking, accept a plan and carry on in
+ *  place.
  *
  *  Presentation only, and — unusually for a control that changes behaviour — it
  *  writes nothing on its own. The chosen level rides the *next send*, which is

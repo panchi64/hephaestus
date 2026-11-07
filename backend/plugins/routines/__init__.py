@@ -24,10 +24,10 @@ from services.agents import AgentCatalog
 from services.approval_grants import ApprovalGrantStore
 from services.conversations import ConversationStore
 from services.corpus import CorpusIndex
+from services.exits import Reach
 from services.notifications import NotificationService
 from services.plugins.contributions.background import Background
 from services.registry import ModelRegistry
-from services.tool_sensitivity import Sensitivity
 from tools.platform import PlatformSource
 
 from . import routes as tasks_routes
@@ -40,14 +40,14 @@ from .tools import routines_toolset
 
 logger = logging.getLogger(__name__)
 
-_SENSITIVITY = {
-    "routines_list": Sensitivity.READ,
+_REACH = {
+    "routines_list": Reach.READ,
     # A routine an agent drafts never fires until the operator approves it; rewriting or
     # deleting an approved one is gated on the tool itself.
-    "routines_delete": Sensitivity.WORKSPACE_WRITE,
-    "routines_write": Sensitivity.WORKSPACE_WRITE,
+    "routines_delete": Reach.INSIDE,
+    "routines_write": Reach.INSIDE,
     # Starts a routine's agent turn, with its pre-authorizations, after this one.
-    "routines_run_now": Sensitivity.HOST_EXEC,
+    "routines_run_now": Reach.EXIT,
 }
 
 
@@ -163,7 +163,7 @@ MANIFEST = FeatureManifest(
     # The webhook trigger is auth-exempt: the per-task unguessable path token is the
     # credential. Every other `/tasks` route stays behind the gate.
     public_prefixes=("/tasks/hooks",),
-    tool_sensitivity=_SENSITIVITY,
+    tool_reach=_REACH,
     # Queues like interactive work in slots of its own, with nobody in front of it.
     run_kinds={TASK_KIND: RunKind("routine", chat_turn=True)},
     # A reminder is worthless if it only lands somewhere the operator isn't looking.

@@ -197,7 +197,7 @@ def _manifest(manifest: PluginManifest) -> ManifestOut:
             ToolOut(
                 name=tool.name,
                 description=tool.description,
-                sensitivity=tool.sensitivity.value,
+                sensitivity=tool.sensitivity,
                 parameters=tool.parameters,
             )
             for tool in manifest.tools

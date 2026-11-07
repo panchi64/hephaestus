@@ -1,7 +1,7 @@
 """Files the operator named with `@` — a reference, never an injection.
 
 The turn carries the **paths** and nothing else. The model reads what it needs with
-``files_read_file``, which is classified a read (``services/tool_sensitivity``) and so
+``files_read_file``, which is classified a read (``services/exits.py``) and so
 costs no approval at any level, and pages through a large file itself rather than having
 its text poured into the window.
 

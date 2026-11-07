@@ -138,7 +138,6 @@ _PINNED_CATALOG = {
     "calendar_update_event",
     "code_execute",
     "code_request_egress",
-    "shell_run_on_host",
     "corpus_retrieve",
     "files_create_directory",
     "files_edit_file",
@@ -215,8 +214,6 @@ async def test_booted_app_assembles_the_same_catalog():
             "platform_search",
             "plan_submit",
             "agents_write",
-            "shell_run_command",
-            "shell_start_command",
             "files_write_file",
             "files_edit_file",
             "files_create_directory",
@@ -431,7 +428,7 @@ def _danger_categories():
     categories = _approval_danger_categories()
 
     # Declares `read`; undeclared, the level would gate this tool too and park on two approvals.
-    @categories["danger"].tool_plain(metadata={"sensitivity": "read"})
+    @categories["danger"].tool_plain(metadata={"reach": "read"})
     def safe_thing() -> str:
         return "safe"
 

@@ -3,18 +3,12 @@
 Agent code runs in the conversation's VM (:mod:`services.vm`), which mounts the host
 folders live. It cannot read or modify other host files, processes or environment, and
 reaches only the installation's egress allowlist plus the conversation's grants.
-
-Not everything the agent runs arrives there: the approval-gated host command executes
-on the operator's own machine under OS-level confinement (:mod:`services.sandbox.fence`),
-which fences the same domains and hides the credential paths, but is a different
-boundary.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 from core.exceptions import HephaestusError
@@ -35,14 +29,6 @@ class SandboxError(HephaestusError):
     """The sandbox failed to run the request (not a non-zero exit — that is an
     ordinary :class:`SandboxResult` the agent acts on). This is an infrastructure
     failure: the VM is down or still starting, or a workspace could not cross into it."""
-
-
-class HostExecutionError(HephaestusError):
-    """The host command could not be launched (a non-zero exit is a normal
-    :class:`SandboxResult`, not this).
-
-    Lives here because both ``process.py`` and ``fence.py`` raise it and ``process.py``
-    imports ``fence.py``."""
 
 
 def contained_path(root: Path, relpath: str, *, what: str = "path") -> Path:
@@ -72,21 +58,6 @@ def contained_file(root: Path, relpath: str) -> Path | None:
         return target if target.is_file() else None
     except SandboxError, OSError:
         return None
-
-
-@dataclass(frozen=True)
-class SandboxSpec:
-    """One isolated execution request.
-
-    ``command`` is an argv run in the workspace (e.g. ``["python", "-c", code]`` or
-    ``["bash", "-c", script]``). ``env`` is added to the sandbox's own environment —
-    the host environment never leaks in.
-    """
-
-    command: Sequence[str]
-    stdin: str | None = None
-    env: Mapping[str, str] = field(default_factory=dict[str, str])
-    timeout_s: float = 30.0
 
 
 @dataclass(frozen=True)

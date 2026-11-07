@@ -22,7 +22,7 @@ from agent.factory import build_agent
 from core.container import ServiceContainer
 from core.timezone import local_zone_key
 from prompts.agent import INSTRUCTIONS, SPAWNED_INSTRUCTIONS, SYSTEM_PROMPT
-from prompts.levels import AUTO_LEVEL, MANUAL_LEVEL, PLAN_LEVEL
+from prompts.levels import AUTO_LEVEL, FULL_LEVEL, PLAN_LEVEL
 from runs import Run, RunStream
 from services.permissions import PermissionLevel
 from tools.builtin import builtin_toolset
@@ -32,7 +32,7 @@ from tools.deps import RunDeps
 async def _brief(
     *,
     project_id: str | None = None,
-    permission: PermissionLevel = "edit",
+    permission: PermissionLevel = "auto",
     spawned: bool = False,
 ) -> str:
     """The instructions a turn in this thread would actually ship with.
@@ -56,30 +56,17 @@ async def _brief(
 
 
 class TestTheLevelPart:
-    async def test_each_level_that_contradicts_the_base_posture_says_so(self):
-        assert PLAN_LEVEL in await _brief(permission="plan")
-        assert MANUAL_LEVEL in await _brief(permission="manual")
-        assert AUTO_LEVEL in await _brief(permission="auto")
-
-    async def test_edit_adds_nothing(self):
-        """Edit is what the base prompt was written for — act, and the approval gate
-        catches what is genuinely dangerous. Restating that here would cost head-of-prompt
-        tokens on every turn to agree with the paragraph above it."""
-        brief = await _brief(permission="edit")
-        for fragment in (PLAN_LEVEL, MANUAL_LEVEL, AUTO_LEVEL):
-            assert fragment not in brief
-
     async def test_no_levels_fragment_reaches_another_level(self):
         """The failure this file exists for: a fragment in a thread it does not describe
         is a false premise the model has no way to check."""
         levels: tuple[tuple[PermissionLevel, str], ...] = (
             ("plan", PLAN_LEVEL),
-            ("manual", MANUAL_LEVEL),
             ("auto", AUTO_LEVEL),
+            ("full", FULL_LEVEL),
         )
         for level, own in levels:
             brief = await _brief(permission=level)
-            for fragment in (PLAN_LEVEL, MANUAL_LEVEL, AUTO_LEVEL):
+            for fragment in (PLAN_LEVEL, AUTO_LEVEL, FULL_LEVEL):
                 assert (fragment in brief) is (fragment is own)
 
     async def test_the_auto_fragment_claims_nothing_about_tools_a_thread_may_not_have(

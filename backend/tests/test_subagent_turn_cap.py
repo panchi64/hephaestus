@@ -62,7 +62,7 @@ def _toolset(root: Path) -> FunctionToolset[RunDeps]:
     toolset: FunctionToolset[RunDeps] = FunctionToolset()
     names = itertools.count()
 
-    @toolset.tool(metadata={"sensitivity": "read"})
+    @toolset.tool(metadata={"reach": "read"})
     async def step(ctx: RunContext[RunDeps], n: int) -> str:
         log = change_log(ctx.deps)
         assert log is not None

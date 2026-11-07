@@ -303,25 +303,8 @@ export function createApprovalOps(deps: ApprovalDeps): ApprovalOps {
       );
       deps.patchById(messageId, optimistic);
       // A recorded conversation grant must show on the strip now, not on the next
-      // stream toggle — nudge the grants resource to refetch. Tested as "anything but
-      // once", not against the standing scopes by name: a third width was added and a
-      // check listing them one by one is a check that silently stops covering the newest
-      // one, which is the width most worth seeing a chip for.
-      if (decisions.some((d) => d.scope && d.scope !== "once")) {
-        bumpGrantsRevision();
-        // ...and say so when the backend recorded nothing. It refuses a standing yes to a
-        // command no scope could stand for — one it cannot read, or one reaching outside
-        // the worktree — which is the right call and the wrong thing to do in silence: the
-        // operator ticked a box, and the only other evidence is a chip that never appears.
-        const refused = outcome?.unscoped?.length ?? 0;
-        if (refused > 0) {
-          toast.info(
-            refused === 1
-              ? "Approved. This command can't be auto-approved on its own, so the agent will ask again."
-              : `Approved. ${refused} of these commands can't be auto-approved on their own, so the agent will ask again.`,
-          );
-        }
-      }
+      // stream toggle — nudge the grants resource to refetch.
+      if (outcome?.granted?.length) bumpGrantsRevision();
     } catch (err) {
       if (isApiError(err) && err.status === 409) {
         // The decision was already made elsewhere (a second tab, a retried

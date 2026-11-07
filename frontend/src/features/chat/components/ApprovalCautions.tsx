@@ -1,11 +1,10 @@
 import { For, Show, type JSX } from "solid-js";
 import { Row, Stack, Text } from "~/ui";
 import { cautionLines, offersGrant } from "../approvalCautions";
-import type { GrantWidth } from "../commandScope";
 import type { ApprovalCautions as Cautions } from "../model";
 import { ConversationGrantToggle } from "./ConversationGrantToggle";
 
-/** Why the Auto level parked this call; nothing at other levels. */
+/** Why the level asked about this call, when it says. */
 export function AutoReason(props: { reason: string | undefined }): JSX.Element {
   return (
     <Show when={props.reason}>
@@ -20,9 +19,8 @@ export function AutoReason(props: { reason: string | undefined }): JSX.Element {
 
 /**
  * What makes this approval different from an ordinary one. The warn-accent `meta` label
- * is followed by a dim `micro` reason (the pairing `CommandBoundary` uses for an
- * unfenced command), since a bare word gives the operator nothing to act on. Renders
- * nothing when no caution is set.
+ * is followed by a dim `micro` reason, since a bare word gives the operator nothing to act
+ * on. Renders nothing when no caution is set.
  */
 export function ApprovalCautions(props: { cautions: Cautions }): JSX.Element {
   const lines = () => cautionLines(props.cautions);
@@ -50,20 +48,16 @@ export function CautionsAndGrant(props: {
   cautions: Cautions;
   /** False where a standing grant is not coherent at all, as for a submitted plan. */
   grantable?: boolean;
-  command?: string;
-  toolName: string;
-  width?: GrantWidth;
+  checked: boolean;
   disabled?: boolean;
-  onChange: (width: GrantWidth) => void;
+  onChange: (allow: boolean) => void;
 }): JSX.Element {
   return (
     <>
       <ApprovalCautions cautions={props.cautions} />
       <Show when={props.grantable !== false && offersGrant(props.cautions)}>
         <ConversationGrantToggle
-          command={props.command}
-          toolName={props.toolName}
-          width={props.width}
+          checked={props.checked}
           disabled={props.disabled}
           onChange={props.onChange}
         />

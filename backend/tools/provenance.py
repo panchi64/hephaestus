@@ -19,7 +19,7 @@ from pydantic_ai.messages import (
 )
 
 from services.egress import EgressPolicy
-from services.permissions.guards import GUARD_KEY
+from services.exits import ONCE_KEY
 from services.webfetch.provenance import UrlProvenance
 
 from .deps import RunDeps
@@ -81,7 +81,7 @@ async def require_seen(ctx: RunContext[RunDeps], url: str) -> None:
     """
     deps = ctx.deps
     store = deps.caps.get_optional(UrlProvenance)
-    if store is None or deps.permission == "yolo":
+    if store is None or deps.permission == "full":
         return
     key = deps.scratch_key
     if ctx.tool_call_approved:
@@ -92,4 +92,4 @@ async def require_seen(ctx: RunContext[RunDeps], url: str) -> None:
     allowlist = await policy.allowed_for(key) if policy is not None else frozenset[str]()
     reason = store.unseen_reason(key, url, allowlist)
     if reason is not None:
-        raise ApprovalRequired(metadata={GUARD_KEY: reason})
+        raise ApprovalRequired(metadata={ONCE_KEY: reason})

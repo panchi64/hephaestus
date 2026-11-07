@@ -44,10 +44,8 @@ class Settings(BaseSettings):
     def _absolute_data_dir(cls, value: Path) -> Path:
         return value.expanduser().resolve()
 
-    # Outside `data_dir` on purpose: the host-command fence (`services/sandbox/fence.py`)
-    # denies reads of the whole data directory, so a worktree there would be unreadable by
-    # the shell that builds and tests it. A worktree is plaintext on disk, as is the
-    # operator's own repository it checks out.
+    # Outside `data_dir`: a worktree is plaintext on disk, as is the operator's own
+    # repository it checks out.
     worktrees_dir: Path = Path("~/.hephaestus/worktrees")
 
     @field_validator("worktrees_dir")
@@ -164,15 +162,12 @@ class Settings(BaseSettings):
         "*.egg-info",
     )
 
-    # The single network allowlist, read by both fences: each conversation VM's
-    # `allow_hosts` and the OS-level confinement of `shell_run_on_host`. A second list
-    # would leave a hole in whichever one wasn't widened. The host fence matches entries
-    # exactly (`*.github.com` for subdomains); smol's VM allowlist can only match a name
-    # with its subdomains, so in a VM `github.com` also admits `gist.github.com`.
+    # The network allowlist of every conversation VM. smol matches a name with its
+    # subdomains, so `github.com` also admits `gist.github.com`.
     #
-    # Seeded with package registries and source hosts: installing and cloning are what a
-    # workspace is for, and the fence targets exfiltration. Anything else is asked for and
-    # approved per call (`services/egress.py`).
+    # Seeded with package registries and source hosts, for reading: installing and cloning
+    # are what a workspace is for, and uploads stop at the egress gate. Anything else is
+    # asked for and approved per call (`services/egress.py`).
     egress_allowed_domains: tuple[str, ...] = (
         "pypi.org",
         "files.pythonhosted.org",
@@ -195,41 +190,6 @@ class Settings(BaseSettings):
         "huggingface.co",
         "cdn-lfs.huggingface.co",
     )
-
-    # The approved host-command escape hatch, confined. Approval covers the command the
-    # operator read, not what it might reach, so it is also fenced at the OS level
-    # (seatbelt on macOS, bubblewrap on Linux). Unlike the sandbox this degrades rather
-    # than failing closed: refusing an explicitly approved command over a missing platform
-    # primitive would break the tool's one use.
-    host_command_sandbox_enabled: bool = True
-    # Applies to `shell_run_on_host` only; the host shell reads everything but the floor
-    # (`services/sandbox/floor.py`), and write-denies this list.
-    # Read-denied even under approval. The data directory is added at runtime (it holds the
-    # vault, sealed workspaces and database).
-    #
-    # The rest is the operator's other credentials (registry logins, cluster tokens, cloud
-    # sessions) and shell histories. The fence has no read allowlist, so this list is all
-    # that stands between a fenced command and a file outside the worktree, and a command
-    # with network access can send what it read.
-    host_command_deny_read: tuple[str, ...] = (
-        "~/.ssh",
-        "~/.aws",
-        "~/.gnupg",
-        "~/.config/gh",
-        "~/.netrc",
-        "~/.docker",
-        "~/.kube",
-        "~/.config/gcloud",
-        "~/.azure",
-        "~/Library/Keychains",
-        "~/.zsh_history",
-        "~/.bash_history",
-    )
-    # Writes are deny-by-default under the confinement, so this list makes the tool usable.
-    # Kept broad because the operator approved the specific command; the fence's value is
-    # the read denials and egress allowlist (the exfiltration paths). The credential paths
-    # above are also write-denied.
-    host_command_allow_write: tuple[str, ...] = ("~", "/tmp", "/var/tmp")
 
     # Meta-loop. The no-progress guard trips after this many identical tool calls in a
     # turn. The verifier (post-turn judge + one bounded corrective re-attempt) is off by default.

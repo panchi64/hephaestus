@@ -31,7 +31,6 @@ from routes import deps
 from routes.chat import thread_models, turn_scope
 from routes.deps import OPERATOR_ID
 from runs import ContextWindow, ConversationBusyError, Run, RunMetrics
-from services.approval_grants import COMMAND_SCOPED_TOOLS
 from services.context_meter import read_context_meter
 from services.conversation_view import MessageView, SegmentKind
 from services.conversations import (
@@ -756,13 +755,6 @@ class ApprovalGrantOut(BaseModel):
     visible + revocable list."""
 
     tool_name: str
-    #: The leading words the grant covers (`["uv", "run", "pytest"]`); empty for a whole-tool
-    #: grant. Kept as words, not a joined string, because it identifies the grant to the
-    #: `DELETE` below and splitting a joined form is only unambiguous by a distant invariant.
-    command_prefix: list[str] = []
-    #: Whether the tool's grants are command-scoped at all, so the chip says "any command"
-    #: only where that is a real contrast.
-    command_scoped: bool = False
     expires_at: datetime
 
 
@@ -771,15 +763,7 @@ async def list_grants(conversation_id: str, request: Request) -> list[ApprovalGr
     """What the operator allowed to auto-approve for the rest of this conversation."""
     _ = await _require_owned(request, conversation_id)
     grants = await deps.approval_grants(request).list(OPERATOR_ID, conversation_id)
-    return [
-        ApprovalGrantOut(
-            tool_name=g.tool_name,
-            command_prefix=list(g.command_prefix),
-            command_scoped=g.tool_name in COMMAND_SCOPED_TOOLS,
-            expires_at=g.expires_at,
-        )
-        for g in grants
-    ]
+    return [ApprovalGrantOut(tool_name=g.tool_name, expires_at=g.expires_at) for g in grants]
 
 
 class TaskOut(BaseModel):
@@ -819,22 +803,10 @@ async def read_plan(conversation_id: str, request: Request) -> PlanOut | None:
 
 
 @router.delete("/{conversation_id}/grants/{tool_name}", status_code=204)
-async def revoke_grant(
-    conversation_id: str,
-    tool_name: str,
-    request: Request,
-    command_prefix: Annotated[list[str] | None, Query()] = None,
-) -> None:
-    """Revoke one conversation auto-approval — the next call it covered asks again.
-
-    ``command_prefix`` picks which grant on a command-running tool (it can hold several),
-    repeated once per word exactly as the listing returned it. Absent revokes the whole-tool
-    grant; a scope matching nothing is a no-op.
-    """
+async def revoke_grant(conversation_id: str, tool_name: str, request: Request) -> None:
+    """Revoke one conversation auto-approval — the next call it covered asks again."""
     _ = await _require_owned(request, conversation_id)
-    await deps.approval_grants(request).revoke(
-        OPERATOR_ID, conversation_id, tool_name, tuple(command_prefix or ())
-    )
+    await deps.approval_grants(request).revoke(OPERATOR_ID, conversation_id, tool_name)
 
 
 class CompactionOverrideUpdate(BaseModel):

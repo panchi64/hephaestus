@@ -102,10 +102,10 @@ describe("workShape reports the run's last step", () => {
     expect(s.latest).toEqual({ icon: "cpu", label: "Reasoning" });
   });
 
-  test("a host command reads as its command line", () => {
+  test("a command reads as its command line, under the tool that ran it", () => {
     expect(shape([host("a", "ok")]).latest).toEqual({
       icon: "terminal",
-      label: "Host command",
+      label: "Shell",
       detail: "ls -la",
     });
   });

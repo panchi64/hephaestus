@@ -200,7 +200,6 @@ export function foldTools(ev: RunEvent, c: FoldContext): boolean {
             command: typeof args.command === "string" ? args.command : "",
             explanation: explanationOf(ev),
             guard: ev.guard ?? undefined,
-            unconfined: ev.unconfined ?? undefined,
             autoReason: ev.auto_reason ?? undefined,
             phase: "pending",
           });

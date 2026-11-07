@@ -144,7 +144,7 @@ def _run_code(info: AgentInfo) -> ToolDefinition:
     return next(tool for tool in info.function_tools if tool.name == "run_code")
 
 
-@pytest.mark.parametrize("level", ["manual", "edit", "auto", "yolo"])
+@pytest.mark.parametrize("level", ["plan", "auto", "full"])
 async def test_run_code_is_the_same_bytes_on_every_turn_at_one_level(level: PermissionLevel):
     """`run_code`'s description lists the tools the thread's level clears unasked, so it is
     the one tool definition that moves when the level does — a price paid once, at the

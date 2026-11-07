@@ -18,6 +18,7 @@ from pydantic_ai.usage import RunUsage
 from agent.factory import build_agent
 from core.container import ServiceContainer
 from runs import Run, RunStream
+from services.exits import REACH_METADATA_KEY
 from services.plugins import (
     CallResult,
     PluginManifest,
@@ -27,7 +28,6 @@ from services.plugins import (
     SecretValue,
 )
 from services.plugins.manifest import PluginTool
-from services.tool_sensitivity import SENSITIVITY_METADATA_KEY
 from tools.deps import RunDeps
 from tools.plugins import plugins_toolset
 
@@ -181,7 +181,7 @@ async def test_a_published_plugins_tools_are_offered_with_their_declared_class(
     _ = await store.publish(OWNER, view.id)
     toolset = plugins_toolset()
     tool = (await toolset.get_tools(ctx))["weather_forecast"]
-    assert tool.tool_def.metadata == {SENSITIVITY_METADATA_KEY: "read"}
+    assert tool.tool_def.metadata == {REACH_METADATA_KEY: "read"}
     assert tool.tool_def.description == "weather: The forecast for a city."
 
 

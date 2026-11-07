@@ -15,7 +15,6 @@ import {
   settlesImmediately,
   type Answer,
 } from "../approvalDecisions";
-import { grantKey } from "../commandScope";
 import { registerKeymap } from "~/lib/keymap";
 import { formatArgs } from "../data";
 import type { Approval, ApprovalDecision } from "../model";
@@ -69,17 +68,9 @@ export function ApprovalPanel(props: {
 
   const isPlan = (approval: Approval) => approval.name === PLAN_SUBMIT_TOOL;
 
-  // The grant is scoped to the command, not the tool, so it keys the opt-in.
-  const commandOf = (approval: Approval): string | undefined =>
-    typeof approval.args.command === "string"
-      ? approval.args.command
-      : undefined;
-  const keyOf = (approval: Approval) =>
-    grantKey(approval.name, commandOf(approval), approval.toolCallId);
-
   const decisionsOf = (given: Record<string, Answer>) =>
     decisionsFor(props.approvals, given, (a, approved) =>
-      grant.scope(keyOf(a), approved),
+      grant.scope(a.name, approved),
     );
 
   const emit = () => {
@@ -239,11 +230,9 @@ export function ApprovalPanel(props: {
               <CautionsAndGrant
                 cautions={approval}
                 grantable={!isPlan(approval)}
-                command={commandOf(approval)}
-                toolName={approval.name}
-                width={grant.widthOf(keyOf(approval))}
+                checked={grant.isAllowed(approval.name)}
                 onChange={(v) => {
-                  grant.set(keyOf(approval), v);
+                  grant.set(approval.name, v);
                   emit();
                 }}
               />

@@ -18,7 +18,6 @@ from pydantic_ai.usage import RunUsage
 
 from prompts.agent import INSTRUCTIONS
 from runs import Run, RunStream
-from services.permissions.guards import COMMAND_TOOLS
 from tools import RunDeps, build_agent_toolsets
 from tools.catalog import tool_catalog
 from tools.describe import (
@@ -186,12 +185,12 @@ async def test_describing_preserves_everything_that_carries_policy():
     for name, tool_def in offered.items():
         assert tool_def.metadata == raw[name].metadata, name
         assert tool_def.defer_loading == raw[name].defer_loading, name
-        assert tool_def.sequential == (raw[name].sequential or name in COMMAND_TOOLS), name
+        assert tool_def.sequential == raw[name].sequential, name
         assert tool_def.strict == raw[name].strict, name
 
 
 async def test_the_raw_toolsets_are_left_as_the_library_built_them():
-    # Other readers (the sensitivity classifier, `test_code_tools.py`) hold these objects.
+    # Other readers (`test_code_tools.py`) hold these objects.
     categories = full_tool_categories()
     before = {
         name: (tool.description, json.dumps(tool.function_schema.json_schema, sort_keys=True))

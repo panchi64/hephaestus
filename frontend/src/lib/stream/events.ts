@@ -489,10 +489,7 @@ export interface ApprovalRequired extends Base {
   /** Why this call always asks. Set, it is once-only: no standing approval is offered.
    *  Absent from an older backend. */
   guard?: string | null;
-  /** Set on a host command about to run with no fence in force, saying why. */
-  unconfined?: string | null;
-  /** Why the Auto level parked this call, as a clause ("it runs on the host", "the VM is
-   *  unavailable"). Absent at other levels. */
+  /** Why the level asked, as a clause ("it changes your calendar"). */
   auto_reason?: string | null;
 }
 /** The operator settled a parked approval. A replay carries the card's `approval.required`

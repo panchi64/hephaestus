@@ -61,12 +61,8 @@ from pydantic_ai_harness.code_mode import CodeMode, CodeModeReturnSchemaWarning,
 
 from core.config import Settings
 from core.diagnostics import render_tool_error
-from services.permissions import beyond_scope
-from services.tool_sensitivity import (
-    CHASSIS_TOOLS,
-    SENSITIVITY_METADATA_KEY,
-    declared_sensitivity,
-)
+from services.exits import CHASSIS_TOOLS, REACH_METADATA_KEY, declared_reach
+from services.permissions import asks, withheld
 from tools import RunDeps
 from tools.code_mode_marks import RUN_CODE, script_call_of
 from tools.describe import NARRATION_ARG, NARRATION_PROPERTY, add_property, drop_properties
@@ -140,8 +136,7 @@ class _NarratedCodeModeToolset(CodeModeToolset[RunDeps]):
     other tool.
 
     Adds to the library's definition the ``narration`` argument (``tools/toolsets._narrated``;
-    ``run_code`` is added outside that stage) and its sensitivity class
-    (``services/tool_sensitivity.py``).
+    ``run_code`` is added outside that stage) and its reach (``services/exits.py``).
     """
 
     @staticmethod
@@ -213,7 +208,7 @@ class _NarratedCodeModeToolset(CodeModeToolset[RunDeps]):
                 ),
                 metadata={
                     **(tool_def.metadata or {}),
-                    SENSITIVITY_METADATA_KEY: CHASSIS_TOOLS[RUN_CODE].value,
+                    REACH_METADATA_KEY: CHASSIS_TOOLS[RUN_CODE].value,
                 },
             ),
         )
@@ -298,16 +293,14 @@ class CodeModeCapability(CodeMode[RunDeps]):
         The catalog was read when the step began; a level that moved since (a plan entered in
         the same batch) would let the script call what is now withheld or asked about.
         Raised as a deferral so the handler below gives the ruling a direct call would get
-        under the live level: withheld at Plan, reviewed at Auto, refused with the way round
+        under the live level: withheld at Plan, asked about at Auto, refused with the way round
         where only the operator could answer."""
+        level, name = ctx.deps.permission, tool_def.name
+        declared = declared_reach(tool_def.metadata)
         if (
             script_call_of(ctx) is not None
             and not ctx.tool_call_approved
-            and beyond_scope(
-                ctx.deps.permission,
-                tool_def.name,
-                declared=declared_sensitivity(tool_def.metadata),
-            )
+            and (withheld(level, name, declared=declared) or asks(level, name, declared=declared))
         ):
             raise ApprovalRequired()
         return args
@@ -369,7 +362,6 @@ class CodeModeCapability(CodeMode[RunDeps]):
                 requests.approvals,
                 caps=deps.caps,
                 conversation_id=deps.conversation_id,
-                deps=deps,
                 permission=deps.permission,
                 metadata=requests.metadata,
             )

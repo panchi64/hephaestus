@@ -17,7 +17,7 @@ const dto: AgentOut = {
   model: null,
   tools: null,
   deny_tools: ["bash"],
-  permission_ceiling: "edit",
+  permission_ceiling: "plan",
   workspace: "shared",
   can_delegate: true,
   max_depth: 2,
@@ -35,7 +35,7 @@ describe("toAgent", () => {
     const agent = toAgent(dto);
     expect(agent.denyTools).toEqual(["bash"]);
     expect(agent.agentClass).toBe("talos");
-    expect(agent.permissionCeiling).toBe("edit");
+    expect(agent.permissionCeiling).toBe("plan");
     expect(agent.tools).toBeNull();
     expect(agent.canDelegate).toBe(true);
     expect(agent.maxDepth).toBe(2);

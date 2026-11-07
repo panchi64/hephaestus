@@ -16,7 +16,7 @@ from pydantic_ai.messages import ModelMessagesTypeAdapter
 from runs import Endpoint, Run
 from services.conversations import ConversationBinding
 
-from .gating import EnvApproved, GrantApproved
+from .gating import GrantApproved
 from .history import history_part_count
 from .parking import ParkedTurn
 
@@ -26,6 +26,7 @@ _BINDING = TypeAdapter(ConversationBinding)
 
 class StoredDecision(BaseModel):
     call_id: str
+    #: "env" was an Auto allow for VM work, which no longer asks; it decodes as "approved".
     kind: Literal["approved", "denied", "grant", "env"]
     override_args: dict[str, JsonValue] | None = None
     message: str | None = None
@@ -76,13 +77,7 @@ def encode_park(parked: ParkedTurn, run: Run) -> str:
         if isinstance(outcome, ToolDenied):
             settled.append(StoredDecision(call_id=call_id, kind="denied", message=outcome.message))
         else:
-            kind = (
-                "grant"
-                if isinstance(outcome, GrantApproved)
-                else "env"
-                if isinstance(outcome, EnvApproved)
-                else "approved"
-            )
+            kind = "grant" if isinstance(outcome, GrantApproved) else "approved"
             settled.append(
                 StoredDecision(call_id=call_id, kind=kind, override_args=outcome.override_args)
             )
@@ -132,8 +127,6 @@ def decode_park(payload: str, *, kind: str) -> tuple[ParkedTurn, Endpoint | None
             )
         elif each.kind == "grant":
             settled[each.call_id] = GrantApproved(override_args=each.override_args)
-        elif each.kind == "env":
-            settled[each.call_id] = EnvApproved(override_args=each.override_args)
         else:
             settled[each.call_id] = ToolApproved(override_args=each.override_args)
     history = ModelMessagesTypeAdapter.validate_json(stored.history)

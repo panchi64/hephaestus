@@ -21,8 +21,8 @@ from models.conversation import Conversation
 from models.subagent import SubagentRecord
 from routes.deps import app_state
 from runs import Run, RunStream
+from services.exits import ONCE_KEY
 from services.memory import MemoryStore
-from services.permissions.guards import GUARD_KEY
 from services.private_area import MAX_FAILED_UNLOCKS, PrivateArea
 from services.settings_store import SettingsStore
 from tools.deps import RunDeps
@@ -284,7 +284,7 @@ async def test_reading_a_private_chat_needs_a_purpose_and_the_operator(env: Env)
         _ = await env.read(ref, "the tax total", conversation_id=asker)
     metadata: dict[str, object] = asked.value.metadata or {}
     # The card is parked in the asking thread and outlives the area being open.
-    assert "Taxes 2026" not in str(metadata[GUARD_KEY])
+    assert "Taxes 2026" not in str(metadata[ONCE_KEY])
     assert metadata["explanation"] == 'Asked from "Budget planning": the tax total'
 
     document = await env.read(ref, "the tax total", approved=True)
@@ -325,7 +325,7 @@ async def test_a_private_chat_asks_before_writing_memory(env: Env):
     chat = await _private_chat(env, ("q", "a"))
     with pytest.raises(ApprovalRequired) as asked:
         _ = await env.remember(chat)
-    assert GUARD_KEY in (asked.value.metadata or {})
+    assert ONCE_KEY in (asked.value.metadata or {})
     assert (await env.remember(chat, approved=True)).startswith("Remembered")
     ordinary = await record_conversation(env.platform.store, OWNER, ("q", "a"))
     assert (await env.remember(ordinary)).startswith("Remembered")

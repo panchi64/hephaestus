@@ -9,10 +9,10 @@ This module owns only the **core** categories (builtin tools and the sandbox cod
 wired by ``app.py``). Every feature category arrives from its manifest's ``toolsets``
 export and is folded in at app assembly.
 
-Sensitive-action gating is not a filter: those tools pause for operator approval at
-execution time. The **approval gate** marks every tool that reaches past the permission
-level's write scope as needing approval, so the call returns to the engine undone. A
-tool's own marking is left alone; the gate only adds (``services/permissions``).
+Asking is not a filter: those tools pause for operator approval at execution time. The
+**approval gate** marks every tool the level asks about (an exit at Auto) as needing
+approval, so the call returns to the engine undone. A tool's own marking is left alone; the
+gate only adds (``services/permissions``).
 
 Last is the **describing stage** (``describe.py``), which owns no policy: it rewrites each
 definition's model-facing text into the namespaced names and drops library scaffolding.
@@ -28,10 +28,9 @@ from dataclasses import replace
 
 from pydantic_ai import AbstractToolset, CombinedToolset, RunContext, ToolDefinition
 
-from services.permissions import beyond_scope
-from services.permissions.guards import COMMAND_TOOLS
+from services.exits import declared_reach
+from services.permissions import asks
 from services.tool_policy import permission_disabled_tools
-from services.tool_sensitivity import declared_sensitivity
 
 from .builtin import builtin_toolset
 from .code import code_toolset
@@ -45,20 +44,18 @@ from .describe import (
 )
 from .files import GATED_TOOLS as _FILES_GATED
 from .files import files_toolset
-from .guarded import GuardedToolset
 from .harness_events import own_harness_events
 from .plan import GATED_TOOLS as _PLAN_GATED
 from .plan import plan_toolset
 from .recover import RecoveringToolset, TolerantTools
 from .report import REPORT_TOOL
-from .shell import GATED_TOOLS as _SHELL_GATED
 from .shell import shell_toolset
 from .tasks import tasks_toolset
 
 #: Names of core tools that raise `ApprovalRequired` from inside the call, which inspection
 #: cannot discover. Core categories have no manifest, so they are seeded into
 #: `app.state.gated_tools` at assembly; a name missing there cannot be granted.
-CORE_GATED_TOOLS: frozenset[str] = _SHELL_GATED | _PLAN_GATED | _FILES_GATED
+CORE_GATED_TOOLS: frozenset[str] = _PLAN_GATED | _FILES_GATED
 
 
 def _enabled_gate(ctx: RunContext[RunDeps], tool_def: ToolDefinition) -> bool:
@@ -86,15 +83,13 @@ def _enabled_gate(ctx: RunContext[RunDeps], tool_def: ToolDefinition) -> bool:
 def _approval_gate(
     ctx: RunContext[RunDeps], tool_defs: list[ToolDefinition]
 ) -> list[ToolDefinition]:
-    """Mark every tool that reaches past this run's permission level as needing approval.
+    """Mark every tool this run's level asks about as needing approval.
 
     Pydantic AI defers a call to an ``unapproved`` tool, as it does for
     ``requires_approval=True``, so the engine rules on the call and its arguments before
-    anything happens (``services/permissions/decide.py``).
-
-    The definition is rewritten, not filtered out: a withheld tool says the capability does
-    not exist, a gated one says it needs permission, which is true at every level except
-    Plan, and Plan withholds in the catalog to save schema tokens.
+    anything happens (``services/permissions/decide.py``). The definition is rewritten, not
+    filtered out: a gated tool says it needs permission, a withheld one that it doesn't
+    exist.
 
     Only ``function`` tools are touched. An ``output`` tool ends the run and an ``external``
     one is already deferred; marking either would change what the deferral means.
@@ -102,11 +97,7 @@ def _approval_gate(
     return [
         replace(tool_def, kind="unapproved")
         if tool_def.kind == "function"
-        and beyond_scope(
-            ctx.deps.permission,
-            tool_def.name,
-            declared=declared_sensitivity(tool_def.metadata),
-        )
+        and asks(ctx.deps.permission, tool_def.name, declared=declared_reach(tool_def.metadata))
         else tool_def
         for tool_def in tool_defs
     ]
@@ -132,20 +123,6 @@ def _narrated(tool_def: ToolDefinition) -> ToolDefinition:
             tool_def.parameters_json_schema, NARRATION_ARG, NARRATION_PROPERTY
         ),
     )
-
-
-def _alone(_ctx: RunContext[RunDeps], tool_defs: list[ToolDefinition]) -> list[ToolDefinition]:
-    """Run each tool that runs a command alone: calls before it in the batch finish first,
-    it runs by itself, and calls after it start once it is done.
-
-    The guard judges a relative path against the directory the shell stands in, which a
-    `cd` would otherwise race. This orders calls in a batch only; these tools are never
-    folded into `run_code`, because they carry `code_arg_name`.
-    """
-    return [
-        replace(tool_def, sequential=True) if tool_def.name in COMMAND_TOOLS else tool_def
-        for tool_def in tool_defs
-    ]
 
 
 def core_categories() -> dict[str, AbstractToolset[RunDeps]]:
@@ -208,7 +185,6 @@ def build_agent_toolsets(
     # Namespaced, filtered, gated, then described: the gate classifies by the prefixed name,
     # and the rewrite resolves cross-references against those names (`describe.py`).
     # Recovery wraps all of it, so a call that raises is reported to the model from any
-    # layer; the guard sits just inside it.
+    # layer.
     stack = combined.filtered(_enabled_gate).prepared(_approval_gate).prepared(_describe)
-    stack = stack.prepared(_alone)
-    return [RecoveringToolset(GuardedToolset(stack), call_timeout_s=call_timeout_s)]
+    return [RecoveringToolset(stack, call_timeout_s=call_timeout_s)]

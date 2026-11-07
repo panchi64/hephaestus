@@ -479,14 +479,13 @@ async def drive_turn(
                 requests_used=usage.requests,
             )
 
-        # Rule on each deferred approval (guards, level, grants, Auto) in `gating.py`.
-        # Questions (`output.calls`) skip it: those rulings answer "may this run".
+        # Rule on each deferred approval (level, grants) in `gating.py`. Questions
+        # (`output.calls`) skip it: those rulings answer "may this run".
         settled, manual = await settle_deferred(
             run,
             output.approvals,
             caps=caps,
             conversation_id=conversation_id,
-            deps=deps,
             # The live level: `plan_enter` and an approved plan move it mid-turn
             # (`tools/plan.retarget`).
             permission=deps.permission,

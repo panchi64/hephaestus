@@ -227,9 +227,9 @@ async def _hint(
     return s(result["error"])
 
 
-async def test_execution_is_deferred_before_it_runs(monkeypatch: pytest.MonkeyPatch):
-    """The VM does not make running arbitrary code a workspace write, so the call is
-    deferred for the operator (or, at Auto, the review)."""
+async def test_execution_runs_in_the_vm_without_asking(monkeypatch: pytest.MonkeyPatch):
+    """Running code is work inside the computer, which the VM bounds, so it is not
+    deferred at the default level."""
     workspace = _Workspace()
     _serve(monkeypatch, workspace)
     agent = _one_tool_agent("code_execute")
@@ -239,9 +239,8 @@ async def test_execution_is_deferred_before_it_runs(monkeypatch: pytest.MonkeyPa
         assert agent_run.result is not None
         output = agent_run.result.output
 
-    assert isinstance(output, DeferredToolRequests)
-    assert [c.tool_name for c in output.approvals] == ["code_execute"]
-    assert workspace.calls == []
+    assert not isinstance(output, DeferredToolRequests)
+    assert workspace.calls
 
 
 async def test_execute_code_runs_python_in_the_workspace_shell(monkeypatch: pytest.MonkeyPatch):

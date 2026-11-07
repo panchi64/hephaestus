@@ -61,10 +61,6 @@ export interface WorkShape {
   steps: number;
 }
 
-/** Host commands borrow the registry entry of the tool that produces them, so
- *  the header's glyph matches the terminal card's. */
-const HOST_TOOL = "shell_run_on_host";
-
 /** One block as a step, or `undefined` for a block kind that is not work the log
  *  reports (nothing else reaches a fold today, but the log's membership rules
  *  live in `blocks.ts` and this must not assume they never widen). */
@@ -82,7 +78,8 @@ function stepOf(block: AssistantBlock): WorkStep | undefined {
       return { icon, label, detail: block.tool.detail };
     }
     case "host_command": {
-      const { icon, label } = toolEntry(HOST_TOOL);
+      // The registry entry of the tool that ran it, so the glyph matches the card's.
+      const { icon, label } = toolEntry(block.command.name);
       return { icon, label, detail: block.command.command };
     }
     case "context":

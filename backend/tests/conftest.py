@@ -29,15 +29,6 @@ if TYPE_CHECKING:
 
     from services.egress import EgressPolicy
 
-# Host-command confinement is a *process-global* singleton (`sandbox-runtime` configures
-# one sandbox for the whole interpreter). Several tests drive `shell_run_on_host`
-# through to a real `echo`, which would otherwise initialize that singleton from whatever
-# settings the test happened to have — and then only on machines where the platform
-# primitive is actually available, since it needs `ripgrep` on PATH. That makes the suite
-# behave differently on two developers' laptops for reasons unrelated to what is being
-# tested. Off here, so the host path under test is the plain subprocess; the confinement
-# logic itself is exercised explicitly in `test_sandbox.py`, which configures it directly.
-_ = os.environ.setdefault("HEPHAESTUS_HOST_COMMAND_SANDBOX_ENABLED", "false")
 # The app would otherwise build the guest image and boot machines; the VM tests fake the smol SDK.
 _ = os.environ.setdefault("HEPHAESTUS_VM_ENABLED", "false")
 

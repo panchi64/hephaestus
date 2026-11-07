@@ -21,7 +21,7 @@ from pydantic_ai.usage import RunUsage
 
 from core.container import ServiceContainer
 from runs import Run, RunStream
-from services.permissions.guards import GUARD_KEY, is_guarded
+from services.exits import ONCE_KEY, is_once
 from services.webfetch.provenance import UrlProvenance, normalize, urls_in
 from tools.deps import RunDeps
 from tools.provenance import observe_operator, require_seen
@@ -34,7 +34,7 @@ def _deps(store: UrlProvenance, *, spawned: bool = False, level: str = "auto") -
     deps = RunDeps(
         run=run, owner_id="operator", caps=caps, conversation_id="c", reports_to_parent=spawned
     )
-    deps.permission = "yolo" if level == "yolo" else "auto"
+    deps.permission = "full" if level == "full" else "auto"
     return deps
 
 
@@ -63,8 +63,8 @@ async def _asks(ctx: RunContext[RunDeps], url: str) -> bool:
     try:
         await require_seen(ctx, url)
     except ApprovalRequired as exc:
-        assert is_guarded(exc.metadata)
-        reason: object = exc.metadata.get(GUARD_KEY) if exc.metadata else None
+        assert is_once(exc.metadata)
+        reason: object = exc.metadata.get(ONCE_KEY) if exc.metadata else None
         assert isinstance(reason, str) and url in reason
         return True
     return False
@@ -123,7 +123,7 @@ class TestApproval:
         assert await _asks(_ctx(deps), "https://another.example/a")
 
     async def test_full_access_never_asks(self):
-        assert not await _asks(_ctx(_deps(UrlProvenance(), level="yolo")), "https://x.example/q")
+        assert not await _asks(_ctx(_deps(UrlProvenance(), level="full")), "https://x.example/q")
 
 
 @pytest.mark.parametrize(

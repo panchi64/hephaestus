@@ -101,62 +101,62 @@ def _threshold(monkeypatch: pytest.MonkeyPatch) -> None:
 def _categories() -> dict[str, AbstractToolset[RunDeps]]:
     x: FunctionToolset[RunDeps] = FunctionToolset()
 
-    @x.tool_plain(metadata={"sensitivity": "read"})
+    @x.tool_plain(metadata={"reach": "read"})
     def small() -> str:
         return "tiny"
 
-    @x.tool_plain(metadata={"sensitivity": "read"})
+    @x.tool_plain(metadata={"reach": "read"})
     def big() -> str:
         return BIG
 
-    @x.tool_plain(metadata={"sensitivity": "read"})
+    @x.tool_plain(metadata={"reach": "read"})
     def fenced() -> str:
         return wrap_untrusted(BIG, source=SOURCE)
 
-    @x.tool_plain(metadata={"sensitivity": "read"})
+    @x.tool_plain(metadata={"reach": "read"})
     def record() -> dict[str, object]:
         return {"exit_code": 0, "ok": True, "stdout": BIG, "stderr": "warn"}
 
-    @x.tool_plain(metadata={"sensitivity": "read"})
+    @x.tool_plain(metadata={"reach": "read"})
     def page() -> dict[str, object]:
         return {"n": 1, "body": wrap_untrusted(BIG, source=SOURCE)}
 
-    @x.tool_plain(metadata={"sensitivity": "read"})
+    @x.tool_plain(metadata={"reach": "read"})
     def mixed() -> str:
         return f"TRUSTED HEADER\n{wrap_untrusted(BIG, source=SOURCE)}\nTRUSTED FOOTER"
 
-    @x.tool_plain(metadata={"sensitivity": "read"})
+    @x.tool_plain(metadata={"reach": "read"})
     def cited() -> _Found:
         return _Found(text=BIG)
 
-    @x.tool_plain(metadata={"sensitivity": "read"})
+    @x.tool_plain(metadata={"reach": "read"})
     def returned() -> ToolReturn[str]:
         return ToolReturn(return_value=BIG, content="a side note", metadata={"k": 1})
 
-    @x.tool_plain(metadata={"sensitivity": "read"})
+    @x.tool_plain(metadata={"reach": "read"})
     def fences_small() -> str:
         return "\n".join(wrap_untrusted(f"snippet {i}", source=SOURCE) for i in range(1000))
 
-    @x.tool_plain(metadata={"sensitivity": "read"})
+    @x.tool_plain(metadata={"reach": "read"})
     def fences_large() -> str:
         return "\n".join(wrap_untrusted(BIG, source=SOURCE) for _ in range(200))
 
-    @x.tool_plain(metadata={"sensitivity": "read"})
+    @x.tool_plain(metadata={"reach": "read"})
     def many() -> list[str]:
         return [f"short entry number {i}" for i in range(500)]
 
-    @x.tool_plain(metadata={"sensitivity": "read"})
+    @x.tool_plain(metadata={"reach": "read"})
     def opaque() -> _Opaque:
         return _Opaque(text=BIG, scale=1)
 
-    @x.tool_plain(metadata={"sensitivity": "read"})
+    @x.tool_plain(metadata={"reach": "read"})
     def deep() -> list[object]:
         nested: object = "deep leaf"
         for _ in range(30):
             nested = [nested]
         return [nested, BIG, "small"]
 
-    @x.tool_plain(metadata={"sensitivity": "read"})
+    @x.tool_plain(metadata={"reach": "read"})
     def wide() -> dict[str, str]:
         return {"t": "漢" * 15000}
 
@@ -164,13 +164,13 @@ def _categories() -> dict[str, AbstractToolset[RunDeps]]:
     for category in PERSONAL:
         personal: FunctionToolset[RunDeps] = FunctionToolset()
 
-        @personal.tool_plain(metadata={"sensitivity": "read"})
+        @personal.tool_plain(metadata={"reach": "read"})
         def read() -> str:
             return BIG
 
         if category == "external":
 
-            @personal.tool_plain(metadata={"sensitivity": "read"})
+            @personal.tool_plain(metadata={"reach": "read"})
             def page() -> str:
                 return wrap_untrusted(BIG, source=SOURCE)
 
@@ -216,7 +216,7 @@ async def _run_tool(
     deps = RunDeps(
         run=run,
         owner_id="operator",
-        permission="yolo",
+        permission="full",
         caps=caps,
         conversation_id="c1",
         project_id=project_id,
@@ -549,7 +549,7 @@ async def _read_back(
     deps = RunDeps(
         run=run,
         owner_id="operator",
-        permission="yolo",
+        permission="full",
         caps=caps,
         conversation_id="c1",
         project_id=project_id,

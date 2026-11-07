@@ -26,7 +26,7 @@ from ._helpers import (
     stub_resolution,
     swap_tool_catalog,
 )
-from ._json import JSON, arr, json_body, json_list, obj, s
+from ._json import json_body, json_list, obj, s
 
 
 def danger_categories() -> dict[str, FunctionToolset[RunDeps]]:
@@ -170,220 +170,16 @@ async def test_approve_with_conversation_scope_records_grant(monkeypatch: pytest
         )
         assert resp.status_code == 202
 
-        # The grant is recorded and visible on the conversation's grants surface. The tool
-        # runs no command, so it is the whole-tool scope — an empty prefix.
+        assert json_body(resp) == {"status": "resuming", "granted": [approval.tool_name]}
+        # The grant is recorded and visible on the conversation's grants surface.
         assert conv_id is not None
         granted = await app_state(app).approval_grants.list("operator", conv_id)
-        assert (approval.tool_name, ()) in {(g.tool_name, g.command_prefix) for g in granted}
+        assert approval.tool_name in {g.tool_name for g in granted}
         listed = await _grants(client, conv_id)
-        assert any(
-            obj(g)["tool_name"] == approval.tool_name and obj(g)["command_prefix"] == []
-            for g in listed
-        )
-
-
-def command_categories() -> dict[str, FunctionToolset[RunDeps]]:
-    """A catalog holding one approval-gated tool that *runs a command* — the shape a
-    conversation grant is scoped to rather than granted wholesale."""
-    toolset: FunctionToolset[RunDeps] = FunctionToolset()
-
-    @toolset.tool_plain(requires_approval=True, name="run_on_host")
-    def run_on_host(command: str) -> str:
-        return f"ran {command}"
-
-    return {"shell": toolset}
-
-
-async def test_a_conversation_grant_on_a_command_names_the_command(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    # The scope is derived here, from the parked call, and never sent by the client: what
-    # the operator said yes to is the act the agent actually asked for.
-    install_sensitive_tool(monkeypatch)
-    async with client_app() as (client, app):
-        swap_tool_catalog(app, command_categories())
-        run_id = await _chat(client, "run it")
-        run = await await_parked(app, run_id)
-        approval = parked_turn(run).requests.approvals[0]
-        assert approval.tool_name == "shell_run_on_host"
-        command = s(obj(JSON.validate_python(approval.args_as_dict()))["command"])
-        conv_id = run.conversation_id
-
-        resp = await client.post(
-            f"/runs/{run_id}/approve",
-            json={
-                "decisions": [
-                    {
-                        "tool_call_id": approval.tool_call_id,
-                        "approved": True,
-                        "scope": "conversation",
-                    }
-                ]
-            },
-        )
-        assert resp.status_code == 202
-
-        listed = await _grants(client, conv_id)
-        assert [(obj(g)["tool_name"], obj(g)["command_prefix"]) for g in listed] == [
-            ("shell_run_on_host", command.split())
-        ]
-
-        # Revoking is by the same pair, and the scope goes back **exactly as it was
-        # listed** — one parameter per word, never a sentence something else has to split.
-        # The whole-tool form leaves the narrower grant standing; only the matching scope
-        # drops it, which is what makes the listing and the delete one round trip.
+        assert [obj(g)["tool_name"] for g in listed] == [approval.tool_name]
         assert (
-            await client.delete(f"/conversations/{conv_id}/grants/shell_run_on_host")
+            await client.delete(f"/conversations/{conv_id}/grants/{approval.tool_name}")
         ).status_code == 204
-        assert len(await _grants(client, conv_id)) == 1
-        assert (
-            await client.delete(
-                f"/conversations/{conv_id}/grants/shell_run_on_host",
-                params={
-                    "command_prefix": [s(word) for word in arr(obj(listed[0])["command_prefix"])]
-                },
-            )
-        ).status_code == 204
-        assert await _grants(client, conv_id) == []
-
-
-async def test_the_wider_width_grants_the_whole_tool_and_says_so(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    # The operator's deliberate second option: this tool, everything it runs. It derives
-    # nothing from the command, so there is nothing that could fail to derive.
-    install_sensitive_tool(monkeypatch)
-    async with client_app() as (client, app):
-        swap_tool_catalog(app, command_categories())
-        run_id = await _chat(client, "run it")
-        run = await await_parked(app, run_id)
-        approval = parked_turn(run).requests.approvals[0]
-        conv_id = run.conversation_id
-
-        resp = await client.post(
-            f"/runs/{run_id}/approve",
-            json={
-                "decisions": [
-                    {
-                        "tool_call_id": approval.tool_call_id,
-                        "approved": True,
-                        "scope": "conversation_tool",
-                    }
-                ]
-            },
-        )
-        assert resp.status_code == 202
-        # The whole-tool scope is an empty prefix, and it is never reported as unscoped —
-        # the operator got exactly the thing they asked for.
-        assert json_body(resp) == {"status": "resuming", "granted": [[]], "unscoped": []}
-
-        listed = await _grants(client, conv_id)
-        assert [(obj(g)["tool_name"], obj(g)["command_prefix"]) for g in listed] == [
-            ("shell_run_on_host", [])
-        ]
-
-
-async def test_the_wider_width_is_still_refused_for_a_once_only_tool(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    # A grant auto-approves a tool name and nothing narrower, so a standing yes to the
-    # egress request would mean every domain the agent goes on to name. Widening the width
-    # the operator may ask for does not widen the set of tools it may be asked about.
-    install_sensitive_tool(monkeypatch)
-    async with client_app() as (client, app):
-        swap_tool_catalog(app, egress_categories())
-        run_id = await _chat(client, "reach out")
-        run = await await_parked(app, run_id)
-        approval = parked_turn(run).requests.approvals[0]
-        conv_id = run.conversation_id
-
-        resp = await client.post(
-            f"/runs/{run_id}/approve",
-            json={
-                "decisions": [
-                    {
-                        "tool_call_id": approval.tool_call_id,
-                        "approved": True,
-                        "scope": "conversation_tool",
-                    }
-                ]
-            },
-        )
-        # The call itself is approved; only the standing part is dropped, and silently —
-        # the card was not wrong to offer the box.
-        assert resp.status_code == 202
-        assert json_body(resp)["granted"] == []
-        assert await _grants(client, conv_id) == []
-
-
-async def test_a_grant_names_the_command_the_operator_edited_it_to(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    # An override *replaces* the call's arguments, so the act being approved is the edited
-    # one. Deriving the standing yes from the arguments the model wrote would record a
-    # grant for a command nobody is going to run — and, worse, for the one the operator
-    # rejected by editing it away.
-    install_sensitive_tool(monkeypatch)
-    async with client_app() as (client, app):
-        swap_tool_catalog(app, command_categories())
-        run_id = await _chat(client, "run it")
-        run = await await_parked(app, run_id)
-        approval = parked_turn(run).requests.approvals[0]
-        conv_id = run.conversation_id
-
-        resp = await client.post(
-            f"/runs/{run_id}/approve",
-            json={
-                "decisions": [
-                    {
-                        "tool_call_id": approval.tool_call_id,
-                        "approved": True,
-                        "scope": "conversation",
-                        "override_args": {"command": "echo skipped"},
-                    }
-                ]
-            },
-        )
-        assert resp.status_code == 202
-        assert json_body(resp)["granted"] == [["echo", "skipped"]]
-
-        listed = await _grants(client, conv_id)
-        assert [obj(g)["command_prefix"] for g in listed] == [["echo", "skipped"]]
-
-
-async def test_a_command_no_scope_could_stand_for_records_nothing_and_says_so(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    # `grant_scopes` refuses a command the grammar cannot read, which is the right call —
-    # but the operator ticked a box that promised a standing yes, so the refusal is
-    # reported rather than left to be noticed as a missing chip.
-    install_sensitive_tool(monkeypatch)
-    async with client_app() as (client, app):
-        swap_tool_catalog(app, command_categories())
-        run_id = await _chat(client, "run it")
-        run = await await_parked(app, run_id)
-        approval = parked_turn(run).requests.approvals[0]
-        conv_id = run.conversation_id
-
-        resp = await client.post(
-            f"/runs/{run_id}/approve",
-            json={
-                "decisions": [
-                    {
-                        "tool_call_id": approval.tool_call_id,
-                        "approved": True,
-                        "scope": "conversation",
-                        "override_args": {"command": "cat $TARGET"},
-                    }
-                ]
-            },
-        )
-        assert resp.status_code == 202
-        assert json_body(resp) == {
-            "status": "resuming",
-            "granted": [],
-            "unscoped": [approval.tool_call_id],
-        }
         assert await _grants(client, conv_id) == []
 
 

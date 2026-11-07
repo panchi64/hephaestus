@@ -121,18 +121,18 @@ class TestWhatItMayDo:
     async def test_it_never_reaches_further_than_its_parent(self, monkeypatch: pytest.MonkeyPatch):
         async with client_app() as (_client, app):
             patch_model_resolution(monkeypatch, output_text="done")
-            # The worker's own ceiling is the mode default, above the parent's Manual.
+            # The worker's own ceiling is the default, above the parent's Plan.
             started = await launcher_of(app).launch(
                 "operator",
                 WORKER,
                 "rename the thing",
                 handle="renamer",
-                parent=SubagentParent(permission="manual"),
+                parent=SubagentParent(permission="plan"),
             )
             await settle_run(app, started.run_id)
 
             binding = await app_state(app).conversations.binding(started.conversation_id)
-            assert binding.permission == "manual"
+            assert binding.permission == "plan"
 
     async def test_an_agent_that_may_not_delegate_is_not_offered_spawning(
         self, monkeypatch: pytest.MonkeyPatch

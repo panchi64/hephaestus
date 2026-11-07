@@ -105,9 +105,9 @@ def _ctx(permission: PermissionLevel, ceiling: PermissionLevel | None) -> RunCon
 
 
 def test_approving_a_plan_never_lifts_a_run_past_its_agents_ceiling():
-    ctx = _ctx("plan", "edit")
+    ctx = _ctx("plan", "plan")
     retarget(ctx, "auto")
-    assert ctx.deps.permission == "edit"
+    assert ctx.deps.permission == "plan"
 
 
 def test_without_a_ceiling_approving_a_plan_widens_the_level():

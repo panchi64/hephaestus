@@ -103,8 +103,8 @@ async def _drive(
         output_type=[str, DeferredToolRequests],
     )
     run = Run(id="r1", kind="chat", owner_id=OWNER, stream=RunStream())
-    # Yolo, so the gate offers these unclassified test tools instead of parking them.
-    deps = RunDeps(run=run, owner_id=OWNER, permission="yolo")
+    # Full, so the gate offers these unclassified test tools instead of parking them.
+    deps = RunDeps(run=run, owner_id=OWNER, permission="full")
     async with agent.iter("go", deps=deps) as agent_run:
         await stream_agent_run(agent_run, run)
     assert agent_run.result is not None

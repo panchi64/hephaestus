@@ -68,9 +68,8 @@ class RunDeps:
     # Where a spawned agent's file changes are filed in the launcher's ledger. A run in its
     # own thread files under its own `run.prompt_message_id` (`tools/home.py`).
     ledger_prompt_message_id: str | None = None
-    # "plan", "manual", "edit", "auto" or "yolo". Read by the toolset stack, which marks
-    # every tool reaching past the level's write scope as needing approval before the
-    # engine runs it (`services/permissions`).
+    # "plan", "auto" or "full". Read by the toolset stack, which withholds what Plan may not
+    # call and marks what the level asks about (`services/permissions`).
     permission: PermissionLevel = DEFAULT_PERMISSION
     # A per-run cache memoised by `tools/workspace.py`, never set by a construction site.
     workspace: RunWorkspace | None = field(default=None, repr=False, compare=False)
@@ -89,9 +88,6 @@ class RunDeps:
     # The projects and worktrees whose instruction files this run has handed over
     # (`tools/briefing.py`).
     briefed: set[Place] = field(default_factory=set[Place], repr=False, compare=False)
-    # Where the run's shell stands after a `cd`, as a home path; None before one
-    # (`tools/shell.py`).
-    shell_cwd: str | None = field(default=None, repr=False, compare=False)
     # Keys the run's VM, preview and staged artifacts. A field, not a derived
     # property, because a child workspace is a fork and delegation hands a sub-agent a
     # different one; empty at construction it fills itself in below.
@@ -99,9 +95,6 @@ class RunDeps:
     # A delegate whose work the operator approved as one act. Tools that ask the operator
     # have nobody to ask there (the conversation is the parent's) and are withheld.
     delegated_approved: bool = False
-    # Calls Auto cleared because the VM bounded them, by call id. The executing tool checks
-    # the VM still does before running one (`tools/shell.py`, `tools/code.py`).
-    env_cleared: set[str] = field(default_factory=set, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not self.workspace_key:

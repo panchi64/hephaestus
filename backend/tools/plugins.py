@@ -26,6 +26,7 @@ from pydantic_core import SchemaValidator, core_schema
 
 from core.diagnostics import render_rejection, render_tool_error
 from services.egress import EgressPolicy
+from services.exits import REACH_METADATA_KEY
 from services.plugins import (
     PluginManifest,
     PluginRuntime,
@@ -38,7 +39,6 @@ from services.plugins import (
     run_plugin_tool,
 )
 from services.revisions import Bundle
-from services.tool_sensitivity import SENSITIVITY_METADATA_KEY
 
 from .deps import RunDeps
 from .describe import registered_tools
@@ -274,7 +274,7 @@ class PluginsToolset(WrapperToolset[RunDeps]):
                     name=name,
                     description=f"{route.manifest.name}: {route.tool.description}",
                     parameters_json_schema=route.tool.parameters,
-                    metadata={SENSITIVITY_METADATA_KEY: route.tool.sensitivity.value},
+                    metadata={REACH_METADATA_KEY: route.tool.reach.value},
                 ),
                 max_retries=ctx.max_retries,
                 args_validator=_ANY_ARGS,

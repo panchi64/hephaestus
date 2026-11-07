@@ -1,33 +1,16 @@
-"""Per-level prompt fragments — what the model is told about how far it may go.
+"""Per-level prompt fragments: what the model is told about how far it may go.
 
-A thread's permission level is enforced whether or not the model knows about it: Plan is
-enforced by *absence* (the mutating tools are never offered), Manual and Edit by a park,
-Auto by a deterministic rule. So a fragment here buys nothing in safety — it buys the model an
-explanation for what it is about to experience.
+A thread's level is enforced whether or not the model knows about it: Plan by absence (the
+tools that change anything are never offered), Auto by a stop at each exit, Full by
+nothing. So a fragment buys no safety; it buys the model an explanation for what it is
+about to experience. At Plan the base instruction to act is the wrong posture, and a model
+that doesn't know why its tools are missing reads a narrowed catalog as a broken one. At
+Auto a stop is a decision point, so it waits rather than routing around it. At Full
+nothing stops, so the fragment has to say both that and what still bounds the work.
 
-That matters at four of the five. At **Plan** the base instruction to act rather than
-propose is the wrong posture, and a model that does not know why its tools are missing
-reads a deliberately narrowed catalog as a broken installation and says so. At **Manual**
-every change stops on the operator, so how the work is *shaped* changes: ten separate
-edits are ten interruptions, and the model is the only thing that can group them. At
-**Auto** the model is told that work inside the VM runs freely and that a stop is a
-decision point, so it waits rather than routing around it. At **Yolo** nothing parks, so
-the fragment has to say both that nothing will stop the work and that the VM still bounds
-it.
-
-**A fragment is delivered at its level in every workspace, so it may claim nothing about the
-catalog.** An operator can switch the shell off; a sentence beginning "every shell command"
-would be a false premise in a thread that was never offered it.
-
-**Edit says nothing.** It is the level the base prompt was written for — act, the approval
-gate catches what is genuinely dangerous — and repeating that here would spend
-head-of-prompt tokens agreeing with the paragraph above it. Restating a rule is not
-reinforcing it; it is diluting the one place it is stated.
-
-Wired as a dynamic instruction, so — like every other instruction — the model only ever
-sees the current turn's copy, rebuilt from the thread's live level and never sourced from
-history. A level the operator changes mid-thread therefore takes effect on the next turn
-with no history to contradict it.
+A fragment is delivered at its level in every workspace, so it may claim nothing about
+the catalog: an operator can switch the shell off. Wired as a dynamic instruction, so the
+model only sees the current turn's copy, rebuilt from the thread's live level.
 """
 
 from __future__ import annotations
@@ -57,19 +40,7 @@ be verified. The operator approves it, asks for changes, or rejects it; an appro
 raises this thread's level and you carry it out in the same turn."""
 
 
-# Manual: the level where the model's own batching decides how many times the operator is
-# interrupted. Nothing else in the brief tells it that, because at every other level it is
-# not true.
-MANUAL_LEVEL = """\
-This thread is at the Manual level: every change pauses for the operator's approval before \
-it happens, so each call you make is a moment of their attention. Work in whole steps \
-rather than small ones: group related changes into a single call, and related calls into \
-a single stretch, so they approve one coherent piece of work instead of a dozen fragments \
-of it."""
-
-
-# Auto: the rule is deterministic (`services/permissions/decide.py`), so the model is told
-# it plainly. The last sentence is the load-bearing one: a stop routed around (the same act
+# Auto: the last sentence is the load-bearing one: a stop routed around (the same act
 # through another tool) is the failure this level can't catch.
 AUTO_LEVEL = """\
 This thread is at the Auto level: everything you do inside your computer runs on its \
@@ -79,19 +50,14 @@ point, so when something stops for them, wait for their answer rather than reach
 same result another way."""
 
 
-# Yolo: nothing parks, and the model is the last thing standing between the operator and
+# Full: nothing parks, and the model is the last thing standing between the operator and
 # an act nobody can undo. Two claims only — what has changed, and what has not.
-#
-# The second paragraph is the load-bearing one: the conversation VM is the one bound the
-# operator still has, and the host tool is the way past it.
-YOLO_LEVEL = """\
-This thread is at the Yolo level: the operator has turned every approval off, and nothing \
-you do here will pause for them — not a command, not a message sent, not a credential \
-read, not an act that cannot be undone. There is no prompt in front of you. Work as \
-carefully as you would if each of these were being read before it ran, because none of \
-them will be, and say plainly in the turn what you actually did rather than leaving them \
-to discover it.
+FULL_LEVEL = """\
+This thread is at the Full level: the operator has turned every approval off, so acts \
+that leave your computer (a message sent, an upload, a credential read, a click in a \
+signed-in page) run without pausing for them. Work as carefully as you would if each \
+were being read before it ran, because none will be, and say plainly in the turn what \
+you did that left your computer.
 
-The VM has not gone anywhere. Your commands still run in it, held to the folders it \
-mounts and the hosts this conversation may reach, and that is now the only bound on a \
-command that goes wrong. Use the host only where the work cannot be done inside the VM."""
+Your computer has not gone anywhere: commands still run in it, held to the folders it \
+mounts and the hosts this conversation may reach."""

@@ -118,7 +118,7 @@ async def test_a_wake_under_a_sends_claim_leaves_the_send_a_turn(monkeypatch: py
             json={
                 "prompt": "and now",
                 "conversation_id": conversation_id,
-                "permission_level": "edit",
+                "permission_level": "plan",
             },
         )
         await settle(app)
@@ -164,15 +164,15 @@ async def test_a_send_that_loses_its_claim_to_a_run_queues_instead_of_409(
             json={
                 "prompt": "and now",
                 "conversation_id": conversation_id,
-                "permission_level": "edit",
+                "permission_level": "plan",
             },
         )
         assert sent.status_code == 202
         assert json_body(sent)["queued_message_id"]
         # The level moved for a turn this send did not get, so it was put back.
-        assert levels[0] == "edit" and levels[-1] != "edit"
+        assert levels[0] == "plan" and levels[-1] != "plan"
         binding = await app_state(app).conversations.binding(conversation_id)
-        assert binding.permission != "edit"
+        assert binding.permission != "plan"
 
         release.set()
         await settle(app)
@@ -366,7 +366,7 @@ async def test_a_queued_turn_item_runs_at_the_level_it_was_sent_with(
         _ = (
             app_state(app)
             .runs.inbox(conversation_id, OPERATOR_ID)
-            .enqueue("with a file", payload=TurnPayload(file_refs=("x",), permission_level="edit"))
+            .enqueue("with a file", payload=TurnPayload(file_refs=("x",), permission_level="plan"))
         )
 
         gate.set()
@@ -374,7 +374,7 @@ async def test_a_queued_turn_item_runs_at_the_level_it_was_sent_with(
 
         assert _said(seen, "with a file")
         binding = await app_state(app).conversations.binding(conversation_id)
-        assert binding.permission == "edit"
+        assert binding.permission == "plan"
 
 
 async def test_settle_names_the_run_a_dispatch_started(monkeypatch: pytest.MonkeyPatch):

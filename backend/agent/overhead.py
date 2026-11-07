@@ -34,7 +34,7 @@ from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.tools import ToolDefinition
 
 from runs import BriefBlock, ToolGroupOverhead, TurnOverhead
-from services.tool_sensitivity import CHASSIS_TOOLS
+from services.exits import CHASSIS_TOOLS
 
 from .assembled import declared_function_tools
 from .emit import OverheadMeasured
@@ -158,7 +158,7 @@ def _tool_groups(function_tools: list[ToolDefinition]) -> tuple[ToolGroupOverhea
     but harmless: it is still a row, still counted once, still summing.
 
     **The chassis's own tools are the exception, each its own row under its whole name**
-    (``services/tool_sensitivity.CHASSIS_TOOLS``). ``run_code``'s first word would file it
+    (``services/exits.CHASSIS_TOOLS``). ``run_code``'s first word would file it
     as ``run``, which names nothing — and its description is the signature of every tool a
     script may call, so it is the row that grows with the catalog and the one an operator
     reading the readout most needs to find by name."""

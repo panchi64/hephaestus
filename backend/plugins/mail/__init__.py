@@ -13,13 +13,13 @@ from harness.manifest import (
     ServiceContainer,
 )
 from services.credential_store import CredentialStore
+from services.exits import Reach
 from services.notifications import NotificationService
 from services.permissions.projections import Projection
 from services.plugins.contributions.alert_channels import AlertChannel
 from services.plugins.contributions.background import Background
 from services.registry import ModelRegistry
 from services.settings_store import SettingsStore
-from services.tool_sensitivity import Sensitivity
 
 from . import routes as mail_routes
 from .services import MailService
@@ -27,16 +27,16 @@ from .services.channel import EmailChannel
 from .services.oauth import OAUTH_CLIENT_SERVICES
 from .tools import mail_toolset
 
-_SENSITIVITY = {
-    "mail_list_accounts": Sensitivity.READ,
-    "mail_list_messages": Sensitivity.READ,
-    "mail_read": Sensitivity.READ,
+_REACH = {
+    "mail_list_accounts": Reach.READ,
+    "mail_list_messages": Reach.READ,
+    "mail_read": Reach.READ,
     # Sealed in this installation's own database; the draft never reaches the mail server.
-    "mail_draft_reply": Sensitivity.WORKSPACE_WRITE,
+    "mail_draft_reply": Reach.INSIDE,
     # Reversible, and still on the far side of the operator's mail server.
-    "mail_mark": Sensitivity.EXTERNAL_EFFECT,
-    "mail_reply": Sensitivity.EXTERNAL_EFFECT,
-    "mail_send": Sensitivity.EXTERNAL_EFFECT,
+    "mail_mark": Reach.EXIT,
+    "mail_reply": Reach.EXIT,
+    "mail_send": Reach.EXIT,
 }
 
 # The body is in no group: it is pure content, often the operator's own words, and who a
@@ -101,7 +101,7 @@ MANIFEST = FeatureManifest(
     routers=(mail_routes.router,),
     toolsets=(("mail", mail_toolset),),
     available=_available,
-    tool_sensitivity=_SENSITIVITY,
+    tool_reach=_REACH,
     projections=_PROJECTIONS,
     personal_categories=frozenset({"mail"}),
     credentials=OAUTH_CLIENT_SERVICES,

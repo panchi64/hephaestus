@@ -1,9 +1,9 @@
 /**
  * A command the agent ran, read off whatever its tool returned.
  *
- * Both command tools (the fenced host command and the VM shell) return a
- * structured record when they execute and a plain sentence when a guard refused them.
- * Everything here keys off that, not a tool name. The same functions serve the cold load
+ * A command tool returns a structured record when it executes and a plain sentence when
+ * it was refused. Everything here keys off that, not a tool name, so a transcript from
+ * before the host shell was removed still renders. The same functions serve the cold load
  * and the live SSE fold, so a result renders identically either way.
  */
 
@@ -15,10 +15,9 @@ import type {
 import { NARRATION_ARG } from "../toolSummary";
 import type { HostResult, ToolCallDTO } from "./wire";
 
-/** Why this command was run, in the agent's words. `shell_run_on_host` declares an
- *  `explanation` (the approval copy the operator decided on); the worktree shell relies on
- *  the `narration` every tool is offered (`tools/narration.py`). The explanation wins where
- *  both exist. */
+/** Why this command was run, in the agent's words: the `narration` every tool is offered
+ *  (`tools/narration.py`), or the `explanation` an older host command declared, which wins
+ *  where both exist. */
 export function commandReason(
   args: Record<string, unknown>,
 ): string | undefined {

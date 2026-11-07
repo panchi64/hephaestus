@@ -56,11 +56,6 @@ from routes import (
 )
 from routes.deps import OPERATOR_ID, AppState, app_state
 from services.onboarding import mark_pending as mark_onboarding_pending
-from services.sandbox import (
-    resolve_confinement,
-    shutdown_confinement,
-    stop_all_groups,
-)
 from services.tool_policy import AvailabilityCheck, CategoryAvailability
 from services.vm import GuestImage, Platform
 from tools import (
@@ -135,13 +130,6 @@ async def _wire(app: FastAPI, settings: Settings, lifecycle: LifecycleRegistry) 
     discovery_client = httpx.AsyncClient(follow_redirects=True)
     state.discovery_client = discovery_client
     lifecycle.on_stop("discovery-client", discovery_client.aclose)
-    # Confinement starts proxy listeners, which would accumulate per restart under the
-    # reloading dev server; resolved now so `confinement_state` is settled before the first command.
-    lifecycle.on_stop("host-confinement", shutdown_confinement)
-    _ = await resolve_confinement(settings)
-    # Catches stray process groups from backgrounded servers; stops after the runs, which
-    # kill their own commands.
-    lifecycle.on_stop("host-process-groups", stop_all_groups)
     # The guest image holds no operator data, so it builds while the vault is still locked;
     # until it is ready, what needs a machine reports unavailable rather than using the host.
     vm_dir = settings.data_dir / "vm"
@@ -167,7 +155,7 @@ async def _wire(app: FastAPI, settings: Settings, lifecycle: LifecycleRegistry) 
         discovery_client=discovery_client,
     )
     state.workspace = workspace
-    # Registered last so it stops first, while the VM platform and confinement still run.
+    # Registered last so it stops first, while the VM platform still runs.
     lifecycle.on_stop("workspace", workspace.close)
     if settings.unlock_passphrase:
         await _open_with_boot_passphrase(app, settings.unlock_passphrase)

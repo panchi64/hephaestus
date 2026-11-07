@@ -25,7 +25,7 @@ from ._helpers import bodies_of
 def _work_toolset(*, fail: bool = False) -> FunctionToolset[RunDeps]:
     toolset: FunctionToolset[RunDeps] = FunctionToolset()
 
-    @toolset.tool_plain(metadata={"sensitivity": "read"})
+    @toolset.tool_plain(metadata={"reach": "read"})
     def step(n: int) -> str:
         if fail:
             raise RuntimeError("broken")

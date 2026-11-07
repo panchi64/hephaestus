@@ -452,25 +452,6 @@ source = "tool.routines_write"
 kind = "fact"
 
 [[boundary]]
-id = "B-476"
-text = "Runs a command on the operator's own computer, not your VM, inside a confining fence."
-source = "tool.shell_run_on_host"
-kind = "fact"
-
-[[boundary]]
-id = "B-477"
-text = "The fence keeps it from the operator's credentials and this application's data directory, and gives it no network beyond the domains the installation allows."
-source = "tool.shell_run_on_host"
-kind = "fact"
-
-[[boundary]]
-id = "B-478"
-text = "Use it only when the host itself has to change or be inspected: a system setting, an installed application, the operator's own checkout outside your VM."
-source = "tool.shell_run_on_host"
-kind = "safety"
-why = "The host is the operator's machine; the VM is the bound everything else runs in."
-
-[[boundary]]
 id = "B-479"
 text = "Not for a one-off fix, and not for a fact about the operator, which belongs in memory."
 source = "tool.skills_create"
@@ -716,12 +697,6 @@ kind = "fact"
 id = "B-518"
 text = "No operator is available to answer in this run (it is running unattended)."
 source = "tools.builtin.NO_OPERATOR"
-kind = "fact"
-
-[[boundary]]
-id = "B-519"
-text = "This command was not run: the conversation's VM became unavailable or its workspace busy after Auto cleared it."
-source = "tools.home_workspace.ENV_CHANGED"
 kind = "fact"
 
 [[boundary]]
