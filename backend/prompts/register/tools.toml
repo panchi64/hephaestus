@@ -813,3 +813,9 @@ id = "B-542"
 text = "This command was not run: your computer is unavailable right now, and commands run nowhere else."
 source = "tools.shell.NOT_IN_VM"
 kind = "fact"
+
+[[boundary]]
+id = "B-543"
+text = "The card shows them the script, which runs on their machine rather than your VM."
+source = "tool.project_set_hook"
+kind = "fact"

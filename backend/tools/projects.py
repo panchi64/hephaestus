@@ -1,10 +1,12 @@
 """The `project` category — what the agent is working in.
 
 Two read-only tools answer questions the model would otherwise guess at: *what projects
-exist* and *which one is this conversation in*. The third, ``open_worktree``, is the
-agent's own call to open a worktree of its project, a branch of its own beside the
-operator's folder. Creating or binding a project is the operator's act, so there is no
-tool for it.
+exist* and *which one is this conversation in*. ``open_worktree`` is the agent's own call
+to open a worktree of its project, a branch of its own beside the operator's folder.
+``keep_repository`` and ``set_hook`` are exits: each asks the operator for something the
+VM can't do in their repository, keeping a nested repository the watch would move out,
+and installing a hook their git will run. Creating or binding a project is the operator's
+act, so there is no tool for it.
 
 The active project comes from ``ctx.deps.project_id``, which the chat layer resolves from
 the **conversation's** binding rather than the live request: a run must keep reporting the
@@ -15,8 +17,10 @@ from __future__ import annotations
 
 from pydantic_ai import FunctionToolset, RunContext
 
-from services.home.paths import Place
+from services.home.git_watch import NestedRepoGuard
+from services.home.paths import Place, parse
 from services.projects import ProjectStore
+from services.projects.hooks import HookError, write_hook
 from services.projects.worktree import WorktreeBusyError
 from services.worktree_switch import WorktreeSwitch
 from tools.deps import RunDeps
@@ -150,5 +154,60 @@ def project_toolset() -> FunctionToolset[RunDeps]:
             "the shell and file tools land there from your next step; `cd` there to run "
             "commands in it."
         )
+
+    @toolset.tool(name="keep_repository", requires_approval=True)
+    async def keep_repository(ctx: RunContext[RunDeps], path: str, reason: str) -> str:
+        """Asks the operator to let a git repository stay inside a project folder. A
+        repository made there (`git init`, a clone, a bare one) is moved out, because the
+        operator's own git and editor would run its config and hooks. Call this when the
+        task needs one in place, such as a vendored clone the build expects. Once
+        approved it is moved back if it was moved out, and left alone for the rest of this
+        conversation.
+
+        Args:
+            path: The repository, or the folder holding its `.git`
+                (`~/projects/<name>/vendor/lib`).
+            reason: Why the work needs a repository at that place.
+        """
+        del reason  # The approval card reads it from the call's arguments.
+        guard = ctx.deps.caps.get_optional(NestedRepoGuard)
+        home = await resolve_run_home(ctx.deps)
+        located = home.locate(path) if home is not None else None
+        if guard is None or located is None or located[0].project_id is None:
+            return f"{path} is not inside one of this conversation's project folders."
+        mount, rel = located
+        nested = mount.root / rel
+        restored = [
+            moved
+            for candidate in (nested, nested / ".git")
+            if (moved := await guard.keep(ctx.deps.workspace_key, candidate)) is not None
+        ]
+        if restored:
+            return f"Moved the repository back to {path}; it stays for this conversation."
+        return f"A repository at {path} is left alone for the rest of this conversation."
+
+    @toolset.tool(name="set_hook", requires_approval=True)
+    async def set_hook(ctx: RunContext[RunDeps], hook: str, script: str, reason: str) -> str:
+        """Asks the operator to install a git hook in this conversation's project, which
+        your computer can't write: hooks run on the operator's machine whenever their git
+        runs one. The card shows them the script, which runs on their machine rather than
+        your VM. Replaces a hook of the same name.
+
+        Args:
+            hook: The hook's name, e.g. `pre-commit` or `commit-msg`.
+            script: The whole script, starting with a `#!` line.
+            reason: What the hook does for the project and why it should exist.
+        """
+        del reason  # The approval card reads it from the call's arguments.
+        home = await resolve_run_home(ctx.deps)
+        mount = home.mount(parse(home.default.path).place) if home is not None else None
+        if mount is None or mount.project_id is None:
+            return "This conversation works in no project, so there is nowhere to put a hook."
+        git_dir = mount.git_dir or mount.root / ".git"
+        try:
+            target = write_hook(git_dir, hook, script)
+        except (HookError, OSError) as exc:
+            return f"The hook was not installed: {exc}"
+        return f"Installed the {hook} hook at {target}."
 
     return toolset

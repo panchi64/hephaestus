@@ -55,7 +55,8 @@ class Quarantined:
             f"The git repository created at {root_path}/{self.rel.as_posix()} was moved out "
             "of this shared folder: the operator's own git and editor would run its config "
             "and hooks. The files beside it are untouched. Keep that work out of a nested "
-            "repository, or ask the operator."
+            "repository, or, if the task needs one there, ask the operator with "
+            "`project_keep_repository`."
         )
 
 
@@ -200,6 +201,10 @@ class NestedRepoGuard:
         self._debounce_ms: int = debounce_ms
         self._watches: dict[str, _Watch] = {}
         self._pending: dict[str, list[Quarantined]] = {}
+        #: What each conversation moved out, by where it was, so a kept one goes back.
+        self._moved: dict[tuple[str, Path], Quarantined] = {}
+        #: Repositories the operator let a conversation keep, left alone from then on.
+        self._kept: dict[str, set[Path]] = {}
 
     def attach(self, machines: ConversationMachines) -> None:
         """Follow ``machines``: watch what each one mounts while it runs."""
@@ -227,6 +232,22 @@ class NestedRepoGuard:
     def watching(self, key: str) -> frozenset[Path]:
         watch = self._watches.get(key)
         return watch.roots if watch is not None else frozenset()
+
+    async def keep(self, key: str, nested: Path) -> Quarantined | None:
+        """Let ``key``'s conversation keep the repository at ``nested`` (a host path): it is
+        left alone from now on, and moved back if it was moved out. Returns what was moved
+        back, or None when nothing was waiting in quarantine for that place."""
+        self._kept.setdefault(key, set()).add(nested)
+        moved = self._moved.pop((key, nested), None)
+        if moved is None or not moved.kept_at.exists() or nested.exists():
+            return None
+        await asyncio.to_thread(_move, moved.kept_at, nested)
+        return moved
+
+    def _is_kept(self, key: str, nested: Path) -> bool:
+        return any(
+            nested == kept or nested.is_relative_to(kept) for kept in self._kept.get(key, ())
+        )
 
     def drain(self, key: str) -> list[Quarantined]:
         """What was quarantined for ``key`` since the last drain, for the agent to hear."""
@@ -266,7 +287,7 @@ class NestedRepoGuard:
     async def _quarantine(self, key: str, root: Path, nested: Path) -> Quarantined | None:
         if not nested.exists() and not nested.is_symlink():
             return None
-        if is_own_submodule(root, nested):
+        if is_own_submodule(root, nested) or self._is_kept(key, nested):
             return None
         stamp = f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
         kept_at = self._dir / _safe_key(key) / stamp / nested.relative_to(root)
@@ -278,6 +299,7 @@ class NestedRepoGuard:
         moved = Quarantined(key=key, root=root, rel=nested.relative_to(root), kept_at=kept_at)
         logger.warning("git watch: moved nested repository %s to %s", nested, kept_at)
         self._pending.setdefault(key, []).append(moved)
+        self._moved[(key, nested)] = moved
         if self._notify is not None:
             try:
                 await self._notify(moved)

@@ -100,7 +100,10 @@ from .test_tool_policy import stub_offline
 #: (browse, calendar, mail, routines, vault, settings, agents): the operator put a model
 #: that sees its whole toolkit above the ~14k tokens deferral saved. It took a fresh request
 #: to 133.4k characters; the tool consolidation that follows is what brings it down.
-CATALOG_CEILING_CHARS = 136_000
+#:
+#: **Raised a ninth time, from 136k**, for the two repository exits (keep a nested
+#: repository, install a hook) and the browser tools' leads, which took it to 138k.
+CATALOG_CEILING_CHARS = 139_000
 
 #: The same for the whole corpus — every dormant group revealed. Deferral moves a group's
 #: cost from every turn to the turns that want it; it does not make the group free, and a

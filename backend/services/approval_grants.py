@@ -32,10 +32,14 @@ from services.exits import is_once
 from services.permissions import OPERATOR_ONLY_TOOLS
 
 #: Tools no grant may cover. A grant approves a tool name only, so one on the egress request
-#: would cover every domain (the egress policy remembers approved domains instead) and one
-#: on a plan approval would let the agent raise its own level. Both grant writers consult
-#: it, and :func:`covered_by_grant` ignores any row on one.
-ONCE_ONLY_TOOLS = frozenset({"code_request_egress"}) | OPERATOR_ONLY_TOOLS
+#: would cover every domain (the egress policy remembers approved domains instead), one on
+#: a hook or a kept repository would cover every script or place after it, and one on a
+#: plan approval would let the agent raise its own level. Both grant writers consult it,
+#: and :func:`covered_by_grant` ignores any row on one.
+ONCE_ONLY_TOOLS = (
+    frozenset({"code_request_egress", "project_keep_repository", "project_set_hook"})
+    | OPERATOR_ONLY_TOOLS
+)
 
 
 def grantable(tool_name: str, metadata: Mapping[str, object] | None = None) -> bool:
