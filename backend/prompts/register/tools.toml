@@ -192,6 +192,12 @@ source = "tool.vault_get"
 kind = "fact"
 
 [[boundary]]
+id = "B-556"
+text = "A project not mounted in your home can't be read; writing a file at its path asks the operator to mount it."
+source = "tools.projects._PREAMBLE"
+kind = "fact"
+
+[[boundary]]
 id = "B-547"
 text = "Use it after a command failed because a host is not reachable or an upload was stopped, or before one you know will need it."
 source = "tool.shell_request_egress"
@@ -384,18 +390,6 @@ kind = "fact"
 id = "B-467"
 text = "`plugin.yaml` sits beside the files: api: 1 name: weather description: Forecasts. requirements: [httpx] # pip lines egress: [api.example.com] # the only hosts its tools can reach secrets: {API_KEY: api.example.com} tools: - name: forecast description: The forecast for a city. entry: weather:forecast # module:function sensitivity: read # or workspace_write, external_effect parameters: {type: object, properties: {city: {type: string}}} windows: - id: main title: Weather entry: ui/index.html size: {width: 360, height: 420} permissions: [storage, tools, chat.read, chat.post] A tool function takes its parameters as keyword arguments, may be async, and returns data that serializes to JSON."
 source = "tool.plugins_write"
-kind = "fact"
-
-[[boundary]]
-id = "B-468"
-text = "In a worktree, the operator's uncommitted changes are not visible to you, because the worktree branches from the project's base ref."
-source = "tool.project_active"
-kind = "fact"
-
-[[boundary]]
-id = "B-469"
-text = "Use it when the operator names a project you have not seen in this conversation, so you work on the path it lives at rather than a guess."
-source = "tool.project_list"
 kind = "fact"
 
 [[boundary]]

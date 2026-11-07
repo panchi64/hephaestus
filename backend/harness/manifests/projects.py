@@ -31,7 +31,7 @@ from services.projects import ProjectStore, WorktreeManager
 from services.projects.legacy_branches import rename_legacy_branches
 from services.settings_store import SettingsStore
 from tools.briefing import project_instructions
-from tools.projects import project_toolset
+from tools.projects import project_toolset, projects_context
 
 
 async def _build(ctx: HarnessContext) -> FeatureRuntime:
@@ -79,5 +79,6 @@ MANIFEST = FeatureManifest(
     api_scopes=(ScopeClaim("projects", ("/projects", "/worktrees")),),
     toolsets=(("project", project_toolset),),
     instructions=(project_instructions,),
+    prompt_context=(projects_context,),
     build=_build,
 )

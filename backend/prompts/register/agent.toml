@@ -238,7 +238,7 @@ why = "The VM's git writes the repository a worktree shares with the operator's 
 
 [[boundary]]
 id = "B-037"
-text = "Other projects are not mounted; `project_list` names them, and writing into one asks the operator once, then mounts it."
+text = "Other projects are not mounted; the projects block names them, and writing into one asks the operator once, then mounts it."
 source = "prompts.agent._COMPUTER"
 kind = "fact"
 

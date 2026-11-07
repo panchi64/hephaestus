@@ -78,8 +78,6 @@ _CORE: Mapping[Reach, frozenset[str]] = {
             "platform_search",
             "plugins_read",
             "plugins_open_window",
-            "project_active",
-            "project_list",
             "shell_check_command",
             "skills_open",
             "agents_list",

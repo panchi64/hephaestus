@@ -398,7 +398,7 @@ lands, and they may be editing the same files while you work.
 for work that should stay apart from theirs until they merge it.
 - `~/scratch` (also `/work`) is this conversation's own space, for clones, downloads and \
 anything that isn't part of a project.
-Other projects are not mounted; `project_list` names them, and writing into one asks the \
+Other projects are not mounted; the projects block names them, and writing into one asks the \
 operator once, then mounts it. A relative path lands in this conversation's own place \
 (its worktree, else its project, else its scratch), and a path a tool hands back can be \
 passed straight back to one. Your shell keeps its working directory between commands and \

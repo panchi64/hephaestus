@@ -420,17 +420,6 @@ export const TOOLS: Record<string, ToolEntry> = {
     preparing: "Composing a platform search",
   },
 
-  project_active: {
-    icon: "layers",
-    label: "Active project",
-    preparing: "Checking the active project",
-  },
-  project_list: {
-    icon: "layers",
-    label: "Projects",
-    noun: ["project", "projects"],
-    preparing: "Listing the projects",
-  },
   project_open_worktree: {
     icon: "branch",
     label: "Opened a worktree",

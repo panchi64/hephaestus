@@ -145,11 +145,11 @@ describe("what came back", () => {
 
   test("an empty or shapeless result says nothing", () => {
     expect(describeToolResult("files_write_file", "   ")).toBeUndefined();
-    expect(describeToolResult("view_close", null)).toBeUndefined();
+    expect(describeToolResult("view_show", null)).toBeUndefined();
     expect(describeToolResult("mail_mark", true)).toBeUndefined();
     // Two lists and no count — nothing to point at without picking a winner.
     expect(
-      describeToolResult("project_list", { projects: [{}], recent: [{}, {}] }),
+      describeToolResult("agents_list", { agents: [{}], recent: [{}, {}] }),
     ).toBeUndefined();
   });
 });
