@@ -179,6 +179,7 @@ export type {
   ComposerAttachmentsApi,
   ComposerMenuApi,
   ComposerRecallApi,
+  PickMode,
 } from "./components/composer/types";
 export { moveDraft, saveDraft } from "./components/composer/composerDraft";
 export {

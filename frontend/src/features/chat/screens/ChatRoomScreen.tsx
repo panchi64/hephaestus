@@ -17,6 +17,7 @@ import {
   cx,
   toast,
   type ComposerMenuItem,
+  type PickMode,
 } from "~/ui";
 import {
   conversationGrantsRevision,
@@ -383,10 +384,10 @@ export function ChatRoomScreen(): JSX.Element {
     },
     // Routed by id prefix, not fallthrough: an action command legitimately returns null
     // (it ran), which a fallthrough would misread as "not mine".
-    onPick: (item: ComposerMenuItem) =>
+    onPick: (item: ComposerMenuItem, how: PickMode) =>
       item.id.startsWith("file-")
         ? fileRefs.onPick(item)
-        : commands.onPick(item),
+        : commands.onPick(item, how),
     onClear: () => {
       commands.clear();
       fileRefs.clear();
