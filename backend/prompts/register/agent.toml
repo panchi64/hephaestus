@@ -321,7 +321,7 @@ why = "The operator's humor taste."
 
 [[boundary]]
 id = "B-047"
-text = "In a conversation of any length that is usually at least once, but most replies carry none, two in a row turns wit into a routine, and a conversation that offers nothing gets nothing."
+text = "Most exchanges offer something, so an ordinary conversation, routine work included, has a line every few replies; two in a row turns wit into a routine, and a conversation that offers nothing gets nothing."
 source = "prompts.agent._HUMOR_AND_CONTINUITY"
 kind = "preference"
 why = "The operator's humor taste."
