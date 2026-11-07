@@ -184,8 +184,6 @@ _PINNED_CATALOG = {
     "skills_create",
     "skills_edit",
     "skills_open",
-    "tasks_read",
-    "tasks_update_statuses",
     "tasks_write",
     "vault_get_entry",
     "vault_list_entries",

@@ -56,9 +56,7 @@ PERMISSIONS: Mapping[PermissionLevel, PermissionSpec] = {
 ACTING_PERMISSIONS: frozenset[PermissionLevel] = frozenset({"auto", "full"})
 
 #: The task list and the plan tools, offered at every level.
-PLANNING_TOOLS = frozenset(
-    {"plan_enter", "plan_read", "plan_submit", "tasks_read", "tasks_update_statuses", "tasks_write"}
-)
+PLANNING_TOOLS = frozenset({"plan_enter", "plan_read", "plan_submit", "tasks_write"})
 #: Spawning and messaging within a delegation tree, offered at every level.
 COORDINATION_TOOLS = frozenset({"agents_spawn", "agents_message"})
 #: Tools whose deferred call only the operator answers: approving a plan raises the level.

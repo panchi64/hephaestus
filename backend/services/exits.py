@@ -88,7 +88,6 @@ _CORE: Mapping[Reach, frozenset[str]] = {
             "agents_read",
             "subagent_report",
             "settings_read",
-            "tasks_read",
             "web_fetch",
             "web_search",
         }
@@ -118,7 +117,6 @@ _CORE: Mapping[Reach, frozenset[str]] = {
             "shell_stop_command",
             "skills_create",
             "skills_edit",
-            "tasks_update_statuses",
             "tasks_write",
             "view_close",
             "view_show",

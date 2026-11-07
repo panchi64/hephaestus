@@ -17,19 +17,13 @@ capability and the reminder is re-delivered through the seam this codebase alrea
 exactly this — a ``PromptContextProvider``, which lands at the *tail* of the turn's prompt
 for the same prompt-cache reason the harness places it there.
 
-**Three tools, not six.** ``write`` already replaces the whole list, so ``add_task``/
-``remove_task`` are the same edit spelled longer, and ``update_statuses`` covers
-``update_task_status`` with a list of one. Each dropped tool cost a name, a description and
-a JSON schema on every request to buy the model a second way to do something it could
-already do — and a second way is a decision it has to make.
+**One tool.** ``write`` replaces the whole list, so every status change is a rewrite, and
+the list rides the tail of each turn, so there is nothing to read back.
 
-**The three are renamed on the way out** (:data:`UPSTREAM`). The harness registers them by
-hardcoded string — ``write_plan``, ``update_task_statuses``, ``read_plan`` — and validates
-any allowlist against those, so the names cannot be chosen upstream. Prefixed by the
-category they would reach the model as ``tasks_write_plan``: the exact collision this split
-exists to remove, restated in the one place the model actually reads. So the toolset maps
-the names in ``get_tools`` and maps them back in ``call_tool``, and the harness never sees
-a name it did not register.
+**It is renamed on the way out** (:data:`UPSTREAM`). The harness registers it as
+``write_plan`` and validates any allowlist against that, so the name cannot be chosen
+upstream; prefixed it would reach the model as ``tasks_write_plan``. The toolset maps the
+name in ``get_tools`` and back in ``call_tool``.
 """
 
 from __future__ import annotations
@@ -66,55 +60,26 @@ _MAX_BOUND = 64
 #: names it will answer to. The harness validates both the allowlist and the description
 #: keys against the tools it registers, so a rename upstream fails loudly here instead of
 #: silently offering more than we intended.
-UPSTREAM = {
-    "write": "write_plan",
-    "update_statuses": "update_task_statuses",
-    "read": "read_plan",
-}
+UPSTREAM = {"write": "write_plan"}
 
 #: The inverse, for mapping a call back to the name the harness knows.
 LOCAL = {upstream: local for local, upstream in UPSTREAM.items()}
 
 DESCRIPTIONS = {
     "write_plan": (
-        "Creates or replaces your task list for this conversation: the checklist the "
-        "operator watches beside the chat while you work. It is for long work, which keeps "
-        "them waiting minutes across many steps: call it before you start the first one, "
-        "so they see the shape of the work up front and where you are in it. An approved "
-        "plan already has one, made from its steps.\n\n"
-        "Pass the whole list on every call, unchanged and finished tasks included, because "
-        "the call replaces what was there. Keep exactly one task `in_progress`: the one "
-        "you are doing now. Give each task a short `id` of your own (`migrate`, "
-        "`backfill`) so `tasks_update_statuses` can name it later; an omitted id is "
-        "generated, and only `tasks_read` shows it. A list made from an approved plan "
-        "uses `t1`, `t2`, … in the plan's order.\n\n"
-        "Call it again when the work changes shape: a step you discover goes in, and one "
-        "that turns out unnecessary is marked `cancelled` rather than dropped, so the "
-        "operator sees it was considered. For ordinary progress, use "
-        "`tasks_update_statuses` instead of rewriting the list.\n\n"
+        "Replaces this conversation's task list, which the operator watches beside the "
+        "chat. Use it for work that spans many steps or keeps the operator waiting: write "
+        "the steps before starting, mark exactly one `in_progress` as you work, and mark "
+        "each `completed` as soon as it is done, not in a batch at the end. Add steps you "
+        "discover. Skip it for quick work.\n\n"
+        "Pass the whole list on every call, finished tasks included, because the call "
+        "replaces what was there. `completed` tells the operator a task is done, so it "
+        "waits until the task's tests pass and nothing of it is missing. End no turn with "
+        "an item open: finish it, or mark it `cancelled` and say why; an answer that "
+        "leaves one open is sent back once.\n\n"
         "This is not the plan from plan mode. That is a document the operator approves; "
         "on approval its steps become this list.\n\n"
         "Returns the list as stored, with a progress line."
-    ),
-    "update_task_statuses": (
-        "Changes the status of one or more tasks by `id`, without rewriting the list. "
-        "Call it as you move through the work: in one call, mark the task you just "
-        "finished `completed` and the next one `in_progress`, so the list the operator "
-        "watches never lags behind you.\n\n"
-        "`completed` tells the operator a task is done, so it waits until the task's tests "
-        "pass and nothing of it is missing. Mark one you decided against `cancelled`, and "
-        "say why in your "
-        "reply. Before you give your final answer, every task should be `completed` or "
-        "`cancelled`; an answer that leaves one open is sent back once so you can finish "
-        "it or explain it.\n\n"
-        "Entries apply in order, so list a completion before the start that follows it. "
-        "The batch is checked as a unit: if any `id` is unknown, nothing changes and the "
-        "errors come back."
-    ),
-    "read_plan": (
-        "Returns your task list with each task's `id`, status and content, and a progress "
-        "line. The list is already at the end of your context each turn, without ids, so "
-        "call this only when you need the id of a task you did not name yourself."
     ),
 }
 
@@ -126,7 +91,7 @@ def _planning_toolset(store: TaskStoreProtocol) -> AbstractToolset[RunDeps]:
 
 
 def _planning(store: TaskStoreProtocol) -> Planning[RunDeps]:
-    """A ``Planning`` over ``store``, narrowed to the three tools we offer."""
+    """A ``Planning`` over ``store``, narrowed to the one tool we offer."""
     return Planning[RunDeps](
         store_resolver=lambda _ctx: store,
         tools=tuple(UPSTREAM.values()),
@@ -242,7 +207,7 @@ class ConversationTaskToolset(AbstractToolset[RunDeps]):
 
 
 def tasks_toolset() -> AbstractToolset[RunDeps]:
-    """The ``tasks`` category — the model's read/write access to its own task list."""
+    """The ``tasks`` category — the model's write access to its own task list."""
     # The template's store is never read or written: only `call_tool` acts, and it always
     # rebinds first. It exists to carry the tool definitions.
     return ConversationTaskToolset(_planning_toolset(InMemoryPlanStore()))

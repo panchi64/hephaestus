@@ -198,17 +198,17 @@ async def test_one_shared_category_keeps_conversations_apart(tasks: Conversation
     assert [i.content for i in b] == ["beta task"]
 
 
-async def test_a_run_without_a_conversation_keeps_one_list():
-    """A run with no conversation still gets *one* list for its lifetime — a store rebuilt
-    per call would hand every call an empty list and nothing would accumulate."""
+async def test_a_run_without_a_conversation_still_keeps_a_list():
     toolset, ctx = await _toolset_ctx(None, None)
     tools = await toolset.get_tools(ctx)
 
-    await toolset.call_tool(
-        "tasks_write", {"items": [TaskItem(content="only task")]}, ctx, tools["tasks_write"]
+    written = cast(
+        object,
+        await toolset.call_tool(
+            "tasks_write", {"items": [TaskItem(content="only task")]}, ctx, tools["tasks_write"]
+        ),
     )
-    read = cast(object, await toolset.call_tool("tasks_read", {}, ctx, tools["tasks_read"]))
-    assert "only task" in str(read)
+    assert "only task" in str(written)
 
 
 async def test_a_duplicate_id_is_refused(tasks: ConversationTasks):
@@ -246,15 +246,15 @@ async def test_a_locked_vault_degrades_to_no_tasks(tasks: ConversationTasks, vau
     await store.set_items(_items("dropped"))
 
 
-async def test_the_offered_surface_is_three_tools_under_our_own_names():
-    """The harness registers six under its own vocabulary; we offer three under ours. The
+async def test_the_offered_surface_is_one_tool_under_our_own_name():
+    """The harness registers six under its own vocabulary; we offer one under ours. The
     narrowing is an allowlist the harness validates by name, so a rename upstream must fail
     loudly rather than quietly widening the surface again — and the renaming is what keeps
     the word "plan" out of the one place the model actually reads."""
     toolset, ctx = await _toolset_ctx(None, None)
 
     tools = await toolset.get_tools(ctx)
-    assert set(tools) == {"tasks_write", "tasks_update_statuses", "tasks_read"}
+    assert set(tools) == {"tasks_write"}
     # The definition carries the new name too, not just the key: the model is offered
     # whatever `tool_def.name` says, and a key-only rename would be invisible to it.
     assert {t.tool_def.name for t in tools.values()} == set(tools)
@@ -262,7 +262,7 @@ async def test_the_offered_surface_is_three_tools_under_our_own_names():
     # cross-references tools this catalog never offers.
     descriptions = {name: tool.tool_def.description or "" for name, tool in tools.items()}
     assert "add_task" not in " ".join(descriptions.values())
-    assert descriptions["tasks_read"].startswith("Returns your task list")
+    assert descriptions["tasks_write"].startswith("Replaces this conversation's task list")
 
 
 async def test_the_catalog_lists_the_same_names_the_model_is_offered(tasks: ConversationTasks):

@@ -342,7 +342,7 @@ def test_strip_schema_leaks_only_touches_the_tools_it_names():
     schema: dict[str, JsonValue] = {
         "$defs": {"TaskStatus": {"enum": ["pending", "blocked"], "title": "TaskStatus"}}
     }
-    stripped = strip_schema_leaks("tasks_update_statuses", schema)
+    stripped = strip_schema_leaks("tasks_write", schema)
     assert obj(stripped["$defs"])["TaskStatus"] == {
         "enum": ["pending"],
         "description": "Lifecycle status of a task.",

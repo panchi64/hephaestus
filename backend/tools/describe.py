@@ -115,13 +115,9 @@ _SUBTASK_STATUS = "blocked"
 _PLAN_DEF_TEXT: Mapping[str, str] = {
     "PlanItem": "One task in the list.",
     "TaskStatus": "Lifecycle status of a task.",
-    "PlanStatusUpdate": "One status change in the batch.",
 }
 _PLAN_PROPERTY_TEXT: Mapping[tuple[str, str], str] = {
-    ("PlanItem", "id"): (
-        "A short id of your own, such as `migrate`, that `tasks_update_statuses` names the "
-        "task by. Auto-generated if omitted."
-    ),
+    ("PlanItem", "id"): "A short id of your own, such as `migrate`. Auto-generated if omitted.",
     ("PlanItem", "content"): (
         'The task in imperative form, as the operator reads it: "Add the database migration".'
     ),
@@ -129,15 +125,10 @@ _PLAN_PROPERTY_TEXT: Mapping[tuple[str, str], str] = {
     ("PlanItem", "active_form"): (
         'The task in the present continuous, shown while it runs: "Adding the database migration".'
     ),
-    ("PlanStatusUpdate", "task_id"): (
-        "The task's `id`, as you gave it in `tasks_write` or as `tasks_read` shows it."
-    ),
-    ("PlanStatusUpdate", "status"): "New status.",
 }
-#: The same, for the task-list tools' top-level arguments.
+#: The same, for the task-list tool's top-level arguments.
 _TASK_ARG_TEXT: Mapping[str, str] = {
     "items": "The complete ordered list, unchanged and finished tasks included.",
-    "updates": "The status changes, applied in order.",
 }
 
 
@@ -322,10 +313,10 @@ def category_of(name: str, names_by_category: Mapping[str, frozenset[str]]) -> s
     return max(candidates, key=len) if candidates else None
 
 
-#: The task-list tools whose schema carries the harness's subtasks vocabulary. Their names
-#: are ours rather than the harness's — ``tools/tasks.py`` renames them before they reach
-#: any gate, and this one runs last of all.
-SUBTASKS_LEAKED = frozenset({"tasks_write", "tasks_update_statuses"})
+#: The task-list tool whose schema carries the harness's subtasks vocabulary. Its name is
+#: ours rather than the harness's — ``tools/tasks.py`` renames it before it reaches any
+#: gate, and this one runs last of all.
+SUBTASKS_LEAKED = frozenset({"tasks_write"})
 
 
 def _strip_subtasks(schema: dict[str, JsonValue]) -> None:

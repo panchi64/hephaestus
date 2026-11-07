@@ -143,6 +143,18 @@ source = "tool.files_grep"
 kind = "fact"
 
 [[boundary]]
+id = "B-548"
+text = "End no turn with an item open: finish it, or mark it `cancelled` and say why; an answer that leaves one open is sent back once."
+source = "tool.tasks_write"
+kind = "fact"
+
+[[boundary]]
+id = "B-549"
+text = "Use it for work that spans many steps or keeps the operator waiting: write the steps before starting, mark exactly one `in_progress` as you work, and mark each `completed` as soon as it is done, not in a batch at the end."
+source = "tool.tasks_write"
+kind = "fact"
+
+[[boundary]]
 id = "B-547"
 text = "Use it after a command failed because a host is not reachable or an upload was stopped, or before one you know will need it."
 source = "tool.shell_request_egress"
@@ -470,49 +482,13 @@ source = "tool.subagent_report"
 kind = "fact"
 
 [[boundary]]
-id = "B-488"
-text = "The list is already at the end of your context each turn, without ids, so call this only when you need the id of a task you did not name yourself."
-source = "tool.tasks_read"
-kind = "fact"
-
-[[boundary]]
-id = "B-489"
-text = "Call it as you move through the work: in one call, mark the task you just finished `completed` and the next one `in_progress`, so the list the operator watches never lags behind you."
-source = "tool.tasks_update_statuses"
-kind = "fact"
-
-[[boundary]]
-id = "B-490"
-text = "The batch is checked as a unit: if any `id` is unknown, nothing changes and the errors come back."
-source = "tool.tasks_update_statuses"
-kind = "fact"
-
-[[boundary]]
 id = "B-491"
 text = "`completed` tells the operator a task is done, so it waits until the task's tests pass and nothing of it is missing."
-source = "tool.tasks_update_statuses"
+source = "tool.tasks_write"
 kind = "earned"
 principle = "visibility"
 why = "A task marked completed while its tests failed recurred after the rewrite."
 evidence = ["H-044"]
-
-[[boundary]]
-id = "B-492"
-text = "Call it again when the work changes shape: a step you discover goes in, and one that turns out unnecessary is marked `cancelled` rather than dropped, so the operator sees it was considered."
-source = "tool.tasks_write"
-kind = "fact"
-
-[[boundary]]
-id = "B-493"
-text = "For ordinary progress, use `tasks_update_statuses` instead of rewriting the list."
-source = "tool.tasks_write"
-kind = "fact"
-
-[[boundary]]
-id = "B-494"
-text = "Give each task a short `id` of your own (`migrate`, `backfill`) so `tasks_update_statuses` can name it later; an omitted id is generated, and only `tasks_read` shows it."
-source = "tool.tasks_write"
-kind = "fact"
 
 [[boundary]]
 id = "B-495"

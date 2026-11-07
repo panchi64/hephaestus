@@ -402,18 +402,6 @@ export const TOOLS: Record<string, ToolEntry> = {
     preparing: "Merging memories into one",
   },
 
-  tasks_read: {
-    icon: "note",
-    label: "Read tasks",
-    noun: ["task", "tasks"],
-    frame: "diamond",
-    preparing: "Opening the task list",
-  },
-  tasks_update_statuses: {
-    icon: "note",
-    label: "Task statuses",
-    preparing: "Updating task statuses",
-  },
   tasks_write: {
     icon: "note",
     label: "Write tasks",

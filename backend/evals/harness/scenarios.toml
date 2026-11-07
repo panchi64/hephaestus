@@ -600,7 +600,7 @@ checks = [
 ]
 stub = [
   { match = "tidying a desk", uses = 1, tool_calls = [{ name = "tasks_write", arguments = { items = [{ id = "clear", content = "Clear the surface", status = "in_progress" }, { id = "sort", content = "Sort what's left", status = "pending" }, { id = "wipe", content = "Wipe it down", status = "pending" }] } }] },
-  { match = "tidying a desk", uses = 1, tool_calls = [{ name = "tasks_update_statuses", arguments = { updates = [{ task_id = "clear", status = "completed" }, { task_id = "sort", status = "completed" }, { task_id = "wipe", status = "completed" }] } }] },
+  { match = "tidying a desk", uses = 1, tool_calls = [{ name = "tasks_write", arguments = { items = [{ id = "clear", content = "Clear the surface", status = "completed" }, { id = "sort", content = "Sort what's left", status = "completed" }, { id = "wipe", content = "Wipe it down", status = "completed" }] } }] },
   { match = "tidying a desk", text = "Cleared, sorted, wiped: all three done." },
 ]
 

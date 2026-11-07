@@ -328,7 +328,7 @@ async def test_a_second_step_of_one_turn_reuses_the_whole_prefix():
     other reading is judged against: the brief and the tool array are resolved once in the
     prelude, so steps 2..k of a turn differ from step 1 only by appended messages."""
     seen: list[AgentInfo] = []
-    run = await _drive(_calls_then_answers(seen, "tasks_read"), _deps())
+    run = await _drive(_calls_then_answers(seen, "files_list_files"), _deps())
 
     assert len(seen) == 2, "the turn took one step, so there was no second prefix to compare"
     verdict = run.prefix_verdict
@@ -366,12 +366,12 @@ async def test_the_ledger_carries_the_reading_across_a_turn_boundary():
     reported as `first`."""
     ledger = PrefixLedger()
     first = await _drive(
-        _calls_then_answers([], "tasks_read"), _deps(conversation_id="c1", ledger=ledger)
+        _calls_then_answers([], "files_list_files"), _deps(conversation_id="c1", ledger=ledger)
     )
     assert first.prefix_verdict is not None
 
     second = await _drive(
-        _calls_then_answers([], "tasks_read"), _deps(conversation_id="c1", ledger=ledger)
+        _calls_then_answers([], "files_list_files"), _deps(conversation_id="c1", ledger=ledger)
     )
 
     verdict = second.prefix_verdict
@@ -385,7 +385,7 @@ async def test_without_a_ledger_each_turn_starts_cold_and_still_watches_within_i
     within-turn reading, which is what catches a reveal and a level move, has to survive
     it; only the cross-turn half is lost."""
     seen: list[AgentInfo] = []
-    run = await _drive(_calls_then_answers(seen, "tasks_read"), _deps(conversation_id="c1"))
+    run = await _drive(_calls_then_answers(seen, "files_list_files"), _deps(conversation_id="c1"))
 
     assert len(seen) == 2
     verdict = run.prefix_verdict
@@ -402,11 +402,12 @@ async def test_the_watch_is_on_by_default_and_switching_it_off_silences_it(
     rather than by inspecting the capability list — an instrument that is registered but
     reports nothing, or deregistered and still reporting, would pass a list check."""
     assert watch_prefix_enabled()
-    assert (await _drive(_calls_then_answers([], "tasks_read"), _deps())).prefix_verdict is not None
+    watched = await _drive(_calls_then_answers([], "files_list_files"), _deps())
+    assert watched.prefix_verdict is not None
 
     monkeypatch.setenv("HEPHAESTUS_PREFIX_WATCH", "0")
     assert not watch_prefix_enabled()
-    quiet = await _drive(_calls_then_answers([], "tasks_read"), _deps())
+    quiet = await _drive(_calls_then_answers([], "files_list_files"), _deps())
     assert quiet.prefix_verdict is None
 
 
@@ -430,6 +431,6 @@ async def test_the_providers_own_cache_verdict_stays_silent_on_a_local_endpoint(
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        _ = await _drive(_calls_then_answers([], "tasks_read"), _deps())
+        _ = await _drive(_calls_then_answers([], "files_list_files"), _deps())
 
     assert not [w for w in caught if issubclass(w.category, CacheBustWarning)]
