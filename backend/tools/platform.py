@@ -33,6 +33,7 @@ from services.private_area import PrivateArea
 from services.projects import visible_project_ids
 from services.recall_index import rank_texts
 
+from .corpus import CorpusPassages, retrieve_in_files
 from .deps import RunDeps
 from .project_agents import run_catalog
 from .recall_gate import (
@@ -212,15 +213,17 @@ def platform_toolset() -> FunctionToolset[RunDeps]:
         sources: list[str] | None = None,
         since: str | None = None,
         limit: int = 8,
-    ) -> PlatformResults | str:
+        files: list[str] | None = None,
+    ) -> PlatformResults | CorpusPassages | str:
         """Searches everything the platform holds outside this conversation: other
         conversations, memory, the operator's indexed files and uploads, work summaries,
         sub-agent reports, what features such as routines index, and the catalogs of
         skills, agents and plugins. Your context holds only this conversation, so this is
-        how you reach the rest.
+        how you reach the rest. With `files`, it searches inside those files only, such as
+        a long document attached to this conversation, and returns the matching passages.
 
-        Use `web_search` for the public web instead, and `corpus_retrieve` to search
-        inside a file you already have the id of.
+        Use `web_search` for the public web instead, and `files_grep` for files in a
+        project.
 
         Returns up to `limit` hits ranked across sources, each with a `ref`, its
         `source`, a title, an excerpt and a date. The excerpt is a fragment: open a hit
@@ -242,7 +245,11 @@ def platform_toolset() -> FunctionToolset[RunDeps]:
                 returned. The catalogs carry no dates, so they are skipped when this is
                 set.
             limit: The most hits to return. Default 8.
+            files: Upload ids, as attachment notes give them, to search inside instead of
+                the sources. A file kept out of the knowledge base is still searched by id.
         """
+        if files:
+            return await retrieve_in_files(ctx, query, files, limit)
         known = all_sources()
         chosen = tuple(dict.fromkeys(sources or known))
         unknown = [source for source in chosen if source not in known]

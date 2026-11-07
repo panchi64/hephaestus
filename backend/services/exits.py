@@ -65,7 +65,6 @@ _CORE: Mapping[Reach, frozenset[str]] = {
             "browse_tabs",
             "browse_wait_for",
             "calendar_agenda",
-            "corpus_retrieve",
             "files_grep",
             "files_list_files",
             "files_read_file",
@@ -89,7 +88,6 @@ _CORE: Mapping[Reach, frozenset[str]] = {
     ),
     Reach.INSIDE: frozenset(
         {
-            "attachments_provision",
             "files_edit_file",
             "files_write_file",
             "memory_consolidate",

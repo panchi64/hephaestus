@@ -39,7 +39,6 @@ from services.exits import ONCE_KEY
 from services.permissions import DEFAULT_PERMISSION, PERMISSION_LEVELS, PermissionLevel
 from services.plan_mode import PLAN_SUBMIT_TOOL
 from tools import RunDeps, build_agent_toolsets
-from tools.corpus import corpus_toolset
 from tools.memory import memory_toolset
 from tools.platform import platform_toolset
 
@@ -61,23 +60,23 @@ def _store(ttl_s: float) -> ApprovalGrantStore:
 
 async def test_grant_then_list():
     s = _store(3600)
-    _ = await s.grant(OWNER, CONV, "corpus_retrieve")
+    _ = await s.grant(OWNER, CONV, "platform_search")
     listed = await s.list(OWNER, CONV)
-    assert [g.tool_name for g in listed] == ["corpus_retrieve"]
+    assert [g.tool_name for g in listed] == ["platform_search"]
     # A grant is scoped to its conversation — another thread is unaffected.
     assert await s.list(OWNER, "other-conv") == []
 
 
 async def test_expired_grant_is_not_listed():
     s = _store(-1)  # already lapsed the instant it's written
-    _ = await s.grant(OWNER, CONV, "corpus_retrieve")
+    _ = await s.grant(OWNER, CONV, "platform_search")
     assert await s.list(OWNER, CONV) == []
 
 
 async def test_revoke_drops_the_grant():
     s = _store(3600)
-    _ = await s.grant(OWNER, CONV, "corpus_retrieve")
-    _ = await s.revoke(OWNER, CONV, "corpus_retrieve")
+    _ = await s.grant(OWNER, CONV, "platform_search")
+    _ = await s.revoke(OWNER, CONV, "platform_search")
     assert await s.list(OWNER, CONV) == []
 
 
@@ -86,8 +85,8 @@ async def test_regrant_refreshes_expiry_without_duplicating():
     init_db(engine)
     short = ApprovalGrantStore(engine, 1)
     long = ApprovalGrantStore(engine, 100_000)
-    first = await short.grant(OWNER, CONV, "corpus_retrieve")
-    second = await long.grant(OWNER, CONV, "corpus_retrieve")
+    first = await short.grant(OWNER, CONV, "platform_search")
+    second = await long.grant(OWNER, CONV, "platform_search")
     assert second > first  # expiry extended, not a second row
     assert len(await long.list(OWNER, CONV)) == 1
 
@@ -116,8 +115,8 @@ async def test_a_whole_tool_grant_re_grants_rather_than_duplicating():
     # The regression the NOT NULL column exists for: SQLite treats NULLs as distinct in a
     # UNIQUE index, so a nullable prefix would make this insert a second row every time.
     s = _store(3600)
-    _ = await s.grant(OWNER, CONV, "corpus_retrieve")
-    _ = await s.grant(OWNER, CONV, "corpus_retrieve")
+    _ = await s.grant(OWNER, CONV, "platform_search")
+    _ = await s.grant(OWNER, CONV, "platform_search")
     assert len(await s.list(OWNER, CONV)) == 1
 
 
@@ -268,7 +267,7 @@ def _recall_agent(
 
 
 def _corpus_agent(args: dict[str, object]) -> tuple[Agent[RunDeps, Output], Run, RunDeps]:
-    return _recall_agent({"corpus": corpus_toolset()}, "corpus_retrieve", args)
+    return _recall_agent({"platform": platform_toolset()}, "platform_search", args)
 
 
 async def _drive(agent: Agent[RunDeps, Output], run: Run, deps: RunDeps, prompt: str) -> Output:
@@ -279,7 +278,7 @@ async def _drive(agent: Agent[RunDeps, Output], run: Run, deps: RunDeps, prompt:
 
 
 async def test_explicit_source_read_is_not_gated():
-    agent, run, deps = _corpus_agent({"query": "cats", "source_ids": ["s1"]})
+    agent, run, deps = _corpus_agent({"query": "cats", "files": ["s1"]})
     out = await _drive(agent, run, deps, "read the attached file")
     assert not isinstance(out, DeferredToolRequests)  # ran straight through, no approval
     assert "tool.completed" in _types(run)
@@ -344,11 +343,11 @@ def _grants(*tools: str) -> list[GrantInfo]:
 
 
 def test_covered_by_grant_is_the_single_rule():
-    held = _grants("corpus_retrieve")
-    assert covered_by_grant("corpus_retrieve", {}, held) is True
-    assert covered_by_grant("platform_search", {}, held) is False
+    held = _grants("platform_search")
+    assert covered_by_grant("platform_search", {}, held) is True
+    assert covered_by_grant("platform_read", {}, held) is False
     assert covered_by_grant(None, {}, held) is False
-    assert covered_by_grant("corpus_retrieve", {}, []) is False
+    assert covered_by_grant("platform_search", {}, []) is False
 
 
 def test_a_once_only_call_is_covered_by_no_grant_on_its_tool():
@@ -367,7 +366,7 @@ async def test_expired_grants_are_pruned_on_read():
     engine = make_engine("sqlite:///:memory:")
     init_db(engine)
     store = ApprovalGrantStore(engine, -1)  # lapsed the instant it's written
-    _ = await store.grant(OWNER, CONV, "corpus_retrieve")
+    _ = await store.grant(OWNER, CONV, "platform_search")
     assert await store.list(OWNER, CONV) == []  # filtered out of the view
     # …and physically gone, not just hidden — the table can't grow without bound.
     with Session(engine) as session:
@@ -378,5 +377,5 @@ async def test_concurrent_grants_do_not_duplicate_or_error():
     # Two approvals of the same tool racing into grant() must converge on one row via the
     # DB upsert, not raise a duplicate-insert IntegrityError.
     s = _store(3600)
-    _ = await asyncio.gather(*(s.grant(OWNER, CONV, "corpus_retrieve") for _ in range(5)))
+    _ = await asyncio.gather(*(s.grant(OWNER, CONV, "platform_search") for _ in range(5)))
     assert len(await s.list(OWNER, CONV)) == 1

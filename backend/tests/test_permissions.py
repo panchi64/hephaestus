@@ -136,9 +136,9 @@ class TestTheDecision:
     def test_auto_runs_a_read_that_stopped_itself_and_asks_about_anything_else(self):
         # A global recall pauses itself; at Auto only exits ask, so it runs. A file write
         # into a folder the thread may only read stops itself too, and that one asks.
-        assert decide("auto", "corpus_retrieve") is Decision.ALLOW
+        assert decide("auto", "platform_search") is Decision.ALLOW
         assert decide("auto", "files_write_file") is Decision.ASK
-        assert decide("plan", "corpus_retrieve") is Decision.ASK
+        assert decide("plan", "platform_search") is Decision.ASK
 
     @pytest.mark.parametrize("level", PERMISSION_LADDER)
     def test_a_plan_approval_is_the_operators_at_every_level(self, level: str):

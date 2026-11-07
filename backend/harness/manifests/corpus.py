@@ -24,7 +24,6 @@ from services.corpus import (
 from services.embeddings import RegistryEmbedder
 from services.memory import MemoryStore
 from services.registry import ModelRegistry
-from tools.corpus import corpus_toolset
 
 
 async def _build(ctx: HarnessContext) -> FeatureRuntime:
@@ -54,6 +53,5 @@ MANIFEST = FeatureManifest(
     after=("memory", "conversation-search"),
     routers=(corpus_routes.router,),
     api_scopes=(ScopeClaim("knowledge", ("/corpus",)),),
-    toolsets=(("corpus", corpus_toolset),),
     build=_build,
 )

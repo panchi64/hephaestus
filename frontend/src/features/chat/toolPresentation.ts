@@ -160,13 +160,6 @@ export const TOOLS: Record<string, ToolEntry> = {
     preparing: "Discarding a sub-agent's work",
   },
 
-  attachments_provision: {
-    icon: "attach",
-    label: "Attach",
-    keys: ["attachment_id"],
-    preparing: "Attaching a file",
-  },
-
   browse_navigate: {
     icon: "link",
     label: "Navigate",
@@ -291,14 +284,6 @@ export const TOOLS: Record<string, ToolEntry> = {
   shell_run_on_host: HOST_COMMAND_ENTRY,
   code_run_host_command: HOST_COMMAND_ENTRY,
 
-  corpus_retrieve: {
-    icon: "library",
-    label: "Retrieve",
-    keys: ["query"],
-    frame: "diamond",
-    noun: ["passage", "passages"],
-    preparing: "Composing a corpus query",
-  },
 
   files_edit_file: {
     icon: "edit",

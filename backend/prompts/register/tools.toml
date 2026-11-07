@@ -71,18 +71,6 @@ source = "tool.agents_spawn"
 kind = "fact"
 
 [[boundary]]
-id = "B-412"
-text = "To search a document's text instead, use `corpus_retrieve` with the same id."
-source = "tool.attachments_provision"
-kind = "fact"
-
-[[boundary]]
-id = "B-413"
-text = "Use it when the path the note gave no longer holds the file, or to bring back an earlier turn's file."
-source = "tool.attachments_provision"
-kind = "fact"
-
-[[boundary]]
 id = "B-414"
 text = "Reaches what the page never renders: a failed script, a rejected request logged by the site's own code, a framework warning explaining why content is missing."
 source = "tool.browse_console_messages"
@@ -195,6 +183,12 @@ kind = "fact"
 id = "B-556"
 text = "A project not mounted in your home can't be read; writing a file at its path asks the operator to mount it."
 source = "tools.projects._PREAMBLE"
+kind = "fact"
+
+[[boundary]]
+id = "B-557"
+text = "With `files`, it searches inside those files only, such as a long document attached to this conversation, and returns the matching passages."
+source = "tool.platform_search"
 kind = "fact"
 
 [[boundary]]
@@ -334,7 +328,7 @@ kind = "fact"
 
 [[boundary]]
 id = "B-458"
-text = "Use `web_search` for the public web instead, and `corpus_retrieve` to search inside a file you already have the id of."
+text = "Use `web_search` for the public web instead, and `files_grep` for files in a project."
 source = "tool.platform_search"
 kind = "fact"
 

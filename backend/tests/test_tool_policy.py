@@ -108,7 +108,6 @@ _PINNED_CATALOG = {
     "agents_stop",
     "agents_write",
     "subagent_report",
-    "attachments_provision",
     "browse_click",
     "browse_console_messages",
     "browse_execute_js",
@@ -131,7 +130,6 @@ _PINNED_CATALOG = {
     "calendar_agenda",
     "calendar_delete",
     "calendar_save",
-    "corpus_retrieve",
     "files_edit_file",
     "files_grep",
     "files_list_files",
@@ -222,7 +220,7 @@ async def test_operator_disabled_tool_is_absent_from_the_catalog_the_agent_sees(
     disabled = await get_disabled_tools(store, OWNER)
     visible = await agent_visible(disabled)
     assert "files_grep" not in visible
-    assert "attachments_provision" in visible
+    assert "files_read_file" in visible
 
 
 async def test_flip_round_trips_and_persists():

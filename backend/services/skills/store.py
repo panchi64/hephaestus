@@ -638,7 +638,7 @@ def _find_by_name(session: Session, owner_id: str, name: str) -> Skill | None:
 
 def _unique_name(session: Session, owner_id: str, name: str) -> str:
     """``name``, or the first free ``name-2``, ``name-3``… — the same collision walk
-    ``attachments_provision`` uses when staging a file whose path is taken."""
+    attachment staging uses when a file's path is taken."""
     if _find_by_name(session, owner_id, name) is None:
         return name
     for suffix in range(2, 1000):

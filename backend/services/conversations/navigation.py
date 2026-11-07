@@ -113,7 +113,7 @@ class NavigationMixin(StoreCore):
         - **runs and pins.** A run belongs to the turn that produced it; a pin is a
           bookmark on the original.
         - **the workspace's contents.** The transcript may name sandbox paths the fork
-          lacks, as with any replayed thread (``attachments_provision`` is the way back).
+          lacks, as with any replayed thread.
           The caller handles a **coding** fork by branching from the source conversation's
           branch rather than the project's base ref.
         """

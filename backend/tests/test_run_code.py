@@ -192,12 +192,12 @@ def _script_then_answer(code: str, *, direct: tuple[str, dict[str, str]] | None 
 
 
 def _gated_categories(calls: list[str]) -> dict[str, AbstractToolset[RunDeps]]:
-    """A catalog read (`corpus_retrieve`) and an unclassified tool; both raise ApprovalRequired
-    until approved."""
-    corpus: FunctionToolset[RunDeps] = FunctionToolset()
+    """A catalog read (`platform_search`) and an unclassified tool; both raise
+    ApprovalRequired until approved."""
+    platform: FunctionToolset[RunDeps] = FunctionToolset()
 
-    @corpus.tool
-    async def retrieve(ctx: RunContext[RunDeps], query: str) -> str:
+    @platform.tool
+    async def search(ctx: RunContext[RunDeps], query: str) -> str:
         if not ctx.tool_call_approved:
             raise ApprovalRequired()
         calls.append("retrieve")
@@ -230,7 +230,7 @@ def _gated_categories(calls: list[str]) -> dict[str, AbstractToolset[RunDeps]]:
         calls.append(f"launch:{text}")
         return f"sent {text}"
 
-    return {"corpus": corpus, "x": other}
+    return {"platform": platform, "x": other}
 
 
 async def _drive(
@@ -262,7 +262,7 @@ def _script_result(run: Run) -> ToolCompleted:
 class TestAScriptsCalls:
     async def test_a_self_gated_read_clears_inline_at_auto(self):
         calls: list[str] = []
-        model, _ = _script_then_answer('r = await corpus_retrieve(query="q")\nr')
+        model, _ = _script_then_answer('r = await platform_search(query="q")\nr')
         run, result, _ = await _drive(model, _gated_categories(calls))
 
         assert calls == ["retrieve"]

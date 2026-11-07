@@ -17,10 +17,8 @@ vault, a workspace that won't open). Pointing the model at a path that doesn't e
 be worse than a big prompt, so when staging fails the file's extracted text is handed over
 **inline and in full**, and the marker says exactly that instead of naming a path.
 
-**Staleness is announced, not hidden.** Sandbox sessions are per-conversation and
-recyclable: a thread replayed days later may find nothing at the staged path. The marker
-tells the model so, and names ``attachments_provision`` (re-stage by id, same path) and
-``corpus_retrieve`` (semantic search over the text) as the two ways back.
+The marker also names ``platform_search`` with ``files``, a search inside a long
+document's text by meaning.
 """
 
 from __future__ import annotations
@@ -172,27 +170,20 @@ def _marker(staged: list[_Staged], workspace: RunWorkspace | None) -> str:
     size, and where it lives) plus how to act on it.
 
     Kept *outside* the untrusted wrapper: it is the chassis talking to the model about
-    where the operator's files are, not file content. It names the staleness recovery
-    explicitly because a replayed thread genuinely can find nothing at these paths."""
+    where the operator's files are, not file content."""
     if not staged:
         return ""
     lines = [_line(item) for item in staged]
     body = "\n".join(lines)
-    # A worktree run's files sit in a git worktree that is not recycled and is not the
-    # model's own scratch space, so the recycling warning would be untrue there — and
-    # telling it these are throwaway paths in a directory it is about to commit from is
-    # exactly the wrong picture.
     where = (
-        "These paths live in this project's working tree, in a directory git ignores."
+        " These paths live in this project's working tree, in a directory git ignores."
         if workspace is not None and workspace.kind == "worktree"
-        else "These paths live on your computer, which is recycled between sessions."
+        else ""
     )
     guidance = (
         "Read a file from its path with the files_* tools — page through a large one "
-        f"rather than reading it whole. {where} If a read fails because the file is not "
-        "there, re-stage it with attachments_provision using the id above (it comes back "
-        "at the same path). To search a document's text semantically instead of reading "
-        "it, use corpus_retrieve with its id."
+        f"rather than reading it whole.{where} To search a long document's text by "
+        "meaning instead of reading it, use platform_search with `files` set to its id."
     )
     return f"{ATTACHMENTS_MARKER_OPEN}\n{body}\n\n{guidance}]"
 
