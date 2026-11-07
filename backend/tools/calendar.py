@@ -2,17 +2,10 @@
 
 Thin pass-throughs to :class:`~services.calendar.CalendarService` reached via ``RunDeps``;
 every rule about zones, recurrence expansion, and validation lives in the service, which is
-the same one the REST routes call.
+the same one the REST routes call. Writes are exits (``services/exits.py``): an event can
+reach other people through a synced calendar.
 
-**Not in the sensitive set.** Creating, editing, and deleting the operator's own calendar
-entries on their behalf is ordinary assistant work — unlike the `AE-3.1` set (shell, code
-execution, filesystem writes, sending mail, config, the vault), which reaches outside the
-operator's own data or is hard to undo. A calendar entry is neither: it is visible on the
-surface the operator is looking at and one call to remove. Marking it sensitive would train
-them to click through approvals, which is what makes a gate stop working where it matters.
-
-If the calendar isn't wired into the run, each tool says so rather than failing — the model
-adapts (graceful degradation), the same posture the memory tools take.
+If the calendar isn't wired into the run, each tool says so rather than failing.
 """
 
 from __future__ import annotations
@@ -41,16 +34,14 @@ def calendar_toolset() -> FunctionToolset[RunDeps]:
     @toolset.tool
     async def agenda(
         ctx: RunContext[RunDeps], start: str | None = None, end: str | None = None
-    ) -> list[dict[str, object]]:
-        """Returns the operator's calendar events between two moments, across every
-        calendar, with each occurrence of a recurring event listed separately.
+    ) -> dict[str, object]:
+        """Lists events across the operator's calendars between `start` and `end`, each
+        occurrence of a recurring event separately, plus the calendars themselves and
+        which are read-only. Check it before scheduling to avoid clashes.
 
-        Use it to answer what is coming up, to find free time, and to get the `event_id`
-        that `calendar_update_event` and `calendar_delete_event` need. Each entry carries
-        `event_id`, its `occurrence_start` and `occurrence_end`, `title`, `all_day`,
-        `recurring`, `location` and `calendar_id`.
-
-        A window can span at most 366 days; page through anything longer.
+        Each event carries `event_id`, its `occurrence_start` and `occurrence_end`,
+        `title`, `all_day`, `recurring`, `location` and `calendar_id`. A window can span
+        at most 366 days; page through anything longer.
 
         Args:
             start: An ISO 8601 timestamp. Default now. Include the operator's UTC offset
@@ -60,7 +51,7 @@ def calendar_toolset() -> FunctionToolset[RunDeps]:
         """
         service = ctx.deps.caps.get_optional(CalendarService)
         if service is None:
-            return [{"error": _UNAVAILABLE}]
+            return {"error": _UNAVAILABLE}
         window_start = _moment(start) if start else datetime.now(UTC)
         window_end = _moment(end) if end else window_start + timedelta(days=_DEFAULT_AGENDA_DAYS)
         if window_end < window_start:
@@ -73,65 +64,93 @@ def calendar_toolset() -> FunctionToolset[RunDeps]:
                 )
             )
         found = await service.occurrences(ctx.deps.owner_id, window_start, window_end)
-        return [_occurrence(occurrence) for occurrence in found]
+        calendars = await service.list_calendars(ctx.deps.owner_id)
+        return {
+            "events": [_occurrence(occurrence) for occurrence in found],
+            "calendars": [
+                {"calendar_id": row.id, "name": row.name, "read_only": row.read_only}
+                for row in calendars
+            ],
+        }
 
     @toolset.tool
-    async def list_calendars(ctx: RunContext[RunDeps]) -> list[dict[str, object]]:
-        """Returns the operator's calendars, each with its `calendar_id`, `name` and
-        whether it is `read_only`.
-
-        Call it when the operator names a calendar ("put it on my work calendar"), to
-        find the `calendar_id` that `calendar_create_event` takes. Without one, events
-        go to their first writable calendar.
-        """
-        service = ctx.deps.caps.get_optional(CalendarService)
-        if service is None:
-            return [{"error": _UNAVAILABLE}]
-        return [
-            {"calendar_id": row.id, "name": row.name, "read_only": row.read_only}
-            for row in await service.list_calendars(ctx.deps.owner_id)
-        ]
-
-    @toolset.tool
-    async def create_event(
+    async def save(
         ctx: RunContext[RunDeps],
-        title: str,
-        start: str,
+        title: str | None = None,
+        start: str | None = None,
         end: str | None = None,
+        event_id: str | None = None,
+        occurrence_start: str | None = None,
         calendar_id: str | None = None,
-        timezone: str = DEFAULT_TIMEZONE,
+        timezone: str | None = None,
         all_day: bool = False,
         location: str | None = None,
         description: str | None = None,
         rrule: str | None = None,
     ) -> dict[str, object]:
-        """Adds an event to one of the operator's calendars and returns it as stored,
-        with its `event_id`.
+        """Creates an event, or updates one when `event_id` is given (the whole series, or
+        one occurrence with `occurrence_start`). Returns the event as stored, with its
+        `event_id`.
 
-        Before you create one, check `calendar_agenda` when a clash would matter or the
-        event may already exist, since a duplicate is easy to make and annoying to find.
         Resolve relative dates ("next Tuesday") against today's date in the operator's
         zone, and state the date and time you chose in your reply so a misreading shows.
+        On an update, only the fields you pass change.
 
         Args:
-            title: The event's name, as the operator would write it.
+            title: The event's name, as the operator would write it. Required for a new
+                event.
             start: An ISO 8601 timestamp with its UTC offset, because one without is read
-                as UTC. For an all-day event, a bare date (`2026-06-12`): a date with a
-                time and offset can land on the day before.
+                as UTC. For an all-day event, a bare date (`2026-06-12`). Required for a
+                new event.
             end: An ISO 8601 timestamp with its offset. Omit for a one-hour event, or a
                 one-day all-day event. An all-day `end` is the day after the last day.
-            calendar_id: The calendar to write to, from `calendar_list_calendars`. Omit
-                for the operator's first writable calendar.
+            event_id: The event to update, from `calendar_agenda`.
+            occurrence_start: With `event_id`, the `occurrence_start` of the one instance
+                of a series to change; the rest of the series stays.
+            calendar_id: The calendar for a new event, from `calendar_agenda`. Omit for
+                the operator's first writable calendar.
             timezone: The IANA zone the event belongs to (`Europe/Madrid`). Default the
                 operator's own zone. It keeps a repeating event at the same local time
                 across daylight-saving changes.
-            all_day: True for an event with no time of day.
+            all_day: True for a new event with no time of day.
             rrule: An RFC 5545 rule for a repeating event, such as
-                `FREQ=WEEKLY;BYDAY=MO`.
+                `FREQ=WEEKLY;BYDAY=MO`. On an update, it replaces the series' recurrence.
         """
         service = ctx.deps.caps.get_optional(CalendarService)
         if service is None:
             return {"error": _UNAVAILABLE}
+        if event_id is not None and occurrence_start is not None:
+            return await _move_occurrence(
+                ctx,
+                service,
+                event_id,
+                occurrence_start,
+                title=title,
+                start=start,
+                end=end,
+                location=location,
+                description=description,
+            )
+        if event_id is not None:
+            return await _update(
+                ctx,
+                service,
+                event_id,
+                title=title,
+                start=start,
+                end=end,
+                timezone=timezone,
+                location=location,
+                description=description,
+                rrule=rrule,
+            )
+        if title is None or start is None:
+            raise ModelRetry(
+                render_tool_error(
+                    "a new event needs `title` and `start`",
+                    hints=["to change an existing event, pass its `event_id`"],
+                )
+            )
         target = calendar_id or await _default_calendar(ctx)
         if target is None:
             raise ModelRetry(
@@ -147,7 +166,7 @@ def calendar_toolset() -> FunctionToolset[RunDeps]:
                 title=title,
                 starts_at=_moment(start),
                 ends_at=_moment(end) if end else None,
-                timezone=timezone,
+                timezone=timezone or DEFAULT_TIMEZONE,
                 all_day=all_day,
                 location=location,
                 description=description,
@@ -158,7 +177,7 @@ def calendar_toolset() -> FunctionToolset[RunDeps]:
                 render_tool_error(
                     "no such calendar",
                     cause=str(exc),
-                    hints=["take a `calendar_id` from `calendar_list_calendars`"],
+                    hints=["take a `calendar_id` from `calendar_agenda`"],
                 )
             ) from exc
         except ValueError as exc:
@@ -168,58 +187,11 @@ def calendar_toolset() -> FunctionToolset[RunDeps]:
         return _event(created)
 
     @toolset.tool
-    async def update_event(
-        ctx: RunContext[RunDeps],
-        event_id: str,
-        title: str | None = None,
-        start: str | None = None,
-        end: str | None = None,
-        timezone: str | None = None,
-        location: str | None = None,
-        description: str | None = None,
-        rrule: str | None = None,
-    ) -> dict[str, object]:
-        """Changes an existing event and returns it as stored. Only the fields you pass
-        change.
-
-        For a recurring event this changes the whole series. To move a single
-        occurrence, cancel it with `calendar_delete_event` and create a one-off event in
-        its place.
-
-        Args:
-            event_id: The `event_id` from `calendar_agenda`.
-            start: A new ISO 8601 start, with its UTC offset.
-            end: A new ISO 8601 end, with its UTC offset.
-            rrule: A new RFC 5545 rule, which replaces the series' recurrence.
-        """
-        service = ctx.deps.caps.get_optional(CalendarService)
-        if service is None:
-            return {"error": _UNAVAILABLE}
-        try:
-            updated = await service.update_event(
-                ctx.deps.owner_id,
-                event_id,
-                title=title,
-                starts_at=_moment(start) if start else None,
-                ends_at=_moment(end) if end else None,
-                timezone=timezone,
-                location=location,
-                description=description,
-                rrule=rrule,
-            )
-        except NotFoundError as exc:
-            raise _no_such_event(exc) from exc
-        except ValueError as exc:
-            raise ModelRetry(
-                render_tool_error("the change could not be applied", cause=str(exc))
-            ) from exc
-        return _event(updated)
-
-    @toolset.tool
-    async def delete_event(
+    async def delete(
         ctx: RunContext[RunDeps], event_id: str, occurrence_start: str | None = None
     ) -> str:
-        """Deletes an event, or cancels one occurrence of a recurring event.
+        """Deletes an event, or one occurrence of a recurring event with
+        `occurrence_start`.
 
         Without `occurrence_start` the whole event goes, every occurrence of a series
         included, so pass it whenever the operator means a single date.
@@ -248,6 +220,82 @@ def calendar_toolset() -> FunctionToolset[RunDeps]:
         return "Deleted."
 
     return toolset
+
+
+async def _update(
+    ctx: RunContext[RunDeps],
+    service: CalendarService,
+    event_id: str,
+    *,
+    title: str | None,
+    start: str | None,
+    end: str | None,
+    timezone: str | None,
+    location: str | None,
+    description: str | None,
+    rrule: str | None,
+) -> dict[str, object]:
+    try:
+        updated = await service.update_event(
+            ctx.deps.owner_id,
+            event_id,
+            title=title,
+            starts_at=_moment(start) if start else None,
+            ends_at=_moment(end) if end else None,
+            timezone=timezone,
+            location=location,
+            description=description,
+            rrule=rrule,
+        )
+    except NotFoundError as exc:
+        raise _no_such_event(exc) from exc
+    except ValueError as exc:
+        raise ModelRetry(
+            render_tool_error("the change could not be applied", cause=str(exc))
+        ) from exc
+    return _event(updated)
+
+
+async def _move_occurrence(
+    ctx: RunContext[RunDeps],
+    service: CalendarService,
+    event_id: str,
+    occurrence_start: str,
+    *,
+    title: str | None,
+    start: str | None,
+    end: str | None,
+    location: str | None,
+    description: str | None,
+) -> dict[str, object]:
+    """One occurrence of a series changed: cancelled in the series and created again as a
+    one-off with the changes, keeping the series' length where no new end is given."""
+    owner_id = ctx.deps.owner_id
+    try:
+        series = await service.get_event(owner_id, event_id)
+        was = _moment(occurrence_start)
+        starts_at = _moment(start) if start else was
+        ends_at = _moment(end) if end else starts_at + (series.ends_at - series.starts_at)
+        _ = await service.cancel_occurrence(owner_id, event_id, was)
+        created = await service.create_event(
+            owner_id,
+            series.calendar_id,
+            title=title or series.title,
+            starts_at=starts_at,
+            ends_at=ends_at,
+            timezone=series.timezone,
+            all_day=series.all_day,
+            location=location if location is not None else series.location,
+            description=description if description is not None else series.description,
+            rrule=None,
+        )
+    except NotFoundError as exc:
+        raise _no_such_event(exc) from exc
+    except ValueError as exc:
+        raise ModelRetry(
+            render_tool_error("the occurrence could not be changed", cause=str(exc))
+        ) from exc
+    return _event(created)
 
 
 def _no_such_event(exc: NotFoundError) -> ModelRetry:

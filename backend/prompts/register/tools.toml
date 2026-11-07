@@ -126,8 +126,8 @@ kind = "fact"
 
 [[boundary]]
 id = "B-428"
-text = "Only the fields you pass change."
-source = "tool.calendar_update_event"
+text = "On an update, only the fields you pass change."
+source = "tool.calendar_save"
 kind = "fact"
 
 [[boundary]]
@@ -158,6 +158,18 @@ kind = "fact"
 id = "B-550"
 text = "Only the default is available."
 source = "tools.delegation._NO_MODELS"
+kind = "fact"
+
+[[boundary]]
+id = "B-551"
+text = "Check it before scheduling to avoid clashes."
+source = "tool.calendar_agenda"
+kind = "fact"
+
+[[boundary]]
+id = "B-552"
+text = "Lists events across the operator's calendars between `start` and `end`, each occurrence of a recurring event separately, plus the calendars themselves and which are read-only."
+source = "tool.calendar_agenda"
 kind = "fact"
 
 [[boundary]]

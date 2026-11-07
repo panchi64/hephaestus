@@ -275,29 +275,17 @@ export const TOOLS: Record<string, ToolEntry> = {
     noun: ["event", "events"],
     preparing: "Choosing an agenda range",
   },
-  calendar_create_event: {
-    icon: "calendar",
-    label: "New event",
-    keys: ["title"],
-    preparing: "Drafting a calendar event",
-  },
-  calendar_delete_event: {
+  calendar_delete: {
     icon: "calendar",
     label: "Delete event",
     keys: ["event_id"],
     preparing: "Picking an event to delete",
   },
-  calendar_list_calendars: {
+  calendar_save: {
     icon: "calendar",
-    label: "Calendars",
-    noun: ["calendar", "calendars"],
-    preparing: "Listing the calendars",
-  },
-  calendar_update_event: {
-    icon: "calendar",
-    label: "Edit event",
+    label: "Save event",
     keys: ["title", "event_id"],
-    preparing: "Revising a calendar event",
+    preparing: "Drafting a calendar event",
   },
 
   shell_run_on_host: HOST_COMMAND_ENTRY,

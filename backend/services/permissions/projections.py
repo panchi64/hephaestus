@@ -168,15 +168,20 @@ PROJECTIONS: DeclaredTable[str, Projection] = DeclaredTable(
         # `occurrence_start` between cancelling one standup and deleting the series.
         # `description` is deliberately in no group — it is the event's prose, the calendar's
         # equivalent of a mail body — and is named at the end of the line like any other key.
-        "calendar_create_event": Projection(
-            "Adds an event to a calendar",
-            identity=("calendar_id", "title", "start", "end", "all_day", "rrule"),
+        "calendar_save": Projection(
+            "Saves a calendar event",
+            identity=(
+                "event_id",
+                "occurrence_start",
+                "calendar_id",
+                "title",
+                "start",
+                "end",
+                "all_day",
+                "rrule",
+            ),
         ),
-        "calendar_update_event": Projection(
-            "Changes an existing calendar event",
-            identity=("event_id", "title", "start", "end", "rrule"),
-        ),
-        "calendar_delete_event": Projection(
+        "calendar_delete": Projection(
             "Deletes a calendar event", identity=("event_id", "occurrence_start")
         ),
         # Browsing. Every one of these runs inside a browser carrying the operator's own

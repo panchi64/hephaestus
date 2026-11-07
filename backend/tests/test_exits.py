@@ -65,7 +65,7 @@ class TestReach:
         assert reach_of("files_write_file") is Reach.INSIDE
 
     def test_acting_as_the_operator_is_an_exit(self):
-        for name in ("mail_send", "calendar_create_event", "browse_click", "vault_get_entry"):
+        for name in ("mail_send", "calendar_save", "browse_click", "vault_get_entry"):
             assert reach_of(name) is Reach.EXIT
 
     def test_an_external_tool_is_the_trust_lists_to_answer(self):
@@ -80,7 +80,7 @@ class TestReach:
         assert declared_reach(None) is None
 
     def test_an_exit_says_what_it_reaches(self):
-        assert exit_reason("calendar_create_event") == "it changes your calendar"
+        assert exit_reason("calendar_save") == "it changes your calendar"
         assert exit_reason("unknown_tool") == "it acts outside your computer"
 
 

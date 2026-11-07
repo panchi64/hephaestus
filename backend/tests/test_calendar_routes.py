@@ -399,18 +399,56 @@ async def test_the_agent_can_read_and_write_the_calendar():
         calendar = await service.create_calendar(owner, "Personal")
         deps = _deps(owner, ServiceContainer.of(service))
 
-        created = obj(
-            await _call(deps, "create_event", title="Dentist", start="2026-06-09T10:00:00Z")
-        )
+        created = obj(await _call(deps, "save", title="Dentist", start="2026-06-09T10:00:00Z"))
         assert created["calendar_id"] == calendar.id
 
-        found = arr(
+        agenda = obj(
             await _call(deps, "agenda", start="2026-06-01T00:00:00Z", end="2026-06-30T00:00:00Z")
         )
-        assert [obj(item)["title"] for item in found] == ["Dentist"]
+        assert [obj(item)["title"] for item in arr(agenda["events"])] == ["Dentist"]
+        assert [obj(c)["name"] for c in arr(agenda["calendars"])] == ["Personal"]
 
-        assert "Deleted" in s(await _call(deps, "delete_event", event_id=s(created["event_id"])))
+        assert "Deleted" in s(await _call(deps, "delete", event_id=s(created["event_id"])))
         assert await service.list_events(owner) == []
+
+
+async def test_the_agent_moves_one_occurrence_of_a_series():
+    async with client_app() as (_client, app):
+        owner, service = await _service_deps(app)
+        _ = await service.create_calendar(owner, "Personal")
+        deps = _deps(owner, ServiceContainer.of(service))
+        series = obj(
+            await _call(
+                deps,
+                "save",
+                title="Standup",
+                start="2026-06-08T09:00:00Z",
+                end="2026-06-08T09:15:00Z",
+                rrule="FREQ=DAILY;COUNT=3",
+            )
+        )
+
+        moved = obj(
+            await _call(
+                deps,
+                "save",
+                event_id=s(series["event_id"]),
+                occurrence_start="2026-06-09T09:00:00+00:00",
+                start="2026-06-09T11:00:00Z",
+            )
+        )
+
+        assert moved["start"] == "2026-06-09T11:00:00+00:00"
+        assert moved["end"] == "2026-06-09T11:15:00+00:00"
+        agenda = obj(
+            await _call(deps, "agenda", start="2026-06-08T00:00:00Z", end="2026-06-11T00:00:00Z")
+        )
+        starts = sorted(s(obj(e)["occurrence_start"]) for e in arr(agenda["events"]))
+        assert starts == [
+            "2026-06-08T09:00:00+00:00",
+            "2026-06-09T11:00:00+00:00",
+            "2026-06-10T09:00:00+00:00",
+        ]
 
 
 async def test_the_agent_falls_back_to_the_first_writable_calendar():
@@ -420,9 +458,7 @@ async def test_the_agent_falls_back_to_the_first_writable_calendar():
         writable = await service.create_calendar(owner, "Personal")
         deps = _deps(owner, ServiceContainer.of(service))
 
-        created = obj(
-            await _call(deps, "create_event", title="Coffee", start="2026-06-09T10:00:00Z")
-        )
+        created = obj(await _call(deps, "save", title="Coffee", start="2026-06-09T10:00:00Z"))
         assert created["calendar_id"] == writable.id
 
 
@@ -435,26 +471,20 @@ async def test_a_bad_timestamp_asks_the_model_to_retry():
         deps = _deps(owner, ServiceContainer.of(service))
 
         with pytest.raises(ModelRetry):
-            _ = await _call(deps, "create_event", title="Whenever", start="next tuesday-ish")
+            _ = await _call(deps, "save", title="Whenever", start="next tuesday-ish")
 
 
 async def test_the_calendar_tools_degrade_when_the_capability_is_absent():
     deps = _deps("operator")
     found = await _call(deps, "agenda")
-    assert found == [{"error": "The calendar is unavailable."}]
+    assert found == {"error": "The calendar is unavailable."}
 
 
-async def test_the_calendar_tools_are_not_approval_gated():
-    """Managing the operator's own schedule is ordinary work, not an `AE-3.1` sensitive
-    action — no calendar tool may ask for approval."""
+async def test_the_calendar_tools_carry_no_static_approval():
+    """Whether a write asks is the level's call (calendar writes are exits), not a static
+    marking on the tool."""
     tools = calendar_toolset().tools
-    assert set(tools) == {
-        "agenda",
-        "list_calendars",
-        "create_event",
-        "update_event",
-        "delete_event",
-    }
+    assert set(tools) == {"agenda", "save", "delete"}
     assert not any(tool.requires_approval for tool in tools.values())
 
 

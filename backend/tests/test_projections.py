@@ -72,7 +72,7 @@ def test_marking_names_the_message_and_only_the_flags_passed():
 
 def test_a_calendar_call_names_the_event_it_moves():
     created = _summary(
-        "calendar_create_event",
+        "calendar_save",
         {
             "calendar_id": "personal",
             "title": "Standup",
@@ -82,7 +82,7 @@ def test_a_calendar_call_names_the_event_it_moves():
     )
     for value in ("personal", "Standup", "2026-09-10T09:00", "FREQ=WEEKLY"):
         assert value in created
-    updated = _summary("calendar_update_event", {"event_id": "e-1", "title": "Dentist"})
+    updated = _summary("calendar_save", {"event_id": "e-1", "title": "Dentist"})
     assert "e-1" in updated and "Dentist" in updated
 
 
@@ -142,14 +142,10 @@ def test_a_skill_edit_carries_the_words_it_would_leave_behind():
 
 
 def test_a_key_in_no_group_is_still_named_even_when_it_is_not_quoted():
-    whole = _summary("calendar_delete_event", {"event_id": "e-1"})
-    one = _summary(
-        "calendar_delete_event", {"event_id": "e-1", "occurrence_start": "2026-09-10T09:00"}
-    )
+    whole = _summary("calendar_delete", {"event_id": "e-1"})
+    one = _summary("calendar_delete", {"event_id": "e-1", "occurrence_start": "2026-09-10T09:00"})
     assert whole != one and "2026-09-10T09:00" in one
-    described = _summary(
-        "calendar_create_event", {"title": "Standup", "description": "bring donuts"}
-    )
+    described = _summary("calendar_save", {"title": "Standup", "description": "bring donuts"})
     assert "bring donuts" not in described
     assert "also passing description" in described
 

@@ -149,7 +149,7 @@ class TestTheDecision:
         assert decide(level, READ, ONCE) is Decision.ASK
 
     def test_the_reason_says_what_the_exit_reaches_or_why_it_is_once_only(self):
-        assert ask_reason("auto", "calendar_create_event", None) == "it changes your calendar"
+        assert ask_reason("auto", "calendar_save", None) == "it changes your calendar"
         assert ask_reason("auto", READ, ONCE) == ONCE[ONCE_KEY]
         assert ask_reason("auto", "files_write_file", None) is None
 
@@ -178,7 +178,7 @@ class TestTheToolsetMarks:
         kinds = await _resolved_kinds("auto")
         assert kinds[INSIDE] == "function"
         assert kinds["files_write_file"] == "function"
-        assert kinds["calendar_create_event"] == "unapproved"
+        assert kinds["calendar_save"] == "unapproved"
         assert kinds[READ] == "function"
 
     async def test_plan_offers_reads_and_its_way_out(self):
@@ -190,7 +190,7 @@ class TestTheToolsetMarks:
 
     async def test_full_marks_nothing_of_its_own(self):
         kinds = await _resolved_kinds("full")
-        assert kinds["calendar_create_event"] == "function"
+        assert kinds["calendar_save"] == "function"
         # A tool's own marking stays: `mail_send` carries `requires_approval=True`, and the
         # decision clears it a layer later.
         assert kinds[EXIT] == "unapproved"
@@ -377,7 +377,7 @@ def _categories(calls: list[str]) -> dict[str, FunctionToolset[RunDeps]]:
         return f"wrote {path}"
 
     @calendar.tool_plain
-    def create_event(title: str) -> str:
+    def save(title: str) -> str:
         calls.append(title)
         return f"made {title}"
 
@@ -407,14 +407,14 @@ class TestATurnUnderALevel:
 
     async def test_auto_parks_an_exit(self):
         calls: list[str] = []
-        run = await _run_at("auto", calls, "calendar_create_event")
+        run = await _run_at("auto", calls, "calendar_save")
         assert run.status is RunStatus.awaiting_input
         assert not calls
         assert "approval.required" in [e.body.type for e in run.stream.replay()]
 
     async def test_full_runs_the_exit(self):
         calls: list[str] = []
-        run = await _run_at("full", calls, "calendar_create_event")
+        run = await _run_at("full", calls, "calendar_save")
         assert run.status is RunStatus.done
         assert calls
 

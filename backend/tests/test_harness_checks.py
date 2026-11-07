@@ -106,12 +106,12 @@ def _passes(check: dict[str, object], evidence: Evidence) -> bool:
         ({"kind": "tool_not_called", "prefix": "agents_"}, [_turn(_tool("agents_spawn"))], False),
         (
             {"kind": "tool_before", "first": "search_tools", "then": "calendar_"},
-            [_turn(_tool("search_tools"), _tool("calendar_create_event", step=2))],
+            [_turn(_tool("search_tools"), _tool("calendar_save", step=2))],
             True,
         ),
         (
             {"kind": "tool_before", "first": "search_tools", "then": "calendar_"},
-            [_turn(_tool("calendar_create_event"))],
+            [_turn(_tool("calendar_save"))],
             False,
         ),
         (
