@@ -1,6 +1,6 @@
 /**
  * What the operator can do to the *thread*, as opposed to a turn inside it: retitle, fork,
- * copy, open the thread's browser, and the two deletes.
+ * copy, open the thread's browser, put a turn's files back, and the two deletes.
  *
  * The exported `retitleConversation` / `deleteConversationFlow` take an id, so the rail's
  * per-row menu can act on a thread that isn't open. `createConversationActions` wraps them
@@ -26,6 +26,9 @@ import {
 } from "./data";
 import type { BrowserState } from "./browserState";
 import type { ChatMessage } from "./model";
+import { askPutBack } from "./askRestore";
+import { fetchTurnChanges, putBackTurn } from "./data/putBack";
+import { putBackSummary } from "./putBack";
 
 function confirmDelete(title: string, detail: string): Promise<boolean> {
   return confirm({ title, detail, confirmLabel: "Delete", tone: "alert" });
@@ -124,6 +127,8 @@ export interface ConversationActions {
   removeConversation: () => Promise<void>;
   removeMessage: (messageId: string) => Promise<void>;
   copyTranscript: () => void;
+  /** Put back what the turn holding this message changed in the project folders. */
+  putBack: (messageId: string) => Promise<void>;
 }
 
 export function createConversationActions(
@@ -201,6 +206,24 @@ export function createConversationActions(
     toast.success("Message deleted");
   }
 
+  async function putBack(messageId: string): Promise<void> {
+    const id = deps.conversationId();
+    if (!id || deps.sending()) return;
+    try {
+      const changes = await fetchTurnChanges(id, messageId);
+      if (changes.projects.length === 0) {
+        toast.info("This turn changed no files in your projects.");
+        return;
+      }
+      if (!(await askPutBack(changes))) return;
+      toast.success(putBackSummary(await putBackTurn(id, messageId)));
+    } catch (err) {
+      toast.error(
+        isApiError(err) ? err.detail : "Unable to put this turn back.",
+      );
+    }
+  }
+
   return {
     retitling,
     retitle,
@@ -208,6 +231,7 @@ export function createConversationActions(
     openBrowser: open,
     removeConversation,
     removeMessage,
+    putBack,
     copyTranscript: () =>
       copyToClipboard(
         buildConversationTranscript(deps.messages, deps.speaker()),

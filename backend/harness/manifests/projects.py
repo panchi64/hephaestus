@@ -20,6 +20,7 @@ from harness.manifest import FeatureManifest, FeatureRuntime, HarnessContext
 from routes import changes as change_routes
 from routes import host as host_routes
 from routes import projects as project_routes
+from routes import put_back as put_back_routes
 from routes import worktrees as worktree_routes
 from routes.deps import OPERATOR_ID
 from runs import Run
@@ -69,6 +70,7 @@ MANIFEST = FeatureManifest(
         worktree_routes.router,
         host_routes.router,
         change_routes.router,
+        put_back_routes.router,
     ),
     # `/host` is deliberately unclaimed: opening a native dialog on the operator's
     # machine — reading back an arbitrary absolute path, or launching an application on

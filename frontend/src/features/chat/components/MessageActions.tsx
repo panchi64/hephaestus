@@ -45,6 +45,8 @@ export function MessageActions(props: {
   onEdit?: () => void;
   /** Rewind the thread to (and including) this turn. */
   onRewind?: () => void;
+  /** Put back what this turn changed in the project folders. */
+  onPutBack?: () => void;
   /** Open a new conversation carrying history up to this turn. */
   onFork?: () => void;
   /** Delete this turn and everything after it. */
@@ -90,6 +92,16 @@ export function MessageActions(props: {
             icon: "chevron-up",
             ...lock(),
             onSelect: () => props.onRewind?.(),
+          } satisfies MenuItem,
+        ]
+      : []),
+    ...(isAssistant() && props.onPutBack
+      ? [
+          {
+            label: "Put back this turn",
+            icon: "u-turn",
+            ...lock(),
+            onSelect: () => props.onPutBack?.(),
           } satisfies MenuItem,
         ]
       : []),

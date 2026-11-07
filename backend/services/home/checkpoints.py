@@ -125,6 +125,8 @@ class Checkpoints:
 
     async def changes(self, turn: Turn, project_id: str, root: Path) -> list[TurnChange]:
         """What ``turn`` changed in the project, by path."""
+        if not (self._path(project_id) / "HEAD").is_file():
+            return []
         async with self._lock(project_id):
             store = await self._store(project_id)
             pair = await self._pair(store, root, turn)
@@ -167,8 +169,11 @@ class Checkpoints:
     def _lock(self, project_id: str) -> asyncio.Lock:
         return self._locks.setdefault(project_id, asyncio.Lock())
 
+    def _path(self, project_id: str) -> Path:
+        return self._dir / f"{_REF_UNSAFE.sub('_', project_id)}.git"
+
     async def _store(self, project_id: str) -> Path:
-        store = self._dir / f"{_REF_UNSAFE.sub('_', project_id)}.git"
+        store = self._path(project_id)
         if not (store / "HEAD").is_file():
             store.mkdir(parents=True, exist_ok=True)
             _ = await self._git(store, None, "init", "-q", "--bare", str(store))

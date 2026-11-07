@@ -57,6 +57,8 @@ export interface MessageItemProps {
   onDelete?: () => void;
   /** Rewind the thread to (and including) this turn. */
   onRewind?: () => void;
+  /** Put back what this turn changed in the project folders. */
+  onPutBack?: () => void;
   /** Open a new conversation carrying history up to this turn. */
   onFork?: () => void;
   /** Switch this turn to a sibling version (branch). */
@@ -110,6 +112,7 @@ export function MessageItem(props: MessageItemProps): JSX.Element {
               onRegenerate={props.onRegenerate}
               onDelete={props.onDelete}
               onRewind={props.onRewind}
+              onPutBack={props.onPutBack}
               onFork={props.onFork}
               onSwitchVersion={props.onSwitchVersion}
               onTogglePin={props.onTogglePin}
@@ -513,6 +516,7 @@ function AssistantTurn(props: {
   onRegenerate?: MessageItemProps["onRegenerate"];
   onDelete?: MessageItemProps["onDelete"];
   onRewind?: MessageItemProps["onRewind"];
+  onPutBack?: MessageItemProps["onPutBack"];
   onFork?: MessageItemProps["onFork"];
   onSwitchVersion?: MessageItemProps["onSwitchVersion"];
   onTogglePin?: MessageItemProps["onTogglePin"];
@@ -554,6 +558,7 @@ function AssistantTurn(props: {
             message={m()}
             onRegenerate={props.onRegenerate}
             onRewind={props.onRewind}
+            onPutBack={props.onPutBack}
             onFork={props.onFork}
             onDelete={props.onDelete}
             onTogglePin={props.onTogglePin}

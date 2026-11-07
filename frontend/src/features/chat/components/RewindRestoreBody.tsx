@@ -1,17 +1,16 @@
 import { For, Show, type JSX } from "solid-js";
 import { ConsoleGroup, Stack, Text } from "~/ui";
-import type { RewindPreview } from "../data/rewind";
+import type { RewindRow } from "../rewindRestore";
 
-import { rewindRows } from "../rewindRestore";
-
-/** The dry run of a file rewind, as the body of the confirmation dialog: the files in a
- *  ruled group, then what the restore does and does not cover. */
+/** Files about to be put back, as the body of a confirmation dialog: the files in a ruled
+ *  group, then what putting back does and does not cover. */
 export function RewindRestoreBody(props: {
-  preview: RewindPreview;
+  rows: RewindRow[];
+  /** What this kind of putting back covers. */
+  note: string;
   /** The files changed since the last preview, so this one replaces it. */
-  changed: boolean;
+  changed?: boolean;
 }): JSX.Element {
-  const rows = () => rewindRows(props.preview);
   return (
     <Stack gap={3}>
       <Show when={props.changed}>
@@ -19,9 +18,9 @@ export function RewindRestoreBody(props: {
           Files changed since the last check. This is the current list.
         </Text>
       </Show>
-      <ConsoleGroup label="Files" right={<Count n={rows().length} />} flush>
+      <ConsoleGroup label="Files" right={<Count n={props.rows.length} />} flush>
         <ul class="max-h-64 divide-y divide-line overflow-y-auto">
-          <For each={rows()}>
+          <For each={props.rows}>
             {(row) => (
               <li class="flex flex-col gap-0.5 px-2 py-1">
                 <div class="flex items-baseline gap-2">
@@ -48,9 +47,7 @@ export function RewindRestoreBody(props: {
         </ul>
       </ConsoleGroup>
       <Text variant="caption" tone="dim">
-        Covered: file-tool writes, VM shell changes brought back to a project,
-        and sub-agent edits. Not covered: host-reach shell commands, files over
-        4 MiB, and VM scratch changes made only by the shell.
+        {props.note}
       </Text>
     </Stack>
   );

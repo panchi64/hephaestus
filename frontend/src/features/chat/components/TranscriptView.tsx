@@ -205,6 +205,7 @@ export function TranscriptView(props: TranscriptViewProps): JSX.Element {
                             });
                         }}
                         onRewind={() => void props.stream.rewind(message.id)}
+                        onPutBack={() => void props.actions.putBack(message.id)}
                         onFork={() => void props.actions.fork(message.id)}
                         onDelete={() =>
                           void props.actions.removeMessage(message.id)
