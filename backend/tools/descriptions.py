@@ -86,19 +86,18 @@ needed.
 Use `files_edit_file` to change part of a file. Documentation or summary files nobody \
 asked for belong in your reply instead. When replacing a file the operator may be \
 editing, pass the hash from your last read as `expected_hash`.""",
-    "files_search_files": """\
-Searches file contents for a regular expression and returns matching lines as \
-`path:line:text`.
+    "files_grep": """\
+Searches file contents with ripgrep and returns matching lines as `path:line:text`. \
+Respects `.gitignore` and skips hidden files unless the glob names them.
 
-Use it to find where something is defined or used before reading files. Narrow with \
-`path` and `include_glob` (`*.ts`, `src/*.py`). A capped result says so; narrow the \
-search rather than reading more.""",
-    "files_find_files": """\
-Finds files by name with a glob `pattern` (`*.py`, `**/*.test.ts`), relative to `path`. \
-For content, use `files_search_files`.""",
-    "files_list_directory": """\
-Lists a folder's entries with their type and size. To find files by name across a \
-tree, use `files_find_files`.""",
+Use it to find where something is defined or used before reading files. `pattern` is a \
+regular expression (`literal=true` for a fixed string). Narrow with `path`, `glob` \
+(`*.ts`, `src/**/*.py`) or `file_type` (`py`, `ts`); `context` adds lines around each \
+match. A capped result says so; narrow the search rather than reading more.""",
+    "files_list_files": """\
+Lists files under a folder, recursively, optionally filtered by `glob` \
+(`**/*.test.ts`), respecting `.gitignore`. Use it to find files by name or to see a \
+project's layout. For content, use `files_grep`.""",
 }
 
 _ACTS_AS_OPERATOR = "Acts as the operator in their signed-in browser, so it asks them first."
@@ -128,14 +127,8 @@ ARG_TEXT: Mapping[str, Mapping[str, str]] = {
         "command": "The command, as you would type it in a terminal.",
         "timeout_seconds": f"Seconds before the command is stopped. Default {SHELL_TIMEOUT_S:.0f}.",
     },
-    "files_search_files": {
-        "include_glob": (
-            "Only search files matching this glob, read from `path`: `inventory.py` or "
-            + "`*.py` matches that name at any depth, `src/*.py` anything under `src`."
-        ),
-    },
     **{
         f"files_{tool}": {"path": f"Paths: {_PATHS}"}
-        for tool in ("read_file", "write_file", "edit_file")
+        for tool in ("read_file", "write_file", "edit_file", "grep", "list_files")
     },
 }

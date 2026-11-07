@@ -29,9 +29,7 @@ RESEARCHER = "researcher"
 #: anyway — the fence that matters is the permission level and the operator's approval, and
 #: what this prevents is the common, well-meant failure where an agent asked to find the
 #: problem quietly fixes it instead and reports a suite that now passes.
-_NO_EDITING: frozenset[str] = frozenset(
-    {"files_write_file", "files_edit_file", "files_create_directory"}
-)
+_NO_EDITING: frozenset[str] = frozenset({"files_write_file", "files_edit_file"})
 
 _EXPLORER_BRIEF = (
     "Your job is exploring: search and read the workspace you were given and answer the "

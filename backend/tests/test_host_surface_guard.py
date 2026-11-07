@@ -22,8 +22,8 @@ import pytest
 
 #: ``projects.listing`` is the third: it enumerates the operator's own checkout for the
 #: composer's `@` picker, which is the same reach as the file dialog and belongs to the
-#: operator alone. The agent already walks this filesystem through ``files_list_directory``
-#: and ``files_search_files``, rooted at the workspace *its run* resolved — a second path
+#: operator alone. The agent already walks this filesystem through ``files_list_files``
+#: and ``files_grep``, rooted at the workspace *its run* resolved — a second path
 #: with the project root in its hand would be a way around that rooting.
 #:
 #: The containment check those references are resolved against is deliberately **not**

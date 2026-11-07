@@ -75,7 +75,7 @@ describe("what came back", () => {
       "3 memories",
     );
     expect(describeToolResult("memory_recall", [{}])).toBe("1 memory");
-    expect(describeToolResult("files_find_files", [{}, {}])).toBe("2 matches");
+    expect(describeToolResult("files_grep", [{}, {}])).toBe("2 matches");
     expect(describeToolResult("memory_audit", [{}, {}])).toBe("2 groups");
     expect(
       describeToolResult("memory_list", { total: 12, memories: [{}, {}] }),

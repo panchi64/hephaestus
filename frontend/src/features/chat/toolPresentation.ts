@@ -329,45 +329,29 @@ export const TOOLS: Record<string, ToolEntry> = {
     preparing: "Composing a corpus query",
   },
 
-  files_create_directory: {
-    icon: "file",
-    label: "New folder",
-    preparing: "Naming a new folder",
-  },
   files_edit_file: {
     icon: "edit",
     label: "Edit",
     preparing: "Writing an edit",
   },
-  files_file_info: {
-    icon: "file",
-    label: "File info",
-    preparing: "Asking about a file",
-  },
-  files_find_files: {
+  files_grep: {
     icon: "search",
-    label: "Find files",
-    keys: ["pattern", "glob", "path"],
+    label: "Search files",
+    keys: ["pattern", "path"],
     noun: ["match", "matches"],
-    preparing: "Writing a file pattern",
+    preparing: "Composing a file search",
   },
-  files_list_directory: {
+  files_list_files: {
     icon: "file",
-    label: "List",
-    noun: ["entry", "entries"],
+    label: "List files",
+    keys: ["glob", "path"],
+    noun: ["file", "files"],
     preparing: "Choosing a folder to list",
   },
   files_read_file: {
     icon: "file",
     label: "Read",
     preparing: "Reading a file",
-  },
-  files_search_files: {
-    icon: "search",
-    label: "Search files",
-    keys: ["pattern", "query", "path"],
-    noun: ["match", "matches"],
-    preparing: "Composing a file search",
   },
   files_write_file: {
     icon: "pen",

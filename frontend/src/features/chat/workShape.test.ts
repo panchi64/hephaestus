@@ -66,10 +66,10 @@ describe("workShape reports the run's last step", () => {
   });
 
   test("the step keeps the tool's own glyph and label, not its family's", () => {
-    // `files_search_files` and `files_read_file` share the `files` category but
-    // are different acts — the registry table exists so the header says "Search
+    // `files_grep` and `files_read_file` share the `files` category but are
+    // different acts — the registry table exists so the header says "Search
     // files" rather than bucketing both as "File".
-    expect(shape([tool("a", "files_search_files")]).latest).toMatchObject({
+    expect(shape([tool("a", "files_grep")]).latest).toMatchObject({
       icon: "search",
       label: "Search files",
     });

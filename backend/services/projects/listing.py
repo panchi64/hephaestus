@@ -1,7 +1,7 @@
 """The files a worktree thread can name — what the composer's `@` picker browses.
 
 **Operator-facing only, and agent-unreachable by construction.** The agent already reaches
-this filesystem through ``files_list_directory`` and ``files_search_files``, rooted at the
+this filesystem through ``files_list_files`` and ``files_grep``, rooted at the
 workspace its run resolved; nothing under ``tools/`` or ``agent/`` may import this module,
 and ``tests/test_host_surface_guard.py`` fails if anything does. What lives here is the
 *other* direction — the operator picking a path to hand to the agent — which is a listing

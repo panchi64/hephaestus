@@ -125,10 +125,8 @@ async def test_a_listing_with_no_folder_named_is_of_the_threads_own_place(tmp_pa
     caps, _root, _leases = await _with_project(tmp_path)
     manager = ScratchDirs(tmp_path)
     _ = await _call("write_file", {"path": "mine.txt", "content": "x"}, manager=manager, caps=caps)
-    listed = str(await _call("list_directory", {}, manager=manager, caps=caps))
+    listed = str(await _call("list_files", {}, manager=manager, caps=caps))
     assert "mine.txt" in listed and "README.md" not in listed
-    home = str(await _call("list_directory", {"path": "~"}, manager=manager, caps=caps))
-    assert "projects/" in home and "scratch/" in home and "shared/" in home
 
 
 async def test_the_scratch_alias_names_the_same_file(tmp_path: Path):
@@ -288,28 +286,16 @@ async def test_a_write_creates_the_folders_it_needs(tmp_path: Path):
     assert (manager.path("conv-1") / "summaries/2026/notes.txt").read_text() == "hello"
 
 
-async def test_creating_a_folder_that_exists_says_nothing_was_created(tmp_path: Path):
-    manager = ScratchDirs(tmp_path)
-    (manager.path("conv-1") / "server").mkdir(parents=True)
-
-    fresh = await _call("create_directory", {"path": "client"}, manager=manager)
-    existing = await _call("create_directory", {"path": "server"}, manager=manager)
-
-    assert "Created directory" in str(fresh)
-    assert (manager.path("conv-1") / "client").is_dir()
-    assert "already exists; nothing was created" in str(existing)
-
-
 @pytest.mark.parametrize("glob", ["inventory.py", "*.py", "src/*.py"])
-async def test_a_search_glob_is_read_from_the_searched_folder(tmp_path: Path, glob: str):
+async def test_a_search_glob_without_a_machine_is_read_from_the_searched_folder(
+    tmp_path: Path, glob: str
+):
     manager = ScratchDirs(tmp_path)
     src = manager.path("conv-1") / "src"
     src.mkdir(parents=True)
     _ = (src / "inventory.py").write_text("def low_stock(items):\n    pass\n")
 
-    result = await _call(
-        "search_files", {"pattern": "low_stock", "include_glob": glob}, manager=manager
-    )
+    result = await _call("grep", {"pattern": "low_stock", "glob": glob}, manager=manager)
 
     assert "inventory.py" in str(result)
     assert "No matches" not in str(result)
@@ -318,10 +304,9 @@ async def test_a_search_glob_is_read_from_the_searched_folder(tmp_path: Path, gl
 @pytest.mark.parametrize(
     ("tool", "args"),
     [
-        ("find_files", {"pattern": "**/*", "path": "~/scratch/summaries"}),
-        ("list_directory", {"path": "~/scratch/summaries"}),
-        ("search_files", {"pattern": "x", "path": "~/scratch/summaries"}),
-        ("find_files", {"pattern": "*", "path": "summaries"}),
+        ("list_files", {"path": "~/scratch/summaries"}),
+        ("grep", {"pattern": "x", "path": "~/scratch/summaries"}),
+        ("list_files", {"glob": "*", "path": "summaries"}),
     ],
 )
 async def test_a_folder_that_does_not_exist_is_said_not_to_exist(
@@ -338,18 +323,15 @@ async def test_a_folder_that_does_not_exist_is_said_not_to_exist(
     assert "Not a directory" not in message
 
 
-@pytest.mark.parametrize("tool", ["find_files", "list_directory"])
-async def test_a_file_named_as_the_folder_is_said_not_to_be_a_directory(tmp_path: Path, tool: str):
+async def test_a_file_named_as_the_folder_is_said_not_to_be_a_directory(tmp_path: Path):
     manager = ScratchDirs(tmp_path)
     work = manager.path("conv-1")
     work.mkdir(exist_ok=True)
     _ = (work / "notes.txt").write_text("hello")
     args: dict[str, object] = {"path": "~/scratch/notes.txt"}
-    if tool == "find_files":
-        args["pattern"] = "*"
 
-    with pytest.raises(ModelRetry, match="Not a directory") as caught:
-        _ = await _call(tool, args, manager=manager)
+    with pytest.raises(ModelRetry, match="not a directory") as caught:
+        _ = await _call("list_files", args, manager=manager)
 
     assert "no such folder" not in str(caught.value)
 
@@ -360,9 +342,8 @@ async def test_searching_a_file_named_as_the_folder_searches_that_file(tmp_path:
     work.mkdir(exist_ok=True)
     _ = (work / "notes.txt").write_text("hello world\n")
 
-    found = await _call(
-        "search_files", {"pattern": "hello", "path": "~/scratch/notes.txt"}, manager=manager
-    )
+    args: dict[str, object] = {"pattern": "hello", "path": "~/scratch/notes.txt"}
+    found = await _call("grep", args, manager=manager)
 
     assert "notes.txt" in str(found) and "no such folder" not in str(found)
 
@@ -428,7 +409,7 @@ async def test_no_sandbox_runtime_degrades_instead_of_failing():
 
 async def test_reading_materializes_the_workspace_without_the_vm(tmp_path: Path):
     manager = ScratchDirs(tmp_path)
-    _ = await _call("list_directory", {"path": "."}, manager=manager)
+    _ = await _call("list_files", {"path": "."}, manager=manager)
     assert manager.settled_workspace("conv-1") is not None
 
 

@@ -1,12 +1,13 @@
 """Filesystem tools over the agent's home.
 
-``pydantic_ai_harness.FileSystem`` supplies the eight tools, with their binary detection,
-hash-checked edits and ``ModelRetry`` errors. They act on ``ctx.workspace``, whose file
-half is the run's home on the host (``tools/home_workspace.py``); its backend
-(``services/home/backend.py``) is the containment boundary, and no VM is needed. Paths
-are read from the home, so a result's path can be passed back
-as written; a path naming no folder of the home lands in the thread's own place, its
-project or else its scratch.
+``pydantic_ai_harness.FileSystem`` supplies the five tools, with their binary detection,
+hash-checked edits and ``ModelRetry`` errors. They act on the run's home on the host
+(``tools/home_workspace.py``), whose backend (``services/home/backend.py``) is the
+containment boundary. The two searches run `rg` in the conversation's machine, which
+mounts the same folders at the same paths, and walk the host folders when there is no
+machine. Paths are read from the home, so a result's path can be passed back as written; a
+path naming no folder of the home lands in the thread's own place, its project or else its
+scratch.
 
 A write into a project the thread may only read, or one its home does not mount, asks the
 operator first, and an approval leases that project to the thread, so the next write there
@@ -34,7 +35,7 @@ from pydantic_ai import (
     WrapperToolset,
 )
 from pydantic_ai.exceptions import ApprovalRequired, ModelRetry
-from pydantic_ai.workspaces import Workspace
+from pydantic_ai.workspaces import Workspace, WorkspaceUnavailableError
 from pydantic_ai_harness import FileSystem
 from pydantic_ai_harness.filesystem import FileSystemToolset
 
@@ -60,19 +61,20 @@ from .home import (
     resolve_run_home,
     unmounted_project,
 )
+from .home_workspace import home_workspace
 from .limits import READ_PAGE_CHARS
 from .run_home import home_of
 from .spill import UNTRUSTED_SUFFIX, is_untrusted_spill
 from .workspace import unavailable
 
+#: The tools this category offers, by their bare names.
+FILE_TOOLS = ("read_file", "write_file", "edit_file", "grep", "list_files")
+
 #: The tools that change a file, by their bare names.
-WRITE_TOOLS = frozenset({"write_file", "edit_file", "create_directory"})
+WRITE_TOOLS = frozenset({"write_file", "edit_file"})
 
 #: The same, namespaced: the conditionally gated names this category contributes.
 GATED_TOOLS = frozenset(f"files_{name}" for name in WRITE_TOOLS)
-
-#: The writes that change a file's content, which a revert can put back.
-_FILE_WRITES = frozenset({"write_file", "edit_file"})
 
 #: Files past this size get no diff in the work log: reading one twice per write is the cost.
 _DIFF_SOURCE_BYTES = 512_000
@@ -84,7 +86,7 @@ _DIFF_CHARS = 40_000
 _TEXT_READ = re.compile(r"\A\[[^\n]* \| \d+ lines[ \]]")
 
 #: The tools that walk a folder, and the spellings that name no folder in particular.
-_WALKS = frozenset({"list_directory", "search_files", "find_files"})
+_WALKS = frozenset({"list_files", "grep"})
 _HERE = frozenset({"", ".", "./"})
 
 #: The home's group folders a relative path may name by dropping its `~/`.
@@ -128,23 +130,22 @@ class _HomeFiles(WrapperToolset[RunDeps]):
             return unavailable(ctx.deps)
         tool_args = await _in_home_terms(ctx.deps, name, tool_args, home)
         path = tool_args.get("path")
-        if name == "create_directory" and isinstance(path, str) and await _is_dir(home, path):
-            # The harness answers "Created directory" here too, which models repeat as fact.
-            return f"{path} already exists; nothing was created."
         if name in _WALKS and isinstance(path, str) and await _is_missing(home, path):
             # The harness reports a missing folder as "Not a directory", and a search of one as
             # "No matches found", which models read as a folder that exists and is empty.
             raise ModelRetry(
                 render_tool_error(
                     f"no such folder: {path}",
-                    hints=[
-                        "it does not exist; list its parent to see what does, "
-                        + "or create it with files_create_directory"
-                    ],
+                    hints=["it does not exist; list its parent to see what does"],
                 )
             )
-        if name == "search_files" and isinstance(path, str):
-            tool_args = _glob_from(path, tool_args)
+        if name in _WALKS:
+            result = await self._search(name, tool_args, ctx, tool, home)
+            if UNTRUSTED_SUFFIX in str(result):
+                # A match inside a saved untrusted output carries its text, so the whole
+                # result reaches the model fenced, as a read of that file would.
+                return wrap_untrusted(str(result), source="saved tool output")
+            return result
         if name in WRITE_TOOLS and isinstance(path, str):
             refusal, leased = await _clear_write(ctx, home, path)
             if refusal is not None:
@@ -153,12 +154,12 @@ class _HomeFiles(WrapperToolset[RunDeps]):
                 # The lease is on the run's memo, which the workspace reads its home from.
                 home = await resolve_run_home(ctx.deps) or home
         located = home.locate(path) if isinstance(path, str) else None
-        log = change_log(ctx.deps) if name in _FILE_WRITES and located is not None else None
+        log = change_log(ctx.deps) if name in WRITE_TOOLS and located is not None else None
         if log is not None and located is not None:
             await checkpoint(ctx.deps, [located[0]])
             await log.before(located[0], [located[1]])
         # Only a write inside a mount is returned with its diff, so no other is read for one.
-        diffed = name in _FILE_WRITES and located is not None and isinstance(path, str)
+        diffed = name in WRITE_TOOLS and located is not None and isinstance(path, str)
         before = await _content(home, path) if diffed and isinstance(path, str) else None
         # After the ledger's snapshot, which records the folders this creates.
         parent = posixpath.dirname(path) if name == "write_file" and isinstance(path, str) else ""
@@ -166,8 +167,6 @@ class _HomeFiles(WrapperToolset[RunDeps]):
             # A failure here is left for the write itself to report.
             with suppress(OSError, ValueError):
                 await home.backend.make_dir(parent)
-        # Only the host half: given a workspace that runs commands, the harness searches
-        # with `rg` through it, which would boot the VM for a file search.
         inward = replace(attributable(ctx, f"files_{name}"), workspace=Workspace(home.backend))
         result = cast(object, await super().call_tool(name, tool_args, inward, tool))
         if log is not None and located is not None:
@@ -183,16 +182,35 @@ class _HomeFiles(WrapperToolset[RunDeps]):
                 return_value=await with_brief(ctx, home, [located[0].place], result),
                 metadata={FILE_DIFF_KEY: diff},
             )
-        if name == "search_files" and UNTRUSTED_SUFFIX in str(result):
-            # A match inside a saved untrusted output carries its text, so the whole result
-            # reaches the model fenced, as a read of that file would.
-            return wrap_untrusted(str(result), source="saved tool output")
         if located is None:
             return result
         mount, rel = located
         if name == "read_file" and _is_fenced(mount, rel):
             return wrap_untrusted(str(result), source="saved tool output")
         return await with_brief(ctx, home, [mount.place], result)
+
+    async def _search(
+        self,
+        name: str,
+        tool_args: dict[str, object],
+        ctx: RunContext[RunDeps],
+        tool: ToolsetTool[RunDeps],
+        home: RunHome,
+    ) -> object:
+        """A search with `rg` in the conversation's machine, which respects `.gitignore`;
+        without a machine, a walk of the host folders, which has no `file_type` or
+        `context` and descends into ignored folders."""
+        attributed = attributable(ctx, f"files_{name}")
+        try:
+            inward = replace(attributed, workspace=Workspace(home_workspace(ctx.deps)))
+            return cast(object, await super().call_tool(name, tool_args, inward, tool))
+        except WorkspaceUnavailableError:
+            pass
+        path = tool_args.get("path")
+        if name == "grep" and isinstance(path, str):
+            tool_args = _glob_from(path, tool_args)
+        inward = replace(attributed, workspace=Workspace(home.backend))
+        return cast(object, await super().call_tool(name, tool_args, inward, tool))
 
 
 @dataclass(frozen=True)
@@ -277,13 +295,6 @@ async def _in_home_terms(
     return {**tool_args, "path": own}
 
 
-async def _is_dir(home: RunHome, path: str) -> bool:
-    try:
-        return (await home.backend.stat(path)).is_dir
-    except OSError, ValueError:
-        return False
-
-
 async def _content(home: RunHome, path: str) -> bytes | None:
     """A file's bytes for the work log's diff; empty for one that doesn't exist yet, None
     for one too large to diff or unreadable."""
@@ -324,17 +335,17 @@ async def _is_missing(home: RunHome, path: str) -> bool:
 
 
 def _glob_from(path: str, tool_args: dict[str, object]) -> dict[str, object]:
-    """``include_glob`` read from ``path``: the harness `fnmatch`es it against the path from
-    the home root, where `*/name` matches a name at any depth, since `*` spans `/`."""
-    glob = tool_args.get("include_glob")
+    """``glob`` read from ``path`` for the host walk, which `fnmatch`es it against the path
+    from the home root, where `*/name` matches a name at any depth, since `*` spans `/`."""
+    glob = tool_args.get("glob")
     if not isinstance(glob, str) or not glob:
         return tool_args
     if "/" not in glob:
-        return {**tool_args, "include_glob": f"*/{glob}"}
+        return {**tool_args, "glob": f"*/{glob}"}
     base = posixpath.relpath(path, HOME)
     if base == "." or glob.startswith((f"{base}/", "*")):
         return tool_args
-    return {**tool_args, "include_glob": f"{base}/{glob.removeprefix('./')}"}
+    return {**tool_args, "glob": f"{base}/{glob.removeprefix('./')}"}
 
 
 def _exists(home: RunHome, path: str) -> bool:
@@ -377,6 +388,7 @@ def files_toolset() -> AbstractToolset[RunDeps]:
         root_dir=HOME,
         max_read_lines=get_settings().sandbox_files_max_read_lines,
         max_read_chars=READ_PAGE_CHARS,
+        tools=FILE_TOOLS,
     ).get_toolset()
     assert toolset is not None
     return _HomeFiles(toolset)

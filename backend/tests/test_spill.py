@@ -520,13 +520,13 @@ async def _read_back(
     *,
     search: str | None = None,
 ) -> str:
-    """The spilled result read back with `files_read_file`, or with `files_search_files`
-    for ``search`` across the scratch."""
+    """The spilled result read back with `files_read_file`, or with `files_grep` for
+    ``search`` across the scratch."""
     messages, _ = await _run_tool(tmp_path, tool, caps=caps, project_id=project_id)
     found = re.search(r"/home/agent/scratch/\S+?\.txt", str(_content(messages, tool)))
     assert found is not None
     path = found.group()
-    reading = "files_read_file" if search is None else "files_search_files"
+    reading = "files_read_file" if search is None else "files_grep"
     args = (
         {"path": path, "limit": 400, **(read_args or {})}
         if search is None

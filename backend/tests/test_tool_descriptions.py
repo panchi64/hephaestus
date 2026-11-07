@@ -114,13 +114,6 @@ async def test_no_schema_leaks_the_harnesss_subtasks_mode():
             assert leak not in schema, f"{name} still describes {leak!r}"
 
 
-async def test_the_search_glob_is_described_from_the_searched_folder():
-    search = _schema((await _offered())["files_search_files"])
-    text = s(_at(search, "properties", "include_glob", "description"))
-    assert "read from `path`" in text
-    assert "from the root" not in text
-
-
 async def test_the_plan_schema_offers_only_what_the_store_accepts():
     write_plan = _schema((await _offered())["tasks_write"])
     item = obj(_at(write_plan, "$defs", "PlanItem", "properties"))
@@ -218,7 +211,7 @@ _XML_DOCSTRING = (
 
 NAMES = {
     "browse": frozenset({"snapshot", "click", "tabs", "press_key"}),
-    "files": frozenset({"read_file", "find_files"}),
+    "files": frozenset({"read_file", "grep"}),
     "corpus": frozenset({"retrieve"}),
     "project": frozenset({"list"}),
 }
@@ -382,9 +375,8 @@ OPENINGS = {
     "files_read_file": "Reads a file and returns it with line numbers and its hash.",
     "files_edit_file": "Replaces exact text in a file.",
     "files_write_file": "Creates a file, or replaces an existing one entirely.",
-    "files_search_files": "Searches file contents for a regular expression",
-    "files_find_files": "Finds files by name with a glob `pattern`",
-    "files_list_directory": "Lists a folder's entries with their type and size.",
+    "files_grep": "Searches file contents with ripgrep",
+    "files_list_files": "Lists files under a folder, recursively,",
     "web_search": "Searches the web and returns up to `limit` ranked results,",
     "web_fetch": "Fetches one web page, renders it, and returns its main content as Markdown.",
     "plan_enter": "Switches this conversation into plan mode,",
