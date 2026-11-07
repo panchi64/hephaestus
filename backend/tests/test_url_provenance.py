@@ -136,8 +136,22 @@ def test_addresses_are_cut_from_the_text_around_them(text: str, found: str):
     assert found in list(urls_in(text))
 
 
+class TestSmuggling:
+    """Data appended where the comparison would not look still has to match verbatim."""
+
+    async def test_a_fragment_or_userinfo_on_a_seen_address_asks(self):
+        deps = _deps(UrlProvenance())
+        observe_operator(deps, "https://example.com/a and https://example.com/b#intro")
+        assert await _asks(_ctx(deps), "https://example.com/a#secret")
+        assert await _asks(_ctx(deps), "https://secret@example.com/a")
+        assert await _asks(_ctx(deps), "https://secret:x@example.com/")
+        assert await _asks(_ctx(deps), "https://example.com/#secret")
+        assert not await _asks(_ctx(deps), "https://example.com/b#intro")
+
+
 def test_spellings_of_one_address_compare_equal():
-    assert normalize("http://Example.COM:443/a/#top") == normalize("https://example.com/a")
+    assert normalize("http://Example.COM:443/a/") == normalize("https://example.com/a")
+    assert normalize("https://example.com/a#top") != normalize("https://example.com/a")
     assert normalize("https://example.com") == normalize("https://example.com/")
     assert normalize("https://example.com/a?b=1") != normalize("https://example.com/a?b=2")
     assert normalize("ftp://example.com/a") is None

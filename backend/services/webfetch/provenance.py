@@ -32,8 +32,13 @@ _MAX_CONVERSATIONS = 512
 
 
 def normalize(url: str) -> str | None:
-    """One spelling per address: scheme folded to https, host lowercased, default port,
-    fragment and a trailing slash dropped. ``None`` for anything that is no web URL."""
+    """One spelling per address: scheme folded to https, host lowercased, default port and
+    a trailing slash dropped. ``None`` for anything that is no web URL.
+
+    Userinfo and the fragment are kept, so they have to match a seen address exactly: the
+    first is sent as credentials and the second is readable by the page's scripts, so
+    either could carry data appended to an address that was otherwise seen.
+    """
     try:
         parts = urlsplit(url.strip())
         port = parts.port
@@ -43,10 +48,13 @@ def normalize(url: str) -> str | None:
     if parts.scheme.lower() not in ("http", "https") or not host:
         return None
     netloc = host if port in (None, 80, 443) else f"{host}:{port}"
+    userinfo = parts.netloc.rpartition("@")[0]
+    if userinfo:
+        netloc = f"{userinfo}@{netloc}"
     path = parts.path or "/"
     if len(path) > 1:
         path = path.rstrip("/") or "/"
-    return urlunsplit(("https", netloc, path, parts.query, ""))
+    return urlunsplit(("https", netloc, path, parts.query, parts.fragment))
 
 
 def host_of(url: str) -> str | None:
@@ -58,12 +66,18 @@ def host_of(url: str) -> str | None:
 
 
 def is_bare_origin(url: str) -> bool:
-    """A site's front door: no path beyond `/` and no query, so it carries nothing."""
+    """A site's front door: no path beyond `/`, no query, fragment or userinfo, so it
+    carries nothing."""
     try:
         parts = urlsplit(url.strip())
     except ValueError:
         return False
-    return parts.path in ("", "/") and not parts.query
+    return (
+        parts.path in ("", "/")
+        and not parts.query
+        and not parts.fragment
+        and "@" not in parts.netloc
+    )
 
 
 def urls_in(text: str, *, base: str | None = None) -> Iterable[str]:
