@@ -40,7 +40,7 @@ class Stopped:
             return f"Stopped {self.attempt}: {self.reason}."
         return (
             f"Stopped {self.attempt}: {self.reason}, and sending data out of your computer "
-            "needs the operator. If the task needs it, call `code_request_egress` with "
+            "needs the operator. If the task needs it, call `shell_request_egress` with "
             f'domains=["{self.host}"] and uploads=true, then run the command again.'
         )
 

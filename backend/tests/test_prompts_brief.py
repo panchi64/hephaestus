@@ -102,9 +102,8 @@ class TestTheHomePart:
 
 class TestTheSystemPrompt:
     def test_it_no_longer_describes_a_machine_that_may_not_exist(self):
-        """The sandbox is `code_execute`'s to describe, said once where the model is
-        deciding whether to run something — and a project-folder thread has no sandbox at all,
-        so the paragraph was false in a third of threads."""
+        """The machine is the shell's to describe, said once where the model is deciding
+        whether to run something."""
         lowered = SYSTEM_PROMPT.lower()
         for claim in ("pip", "immutable", "apt", "home directory"):
             assert claim not in lowered

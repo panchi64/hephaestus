@@ -163,8 +163,8 @@ async def test_the_same_withheld_set_spelled_two_ways_gives_one_array():
     """`disabled_tools` arrives as a set, and a set's iteration order must not reach the
     array. Cheap to pin and expensive to discover: the symptom is an operator's threads
     re-prefilling after a restart for no reason they could name."""
-    forward = frozenset(["files_write_file", "code_execute"])
-    backward = frozenset(["code_execute", "files_write_file"])
+    forward = frozenset(["files_write_file", "shell_run_command"])
+    backward = frozenset(["shell_run_command", "files_write_file"])
 
     one = await _head(disabled_tools=forward)
     two = await _head(disabled_tools=backward)

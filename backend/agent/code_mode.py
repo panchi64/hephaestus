@@ -16,8 +16,8 @@ only if it is still an ordinary ``function`` after the approval gate in
 ask about stays direct and parks as before. ``CodeMode`` re-reads the catalog each step, so
 a mid-conversation level change applies at the next. Three tools stay direct at every
 level (:data:`NATIVE_ONLY`): asking a question and entering or submitting a plan, which end
-or reshape the turn. A tool whose argument is itself a program (``code_arg_name`` metadata:
-``code_execute``, the shell) stays direct by the library's rule.
+or reshape the turn. A tool whose argument is itself a program (``code_arg_name`` metadata,
+such as the shell's) stays direct by the library's rule.
 
 What must still be ruled on inside a script is the call that gates itself (a global recall,
 an untrusted external tool, a skill edit), which the catalog can't foresee.

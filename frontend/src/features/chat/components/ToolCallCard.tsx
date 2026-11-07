@@ -250,7 +250,7 @@ export function ToolCallCard(props: {
           {/* The registry name and every argument — what the collapsed row trades
               away for scannability, restored the moment the operator asks.
               Height-capped and scrollable: `formatArgs` does not truncate, and a
-              `code_execute` call's arguments ARE its script, which would
+              `run_code` call's arguments ARE its script, which would
               otherwise push the result the operator opened the card for off the
               bottom of the screen. */}
           {/* A file write shows what it changed; its arguments are that change restated. */}

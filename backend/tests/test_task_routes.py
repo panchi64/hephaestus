@@ -240,7 +240,7 @@ async def test_a_fire_drops_a_once_only_pre_authorization(monkeypatch: pytest.Mo
             title="t",
             prompt="p",
             output="chat",
-            pre_authorized=["code_request_egress", "platform_search"],
+            pre_authorized=["shell_request_egress", "platform_search"],
         )
         result = await _scheduler(app).executor(view)
         assert result.outcome == "ok"

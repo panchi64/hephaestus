@@ -227,10 +227,6 @@ PROJECTIONS: DeclaredTable[str, Projection] = DeclaredTable(
             identity=("name",),
             content=("explanation", "old_text", "new_text"),
         ),
-        "code_execute": Projection(
-            "Runs a Python program in the conversation's sandbox",
-            content=("code",),
-        ),
     },
 )
 

@@ -30,8 +30,7 @@ from services.workspace import DELEGATION_SEP, RunWorkspace, resolve_workspace
 
 from .deps import RunDeps
 
-# The words the model gets when there is nowhere to work, in either workspace. Kept identical
-# to `code_execute`'s so a missing runtime reads as one fact about one machine.
+# The words the model gets when there is nowhere to work, in either workspace.
 NO_WORKSPACE = (
     "Your computer is unavailable right now: no runtime is configured. Files cannot "
     "be read or written, and nothing will run on the operator's host."

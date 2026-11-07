@@ -360,7 +360,7 @@ def test_a_once_only_call_is_covered_by_no_grant_on_its_tool():
 
 
 def test_the_egress_request_is_never_grantable():
-    assert not grantable("code_request_egress")
+    assert not grantable("shell_request_egress")
 
 
 async def test_expired_grants_are_pruned_on_read():

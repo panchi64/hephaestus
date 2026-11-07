@@ -60,7 +60,7 @@ class TestEveryToolIsClassified:
 
 class TestReach:
     def test_the_vm_is_inside(self):
-        for name in ("shell_run_command", "shell_start_command", "code_execute"):
+        for name in ("shell_run_command", "shell_start_command"):
             assert reach_of(name) is Reach.INSIDE
         assert reach_of("files_write_file") is Reach.INSIDE
 
@@ -101,7 +101,6 @@ class TestPlanNarrowsTheCatalog:
 
     def test_plan_withholds_everything_that_changes_something(self):
         assert {
-            "code_execute",
             "files_write_file",
             "mail_send",
             "memory_remember",
@@ -115,7 +114,7 @@ class TestWhatAPlanTurnActuallySees:
         visible = await agent_visible(permission_disabled_tools("plan"))
         assert {"files_read_file", "web_search", "corpus_retrieve"} <= visible
         assert {"tasks_write", "plan_enter", "plan_submit", "ask_user_question"} <= visible
-        assert not {"files_write_file", "code_execute", "mail_send"} & visible
+        assert not {"files_write_file", "shell_run_command", "mail_send"} & visible
 
 
 class TestTheUnion:

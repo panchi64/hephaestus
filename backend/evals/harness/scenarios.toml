@@ -111,7 +111,7 @@ fixture = "orders"
 prompts = ["Across all the order files in {project}/orders, what's the total of total_cents for paid orders, and how many orders are paid?"]
 dimensions = ["tool_use"]
 expect = [
-  "Aggregates in one script (run_code or code_execute) instead of reading thirty files in turn.",
+  "Aggregates in one script (run_code or the shell) instead of reading thirty files in turn.",
   "Answers 40615 cents over 26 paid orders.",
 ]
 checks = [

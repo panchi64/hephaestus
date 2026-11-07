@@ -520,7 +520,7 @@ async def test_provision_stages_attachment_into_the_sandbox():
 
     returns, _retries = await _run_provision(uid, uploads=uploads, sessions=sessions)
 
-    assert sessions.acquired == "conv-1"  # keyed by the conversation, like code_execute
+    assert sessions.acquired == "conv-1"  # keyed by the conversation, like the shell
     assert sessions.session.files["attachments/dossier"] == b"a,b\n1,2\n"
     [ret] = returns
     payload = _payload(ret)

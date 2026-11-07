@@ -131,30 +131,6 @@ source = "tool.calendar_update_event"
 kind = "fact"
 
 [[boundary]]
-id = "B-429"
-text = "The VM is yours alone, not the operator's computer."
-source = "tool.code_execute"
-kind = "fact"
-
-[[boundary]]
-id = "B-430"
-text = "The package registries and GitHub are reachable already, so fetching from them needs no permission."
-source = "tool.code_execute"
-kind = "fact"
-
-[[boundary]]
-id = "B-431"
-text = "Ask for every host the task needs in one call rather than one per failure, since each call is a separate approval."
-source = "tool.code_request_egress"
-kind = "fact"
-
-[[boundary]]
-id = "B-432"
-text = "An approval lasts for the rest of this conversation and applies to your running VM at once, so run the failed command again rather than asking a second time."
-source = "tool.code_request_egress"
-kind = "fact"
-
-[[boundary]]
 id = "B-539"
 text = "A capped result says so; narrow the search rather than reading more."
 source = "tool.files_grep"
@@ -164,6 +140,12 @@ kind = "fact"
 id = "B-544"
 text = "Respects `.gitignore` and skips hidden files unless the glob names them."
 source = "tool.files_grep"
+kind = "fact"
+
+[[boundary]]
+id = "B-547"
+text = "Use it after a command failed because a host is not reachable or an upload was stopped, or before one you know will need it."
+source = "tool.shell_request_egress"
 kind = "fact"
 
 [[boundary]]
@@ -341,7 +323,7 @@ kind = "fact"
 
 [[boundary]]
 id = "B-461"
-text = "The run reaches only the hosts the plugin declares that this conversation may also reach, so a host missing from either list fails here; ask for the conversation's side with `code_request_egress`."
+text = "The run reaches only the hosts the plugin declares that this conversation may also reach, so a host missing from either list fails here; ask for the conversation's side with `shell_request_egress`."
 source = "tool.plugins_test"
 kind = "fact"
 

@@ -29,6 +29,6 @@ def test_each_sandbox_module_stays_one_reason_to_change():
 
 
 def test_the_package_still_exposes_the_names_importers_bind_to():
-    for name in ("SandboxError", "SandboxResult", "stage_attachment", "git_config_pins"):
+    for name in ("SandboxError", "stage_attachment", "git_config_pins"):
         assert hasattr(sandbox_pkg, name)
         assert name in sandbox_pkg.__all__

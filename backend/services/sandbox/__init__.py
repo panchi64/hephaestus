@@ -4,7 +4,7 @@ operator files into a workspace. Commands run in each conversation's VM
 
 from __future__ import annotations
 
-from .base import SandboxError, SandboxResult
+from .base import SandboxError
 from .gitenv import git_config_pins
 from .staging import (
     STAGE_DIR,
@@ -17,7 +17,6 @@ from .staging import (
 __all__ = [
     "STAGE_DIR",
     "SandboxError",
-    "SandboxResult",
     "git_config_pins",
     "safe_name",
     "stage_attachment",

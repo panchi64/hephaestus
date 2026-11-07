@@ -124,7 +124,6 @@ class TestWhatAScriptMayCall:
         folded, direct = await _script_catalog("full")
         assert "shell_run_command" in direct and "shell_run_command" not in folded
         assert "shell_start_command" not in folded
-        assert "code_execute" in direct and "code_execute" not in folded
 
     async def test_a_folded_tool_is_still_a_direct_call(self):
         folded, direct = await _script_catalog("auto")

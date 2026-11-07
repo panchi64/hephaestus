@@ -147,7 +147,7 @@ class TestUploads:
         assert rig.seen == []
         [stopped] = rig.gate.drain(KEY)
         assert stopped.host == HOST
-        assert "code_request_egress" in stopped.describe()
+        assert "shell_request_egress" in stopped.describe()
 
     async def test_a_granted_host_takes_uploads(self, rig: Rig):
         rig.grants.grant(KEY, ["example.test"])

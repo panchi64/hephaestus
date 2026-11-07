@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from services.sandbox import SandboxError, SandboxResult
+from services.sandbox import SandboxError
 from services.sandbox.base import contained_file, contained_path
 
 
@@ -40,9 +40,3 @@ def test_contained_file_answers_none_instead_of_raising(tmp_path: Path):
     assert contained_file(tmp_path, "/etc/passwd") is None
     assert contained_file(tmp_path, "") is None
     assert contained_file(tmp_path, "a\0b") is None
-
-
-def test_result_ok_only_when_clean_exit():
-    assert SandboxResult(exit_code=0, stdout="", stderr="").ok
-    assert not SandboxResult(exit_code=1, stdout="", stderr="").ok
-    assert not SandboxResult(exit_code=0, stdout="", stderr="", timed_out=True).ok

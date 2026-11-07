@@ -37,7 +37,7 @@ from services.permissions import OPERATOR_ONLY_TOOLS
 #: plan approval would let the agent raise its own level. Both grant writers consult it,
 #: and :func:`covered_by_grant` ignores any row on one.
 ONCE_ONLY_TOOLS = (
-    frozenset({"code_request_egress", "project_keep_repository", "project_set_hook"})
+    frozenset({"shell_request_egress", "project_keep_repository", "project_set_hook"})
     | OPERATOR_ONLY_TOOLS
 )
 

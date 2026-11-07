@@ -8,7 +8,6 @@ reaches only the installation's egress allowlist plus the conversation's grants.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
 from pathlib import Path
 
 from core.exceptions import HephaestusError
@@ -26,9 +25,8 @@ def safe_key(key: str) -> str:
 
 
 class SandboxError(HephaestusError):
-    """The sandbox failed to run the request (not a non-zero exit — that is an
-    ordinary :class:`SandboxResult` the agent acts on). This is an infrastructure
-    failure: the VM is down or still starting, or a workspace could not cross into it."""
+    """An infrastructure failure, not a non-zero exit: the VM is down or still starting,
+    or a workspace could not cross into it."""
 
 
 def contained_path(root: Path, relpath: str, *, what: str = "path") -> Path:
@@ -60,18 +58,3 @@ def contained_file(root: Path, relpath: str) -> Path | None:
         return None
 
 
-@dataclass(frozen=True)
-class SandboxResult:
-    """What an isolated run produced. A non-zero ``exit_code`` or a ``timed_out``
-    run is a normal result the agent reasons about — not an error."""
-
-    exit_code: int
-    stdout: str
-    stderr: str
-    timed_out: bool = False
-    #: What the agent should know about bringing its changes back, such as a VM restart.
-    notes: tuple[str, ...] = ()
-
-    @property
-    def ok(self) -> bool:
-        return self.exit_code == 0 and not self.timed_out

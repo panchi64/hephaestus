@@ -39,10 +39,10 @@ describe("what the call was about", () => {
 
   test("a multi-line value becomes its first non-empty line", () => {
     expect(
-      describeToolArgs("code_execute", {
-        code: "\n\nimport sys\nprint(sys.version)\n",
+      describeToolArgs("shell_run_command", {
+        command: "\n\npython -V\nuname -a\n",
       }),
-    ).toBe("import sys");
+    ).toBe("python -V");
   });
 
   test("a list argument reads as its members", () => {
@@ -95,10 +95,13 @@ describe("what came back", () => {
 
   test("a command reports its exit status", () => {
     expect(
-      describeToolResult("code_execute", { exit_code: 0, stdout: "" }),
+      describeToolResult("shell_run_command", { exit_code: 0, stdout: "" }),
     ).toBe("exit 0");
     expect(
-      describeToolResult("code_execute", { exit_code: 124, timed_out: true }),
+      describeToolResult("shell_run_command", {
+        exit_code: 124,
+        timed_out: true,
+      }),
     ).toBe("exit 124 · timed out");
   });
 

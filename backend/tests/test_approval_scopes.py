@@ -48,7 +48,7 @@ async def test_once_only_tools_are_not_scopes():
     absent from the vocabulary and refused on write, the same way a typo is."""
     async with client_app() as (client, _app):
         names = _names(json_list(await client.get("/tools/approval-scopes")))
-        assert "code_request_egress" not in names
+        assert "shell_request_egress" not in names
         resp = await client.post(
             "/tasks",
             json={
@@ -57,11 +57,11 @@ async def test_once_only_tools_are_not_scopes():
                 "prompt": "p",
                 "schedule": {"type": "once", "runAt": "2999-01-01T00:00:00Z"},
                 "output": "chat",
-                "preAuthorized": ["code_request_egress"],
+                "preAuthorized": ["shell_request_egress"],
             },
         )
     assert resp.status_code == 422
-    assert "code_request_egress" in s(json_body(resp)["detail"])
+    assert "shell_request_egress" in s(json_body(resp)["detail"])
 
 
 async def test_conditionally_gated_tools_are_scopes():

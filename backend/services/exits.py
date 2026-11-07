@@ -96,7 +96,6 @@ _CORE: Mapping[Reach, frozenset[str]] = {
     Reach.INSIDE: frozenset(
         {
             "attachments_provision",
-            "code_execute",
             "files_edit_file",
             "files_write_file",
             "memory_consolidate",
@@ -136,11 +135,11 @@ _CORE: Mapping[Reach, frozenset[str]] = {
             "calendar_create_event",
             "calendar_delete_event",
             "calendar_update_event",
-            "code_request_egress",
             "plugins_test",
             "project_keep_repository",
             "project_set_hook",
             "settings_change",
+            "shell_request_egress",
             "vault_get_entry",
             "vault_list_entries",
         }
@@ -162,7 +161,7 @@ _BY_NAME: DeclaredTable[str, Reach] = DeclaredTable(
 _EXIT_REASONS: Mapping[str, str] = {
     "browse": "it acts in your signed-in browser",
     "calendar": "it changes your calendar",
-    "code": "it widens what the VM may reach",
+    "shell": "it widens what the VM may reach",
     "mail": "it acts on your mail server",
     "plugins": "it runs a plugin with your credentials",
     "project": "it changes what your own git runs in this project",

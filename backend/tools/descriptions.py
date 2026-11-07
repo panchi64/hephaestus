@@ -41,7 +41,7 @@ anything that keeps running (a dev server, a watcher, a long build), use \
 to a file under `~/scratch`, and you get its start, its end and the path.
 - The network reaches package registries and source hosts, for reading, over web ports \
 (80 and 443). Sending data out (a git push, publishing a package, a form post) and any \
-other host stop for the operator's approval: ask with `code_request_egress`. HTTPS passes \
+other host stop for the operator's approval: ask with `shell_request_egress`. HTTPS passes \
 through the VM's own certificate authority, which the system trust store holds, so a \
 client that ships its own roots must be pointed at that store.""",
     "shell_start_command": """\

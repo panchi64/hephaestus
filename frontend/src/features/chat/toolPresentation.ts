@@ -306,12 +306,6 @@ export const TOOLS: Record<string, ToolEntry> = {
     preparing: "Revising a calendar event",
   },
 
-  code_execute: {
-    icon: "code",
-    label: "Run code",
-    keys: ["code"],
-    preparing: "Writing code to run",
-  },
   shell_run_on_host: HOST_COMMAND_ENTRY,
   code_run_host_command: HOST_COMMAND_ENTRY,
 
@@ -531,6 +525,12 @@ export const TOOLS: Record<string, ToolEntry> = {
   // Deliberately not a terminal: a background process is a handle the agent checks on
   // later, not a command whose output the operator watches arrive. Its result is that
   // handle, and a terminal showing one would be a terminal that never prints anything.
+  shell_request_egress: {
+    icon: "link",
+    label: "Ask for network",
+    keys: ["domains"],
+    preparing: "Naming the hosts to reach",
+  },
   shell_start_command: {
     icon: "terminal",
     label: "Start process",

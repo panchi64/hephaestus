@@ -40,7 +40,7 @@ def danger_categories() -> dict[str, FunctionToolset[RunDeps]]:
 
 
 def egress_categories() -> dict[str, FunctionToolset[RunDeps]]:
-    """A `code` category whose one tool is namespaced `code_request_egress` — the name
+    """A `shell` category whose one tool is namespaced `shell_request_egress` — the name
     `ONCE_ONLY_TOOLS` pins."""
     toolset: FunctionToolset[RunDeps] = FunctionToolset()
 
@@ -48,7 +48,7 @@ def egress_categories() -> dict[str, FunctionToolset[RunDeps]]:
     def request_egress(domain: str) -> str:
         return f"allowed {domain}"
 
-    return {"code": toolset}
+    return {"shell": toolset}
 
 
 def install_sensitive_tool(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -196,7 +196,7 @@ async def test_egress_request_never_records_a_conversation_grant(
         run = await await_parked(app, run_id)
         approval = parked_turn(run).requests.approvals[0]
         conv_id = run.conversation_id
-        assert approval.tool_name == "code_request_egress"
+        assert approval.tool_name == "shell_request_egress"
 
         resp = await client.post(
             f"/runs/{run_id}/approve",

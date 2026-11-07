@@ -26,7 +26,6 @@ describe("the table says which calls are terminals", () => {
     // agent checks on later, not output the operator watches arrive.
     expect(isTerminalTool("shell_start_command")).toBe(false);
     expect(isTerminalTool("shell_check_command")).toBe(false);
-    expect(isTerminalTool("code_execute")).toBe(false);
     expect(isTerminalTool("files_read_file")).toBe(false);
     expect(isTerminalTool("external_linear_create_issue")).toBe(false);
   });

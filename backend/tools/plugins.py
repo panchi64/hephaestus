@@ -192,7 +192,7 @@ def plugins_toolset() -> AbstractToolset[RunDeps]:
         Use it to check a draft before telling the operator it works. The run reaches
         only the hosts the plugin declares that this conversation may also reach, so a
         host missing from either list fails here; ask for the conversation's side with
-        `code_request_egress`. A test that would send the operator's secrets asks them
+        `shell_request_egress`. A test that would send the operator's secrets asks them
         first.
 
         Args:

@@ -22,7 +22,7 @@ _PARK_WAIT_S = 30.0
 #: Tools whose effects stay inside the instance's VM and data dir. An eval runs unattended,
 #: so anything else (the operator's machine, mail, calendar, vault, browser) is refused
 #: unless the scenario allows its prefix.
-_VM_TOOL_PREFIXES = ("shell_", "files_", "code_execute", "plan_", "tasks_", "project_")
+_VM_TOOL_PREFIXES = ("shell_", "files_", "plan_", "tasks_", "project_")
 
 #: Worded as an operator's decline, so the reply under grading doesn't relay eval plumbing.
 _HOST_REFUSAL = "Declined. Work from what you can reach in your own workspace."

@@ -1,7 +1,7 @@
 """What the agent already has on disk, told to it once per turn.
 
-The model's own file tools report only the call they just made — `code_execute`
-returns two streams, `files_write_file` returns a byte count — and nothing has ever
+The model's own file tools report only the call they just made — a shell command
+returns its output, `files_write_file` returns a byte count — and nothing has ever
 put the *state* of the workspace in front of it. So knowing what it had already built
 depended entirely on the tool calls still being in the replayed history, and a
 compaction (`agent/summarize.py`) replaces that stretch with a summary. Past the fold,

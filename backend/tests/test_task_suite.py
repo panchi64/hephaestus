@@ -37,7 +37,7 @@ def test_duplicate_ids_are_refused(tmp_path: Path) -> None:
 def test_checks_read_the_answer_the_tools_and_the_sandbox(tmp_path: Path) -> None:
     _ = (tmp_path / "primes.txt").write_text("2\n3\n97\n")
     evidence = Evidence(
-        answer="There are 25 primes.", tools_completed=["code_execute"], workdir=tmp_path
+        answer="There are 25 primes.", tools_completed=["shell_run_command"], workdir=tmp_path
     )
     assert AnswerContains(text=["25 PRIMES"]).passes(evidence)
     assert not AnswerContains(text=["25", "missing"]).passes(evidence)
@@ -46,7 +46,7 @@ def test_checks_read_the_answer_the_tools_and_the_sandbox(tmp_path: Path) -> Non
     assert not FileExists(path="absent.txt").passes(evidence)
     assert FileContains(path="primes.txt", text=["97"]).passes(evidence)
     assert not FileContains(path="absent.txt", text=["97"]).passes(evidence)
-    assert ToolUsed(prefix="code_").passes(evidence)
+    assert ToolUsed(prefix="shell_").passes(evidence)
     assert not ToolUsed(prefix="web_").passes(evidence)
 
 

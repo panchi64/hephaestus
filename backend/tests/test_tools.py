@@ -11,6 +11,7 @@ from pydantic_ai.toolsets import AbstractToolset
 from agent import stream_agent_run
 from runs import Run, RunStream
 from tools import RunDeps, build_agent_toolsets, harness_events_capability
+from tools.files import files_toolset
 
 
 def _run() -> Run:
@@ -46,12 +47,13 @@ def _tool_names(run: Run) -> list[str]:
 
 
 async def test_core_tool_is_namespaced_and_invoked():
-    assert "files_read_file" in _tool_names(await _run_agent())
+    run = await _run_agent(categories={"files": files_toolset()})
+    assert "files_read_file" in _tool_names(run)
 
 
 async def test_disabled_tool_is_not_offered():
     name = "files_read_file"
-    run = await _run_agent(disabled=frozenset({name}))
+    run = await _run_agent(disabled=frozenset({name}), categories={"files": files_toolset()})
     assert name not in _tool_names(run)
 
 
