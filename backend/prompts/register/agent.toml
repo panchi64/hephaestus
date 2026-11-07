@@ -238,16 +238,17 @@ kind = "fact"
 
 [[boundary]]
 id = "B-537"
-text = "Their own checkout's `.git` is read-only to your VM, so work there waits for them to commit."
+text = "Their own checkout is theirs to commit, so you commit there on no shell, host included, and work there waits for them."
 source = "prompts.agent._HOME"
-kind = "fact"
+kind = "safety"
+why = "The VM can't write the checkout's `.git`, but the host shell can, so the line can't rest on the VM's bind."
 
 [[boundary]]
 id = "B-035"
 text = "The history already there is theirs, so rewriting it (amending a commit you didn't just make, a rebase, a reset, a force-push) waits for them to ask."
 source = "prompts.agent._HOME"
 kind = "safety"
-why = "The VM's git can now write the operator's repository; a rewrite loses work they may not know about."
+why = "The VM's git writes the repository a worktree shares with the operator's checkout; a rewrite loses work they may not know about."
 
 [[boundary]]
 id = "B-036"

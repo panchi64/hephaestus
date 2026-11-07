@@ -344,6 +344,12 @@ class ModelRegistry:
         endpoint's default). It is the embedding role's stand-in for ``main``'s
         per-conversation picker: a global binding, so it persists here."""
         await self.check_role(owner_id, role, endpoint_ids, model=model)
+        await self.write_role(owner_id, role, endpoint_ids, model=model)
+
+    async def write_role(
+        self, owner_id: str, role: str, endpoint_ids: list[str], *, model: str | None = None
+    ) -> None:
+        """Persist a binding :meth:`check_role` has already passed."""
 
         def work(session: Session) -> None:
             binding = session.exec(

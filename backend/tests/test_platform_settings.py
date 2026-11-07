@@ -13,7 +13,7 @@ from core.exceptions import InvalidInputError
 from core.vault import Vault
 from services.platform_settings import PlatformSettings, SettingChange
 from services.registry import ModelRegistry
-from services.settings_store import SettingsStore, get_inactivity_timeout
+from services.settings_store import SettingsStore, get_inactivity_timeout, get_subagent_limit
 from services.skills.bundle import parse_skill_md
 from services.skills.platform import PlatformSkills
 from services.skills.sources import DiskSkill
@@ -75,6 +75,7 @@ def test_only_reading_runs_without_the_operator():
         _change("model.nobody", {"endpoint_ids": []}),
         _change("chat.not_a_preference", 1),
         _change("chat.inactivity_timeout_s", -5),
+        _change("chat.first_token_timeout_s", None),
         _change("skill.unknown", True),
         _change("vault.password", "x"),
     ],
@@ -86,3 +87,22 @@ async def test_a_bad_change_refuses_the_whole_batch(tmp_path: Path, bad: Setting
         _ = await platform.apply(OWNER, [_change("chat.inactivity_timeout_s", 90), bad])
 
     assert await get_inactivity_timeout(settings, OWNER) != 90
+
+
+async def test_a_refusal_names_the_field_it_rejects(tmp_path: Path):
+    platform, _models, _settings = await _platform(tmp_path)
+
+    with pytest.raises(InvalidInputError, match="chat.context_warn_threshold"):
+        _ = await platform.apply(
+            OWNER,
+            [_change("chat.context_warn_threshold", 1.5), _change("chat.inactivity_timeout_s", 9)],
+        )
+
+
+async def test_null_lifts_the_subagent_cap(tmp_path: Path):
+    platform, _models, settings = await _platform(tmp_path)
+    _ = await platform.apply(OWNER, [_change("chat.subagent_max_concurrent", 2)])
+
+    _ = await platform.apply(OWNER, [_change("chat.subagent_max_concurrent", None)])
+
+    assert await get_subagent_limit(settings, OWNER) is None

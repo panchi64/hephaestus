@@ -269,6 +269,18 @@ async def test_a_new_file_diffs_against_nothing(tmp_path: Path):
     assert "+hi" in cast(dict[str, str], result.metadata)[FILE_DIFF_KEY]
 
 
+async def test_a_long_diff_is_cut_at_a_line_and_says_so(tmp_path: Path):
+    manager = ScratchDirs(tmp_path)
+    content = "".join(f"line {n:06d} of a long file\n" for n in range(4000))
+
+    result = await _call("write_file", {"path": "c.txt", "content": content}, manager=manager)
+
+    assert isinstance(result, ToolReturn)
+    *lines, note = cast(dict[str, str], result.metadata)[FILE_DIFF_KEY].splitlines()
+    assert note.startswith("\\ The rest of the change is cut")
+    assert lines[-1].startswith("+line ") and lines[-1].endswith("of a long file")
+
+
 async def test_a_write_creates_the_folders_it_needs(tmp_path: Path):
     manager = ScratchDirs(tmp_path)
     args: dict[str, object] = {"path": "summaries/2026/notes.txt", "content": "hello"}

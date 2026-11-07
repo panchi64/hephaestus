@@ -12,6 +12,7 @@ from dataclasses import replace
 
 from fastapi import APIRouter, HTTPException, Request
 
+from agent.injections import LEDGER
 from core.exceptions import NotFoundError
 from models.notification import NotificationKind
 from routes import deps
@@ -198,6 +199,8 @@ async def create_chat(body: ChatCreate, request: Request) -> ChatCreated | ChatQ
 
     if body.conversation_id is not None:
         conversation_id = body.conversation_id
+        if body.reshow_context:
+            LEDGER.forget(conversation_id)
     else:
         conversation_id = await store.create_conversation(
             OPERATOR_ID,
@@ -296,6 +299,8 @@ async def regenerate(body: RegenerateCreate, request: Request) -> ChatCreated:
             )
         if not await store.regenerate_point(body.conversation_id, body.message_id):
             raise HTTPException(status_code=404, detail="message not found")
+        # The turn that showed the standing blocks may be the one just set aside.
+        LEDGER.forget(body.conversation_id)
         created = await submit_turn(
             request,
             prompt=None,
@@ -348,6 +353,7 @@ async def edit(body: EditCreate, request: Request) -> ChatCreated:
             )
         if not await store.edit_point(body.conversation_id, body.message_id):
             raise HTTPException(status_code=404, detail="message not found")
+        LEDGER.forget(body.conversation_id)
         created = await submit_turn(
             request,
             prompt=body.prompt,

@@ -315,10 +315,10 @@ async def list_roles(request: Request) -> dict[str, RoleView]:
 async def set_role(role: str, body: RoleBinding, request: Request) -> None:
     if role not in llm.ROLES:
         raise HTTPException(status_code=422, detail=f"unknown role {role!r}")
+    models = deps.models(request)
     try:
-        await bind_role(
-            deps.models(request), deps.embedding_reindexer(request), OPERATOR_ID, role, body
-        )
+        await models.check_role(OPERATOR_ID, role, body.endpoint_ids, model=body.model)
+        await bind_role(models, deps.embedding_reindexer(request), OPERATOR_ID, role, body)
     except NotFoundError:
         raise HTTPException(status_code=404, detail="endpoint not found") from None
     except ValueError as exc:

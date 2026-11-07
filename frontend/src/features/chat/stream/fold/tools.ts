@@ -34,6 +34,8 @@ import {
 } from "../patch";
 import type { FoldContext } from "./types";
 
+const SETTINGS_CHANGE_TOOL = "settings_change";
+
 /** Fold one tool, review or park event; false when the event is not in this family. */
 export function foldTools(ev: RunEvent, c: FoldContext): boolean {
   const { deps, assistantId } = c;
@@ -129,6 +131,7 @@ export function foldTools(ev: RunEvent, c: FoldContext): boolean {
     case "tool.completed": {
       // Retire the prompt the call parked on so a replay doesn't re-ask it.
       patchById(assistantId, (m) => clearPark(m, ev.tool_call_id));
+      if (ev.name === SETTINGS_CHANGE_TOOL) deps.onSettingsChanged?.();
       if (!ev.parent_tool_call_id && isTerminalTool(ev.name)) {
         // The result keeps the streams apart, so the concatenated streamed text is
         // dropped in the same patch.

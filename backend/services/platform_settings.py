@@ -3,7 +3,8 @@
 The catalog is deliberately small: the model each role runs on, the chat preferences and
 which platform skills are on. Secrets, the vault, tool toggles and permission levels are
 not in it. A batch of changes is validated in full before any is written, so a bad entry
-leaves everything as it was.
+leaves everything as it was. The writes themselves span several stores and are not one
+transaction.
 """
 
 from __future__ import annotations
@@ -29,6 +30,8 @@ from services.skills.platform import PlatformSkills
 MODEL_PREFIX = "model."
 CHAT_PREFIX = "chat."
 SKILL_PREFIX = "skill."
+# The one preference where null is a value (no cap); elsewhere it means "unchanged".
+NULLABLE_CHAT = frozenset({"subagent_max_concurrent"})
 
 
 class SettingChange(BaseModel):
@@ -55,19 +58,11 @@ async def bind_role(
     role: str,
     binding: RoleBinding,
 ) -> None:
-    """Bind ``role``; a changed embedding binding re-embeds what the old model indexed,
-    since vectors are segregated by model and would otherwise be stranded."""
+    """Write a binding ``ModelRegistry.check_role`` passed; a changed embedding binding
+    re-embeds what the old model indexed, since vectors are segregated by model."""
     prev = await models.get_role_binding(owner_id, role) if role == "embedding" else None
-    await models.set_role(owner_id, role, binding.endpoint_ids, model=binding.model)
-    if (
-        reindexer is not None
-        and prev is not None
-        and prev
-        != (
-            binding.endpoint_ids,
-            binding.model,
-        )
-    ):
+    await models.write_role(owner_id, role, binding.endpoint_ids, model=binding.model)
+    if reindexer is not None and prev is not None and prev != (binding.endpoint_ids, binding.model):
         reindexer.trigger(owner_id)
 
 
@@ -128,7 +123,10 @@ class PlatformSettings:
             key = change.key
             if key.startswith(MODEL_PREFIX):
                 role = key.removeprefix(MODEL_PREFIX)
-                binding = _parse(RoleBinding, change)
+                try:
+                    binding = RoleBinding.model_validate(change.value)
+                except ValidationError as exc:
+                    raise InvalidInputError(f"{key}: {_first_error(exc)}") from exc
                 try:
                     await self._models.check_role(
                         owner_id, role, binding.endpoint_ids, model=binding.model
@@ -140,6 +138,8 @@ class PlatformSettings:
                 field = key.removeprefix(CHAT_PREFIX)
                 if field not in ChatSettings.model_fields:
                     raise InvalidInputError(f"{key}: no such chat preference")
+                if change.value is None and field not in NULLABLE_CHAT:
+                    raise InvalidInputError(f"{key}: needs a value; null leaves it unchanged")
                 chat[field] = change.value
             elif key.startswith(SKILL_PREFIX):
                 name = key.removeprefix(SKILL_PREFIX)
@@ -155,20 +155,20 @@ class PlatformSettings:
         try:
             chat_body = ChatSettings.model_validate(chat)
         except ValidationError as exc:
-            raise InvalidInputError(f"chat: {exc.errors()[0]['msg']}") from exc
-        await check_chat_settings(self._settings, owner_id, chat_body)
+            raise InvalidInputError(f"{CHAT_PREFIX}{_first_error(exc)}") from exc
+        chat_update = await check_chat_settings(self._settings, owner_id, chat_body)
 
         for role, binding in roles.items():
             await bind_role(self._models, self._reindexer, owner_id, role, binding)
         if chat:
-            _ = await apply_chat_settings(self._settings, owner_id, chat_body)
+            _ = await apply_chat_settings(self._settings, owner_id, chat_update)
         for name, enabled in skills.items():
             await self._skills.set_enabled(owner_id, name, enabled)
         return [change.key for change in changes]
 
 
-def _parse(shape: type[RoleBinding], change: SettingChange) -> RoleBinding:
-    try:
-        return shape.model_validate(change.value)
-    except ValidationError as exc:
-        raise InvalidInputError(f"{change.key}: {exc.errors()[0]['msg']}") from exc
+def _first_error(exc: ValidationError) -> str:
+    """The first error, led by the field path pydantic located it at."""
+    error = exc.errors()[0]
+    where = ".".join(str(part) for part in error["loc"])
+    return f"{where}: {error['msg']}" if where else error["msg"]

@@ -69,6 +69,9 @@ class ChatCreate(BaseModel):
     # `/review the auth route`. Not a pre-expanded prompt: the backend decides what a
     # command means, and a client-sent expansion would be a turn the operator never wrote.
     command: CommandInvocation | None = None
+    # Set by a client showing none of the thread's injection rows (a fresh load), so the
+    # standing context blocks are announced on this turn again.
+    reshow_context: bool = False
 
 
 class RestoreFiles(BaseModel):

@@ -491,10 +491,33 @@ class TestCommitWorktree:
         assert body.splitlines() == ["Changed hello.txt", "Added new.py"]
 
     def test_a_long_change_list_is_shortened_in_the_subject(self):
-        listing = "".join(f"M\tsrc/f{i}.py\n" for i in range(5))
+        listing = "".join(f"M\0src/f{i}.py\0" for i in range(5))
         subject, body = describe_changes("Agent changes", listing)
         assert subject == "Agent changes: f0.py, f1.py, f2.py and 2 more"
         assert len(body.splitlines()) == 5
+
+    async def test_a_non_ascii_name_reaches_the_message_as_written(self, tmp_path: Path):
+        root = await _repo(tmp_path)
+        _ = (root / "café.py").write_text("x = 1\n")
+
+        assert await commit_worktree(root, root=root) is True
+
+        _code, message, _err = await run_git(root, "log", "-1", "--format=%s", root=root)
+        assert message.strip() == "Agent changes: café.py"
+
+    def test_a_rename_is_described_by_where_it_landed(self):
+        subject, body = describe_changes("Agent changes", "R100\0old.py\0new.py\0")
+        assert (subject, body) == ("Agent changes: new.py", "Renamed new.py")
+
+    async def test_a_snapshot_that_cannot_stage_refuses_instead_of_committing_nothing(
+        self, tmp_path: Path
+    ):
+        root = await _repo(tmp_path)
+        _ = (root / "hello.txt").write_text("changed\n")
+        _ = (root / ".git" / "index.lock").write_text("")
+
+        with pytest.raises(WorktreeError):
+            _ = await commit_worktree(root, root=root)
 
     async def test_interpreter_caches_never_reach_a_commit(self, tmp_path: Path):
         root = await _repo(tmp_path)

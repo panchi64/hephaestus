@@ -27,16 +27,14 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.usage import RequestUsage
 
-from agent.emit import ChassisEvent
 from agent.injections import (
+    LEDGER,
     AnnounceInjections,
     InjectionLedger,
     announce_injection,
     contributor_id,
     injected_tokens,
-    injection_body,
 )
-from agent.translate import on_chassis_event
 from runs import INJECTED_TEXT_LIMIT, ContextInjected, Run, RunStream
 from services.conversations import last_request_usage
 from tools import PromptContextRequest, RunDeps
@@ -219,17 +217,27 @@ async def test_a_standing_block_shows_once_per_thread_until_it_changes():
             id="r", kind="chat", owner_id="operator", stream=RunStream(), conversation_id="t-led"
         )
 
-    first, second, third = thread_run(), thread_run(), thread_run()
-    _ = on_chassis_event(ChassisEvent(body=injection_body("date", "Sat", "instructions")), first)
-    _ = on_chassis_event(ChassisEvent(body=injection_body("date", "Sat", "instructions")), second)
-    announce_injection(third, "tasks", "1. a", "prompt", standing=True)
-    announce_injection(third, "tasks", "1. a", "prompt", standing=True)
-    announce_injection(third, "command", "/review", "prompt")
-    announce_injection(third, "command", "/review", "prompt")
+    # A fresh capability per turn, as the factory builds one per agent run.
+    first = AnnounceInjections().announce([_part("date", "Sat")], "t-led")
+    second = AnnounceInjections().announce([_part("date", "Sat")], "t-led")
+    run = thread_run()
+    announce_injection(run, "tasks", "1. a", "prompt", standing=True)
+    announce_injection(run, "tasks", "1. a", "prompt", standing=True)
+    announce_injection(run, "command", "/review", "prompt")
+    announce_injection(run, "command", "/review", "prompt")
 
-    assert [i.contributor for i in _injections(first)] == ["date"]
-    assert _injections(second) == []
-    assert [i.contributor for i in _injections(third)] == ["tasks", "command", "command"]
+    assert [i.contributor for i in first] == ["date"]
+    assert second == []
+    assert [i.contributor for i in _injections(run)] == ["tasks", "command", "command"]
+
+
+async def test_a_forgotten_thread_is_shown_its_standing_blocks_again():
+    _ = AnnounceInjections().announce([_part("date", "Sat")], "t-forget")
+    LEDGER.forget("t-forget")
+
+    again = AnnounceInjections().announce([_part("date", "Sat")], "t-forget")
+
+    assert [i.contributor for i in again] == ["date"]
 
 
 async def test_where_it_landed_travels_with_it():

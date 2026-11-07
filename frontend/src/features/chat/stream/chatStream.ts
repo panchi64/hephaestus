@@ -21,7 +21,11 @@ import { recordLiveSpan } from "~/features/observability/live";
 import { liveRunIdOf } from "./liveRun";
 import { withPrivateAccess } from "~/features/private";
 import { api } from "~/lib/api";
-import { effectiveSelection, type ModelSelection } from "~/lib/stores/models";
+import {
+  effectiveSelection,
+  refreshRoles,
+  type ModelSelection,
+} from "~/lib/stores/models";
 import type { PluginWindowOpened, TaskItem } from "~/lib/stream";
 import type { PlanDocument } from "../model";
 import { toast } from "~/ui";
@@ -216,6 +220,7 @@ export function createChatStream(
     // Reached at call time: the resume ops are built below.
     onFoldMisplaced: () => void resume.reconcileStaleDecision(),
     onBrowserOpened: options.onBrowserOpened,
+    onSettingsChanged: refreshRoles,
     onSpan: (runId, span) => recordLiveSpan(runId, toSpan(span)),
     onPluginWindowOpened: options.onPluginWindowOpened,
   });
@@ -392,6 +397,13 @@ export function createChatStream(
           // Never an expansion: the backend decides what a command means.
           command: command ?? undefined,
           file_refs: fileRefs?.length ? fileRefs : undefined,
+          // Injection rows ride only the live stream, so a view holding none (a fresh
+          // load) asks for the thread's standing blocks again.
+          reshow_context:
+            !wasNew &&
+            !messages.some((m) => m.blocks?.some((b) => b.kind === "context"))
+              ? true
+              : undefined,
         }),
       );
     } catch (err) {

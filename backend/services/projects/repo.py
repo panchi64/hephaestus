@@ -201,34 +201,43 @@ _VERBS = {"A": "Added", "M": "Changed", "D": "Deleted", "R": "Renamed", "C": "Co
 
 
 def describe_changes(label: str, name_status: str) -> tuple[str, str]:
-    """A commit subject naming the files ``git diff --name-status`` lists, and a body
-    with one line per file."""
-    rows = [line.split("\t") for line in name_status.splitlines() if "\t" in line]
-    names = [Path(row[-1]).name for row in rows]
+    """A commit subject naming the files ``git diff --name-status -z`` lists, and a body
+    with one line per file. ``-z`` keeps a non-ASCII path unquoted."""
+    rows: list[tuple[str, str]] = []
+    fields = iter(name_status.split("\0"))
+    for status in fields:
+        if not status:
+            continue
+        # A rename or copy carries its source path before the destination.
+        paths = [next(fields, "") for _ in range(2 if status[:1] in "RC" else 1)]
+        rows.append((status[:1], paths[-1]))
+    names = [Path(path).name for _, path in rows]
     shown = ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
     subject = f"{label}: {shown}" if shown else label
-    body = "\n".join(f"{_VERBS.get(row[0][:1], row[0])} {row[-1]}" for row in rows)
+    body = "\n".join(f"{_VERBS.get(status, status)} {path}" for status, path in rows)
     return subject, body
 
 
 async def commit_worktree(path: Path, *, root: Path, message: str | None = None) -> bool:
     """Stage and commit every change in ``path``, a worktree of ``root`` or ``root`` itself,
-    except new cache files, or return False if it was clean.
+    except new cache files, or return False if it was clean or isn't there.
 
-    Best-effort by design: a worktree that isn't there, or a git that refuses, must
-    not take down the read that asked for this. `.hephaestus/` ignores itself, so the
-    agent's staged attachments and skill bundles never reach the operator's diff.
+    Raises ``WorktreeError`` when staging fails (a VM git holding `index.lock`, say): a
+    snapshot that staged nothing would let a merge land without the agent's last edits.
+    A refused commit is only logged. `.hephaestus/` ignores itself, so the agent's staged
+    attachments and skill bundles never reach the operator's diff.
     """
     if not (path / ".git").exists():
         return False
     # Tracked files first, cache or not, so a branch that already tracks one ends clean.
-    _ = await run_git(path, "add", "-u", "--", ".", root=root)
-    _ = await run_git(path, "add", "-A", "--", ".", *_NEVER_STAGED, root=root)
+    # No pathspec: `-- .` fails in a tree that tracks nothing yet.
+    _ = await run_git_ok(path, "add", "-u", root=root)
+    _ = await run_git_ok(path, "add", "-A", "--", ".", *_NEVER_STAGED, root=root)
     # Exits 0 when nothing is staged.
     clean, _, _ = await run_git(path, "diff", "--cached", "--quiet", root=root)
     if clean == 0:
         return False
-    _, staged, _ = await run_git(path, "diff", "--cached", "--name-status", root=root)
+    _, staged, _ = await run_git(path, "diff", "--cached", "--name-status", "-z", root=root)
     subject, body = describe_changes(message or "Agent changes", staged)
     code, out, err = await run_git(path, *AUTHOR, "commit", "-m", subject, "-m", body, root=root)
     if code != 0:

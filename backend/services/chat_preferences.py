@@ -6,6 +6,7 @@ bounds and the same merge rules.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -84,17 +85,27 @@ async def current_chat_settings(store: SettingsStore, owner_id: str) -> ChatSett
     )
 
 
-async def check_chat_settings(store: SettingsStore, owner_id: str, body: ChatSettings) -> None:
+@dataclass(frozen=True)
+class ChatUpdate:
+    """An update that passed :func:`check_chat_settings`, with its merged thresholds."""
+
+    body: ChatSettings
+    thresholds: ContextThresholds | None
+
+
+async def check_chat_settings(
+    store: SettingsStore, owner_id: str, body: ChatSettings
+) -> ChatUpdate:
     """Raise ``InvalidInputError`` for an update whose merged context thresholds invert."""
-    _ = await _merged_thresholds(store, owner_id, body)
+    return ChatUpdate(body, await _merged_thresholds(store, owner_id, body))
 
 
 async def apply_chat_settings(
-    store: SettingsStore, owner_id: str, body: ChatSettings
+    store: SettingsStore, owner_id: str, update: ChatUpdate
 ) -> ChatSettings:
-    """Persist the fields ``body`` sets; each multi-field group is merged over its current
+    """Persist the fields the update sets; each multi-field group is merged over its current
     values and written only when touched, so tuning one preference can't reset the rest."""
-    thresholds = await _merged_thresholds(store, owner_id, body)
+    body, thresholds = update.body, update.thresholds
     if body.first_token_timeout_s is not None:
         _ = await set_first_token_timeout(store, owner_id, body.first_token_timeout_s)
     if body.inactivity_timeout_s is not None:

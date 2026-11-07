@@ -40,7 +40,6 @@ from pydantic_ai_harness.filesystem import FileSystemToolset
 
 from core.config import get_settings
 from core.diagnostics import render_tool_error
-from core.text import truncate_on_boundary
 from core.untrusted import wrap_untrusted
 from services.conversation_view import FILE_DIFF_KEY
 from services.home.backend import Mount
@@ -73,7 +72,7 @@ _FILE_WRITES = frozenset({"write_file", "edit_file"})
 
 #: Files past this size get no diff in the work log: reading one twice per write is the cost.
 _DIFF_SOURCE_BYTES = 512_000
-#: The most of a diff the work log carries; the rest is cut at a line.
+#: The most of a diff the work log carries; a longer one is cut at a line and says so.
 _DIFF_CHARS = 40_000
 
 #: A successful text read opens with the harness's `[path | N lines | hash:…]` header; a
@@ -153,7 +152,8 @@ class _HomeFiles(WrapperToolset[RunDeps]):
         log = change_log(ctx.deps) if name in _FILE_WRITES and located is not None else None
         if log is not None and located is not None:
             await log.before(located[0], [located[1]])
-        diffed = name in _FILE_WRITES and isinstance(path, str)
+        # Only a write inside a mount is returned with its diff, so no other is read for one.
+        diffed = name in _FILE_WRITES and located is not None and isinstance(path, str)
         before = await _content(home, path) if diffed and isinstance(path, str) else None
         # After the ledger's snapshot, which records the folders this creates.
         parent = posixpath.dirname(path) if name == "write_file" and isinstance(path, str) else ""
@@ -301,7 +301,11 @@ def _diff(path: str, before: bytes | None, after: bytes | None) -> str | None:
     if before is None or after is None or before == after:
         return None
     patch = unified_patch(path.removeprefix("~/"), before, after)
-    return truncate_on_boundary(patch, _DIFF_CHARS) if patch else None
+    if not patch or len(patch) <= _DIFF_CHARS:
+        return patch or None
+    # A `\` line is a patch note the diff view renders dim, outside any hunk's counts.
+    kept = patch[: patch.rfind("\n", 0, _DIFF_CHARS) + 1]
+    return kept + f"\\ The rest of the change is cut; the diff runs {len(patch):,} characters.\n"
 
 
 async def _is_missing(home: RunHome, path: str) -> bool:

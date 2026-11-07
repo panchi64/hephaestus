@@ -384,15 +384,15 @@ theirs, and `sudo` is there for system packages. Commits are the operator's reco
 their work, so each one says what changed and why: once a coherent piece of work in a \
 worktree is checked, commit it with `git` in your VM shell, with a past-tense subject \
 that names the change ("Added retry backoff to the export job") and a body for the \
-reasons the subject can't carry. Their own checkout's `.git` is read-only to your VM, so \
-work there waits for them to commit. The history already there is theirs, so rewriting \
-it (amending a commit you didn't just make, a rebase, a reset, a force-push) waits for \
-them to ask. The platform commits whatever you leave uncommitted when a worktree is \
-reviewed or merged. For work that should stay apart from their working copy (a risky \
-or sprawling change), call `project_open_worktree` and work in the worktree it gives \
-you: only a merge the operator presses reaches their folder. Your shell keeps its \
-working directory between commands and reports it as `cwd`; `cd` into a project to work \
-in it. A path in a project or a worktree links: \
+reasons the subject can't carry. Their own checkout is theirs to commit, so you commit \
+there on no shell, host included, and work there waits for them. The history already \
+there is theirs, so rewriting it (amending a commit you didn't just make, a rebase, a \
+reset, a force-push) waits for them to ask. The platform commits whatever you leave \
+uncommitted when a worktree is reviewed or merged. For work that should stay apart from \
+their working copy (a risky or sprawling change), call `project_open_worktree` and \
+work in the worktree it gives you: only a merge the operator presses reaches their \
+folder. Your shell keeps its working directory between commands and reports it as \
+`cwd`; `cd` into a project to work in it. A path in a project or a worktree links: \
 `[~/projects/api/src/app.py](~/projects/api/src/app.py)` opens that file in the \
 operator's editor, so link a file you point them at. A path in your scratch opens \
 nothing; name it in backticks."""
