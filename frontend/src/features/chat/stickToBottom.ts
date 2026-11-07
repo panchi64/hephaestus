@@ -6,14 +6,11 @@ import { nextPinned } from "./transcriptScrollRules";
 const AT_END_PX = 4;
 
 export interface StickToBottom {
-  /** `ref` for the scrolling container. */
   ref: (el: HTMLDivElement) => void;
-  /** `ref` for the content inside it; its growth is what the follow tracks. */
+  /** `ref` for the content inside the scroller; its growth is what the follow tracks. */
   contentRef: (el: HTMLElement) => void;
   onScroll: () => void;
-  /** Whether the view follows the end. */
   pinned: () => boolean;
-  /** Scroll to the end and follow it again. */
   jump: () => void;
 }
 

@@ -139,8 +139,6 @@ export interface UseOverviewResult {
   refetch: () => void;
 }
 
-/** The overview's capability rows and counts, kept live like the active runs: a VM
- *  going down or a model endpoint recovering shows without a reload. */
 export function useOverview(): UseOverviewResult {
   return useLiveResource(fetchOverview);
 }
@@ -166,10 +164,8 @@ export function useActiveRuns(): UseActiveRunsResult {
   return useLiveResource(fetchActiveRuns);
 }
 
-/** A dashboard read kept fresh three ways: a poll while mounted and visible, a refetch
- *  when the tab regains focus, and a refetch nudged by the notification store — a run
- *  finishing, an approval being needed or the VM going down all arrive as notifications,
- *  so this reuses that stream rather than opening another. */
+/** A dashboard read kept fresh by a poll while visible, a refetch on focus, and a refetch
+ *  on any notification (a run ending, an approval needed, the VM going down). */
 function useLiveResource<T>(fetcher: () => Promise<T>): {
   data: Resource<T>;
   refetch: () => void;
