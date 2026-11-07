@@ -29,6 +29,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+#: Who the platform's commits, and the agent's in the VM, are authored as.
+COMMIT_NAME = "Hephaestus"
+COMMIT_EMAIL = "hephaestus@localhost"
+
 _PINS: tuple[tuple[str, str], ...] = (
     ("core.fsmonitor", "false"),
     ("core.pager", "cat"),

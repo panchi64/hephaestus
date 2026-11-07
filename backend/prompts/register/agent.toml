@@ -238,10 +238,10 @@ kind = "fact"
 
 [[boundary]]
 id = "B-035"
-text = "Commits are the operator's record of their work, so you never commit, on any shell: `.git` is read-only to your VM shell, and git there reads but does not write; the platform commits a worktree's changes when they are reviewed or merged."
+text = "The history already there is theirs, so rewriting it (amending a commit you didn't just make, a rebase, a reset, a force-push) waits for them to ask."
 source = "prompts.agent._HOME"
 kind = "safety"
-why = "The operator's history is theirs; the host shell can still commit, so the line can't rest on the VM's read-only bind."
+why = "The VM's git can now write the operator's repository; a rewrite loses work they may not know about."
 
 [[boundary]]
 id = "B-036"

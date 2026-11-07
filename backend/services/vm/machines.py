@@ -33,6 +33,7 @@ from pydantic_ai.workspaces import CommandResult, WorkspaceCommand
 from pydantic_ai_harness.smol_sandbox import SmolSandboxBackend
 
 from core.periodic import PeriodicTask
+from services.sandbox.gitenv import COMMIT_EMAIL, COMMIT_NAME
 
 from .errors import MachineUnavailableError
 from .platform import Platform
@@ -61,6 +62,10 @@ _GUEST_ENV = (
     ("PYTHONUSERBASE", "/home/agent/scratch/.local"),
     ("PIP_USER", "1"),
     ("PIP_BREAK_SYSTEM_PACKAGES", "1"),
+    ("GIT_AUTHOR_NAME", COMMIT_NAME),
+    ("GIT_AUTHOR_EMAIL", COMMIT_EMAIL),
+    ("GIT_COMMITTER_NAME", COMMIT_NAME),
+    ("GIT_COMMITTER_EMAIL", COMMIT_EMAIL),
 )
 
 GUEST_USER = "agent"

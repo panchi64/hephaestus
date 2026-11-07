@@ -34,20 +34,20 @@ def machine_spec(home: RunHome, allow_hosts: tuple[str, ...] | None) -> MachineS
     """What the conversation's machine mounts and reaches: every place of the home, at
     its path, read-only where the thread may not write it.
 
-    A writable project checkout gets its `.git` bound read-only over it. The agent's sudo
-    can unmount that, so it guards against accidents only; Auto parks VM work in a thread
-    with one (``services/permissions/decide.py``). A worktree's git directory is bound
-    read-only at its host path, where the worktree's `.git` file points.
+    The agent commits its own work, so a checkout's `.git` is as writable as the checkout,
+    and a worktree's git directory is bound at its host path, where the worktree's `.git`
+    file points. A writable `.git/config` or hook can run code under the operator's host
+    git, as the checkout's own scripts can under their host tools; what bounds both is
+    Auto parking VM work in a thread with a writable checkout
+    (``services/permissions/decide.py``).
     """
     binds: list[Bind] = []
     git_dirs: set[Path] = set()
     for m in home.mounts:
         binds.append(Bind(str(m.root), m.place.path, read_only=not m.writable))
-        if m.writable and m.place.kind == "projects" and (m.root / ".git").is_dir():
-            binds.append(Bind(str(m.root / ".git"), f"{m.place.path}/.git", read_only=True))
         if m.git_dir is not None and m.git_dir not in git_dirs:
             git_dirs.add(m.git_dir)
-            binds.append(Bind(str(m.git_dir), str(m.git_dir), read_only=True))
+            binds.append(Bind(str(m.git_dir), str(m.git_dir), read_only=not m.writable))
     scratch = home.mount(SCRATCH)
     if scratch is not None:
         binds.append(Bind(str(scratch.root), SCRATCH_ALIAS, read_only=False))

@@ -23,6 +23,7 @@ from services.projects.repo import (
     branch_for,
     child_branch_for,
     commit_worktree,
+    describe_changes,
     run_git,
 )
 from services.projects.worktree import WorktreeBusyError, WorktreeManager
@@ -456,6 +457,24 @@ class TestMissingDirectory:
 
 
 class TestCommitWorktree:
+    async def test_the_message_names_the_files_it_commits(self, tmp_path: Path):
+        root = await _repo(tmp_path)
+        _ = (root / "hello.txt").write_text("changed\n")
+        _ = (root / "new.py").write_text("x = 1\n")
+
+        assert await commit_worktree(root, root=root) is True
+
+        _code, message, _err = await run_git(root, "log", "-1", "--format=%B", root=root)
+        subject, _, body = message.strip().partition("\n\n")
+        assert subject == "Agent changes: hello.txt, new.py"
+        assert body.splitlines() == ["Changed hello.txt", "Added new.py"]
+
+    def test_a_long_change_list_is_shortened_in_the_subject(self):
+        listing = "".join(f"M\tsrc/f{i}.py\n" for i in range(5))
+        subject, body = describe_changes("Agent changes", listing)
+        assert subject == "Agent changes: f0.py, f1.py, f2.py and 2 more"
+        assert len(body.splitlines()) == 5
+
     async def test_interpreter_caches_never_reach_a_commit(self, tmp_path: Path):
         root = await _repo(tmp_path)
         _ = (root / "hello.txt").write_text("changed\n")

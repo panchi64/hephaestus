@@ -532,7 +532,7 @@ class TestMachineSpec:
         assert "/home/agent/worktrees/app" in targets
         assert spec.allow_hosts is None
 
-    def test_a_worktrees_git_dir_is_bound_read_only_at_its_host_path(self, tmp_path: Path):
+    def test_a_worktrees_git_dir_is_bound_writable_at_its_host_path(self, tmp_path: Path):
         git_dir = tmp_path / "repo" / ".git"
         worktrees = [
             Mount(Place("worktrees", name), tmp_path / name, True, git_dir=git_dir)
@@ -545,7 +545,7 @@ class TestMachineSpec:
         binds = [b for b in spec.binds if b.target == str(git_dir)]
         assert len(binds) == 1
         assert binds[0].source == str(git_dir)
-        assert binds[0].read_only
+        assert not binds[0].read_only
 
     def test_scratch_is_also_bound_at_the_work_alias(self, tmp_path: Path):
         home = _home(tmp_path, [(SCRATCH, True)])
@@ -567,7 +567,7 @@ class TestMachineSpec:
         assert project.read_only is True
         assert scratch.read_only is False
 
-    def test_a_writable_checkout_binds_its_git_dir_read_only_after_it(self, tmp_path: Path):
+    def test_a_checkouts_git_dir_shares_its_checkouts_writability(self, tmp_path: Path):
         home = _home(
             tmp_path, [(Place("projects", "app"), True), (Place("projects", "lib"), False)]
         )
@@ -578,7 +578,6 @@ class TestMachineSpec:
 
         assert targets == [
             ("/home/agent/projects/app", False),
-            ("/home/agent/projects/app/.git", True),
             ("/home/agent/projects/lib", True),
         ]
 

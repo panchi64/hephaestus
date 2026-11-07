@@ -14,7 +14,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from core.config import get_settings
-from services.sandbox.gitenv import GIT_ARG_PINS, git_config_pins
+from services.sandbox.gitenv import (
+    COMMIT_EMAIL,
+    COMMIT_NAME,
+    GIT_ARG_PINS,
+    git_config_pins,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +27,7 @@ logger = logging.getLogger(__name__)
 BRANCH_PREFIX = "heph/"
 
 #: The identity of every commit this layer makes: the chassis committing for the agent.
-AUTHOR = ("-c", "user.name=Hephaestus", "-c", "user.email=hephaestus@localhost")
+AUTHOR = ("-c", f"user.name={COMMIT_NAME}", "-c", f"user.email={COMMIT_EMAIL}")
 
 
 class WorktreeError(Exception):
@@ -180,6 +185,20 @@ _NEVER_STAGED = tuple(
 )
 
 
+_VERBS = {"A": "Added", "M": "Changed", "D": "Deleted", "R": "Renamed", "C": "Copied"}
+
+
+def describe_changes(label: str, name_status: str) -> tuple[str, str]:
+    """A commit subject naming the files ``git diff --name-status`` lists, and a body
+    with one line per file."""
+    rows = [line.split("\t") for line in name_status.splitlines() if "\t" in line]
+    names = [Path(row[-1]).name for row in rows]
+    shown = ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+    subject = f"{label}: {shown}" if shown else label
+    body = "\n".join(f"{_VERBS.get(row[0][:1], row[0])} {row[-1]}" for row in rows)
+    return subject, body
+
+
 async def commit_worktree(path: Path, *, root: Path, message: str | None = None) -> bool:
     """Stage and commit every change in ``path``, a worktree of ``root`` or ``root`` itself,
     except new cache files, or return False if it was clean.
@@ -197,9 +216,9 @@ async def commit_worktree(path: Path, *, root: Path, message: str | None = None)
     clean, _, _ = await run_git(path, "diff", "--cached", "--quiet", root=root)
     if clean == 0:
         return False
-    code, out, err = await run_git(
-        path, *AUTHOR, "commit", "-m", message or "Agent changes", root=root
-    )
+    _, staged, _ = await run_git(path, "diff", "--cached", "--name-status", root=root)
+    subject, body = describe_changes(message or "Agent changes", staged)
+    code, out, err = await run_git(path, *AUTHOR, "commit", "-m", subject, "-m", body, root=root)
     if code != 0:
         logger.warning("worktree: could not commit %s: %s", path, (err or out).strip())
         return False
