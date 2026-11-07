@@ -34,7 +34,6 @@ async def test_statically_marked_tools_are_scopes():
     names = _names(body)
     assert {
         "mail_send",
-        "mail_reply",
         "vault_list_entries",
         "vault_get_entry",
         "skills_edit",
@@ -84,7 +83,7 @@ async def test_ungated_tools_are_not_scopes():
     ungated_names = (
         "files_read_file",
         "mail_read",
-        "mail_list_messages",
+        "mail_list",
         # Long-term memory is the operator's own notes — the recall gate covers content
         # someone else wrote, which this never is.
         "memory_recall",

@@ -173,8 +173,8 @@ async def test_a_revealed_tool_still_arrives_needing_approval():
         return ModelResponse(parts=[TextPart("done")])
 
     _ = await _agent(categories, model=FunctionModel(respond)).run("hi", deps=_deps())
-    assert kinds["mail_send"] == "unapproved"
-    assert kinds["mail_list_messages"] == "function"
+    assert kinds["mail_mark"] == "unapproved"
+    assert kinds["mail_list"] == "function"
 
 
 async def test_a_disabled_tool_never_enters_the_search_corpus():

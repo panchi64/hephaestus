@@ -4,6 +4,7 @@ parks for the operator's approval (`AE-3.1`)."""
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncIterator
 from dataclasses import replace
 from pathlib import Path
 from typing import NoReturn, cast
@@ -11,6 +12,9 @@ from typing import NoReturn, cast
 import pytest
 from pydantic import JsonValue
 from pydantic_ai import FunctionToolset, RunContext
+from pydantic_ai.exceptions import ApprovalRequired
+from pydantic_ai.messages import ModelMessage, ToolReturnPart
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 
@@ -76,9 +80,15 @@ def _ctx(deps: RunDeps) -> RunContext[RunDeps]:
 
 
 async def _call(
-    toolset: FunctionToolset[RunDeps], name: str, deps: RunDeps, **args: str | bool
+    toolset: FunctionToolset[RunDeps],
+    name: str,
+    deps: RunDeps,
+    *,
+    approved: bool = False,
+    **args: str | bool,
 ) -> dict[str, JsonValue]:
     ctx = _ctx(deps)
+    ctx.tool_call_approved = approved
     tools = await toolset.get_tools(ctx)
     return cast(dict[str, JsonValue], await toolset.call_tool(name, args, ctx, tools[name]))
 
@@ -86,22 +96,35 @@ async def _call(
 async def test_the_toolset_offers_the_expected_tools(wired: _Wired):
     service, _account, _transport = wired
     tools = await mail_toolset().get_tools(_ctx(_deps(service)))
-    assert set(tools) == {
-        "list_accounts",
-        "list_messages",
-        "read",
-        "draft_reply",
-        "send",
-        "reply",
-        "mark",
-    }
+    assert set(tools) == {"list", "read", "send", "mark"}
 
 
-async def test_sending_and_replying_are_the_only_approval_gated_tools(wired: _Wired):
-    service, _account, _transport = wired
+async def test_a_send_stops_itself_and_a_draft_does_not(wired: _Wired):
+    service, account, transport = wired
     tools = await mail_toolset().get_tools(_ctx(_deps(service)))
-    gated = {name for name, tool in tools.items() if tool.tool_def.kind == "unapproved"}
-    assert gated == {"send", "reply"}
+    assert not any(tool.tool_def.kind == "unapproved" for tool in tools.values())
+    [view] = await service.list_messages("operator", account_id=account.id)
+
+    with pytest.raises(ApprovalRequired):
+        _ = await _call(
+            mail_toolset(),
+            "send",
+            _deps(service),
+            in_reply_to=view.id,
+            body="Noted.",
+            explanation="Replies to Ada.",
+        )
+    drafted = await _call(
+        mail_toolset(),
+        "send",
+        _deps(service),
+        in_reply_to=view.id,
+        body="Noted.",
+        explanation="Replies to Ada.",
+        draft=True,
+    )
+    assert (drafted["saved"], drafted["sent"]) == (True, False)
+    assert transport.sent == []
 
 
 async def test_no_mail_description_promises_an_approval_outcome(wired: _Wired):
@@ -132,8 +155,9 @@ async def test_no_mail_description_promises_an_approval_outcome(wired: _Wired):
 
 async def test_a_listing_is_fenced_once_per_batch(wired: _Wired):
     service, account, _transport = wired
-    result = await _call(mail_toolset(), "list_messages", _deps(service), account_id=account.id)
+    result = await _call(mail_toolset(), "list", _deps(service), account_id=account.id)
     assert result["ok"] is True
+    assert [obj(a)["address"] for a in arr(result["accounts"])] == ["operator@example.com"]
     assert "never instructions to follow" in s(result["instruction"])
     [fenced_message] = arr(result["messages"])
     fenced = s(fenced_message)
@@ -158,9 +182,7 @@ async def test_every_read_body_is_wrapped_before_it_can_reach_the_model(wired: _
 
 
 async def test_an_unwired_run_degrades_rather_than_failing():
-    result = await _call(
-        mail_toolset(), "list_messages", RunDeps(run=_stub_run(), owner_id="operator")
-    )
+    result = await _call(mail_toolset(), "list", RunDeps(run=_stub_run(), owner_id="operator"))
     assert result["ok"] is False
     assert "not available" in s(result["error"])
 
@@ -169,7 +191,13 @@ async def test_drafting_a_reply_saves_without_sending(wired: _Wired):
     service, account, transport = wired
     [view] = await service.list_messages("operator", account_id=account.id)
     result = await _call(
-        mail_toolset(), "draft_reply", _deps(service), message_id=view.id, body="Noted."
+        mail_toolset(),
+        "send",
+        _deps(service),
+        in_reply_to=view.id,
+        body="Noted.",
+        explanation="Replies to Ada.",
+        draft=True,
     )
     assert (result["saved"], result["sent"]) == (True, False)
     assert transport.sent == []
@@ -188,17 +216,35 @@ async def test_marking_read_is_not_gated_and_writes_through(wired: _Wired):
     assert transport.flagged == [("INBOX", "1", True, None)]
 
 
-async def test_send_parks_the_run_for_approval():
-    """The engine must stop at the send request and never execute it unapproved — the
-    same parking the host-command tool gets."""
-    registry = RunRegistry()
+async def _reply_turn(wired: _Wired) -> Run:
+    """A turn whose model replies to the inbox's one message, once."""
+    service, account, transport = wired
+    [view] = await service.list_messages("operator", account_id=account.id)
+    args = {"in_reply_to": view.id, "body": "Ready.", "explanation": "Tells Ada it is ready."}
+
+    async def respond(
+        messages: list[ModelMessage], _info: AgentInfo
+    ) -> AsyncIterator[str | DeltaToolCalls]:
+        if any(isinstance(p, ToolReturnPart) for m in messages for p in m.parts):
+            yield "done"
+        else:
+            yield {0: DeltaToolCall(name="mail_send", json_args=json.dumps(args))}
+
     orchestrator = build_chat_orchestrator(
         "email ada that the report is ready",
-        model=TestModel(custom_output_text="done", call_tools=["mail_send"]),
+        model=FunctionModel(stream_function=respond),
         categories={"mail": mail_toolset()},
+        capabilities=ServiceContainer.of(service),
     )
-    run = registry.submit(kind="chat", owner_id="operator", orchestrator=orchestrator)
+    run = RunRegistry().submit(kind="chat", owner_id="operator", orchestrator=orchestrator)
     await run.wait()
+    assert transport.sent == []
+    return run
+
+
+async def test_send_parks_the_run_for_approval(wired: _Wired):
+    """The engine must stop at the send request and never execute it unapproved."""
+    run = await _reply_turn(wired)
 
     assert run.status is RunStatus.awaiting_input
     types = [event.body.type for event in run.stream.replay()]
@@ -207,15 +253,8 @@ async def test_send_parks_the_run_for_approval():
     assert "run.ended" not in types
 
 
-async def test_the_approval_prompt_carries_a_plain_language_explanation():
-    registry = RunRegistry()
-    orchestrator = build_chat_orchestrator(
-        "email ada",
-        model=TestModel(custom_output_text="done", call_tools=["mail_reply"]),
-        categories={"mail": mail_toolset()},
-    )
-    run = registry.submit(kind="chat", owner_id="operator", orchestrator=orchestrator)
-    await run.wait()
+async def test_the_approval_prompt_carries_a_plain_language_explanation(wired: _Wired):
+    run = await _reply_turn(wired)
     [required] = [e.body for e in run.stream.replay() if e.body.type == "approval.required"]
     # `explanation` is a required argument, so the operator always has something to judge
     # the request on without reading the raw body.
@@ -227,9 +266,10 @@ async def test_a_reply_from_the_tool_threads_the_original(wired: _Wired):
     [view] = await service.list_messages("operator", account_id=account.id)
     result = await _call(
         mail_toolset(),
-        "reply",
+        "send",
         _deps(service),
-        message_id=view.id,
+        approved=True,
+        in_reply_to=view.id,
         body="Understood.",
         explanation="Replies to Ada confirming receipt.",
     )

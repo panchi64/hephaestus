@@ -53,15 +53,15 @@ def test_a_send_names_who_it_reaches_and_never_what_it_says():
 
 def test_a_reply_names_the_message_and_the_reach_of_it():
     args: dict[str, object] = {
-        "message_id": "m-9",
+        "in_reply_to": "m-9",
         "reply_all": True,
         "body": "secret",
         "explanation": "agrees to Friday",
     }
-    summary = _summary("mail_reply", args)
+    summary = _summary("mail_send", args)
     assert "m-9" in summary and "true" in summary
     assert "secret" not in summary
-    assert _detail("mail_reply", args) == "explanation: agrees to Friday"
+    assert _detail("mail_send", args) == "explanation: agrees to Friday"
 
 
 def test_marking_names_the_message_and_only_the_flags_passed():

@@ -28,15 +28,13 @@ from .services.oauth import OAUTH_CLIENT_SERVICES
 from .tools import mail_toolset
 
 _REACH = {
-    "mail_list_accounts": Reach.READ,
-    "mail_list_messages": Reach.READ,
+    "mail_list": Reach.READ,
     "mail_read": Reach.READ,
-    # Sealed in this installation's own database; the draft never reaches the mail server.
-    "mail_draft_reply": Reach.INSIDE,
+    # A draft is sealed in this installation's own database and reaches no server; a send
+    # stops itself for approval (`tools.py`).
+    "mail_send": Reach.INSIDE,
     # Reversible, and still on the far side of the operator's mail server.
     "mail_mark": Reach.EXIT,
-    "mail_reply": Reach.EXIT,
-    "mail_send": Reach.EXIT,
 }
 
 # The body is in no group: it is pure content, often the operator's own words, and who a
@@ -45,12 +43,7 @@ _REACH = {
 _PROJECTIONS = {
     "mail_send": Projection(
         "Sends an email",
-        identity=("account_id", "to", "cc", "subject"),
-        content=("explanation",),
-    ),
-    "mail_reply": Projection(
-        "Replies to an email",
-        identity=("message_id", "reply_all"),
+        identity=("account_id", "to", "cc", "subject", "in_reply_to", "reply_all", "draft"),
         content=("explanation",),
     ),
     "mail_mark": Projection("Changes an email's flags", identity=("message_id", "seen", "flagged")),
@@ -62,7 +55,7 @@ async def _available(caps: ServiceContainer, owner_id: str) -> bool:
 
     One id off an indexed column — no transport is opened and nothing is decrypted, so
     the question is answerable on every turn and while the app is locked. Without it the
-    seven mail tools ride in every request and each one answers "no account configured",
+    mail tools ride in every request and each one answers "no account configured",
     which costs the model a call to learn what the catalog could have told it for free.
     """
     return await caps.get(MailService).has_accounts(owner_id)
@@ -102,6 +95,7 @@ MANIFEST = FeatureManifest(
     toolsets=(("mail", mail_toolset),),
     available=_available,
     tool_reach=_REACH,
+    gated_tools=frozenset({"mail_send"}),
     projections=_PROJECTIONS,
     personal_categories=frozenset({"mail"}),
     credentials=OAUTH_CLIENT_SERVICES,

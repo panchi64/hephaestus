@@ -18,19 +18,7 @@ export const mailPlugin: BuiltinPluginUi = {
     preparing: "Preparing a mail action",
   },
   tools: {
-    mail_draft_reply: {
-      icon: "pen",
-      label: "Draft reply",
-      keys: ["message_id"],
-      preparing: "Drafting a reply",
-    },
-    mail_list_accounts: {
-      icon: "mail",
-      label: "Mail accounts",
-      noun: ["account", "accounts"],
-      preparing: "Listing the mail accounts",
-    },
-    mail_list_messages: {
+    mail_list: {
       icon: "mail",
       label: "Inbox",
       keys: ["folder", "account_id"],
@@ -49,16 +37,10 @@ export const mailPlugin: BuiltinPluginUi = {
       keys: ["message_id"],
       preparing: "Opening a message",
     },
-    mail_reply: {
-      icon: "send",
-      label: "Reply",
-      keys: ["explanation", "message_id"],
-      preparing: "Writing a reply",
-    },
     mail_send: {
       icon: "send",
       label: "Send mail",
-      keys: ["subject", "to"],
+      keys: ["subject", "to", "explanation"],
       preparing: "Writing an email",
     },
   },

@@ -115,7 +115,7 @@ describe("what came back", () => {
 
   test("a wrapper object is counted by the one list inside it", () => {
     expect(
-      describeToolResult("mail_list_messages", {
+      describeToolResult("mail_list", {
         account_id: "a1",
         messages: [{}, {}, {}, {}],
       }),

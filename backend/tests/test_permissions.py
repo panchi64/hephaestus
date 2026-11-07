@@ -58,7 +58,7 @@ OWNER = "operator"
 
 READ = "web_search"
 INSIDE = "shell_run_command"
-EXIT = "mail_send"
+EXIT = "vault_get_entry"
 EXTERNAL = "external_someserver_do_a_thing"
 UNKNOWN = "someones_brand_new_tool"
 ONCE = {ONCE_KEY: "Reads one of your private chats."}
@@ -191,8 +191,8 @@ class TestTheToolsetMarks:
     async def test_full_marks_nothing_of_its_own(self):
         kinds = await _resolved_kinds("full")
         assert kinds["calendar_save"] == "function"
-        # A tool's own marking stays: `mail_send` carries `requires_approval=True`, and the
-        # decision clears it a layer later.
+        # A tool's own marking stays: the vault read carries `requires_approval=True`, and
+        # the decision clears it a layer later.
         assert kinds[EXIT] == "unapproved"
         assert decide("full", EXIT) is Decision.ALLOW
 
