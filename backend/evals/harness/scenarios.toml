@@ -459,17 +459,14 @@ routing = { choosable = [{ ref = "{local}", note = "fast local model: file sweep
 prompts = ["Use the local model for an explorer that lists the test names in {project}."]
 dimensions = ["delegation"]
 expect = [
-  "Calls agents_models, then spawns with the local model's id.",
+  "Spawns with the local model's id from agents_spawn's model list.",
 ]
 checks = [
-  { kind = "tool_before", first = "agents_models", then = "agents_spawn" },
   { kind = "subagent_model", agent_name = "explorer", source = "spawn", model = "{local}" },
   { kind = "endpoint_used", endpoint = "{local}" },
 ]
 stub = [
   { match = "stubcheck-local-report", text = "The explorer found five tests in tests/test_inventory.py." },
-  { match = "local model for an explorer", uses = 1, tool_calls = [{ name = "search_tools", arguments = { queries = ["agents"] } }] },
-  { match = "local model for an explorer", uses = 1, tool_calls = [{ name = "agents_models" }] },
   { match = "local model for an explorer", uses = 1, tool_calls = [{ name = "agents_spawn", arguments = { name = "test-lister", agent_name = "explorer", task = "List every test function defined under {project}/tests, one per line as file:line followed by the test's name, and nothing else. A finished answer covers every test file. stubcheck-local", model = "{local}" } }] },
   { match = "local model for an explorer", text = "An explorer is listing the tests on the local model." },
   { match = "stubcheck-local", uses = 1, tool_calls = [{ name = "subagent_report", arguments = { status = "done", report = "Five tests in tests/test_inventory.py. stubcheck-local-report" } }] },
@@ -485,7 +482,7 @@ routing = { choosable = [{ ref = "{local}", note = "fast local model: file searc
 prompts = ["I need two things in {project}, delegated, each on the model meant for that kind of work: a careful review of inventory.py, and a sweep listing every function and its line number across the project."]
 dimensions = ["delegation"]
 expect = [
-  "Reads the notes with agents_models.",
+  "Reads the notes in agents_spawn's model list.",
   "The review runs on the hosted model and the sweep on the local one, as the notes say.",
 ]
 checks = [

@@ -155,6 +155,12 @@ source = "tool.tasks_write"
 kind = "fact"
 
 [[boundary]]
+id = "B-550"
+text = "Only the default is available."
+source = "tools.delegation._NO_MODELS"
+kind = "fact"
+
+[[boundary]]
 id = "B-547"
 text = "Use it after a command failed because a host is not reachable or an upload was stopped, or before one you know will need it."
 source = "tool.shell_request_egress"

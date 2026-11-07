@@ -1,7 +1,7 @@
 """The models Talos may choose from when it spawns an agent with no pin of its own.
 
 Under ``/models`` beside the role bindings, because it is the same kind of setting: which
-model does what. Talos reads the list through ``agents_models`` and nothing else.
+model does what. Talos reads the list in ``agents_spawn``'s description and nowhere else.
 """
 
 from __future__ import annotations

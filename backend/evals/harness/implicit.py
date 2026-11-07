@@ -16,7 +16,8 @@ from .evidence import Evidence
 
 type CheckKind = Literal["platform", "behavior"]
 
-_READ = "agents_read"
+_READ = "agents_list"
+_NAMED = re.compile(r'"name":\s*"')
 _PAGED = re.compile(r'"start":\s*[1-9]')
 
 
@@ -56,7 +57,10 @@ def implicit(evidence: Evidence) -> list[CheckResult]:
     waiting = [a.handle for a in evidence.subagents if a.status == "blocked"]
     silent = [a.handle for a in evidence.subagents if a.error == NO_REPORT]
     # A later page of one long report is reading it, not checking on the agent.
-    reads = sum(t.name == _READ and not _PAGED.search(t.args) for t in evidence.tools("parent"))
+    reads = sum(
+        t.name == _READ and bool(_NAMED.search(t.args)) and not _PAGED.search(t.args)
+        for t in evidence.tools("parent")
+    )
     polling = (
         [f"{reads} reads of {len(evidence.subagents)} sub-agents"]
         if reads > max(1, len(evidence.subagents))
@@ -70,5 +74,5 @@ def implicit(evidence: Evidence) -> list[CheckResult]:
         _implicit("every sub-agent reported", silent),
         _implicit("a title was produced", [] if evidence.title else ["no title"]),
         _implicit("no sub-agent left waiting on its parent", waiting, kind="behavior"),
-        _implicit("no polling with agents_read", polling, kind="behavior"),
+        _implicit("no polling with agents_list", polling, kind="behavior"),
     ]

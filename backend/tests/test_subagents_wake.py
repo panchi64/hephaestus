@@ -877,8 +877,8 @@ class TestLargeReports:
             assert "THE-MIDDLE" not in prompt
             assert len(prompt) < limit + 1_000
             assert "characters omitted" in prompt
-            assert "read the full report with `agents_read migrate-schema`" in prompt
-            read = _tool(app, "read")
+            assert "read the full report with `agents_list` (name `migrate-schema`)" in prompt
+            read = _tool(app, "list")
             pages: list[str] = []
             start = 0
             while True:
@@ -911,5 +911,5 @@ class TestLargeReports:
 
             prompt = _prompt(composed[0])
             assert "short and complete" in prompt
-            assert "agents_read" not in prompt
+            assert "read the full report" not in prompt
             await _drain(app)

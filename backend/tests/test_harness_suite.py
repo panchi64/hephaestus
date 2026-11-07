@@ -86,7 +86,7 @@ def test_a_stub_reply_fills_tokens_and_numbers_its_calls() -> None:
             "match": "look at {project}",
             "tool_calls": [
                 {"name": "agents_spawn", "arguments": {"model": "{local}", "task": "{project}"}},
-                {"name": "agents_models"},
+                {"name": "agents_list"},
             ],
         }
     )

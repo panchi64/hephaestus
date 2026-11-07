@@ -339,7 +339,8 @@ class TestWhatTheModelActuallySees:
         # The overwhelmingly common case. The description has to come out byte-identical,
         # or every request of every turn pays a fresh prefix for a rewrite that changed
         # nothing.
-        assert tools["spawn"].tool_def.description == spawn_description(builtin_roster())
+        expected = spawn_description(builtin_roster(), "Only the default is available.")
+        assert tools["spawn"].tool_def.description == expected
 
     def test_the_catalog_the_operator_reads_is_not_per_run(self):
         # The settings surface enumerates `.tools`, which has no run to resolve. A wrapper
@@ -353,8 +354,6 @@ class TestWhatTheModelActuallySees:
             "merge",
             "discard",
             "list",
-            "models",
-            "read",
             "stop",
         }
 

@@ -105,7 +105,7 @@ why = "The operator wants sub-agents used to keep the main context small."
 
 [[boundary]]
 id = "B-015"
-text = "`agents_models` settles which models you may choose; when it offers none, the default is the choice and there is nothing to ask."
+text = "`agents_spawn` lists the models you may choose; when it lists none, the default is the choice and there is nothing to ask."
 source = "prompts.agent._AGENTS"
 kind = "fact"
 

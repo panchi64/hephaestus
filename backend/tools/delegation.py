@@ -20,7 +20,6 @@ from pydantic_ai.toolsets import ToolsetTool, WrapperToolset
 
 from core.config import get_settings
 from core.diagnostics import render_tool_error
-from core.exceptions import DegradedCapabilityError, NotFoundError
 from services.agent_models import AgentModels, ChoosableModel
 from services.agents import (
     AgentDefinition,
@@ -70,10 +69,13 @@ do, where to start, and what a finished answer looks like.
 `worktree` gives it its own branch and worktree of your project; its work waits there for
 you to review, fix, and `agents_merge` or discard.
 
-`model` runs it on another model, by an id from `agents_models`. Leave it unset unless the
-brief clearly calls for a model the operator meant for such work: unset, it runs on its
-default. An agent the operator pinned to a model always runs on that one.
+`model` runs it on another model. {models} Leave it unset unless the brief clearly calls
+for a model the operator meant for such work: unset, it runs on its default. An agent the
+operator pinned to a model always runs on that one.
 """
+
+#: The models sentence when nothing is offered, the static catalog's wording too.
+_NO_MODELS = "Only the default is available."
 
 
 def add_delegation_tools(toolset: FunctionToolset[RunDeps]) -> None:
@@ -138,57 +140,8 @@ def add_delegation_tools(toolset: FunctionToolset[RunDeps]) -> None:
             "detail": "Running on its own; its report will reach you." + renamed,
         }
 
-    spawn.__doc__ = spawn_description(delegable(builtin_roster()))
+    spawn.__doc__ = spawn_description(delegable(builtin_roster()), _NO_MODELS)
     _ = toolset.add_function(spawn, name=SPAWN_TOOL)
-
-    @toolset.tool(name="models")
-    async def models(ctx: RunContext[RunDeps]) -> dict[str, object]:
-        """The models the operator lets you choose for an agent you spawn, each with what
-        they meant it for (`use_for`), and which agents are pinned to a model of their own.
-        Pass a model's `id` as `agents_spawn`'s `model`."""
-        registry = ctx.deps.caps.get_optional(ModelRegistry)
-        settings = ctx.deps.caps.get_optional(AgentModels)
-        if registry is None or settings is None:
-            return {"choice_offered": False, "detail": _UNAVAILABLE}
-        owner_id = ctx.deps.owner_id
-        roster = sorted(delegable(await run_roster(ctx)).items())
-        pinned = [(name, agent) for name, agent in roster if is_pinned(agent)]
-        # Each lookup may ask a provider for its limits, so they run together.
-        offers, default, pins = await asyncio.gather(
-            offered(registry, settings, owner_id),
-            _label(registry, owner_id, "subagent"),
-            asyncio.gather(*(_label(registry, owner_id, "main", agent) for _, agent in pinned)),
-        )
-        pinned_to = {name: pin for (name, _), pin in zip(pinned, pins, strict=True)}
-        agents: list[dict[str, object]] = [
-            {"name": name, "pinned_to": pinned_to[name] or "an unavailable model"}
-            if name in pinned_to
-            else {"name": name, "default": default or "your own model"}
-            for name, _ in roster
-        ]
-        return {
-            "choice_offered": bool(offers),
-            "models": [
-                {
-                    "id": offer.id,
-                    "use_for": offer.entry.note,
-                    "provider": offer.provider,
-                    "local": offer.local,
-                    "context_window": offer.context_window,
-                    "vision": offer.vision,
-                }
-                for offer in offers
-            ],
-            "agents": agents,
-            **(
-                {}
-                if offers
-                else {
-                    "detail": "The operator has listed no models to choose, so each agent's "
-                    + "default is their choice: spawn now without `model`."
-                }
-            ),
-        }
 
     @toolset.tool(name="message")
     async def message(ctx: RunContext[RunDeps], to: str, text: str) -> dict[str, object]:
@@ -226,14 +179,31 @@ def add_delegation_tools(toolset: FunctionToolset[RunDeps]) -> None:
         return await discard_child(ctx, name)
 
     @toolset.tool(name="list")
-    async def list_agents(ctx: RunContext[RunDeps]) -> dict[str, object]:
-        """Every agent of your tree: who spawned it, whether it is still working, and the
-        worktree of each you spawned into one. Check it before concluding while agents you
-        spawned are still out."""
+    async def list_agents(
+        ctx: RunContext[RunDeps], name: str | None = None, start: int = 0
+    ) -> dict[str, object]:
+        """Lists the agents in this conversation's tree with their status, or, with `name`,
+        one agent's status and full report, or its latest answer while it works. Reports
+        arrive on their own; use this when the operator asks about an agent or you need a
+        report again.
+
+        Args:
+            name: An agent's handle or callsign, for its report.
+            start: Where to resume a long report: the `next_start` of the previous page.
+        """
         launcher = ctx.deps.caps.get_optional(SubagentLauncher)
         if launcher is None:
             return {"available": False, "detail": _UNAVAILABLE}
         conversation_id = ctx.deps.conversation_id or ""
+        if name is not None:
+            try:
+                view = await launcher.read(ctx.deps.owner_id, conversation_id, name)
+            except SubagentUnavailableError as exc:
+                raise ModelRetry(f"could not read {name!r}:\n{exc}") from exc
+            return {
+                **_paged(_read_out(view), start),
+                **(await worktree_paths(ctx)).get(view.handle, {}),
+            }
         views = await launcher.tree(ctx.deps.owner_id, conversation_id)
         handles = {view.conversation_id: view.handle for view in views}
         opened = await worktree_paths(ctx)
@@ -256,22 +226,6 @@ def add_delegation_tools(toolset: FunctionToolset[RunDeps]) -> None:
             ],
         }
 
-    @toolset.tool(name="read")
-    async def read(ctx: RunContext[RunDeps], name: str, start: int = 0) -> dict[str, object]:
-        """An agent of your tree: its status and report, or its latest answer while it works.
-        A long report comes in pages: pass `next_start` as `start`."""
-        launcher = ctx.deps.caps.get_optional(SubagentLauncher)
-        if launcher is None:
-            return {"available": False, "detail": _UNAVAILABLE}
-        try:
-            view = await launcher.read(ctx.deps.owner_id, ctx.deps.conversation_id or "", name)
-        except SubagentUnavailableError as exc:
-            raise ModelRetry(f"could not read {name!r}:\n{exc}") from exc
-        return {
-            **_paged(_read_out(view), start),
-            **(await worktree_paths(ctx)).get(view.handle, {}),
-        }
-
     @toolset.tool(name="stop")
     async def stop(ctx: RunContext[RunDeps], name: str) -> dict[str, object]:
         """Stop an agent you spawned, or one below it, and everything it spawned. Each
@@ -286,9 +240,25 @@ def add_delegation_tools(toolset: FunctionToolset[RunDeps]) -> None:
         return {"stopped": stopped}
 
 
-def spawn_description(roster: Mapping[str, AgentDefinition]) -> str:
-    """What the model is told it may spawn, for one roster."""
-    return _SPAWN_DOC.format(roster=describe_roster(roster))
+def spawn_description(roster: Mapping[str, AgentDefinition], models: str) -> str:
+    """What the model is told it may spawn, for one roster and one sentence of models."""
+    return _SPAWN_DOC.format(roster=describe_roster(roster), models=models)
+
+
+async def _models_sentence(ctx: RunContext[RunDeps]) -> str:
+    """The models the operator lets this run choose for an agent, with what each is for."""
+    registry = ctx.deps.caps.get_optional(ModelRegistry)
+    settings = ctx.deps.caps.get_optional(AgentModels)
+    if registry is None or settings is None:
+        return _NO_MODELS
+    offers = await offered(registry, settings, ctx.deps.owner_id)
+    if not offers:
+        return _NO_MODELS
+    listed = "; ".join(
+        f"`{offer.id}`" + (f" ({offer.entry.note})" if offer.entry.note else "")
+        for offer in offers
+    )
+    return f"It picks from: {listed}."
 
 
 @dataclass
@@ -313,7 +283,8 @@ class ProjectRoster(WrapperToolset[RunDeps]):
         tool = tools.get(SPAWN_TOOL)
         if tool is None:
             return tools
-        described = spawn_description(await run_roster(ctx))
+        roster, models = await asyncio.gather(run_roster(ctx), _models_sentence(ctx))
+        described = spawn_description(roster, models)
         if described == tool.tool_def.description:
             # Identical object, so the request's prefix stays byte-for-byte stable.
             return tools
@@ -366,23 +337,6 @@ async def _requested_model(
         return pick(agent, model, offers)
     except UnpickableModelError as exc:
         raise ModelRetry(render_tool_error(exc.problem, hints=[exc.hint])) from exc
-
-
-async def _label(
-    registry: ModelRegistry, owner_id: str, role: str, agent: AgentDefinition | None = None
-) -> str | None:
-    """``<endpoint name>/<model>`` a role or an agent's pin resolves to; None when it
-    resolves to nothing."""
-    try:
-        specs = await registry.resolve_specs(
-            role,
-            owner_id=owner_id,
-            override_endpoint_id=agent.endpoint_id if agent is not None else None,
-            override_model=agent.model if agent is not None else None,
-        )
-    except DegradedCapabilityError, NotFoundError:
-        return None
-    return f"{specs[0].name}/{specs[0].model}"
 
 
 def _parent(ctx: RunContext[RunDeps]) -> SubagentParent:

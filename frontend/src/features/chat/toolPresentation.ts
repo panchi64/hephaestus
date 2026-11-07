@@ -141,12 +141,6 @@ export const TOOLS: Record<string, ToolEntry> = {
     label: "List agents",
     preparing: "Listing the sub-agents",
   },
-  agents_read: {
-    icon: "users",
-    label: "Check agent",
-    keys: ["name"],
-    preparing: "Checking on a sub-agent",
-  },
   agents_stop: {
     icon: "stop",
     label: "Stop agent",

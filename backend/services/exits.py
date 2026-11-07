@@ -84,8 +84,6 @@ _CORE: Mapping[Reach, frozenset[str]] = {
             "shell_check_command",
             "skills_open",
             "agents_list",
-            "agents_models",
-            "agents_read",
             "subagent_report",
             "settings_read",
             "web_fetch",

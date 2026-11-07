@@ -401,7 +401,7 @@ def _preview(summary: str, handle: str, limit: int) -> str:
         return summary
     return (
         f"{shown}\n\n"
-        + f"This report is long: read the full report with `agents_read {handle}`, "
+        + f"This report is long: read the full report with `agents_list` (name `{handle}`), "
         + "passing each page's `next_start` as `start` for the next."
     )
 
