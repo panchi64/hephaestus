@@ -3,8 +3,8 @@
 A thread that writes a project's folder (with a lease, or because it was started in it)
 edits the operator's working copy directly. The first time a turn changes a file, the file
 is recorded as it was before that turn, so the operator can put it back: all the way to
-before the thread's first change, or to before any one turn. Only the file tools record;
-a shell command writes through the VM's live mount and is left to git. Directories are
+before the thread's first change, or to before any one turn. Only the file tools record
+here; a turn's shell writes are covered by its checkpoint (``checkpoints.py``). Directories are
 recorded only as the folders a new file needed, which putting it back removes when empty.
 
 A file is put back only if it still holds what the thread left: one the operator, or

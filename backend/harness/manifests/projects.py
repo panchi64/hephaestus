@@ -22,7 +22,9 @@ from routes import host as host_routes
 from routes import projects as project_routes
 from routes import worktrees as worktree_routes
 from routes.deps import OPERATOR_ID
+from runs import Run
 from services.home.changes import ThreadChanges
+from services.home.checkpoints import Checkpoints
 from services.home.leases import WriteLeases
 from services.projects import ProjectStore, WorktreeManager
 from services.projects.legacy_branches import rename_legacy_branches
@@ -42,11 +44,17 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     worktrees = WorktreeManager(ctx.settings.worktrees_dir)
     leases = WriteLeases(ctx.engine, ttl_s=ctx.settings.approval_grant_ttl_s)
     changes = ThreadChanges(ctx.engine, ctx.vault)
+    checkpoints = Checkpoints(ctx.settings.volume_dir / "checkpoints")
+
+    async def finish_turn(run: Run, _watched: bool) -> None:
+        await checkpoints.finish(run.id)
+
     _ = ctx.lifecycle.track("projects.legacy_branches", _rename_branches(store, ctx.vault))
     return FeatureRuntime(
-        services=(store, worktrees, leases, changes),
-        capabilities=(store, worktrees, leases, changes),
+        services=(store, worktrees, leases, changes, checkpoints),
+        capabilities=(store, worktrees, leases, changes, checkpoints),
         state={"projects": store, "worktrees": worktrees},
+        run_terminal=(finish_turn,),
     )
 
 

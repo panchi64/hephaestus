@@ -23,7 +23,6 @@ from services.approval_grants import ApprovalGrantStore, GrantInfo, covered_by_g
 from services.home.table import RunHome
 from services.permissions import (
     AUTO_KEY,
-    EGRESS_TOOL,
     AutoOutcome,
     Decision,
     auto_decision,
@@ -216,12 +215,9 @@ def _by_level(
 async def auto_batch(
     deps: RunDeps, calls: Sequence[ToolCallPart], grants: Sequence[GrantInfo]
 ) -> dict[str, AutoOutcome]:
-    """Auto's answer for every call the level sent to it, by ``tool_call_id``. The VM facts
-    are read once for the batch, and an egress request anywhere in it counts as network for
-    all of it, since it would open the network before the commands run."""
-    env = await auto_env(
-        deps, egress_requested=any(call.tool_name == EGRESS_TOOL for call in calls)
-    )
+    """Auto's answer for every call the level sent to it, by ``tool_call_id``, with the VM
+    facts read once for the batch."""
+    env = await auto_env(deps)
     return {
         call.tool_call_id: auto_decision(
             call.tool_name,

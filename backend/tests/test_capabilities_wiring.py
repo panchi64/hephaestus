@@ -21,6 +21,7 @@ import pkgutil
 from pathlib import Path
 
 from routes.deps import app_state
+from services.home.git_watch import NestedRepoGuard
 from services.plugins import PluginRuntime
 from services.vm import ConversationMachines, Previews
 from tests._helpers import client_app
@@ -35,6 +36,7 @@ _CONDITIONAL = {
     ConversationMachines,
     Previews,
     PluginRuntime,
+    NestedRepoGuard,
 }
 
 

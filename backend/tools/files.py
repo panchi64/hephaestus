@@ -52,7 +52,14 @@ from .briefing import with_brief
 from .deps import RunDeps
 from .describe import registered_tools
 from .harness_events import attributable
-from .home import change_log, lease, may_lease, resolve_run_home, unmounted_project
+from .home import (
+    change_log,
+    checkpoint,
+    lease,
+    may_lease,
+    resolve_run_home,
+    unmounted_project,
+)
 from .run_home import home_of
 from .spill import UNTRUSTED_SUFFIX, is_untrusted_spill
 from .workspace import unavailable
@@ -151,6 +158,7 @@ class _HomeFiles(WrapperToolset[RunDeps]):
         located = home.locate(path) if isinstance(path, str) else None
         log = change_log(ctx.deps) if name in _FILE_WRITES and located is not None else None
         if log is not None and located is not None:
+            await checkpoint(ctx.deps, [located[0]])
             await log.before(located[0], [located[1]])
         # Only a write inside a mount is returned with its diff, so no other is read for one.
         diffed = name in _FILE_WRITES and located is not None and isinstance(path, str)

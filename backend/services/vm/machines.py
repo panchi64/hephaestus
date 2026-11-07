@@ -12,8 +12,8 @@ machine left idle is deleted; the host folders it mounted keep everything it wro
 
 Commands run as ``agent``, an account made at boot with the uid and gid of the host user
 who owns the mounted folders, so a file in a mount has the same owner on both sides and
-tools that check ownership (git's ``safe.directory``) accept it. ``sudo`` covers system
-work.
+tools that check ownership (git's ``safe.directory``) accept it. It has no root; ``sudo
+apt-install <name>`` installs system packages (``vm/apt-install``).
 """
 
 from __future__ import annotations
@@ -181,6 +181,7 @@ class ConversationMachines:
         self._slots: dict[str, _Slot] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._end_hooks: list[Callable[[str], None]] = []
+        self._start_hooks: list[Callable[[str, MachineSpec], None]] = []
         self._reaper: PeriodicTask = PeriodicTask(
             "vm-reaper", interval_s=reap_interval_s, work=self.sweep, logger=logger
         )
@@ -206,6 +207,11 @@ class ConversationMachines:
     def on_end(self, hook: Callable[[str], None]) -> None:
         """Call ``hook`` with the key of every machine that is deleted or restarted."""
         self._end_hooks.append(hook)
+
+    def on_start(self, hook: Callable[[str, MachineSpec], None]) -> None:
+        """Call ``hook`` with the key and spec of every machine that boots, after its end
+        hooks if it restarted."""
+        self._start_hooks.append(hook)
 
     async def start(self) -> None:
         await self._delete_orphans()
@@ -290,6 +296,11 @@ class ConversationMachines:
             slot = _Slot(spec=spec, machine=machine, last_used=time.monotonic())
             slot.idle.set()
             self._slots[key] = slot
+            for hook in self._start_hooks:
+                try:
+                    hook(key, spec)
+                except Exception:  # one listener must not keep the machine from starting
+                    logger.exception("vm: a start hook failed for %s", key)
             return slot
 
     async def _make_room(self) -> None:

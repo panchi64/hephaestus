@@ -24,13 +24,15 @@ fi
 
 # The browser and search users run the shared services. Agent commands run as `agent`, an
 # account each conversation machine makes at boot with the host owner's uid
-# (`services/vm/machines.py`); sudo is its way to system work such as apt.
+# (`services/vm/machines.py`). It has no root: a root shell could unmount the read-only
+# binds over a checkout's `.git`. `apt-install` is the one command sudo runs for it.
 for spec in browser:1101 searxng:1102; do
     id -u "${spec%%:*}" >/dev/null 2>&1 ||
         useradd --create-home --uid "${spec##*:}" --shell /bin/bash "${spec%%:*}"
 done
 install -d -m 0755 /opt/hephaestus /home/agent
-printf 'agent ALL=(ALL) NOPASSWD:ALL\n' > /etc/sudoers.d/agent
+install -o root -g root -m 0755 /out/apt-install /usr/local/sbin/apt-install
+printf 'agent ALL=(root) NOPASSWD: /usr/local/sbin/apt-install\n' > /etc/sudoers.d/agent
 chmod 0440 /etc/sudoers.d/agent
 visudo -cf /etc/sudoers.d/agent
 # Chromium serves CDP on loopback only, so the services machine relays it outward.

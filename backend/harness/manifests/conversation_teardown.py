@@ -10,6 +10,7 @@ from services.conversations import ConversationStore
 from services.conversations.teardown import ConversationTeardown
 from services.egress import EgressPolicy
 from services.home.changes import ThreadChanges
+from services.home.checkpoints import Checkpoints
 from services.home.scratch import ScratchDirs
 from services.notifications import NotificationService
 from services.plan_mode import PlanMode
@@ -40,6 +41,7 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
         egress=services.get(EgressPolicy),
         subagent_records=services.get_optional(SubagentStore),
         changes=services.get_optional(ThreadChanges),
+        checkpoints=services.get_optional(Checkpoints),
         inbox_dispatcher=services.get_optional(InboxDispatcher),
         sandbox=services.get_optional(ScratchDirs),
         browser=services.get_optional(BrowserSessionManager),

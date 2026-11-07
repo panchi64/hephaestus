@@ -729,7 +729,7 @@ kind = "fact"
 
 [[boundary]]
 id = "B-519"
-text = "This command was not run: the conversation's VM changed after Auto cleared it (it became unavailable, gained hosts beyond its defaults, or mounted a writable checkout)."
+text = "This command was not run: the conversation's VM became unavailable or its workspace busy after Auto cleared it."
 source = "tools.home_workspace.ENV_CHANGED"
 kind = "fact"
 

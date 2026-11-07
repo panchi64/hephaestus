@@ -98,8 +98,6 @@ VM_SHELL_TOOLS = frozenset({"shell_run_command", "shell_start_command"})
 #: the VM before running a call Auto cleared (``tools/home_workspace.still_bounded``).
 VM_TOOLS = VM_SHELL_TOOLS | {"code_execute"}
 HOST_TOOLS = frozenset({"shell_run_on_host"})
-#: The request to open the VM's network to more hosts.
-EGRESS_TOOL = "code_request_egress"
 
 #: The deferral metadata key a parked Auto call's reason is written under.
 AUTO_KEY = "auto"
@@ -110,16 +108,8 @@ class AutoEnv:
     """The facts about the conversation's VM that Auto's rule reads, taken once per batch."""
 
     vm_up: bool
-    #: The VM reaches nothing past the configured default hosts (package registries and
-    #: source hosts): this conversation holds no egress grant of its own and the batch asks
-    #: for none. Those defaults can carry an upload (a push to GitHub); the operator chose
-    #: to accept that so ordinary installs and clones run at Auto.
-    default_hosts_only: bool
     #: The thread's home could be read; without it nothing says what the VM mounts.
     home_known: bool
-    #: The home mounts an operator's own checkout writable. The agent has sudo in the guest,
-    #: so it can rewrite its `.git`, which their next host commit runs: the VM is no fence there.
-    writable_checkout: bool
 
 
 @dataclass(frozen=True)
@@ -150,10 +140,11 @@ def environment_clears(tool: str, env: AutoEnv) -> tuple[bool, str]:
     """Whether the environment alone bounds a call to ``tool``, and why or why not. The
     reason is a clause the operator's card reads after "Auto asked because".
 
-    A classified read changes nothing. VM work is bounded by the VM's mounts and its
-    network, so it clears exactly when the VM is up, reaches only the default hosts, and
-    holds no writable checkout. Only a classified name reads as a read: an unknown one
-    resolves to the class that reaches furthest (``tool_sensitivity``).
+    A classified read changes nothing. VM work is bounded by the VM, so it clears when the
+    VM is up and the thread's home is known: the guest has no root, a checkout's `.git`
+    control files are watched and restored (``services/home/git_watch.py``), and each turn
+    is checkpointed. Only a classified name reads as a read: an unknown one resolves to the
+    class that reaches furthest (``tool_sensitivity``).
     """
     if classified(tool) and sensitivity_of(tool) is Sensitivity.READ:
         return True, "it only reads"
@@ -163,10 +154,6 @@ def environment_clears(tool: str, env: AutoEnv) -> tuple[bool, str]:
         return False, "it acts outside the VM"
     if not env.vm_up:
         return False, "the VM is unavailable"
-    if not env.default_hosts_only:
-        return False, "the VM can reach hosts beyond its defaults"
     if not env.home_known:
         return False, "this thread's workspace is busy or missing"
-    if env.writable_checkout:
-        return False, "this thread's own checkout is writable"
     return True, "it runs in the VM"

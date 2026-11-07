@@ -41,19 +41,8 @@ OWNER = "operator"
 CONV = "conv-1"
 
 
-def _env(
-    *,
-    vm_up: bool = True,
-    default_hosts_only: bool = True,
-    home_known: bool = True,
-    writable_checkout: bool = False,
-) -> AutoEnv:
-    return AutoEnv(
-        vm_up=vm_up,
-        default_hosts_only=default_hosts_only,
-        home_known=home_known,
-        writable_checkout=writable_checkout,
-    )
+def _env(*, vm_up: bool = True, home_known: bool = True) -> AutoEnv:
+    return AutoEnv(vm_up=vm_up, home_known=home_known)
 
 
 OFFLINE = _env()
@@ -61,16 +50,14 @@ OFFLINE = _env()
 
 class TestTheRule:
     @pytest.mark.parametrize("tool", ["shell_run_command", "shell_start_command", "code_execute"])
-    def test_vm_work_clears_while_the_vm_is_up_contained_and_holds_no_checkout(self, tool: str):
+    def test_vm_work_clears_while_the_vm_is_up_and_the_home_known(self, tool: str):
         assert environment_clears(tool, OFFLINE) == (True, "it runs in the VM")
 
     @pytest.mark.parametrize(
         ("env", "reason"),
         [
             (_env(vm_up=False), "the VM is unavailable"),
-            (_env(default_hosts_only=False), "the VM can reach hosts beyond its defaults"),
             (_env(home_known=False), "this thread's workspace is busy or missing"),
-            (_env(writable_checkout=True), "this thread's own checkout is writable"),
         ],
     )
     def test_vm_work_parks_when_the_vm_is_no_fence(self, env: AutoEnv, reason: str):
@@ -83,7 +70,7 @@ class TestTheRule:
         assert environment_clears("external_x_read", OFFLINE) == (False, "it acts outside the VM")
 
     def test_a_classified_read_clears_wherever_the_vm_stands(self):
-        down = _env(vm_up=False, default_hosts_only=False, writable_checkout=True)
+        down = _env(vm_up=False, home_known=False)
         assert environment_clears("browse_navigate", down) == (True, "it only reads")
 
     def test_a_grant_clears_what_the_environment_does_not(self):
@@ -167,7 +154,7 @@ LS = _call("shell_run_command", "ls src")
 
 
 class TestTheGate:
-    async def test_vm_work_runs_while_the_vm_reaches_only_its_default_hosts(
+    async def test_vm_work_runs_while_the_vm_is_up(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ):
         _ = install_fake_smol(monkeypatch)
@@ -184,7 +171,7 @@ class TestTheGate:
         assert all(isinstance(settled[c.tool_call_id], EnvApproved) for c in calls)
         assert deps.env_cleared == {"c1", "c2", "c3"}
 
-    async def test_vm_work_parks_with_its_reason_once_the_conversation_has_more_hosts(
+    async def test_vm_work_runs_after_the_conversation_gains_hosts(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ):
         _ = install_fake_smol(monkeypatch)
@@ -192,32 +179,8 @@ class TestTheGate:
         policy = egress_policy(("pypi.org",))
         deps = _deps(_machines(await ready_platform(tmp_path)), policy)
         _ = await policy.allow(deps.scratch_key, ["example.com"])
-        _, manual, metadata = await _settle(deps, [LS])
-        assert manual == [LS]
-        assert metadata["c1"][AUTO_KEY] == "the VM can reach hosts beyond its defaults"
-
-    async def test_a_granted_default_host_is_not_more_network(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ):
-        _ = install_fake_smol(monkeypatch)
-        _home(monkeypatch, tmp_path)
-        policy = egress_policy(("pypi.org",))
-        deps = _deps(_machines(await ready_platform(tmp_path)), policy)
-        _ = await policy.allow(deps.scratch_key, ["pypi.org"])
         _, manual, _ = await _settle(deps, [LS])
         assert manual == []
-
-    async def test_an_egress_request_in_the_batch_counts_as_network(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ):
-        _ = install_fake_smol(monkeypatch)
-        _home(monkeypatch, tmp_path)
-        deps = _deps(_machines(await ready_platform(tmp_path)), egress_policy(()))
-        egress = ToolCallPart(
-            tool_name="code_request_egress", args={"domains": ["pypi.org"]}, tool_call_id="c2"
-        )
-        _, manual, _ = await _settle(deps, [LS, egress])
-        assert LS in manual
 
     async def test_vm_work_parks_without_a_vm(self, tmp_path: Path):
         down = _machines(Platform(GuestImage(tmp_path / "images")))
@@ -225,15 +188,14 @@ class TestTheGate:
         assert manual == [LS]
         assert metadata["c1"][AUTO_KEY] == "the VM is unavailable"
 
-    async def test_vm_work_parks_in_a_thread_with_a_writable_checkout(
+    async def test_vm_work_runs_in_a_thread_with_a_writable_checkout(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ):
         _ = install_fake_smol(monkeypatch)
         _home(monkeypatch, tmp_path, checkout=True)
         deps = _deps(_machines(await ready_platform(tmp_path)), egress_policy(()))
-        _, manual, metadata = await _settle(deps, [LS])
-        assert manual == [LS]
-        assert metadata["c1"][AUTO_KEY] == "this thread's own checkout is writable"
+        settled, manual, _ = await _settle(deps, [LS])
+        assert manual == [] and isinstance(settled["c1"], EnvApproved)
 
     async def test_a_command_grant_clears_a_host_command_and_no_other(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -269,15 +231,18 @@ def _ctx(deps: RunDeps, call_id: str) -> RunContext[RunDeps]:
 
 
 class TestTheExecutionCheck:
-    async def test_a_cleared_call_does_not_run_once_the_vm_can_reach_a_host(
+    async def test_a_cleared_call_does_not_run_once_the_workspace_is_busy(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ):
         _ = install_fake_smol(monkeypatch)
         _home(monkeypatch, tmp_path)
-        policy = egress_policy(())
-        deps = _deps(_machines(await ready_platform(tmp_path)), policy)
+        deps = _deps(_machines(await ready_platform(tmp_path)), egress_policy(()))
         _ = await _settle(deps, [LS])
-        _ = await policy.allow(deps.scratch_key, ["pypi.org"])
+
+        async def busy(_deps: RunDeps) -> RunHome:
+            raise WorktreeBusyError("held by another thread")
+
+        monkeypatch.setattr(home_workspace, "resolve_run_home", busy)
         assert not await still_bounded(_ctx(deps, "c1"), "shell_run_command")
         # Checked once: the mark is spent either way.
         assert deps.env_cleared == set()

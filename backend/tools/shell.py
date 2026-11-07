@@ -23,6 +23,7 @@ from pydantic_ai_harness import LLM_API_KEY_ENV_PATTERNS
 from pydantic_ai_harness.shell import ShellToolset
 
 from core.config import get_settings
+from services.home.git_watch import NestedRepoGuard
 from services.home.paths import HomePathError, parse
 from services.home.table import RunHome
 from services.permissions import VM_SHELL_TOOLS
@@ -32,7 +33,7 @@ from services.sandbox.refusals import host_refusal
 
 from .code import exec_result
 from .deps import RunDeps
-from .home import resolve_run_home
+from .home import checkpoint, resolve_run_home
 from .home_workspace import ENV_CHANGED, still_bounded
 
 #: Long enough for a real build or test suite; anything longer belongs in `start_command`.
@@ -176,11 +177,41 @@ class ShellCategory(ShellToolset[RunDeps]):
             raise ApprovalRequired()
         if not await still_bounded(ctx, f"shell_{name}"):
             return ENV_CHANGED
+        if name in EXECUTING_TOOLS:
+            await _checkpoint_home(ctx.deps)
         try:
-            return cast(object, await super().call_tool(name, tool_args, ctx, tool))
+            result = cast(object, await super().call_tool(name, tool_args, ctx, tool))
         finally:
             # Where the next command starts, which the guard places paths from.
             ctx.deps.shell_cwd = self._cwd
+        notes = await _quarantine_notes(ctx.deps)
+        if notes and isinstance(result, str):
+            return "\n\n".join((result, *notes))
+        return result
+
+
+async def _checkpoint_home(deps: RunDeps) -> None:
+    """A command can write anywhere the VM mounts, so every checkout is snapshotted first."""
+    try:
+        home = await resolve_run_home(deps)
+    except WorktreeBusyError:
+        return
+    if home is not None:
+        await checkpoint(deps, home.mounts)
+
+
+async def _quarantine_notes(deps: RunDeps) -> list[str]:
+    """What the nested-repository guard moved out since the agent last heard."""
+    guard = deps.caps.get_optional(NestedRepoGuard)
+    moved = guard.drain(deps.workspace_key) if guard is not None else []
+    if not moved:
+        return []
+    try:
+        home = await resolve_run_home(deps)
+    except WorktreeBusyError:
+        home = None
+    places = {m.root.resolve(): m.place.path for m in home.mounts} if home is not None else {}
+    return [q.describe(places.get(q.root, str(q.root))) for q in moved]
 
 
 def shell_toolset() -> AbstractToolset[RunDeps]:

@@ -6,7 +6,6 @@ home for all of it."""
 from services.permissions.command_scope import command_prefixes
 from services.permissions.decide import (
     AUTO_KEY,
-    EGRESS_TOOL,
     HOST_TOOLS,
     VM_SHELL_TOOLS,
     VM_TOOLS,
@@ -43,7 +42,6 @@ from services.permissions.shell_ast import ShellCommand
 __all__ = [
     "ACTING_PERMISSIONS",
     "AUTO_KEY",
-    "EGRESS_TOOL",
     "COORDINATION_TOOLS",
     "DEFAULT_PERMISSION",
     "HOST_TOOLS",

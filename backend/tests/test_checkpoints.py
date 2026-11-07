@@ -1,0 +1,197 @@
+"""Per-turn snapshots: whatever wrote a file, the turn can be put back, edits made since are
+kept, and the operator's own repository is never touched."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+from core.container import ServiceContainer
+from runs import Run, RunStream
+from services.home.backend import Mount
+from services.home.checkpoints import Checkpoints, Turn, TurnChange
+from services.home.paths import SCRATCH, Place
+from tools import RunDeps
+from tools.home import checkpoint
+
+TURN = Turn("conv-1", "prompt-1")
+PROJECT = "proj-1"
+
+
+def _out(cwd: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
+    ).stdout
+
+
+def _git(cwd: Path, *args: str) -> None:
+    _ = _out(cwd, *args)
+
+
+def _checkout(tmp_path: Path) -> Path:
+    root = tmp_path / "app"
+    root.mkdir(parents=True)
+    _git(root, "init", "-q")
+    _ = (root / ".gitignore").write_text(".env\nnode_modules/\n")
+    _ = (root / "main.py").write_text("print('one')\n")
+    _ = (root / "keep.py").write_text("keep\n")
+    _ = (root / "gone.py").write_text("gone\n")
+    _ = (root / ".env").write_text("TOKEN=old\n")
+    _git(root, "add", "-A")
+    _git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init")
+    return root
+
+
+async def test_a_turn_records_shell_writes_and_ignored_files(tmp_path: Path):
+    root = _checkout(tmp_path)
+    store = Checkpoints(tmp_path / "checkpoints")
+    await store.begin("run-1", TURN, PROJECT, root)
+
+    _ = (root / "main.py").write_text("print('two')\n")
+    _ = (root / ".env").write_text("TOKEN=new\n")
+    (root / "gone.py").unlink()
+    (root / "pkg").mkdir()
+    _ = (root / "pkg" / "new.py").write_text("new\n")
+    (root / "node_modules" / "x").mkdir(parents=True)
+    _ = (root / "node_modules" / "x" / "index.js").write_text("regenerable\n")
+    await store.finish("run-1")
+
+    changes = await store.changes(TURN, PROJECT, root)
+    assert sorted(changes, key=lambda c: c.path) == [
+        TurnChange(".env", "modified"),
+        TurnChange("gone.py", "deleted"),
+        TurnChange("main.py", "modified"),
+        TurnChange("pkg/new.py", "added"),
+    ]
+
+
+async def test_putting_back_restores_what_the_turn_left_and_keeps_later_edits(tmp_path: Path):
+    root = _checkout(tmp_path)
+    store = Checkpoints(tmp_path / "checkpoints")
+    await store.begin("run-1", TURN, PROJECT, root)
+    _ = (root / "main.py").write_text("print('two')\n")
+    _ = (root / "keep.py").write_text("turn\n")
+    (root / "gone.py").unlink()
+    (root / "pkg").mkdir()
+    _ = (root / "pkg" / "new.py").write_text("new\n")
+    await store.finish("run-1")
+    # The operator edits a file after the turn.
+    _ = (root / "keep.py").write_text("operator\n")
+
+    report = await store.put_back(TURN, PROJECT, root)
+
+    assert sorted(report.reverted) == ["gone.py", "main.py", "pkg/new.py"]
+    assert [path for path, _ in report.skipped] == ["keep.py"]
+    assert (root / "main.py").read_text() == "print('one')\n"
+    assert (root / "gone.py").read_text() == "gone\n"
+    assert not (root / "pkg").exists()
+    assert (root / "keep.py").read_text() == "operator\n"
+
+
+async def test_the_first_write_of_a_turn_sets_before_and_each_run_moves_after(tmp_path: Path):
+    root = _checkout(tmp_path)
+    store = Checkpoints(tmp_path / "checkpoints")
+    await store.begin("parent", TURN, PROJECT, root)
+    _ = (root / "main.py").write_text("print('two')\n")
+    # A sub-agent's run files under the same turn and must not move its start.
+    await store.begin("child", TURN, PROJECT, root)
+    _ = (root / "main.py").write_text("print('three')\n")
+    await store.finish("child")
+    await store.finish("parent")
+
+    report = await store.put_back(TURN, PROJECT, root)
+    assert report.reverted == ["main.py"]
+    assert (root / "main.py").read_text() == "print('one')\n"
+
+
+async def test_an_oversize_file_is_never_deleted(tmp_path: Path):
+    root = _checkout(tmp_path)
+    store = Checkpoints(tmp_path / "checkpoints", max_file_bytes=16)
+    _ = (root / "data.bin").write_bytes(b"x" * 64)
+    await store.begin("run-1", TURN, PROJECT, root)
+    _ = (root / "data.bin").write_bytes(b"x" * 8)
+    await store.finish("run-1")
+
+    report = await store.put_back(TURN, PROJECT, root)
+    assert ("data.bin", "it was too large to keep a copy of") in report.skipped
+    assert (root / "data.bin").read_bytes() == b"x" * 8
+
+
+async def test_a_nested_repository_is_left_to_its_own_git(tmp_path: Path):
+    root = _checkout(tmp_path)
+    store = Checkpoints(tmp_path / "checkpoints")
+    (root / "vendor").mkdir()
+    _git(root / "vendor", "init", "-q")
+    await store.begin("run-1", TURN, PROJECT, root)
+    _ = (root / "vendor" / "lib.py").write_text("x\n")
+    await store.finish("run-1")
+    assert await store.changes(TURN, PROJECT, root) == []
+
+
+async def test_the_operators_repository_is_never_written_or_run(tmp_path: Path):
+    root = _checkout(tmp_path)
+    marker = tmp_path / "ran"
+    hook = tmp_path / "fsmonitor.sh"
+    _ = hook.write_text(f"#!/bin/sh\ntouch {marker}\n")
+    hook.chmod(0o755)
+    _git(root, "config", "core.fsmonitor", str(hook))
+    _ = (root / ".gitattributes").write_text("*.py filter=evil\n")
+    _git(root, "config", "filter.evil.clean", f"touch {marker}; cat")
+    refs = _out(root, "for-each-ref")
+    objects = _out(root, "count-objects", "-v")
+    index = (root / ".git" / "index").read_bytes()
+    store = Checkpoints(tmp_path / "checkpoints")
+
+    await store.begin("run-1", TURN, PROJECT, root)
+    _ = (root / "main.py").write_text("print('two')\n")
+    await store.finish("run-1")
+    _ = await store.put_back(TURN, PROJECT, root)
+
+    assert not marker.exists()
+    assert _out(root, "for-each-ref") == refs
+    assert _out(root, "count-objects", "-v") == objects
+    assert (root / ".git" / "index").read_bytes() == index
+
+
+async def test_a_turn_without_an_end_snapshot_is_not_put_back(tmp_path: Path):
+    root = _checkout(tmp_path)
+    store = Checkpoints(tmp_path / "checkpoints")
+    await store.begin("run-1", TURN, PROJECT, root)
+    _ = (root / "main.py").write_text("print('two')\n")
+    report = await store.put_back(TURN, PROJECT, root)
+    assert report.reverted == []
+    assert (root / "main.py").read_text() == "print('two')\n"
+
+
+async def test_a_tool_snapshots_only_the_operators_writable_checkouts(tmp_path: Path):
+    root = _checkout(tmp_path)
+    other = _checkout(tmp_path / "other")
+    store = Checkpoints(tmp_path / "checkpoints")
+    caps = ServiceContainer()
+    caps.add(store)
+    run = Run(id="run-1", kind="chat", owner_id="op", stream=RunStream())
+    run.prompt_message_id = "prompt-1"
+    deps = RunDeps(run=run, owner_id="op", caps=caps, conversation_id="conv-1")
+    mounts = [
+        Mount(Place("projects", "app"), root, writable=True, project_id=PROJECT),
+        Mount(Place("projects", "other"), other, writable=False, project_id="proj-2"),
+        Mount(SCRATCH, tmp_path / "scratch", writable=True),
+    ]
+
+    await checkpoint(deps, mounts)
+    _ = (root / "main.py").write_text("print('two')\n")
+    _ = (other / "main.py").write_text("print('two')\n")
+    await store.finish("run-1")
+
+    assert await store.changes(TURN, PROJECT, root) == [TurnChange("main.py", "modified")]
+    assert await store.changes(TURN, "proj-2", other) == []
+
+
+async def test_forgetting_a_conversation_drops_its_turns(tmp_path: Path):
+    root = _checkout(tmp_path)
+    store = Checkpoints(tmp_path / "checkpoints")
+    await store.begin("run-1", TURN, PROJECT, root)
+    _ = (root / "main.py").write_text("print('two')\n")
+    await store.finish("run-1")
+    await store.forget("conv-1")
+    assert await store.changes(TURN, PROJECT, root) == []

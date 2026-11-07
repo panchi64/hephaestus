@@ -144,5 +144,17 @@ async def test_git_does_not_write_a_worktree_the_platform_commits(
     assert "Read-only file system" in result.stderr
 
 
-async def test_sudo_needs_no_password(machines: ConversationMachines, tmp_path: Path):
-    assert _ok(await _sh(machines, _home(tmp_path), SCRATCH, "sudo -n id -u")) == "0"
+async def test_the_agent_has_no_root(machines: ConversationMachines, tmp_path: Path):
+    result = await _sh(machines, _home(tmp_path), SCRATCH, "sudo -n id -u")
+    assert result.exit_code != 0
+
+
+@pytest.mark.parametrize(
+    "args", ["/tmp/x.deb", "https://example.com/x.deb", "-o=APT::x=1", "jq=1.7", "../jq"]
+)
+async def test_apt_install_takes_package_names_only(
+    machines: ConversationMachines, tmp_path: Path, args: str
+):
+    result = await _sh(machines, _home(tmp_path), SCRATCH, f"sudo -n apt-install '{args}'")
+    assert result.exit_code == 2
+    assert "only names are accepted" in result.stderr

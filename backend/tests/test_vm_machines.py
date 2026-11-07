@@ -475,6 +475,34 @@ class TestEndHooks:
         assert ended == []
 
 
+class TestStartHooks:
+    async def test_a_hook_hears_each_boot_with_its_spec_and_not_a_reuse(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        pool, _ = await _pool(tmp_path, monkeypatch)
+        events: list[str] = []
+        pool.on_end(lambda key: events.append(f"end {key}"))
+        pool.on_start(lambda key, spec: events.append(f"start {key} {spec.allow_hosts}"))
+
+        await _touch_use(pool, "conv-1", SPEC_A)
+        await _touch_use(pool, "conv-1", SPEC_A)
+        await _touch_use(pool, "conv-1", SPEC_B)
+
+        assert events == ["start conv-1 None", "end conv-1", "start conv-1 ('pypi.org',)"]
+
+    async def test_a_failing_hook_still_starts_the_machine(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        pool, _ = await _pool(tmp_path, monkeypatch)
+
+        def broken(_key: str, _spec: MachineSpec) -> None:
+            raise RuntimeError("listener bug")
+
+        pool.on_start(broken)
+        await _touch_use(pool, "conv-1")
+        assert pool.running("conv-1")
+
+
 def _home(root: Path, mounts: Iterable[tuple[Place, bool]]) -> RunHome:
     built = tuple(
         Mount(place, root / place.path.strip("/"), writable) for place, writable in mounts

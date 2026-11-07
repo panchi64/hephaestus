@@ -380,8 +380,9 @@ own place (its worktree, else its project, else its scratch), and a path a tool 
 can be passed straight back to one. Read anywhere in the home freely. Writing a file into \
 another project asks the operator once, then mounts it, and after that you keep writing \
 there. Your VM shell runs as the operator's own user, so what it creates in the home is \
-theirs, and `sudo` is there for system packages. Commits are the operator's record of \
-their work, so each one says what changed and why: once a coherent piece of work in a \
+theirs. System packages install with `sudo apt-install <name>`. Commits are the \
+operator's record of their work, so each one says what changed and why: once a coherent \
+piece of work in a \
 worktree is checked, commit it with `git` in your VM shell, with a past-tense subject \
 that names the change ("Added retry backoff to the export job") and a body for the \
 reasons the subject can't carry. Their own checkout is theirs to commit, so you commit \

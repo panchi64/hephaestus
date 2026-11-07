@@ -7,10 +7,14 @@ opened one, and the open worktrees of the sub-agents it spawned.
 
 from __future__ import annotations
 
+import logging
 import posixpath
+from collections.abc import Iterable
 from pathlib import Path
 
+from services.home.backend import Mount
 from services.home.changes import ChangeLog, ThreadChanges
+from services.home.checkpoints import CheckpointError, Checkpoints, Turn
 from services.home.leases import WriteLeases
 from services.home.paths import HomePathError, Place, parse
 from services.home.scratch import ScratchDirs
@@ -21,6 +25,8 @@ from services.workspace import sandbox_workspace, split_workspace_key
 
 from .deps import RunDeps
 from .workspace import resolve_run_workspace
+
+logger = logging.getLogger(__name__)
 
 
 async def resolve_run_home(deps: RunDeps) -> RunHome | None:
@@ -103,6 +109,24 @@ def change_log(deps: RunDeps) -> ChangeLog | None:
     return ChangeLog(
         store, owner_id=deps.owner_id, conversation_id=thread, prompt_message_id=prompt
     )
+
+
+async def checkpoint(deps: RunDeps, mounts: Iterable[Mount]) -> None:
+    """Snapshot each of the operator's checkouts among ``mounts`` before this turn first
+    writes to it, so the turn can be put back (``services/home/checkpoints.py``)."""
+    store = deps.caps.get_optional(Checkpoints)
+    thread = ledger_thread(deps)
+    if store is None or not thread:
+        return
+    turn = Turn(thread, ledger_prompt(deps))
+    for mount in mounts:
+        if mount.project_id is None or not ChangeLog.records(mount):
+            continue
+        try:
+            await store.begin(deps.run.id, turn, mount.project_id, mount.root)
+        except CheckpointError:
+            # The work goes ahead; only putting this turn back is lost.
+            logger.warning("checkpoint: could not snapshot %s", mount.root, exc_info=True)
 
 
 def lease_holder(deps: RunDeps) -> str | None:

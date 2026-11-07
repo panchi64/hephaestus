@@ -14,6 +14,7 @@ from runs import ConversationBusyError, InboxDispatch, RunRegistry
 from services.conversations import ConversationStore
 from services.egress import EgressPolicy
 from services.home.changes import ThreadChanges
+from services.home.checkpoints import Checkpoints
 from services.notifications import NotificationService
 from services.plan_mode import PlanMode
 from services.private_uploads import UploadPrivacy
@@ -70,6 +71,7 @@ class ConversationTeardown:
         sandbox: Purger | None,
         browser: Purger | None,
         machines: Purger | None = None,
+        checkpoints: Checkpoints | None = None,
     ) -> None:
         self._store: ConversationStore = store
         self._registry: RunRegistry = registry
@@ -85,6 +87,7 @@ class ConversationTeardown:
         self._egress: EgressPolicy = egress
         self._subagent_records: SubagentStore | None = subagent_records
         self._changes: ThreadChanges | None = changes
+        self._checkpoints: Checkpoints | None = checkpoints
         self._inbox_dispatcher: InboxDispatch | None = inbox_dispatcher
         self.sandbox: Purger | None = sandbox
         self.browser: Purger | None = browser
@@ -126,6 +129,8 @@ class ConversationTeardown:
             await self._plan_mode.delete_for_conversation(owner_id, conversation_id)
             if self._changes is not None:
                 await self._changes.delete_for_conversation(owner_id, conversation_id)
+            if self._checkpoints is not None:
+                await self._checkpoints.forget(conversation_id)
             await self._discard_subagents(conversation_id, subagents)
             _ = await self._notifications.delete_for_conversations(owner_id, thread_ids)
             await self._traces.delete_for_conversations(owner_id, thread_ids)

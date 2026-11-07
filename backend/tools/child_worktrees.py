@@ -22,7 +22,7 @@ from services.projects.worktree import WorktreeBusyError, WorktreeManager
 from services.subagents import ChildWorktree, SubagentLauncher, SubagentUnavailableError
 
 from .deps import RunDeps
-from .home import change_log, resolve_run_home
+from .home import change_log, checkpoint, resolve_run_home
 from .workspace import resolve_run_workspace
 
 _UNAVAILABLE = "Worktrees are unavailable in this deployment."
@@ -175,6 +175,7 @@ async def _apply_to_checkout(
     )
     paths = [*changed.files, *changed.deleted]
     log = change_log(ctx.deps)
+    await checkpoint(ctx.deps, [mount])
     if log is not None:
         await log.before(mount, paths)
     report = await worktrees.apply_child(

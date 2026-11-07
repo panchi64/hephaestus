@@ -43,9 +43,9 @@ def machine_spec(home: RunHome, allow_hosts: tuple[str, ...] | None) -> MachineS
     except what a commit in that worktree writes: `objects/`, `refs/`, `logs/` and the
     worktree's own admin directory. `config`, `hooks/` and `info/` stay read-only, because
     the backend's host git reads them during a snapshot or merge, and a filter or hook
-    planted there would run in the process holding the key. The agent's sudo can unmount
-    any of this, so it guards against accidents only; Auto parks VM work in a thread with
-    a writable checkout (``services/permissions/decide.py``).
+    planted there would run in the process holding the key. The guest has no root to
+    unmount these binds; ``services/home/git_watch.py`` restores those files on the host
+    if one changes anyway.
     """
     binds: list[Bind] = []
     git_dirs: set[Path] = set()
