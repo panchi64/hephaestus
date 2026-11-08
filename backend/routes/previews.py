@@ -82,15 +82,20 @@ def _preview(request_or_ws: Request | WebSocket, token: str) -> PreviewHandle | 
 
 def _rewrite_location(value: str, prefix: str) -> str:
     """Pull a redirect that points at the upstream (or site root) back under the
-    token prefix, so the browser stays inside the preview."""
+    token prefix, so the browser stays inside the preview. A server started under the
+    prefix as its base already redirects within it."""
     for scheme in ("http://", "https://"):
         if value.startswith(scheme):
             rest = value[len(scheme) :]
             slash = rest.find("/")
-            return prefix + (rest[slash:] if slash != -1 else "/")
-    if value.startswith("/"):
-        return prefix + value
-    return value
+            value = rest[slash:] if slash != -1 else "/"
+            break
+    else:
+        if not value.startswith("/"):
+            return value
+    if value == prefix or value.startswith(f"{prefix}/"):
+        return value
+    return prefix + value
 
 
 def _response_headers(headers: httpx.Headers, prefix: str) -> dict[str, str]:
@@ -117,8 +122,8 @@ async def proxy_http(token: str, path: str, request: Request) -> Response:
         scheme="http",
         host="127.0.0.1",
         port=handle.host_port,
-        path="/" + path,
-        query=request.url.query.encode("ascii"),
+        path=handle.upstream_path(path),
+        query=request.url.query.encode("ascii") or None,
     )
     headers = [
         (k, v) for k, v in request.headers.raw if k.decode("latin-1").lower() not in _STRIP_REQUEST
@@ -156,7 +161,9 @@ async def proxy_ws(websocket: WebSocket, token: str, path: str) -> None:
         return
 
     query = websocket.url.query
-    upstream_url = f"ws://127.0.0.1:{handle.host_port}/{path}" + (f"?{query}" if query else "")
+    upstream_url = f"ws://127.0.0.1:{handle.host_port}{handle.upstream_path(path)}" + (
+        f"?{query}" if query else ""
+    )
     subprotocols = websocket.scope.get("subprotocols") or None
     try:
         upstream = await ws_connect(upstream_url, subprotocols=subprotocols, open_timeout=10)

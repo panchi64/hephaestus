@@ -28,22 +28,23 @@ from ._helpers import client_app
 class _FakePreviews:
     """Resolves exactly one token to a handle aimed at a real upstream port."""
 
-    def __init__(self, token: str, host_port: int) -> None:
+    def __init__(self, token: str, host_port: int, *, based: bool = False) -> None:
         self._token: str = token
         self._handle: PreviewHandle = PreviewHandle(
             token=token,
             host_port=host_port,
             server_port=8000,
             command=("srv",),
+            based=based,
         )
 
     def resolve(self, token: str) -> PreviewHandle | None:
         return self._handle if token == self._token else None
 
 
-def _previews(token: str, host_port: int) -> Previews:
+def _previews(token: str, host_port: int, *, based: bool = False) -> Previews:
     """The route only calls ``resolve``; a real ``Previews`` needs a machine to build."""
-    return cast(Previews, cast(object, _FakePreviews(token, host_port)))
+    return cast(Previews, cast(object, _FakePreviews(token, host_port, based=based)))
 
 
 @contextlib.contextmanager
@@ -127,6 +128,26 @@ async def test_http_proxy_forwards_and_strips_credentials():
     assert record["cookie"] is None
     assert record["authorization"] is None
     assert record["xfp"] == "/previews/tok"  # the prefix is advertised instead
+
+
+async def test_a_server_started_under_its_preview_path_is_asked_with_that_prefix():
+    record: dict[str, str | None] = {}
+    with _http_upstream(record, {"location": "/previews/tok/app/"}) as port:
+        async with client_app() as (client, app):
+            app_state(app).previews = _previews("tok", port, based=True)
+            resp = await client.get("/previews/tok/src/main.ts")
+    assert resp.text == "GET /previews/tok/src/main.ts"
+    # A redirect already under the prefix is left there rather than prefixed twice.
+    assert resp.headers["location"] == "/previews/tok/app/"
+
+
+async def test_a_root_redirect_is_pulled_under_the_prefix():
+    record: dict[str, str | None] = {}
+    with _http_upstream(record, {"location": "http://127.0.0.1:5173/login"}) as port:
+        async with client_app() as (client, app):
+            app_state(app).previews = _previews("tok", port)
+            resp = await client.get("/previews/tok/")
+    assert resp.headers["location"] == "/previews/tok/login"
 
 
 async def test_proxied_html_is_sandboxed_by_csp_not_by_the_client():

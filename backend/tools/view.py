@@ -209,9 +209,13 @@ def view_toolset() -> FunctionToolset[RunDeps]:
         - `serve` with `port`: the argv of a server to run from `~/scratch`
           (`["python", "-m", "http.server", "8000"]`) and the port it listens on. It
           becomes the View's live, interactive head, replacing any server already shown
-          here, and the call returns once the server answers. It must load its assets
-          by relative URL, because the View serves it
-          under a path of its own and a root-relative `/app.js` misses. If its root
+          here, and the call returns once the server answers. The View serves it under
+          a path of its own: write `{base}` where the server takes a base path
+          (`["npx", "vite", "--port", "5173", "--base", "{base}"]`), or read it from
+          `$PREVIEW_BASE` in its config (Next's `basePath`), and its root-relative
+          assets and hot reload work there. For a server that takes a base path
+          nowhere, load assets by relative URL, since a root-relative `/app.js` misses.
+          If its root
           would show a directory listing, pass `path` for the entry page (`index.html`).
         - `stop=true`: stops the live server, when the operator is done with it or asks.
           The saved versions stay. A new `serve` replaces a running server on its own.
