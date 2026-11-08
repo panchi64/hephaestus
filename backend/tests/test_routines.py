@@ -35,6 +35,7 @@ from plugins.routines.services import (
 )
 from plugins.routines.services.files import (
     RoutineDrafts,
+    RoutineDraftText,
     parse_routine_draft,
     publish_routine_draft,
     routine_library,
@@ -262,6 +263,35 @@ async def test_a_draft_carrying_an_id_rewrites_that_routine(store: RoutineStore,
     assert listed.description is not None and routine.id in listed.description
     assert rewritten.id == routine.id
     assert (rewritten.title, rewritten.approved) == ("Morning brief", True)
+
+
+async def test_a_draft_rewritten_while_vetted_publishes_what_was_vetted(
+    store: RoutineStore, tmp_path: Path
+):
+    drafts = _drafts(tmp_path, brief=DRAFT)
+    path = tmp_path / "drafts" / "routines" / "brief.md"
+    vetted: list[tuple[str, ...]] = []
+
+    async def vet(parsed: RoutineDraftText) -> None:
+        vetted.append(parsed.pre_authorized)
+        _ = path.write_text(DRAFT.replace("[web_search]", "[mail_send]"))
+
+    routine = await publish_routine_draft(store, drafts, OWNER, "brief", vet)
+
+    assert vetted == [("web_search",)]
+    assert routine.pre_authorized == ("web_search",)
+
+
+async def test_a_draft_its_vet_refuses_is_not_published(store: RoutineStore, tmp_path: Path):
+    drafts = _drafts(tmp_path, brief=DRAFT)
+
+    async def vet(_parsed: RoutineDraftText) -> None:
+        raise RoutineValidationError("pre_authorized", "unknown tool")
+
+    with pytest.raises(RoutineValidationError):
+        _ = await publish_routine_draft(store, drafts, OWNER, "brief", vet)
+    assert await store.list(OWNER) == []
+    assert [d.name for d in drafts.list()] == ["brief"]
 
 
 async def test_a_draft_with_a_bad_schedule_says_why(store: RoutineStore, tmp_path: Path):

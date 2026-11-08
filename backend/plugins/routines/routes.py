@@ -42,7 +42,7 @@ from .services import (
     upcoming,
 )
 from .services.contribution import ROUTINES
-from .services.files import RoutineDrafts, parse_routine_draft, publish_routine_draft
+from .services.files import RoutineDrafts, RoutineDraftText, publish_routine_draft
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
@@ -316,11 +316,16 @@ async def list_routine_drafts(request: Request) -> list[RoutineDraftOut]:
 async def publish_routine_draft_route(name: str, request: Request) -> TaskOut:
     """Publish what the agent drafted as an approved routine. Its pre-authorizations are
     checked here, since this is where the operator accepts them."""
-    drafts = deps.service(request, RoutineDrafts)
-    parsed = parse_routine_draft(await asyncio.to_thread(drafts.read, name))
-    await _validate_pre_authorized(request, list(parsed.pre_authorized))
+
+    async def vet(parsed: RoutineDraftText) -> None:
+        await _validate_pre_authorized(request, list(parsed.pre_authorized))
+
     routine = await publish_routine_draft(
-        deps.service(request, RoutineStore), drafts, OPERATOR_ID, name
+        deps.service(request, RoutineStore),
+        deps.service(request, RoutineDrafts),
+        OPERATOR_ID,
+        name,
+        vet,
     )
     deps.service(request, SchedulerService).wake()
     return _task_out(routine)

@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -147,16 +147,30 @@ class RoutineDrafts:
 
 
 async def publish_routine_draft(
-    store: RoutineStore, drafts: RoutineDrafts, owner_id: str, name: str
+    store: RoutineStore,
+    drafts: RoutineDrafts,
+    owner_id: str,
+    name: str,
+    vet: Callable[[RoutineDraftText], Awaitable[None]] | None = None,
 ) -> Routine:
     """Publish the draft ``name`` as an approved routine, rewriting the routine whose ``id``
     it carries or adding one, and remove the draft.
+
+    Args:
+        store: Where the routine is published.
+        drafts: The drafts folder holding ``name``.
+        owner_id: Whose routine it is.
+        name: The draft's name.
+        vet: Awaited on the parsed draft before anything is written; the draft is read once,
+            so what it checks is what is published even if the agent rewrites the file.
 
     Raises:
         RoutineValidationError: the draft is no valid routine.
         NotFoundError: it names a routine ``id`` that doesn't exist.
     """
     parsed = parse_routine_draft(await asyncio.to_thread(drafts.read, name))
+    if vet is not None:
+        await vet(parsed)
     if parsed.routine_id is not None:
         routine = await store.update(owner_id, parsed.routine_id, parsed.values, approved=True)
     else:
