@@ -618,7 +618,7 @@ kind = "fact"
 
 [[boundary]]
 id = "B-520"
-text = "This conversation is now in plan mode: nothing you call can change anything."
+text = "This conversation is now in plan mode: the one thing you can change is the plan, at /home/agent/session/plan.md."
 source = "tools.plan.ENTERED"
 kind = "fact"
 

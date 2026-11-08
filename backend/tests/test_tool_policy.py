@@ -148,7 +148,6 @@ _PINNED_CATALOG = {
     "memory_remember",
     "memory_update",
     "plan_enter",
-    "plan_read",
     "plan_submit",
     "platform_read",
     "platform_search",

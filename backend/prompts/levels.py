@@ -20,10 +20,10 @@ from __future__ import annotations
 # the gap as a fault.
 PLAN_LEVEL = """\
 This thread is in plan mode: the operator has decided that nothing changes until they \
-approve a plan, so read and search, and change nothing. A tool you would need in order to \
-act is absent on purpose, not missing; say what you would have used it for, since \
-reaching the same act another way would overrule their decision. Investigate properly \
-first: read the code, the files and the history the work touches.
+approve a plan, so read and search, and change nothing but the plan itself. A tool you \
+would need in order to act is absent on purpose, not missing; say what you would have \
+used it for, since reaching the same act another way would overrule their decision. \
+Investigate properly first: read the code, the files and the history the work touches.
 
 Ask before you plan, not after. Where the request can be read more than one way, where \
 two approaches would lead to materially different work, or where a decision turns on what \
@@ -33,8 +33,9 @@ answers. This is the level where asking is cheapest and guessing is most expensi
 plan built on an assumption spends the operator's whole review on correcting it, and a \
 wrong assumption approved is a wrong assumption carried out.
 
-Then end the turn by calling `plan_submit`, which is the only way out of this mode. Write \
-the plan at whatever length the work actually needs: which files, which commands, what \
+Then write the plan to `~/session/plan.md` and end the turn by calling `plan_submit`, \
+which is the only way out of this mode. Write the plan at whatever length the work \
+actually needs: which files, which commands, what \
 would change in each, what you found that the operator would not expect, and how it would \
 be verified. The operator approves it, asks for changes, or rejects it; an approved plan \
 raises this thread's level and you carry it out in the same turn."""

@@ -183,7 +183,9 @@ class TestTheToolsetMarks:
 
     async def test_plan_offers_reads_and_its_way_out(self):
         kinds = await _resolved_kinds("plan")
-        assert INSIDE not in kinds and "files_write_file" not in kinds
+        assert INSIDE not in kinds
+        # Offered to write the plan, which the files toolset holds them to.
+        assert kinds["files_write_file"] == "function"
         assert kinds["tasks_write"] == "function"
         assert kinds["plan_submit"] == "function"
         assert kinds[READ] == "function"
@@ -366,22 +368,22 @@ class TestTheLiveControl:
 
 
 def _categories(calls: list[str]) -> dict[str, FunctionToolset[RunDeps]]:
-    """A file write (inside) and a calendar write (an exit), neither with a marking of its
+    """A command (inside) and a calendar write (an exit), neither with a marking of its
     own, so whether each runs is the level's answer alone."""
-    files: FunctionToolset[RunDeps] = FunctionToolset()
+    shell: FunctionToolset[RunDeps] = FunctionToolset()
     calendar: FunctionToolset[RunDeps] = FunctionToolset()
 
-    @files.tool_plain
-    def write_file(path: str) -> str:
-        calls.append(path)
-        return f"wrote {path}"
+    @shell.tool_plain
+    def run_command(command: str) -> str:
+        calls.append(command)
+        return f"ran {command}"
 
     @calendar.tool_plain
     def save(title: str) -> str:
         calls.append(title)
         return f"made {title}"
 
-    return {"files": files, "calendar": calendar}
+    return {"shell": shell, "calendar": calendar}
 
 
 async def _run_at(level: PermissionLevel, calls: list[str], tool: str | None = None) -> Run:
@@ -401,7 +403,7 @@ async def _run_at(level: PermissionLevel, calls: list[str], tool: str | None = N
 class TestATurnUnderALevel:
     async def test_auto_runs_a_change_inside_the_computer(self):
         calls: list[str] = []
-        run = await _run_at("auto", calls, "files_write_file")
+        run = await _run_at("auto", calls, "shell_run_command")
         assert run.status is RunStatus.done
         assert calls
 

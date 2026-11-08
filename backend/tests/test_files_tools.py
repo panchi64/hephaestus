@@ -28,6 +28,7 @@ from services.home.leases import WriteLeases
 from services.home.paths import Place
 from services.home.reads import FileReads
 from services.home.scratch import ScratchDirs
+from services.permissions import PermissionLevel
 from services.projects.store import ProjectStore
 from services.settings_store import SettingsStore
 from tools import RunDeps, build_agent_toolsets, harness_events_capability
@@ -62,6 +63,7 @@ async def _call(
     approved: bool = False,
     delegated: bool = False,
     leases_from: str | None = None,
+    permission: PermissionLevel = "auto",
 ) -> object:
     """Invoke one file tool with exact arguments through the real gated toolset stack.
 
@@ -72,6 +74,7 @@ async def _call(
     _run, deps = _deps(manager, conversation_id, caps)
     deps.delegated_approved = delegated
     deps.leases_from = leases_from
+    deps.permission = permission
     # Two fields make this stand in for a tool call *inside* a run, both because the harness
     # filesystem tools emit capability events: `emit` refuses a context with no event stream
     # to emit into (a plain list is the shape the library carries), and it refuses an event it
@@ -120,6 +123,19 @@ async def test_a_sandbox_thread_reads_a_project_only_once_it_holds_it(tmp_path: 
     read = await _call("read_file", args, manager=ScratchDirs(tmp_path), caps=caps)
     # The first touch of the project carries how to work in it.
     assert "the api" in str(read) and "make check" in str(read)
+
+
+async def test_in_plan_mode_the_one_file_written_is_the_plan(tmp_path: Path):
+    manager = ScratchDirs(tmp_path)
+    plan: dict[str, object] = {"path": "~/session/plan.md", "content": "# P\n"}
+    other: dict[str, object] = {"path": "~/session/notes.md", "content": "x"}
+
+    _ = await _call("write_file", plan, manager=manager, permission="plan")
+    refused = await _call("write_file", other, manager=manager, permission="plan")
+
+    assert (manager.path("conv-1") / "plan.md").read_text() == "# P\n"
+    assert "the one file you write is the plan" in str(refused)
+    assert not (manager.path("conv-1") / "notes.md").exists()
 
 
 async def test_a_listing_with_no_folder_named_is_of_the_threads_own_place(tmp_path: Path):

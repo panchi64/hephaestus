@@ -199,10 +199,11 @@ async def test_the_whole_corpus_stays_inside_its_ceiling():
 async def test_plan_hands_the_model_a_fraction_of_the_catalog():
     # Measured over the corpus: the narrowing is the permission level withholding tools
     # outright, and reading it off the fresh request would net it against deferral, which
-    # withholds for an unrelated reason and hands everything back on request.
+    # withholds for an unrelated reason and hands everything back on request. The file
+    # writers stay at Plan, held to the plan file, which is most of what Plan keeps.
     acting = await _corpus_chars("auto")
     planning = await _corpus_chars("plan")
-    assert planning < acting * 0.6, (
+    assert planning < acting * 0.65, (
         f"the plan level costs {planning} characters against {acting} acting — "
         "the read-only narrowing has stopped narrowing"
     )

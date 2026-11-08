@@ -1,4 +1,7 @@
-"""Plan mode's three tools — enter it, read the plan, submit one for approval.
+"""Plan mode's two tools — enter it, and submit the plan for approval.
+
+The plan is a file the agent writes at ``~/session/plan.md`` (``services/plan_file.py``);
+at Plan the file tools write that file alone (``tools/files.py``).
 
 The counterpart to ``tools/tasks.py``. That one is the running checklist the agent keeps
 for itself at every level; this is the written document a Plan-level turn produces for the
@@ -24,30 +27,30 @@ that accepts it. The name is declared in ``GATED_TOOLS`` for the same reason eve
 tool that gates this way declares itself: a name missing from that union is missing from the
 operator's approval-scope vocabulary.
 
-**All three are exempt from the level gate** (``services/permissions.PLANNING_TOOLS``).
-``plan_enter`` only ever narrows, ``plan_read`` reaches nothing, and ``plan_submit`` is held
+**Both are exempt from the level gate** (``services/permissions.PLANNING_TOOLS``).
+``plan_enter`` only ever narrows, and ``plan_submit`` is held
 by its own approval rather than by the level — which it has to be, since the level it would
 be held by is the one it exists to end.
 """
 
 from __future__ import annotations
 
-from typing import Annotated
-
-from pydantic import Field
 from pydantic_ai import FunctionToolset, RunContext
 from pydantic_ai.exceptions import ApprovalRequired
 
 from runs.lanes import is_attended
+from services.home.paths import SESSION
 from services.permissions import stricter_permission
+from services.plan_file import PLAN_PATH, PLAN_SHAPE, PlanText, parse_plan
 from services.plan_mode import ACTING_LEVEL, PLAN_SUBMIT_TOOL, PLANNING_LEVEL, Plan, PlanMode
 from services.task_list import seeded_task_id
 
 from .deps import RunDeps
+from .home import resolve_run_home
 
 
 def render_plan(plan: Plan) -> str:
-    """The plan as ``plan_read`` shows it: title, status, body and numbered steps."""
+    """The plan as a compaction restores it: title, status, body and numbered steps."""
     steps = "\n".join(f"{i}. {step}" for i, step in enumerate(plan.steps, start=1))
     return f"# {plan.title}\n\n({plan.status})\n\n{plan.body}\n\n## Steps\n\n{steps}"
 
@@ -78,6 +81,11 @@ NO_OPERATOR = (
 #: What a submission that could not be stored gets back instead of parking on it. The
 #: operator would be asked to approve a document the panel cannot show them — the store is
 #: also what the panel reads on a reload — so there is nothing to decide about.
+NO_SESSION = (
+    "A plan is submitted from the session folder, which this run lacks. Carry the work "
+    "out directly, and say what you assumed."
+)
+
 NO_RECORD = (
     "This plan could not be stored, so it cannot be put to the operator (the vault is "
     "locked). Ask them to unlock it, then submit again."
@@ -85,11 +93,11 @@ NO_RECORD = (
 
 
 ENTERED = (
-    "This conversation is now in plan mode: nothing you call can change anything. "
-    "Investigate by reading, and ask the operator with `ask_user_question` wherever "
-    "the request is open to more than one reading or a choice is theirs to make — "
-    "planning on a guess is what makes a plan need rewriting. Then submit with "
-    "`plan_submit`."
+    "This conversation is now in plan mode: the one thing you can change is the plan, "
+    f"at {PLAN_PATH}. Investigate by reading, and ask the operator with "
+    "`ask_user_question` wherever the request is open to more than one reading or a "
+    "choice is theirs to make — planning on a guess is what makes a plan need rewriting. "
+    "Then write the plan and submit it with `plan_submit`."
 )
 
 
@@ -117,6 +125,23 @@ def retarget(ctx: RunContext[RunDeps], level: str) -> None:
     agent.
     """
     ctx.deps.permission = stricter_permission(level, ctx.deps.permission_ceiling or level)
+
+
+async def _plan_file(deps: RunDeps) -> PlanText | str:
+    """The plan the agent wrote, or what to tell it when there is none to submit."""
+    home = await resolve_run_home(deps)
+    if home is None or home.mount(SESSION) is None:
+        return NO_SESSION
+    try:
+        data = await home.backend.read_bytes(PLAN_PATH)
+    except FileNotFoundError:
+        return f"There is no plan at {PLAN_PATH} yet. Write it there, then submit."
+    except (OSError, ValueError) as exc:
+        return f"The plan at {PLAN_PATH} could not be read: {exc}"
+    parsed = parse_plan(data.decode("utf-8", errors="replace"))
+    if parsed is None:
+        return f"{PLAN_PATH} needs {PLAN_SHAPE}. Fix it, then submit again."
+    return parsed
 
 
 def plan_toolset() -> FunctionToolset[RunDeps]:
@@ -149,63 +174,23 @@ def plan_toolset() -> FunctionToolset[RunDeps]:
         retarget(ctx, PLANNING_LEVEL)
         return ENTERED
 
-    @toolset.tool(name="read")
-    async def read(ctx: RunContext[RunDeps]) -> str:
-        """Returns this conversation's plan in full: its title, status, body and steps.
-
-        Read it while carrying out an approved plan when you need the reasoning behind a
-        step. The task list holds the steps; this holds why they are the steps.
-        """
-        plans = ctx.deps.caps.get_optional(PlanMode)
-        conversation_id = ctx.deps.conversation_id
-        if plans is None or conversation_id is None:
-            return "There is no plan for this run."
-        plan = await plans.current(ctx.deps.run.owner_id, conversation_id)
-        if plan is None:
-            return "This conversation has no plan."
-        return render_plan(plan)
-
     @toolset.tool(name="submit")
-    async def submit(
-        ctx: RunContext[RunDeps],
-        title: Annotated[
-            str, Field(description="One line naming what the plan does, in sentence case.")
-        ],
-        body: Annotated[
-            str,
-            Field(
-                description=(
-                    "The plan in markdown, written as instructions for the work ahead: "
-                    "why it is needed, the approach, which files change and how, what you "
-                    "found that the operator would not expect, and how you will verify "
-                    "it. Make it as long as the work requires, because the operator "
-                    "decides on this text alone. Leave out rejected options and how your "
-                    "thinking evolved."
-                )
-            ),
-        ],
-        steps: Annotated[
-            list[str],
-            Field(
-                min_length=1,
-                description=(
-                    "The ordered, concrete steps, each in imperative form. They become "
-                    "the conversation's task list on approval, so write each as one piece "
-                    "of work you can mark done."
-                ),
-            ),
-        ],
-    ) -> str:
-        """Submits a plan for the operator's approval and pauses the turn until they
-        answer. This is how a plan-mode turn ends.
+    async def submit(ctx: RunContext[RunDeps]) -> str:
+        """Submits `~/session/plan.md` for the operator's approval and pauses the turn
+        until they answer. This is how a plan-mode turn ends.
+
+        Write the plan there first, as instructions for the work ahead: a `# Title` line
+        naming what it does, then why it is needed, the approach, which files change and
+        how, what you found that would surprise the operator, and how you will verify it.
+        End with a `## Steps` section: the ordered, concrete steps as a numbered list,
+        each one piece of work you can mark done. The operator decides on this text, so
+        make it as long as the work requires and describe the approach you chose.
 
         The operator approves, asks for changes, or rejects. On approval the conversation
-        moves to the Auto level, your steps become its task list, and you carry the plan
+        moves to the Auto level, the steps become its task list, and you carry the plan
         out in this same turn without asking whether to begin. On a request for changes,
-        revise and submit again; the conversation stays in plan mode until they approve.
-
-        Settle open questions with `ask_user_question` before you submit, since a plan
-        built on a guess is one the operator has to send back.
+        revise the file and submit again; the conversation stays in plan mode until they
+        approve. Settle open questions with `ask_user_question` before you submit.
         """
         plans = ctx.deps.caps.get_optional(PlanMode)
         conversation_id = ctx.deps.conversation_id
@@ -215,14 +200,17 @@ def plan_toolset() -> FunctionToolset[RunDeps]:
             return NO_OPERATOR
         owner_id = ctx.deps.run.owner_id
         if not ctx.tool_call_approved:
+            written = await _plan_file(ctx.deps)
+            if isinstance(written, str):
+                return written
             # Record and announce first, *then* park: the panel renders the plan the
             # operator is being asked about, and it has to exist before they are asked.
             recorded = await plans.submit(
                 owner_id,
                 conversation_id,
-                title=title,
-                body=body,
-                steps=list(steps),
+                title=written.title,
+                body=written.body,
+                steps=written.steps,
                 run=ctx.deps.run,
             )
             if recorded is None:

@@ -250,13 +250,13 @@ why = "The operator's planning workflow."
 
 [[boundary]]
 id = "B-141"
-text = "Then end the turn by calling `plan_submit`, which is the only way out of this mode."
+text = "Then write the plan to `~/session/plan.md` and end the turn by calling `plan_submit`, which is the only way out of this mode."
 source = "prompts.levels.PLAN_LEVEL"
 kind = "fact"
 
 [[boundary]]
 id = "B-142"
-text = "This thread is in plan mode: the operator has decided that nothing changes until they approve a plan, so read and search, and change nothing."
+text = "This thread is in plan mode: the operator has decided that nothing changes until they approve a plan, so read and search, and change nothing but the plan itself."
 source = "prompts.levels.PLAN_LEVEL"
 kind = "fact"
 

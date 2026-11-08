@@ -100,10 +100,10 @@ async def _script_catalog(permission: PermissionLevel) -> tuple[set[str], set[st
 
 
 class TestWhatAScriptMayCall:
-    async def test_plan_folds_only_the_reads(self):
+    async def test_plan_folds_the_reads_and_the_plan_writer(self):
         folded, _ = await _script_catalog("plan")
-        assert {"x_look", "files_read_file", "files_grep"} <= folded
-        assert not {"x_jot", "x_launch", "files_write_file"} & folded
+        assert {"x_look", "files_read_file", "files_grep", "files_write_file"} <= folded
+        assert not {"x_jot", "x_launch"} & folded
 
     async def test_auto_folds_what_stays_inside_the_computer(self):
         folded, _ = await _script_catalog("auto")

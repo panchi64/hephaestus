@@ -100,8 +100,8 @@ class TestPlanNarrowsTheCatalog:
         assert {"plan_submit", "tasks_write"}.isdisjoint(withheld)
 
     def test_plan_withholds_everything_that_changes_something(self):
+        """The file tools stay, held to the plan file by the files toolset."""
         assert {
-            "files_write_file",
             "mail_send",
             "memory_remember",
             "shell_run_command",
@@ -114,7 +114,8 @@ class TestWhatAPlanTurnActuallySees:
         visible = await agent_visible(permission_disabled_tools("plan"))
         assert {"files_read_file", "web_search", "platform_search"} <= visible
         assert {"tasks_write", "plan_enter", "plan_submit", "ask_user_question"} <= visible
-        assert not {"files_write_file", "shell_run_command", "mail_send"} & visible
+        assert "files_write_file" in visible
+        assert not {"shell_run_command", "mail_send"} & visible
 
 
 class TestTheUnion:

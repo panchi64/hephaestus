@@ -52,6 +52,8 @@ from services.home.command_changes import cap_patch
 from services.home.paths import GROUPS, HOME, SESSION, absolute, climbs_out
 from services.home.reads import FileReads, content_hash, read_within
 from services.home.table import RunHome
+from services.permissions import permission_level
+from services.plan_file import PLAN_PATH
 from services.projects.worktree import WorktreeBusyError
 from services.revisions import unified_patch
 
@@ -134,6 +136,15 @@ class _HomeFiles(WrapperToolset[RunDeps]):
             return unavailable(ctx.deps)
         tool_args = await _in_home_terms(ctx.deps, name, tool_args, home)
         path = tool_args.get("path")
+        if (
+            name in WRITE_TOOLS
+            and permission_level(ctx.deps.permission) == "plan"
+            and path != PLAN_PATH
+        ):
+            return render_tool_error(
+                "in plan mode the one file you write is the plan",
+                hints=[f"write the plan to {PLAN_PATH}, then call plan_submit"],
+            )
         if name in _WALKS and isinstance(path, str) and await _is_missing(home, path):
             # The harness reports a missing folder as "Not a directory", and a search of one as
             # "No matches found", which models read as a folder that exists and is empty.

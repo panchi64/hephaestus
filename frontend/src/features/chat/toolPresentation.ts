@@ -378,12 +378,6 @@ export const TOOLS: Record<string, ToolEntry> = {
     label: "Enter plan mode",
     preparing: "Entering plan mode",
   },
-  plan_read: {
-    icon: "note",
-    label: "Read plan",
-    frame: "diamond",
-    preparing: "Opening the plan",
-  },
   plan_submit: {
     icon: "note",
     label: "Submit plan",

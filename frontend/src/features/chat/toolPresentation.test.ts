@@ -110,7 +110,6 @@ describe("a call's work-log outline says what the call does", () => {
       "memory_audit",
       "repo_inventory_agent_context",
       "search_tools",
-      "plan_read",
     ])
       expect([name, toolEntry(name).frame]).toEqual([name, "diamond"]);
   });

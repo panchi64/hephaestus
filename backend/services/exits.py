@@ -72,7 +72,6 @@ _CORE: Mapping[Reach, frozenset[str]] = {
             "memory_list",
             "memory_open",
             "memory_recall",
-            "plan_read",
             "platform_read",
             "platform_search",
             "plugins_read",

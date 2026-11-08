@@ -55,8 +55,11 @@ PERMISSIONS: Mapping[PermissionLevel, PermissionSpec] = {
 #: The levels that may change something.
 ACTING_PERMISSIONS: frozenset[PermissionLevel] = frozenset({"auto", "full"})
 
+#: The file tools that write the plan; at Plan they write ``~/session/plan.md`` alone
+#: (``tools/files.py``).
+PLAN_FILE_TOOLS = frozenset({"files_write_file", "files_edit_file"})
 #: The task list and the plan tools, offered at every level.
-PLANNING_TOOLS = frozenset({"plan_enter", "plan_read", "plan_submit", "tasks_write"})
+PLANNING_TOOLS = frozenset({"plan_enter", "plan_submit", "tasks_write"}) | PLAN_FILE_TOOLS
 #: Spawning and messaging within a delegation tree, offered at every level.
 COORDINATION_TOOLS = frozenset({"agents_spawn", "agents_message"})
 #: Tools whose deferred call only the operator answers: approving a plan raises the level.
