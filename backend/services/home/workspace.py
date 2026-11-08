@@ -24,6 +24,8 @@ from services.vm.egress import EgressRules
 from services.vm.errors import MachineUnavailableError
 from services.vm.machines import Bind, ConversationMachines, MachineSpec
 
+from .backend import HomeBackend, Mount
+from .paths import SKILLS
 from .table import RunHome
 
 #: What a commit in a linked worktree writes in the shared git directory.
@@ -81,31 +83,44 @@ class HomeWorkspace:
         home: HomeResolver,
         egress: EgressResolver,
         machines: ConversationMachines | None,
+        skills: Path | None = None,
     ) -> None:
+        """``skills`` is the published skills' folder, read without resolving the home, so
+        loading a skill at the start of a run doesn't open the thread's worktree."""
         self._ref: WorkspaceRef = WorkspaceRef(provider="hephaestus-home", id=key)
         self._key: str = key
         self._home: HomeResolver = home
         self._egress: EgressResolver = egress
         self._machines: ConversationMachines | None = machines
+        self._skills: HomeBackend | None = (
+            HomeBackend([Mount(SKILLS, skills, writable=False)], key=key, default=SKILLS)
+            if skills is not None
+            else None
+        )
 
     @property
     def ref(self) -> WorkspaceRef:
         return self._ref
 
+    async def _reader(self, path: str) -> HomeBackend:
+        if self._skills is not None and (path == SKILLS.path or path.startswith(SKILLS.path + "/")):
+            return self._skills
+        return (await self._home()).backend
+
     async def working_dir(self) -> str:
         return (await self._home()).default.path
 
     async def read_bytes(self, path: str) -> bytes:
-        return await (await self._home()).backend.read_bytes(path)
+        return await (await self._reader(path)).read_bytes(path)
 
     async def write_bytes(self, path: str, data: bytes) -> None:
         await (await self._home()).backend.write_bytes(path, data)
 
     async def stat(self, path: str) -> FileEntry:
-        return await (await self._home()).backend.stat(path)
+        return await (await self._reader(path)).stat(path)
 
     async def list_dir(self, path: str) -> Sequence[FileEntry]:
-        return await (await self._home()).backend.list_dir(path)
+        return await (await self._reader(path)).list_dir(path)
 
     async def make_dir(self, path: str) -> None:
         await (await self._home()).backend.make_dir(path)
@@ -114,10 +129,10 @@ class HomeWorkspace:
         await (await self._home()).backend.remove(path)
 
     async def exists(self, path: str) -> bool:
-        return await (await self._home()).backend.exists(path)
+        return await (await self._reader(path)).exists(path)
 
     async def realpath(self, path: str) -> str:
-        return await (await self._home()).backend.realpath(path)
+        return await (await self._reader(path)).realpath(path)
 
     async def run(
         self,

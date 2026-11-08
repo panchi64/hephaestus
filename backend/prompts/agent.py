@@ -401,6 +401,12 @@ anything that isn't part of a project. Oversized tool results are saved under it
 `tool-output/`.
 - `~/memory` is the operator's memory, shared by every conversation; your instructions say \
 how it is kept.
+- `~/skills` holds the skills the operator published; load one with `load_capability` \
+before work it covers, and read or run the files in its folder. A change to one goes in \
+as a draft.
+- `~/drafts` is where you write a new skill (`~/drafts/skills/<name>/SKILL.md`, with a \
+`description` in its frontmatter) for the operator to review and publish. A draft reaches \
+you as a skill once they publish it.
 Other projects are not mounted; the projects block names them, and writing into one asks the \
 operator once, then mounts it. A relative path lands in this conversation's own place \
 (its worktree, else its project, else its session folder), and a path a tool hands back can be \
@@ -488,26 +494,6 @@ with what they say in this conversation, the conversation wins.
 # change the prompt every turn. Fields: ``{date}`` and ``{zone}``.
 CURRENT_DATE = "The current date is {date} ({zone})."
 
-
-# The platform's own skills are listed by name: a handful, shipped with the code, so the
-# block caches. Every other skill is a count and a pointer to `platform_search`, plus the
-# few the operator pinned. ``{listed}`` is empty or a "Built in:" list; ``{saved}`` is
-# empty or the count.
-SKILL_CATALOG = """\
-Skills are procedures for kinds of work. Before starting a task one covers, call \
-`skills_open` with its name and follow what it returns.{listed}{saved}"""
-
-SKILL_PLATFORM = "\n\nBuilt in:\n{entries}"
-
-# ``{count}`` is "N saved skills"; ``{pinned}`` is empty or a "Pinned:" list.
-SKILL_SAVED = """
-
-You also have {count}, kept by the operator or declared by this project. When a task \
-might match one, find it with `platform_search` (sources `skills`).{pinned}"""
-
-SKILL_PINNED = "\n\nPinned:\n{entries}"
-
-SKILL_PINNED_LIMIT = 5
 
 
 # Sent once when the deliverable judge rules a turn fell short. ``{reason}`` is the judge's.

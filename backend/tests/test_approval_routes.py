@@ -15,6 +15,8 @@ from routes.deps import app_state
 from runs import Orchestrator, Run
 from services.notification_view import NotificationView
 from services.registry import ModelRegistry
+from services.skills.platform import PlatformSkills
+from services.skills.sources import DiskSkill
 from tools import RunDeps
 
 from ._helpers import (
@@ -54,7 +56,9 @@ def egress_categories() -> dict[str, FunctionToolset[RunDeps]]:
 def install_sensitive_tool(monkeypatch: pytest.MonkeyPatch) -> None:
     """Point the model at a TestModel; pair with ``swap_tool_catalog(app,
     danger_categories())`` after boot so the catalog is exactly the one
-    approval-required tool."""
+    approval-required tool. The platform's skills are left out too: the model calls every
+    tool it is offered, and a skill load with a made-up name retries until the loop
+    guard ends the run."""
 
     async def fake_resolve_detailed(self: ModelRegistry, _role: str, **_kwargs: object):
         # One patch covers the whole run: the turn's own model and the titler that
@@ -62,6 +66,10 @@ def install_sensitive_tool(monkeypatch: pytest.MonkeyPatch) -> None:
         # through here. A plain text model names the thread without tool calls.
         return await stub_resolution(self, TestModel(custom_output_text="done"))
 
+    async def no_platform_skills(_self: PlatformSkills, _owner_id: str) -> tuple[DiskSkill, ...]:
+        return ()
+
+    monkeypatch.setattr(PlatformSkills, "enabled", no_platform_skills)
     register_stub_provider(monkeypatch)
     monkeypatch.setattr(ModelRegistry, "resolve_detailed", fake_resolve_detailed)
 

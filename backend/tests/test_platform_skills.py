@@ -4,46 +4,30 @@ ones, and switched off by the operator."""
 from __future__ import annotations
 
 from pathlib import Path
-from typing import cast
 
 import pytest
-from pydantic import JsonValue, TypeAdapter
-from pydantic_ai import ModelRetry, RunContext
+from pydantic import JsonValue
+from pydantic_ai import RunContext
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 
 from core.db import init_db, make_engine
 from core.exceptions import NotFoundError
 from services.settings_store import SettingsStore
+from services.skills.library import write_skills
 from services.skills.platform import PlatformSkills
 from services.skills.sources import platform_skills, project_skills, read_skill_dir
-from services.skills.store import SkillCatalogEntry
 from tools import skills as skill_tools
 from tools.deps import RunDeps
-from tools.skills import skill_catalog, skill_catalog_block
+from tools.skills import skill_catalog
 
 from ._helpers import client_app
 from ._json import json_list, obj, s
-from .test_skills_tools import (
-    OWNER,
-    FakeSession,
-    FakeSessions,
-    publish_skill,
-    skill_deps,
-    skill_store,
-    skill_tool,
-)
+from .test_skills_tools import OWNER, publish_skill, skill_deps, skill_store
 
 
 def _ctx(deps: RunDeps) -> RunContext[RunDeps]:
     return RunContext(deps=deps, model=TestModel(), usage=RunUsage())
-
-
-_PATHS = TypeAdapter(list[str])
-
-
-async def _open(deps: RunDeps, name: str) -> dict[str, object]:
-    return cast(dict[str, object], await skill_tool("open")(_ctx(deps), name))
 
 
 def _by_name(rows: list[JsonValue]) -> dict[str, dict[str, JsonValue]]:
@@ -102,74 +86,57 @@ async def test_switching_a_platform_skill_off_and_on(tmp_path: Path):
         await platform.set_enabled(OWNER, "nope", False)
 
 
-async def test_open_reads_a_platform_skill_and_stages_its_files(tmp_path: Path):
+async def test_a_platform_skill_is_written_out_with_its_files(tmp_path: Path):
     _ = _write_skill(tmp_path / "platform", "research").joinpath("notes.md").write_text("notes")
     platform = _platform(tmp_path, "research", written=True)
-    session = FakeSession()
-    deps = skill_deps(sandbox_sessions=FakeSessions(session))
-    deps.caps.add(platform)
-    result = await _open(deps, "research")
-    assert str(result["instructions"]).strip() == "The research steps."
-    assert any(
-        path.endswith("skills/research/notes.md")
-        for path in _PATHS.validate_python(result["files"])
-    )
+
+    root = await write_skills(tmp_path / "skills", OWNER, None, platform, None)
+
+    assert "The research steps." in (root / "research" / "SKILL.md").read_text()
+    assert (root / "research" / "notes.md").read_text() == "notes"
 
 
 async def test_a_stored_skill_shadows_a_platform_skill_of_the_same_name(tmp_path: Path):
     store = await skill_store()
     _ = await publish_skill(store, name="research", body="My own way.")
-    deps = skill_deps(store, sandbox_sessions=FakeSessions())
-    deps.caps.add(_platform(tmp_path, "research"))
-    entries = await skill_catalog(_ctx(deps))
-    assert [(e.name, e.source) for e in entries] == [("research", "authored")]
-    result = await _open(deps, "research")
-    assert result["instructions"] == "My own way."
+    platform = _platform(tmp_path, "research")
+    deps = skill_deps(store)
+    deps.caps.add(platform)
+
+    root = await write_skills(tmp_path / "skills", OWNER, store, platform, None)
+
+    assert [(e.name, e.source) for e in await skill_catalog(_ctx(deps))] == [
+        ("research", "authored")
+    ]
+    assert "My own way." in (root / "research" / "SKILL.md").read_text()
 
 
-async def test_a_switched_off_platform_skill_cannot_be_opened(tmp_path: Path):
+async def test_a_switched_off_platform_skill_is_left_out(tmp_path: Path):
     platform = _platform(tmp_path, "research")
     await platform.set_enabled(OWNER, "research", False)
     deps = skill_deps()
     deps.caps.add(platform)
+
+    root = await write_skills(tmp_path / "skills", OWNER, None, platform, None)
+
     assert await skill_catalog(_ctx(deps)) == []
-    with pytest.raises(ModelRetry):
-        _ = await _open(deps, "research")
+    assert list(root.iterdir()) == []
 
 
-async def test_project_skills_rank_above_the_platforms(
+async def test_the_platforms_skills_rank_above_the_projects(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     project = _write_skill(tmp_path / "repo" / ".claude" / "skills", "research").parents[2]
+    _ = _write_skill(tmp_path / "repo" / ".claude" / "skills", "deploy")
 
     async def tree(_ctx: RunContext[RunDeps]) -> Path:
         return project
 
     monkeypatch.setattr(skill_tools, "project_tree", tree)
     deps = skill_deps()
-    deps.run.id = "run-project-skills"
     deps.caps.add(_platform(tmp_path, "research", "delegation"))
     entries = {e.name: e.source for e in await skill_catalog(_ctx(deps))}
-    assert entries == {"research": "project", "delegation": "platform"}
-
-
-def test_the_brief_lists_platform_skills_and_counts_the_rest():
-    block = skill_catalog_block(
-        [
-            SkillCatalogEntry("triage", "Triage a bug."),
-            SkillCatalogEntry("research", "Investigate.", source="platform"),
-            SkillCatalogEntry("delegation", "Delegate.", source="platform"),
-        ]
-    )
-    assert "- delegation: Delegate.\n- research: Investigate." in block
-    assert "1 saved skill," in block
-    assert "triage" not in block
-
-
-def test_the_brief_with_only_platform_skills_has_no_count():
-    block = skill_catalog_block([SkillCatalogEntry("research", "R.", source="platform")])
-    assert "saved skill" not in block
-    assert "skills_open" in block
+    assert entries == {"research": "platform", "delegation": "platform", "deploy": "project"}
 
 
 async def test_the_platform_skill_routes():

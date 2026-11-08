@@ -19,6 +19,7 @@ Two things this surface is deliberate about:
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 from typing import Annotated
 
@@ -31,6 +32,7 @@ from routes.camel import CamelModel
 from routes.deps import OPERATOR_ID
 from routes.revisions import add_revision_routes
 from services.skills import BUNDLE_MAX_BYTES, SkillSummaryView, SkillView, render_skill_md
+from services.skills.drafts import publish_draft
 
 router = APIRouter(prefix="/skills", tags=["skills"])
 add_revision_routes(router, deps.skills)
@@ -181,6 +183,44 @@ async def list_platform_skills(request: Request) -> list[PlatformSkillOut]:
         )
         for entry in platform.all()
     ]
+
+
+class SkillDraftOut(CamelModel):
+    """A skill the agent drafted in ``~/drafts/skills``, waiting for the operator."""
+
+    name: str
+    description: str | None
+    problem: str | None
+    file_count: int
+
+
+@router.get("/drafts", response_model=list[SkillDraftOut])
+async def list_skill_drafts(request: Request) -> list[SkillDraftOut]:
+    drafts = await asyncio.to_thread(deps.skill_drafts(request).list)
+    return [
+        SkillDraftOut(
+            name=d.name, description=d.description, problem=d.problem, file_count=d.file_count
+        )
+        for d in drafts
+    ]
+
+
+@router.post("/drafts/{name}/publish", response_model=SkillOut)
+async def publish_skill_draft(name: str, request: Request) -> SkillOut:
+    """Publish what the agent drafted, replacing the stored skill of the same name. The
+    operator's act: until now the model never saw it."""
+    try:
+        view = await publish_draft(
+            deps.skills(request), deps.skill_drafts(request), OPERATOR_ID, name
+        )
+    except SkillValidationError as exc:
+        raise _invalid(exc) from None
+    return _out(view)
+
+
+@router.delete("/drafts/{name}", status_code=204)
+async def discard_skill_draft(name: str, request: Request) -> None:
+    await asyncio.to_thread(deps.skill_drafts(request).discard, name)
 
 
 @router.post("/platform/{name}/enable", status_code=204)

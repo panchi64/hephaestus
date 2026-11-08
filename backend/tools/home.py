@@ -17,9 +17,10 @@ from services.home.backend import Mount
 from services.home.changes import ChangeLog, ThreadChanges
 from services.home.checkpoints import CheckpointError, Checkpoints, Turn
 from services.home.leases import WriteLeases
-from services.home.paths import HomePathError, Place, parse
+from services.home.paths import DRAFTS, MEMORY, SKILLS, HomePathError, Place, parse
 from services.home.scratch import ScratchDirs
 from services.home.table import RunHome, default_place, thread_mounts
+from services.library import LibraryFolders
 from services.memory import MemoryStore
 from services.private_area import PrivateArea
 from services.projects.store import ProjectStore
@@ -47,8 +48,6 @@ async def resolve_run_home(deps: RunDeps) -> RunHome | None:
         if scratch_dirs is not None
         else None
     )
-    store = deps.caps.get_optional(MemoryStore)
-    memory = await asyncio.to_thread(store.folder.ensure) if store is not None else None
     slug = None
     worktree_root: Path | None = None
     worktree_name: str | None = None
@@ -63,9 +62,7 @@ async def resolve_run_home(deps: RunDeps) -> RunHome | None:
     mounts = await thread_mounts(
         owner_id=deps.owner_id,
         session=scratch,
-        memory=memory,
-        # Every chat reads memory, so a private one keeps what it learns to itself.
-        memory_writable=not await _is_private(deps),
+        shared=await _shared_mounts(deps),
         projects=projects,
         leases=deps.caps.get_optional(WriteLeases),
         lease_holder=lease_holder(deps),
@@ -82,6 +79,24 @@ async def resolve_run_home(deps: RunDeps) -> RunHome | None:
         return None
     deps.home = RunHome(mounts=tuple(mounts), default=default, key=deps.workspace_key)
     return deps.home
+
+
+async def _shared_mounts(deps: RunDeps) -> list[Mount]:
+    """The folders every thread holds: memory and the drafts, which a private chat may read
+    but not write, since every chat reads them; and the published skills, read-only, as
+    the run's start wrote them (``agent/skills.py``)."""
+    writable = not await _is_private(deps)
+    mounts: list[Mount] = []
+    memory = deps.caps.get_optional(MemoryStore)
+    if memory is not None:
+        mounts.append(Mount(MEMORY, await asyncio.to_thread(memory.folder.ensure), writable))
+    folders = deps.caps.get_optional(LibraryFolders)
+    if folders is not None:
+        skills = folders.skills
+        await asyncio.to_thread(skills.mkdir, parents=True, exist_ok=True)
+        mounts.append(Mount(SKILLS, skills, writable=False))
+        mounts.append(Mount(DRAFTS, await asyncio.to_thread(folders.ensure_drafts), writable))
+    return mounts
 
 
 async def _is_private(deps: RunDeps) -> bool:

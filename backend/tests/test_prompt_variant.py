@@ -39,9 +39,9 @@ class _Seen:
 def _agent(seen: _Seen, variant: PromptVariant[object]) -> Agent[None, str]:
     toolset: FunctionToolset = FunctionToolset()
 
-    @toolset.tool_plain(name="skills_open")
-    def skills_open() -> str:
-        """Opens a skill. Plan first. Three or more   steps always
+    @toolset.tool_plain(name="load_capability")
+    def load_capability() -> str:
+        """Loads a skill. Plan first. Three or more   steps always
         gets a list."""
         return f"Read the brief. {RULE} Then work."
 
@@ -56,7 +56,7 @@ def _agent(seen: _Seen, variant: PromptVariant[object]) -> Agent[None, str]:
                     if isinstance(part, ToolReturnPart):
                         seen.skill_returns.append(str(part.content))
         if not seen.skill_returns:
-            return ModelResponse(parts=[ToolCallPart("skills_open", {})])
+            return ModelResponse(parts=[ToolCallPart("load_capability", {})])
         return ModelResponse(parts=[TextPart("done")])
 
     return Agent(

@@ -299,6 +299,16 @@ class Settings(BaseSettings):
         return self.volume_dir / "memory"
 
     @property
+    def library_dir(self) -> Path:
+        """What the operator published, written out as files (``~/skills`` and the like)."""
+        return self.volume_dir / "library"
+
+    @property
+    def drafts_dir(self) -> Path:
+        """What the agent drafts for the operator to publish, ``~/drafts`` to the agent."""
+        return self.volume_dir / "drafts"
+
+    @property
     def plugins_install_dir(self) -> Path:
         return self.volume_dir / "plugins" / "installed"
 

@@ -12,8 +12,8 @@ there as sent, marked as chassis text (``agent/prelude``,
   prefix survives a command that differs on every turn.
 
 **Skills and sub-agents are reached by directive, not by invocation.** Both already have
-one tested path — ``skills_open`` and ``agents_spawn`` — carrying staging, the
-published-only check, permission folding and the approval gate. A second path that opened
+one tested path — ``load_capability`` and ``agents_spawn`` — carrying the skill's folder,
+the published-only check, permission folding and the approval gate. A second path that opened
 or launched from here would have to reproduce all of it, and in the sub-agent's case would
 produce one with no parent turn to report into. So the block says what the operator asked
 for and the model makes the call it would have made anyway.
@@ -50,14 +50,14 @@ def expand(spec: CommandSpec, argument: str) -> str:
 def _skill_block(spec: CommandSpec) -> str:
     """Open the skill, then work from it.
 
-    Deliberately *not* the skill's body inlined. ``skills_open`` stages the bundle's
-    supporting files into the run's workspace as real files, which is most of what a skill
-    is worth; a body pasted here would arrive without any of them. It is also classified a
-    read, so the call costs no approval at any level.
+    Deliberately *not* the skill's body inlined. Loading it names the skill's folder in the
+    agent's computer, where its supporting files are, which is most of what a skill is
+    worth; a body pasted here would arrive without them. The load asks for no approval at
+    any level.
     """
     return (
         f"The operator invoked the `{spec.target}` skill by name.\n"
-        f"Call `skills_open(name={spec.target!r})` before doing anything else in this "
+        f"Call `load_capability(id={spec.target!r})` before doing anything else in this "
         f"turn, then follow the instructions it returns. {SKILL_INVOKED}"
     )
 

@@ -247,7 +247,7 @@ async def test_the_catalogs_are_searched_by_description(platform: Platform):
     results = await platform.search("changelog", sources=["skills"])
     assert _refs(results) == ["skill:release-notes"]
     assert results.instruction == ""
-    assert "skills_open" in await platform.read_text("skill:release-notes")
+    assert "load_capability" in await platform.read_text("skill:release-notes")
 
     agents = await platform.search("researcher", sources=["agents"])
     assert "agent:researcher" in _refs(agents)

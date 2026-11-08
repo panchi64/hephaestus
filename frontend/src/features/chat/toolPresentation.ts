@@ -505,6 +505,13 @@ export const TOOLS: Record<string, ToolEntry> = {
     frame: "diamond",
     preparing: "Picking a skill to open",
   },
+  load_capability: {
+    icon: "library",
+    label: "Load skill",
+    keys: ["id"],
+    frame: "diamond",
+    preparing: "Picking a skill to load",
+  },
 
   vault_get: {
     icon: "key",

@@ -4,6 +4,8 @@ The home is one fixed layout, the same for every thread::
 
     ~/session                 this conversation's own folder
     ~/memory                  the operator's memory, shared by every conversation
+    ~/skills                  the skills the operator published, read-only
+    ~/drafts                  what the agent drafts for the operator to publish
     ~/projects/<slug>         each project the operator registered
     ~/worktrees/<name>        a worktree the agent opened on a project
 
@@ -24,14 +26,14 @@ from core.exceptions import InvalidInputError
 
 HOME = "/home/agent"
 
-type PlaceKind = Literal["session", "memory", "projects", "worktrees"]
+type PlaceKind = Literal["session", "memory", "skills", "drafts", "projects", "worktrees"]
 #: The places that are one folder, and those holding one folder per name.
-SINGLE: tuple[PlaceKind, ...] = ("session", "memory")
+SINGLE: tuple[PlaceKind, ...] = ("session", "memory", "skills", "drafts")
 _NAMED: dict[str, PlaceKind] = {"projects": "projects", "worktrees": "worktrees"}
 _SINGLE_KINDS: dict[str, PlaceKind] = {kind: kind for kind in SINGLE}
 #: Every folder directly under the home, in the order a listing shows them.
 GROUPS: tuple[str, ...] = (*SINGLE, *_NAMED)
-_LAYOUT = "a path under ~/session, ~/memory, ~/projects/<name> or ~/worktrees/<name>"
+_LAYOUT = "a path under ~/session, ~/memory, ~/drafts, ~/projects/<name> or ~/worktrees/<name>"
 #: A named place's name: one lowercase path component, safe as a VM mount target.
 _NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,79}$")
 _NAMED_PLACE = re.compile(r"(?:~|/home/agent)/(projects|worktrees)/([a-z0-9][a-z0-9._-]{0,79})")
@@ -65,6 +67,8 @@ class Place:
 
 SESSION = Place("session")
 MEMORY = Place("memory")
+SKILLS = Place("skills")
+DRAFTS = Place("drafts")
 
 
 @dataclass(frozen=True, slots=True)

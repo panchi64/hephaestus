@@ -25,6 +25,7 @@ import {
 } from "../model";
 import { BuiltInSkillsSection } from "../components/BuiltInSkillsSection";
 import { NewSkillDialog } from "../components/NewSkillDialog";
+import { SkillDraftsSection } from "../components/SkillDraftsSection";
 
 export function SkillsDirectoryScreen(props: {
   /** Open a skill's read view. The directory lives inside the settings dialog,
@@ -250,6 +251,7 @@ export function SkillsDirectoryScreen(props: {
           props.onEdit(id);
         }}
       />
+      <SkillDraftsSection />
       <BuiltInSkillsSection />
     </LibraryDirectory>
   );

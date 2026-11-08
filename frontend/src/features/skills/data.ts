@@ -3,6 +3,7 @@ import { api, downloadContent, isApiError } from "~/lib/api";
 import type {
   BuiltInSkill,
   Skill,
+  SkillDraft,
   SkillFile,
   SkillSource,
   SkillSummary,
@@ -371,6 +372,39 @@ export async function setBuiltInSkillEnabled(
     `/skills/platform/${encodeURIComponent(name)}/${enabled ? "enable" : "disable"}`,
   );
   refreshBuiltInSkills();
+}
+
+/* ── Drafts the agent wrote (~/drafts/skills) ─────────────────────────────── */
+
+const [draftTick, setDraftTick] = createSignal(0);
+
+async function fetchDrafts(): Promise<SkillDraft[]> {
+  return api.get<SkillDraft[]>("/skills/drafts");
+}
+
+export function useSkillDrafts(): Resource<SkillDraft[]> {
+  const [data] = createResource(draftTick, fetchDrafts);
+  return data;
+}
+
+/** Invalidate the draft list after a mutation. */
+export function refreshSkillDrafts(): void {
+  setDraftTick((n) => n + 1);
+}
+
+/** Publish what the agent drafted; it replaces a stored skill of the same name. */
+export async function publishSkillDraft(name: string): Promise<Skill> {
+  const dto = await api.post<SkillOut>(
+    `/skills/drafts/${encodeURIComponent(name)}/publish`,
+  );
+  refreshSkillDrafts();
+  refreshSkills();
+  return toSkill(dto);
+}
+
+export async function discardSkillDraft(name: string): Promise<void> {
+  await api.del(`/skills/drafts/${encodeURIComponent(name)}`);
+  refreshSkillDrafts();
 }
 
 /* ── Errors ───────────────────────────────────────────────────────────────── */

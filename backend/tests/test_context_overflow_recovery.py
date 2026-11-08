@@ -345,7 +345,7 @@ async def test_the_gauge_moves_when_the_overflow_fold_lands_not_when_it_answers(
     at the pre-fold figure for good — a compaction that visibly did nothing."""
     async with client_app() as (_client, app):
         store = app_state(app).conversations
-        cid = await _seed(store, tail_tokens=7_000)
+        cid = await _seed(store, tail_tokens=9_000)
 
         run = _run_chat(app, cid, model=_OverflowsThenAnswers(failures=2))
         await run.wait()
@@ -356,7 +356,7 @@ async def test_the_gauge_moves_when_the_overflow_fold_lands_not_when_it_answers(
         after = [e.body for e in events[fold:] if e.body.type == "run.metrics"]
         assert after, "an in-turn fold must be followed by a fresh metrics frame"
         assert after[0].context_used is not None
-        assert after[0].context_used < 7_000
+        assert after[0].context_used < 9_000
 
 
 async def test_a_stateless_turn_still_blocks_with_the_same_detail():

@@ -10,7 +10,6 @@ import httpx
 import pytest
 
 from evals.voice.profile import Applied, apply, available, load_profile, remove
-from prompts.agent import SKILL_PINNED_LIMIT
 from prompts.memory import MEMORY_PINNED_LIMIT
 
 
@@ -18,7 +17,6 @@ from prompts.memory import MEMORY_PINNED_LIMIT
 def test_each_profile_fits_what_the_prompt_shows(name: str) -> None:
     profile = load_profile(name)
     assert sum(m.pinned for m in profile.memories) <= MEMORY_PINNED_LIMIT
-    assert sum(s.pinned for s in profile.skills) <= SKILL_PINNED_LIMIT
 
 
 @pytest.mark.parametrize("name", available())

@@ -219,15 +219,6 @@ PROJECTIONS: DeclaredTable[str, Projection] = DeclaredTable(
             identity=("agent_name",),
             content=("task",),
         ),
-        # A skill's text is followed in *future* conversations, so approving an edit is
-        # approving the replacement words themselves. Both halves ride as content, with the
-        # explanation the tool mandates. (`skills_create` has no row: it is ungated and
-        # inside every acting level's ceiling, since it can only produce a draft.)
-        "skills_edit": Projection(
-            "Edits a stored skill's instructions",
-            identity=("name",),
-            content=("explanation", "old_text", "new_text"),
-        ),
     },
 )
 

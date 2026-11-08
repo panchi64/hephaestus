@@ -73,7 +73,6 @@ _CORE: Mapping[Reach, frozenset[str]] = {
             "plugins_read",
             "plugins_open_window",
             "shell_check_command",
-            "skills_open",
             "agents_list",
             "subagent_report",
             "settings_read",
@@ -100,8 +99,6 @@ _CORE: Mapping[Reach, frozenset[str]] = {
             "shell_run_command",
             "shell_start_command",
             "shell_stop_command",
-            "skills_create",
-            "skills_edit",
             "tasks_write",
             "view_show",
         }

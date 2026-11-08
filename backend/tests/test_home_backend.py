@@ -55,6 +55,8 @@ async def test_the_home_lists_its_places(tmp_path: Path) -> None:
     assert [e.name for e in await backend.list_dir(HOME)] == [
         "session",
         "memory",
+        "skills",
+        "drafts",
         "projects",
         "worktrees",
     ]

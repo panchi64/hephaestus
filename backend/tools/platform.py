@@ -331,7 +331,8 @@ def platform_toolset() -> FunctionToolset[RunDeps]:
         kind, _, name = ref.partition(":")
         if kind == "skill":
             return (
-                f"`{name}` is a skill. Call `skills_open` with that name to load its instructions."
+                f"`{name}` is a skill. Call `load_capability` with that name to load its "
+                "instructions."
             )
         if kind == "plugin":
             return (

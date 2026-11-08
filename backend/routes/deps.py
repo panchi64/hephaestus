@@ -62,6 +62,7 @@ from services.searxng import ManagedSearxng
 from services.secret_vault import SecretVaultService
 from services.settings_store import SettingsStore
 from services.skills import SkillStore
+from services.skills.drafts import SkillDrafts
 from services.skills.platform import PlatformSkills
 from services.subagent_store import SubagentStore
 from services.task_list import ConversationTasks
@@ -121,6 +122,7 @@ class AppState(State):
         self.egress: EgressPolicy
         self.skills: SkillStore
         self.platform_skills: PlatformSkills
+        self.skill_drafts: SkillDrafts
         self.agents: AgentCatalog
         self.agent_store: AgentStore
         self.agent_models: AgentModels
@@ -377,6 +379,10 @@ def skills(request: Request) -> SkillStore:
 
 def platform_skills(request: Request) -> PlatformSkills:
     return app_state(request).platform_skills
+
+
+def skill_drafts(request: Request) -> SkillDrafts:
+    return app_state(request).skill_drafts
 
 
 def agents(request: Source) -> AgentCatalog:

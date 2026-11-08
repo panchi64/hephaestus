@@ -17,6 +17,7 @@ from pydantic_ai.workspaces import WorkspaceBackend, WorkspaceRef, WorkspaceUnav
 from services.egress import EgressPolicy
 from services.home.table import RunHome
 from services.home.workspace import HomeWorkspace, machine_spec
+from services.library import LibraryFolders
 from services.offline import OfflineModeService
 from services.projects.worktree import WorktreeBusyError
 from services.vm.egress import EgressRules
@@ -77,8 +78,13 @@ def home_workspace(deps: RunDeps) -> HomeWorkspace:
     async def egress() -> EgressRules | None:
         return await egress_rules(deps)
 
+    folders = deps.caps.get_optional(LibraryFolders)
     return HomeWorkspace(
-        deps.workspace_key, home, egress, deps.caps.get_optional(ConversationMachines)
+        deps.workspace_key,
+        home,
+        egress,
+        deps.caps.get_optional(ConversationMachines),
+        skills=folders.skills if folders is not None else None,
     )
 
 
