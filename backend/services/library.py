@@ -9,13 +9,19 @@ mount on the old one.
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import os
 import shutil
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from core.exceptions import NotFoundError
+from services.home.reads import read_within
 from services.sandbox.base import SandboxError, contained_path
+
+logger = logging.getLogger(__name__)
 
 #: One published item: its folder name, and its files by path within it.
 type Bundles = Mapping[str, Sequence[tuple[str, bytes]]]
@@ -34,6 +40,10 @@ class LibraryFolders:
     @property
     def skills(self) -> Path:
         return self.library / "skills"
+
+    @property
+    def agents(self) -> Path:
+        return self.library / "agents"
 
     def ensure_drafts(self) -> Path:
         for kind in DRAFT_KINDS:
@@ -60,6 +70,23 @@ def sync_tree(root: Path, bundles: Bundles) -> None:
                 wanted[contained_path(folder, rel)] = data
             except SandboxError:
                 continue
+    _sync(root, wanted)
+
+
+def sync_files(root: Path, files: Mapping[str, bytes]) -> None:
+    """Make ``root`` hold exactly ``files``, by name, and nothing else."""
+    root.mkdir(parents=True, exist_ok=True)
+    root = root.resolve()
+    wanted: dict[Path, bytes] = {}
+    for name, data in files.items():
+        try:
+            wanted[contained_path(root, name)] = data
+        except SandboxError:
+            continue
+    _sync(root, wanted)
+
+
+def _sync(root: Path, wanted: Mapping[Path, bytes]) -> None:
     for path, data in wanted.items():
         if path.is_file() and not path.is_symlink() and path.read_bytes() == data:
             continue
@@ -80,6 +107,90 @@ def sync_tree(root: Path, bundles: Bundles) -> None:
                 path.unlink()
             elif path not in keep_dirs:
                 _remove(path)
+
+
+class LibraryWriter:
+    """Rewrites one library folder after each change to what is published.
+
+    ``write`` brings the folder in line for an owner. A store's change listener calls
+    :meth:`changed`, which can't wait, so the rewrite runs as a task; rewrites never
+    overlap.
+    """
+
+    def __init__(self, what: str, write: Callable[[str], Awaitable[object]]) -> None:
+        self._what: str = what
+        self._write: Callable[[str], Awaitable[object]] = write
+        self._lock: asyncio.Lock = asyncio.Lock()
+        self._tasks: set[asyncio.Task[None]] = set()
+
+    async def refresh(self, owner_id: str) -> None:
+        async with self._lock:
+            _ = await self._write(owner_id)
+
+    def changed(self, owner_id: str) -> None:
+        task = asyncio.get_running_loop().create_task(self._refresh_logged(owner_id))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def settle(self) -> None:
+        """Wait for every rewrite in flight."""
+        while self._tasks:
+            _ = await asyncio.gather(*self._tasks, return_exceptions=True)
+
+    async def _refresh_logged(self, owner_id: str) -> None:
+        try:
+            await self.refresh(owner_id)
+        except Exception:
+            logger.warning("could not write the published %s out", self._what, exc_info=True)
+
+
+class FileDrafts:
+    """Drafts that are one ``<name>.md`` each in a folder the agent's computer writes, so
+    every read follows no link (``services/home/reads.py``)."""
+
+    def __init__(self, root: Path, *, max_bytes: int) -> None:
+        self._root: Path = root
+        self._max_bytes: int = max_bytes
+
+    def names(self) -> list[str]:
+        try:
+            entries = list(os.scandir(self._root))
+        except FileNotFoundError:
+            return []
+        return sorted(
+            entry.name.removesuffix(".md")
+            for entry in entries
+            if entry.name.endswith(".md")
+            and not entry.name.startswith(".")
+            and entry.is_file(follow_symlinks=False)
+        )
+
+    def read(self, name: str) -> str:
+        """The draft's text.
+
+        Raises:
+            NotFoundError: there is no such draft, it is over the size limit, or it isn't
+                UTF-8 text.
+        """
+        found = read_within(self._root, f"{name}.md") if _plain(name) else None
+        if found is None or len(found[0]) > self._max_bytes:
+            raise NotFoundError(f"no readable draft named {name!r}")
+        try:
+            return found[0].decode("utf-8")
+        except UnicodeDecodeError:
+            raise NotFoundError(f"the draft {name!r} is not UTF-8 text") from None
+
+    def discard(self, name: str) -> None:
+        if not _plain(name):
+            raise NotFoundError(f"no draft named {name!r}")
+        try:
+            (self._root / f"{name}.md").unlink()
+        except FileNotFoundError:
+            raise NotFoundError(f"no draft named {name!r}") from None
+
+
+def _plain(name: str) -> bool:
+    return bool(name) and "/" not in name and "\0" not in name and not name.startswith(".")
 
 
 def _remove(path: Path) -> None:

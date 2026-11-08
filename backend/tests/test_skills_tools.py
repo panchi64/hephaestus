@@ -22,7 +22,7 @@ from services.library import LibraryFolders, sync_tree
 from services.settings_store import SettingsStore
 from services.skills import SkillStore
 from services.skills.drafts import SkillDrafts, publish_draft
-from services.skills.library import SkillLibrary, write_skills
+from services.skills.library import skill_library, write_skills
 from services.skills.platform import PlatformSkills
 from tools.deps import RunDeps
 from tools.home import resolve_run_home
@@ -172,7 +172,7 @@ async def test_the_agent_loads_a_published_skill(tmp_path: Path):
 async def test_publishing_rewrites_the_library(tmp_path: Path):
     store = await skill_store()
     root = tmp_path / "skills"
-    library = SkillLibrary(root, store, PlatformSkills(SettingsStore(store.engine)), None)
+    library = skill_library(root, store, PlatformSkills(SettingsStore(store.engine)), None)
     store.on_change(library.changed)
 
     skill = await publish_skill(store)

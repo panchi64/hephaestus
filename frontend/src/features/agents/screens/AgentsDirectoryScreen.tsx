@@ -19,6 +19,7 @@ import {
   isAwaitingPublish,
   type Agent,
 } from "../model";
+import { AgentDraftsSection } from "../components/AgentDraftsSection";
 import { AgentStateFlags } from "../components/AgentStateFlags";
 import { NewAgentDialog } from "../components/NewAgentDialog";
 
@@ -210,6 +211,7 @@ export function AgentsDirectoryScreen(props: {
           props.onEdit(id);
         }}
       />
+      <AgentDraftsSection />
     </LibraryDirectory>
   );
 }

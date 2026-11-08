@@ -1,0 +1,96 @@
+"""Agents as files: the published ones written to ``~/agents``, and the drafts the agent
+writes in ``~/drafts/agents/<name>.md``, in the ``.claude/agents`` file format.
+
+Publishing a draft is the operator's act: it replaces the stored agent of the same name or
+adds one, publishes it, and removes the draft.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+from pathlib import Path
+
+from core.exceptions import AgentValidationError, NotFoundError
+from services.agents.definition import AgentDefinition
+from services.agents.files import (
+    AgentFileError,
+    AgentNameError,
+    parse_agent_file,
+    render_agent_file,
+)
+from services.agents.store import AgentStore
+from services.library import FileDrafts, LibraryFolders, LibraryWriter, sync_files
+
+#: An agent file's size limit, the import route's.
+AGENT_FILE_MAX_BYTES = 64_000
+
+
+@dataclass(frozen=True, slots=True)
+class AgentDraft:
+    """One draft file: its name, and its description or why it can't be published."""
+
+    name: str
+    description: str | None
+    problem: str | None
+
+
+class AgentDrafts:
+    """The agent drafts in the drafts folder."""
+
+    def __init__(self, folders: LibraryFolders) -> None:
+        self._files: FileDrafts = FileDrafts(
+            folders.drafts / "agents", max_bytes=AGENT_FILE_MAX_BYTES
+        )
+
+    def list(self) -> list[AgentDraft]:
+        drafts: list[AgentDraft] = []
+        for name in self._files.names():
+            try:
+                agent = parse_agent_file(self._files.read(name), name=name, clip=False)
+            except (NotFoundError, AgentFileError, AgentNameError) as exc:
+                drafts.append(AgentDraft(name, None, str(exc)))
+                continue
+            drafts.append(AgentDraft(name, agent.description, None))
+        return drafts
+
+    def read(self, name: str) -> str:
+        return self._files.read(name)
+
+    def discard(self, name: str) -> None:
+        self._files.discard(name)
+
+
+async def publish_agent_draft(
+    store: AgentStore, drafts: AgentDrafts, owner_id: str, name: str
+) -> AgentDefinition:
+    """Publish the draft ``name``, replacing a stored agent of the same name, and remove it.
+
+    Raises:
+        AgentValidationError: the draft isn't a usable agent definition.
+    """
+    text = await asyncio.to_thread(drafts.read, name)
+    try:
+        parsed = parse_agent_file(text, name=name, clip=False)
+    except (AgentFileError, AgentNameError) as exc:
+        raise AgentValidationError("file", str(exc)) from None
+    existing = await store.get_by_name(owner_id, parsed.name)
+    if existing is not None and existing.id is not None:
+        saved = await store.replace_document(owner_id, existing.id, text)
+    else:
+        saved = await store.import_file(owner_id, text, filename=f"{name}.md")
+    assert saved.id is not None
+    published = await store.set_published(owner_id, saved.id, True)
+    await asyncio.to_thread(drafts.discard, name)
+    return published
+
+
+def agent_library(root: Path, store: AgentStore) -> LibraryWriter:
+    """Keeps ``root`` holding each published stored agent as ``<name>.md``."""
+
+    async def write(owner_id: str) -> None:
+        agents = await store.list(owner_id, published_only=True)
+        files = {f"{a.name}.md": render_agent_file(a).encode() for a in agents}
+        await asyncio.to_thread(sync_files, root, files)
+
+    return LibraryWriter("agents", write)

@@ -347,8 +347,6 @@ class TestWhatTheModelActuallySees:
         # that stopped forwarding it would silently cost the operator every toggle in this
         # category.
         assert set(_agents_roster().tools) == {
-            "write",
-            "publish",
             "spawn",
             "message",
             "merge",

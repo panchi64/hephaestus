@@ -19,7 +19,7 @@ from services.revisions import RevisionStore
 from services.settings_store import SettingsStore
 from services.skills import SkillStore
 from services.skills.drafts import SkillDrafts
-from services.skills.library import SkillLibrary
+from services.skills.library import skill_library
 from services.skills.platform import PlatformSkills
 
 
@@ -28,12 +28,12 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     platform = PlatformSkills(SettingsStore(ctx.engine))
     folders = LibraryFolders(ctx.settings.library_dir, ctx.settings.drafts_dir)
     plugins = ctx.services.get_optional(PluginStore)
-    library = SkillLibrary(folders.skills, skills, platform, plugins)
+    library = skill_library(folders.skills, skills, platform, plugins)
     skills.on_change(library.changed)
     platform.on_change(library.changed)
     if plugins is not None:
         plugins.on_change(lambda _plugin_id: library.changed(OPERATOR_ID))
-    _ = await library.refresh(OPERATOR_ID)
+    await library.refresh(OPERATOR_ID)
     ctx.lifecycle.on_stop("skill-library", library.settle)
     return FeatureRuntime(
         services=(skills, platform, folders, library),

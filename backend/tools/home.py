@@ -17,7 +17,15 @@ from services.home.backend import Mount
 from services.home.changes import ChangeLog, ThreadChanges
 from services.home.checkpoints import CheckpointError, Checkpoints, Turn
 from services.home.leases import WriteLeases
-from services.home.paths import DRAFTS, MEMORY, SKILLS, HomePathError, Place, parse
+from services.home.paths import (
+    AGENTS,
+    DRAFTS,
+    MEMORY,
+    SKILLS,
+    HomePathError,
+    Place,
+    parse,
+)
 from services.home.scratch import ScratchDirs
 from services.home.table import RunHome, default_place, thread_mounts
 from services.library import LibraryFolders
@@ -83,8 +91,8 @@ async def resolve_run_home(deps: RunDeps) -> RunHome | None:
 
 async def _shared_mounts(deps: RunDeps) -> list[Mount]:
     """The folders every thread holds: memory and the drafts, which a private chat may read
-    but not write, since every chat reads them; and the published skills, read-only, as
-    the run's start wrote them (``agent/skills.py``)."""
+    but not write, since every chat reads them; and the published skills and agents,
+    read-only, as their stores last wrote them out (``services/library.py``)."""
     writable = not await _is_private(deps)
     mounts: list[Mount] = []
     memory = deps.caps.get_optional(MemoryStore)
@@ -92,9 +100,9 @@ async def _shared_mounts(deps: RunDeps) -> list[Mount]:
         mounts.append(Mount(MEMORY, await asyncio.to_thread(memory.folder.ensure), writable))
     folders = deps.caps.get_optional(LibraryFolders)
     if folders is not None:
-        skills = folders.skills
-        await asyncio.to_thread(skills.mkdir, parents=True, exist_ok=True)
-        mounts.append(Mount(SKILLS, skills, writable=False))
+        for place, root in ((SKILLS, folders.skills), (AGENTS, folders.agents)):
+            await asyncio.to_thread(root.mkdir, parents=True, exist_ok=True)
+            mounts.append(Mount(place, root, writable=False))
         mounts.append(Mount(DRAFTS, await asyncio.to_thread(folders.ensure_drafts), writable))
     return mounts
 

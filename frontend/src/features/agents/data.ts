@@ -1,6 +1,7 @@
 import { createResource, createSignal, type Resource } from "solid-js";
 import { api, downloadContent, isApiError } from "~/lib/api";
 import { ALL_PROJECTS, getProjectScope } from "~/lib/api/projectScope";
+import type { DraftRow } from "~/features/library";
 import type {
   Agent,
   AgentClass,
@@ -254,6 +255,34 @@ export async function exportAgent(id: string, name: string): Promise<void> {
     `/agents/${encodeURIComponent(id)}/export`,
     `${name}.md`,
   );
+}
+
+/* ── Drafts Talos wrote (~/drafts/agents) ─────────────────────────────────── */
+
+const [draftTick, setDraftTick] = createSignal(0);
+
+async function fetchDrafts(): Promise<DraftRow[]> {
+  return api.get<DraftRow[]>("/agents/drafts");
+}
+
+export function useAgentDrafts(): Resource<DraftRow[]> {
+  const [data] = createResource(draftTick, fetchDrafts);
+  return data;
+}
+
+/** Publish what Talos drafted; it replaces a stored agent of the same name. */
+export async function publishAgentDraft(name: string): Promise<Agent> {
+  const dto = await api.post<AgentOut>(
+    `/agents/drafts/${encodeURIComponent(name)}/publish`,
+  );
+  setDraftTick((n) => n + 1);
+  refreshAll();
+  return toAgent(dto);
+}
+
+export async function discardAgentDraft(name: string): Promise<void> {
+  await api.del(`/agents/drafts/${encodeURIComponent(name)}`);
+  setDraftTick((n) => n + 1);
 }
 
 /* ── Errors ───────────────────────────────────────────────────────────────── */

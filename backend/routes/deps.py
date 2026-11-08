@@ -27,6 +27,7 @@ from observability import SpanSink
 from runs import ConversationBusyError, InboxDispatch, RunRegistry
 from services.agent_models import AgentModels
 from services.agents import AgentCatalog, AgentStore
+from services.agents.drafts import AgentDrafts
 from services.api_token_store import ApiTokenStore
 from services.approval_grants import ApprovalGrantStore
 from services.artifacts import ArtifactStore
@@ -123,6 +124,7 @@ class AppState(State):
         self.skills: SkillStore
         self.platform_skills: PlatformSkills
         self.skill_drafts: SkillDrafts
+        self.agent_drafts: AgentDrafts
         self.agents: AgentCatalog
         self.agent_store: AgentStore
         self.agent_models: AgentModels
@@ -383,6 +385,10 @@ def platform_skills(request: Request) -> PlatformSkills:
 
 def skill_drafts(request: Request) -> SkillDrafts:
     return app_state(request).skill_drafts
+
+
+def agent_drafts(request: Request) -> AgentDrafts:
+    return app_state(request).agent_drafts
 
 
 def agents(request: Source) -> AgentCatalog:

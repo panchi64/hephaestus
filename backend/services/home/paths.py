@@ -5,6 +5,7 @@ The home is one fixed layout, the same for every thread::
     ~/session                 this conversation's own folder
     ~/memory                  the operator's memory, shared by every conversation
     ~/skills                  the skills the operator published, read-only
+    ~/agents                  the agents the operator published, read-only
     ~/drafts                  what the agent drafts for the operator to publish
     ~/projects/<slug>         each project the operator registered
     ~/worktrees/<name>        a worktree the agent opened on a project
@@ -26,9 +27,11 @@ from core.exceptions import InvalidInputError
 
 HOME = "/home/agent"
 
-type PlaceKind = Literal["session", "memory", "skills", "drafts", "projects", "worktrees"]
+type PlaceKind = Literal[
+    "session", "memory", "skills", "agents", "drafts", "projects", "worktrees"
+]
 #: The places that are one folder, and those holding one folder per name.
-SINGLE: tuple[PlaceKind, ...] = ("session", "memory", "skills", "drafts")
+SINGLE: tuple[PlaceKind, ...] = ("session", "memory", "skills", "agents", "drafts")
 _NAMED: dict[str, PlaceKind] = {"projects": "projects", "worktrees": "worktrees"}
 _SINGLE_KINDS: dict[str, PlaceKind] = {kind: kind for kind in SINGLE}
 #: Every folder directly under the home, in the order a listing shows them.
@@ -68,6 +71,7 @@ class Place:
 SESSION = Place("session")
 MEMORY = Place("memory")
 SKILLS = Place("skills")
+AGENTS = Place("agents")
 DRAFTS = Place("drafts")
 
 

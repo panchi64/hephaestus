@@ -103,10 +103,8 @@ _PINNED_CATALOG = {
     "agents_list",
     "agents_merge",
     "agents_message",
-    "agents_publish",
     "agents_spawn",
     "agents_stop",
-    "agents_write",
     "subagent_report",
     "browse_click",
     "browse_console_messages",
@@ -184,7 +182,6 @@ async def test_booted_app_assembles_the_same_catalog():
         assert _gated(app) == {
             "platform_search",
             "plan_submit",
-            "agents_write",
             "files_write_file",
             "files_edit_file",
             "mail_send",

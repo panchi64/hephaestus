@@ -11,16 +11,13 @@ reads it as it stands.
 from __future__ import annotations
 
 import asyncio
-import logging
 from pathlib import Path
 
-from services.library import Bundles, sync_tree
+from services.library import Bundles, LibraryWriter, sync_tree
 from services.plugins import PluginStore
 from services.skills.bundle import SKILL_FILE, render_skill_md
 from services.skills.platform import PlatformSkills
 from services.skills.store import SkillStore
-
-logger = logging.getLogger(__name__)
 
 
 async def published_skills(
@@ -60,42 +57,12 @@ async def write_skills(
     return root
 
 
-class SkillLibrary:
+def skill_library(
+    root: Path, store: SkillStore, platform: PlatformSkills, plugins: PluginStore | None
+) -> LibraryWriter:
     """Keeps ``root`` in line with what is published, rewriting it after each change."""
 
-    def __init__(
-        self,
-        root: Path,
-        store: SkillStore,
-        platform: PlatformSkills,
-        plugins: PluginStore | None,
-    ) -> None:
-        self._root: Path = root
-        self._store: SkillStore = store
-        self._platform: PlatformSkills = platform
-        self._plugins: PluginStore | None = plugins
-        self._lock: asyncio.Lock = asyncio.Lock()
-        self._tasks: set[asyncio.Task[None]] = set()
+    async def write(owner_id: str) -> Path:
+        return await write_skills(root, owner_id, store, platform, plugins)
 
-    async def refresh(self, owner_id: str) -> Path:
-        async with self._lock:
-            return await write_skills(
-                self._root, owner_id, self._store, self._platform, self._plugins
-            )
-
-    def changed(self, owner_id: str) -> None:
-        """Rewrite the folder soon; for a store's change listener, which can't wait."""
-        task = asyncio.get_running_loop().create_task(self._refresh_logged(owner_id))
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
-
-    async def settle(self) -> None:
-        """Wait for every rewrite in flight."""
-        while self._tasks:
-            _ = await asyncio.gather(*self._tasks, return_exceptions=True)
-
-    async def _refresh_logged(self, owner_id: str) -> None:
-        try:
-            _ = await self.refresh(owner_id)
-        except Exception:
-            logger.warning("could not write the published skills out", exc_info=True)
+    return LibraryWriter("skills", write)
