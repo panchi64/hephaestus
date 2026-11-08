@@ -1,7 +1,9 @@
 """The `project` category — what the agent is working in.
 
 ``open_worktree`` is the agent's own call to open a worktree of its project, a branch of
-its own beside the operator's folder. ``keep_repository`` and ``set_hook`` are exits: each
+its own beside the operator's folder. ``commit`` commits in the operator's checkout through
+the backend's git, since the VM binds its `.git` read-only (``services/projects/commit.py``).
+``keep_repository`` and ``set_hook`` are exits: each
 asks the operator for something the VM can't do in their repository, keeping a nested
 repository the watch would move out, and installing a hook their git will run. Creating or
 binding a project is the operator's act, so there is no tool for it.
@@ -19,11 +21,13 @@ from pydantic_ai import FunctionToolset, RunContext
 from services.home.git_watch import NestedRepoGuard
 from services.home.paths import Place, parse
 from services.projects import ProjectStore
+from services.projects.commit import commit_checkout
 from services.projects.hooks import HookError, write_hook
+from services.projects.repo import WorktreeError
 from services.projects.worktree import WorktreeBusyError
 from services.worktree_switch import WorktreeSwitch
 from tools.deps import PromptContextRequest, RunDeps
-from tools.home import resolve_run_home
+from tools.home import checkpoint, resolve_run_home
 from tools.workspace import run_workspace, unavailable
 
 _PREAMBLE = (
@@ -107,6 +111,52 @@ def project_toolset() -> FunctionToolset[RunDeps]:
             "the shell and file tools land there from your next step; `cd` there to run "
             "commands in it."
         )
+
+    @toolset.tool(name="commit")
+    async def commit(
+        ctx: RunContext[RunDeps],
+        message: str,
+        paths: list[str] | None = None,
+        branch: str | None = None,
+    ) -> str:
+        """Commits changes in this conversation's project folder, the operator's own
+        checkout, whose `.git` your computer's git reads but can't write. Commit there when
+        the operator asks you to; their commits are otherwise theirs to make. In a
+        worktree, `git commit` in the shell does it.
+
+        Stages `paths`, or every change in the folder when none are given, so name the
+        files when the operator has changes of their own. The commit is theirs, under
+        their git identity: a past-tense subject that names the change, and a body for
+        the reasons it can't carry.
+
+        Args:
+            message: The commit message, subject line first.
+            paths: Files or folders to stage, as paths in the project.
+            branch: Switch to this branch first, creating it from the current commit when
+                it doesn't exist; uncommitted changes come along.
+        """
+        home = await resolve_run_home(ctx.deps)
+        mount = home.mount(home.default) if home is not None else None
+        if mount is None or mount.project_id is None or mount.place.kind != "projects":
+            if ctx.deps.worktree:
+                return "You work in a worktree: commit there with `git` in the shell."
+            return "This conversation works in no project folder, so there is nothing to commit."
+        if not mount.writable:
+            return f"{mount.place.path} is read-only to you, so you can't commit there."
+        rels: list[str] = []
+        for path in paths or []:
+            located = home.locate(path) if home is not None else None
+            if located is None or located[0] is not mount:
+                return f"{path} is not in {mount.place.path}."
+            rels.append(located[1] or ".")
+        await checkpoint(ctx.deps, [mount])
+        try:
+            done = await commit_checkout(mount.root, message, paths=rels, branch=branch)
+        except WorktreeError as exc:
+            return f"Nothing was committed: {exc}"
+        if done is None:
+            return "Nothing was committed: there are no changes to stage."
+        return f"Committed on `{done.branch}`:\n{done.stat}"
 
     @toolset.tool(name="keep_repository", requires_approval=True)
     async def keep_repository(ctx: RunContext[RunDeps], path: str, reason: str) -> str:

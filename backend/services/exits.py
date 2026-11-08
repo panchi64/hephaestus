@@ -95,6 +95,7 @@ _CORE: Mapping[Reach, frozenset[str]] = {
             "memory_remember",
             "memory_update",
             "project_open_worktree",
+            "project_commit",
             "plan_enter",
             "plan_submit",
             "agents_discard",

@@ -156,6 +156,7 @@ _PINNED_CATALOG = {
     "plugins_open_window",
     "plugins_test",
     "plugins_write",
+    "project_commit",
     "project_keep_repository",
     "project_open_worktree",
     "project_set_hook",

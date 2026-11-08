@@ -404,6 +404,12 @@ export const TOOLS: Record<string, ToolEntry> = {
     preparing: "Composing a platform search",
   },
 
+  project_commit: {
+    icon: "branch",
+    label: "Committed",
+    keys: ["message"],
+    preparing: "Writing a commit",
+  },
   project_open_worktree: {
     icon: "branch",
     label: "Opened a worktree",
