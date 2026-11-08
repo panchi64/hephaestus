@@ -67,6 +67,8 @@ spawned, and returns its final output.""",
 Reads a file and returns it with line numbers and its hash. Images and PDFs come back as \
 content you can see.
 
+- Read a file before you change it: an edit or a rewrite of a file you haven't read in \
+this conversation, or that changed since you read it, is refused.
 - One call returns a page of at most {READ_PAGE_CHARS:,} characters. For more, pass \
 `offset` (0-based line) and `limit`; the result says where to continue.
 - Read several files at once with parallel calls.
@@ -80,15 +82,16 @@ updates live in their editor.
 the file is written once all of them match.
 - Copy indentation exactly as it follows the line-number prefix, and leave the prefix out.
 - Prefer several small precise edits to rewriting a file.
-- When the operator may be editing the same file, pass the hash from your last read as \
-`expected_hash`: if the file changed since, the edit is refused and you read it again.""",
+- Refused if you haven't read the file in this conversation, or if it changed since you \
+read it (the operator may be editing it, or a command of yours rewrote it). Read it \
+again, then edit.""",
     "files_write_file": """\
 Creates a file, or replaces an existing one entirely. Parent folders are created as \
 needed.
 
-Use `files_edit_file` to change part of a file. Documentation or summary files nobody \
-asked for belong in your reply instead. When replacing a file the operator may be \
-editing, pass the hash from your last read as `expected_hash`.""",
+Replacing an existing file takes a read of it in this conversation, with the file \
+unchanged since. Use `files_edit_file` to change part of a file. Documentation or \
+summary files nobody asked for belong in your reply instead.""",
     "files_grep": """\
 Searches file contents with ripgrep and returns matching lines as `path:line:text`. \
 Respects `.gitignore` and skips hidden files unless the glob names them.

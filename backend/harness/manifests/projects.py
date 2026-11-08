@@ -27,6 +27,7 @@ from runs import Run
 from services.home.changes import ThreadChanges
 from services.home.checkpoints import Checkpoints
 from services.home.leases import WriteLeases
+from services.home.reads import FileReads
 from services.projects import ProjectStore, WorktreeManager
 from services.projects.legacy_branches import rename_legacy_branches
 from services.settings_store import SettingsStore
@@ -43,14 +44,15 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     leases = WriteLeases(ctx.engine, ttl_s=ctx.settings.approval_grant_ttl_s)
     changes = ThreadChanges(ctx.engine, ctx.vault)
     checkpoints = Checkpoints(ctx.settings.volume_dir / "checkpoints")
+    reads = FileReads()
 
     async def finish_turn(run: Run, _watched: bool) -> None:
         await checkpoints.finish(run.id)
 
     _ = ctx.lifecycle.track("projects.legacy_branches", _rename_branches(store, ctx.vault))
     return FeatureRuntime(
-        services=(store, worktrees, leases, changes, checkpoints),
-        capabilities=(store, worktrees, leases, changes, checkpoints),
+        services=(store, worktrees, leases, changes, checkpoints, reads),
+        capabilities=(store, worktrees, leases, changes, checkpoints, reads),
         state={"projects": store, "worktrees": worktrees},
         run_terminal=(finish_turn,),
     )

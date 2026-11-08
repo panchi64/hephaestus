@@ -26,6 +26,7 @@ from services.conversation_view import FILE_DIFF_KEY
 from services.home.changes import ThreadChanges
 from services.home.leases import WriteLeases
 from services.home.paths import Place
+from services.home.reads import FileReads
 from services.home.scratch import ScratchDirs
 from services.projects.store import ProjectStore
 from services.settings_store import SettingsStore
@@ -265,6 +266,63 @@ async def test_a_new_file_diffs_against_nothing(tmp_path: Path):
 
     assert isinstance(result, ToolReturn)
     assert "+hi" in cast(dict[str, str], result.metadata)[FILE_DIFF_KEY]
+
+
+def _tracked() -> ServiceContainer:
+    caps = ServiceContainer()
+    caps.add(FileReads())
+    return caps
+
+
+async def test_an_edit_of_a_file_never_read_is_refused(tmp_path: Path):
+    manager, caps = ScratchDirs(tmp_path), _tracked()
+    (manager.path("conv-1")).mkdir(parents=True, exist_ok=True)
+    _ = (manager.path("conv-1") / "a.txt").write_text("one\n")
+    args: dict[str, object] = {"path": "a.txt", "old_text": "one", "new_text": "two"}
+
+    refused = await _call("edit_file", args, manager=manager, caps=caps)
+    over = await _call("write_file", {"path": "a.txt", "content": "x"}, manager=manager, caps=caps)
+
+    assert "has not been read" in str(refused) and "has not been read" in str(over)
+    assert (manager.path("conv-1") / "a.txt").read_text() == "one\n"
+    _ = await _call("read_file", {"path": "a.txt"}, manager=manager, caps=caps)
+    edited = await _call("edit_file", args, manager=manager, caps=caps)
+    assert isinstance(edited, ToolReturn)
+    assert (manager.path("conv-1") / "a.txt").read_text() == "two\n"
+
+
+async def test_an_edit_after_an_outside_change_is_refused_until_read_again(tmp_path: Path):
+    manager, caps = ScratchDirs(tmp_path), _tracked()
+    _ = await _call("write_file", {"path": "a.txt", "content": "one\n"}, manager=manager, caps=caps)
+    _ = (manager.path("conv-1") / "a.txt").write_text("one\noperator\n")
+    args: dict[str, object] = {"path": "a.txt", "old_text": "one", "new_text": "two"}
+
+    refused = await _call("edit_file", args, manager=manager, caps=caps)
+
+    assert "changed since you last read it" in str(refused)
+    _ = await _call("read_file", {"path": "a.txt"}, manager=manager, caps=caps)
+    _ = await _call("edit_file", args, manager=manager, caps=caps)
+    assert (manager.path("conv-1") / "a.txt").read_text() == "two\noperator\n"
+
+
+async def test_a_new_file_and_one_the_agent_wrote_need_no_read(tmp_path: Path):
+    manager, caps = ScratchDirs(tmp_path), _tracked()
+    _ = await _call("write_file", {"path": "n.txt", "content": "a\n"}, manager=manager, caps=caps)
+    args: dict[str, object] = {"path": "n.txt", "old_text": "a", "new_text": "b"}
+
+    _ = await _call("edit_file", args, manager=manager, caps=caps)
+
+    assert (manager.path("conv-1") / "n.txt").read_text() == "b\n"
+
+
+async def test_reads_are_per_conversation(tmp_path: Path):
+    manager, caps = ScratchDirs(tmp_path), _tracked()
+    _ = await _call("write_file", {"path": "a.txt", "content": "one\n"}, manager=manager, caps=caps)
+    reads = caps.get(FileReads)
+    host = manager.path("conv-1") / "a.txt"
+
+    assert reads.last("conv-1", host) is not None
+    assert reads.last("conv-2", host) is None
 
 
 async def test_a_long_diff_is_cut_at_a_line_and_says_so(tmp_path: Path):

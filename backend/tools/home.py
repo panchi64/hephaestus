@@ -99,6 +99,11 @@ def ledger_prompt(deps: RunDeps) -> str | None:
     return deps.ledger_prompt_message_id
 
 
+def reads_key(deps: RunDeps) -> str:
+    """Whose file reads count for this run: its own thread, a spawned agent's included."""
+    return deps.conversation_id or deps.run.id
+
+
 def change_log(deps: RunDeps) -> ChangeLog | None:
     """Where this run's changes to the operator's project folders are recorded."""
     store = deps.caps.get_optional(ThreadChanges)

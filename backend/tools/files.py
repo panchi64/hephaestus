@@ -9,21 +9,25 @@ machine. Paths are read from the home, so a result's path can be passed back as 
 path naming no folder of the home lands in the thread's own place, its project or else its
 scratch.
 
-A write into a project the thread may only read, or one its home does not mount, asks the
-operator first, and an approval leases that project to the thread, so the next write there
-does not ask again. A write
-to the operator's own folder of a project is recorded so they can put the file back
+A write over an existing file needs the agent to have read the version there now
+(``services/home/reads.py``), and is guarded with that version's hash, so an edit the
+operator made meanwhile is never overwritten unseen. A write into a project the thread may
+only read, or one its home does not mount, asks the operator first, and an approval leases
+that project to the thread, so the next write there does not ask again. A write to the
+operator's own folder of a project is recorded so they can put the file back
 (``services/home/changes.py``), and the first result in a project carries its instruction
 files (``tools/briefing.py``).
 """
 
 from __future__ import annotations
 
+import asyncio
 import posixpath
 import re
 from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import cast, override
 
 from pydantic_ai import (
@@ -45,6 +49,7 @@ from core.untrusted import wrap_untrusted
 from services.conversation_view import FILE_DIFF_KEY
 from services.home.backend import Mount
 from services.home.paths import HOME, SCRATCH, absolute, climbs_out
+from services.home.reads import FileReads, content_hash
 from services.home.table import RunHome
 from services.projects.worktree import WorktreeBusyError
 from services.revisions import unified_patch
@@ -58,6 +63,7 @@ from .home import (
     checkpoint,
     lease,
     may_lease,
+    reads_key,
     resolve_run_home,
     unmounted_project,
 )
@@ -84,6 +90,8 @@ _DIFF_CHARS = 40_000
 #: A successful text read opens with the harness's `[path | N lines | hash:…]` header; a
 #: binary read names its type and size instead, and a failure has no header.
 _TEXT_READ = re.compile(r"\A\[[^\n]* \| \d+ lines[ \]]")
+#: The content hash on the first line of a read, write or edit result.
+_REPORTED_HASH = re.compile(r"hash:([0-9a-f]{12})\]")
 
 #: The tools that walk a folder, and the spellings that name no folder in particular.
 _WALKS = frozenset({"list_files", "grep"})
@@ -154,6 +162,16 @@ class _HomeFiles(WrapperToolset[RunDeps]):
                 # The lease is on the run's memo, which the workspace reads its home from.
                 home = await resolve_run_home(ctx.deps) or home
         located = home.locate(path) if isinstance(path, str) else None
+        reads = ctx.deps.caps.get_optional(FileReads)
+        host = located[0].root / located[1] if located is not None and located[1] else None
+        if reads is not None and host is not None and name in WRITE_TOOLS:
+            refusal, current = await _unseen(reads, reads_key(ctx.deps), host, str(path))
+            if refusal is not None:
+                return refusal
+            if current is not None and tool_args.get("expected_hash") is None:
+                # The harness checks it again just before writing, so a change made while
+                # this call is in flight is refused too.
+                tool_args = {**tool_args, "expected_hash": current}
         log = change_log(ctx.deps) if name in WRITE_TOOLS and located is not None else None
         if log is not None and located is not None:
             await checkpoint(ctx.deps, [located[0]])
@@ -169,6 +187,8 @@ class _HomeFiles(WrapperToolset[RunDeps]):
                 await home.backend.make_dir(parent)
         inward = replace(attributable(ctx, f"files_{name}"), workspace=Workspace(home.backend))
         result = cast(object, await super().call_tool(name, tool_args, inward, tool))
+        if reads is not None and host is not None and isinstance(path, str):
+            await _record_seen(reads, reads_key(ctx.deps), host, path, result)
         if log is not None and located is not None:
             await log.after(located[0], [located[1]])
         diff = (
@@ -254,6 +274,58 @@ async def read_again(deps: RunDeps, path: str, *, max_chars: int) -> FileRead | 
 def _is_fenced(mount: Mount, rel: str) -> bool:
     """Whether a read of this file reaches the model fenced: a saved untrusted tool output."""
     return mount.place == SCRATCH and is_untrusted_spill(rel)
+
+
+async def _unseen(
+    reads: FileReads, key: str, host: Path, path: str
+) -> tuple[str | None, str | None]:
+    """A refusal for a write over a file the agent hasn't seen as it is now, else the
+    file's current hash, or None for a file that doesn't exist yet."""
+    try:
+        data = await asyncio.to_thread(host.read_bytes)
+    except OSError:
+        return None, None
+    seen = reads.last(key, host)
+    if seen is None:
+        return (
+            render_tool_error(
+                f"{path} has not been read in this conversation",
+                hints=["read it with files_read_file, then make the change"],
+            ),
+            None,
+        )
+    current = content_hash(data)
+    if seen.stale or seen.hash != current:
+        return (
+            render_tool_error(
+                f"{path} changed since you last read it",
+                hints=["the operator or a command changed it; read it again, then edit"],
+            ),
+            None,
+        )
+    return None, current
+
+
+async def _record_seen(
+    reads: FileReads, key: str, host: Path, path: str, result: object
+) -> None:
+    """Record the version a successful read, write or edit left the agent knowing."""
+    first = result
+    if isinstance(result, list):
+        parts = cast(list[object], result)
+        first = parts[0] if parts else None
+    if not isinstance(first, str):
+        return
+    found = _REPORTED_HASH.search(first.split("\n", 1)[0])
+    if found is None:
+        return
+    try:
+        data = await asyncio.to_thread(host.read_bytes)
+    except OSError:
+        return
+    # A file changed between the tool and this read is left unrecorded, so it is read again.
+    if content_hash(data) == found.group(1):
+        reads.saw(key, host, path, data)
 
 
 async def _in_home_terms(
