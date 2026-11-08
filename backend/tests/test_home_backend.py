@@ -58,6 +58,7 @@ async def test_the_home_lists_its_places(tmp_path: Path) -> None:
         "skills",
         "agents",
         "plugins",
+        "routines",
         "drafts",
         "projects",
         "worktrees",

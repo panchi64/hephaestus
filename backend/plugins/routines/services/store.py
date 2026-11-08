@@ -129,6 +129,16 @@ class RoutineStore:
         self._vault: Vault = vault
         self._agents: AgentCatalog | None = agents
         self._before_delete: Callable[[str, str | None], Awaitable[None]] | None = None
+        self._listeners: list[Callable[[str], None]] = []
+
+    def on_change(self, listener: Callable[[str], None]) -> None:
+        """Call ``listener`` with the owner whenever a routine is added, changed or deleted."""
+        self._listeners.append(listener)
+
+    def _changed(self, owner_id: str, routine: Routine) -> Routine:
+        for listener in self._listeners:
+            listener(owner_id)
+        return routine
 
     @property
     def engine(self) -> Engine:
@@ -225,7 +235,7 @@ class RoutineStore:
             session.refresh(row)
             return row
 
-        return self._view(await in_session(self._engine, work))
+        return self._changed(owner_id, self._view(await in_session(self._engine, work)))
 
     async def update(
         self,
@@ -276,7 +286,7 @@ class RoutineStore:
             session.refresh(row)
             return row
 
-        return self._view(await in_session(self._engine, work))
+        return self._changed(owner_id, self._view(await in_session(self._engine, work)))
 
     async def approve(self, owner_id: str, routine_id: str) -> Routine:
         """Let a drafted routine fire, counting its schedule from now."""
@@ -297,6 +307,8 @@ class RoutineStore:
             session.delete(_owned(session, owner_id, routine_id))
 
         await in_session(self._engine, work)
+        for listener in self._listeners:
+            listener(owner_id)
 
     async def attach_thread(self, routine_id: str, conversation_id: str) -> None:
         """Record the thread a routine's latest run opened."""

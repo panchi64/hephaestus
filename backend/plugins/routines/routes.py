@@ -14,6 +14,7 @@ same ``owner_id`` predicate every other query on this surface does.
 
 from __future__ import annotations
 
+import asyncio
 import secrets
 from datetime import UTC, datetime
 from typing import Annotated
@@ -41,6 +42,7 @@ from .services import (
     upcoming,
 )
 from .services.contribution import ROUTINES
+from .services.files import RoutineDrafts, parse_routine_draft, publish_routine_draft
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
@@ -291,6 +293,42 @@ async def update_task(task_id: str, body: TaskPatch, request: Request) -> TaskOu
     )
     deps.service(request, SchedulerService).wake()
     return _task_out(routine)
+
+
+class RoutineDraftOut(CamelModel):
+    """A routine the agent drafted in ``~/drafts/routines``, waiting for the operator."""
+
+    name: str
+    description: str | None
+    problem: str | None
+
+
+@router.get("/drafts", response_model=list[RoutineDraftOut])
+async def list_routine_drafts(request: Request) -> list[RoutineDraftOut]:
+    drafts = await asyncio.to_thread(deps.service(request, RoutineDrafts).list)
+    return [
+        RoutineDraftOut(name=d.name, description=d.description, problem=d.problem)
+        for d in drafts
+    ]
+
+
+@router.post("/drafts/{name}/publish", response_model=TaskOut)
+async def publish_routine_draft_route(name: str, request: Request) -> TaskOut:
+    """Publish what the agent drafted as an approved routine. Its pre-authorizations are
+    checked here, since this is where the operator accepts them."""
+    drafts = deps.service(request, RoutineDrafts)
+    parsed = parse_routine_draft(await asyncio.to_thread(drafts.read, name))
+    await _validate_pre_authorized(request, list(parsed.pre_authorized))
+    routine = await publish_routine_draft(
+        deps.service(request, RoutineStore), drafts, OPERATOR_ID, name
+    )
+    deps.service(request, SchedulerService).wake()
+    return _task_out(routine)
+
+
+@router.delete("/drafts/{name}", status_code=204)
+async def discard_routine_draft(name: str, request: Request) -> None:
+    await asyncio.to_thread(deps.service(request, RoutineDrafts).discard, name)
 
 
 @router.post("/{task_id}/approve", response_model=TaskOut)

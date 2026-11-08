@@ -1,4 +1,8 @@
-"""Routines: the scheduler, how a routine fires, and the agent's `routines_*` tools.
+"""Routines: the scheduler, how a routine fires, the routines as files, and
+`routines_run_now`.
+
+Every routine is written to ``~/routines``; the agent drafts a new or changed one in
+``~/drafts/routines`` and the operator publishes it (:mod:`.services.files`).
 
 An agent routine runs as an ordinary Run in a new thread each time, by the routine's agent,
 through the chat turn's own composition (no forked submission path); a reminder fires its
@@ -25,6 +29,7 @@ from services.approval_grants import ApprovalGrantStore
 from services.conversations import ConversationStore
 from services.corpus import CorpusIndex
 from services.exits import Reach
+from services.library import LibraryFolders
 from services.notifications import NotificationService
 from services.plugins.contributions.background import Background
 from services.registry import ModelRegistry
@@ -35,17 +40,12 @@ from .executor import TASK_KIND, RoutineFires, RunWaiters
 from .scheduler import SchedulerService
 from .services import RoutineStore, ScheduleNaturalLanguage
 from .services.corpus import SOURCE_KIND, SURFACE_ID, routine_runs_adapter
-from .tools import GATED_TOOLS as ROUTINES_GATED
+from .services.files import RoutineDrafts, routine_library
 from .tools import routines_toolset
 
 logger = logging.getLogger(__name__)
 
 _REACH = {
-    "routines_list": Reach.READ,
-    # A routine an agent drafts never fires until the operator approves it; rewriting or
-    # deleting an approved one is gated on the tool itself.
-    "routines_delete": Reach.INSIDE,
-    "routines_write": Reach.INSIDE,
     # Starts a routine's agent turn, with its pre-authorizations, after this one.
     "routines_run_now": Reach.EXIT,
 }
@@ -57,6 +57,11 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     runs = services.get(RunRegistry)
     notifications = services.get(NotificationService)
     routines = RoutineStore(ctx.engine, ctx.vault, services.get(AgentCatalog))
+    folders = LibraryFolders(ctx.settings.library_dir, ctx.settings.drafts_dir)
+    library = routine_library(folders.routines, routines)
+    routines.on_change(library.changed)
+    await library.refresh(OPERATOR_ID)
+    ctx.lifecycle.on_stop("routine-library", library.settle)
     services.get(CorpusIndex).register(routine_runs_adapter(ctx.engine, ctx.vault))
     turns = UnattendedTurns(ctx)
     waiters = RunWaiters()
@@ -125,7 +130,7 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
 
     parser = ScheduleNaturalLanguage(resolve_model=_resolve_model)
     return FeatureRuntime(
-        services=(scheduler, routines, parser, waiters),
+        services=(scheduler, routines, parser, waiters, RoutineDrafts(folders)),
         capabilities=(scheduler, routines),
         contributions=(Background("scheduler", scheduler.start, _stop_scheduler),),
         run_terminal_sync=(fires.on_run_terminal,),
@@ -158,7 +163,6 @@ MANIFEST = FeatureManifest(
     ),
     routers=(tasks_routes.router,),
     toolsets=(("routines", routines_toolset),),
-    gated_tools=ROUTINES_GATED,
     api_scopes=(ScopeClaim("tasks", ("/tasks",)),),
     # The webhook trigger is auth-exempt: the per-task unguessable path token is the
     # credential. Every other `/tasks` route stays behind the gate.

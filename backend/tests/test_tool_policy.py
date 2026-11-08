@@ -147,10 +147,7 @@ _PINNED_CATALOG = {
     "project_keep_repository",
     "project_open_worktree",
     "project_set_hook",
-    "routines_delete",
-    "routines_list",
     "routines_run_now",
-    "routines_write",
     "settings_change",
     "settings_read",
     "shell_check_command",
@@ -184,8 +181,6 @@ async def test_booted_app_assembles_the_same_catalog():
             "files_edit_file",
             "mail_send",
             "plugins_test",
-            "routines_write",
-            "routines_delete",
         }
         assert _gated(app) <= _PINNED_CATALOG
 

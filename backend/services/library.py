@@ -49,6 +49,10 @@ class LibraryFolders:
     def plugins(self) -> Path:
         return self.library / "plugins"
 
+    @property
+    def routines(self) -> Path:
+        return self.library / "routines"
+
     def ensure_drafts(self) -> Path:
         for kind in DRAFT_KINDS:
             (self.drafts / kind).mkdir(parents=True, exist_ok=True)

@@ -22,6 +22,7 @@ from services.home.paths import (
     DRAFTS,
     MEMORY,
     PLUGINS,
+    ROUTINES,
     SKILLS,
     HomePathError,
     Place,
@@ -92,7 +93,8 @@ async def resolve_run_home(deps: RunDeps) -> RunHome | None:
 
 async def _shared_mounts(deps: RunDeps) -> list[Mount]:
     """The folders every thread holds: memory and the drafts, which a private chat may read
-    but not write, since every chat reads them; and the published skills, agents and plugins,
+    but not write, since every chat reads them; and the published skills, agents, plugins
+    and routines,
     read-only, as their stores last wrote them out (``services/library.py``)."""
     writable = not await _is_private(deps)
     mounts: list[Mount] = []
@@ -101,7 +103,12 @@ async def _shared_mounts(deps: RunDeps) -> list[Mount]:
         mounts.append(Mount(MEMORY, await asyncio.to_thread(memory.folder.ensure), writable))
     folders = deps.caps.get_optional(LibraryFolders)
     if folders is not None:
-        published = ((SKILLS, folders.skills), (AGENTS, folders.agents), (PLUGINS, folders.plugins))
+        published = (
+            (SKILLS, folders.skills),
+            (AGENTS, folders.agents),
+            (PLUGINS, folders.plugins),
+            (ROUTINES, folders.routines),
+        )
         for place, root in published:
             await asyncio.to_thread(root.mkdir, parents=True, exist_ok=True)
             mounts.append(Mount(place, root, writable=False))

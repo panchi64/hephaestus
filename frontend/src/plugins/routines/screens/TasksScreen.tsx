@@ -22,14 +22,18 @@ import {
 } from "~/ui";
 import { relativeTime, timestamp } from "~/lib/format";
 import { openConversation } from "~/features/chat/data";
+import { DraftsPanel } from "~/features/library";
 import {
   approveTask,
   deleteTask,
+  discardRoutineDraft,
+  publishRoutineDraft,
   refreshTasks,
   runTaskNow,
   rotateWebhook,
   taskErrorMessage,
   updateTask,
+  useRoutineDrafts,
   useRoutineTemplates,
   useScheduledTasks,
 } from "../data";
@@ -47,6 +51,7 @@ export function TasksScreen(): JSX.Element {
   const tasksResource = useScheduledTasks();
   const navigate = useNavigate();
   const templatesResource = useRoutineTemplates();
+  const routineDrafts = useRoutineDrafts();
 
   const [expandedId, setExpandedId] = createSignal<string | null>(null);
   const [formOpen, setFormOpen] = createSignal(false);
@@ -203,6 +208,14 @@ export function TasksScreen(): JSX.Element {
           },
           { label: "Webhooks", value: String(webhookCount()) },
         ]}
+      />
+
+      <DraftsPanel
+        noun="routine"
+        drafts={routineDrafts() ?? []}
+        publish={(draft) => publishRoutineDraft(draft.name)}
+        discard={(draft) => discardRoutineDraft(draft.name)}
+        errorMessage={taskErrorMessage}
       />
 
       <Show when={(templatesResource() ?? []).length > 0}>

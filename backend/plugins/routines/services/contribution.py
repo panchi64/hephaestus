@@ -1,5 +1,5 @@
 """``routines``: routine templates from ``routines/<name>.md`` for the operator to set up,
-with ``title``, ``schedule`` (the compact form `routines_write` takes) and an optional
+with ``title``, ``schedule`` (the compact form a routine file takes) and an optional
 ``agent`` in the frontmatter, and the prompt as the body.
 
 Registered by the routines feature rather than core: a contribution type belongs to the

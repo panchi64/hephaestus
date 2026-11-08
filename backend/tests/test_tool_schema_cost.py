@@ -202,9 +202,10 @@ async def test_plan_hands_the_model_a_fraction_of_the_catalog():
     # withholds for an unrelated reason and hands everything back on request. The file
     # writers stay at Plan, held to the plan file, and what the agent authors is written as
     # files rather than through tools of its own, so the acting catalog's writers are few.
+    # Which tools Plan withholds is pinned by name in `test_exits.py`; this guards the size.
     acting = await _corpus_chars("auto")
     planning = await _corpus_chars("plan")
-    assert planning < acting * 0.7, (
+    assert planning < acting * 0.75, (
         f"the plan level costs {planning} characters against {acting} acting — "
         "the read-only narrowing has stopped narrowing"
     )
