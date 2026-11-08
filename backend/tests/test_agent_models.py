@@ -56,6 +56,7 @@ def _record_resolution(monkeypatch: pytest.MonkeyPatch, subagent_bound: bool = F
         override_endpoint_id: str | None = None,
         override_model: str | None = None,
     ) -> ResolvedModel:
+        del owner_id
         calls.append((role, override_endpoint_id, override_model))
         resolved = await stub_resolution(self, TestModel(custom_output_text="done"))
         endpoint_id = override_endpoint_id or f"{role}-endpoint"
@@ -392,6 +393,7 @@ class TestLaunch:
         async def chained(
             self: ModelRegistry, owner_id: str, role: str
         ) -> tuple[list[str], str | None]:
+            del self, owner_id
             return (["local", "cloud"], None) if role == "subagent" else ([], None)
 
         monkeypatch.setattr(ModelRegistry, "get_role_binding", chained)
@@ -426,6 +428,7 @@ class TestLaunch:
             async def unbound(
                 self: ModelRegistry, owner_id: str, role: str
             ) -> tuple[list[str], str | None]:
+                del self, owner_id, role
                 return [], None
 
             monkeypatch.setattr(ModelRegistry, "get_role_binding", unbound)

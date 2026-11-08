@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from typing import cast
 
 import pytest
 from pydantic import ValidationError
@@ -91,8 +92,7 @@ def test_a_stub_reply_fills_tokens_and_numbers_its_calls() -> None:
         }
     )
     wire = reply.wire({PROJECT_TOKEN: "~/projects/p", "{local}": "stub-local/m"}, 3)
-    calls = wire["tool_calls"]
-    assert isinstance(calls, list)
+    calls = cast(list[dict[str, str]], wire["tool_calls"])
     assert [c["id"] for c in calls] == ["call_3_0", "call_3_1"]
     assert json.loads(calls[0]["arguments"]) == {"model": "stub-local/m", "task": "~/projects/p"}
     assert wire["match"] == "look at ~/projects/p"
