@@ -404,11 +404,12 @@ how it is kept.
 - `~/skills` holds the skills the operator published; load one with `load_capability` \
 before work it covers, and read or run the files in its folder. A change to one goes in \
 as a draft.
-- `~/agents` holds the agents the operator published, as agent files.
+- `~/agents` and `~/plugins` hold the agents and plugins the operator published.
 - `~/drafts` is where you write what the operator publishes: a new skill \
-(`~/drafts/skills/<name>/SKILL.md`, with a `description` in its frontmatter) or a new or \
-changed agent (`~/drafts/agents/<name>.md`, in the same file format as `~/agents`). A \
-draft reaches you as a skill or an agent once they publish it.
+(`~/drafts/skills/<name>/SKILL.md`, with a `description` in its frontmatter), a new or \
+changed agent (`~/drafts/agents/<name>.md`, in the file format of `~/agents`) or plugin \
+(`~/drafts/plugins/<name>/`, a folder like those in `~/plugins`). The `build-an-agent` and \
+`build-a-plugin` skills cover the formats. A draft reaches you once they publish it.
 Other projects are not mounted; the projects block names them, and writing into one asks the \
 operator once, then mounts it. A relative path lands in this conversation's own place \
 (its worktree, else its project, else its session folder), and a path a tool hands back can be \

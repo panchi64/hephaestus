@@ -1,5 +1,6 @@
 """Plugins — tools the agent writes in Python, run in a VM of their own once the operator
-publishes them."""
+publishes them. The agent drafts one as a folder in ``~/drafts/plugins``; the published
+ones are written out to ``~/plugins``."""
 
 from __future__ import annotations
 
@@ -10,9 +11,12 @@ from routes import plugin_ui as plugin_ui_routes
 from routes import plugin_windows as plugin_windows_routes
 from routes import plugins as plugins_routes
 from routes import plugins_builtin as plugins_builtin_routes
+from routes.deps import OPERATOR_ID
 from services.agents import AgentCatalog
+from services.library import LibraryFolders
 from services.plugins import PluginRuntime, PluginSecretStore, PluginStore
 from services.plugins.bridge.gate import BridgeGate
+from services.plugins.drafts import PluginDrafts, plugin_library
 from services.plugins.storage import PluginStorage
 from services.plugins.windows import WindowSessions
 from services.revisions import RevisionStore
@@ -37,6 +41,12 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     secrets = PluginSecretStore(ctx.engine, ctx.vault, store)
     windows = WindowSessions()
     store.on_change(windows.revoke)
+    folders = LibraryFolders(ctx.settings.library_dir, ctx.settings.drafts_dir)
+    library = plugin_library(folders.plugins, store)
+    store.on_change(lambda _plugin_id: library.changed(OPERATOR_ID))
+    await library.refresh(OPERATOR_ID)
+    ctx.lifecycle.on_stop("plugin-library", library.settle)
+    drafts = PluginDrafts(folders)
     ctx.vault.register_on_lock(windows.clear)
     bridge = (
         windows,
@@ -44,9 +54,11 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
         BridgeGate(ctx.services.get(SettingsStore)),
     )
     ctx.services.get(AgentCatalog).contribute(store.agents)
-    services = (store, secrets) if runtime is None else (store, secrets, runtime)
+    services = (store, secrets, drafts) if runtime is None else (store, secrets, drafts, runtime)
     return FeatureRuntime(
-        services=(*services, *bridge), capabilities=services, state={"plugins": store}
+        services=(*services, *bridge),
+        capabilities=services,
+        state={"plugins": store, "plugin_drafts": drafts},
     )
 
 
@@ -71,9 +83,9 @@ MANIFEST = FeatureManifest(
     dormant=(
         DormantCategory(
             "plugins",
-            "the tools of the operator's published plugins, and writing and testing new "
-            + "plugins: tools in Python that each run in a VM of their own, and small apps "
-            + "and games that open in a floating window",
+            "the tools of the operator's published plugins, and testing a plugin drafted "
+            + "in ~/drafts/plugins: tools in Python that each run in a VM of their own, and "
+            + "small apps and games that open in a floating window",
         ),
     ),
     build=_build,

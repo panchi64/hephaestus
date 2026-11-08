@@ -45,6 +45,10 @@ class LibraryFolders:
     def agents(self) -> Path:
         return self.library / "agents"
 
+    @property
+    def plugins(self) -> Path:
+        return self.library / "plugins"
+
     def ensure_drafts(self) -> Path:
         for kind in DRAFT_KINDS:
             (self.drafts / kind).mkdir(parents=True, exist_ok=True)
@@ -187,6 +191,59 @@ class FileDrafts:
             (self._root / f"{name}.md").unlink()
         except FileNotFoundError:
             raise NotFoundError(f"no draft named {name!r}") from None
+
+
+class FolderDrafts:
+    """Drafts that are one folder each, of files at paths within it, in a folder the
+    agent's computer writes, so every read follows no link."""
+
+    def __init__(self, root: Path, *, max_bytes: int) -> None:
+        self._root: Path = root
+        self._max_bytes: int = max_bytes
+
+    def names(self) -> list[str]:
+        try:
+            entries = list(os.scandir(self._root))
+        except FileNotFoundError:
+            return []
+        return sorted(
+            entry.name
+            for entry in entries
+            if not entry.name.startswith(".") and entry.is_dir(follow_symlinks=False)
+        )
+
+    def read(self, name: str) -> dict[str, bytes]:
+        """The draft's files by path within it; hidden files and folders are left out.
+
+        Raises:
+            NotFoundError: there is no such draft, or it is over the size limit.
+        """
+        folder = self._folder(name)
+        files: dict[str, bytes] = {}
+        total = 0
+        for current, dirs, names in os.walk(folder):
+            dirs[:] = [d for d in dirs if not d.startswith(".")]
+            for file_name in names:
+                if file_name.startswith("."):
+                    continue
+                rel = os.path.relpath(Path(current) / file_name, folder)
+                found = read_within(folder, rel)
+                if found is None:
+                    continue
+                total += len(found[0])
+                if total > self._max_bytes:
+                    raise NotFoundError(f"the draft {name!r} is over the size limit")
+                files[rel] = found[0]
+        return files
+
+    def discard(self, name: str) -> None:
+        shutil.rmtree(self._folder(name))
+
+    def _folder(self, name: str) -> Path:
+        folder = self._root / name
+        if not _plain(name) or folder.is_symlink() or not folder.is_dir():
+            raise NotFoundError(f"no draft named {name!r}")
+        return folder
 
 
 def _plain(name: str) -> bool:

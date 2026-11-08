@@ -9,6 +9,7 @@ import {
 import { importPlugin, pluginErrorMessage, usePlugins } from "../data";
 import { contributionParts, hasPendingDraft, type Plugin } from "../model";
 import { deleteWithConfirm, exportWithToast } from "../actions";
+import { PluginDraftsSection } from "../components/PluginDraftsSection";
 import { PluginStateFlags } from "../components/PluginStateFlags";
 
 export function PluginsDirectoryScreen(props: {
@@ -93,6 +94,8 @@ export function PluginsDirectoryScreen(props: {
           onSelect: () => void deleteWithConfirm(plugin),
         },
       ]}
-    />
+    >
+      <PluginDraftsSection />
+    </LibraryDirectory>
   );
 }

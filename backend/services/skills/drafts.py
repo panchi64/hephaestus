@@ -9,21 +9,11 @@ removes the draft.
 from __future__ import annotations
 
 import asyncio
-import os
-import shutil
 from dataclasses import dataclass
-from pathlib import Path
 
 from core.exceptions import NotFoundError, SkillValidationError
-from services.home.reads import read_within
-from services.library import LibraryFolders
-from services.skills.bundle import (
-    BUNDLE_MAX_BYTES,
-    SKILL_FILE,
-    normalize_dir_name,
-    parse_skill_md,
-    write_bundle,
-)
+from services.library import FolderDrafts, LibraryFolders
+from services.skills.bundle import BUNDLE_MAX_BYTES, SKILL_FILE, parse_skill_md, write_bundle
 from services.skills.store import SkillStore, SkillView
 
 
@@ -41,61 +31,36 @@ class SkillDrafts:
     """The skill drafts in the drafts folder."""
 
     def __init__(self, folders: LibraryFolders) -> None:
-        self._root: Path = folders.drafts / "skills"
+        self._folders: FolderDrafts = FolderDrafts(
+            folders.drafts / "skills", max_bytes=BUNDLE_MAX_BYTES
+        )
 
     def list(self) -> list[SkillDraft]:
-        try:
-            entries = sorted(os.scandir(self._root), key=lambda e: e.name)
-        except FileNotFoundError:
-            return []
         drafts: list[SkillDraft] = []
-        for entry in entries:
-            if entry.name.startswith(".") or not entry.is_dir(follow_symlinks=False):
-                continue
+        for name in self._folders.names():
             try:
-                bundle = self.read(entry.name)
+                bundle = self.read(name)
                 parsed = parse_skill_md(bundle[SKILL_FILE].decode("utf-8"))
             except (NotFoundError, SkillValidationError, UnicodeDecodeError) as exc:
-                drafts.append(SkillDraft(entry.name, None, str(exc), 0))
+                drafts.append(SkillDraft(name, None, str(exc), 0))
                 continue
-            drafts.append(SkillDraft(entry.name, parsed.description, None, len(bundle)))
+            drafts.append(SkillDraft(name, parsed.description, None, len(bundle)))
         return drafts
 
     def read(self, name: str) -> dict[str, bytes]:
         """The draft's files by path within it, ``SKILL.md`` among them.
 
         Raises:
-            NotFoundError: there is no such draft, or it has no ``SKILL.md``.
-            SkillValidationError: the draft is over the bundle size limit.
+            NotFoundError: there is no such draft, it is over the bundle size limit, or it
+                has no ``SKILL.md``.
         """
-        folder = self._folder(name)
-        files: dict[str, bytes] = {}
-        total = 0
-        for current, dirs, names in os.walk(folder):
-            dirs[:] = [d for d in dirs if not d.startswith(".")]
-            for file_name in names:
-                rel = os.path.relpath(Path(current) / file_name, folder)
-                found = read_within(folder, rel)
-                if found is None:
-                    continue
-                total += len(found[0])
-                if total > BUNDLE_MAX_BYTES:
-                    raise SkillValidationError("bundle", "the draft is over the bundle size limit")
-                files[rel] = found[0]
+        files = self._folders.read(name)
         if SKILL_FILE not in files:
             raise NotFoundError(f"the draft {name!r} has no {SKILL_FILE}")
         return files
 
     def discard(self, name: str) -> None:
-        shutil.rmtree(self._folder(name))
-
-    def _folder(self, name: str) -> Path:
-        if name != normalize_dir_name(name) or name.startswith("."):
-            raise NotFoundError(f"no skill draft named {name!r}")
-        folder = self._root / name
-        if folder.is_symlink() or not folder.is_dir():
-            raise NotFoundError(f"no skill draft named {name!r}")
-        return folder
+        self._folders.discard(name)
 
 
 async def publish_draft(

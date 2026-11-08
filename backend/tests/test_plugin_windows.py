@@ -13,7 +13,9 @@ from pydantic_ai.exceptions import ModelRetry
 from core.container import ServiceContainer
 from core.exceptions import PluginValidationError
 from runs import PluginWindowOpened
+from services.library import LibraryFolders
 from services.plugins import PluginStore, validate_files
+from services.plugins.drafts import PluginDrafts, publish_plugin_draft
 from services.plugins.windows import MAX_PER_PLUGIN, WindowSessions
 from tools.plugins import plugins_toolset
 
@@ -150,16 +152,18 @@ async def _call(ctx: RecordingContext, name: str, args: dict[str, object]) -> di
     return cast(dict[str, object], await toolset.call_tool(name, args, ctx, tools[name]))
 
 
-async def test_the_agent_writes_a_game_and_opens_its_window(tmp_path: Path):
+async def test_a_published_game_opens_its_window(tmp_path: Path):
     store, secrets = await make_plugin_stores(tmp_path)
+    folders = LibraryFolders(tmp_path / "library", tmp_path / "drafts")
+    folder = folders.ensure_drafts() / "plugins" / "snake"
+    for path, blob in snake().items():
+        (folder / path).parent.mkdir(parents=True, exist_ok=True)
+        _ = (folder / path).write_bytes(blob)
+    _ = await publish_plugin_draft(store, PluginDrafts(folders), OWNER, "snake")
     caps = ServiceContainer()
     caps.add(store)
     caps.add(secrets)
     ctx = recording_context(caps, "conv-1", owner_id=OWNER)
-    files = {path: blob.decode() for path, blob in snake().items()}
-
-    written = await _call(ctx, "write", {"name": "snake", "files": files})
-    assert (written["status"], written["windows"]) == ("enabled", ["main"])
 
     opened = await _call(ctx, "open_window", {"name": "snake"})
     assert opened["ok"] is True

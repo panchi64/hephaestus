@@ -315,42 +315,6 @@ source = "tool.plugins_test"
 kind = "fact"
 
 [[boundary]]
-id = "B-462"
-text = "A plugin of only windows and permissions goes live at once (`status: enabled`); open it with `plugins_open_window`."
-source = "tool.plugins_write"
-kind = "fact"
-
-[[boundary]]
-id = "B-463"
-text = "A secret's environment variable holds a placeholder that becomes the real value only in the URL or headers of an HTTPS request to its declared host, so the plugin never sees the secret itself."
-source = "tool.plugins_write"
-kind = "fact"
-
-[[boundary]]
-id = "B-464"
-text = "A window is a page under `ui/` (html, js, css, json, svg, images, fonts, audio), sandboxed with no network at all: inline everything or ship it in `ui/`."
-source = "tool.plugins_write"
-kind = "fact"
-
-[[boundary]]
-id = "B-465"
-text = "For a one-off task, write and run the code directly instead."
-source = "tool.plugins_write"
-kind = "fact"
-
-[[boundary]]
-id = "B-466"
-text = "It loads `<script src=\"__bridge.js\"></script>` for `window.hephaestus`, which reaches only what `permissions` lists: `storage.get/set/delete/list` (`storage`), `tools.call(name, args)` for this plugin's own tools (`tools`), `on(\"agent.status\" | \"agent.turn_finished\", fn)` (`chat.read`), `chat.post(prompt)` (`chat.post`, which the operator confirms), `chat.open(prompt)` (`chat.open`), plus `window.close()`."
-source = "tool.plugins_write"
-kind = "fact"
-
-[[boundary]]
-id = "B-467"
-text = "`plugin.yaml` sits beside the files: api: 1 name: weather description: Forecasts. requirements: [httpx] # pip lines egress: [api.example.com] # the only hosts its tools can reach secrets: {API_KEY: api.example.com} tools: - name: forecast description: The forecast for a city. entry: weather:forecast # module:function sensitivity: read # or workspace_write, external_effect parameters: {type: object, properties: {city: {type: string}}} windows: - id: main title: Weather entry: ui/index.html size: {width: 360, height: 420} permissions: [storage, tools, chat.read, chat.post] A tool function takes its parameters as keyword arguments, may be async, and returns data that serializes to JSON."
-source = "tool.plugins_write"
-kind = "fact"
-
-[[boundary]]
 id = "B-470"
 text = "From your next step on, relative paths in the file and shell tools land in the worktree, and the operator's folder is read-only to you."
 source = "tool.project_open_worktree"

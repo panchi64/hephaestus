@@ -37,7 +37,13 @@ why = "A leaked secret can't be taken back."
 
 [[boundary]]
 id = "B-306"
-text = "Only the operator publishes a plugin, after reading it in the Plugins area."
+text = "A window is a page under `ui/` (html, js, css, json, svg, images, fonts, audio), sandboxed with no network at all: inline everything or ship it in `ui/`."
+source = "skill.build-a-plugin/SKILL.md"
+kind = "fact"
+
+[[boundary]]
+id = "B-466"
+text = "It loads `<script src=\"__bridge.js\"></script>` for `window.hephaestus`, which reaches only what `permissions` lists: `storage.get/set/delete/list` (`storage`), `tools.call(name, args)` for this plugin's own tools (`tools`), `on(\"agent.status\" | \"agent.turn_finished\", fn)` (`chat.read`), `chat.post(prompt)` (`chat.post`, which the operator confirms), `chat.open(prompt)` (`chat.open`), plus `window.close()`."
 source = "skill.build-a-plugin/SKILL.md"
 kind = "fact"
 
@@ -61,7 +67,7 @@ kind = "fact"
 
 [[boundary]]
 id = "B-310"
-text = "- `can_delegate`: only when the role genuinely fans out further."
+text = "- `can-delegate: true`: only when the role genuinely fans out further."
 source = "skill.build-an-agent/SKILL.md"
 kind = "preference"
 why = "Agent design guidance."
@@ -83,7 +89,7 @@ why = "Agent design guidance."
 
 [[boundary]]
 id = "B-313"
-text = "Leave it unset only for a generalist."
+text = "Leave it out only for a generalist."
 source = "skill.build-an-agent/SKILL.md"
 kind = "preference"
 why = "Agent design guidance."
@@ -103,7 +109,7 @@ kind = "fact"
 
 [[boundary]]
 id = "B-316"
-text = "Use read-only for anything that only investigates."
+text = "Use `plan` for anything that only investigates."
 source = "skill.build-an-agent/SKILL.md"
 kind = "safety"
 why = "An investigating agent with write access can change what it only had to read."

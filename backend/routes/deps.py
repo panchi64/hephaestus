@@ -52,6 +52,7 @@ from services.notifications import NotificationService
 from services.offline import OfflineModeService
 from services.plan_mode import PlanMode
 from services.plugins import PluginStore
+from services.plugins.drafts import PluginDrafts
 from services.private_area import PrivateArea
 from services.private_uploads import UploadPrivacy
 from services.projects import ProjectStore, WorktreeManager, visible_project_ids
@@ -125,6 +126,7 @@ class AppState(State):
         self.platform_skills: PlatformSkills
         self.skill_drafts: SkillDrafts
         self.agent_drafts: AgentDrafts
+        self.plugin_drafts: PluginDrafts
         self.agents: AgentCatalog
         self.agent_store: AgentStore
         self.agent_models: AgentModels
@@ -389,6 +391,10 @@ def skill_drafts(request: Request) -> SkillDrafts:
 
 def agent_drafts(request: Request) -> AgentDrafts:
     return app_state(request).agent_drafts
+
+
+def plugin_drafts(request: Request) -> PluginDrafts:
+    return app_state(request).plugin_drafts
 
 
 def agents(request: Source) -> AgentCatalog:

@@ -1,4 +1,4 @@
-"""The agent-facing `plugins` tools: drafting, testing, and the tools published plugins add."""
+"""Plugin drafts as folders, the `plugins_test` tool, and the tools published plugins add."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from agent.factory import build_agent
 from core.container import ServiceContainer
 from runs import Run, RunStream
 from services.exits import REACH_METADATA_KEY
+from services.library import LibraryFolders
 from services.plugins import (
     CallResult,
     PluginManifest,
@@ -27,6 +28,7 @@ from services.plugins import (
     PluginStore,
     SecretValue,
 )
+from services.plugins.drafts import PluginDrafts, publish_plugin_draft
 from services.plugins.manifest import PluginTool
 from tools.deps import RunDeps
 from tools.plugins import plugins_toolset
@@ -85,12 +87,15 @@ def _ctx(
     runtime: _Runtime | None = None,
     *,
     approved: bool = False,
+    drafts: PluginDrafts | None = None,
 ) -> RunContext[RunDeps]:
     caps = ServiceContainer()
     caps.add(store)
     caps.add(secrets)
     if runtime is not None:
         caps.add(runtime, as_type=PluginRuntime)
+    if drafts is not None:
+        caps.add(drafts)
     return RunContext(
         deps=RunDeps(
             run=Run(id="run-1", kind="chat", owner_id=OWNER, stream=RunStream()),
@@ -109,43 +114,46 @@ async def _call(ctx: RunContext[RunDeps], name: str, args: dict[str, object]) ->
     return cast(dict[str, object], await toolset.call_tool(name, args, ctx, tools[name]))
 
 
-def _texts() -> dict[str, str]:
-    return {path: blob.decode() for path, blob in bundle().items()}
+def _drafted(tmp_path: Path, files: Mapping[str, bytes] | None = None) -> PluginDrafts:
+    """The drafts folder, holding the agent's ``weather`` draft."""
+    folders = LibraryFolders(tmp_path / "library", tmp_path / "drafts")
+    folder = folders.ensure_drafts() / "plugins" / "weather"
+    for path, blob in (files or bundle()).items():
+        (folder / path).parent.mkdir(parents=True, exist_ok=True)
+        _ = (folder / path).write_bytes(blob)
+    return PluginDrafts(folders)
 
 
-async def test_writing_drafts_a_plugin_and_names_its_unset_secrets(
-    store: PluginStore, secrets: PluginSecretStore
-):
-    result = await _call(_ctx(store, secrets), "write", {"name": "weather", "files": _texts()})
-    assert result == {
-        "ok": True,
-        "name": "weather",
-        "status": "draft",
-        "tools": ["forecast"],
-        "windows": [],
-        "secrets_unset": ["API_KEY"],
+async def test_a_draft_is_listed_and_a_broken_one_says_why(tmp_path: Path):
+    [ok] = _drafted(tmp_path).list()
+    assert (ok.name, ok.description, ok.problem) == ("weather", "Forecasts.", None)
+
+    broken = {
+        **bundle(),
+        "plugin.yaml": MANIFEST.replace("weather:forecast", "nope:forecast").encode(),
     }
+    [bad] = _drafted(tmp_path / "other", broken).list()
+    assert bad.description is None and bad.problem
 
 
-async def test_a_broken_plugin_is_sent_back_to_fix(store: PluginStore, secrets: PluginSecretStore):
-    files = {**_texts(), "plugin.yaml": MANIFEST.replace("weather:forecast", "nope:forecast")}
-    with pytest.raises(ModelRetry):
-        _ = await _call(_ctx(store, secrets), "write", {"name": "weather", "files": files})
+async def test_publishing_a_draft_makes_it_the_published_version(
+    store: PluginStore, tmp_path: Path
+):
+    drafts = _drafted(tmp_path)
 
+    view = await publish_plugin_draft(store, drafts, OWNER, "weather")
 
-async def test_an_operators_own_draft_is_left_alone(store: PluginStore, secrets: PluginSecretStore):
-    _ = await store.write_draft(OWNER, "weather", bundle(), source="user")
-    result = await _call(_ctx(store, secrets), "write", {"name": "weather", "files": _texts()})
-    assert result["ok"] is False
+    assert view.published and view.active is not None
+    assert [tool.name for tool in view.active.tools] == ["forecast"]
+    assert drafts.list() == []
 
 
 async def test_testing_runs_the_draft_without_asking_when_no_secret_is_sent(
-    store: PluginStore, secrets: PluginSecretStore
+    store: PluginStore, secrets: PluginSecretStore, tmp_path: Path
 ):
     runtime = _Runtime()
-    _ = await store.write_draft(OWNER, "weather", bundle(), source="agent")
     result = await _call(
-        _ctx(store, secrets, runtime),
+        _ctx(store, secrets, runtime, drafts=_drafted(tmp_path)),
         "test",
         {"name": "weather", "tool": "forecast", "args": {"city": "Oslo"}},
     )
@@ -161,6 +169,7 @@ async def test_testing_with_the_operators_secrets_asks_first(
 ):
     runtime = _Runtime()
     view = await store.write_draft(OWNER, "weather", bundle(), source="agent")
+    _ = await store.publish(OWNER, view.id)
     await secrets.set_secret(OWNER, view.id, "API_KEY", "s3cret")
     args: dict[str, object] = {"name": "weather", "tool": "forecast", "args": {"city": "Oslo"}}
     with pytest.raises(ApprovalRequired):
@@ -206,7 +215,7 @@ async def test_no_plugin_tools_are_offered_while_the_vm_is_down(
     view = await store.write_draft(OWNER, "weather", bundle(), source="agent")
     _ = await store.publish(OWNER, view.id)
     tools = await plugins_toolset().get_tools(_ctx(store, secrets, _Runtime(available=False)))
-    assert set(tools) == {"write", "read", "test", "open_window"}
+    assert set(tools) == {"test", "open_window"}
 
 
 async def test_a_turn_loads_the_plugins_group_and_calls_a_published_tool(

@@ -263,9 +263,9 @@ async def test_the_catalog_marks_the_dormant_rows():
 async def test_the_tools_route_reports_dormancy():
     async with client_app() as (client, _):
         rows = {s(obj(row)["name"]): obj(row) for row in json_list(await client.get("/tools"))}
-        assert rows["plugins_write"]["dormant"] is True
+        assert rows["plugins_test"]["dormant"] is True
         # Dormant is not disabled: the operator's own switch is still on.
-        assert rows["plugins_write"]["enabled"] is True
+        assert rows["plugins_test"]["enabled"] is True
         assert rows["browse_click"]["dormant"] is False
 
 
