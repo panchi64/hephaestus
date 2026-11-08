@@ -7,13 +7,12 @@ from pathlib import Path
 from typing import override
 
 from sqlalchemy import Engine
-from sqlmodel import Session, select
 
 from core.db import init_db, make_engine
 from core.vault import Vault
-from models.memory import Memory
 from services.embeddings import Embedder
 from services.memory import MemoryStore
+from services.memory_files import MemoryFolder
 from services.recall_index import rank_texts
 
 from .test_memory import DegradedEmbedder, FakeEmbedder
@@ -35,9 +34,11 @@ class CountingVault(Vault):
 async def _store(embedder: Embedder | None = None) -> tuple[Engine, CountingVault, MemoryStore]:
     engine = make_engine("sqlite:///:memory:")
     init_db(engine)
-    vault = CountingVault(Path(tempfile.mkdtemp()) / "keyfile.json")
+    home = Path(tempfile.mkdtemp())
+    vault = CountingVault(home / "keyfile.json")
     await vault.setup("pw")
-    return engine, vault, MemoryStore(engine, vault, embedder or FakeEmbedder())
+    folder = MemoryFolder(home / "memory")
+    return engine, vault, MemoryStore(engine, vault, embedder or FakeEmbedder(), folder)
 
 
 async def test_a_repeated_search_decrypts_only_what_it_returns():
@@ -76,14 +77,12 @@ async def test_an_edited_row_is_reindexed_and_a_deleted_one_drops_out():
     assert [hit.memory.id for hit in await store.recall(OWNER, "kettle")] == [kept.id]
 
 
-async def test_a_row_changed_behind_the_store_is_still_picked_up():
-    # A write path that never tells the index anything cannot leave it stale.
-    engine, _vault, store = await _store(DegradedEmbedder())
-    _ = await store.remember(OWNER, "first note")
+async def test_a_file_removed_behind_the_store_drops_out():
+    # The agent deletes a memory with its shell; nothing tells the index.
+    _engine, _vault, store = await _store(DegradedEmbedder())
+    saved = await store.remember(OWNER, "first note")
     _ = await store.recall(OWNER, "first")
-    with Session(engine) as session:
-        session.delete(session.exec(select(Memory)).one())
-        session.commit()
+    (store.folder.root / saved.id).unlink()
     assert await store.recall(OWNER, "first") == []
 
 

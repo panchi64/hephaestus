@@ -8,7 +8,6 @@ import json
 from collections.abc import AsyncIterator, Mapping
 from datetime import timedelta
 
-import pytest
 from pydantic_ai import Agent, DeferredToolRequests, FunctionToolset, ModelMessage
 from pydantic_ai.models.function import (
     AgentInfo,
@@ -36,10 +35,8 @@ from services.approval_grants import (
 )
 from services.conversations import ConversationBinding
 from services.exits import ONCE_KEY
-from services.permissions import DEFAULT_PERMISSION, PERMISSION_LEVELS, PermissionLevel
 from services.plan_mode import PLAN_SUBMIT_TOOL
 from tools import RunDeps, build_agent_toolsets
-from tools.memory import memory_toolset
 from tools.platform import platform_toolset
 
 from ._helpers import run_bodies
@@ -250,7 +247,6 @@ def _recall_agent(
     categories: Mapping[str, AbstractToolset[RunDeps]],
     tool_name: str,
     args: dict[str, object],
-    level: PermissionLevel = DEFAULT_PERMISSION,
 ) -> tuple[Agent[RunDeps, Output], Run, RunDeps]:
     """An agent that calls one recall tool once. The backing capability is left unset on
     the deps, so a gated tool defers *before* touching it and an ungated one degrades to
@@ -262,7 +258,7 @@ def _recall_agent(
         output_type=[str, DeferredToolRequests],
     )
     run = Run(id="r1", kind="chat", owner_id=OWNER, stream=RunStream())
-    deps = RunDeps(run=run, owner_id=OWNER, conversation_id=CONV, permission=level)
+    deps = RunDeps(run=run, owner_id=OWNER, conversation_id=CONV)
     return agent, run, deps
 
 
@@ -281,19 +277,6 @@ async def test_explicit_source_read_is_not_gated():
     agent, run, deps = _corpus_agent({"query": "cats", "files": ["s1"]})
     out = await _drive(agent, run, deps, "read the attached file")
     assert not isinstance(out, DeferredToolRequests)  # ran straight through, no approval
-    assert "tool.completed" in _types(run)
-
-
-@pytest.mark.parametrize("level", sorted(PERMISSION_LEVELS))
-async def test_memory_recall_never_defers(level: PermissionLevel):
-    # Long-term memory holds the operator's own notes, not content someone else wrote, so
-    # the recall gate does not cover it — at any level. It is the lookup the agent needs
-    # most often, and a park on it buys nothing to keep out of context.
-    agent, run, deps = _recall_agent(
-        {"memory": memory_toolset()}, "memory_recall", {"query": "x"}, level=level
-    )
-    out = await _drive(agent, run, deps, "recall")
-    assert not isinstance(out, DeferredToolRequests)
     assert "tool.completed" in _types(run)
 
 

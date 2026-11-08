@@ -399,6 +399,8 @@ for work that should stay apart from theirs until they merge it.
 - `~/session` is this conversation's own folder, for clones, downloads, reports and \
 anything that isn't part of a project. Oversized tool results are saved under its \
 `tool-output/`.
+- `~/memory` is the operator's memory, shared by every conversation; your instructions say \
+how it is kept.
 Other projects are not mounted; the projects block names them, and writing into one asks the \
 operator once, then mounts it. A relative path lands in this conversation's own place \
 (its worktree, else its project, else its session folder), and a path a tool hands back can be \

@@ -1,11 +1,10 @@
-"""The memory toolset and the pinned-memory catalog the engine injects (`MEM-4`)."""
+"""Memory as files, and the catalog the engine injects (`MEM-4`)."""
 
 from __future__ import annotations
 
-import pytest
-from pydantic import JsonValue, TypeAdapter
-from pydantic_ai import ModelRetry, RunContext
-from pydantic_ai.exceptions import ApprovalRequired
+import os
+
+from pydantic_ai import RunContext
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 
@@ -14,29 +13,18 @@ from prompts.memory import MEMORY_PINNED_LIMIT
 from runs import Run, RunStream
 from services.memory import MemoryStore
 from tools.deps import RunDeps
-from tools.memory import memory_catalog_instructions, memory_toolset
+from tools.memory import memory_catalog_instructions
 
 from .test_memory import OWNER, FakeEmbedder, memory_store
 
-_RESULT = TypeAdapter(dict[str, JsonValue])
-_ANY: TypeAdapter[JsonValue] = TypeAdapter(JsonValue)
 
-
-def _ctx(store: MemoryStore | None, *, approved: bool = False) -> RunContext[RunDeps]:
+def _ctx(store: MemoryStore | None) -> RunContext[RunDeps]:
     caps = ServiceContainer()
     if store is not None:
         caps.add(store, as_type=MemoryStore)
     run = Run(id="run-1", kind="chat", owner_id=OWNER, stream=RunStream())
     deps = RunDeps(run=run, owner_id=OWNER, conversation_id="conv-1", caps=caps)
-    return RunContext(deps=deps, model=TestModel(), usage=RunUsage(), tool_call_approved=approved)
-
-
-async def _call(name: str, ctx: RunContext[RunDeps], **kwargs: object) -> JsonValue:
-    return _ANY.validate_python(await memory_toolset().tools[name].function(ctx, **kwargs))
-
-
-async def _invoke(name: str, ctx: RunContext[RunDeps], **kwargs: object) -> dict[str, JsonValue]:
-    return _RESULT.validate_python(await _call(name, ctx, **kwargs))
+    return RunContext(deps=deps, model=TestModel(), usage=RunUsage())
 
 
 async def _unlocked() -> MemoryStore:
@@ -48,7 +36,7 @@ async def _unlocked() -> MemoryStore:
 # --- catalog --------------------------------------------------------------
 
 
-async def test_catalog_lists_pins_sorted_by_id_and_counts_the_rest():
+async def test_catalog_lists_pins_sorted_by_file_and_counts_the_rest():
     store = await _unlocked()
     a = await store.remember(OWNER, "Call them Sam.", description="Form of address", pinned=True)
     b = await store.remember(OWNER, "Answers short.", description="Answer length", pinned=True)
@@ -58,9 +46,19 @@ async def test_catalog_lists_pins_sorted_by_id_and_counts_the_rest():
 
     first, second = sorted([(a.id, "Form of address"), (b.id, "Answer length")])
     assert f"- {first[0]}: {first[1]}\n- {second[0]}: {second[1]}" in block
+    assert a.id == "form-of-address.md"
     assert "holds 1 more memory." in block
-    assert "`memory_recall`" in block and "`memory_open`" in block
     assert "boiler" not in block
+
+
+async def test_catalog_carries_the_agents_index():
+    store = await _unlocked()
+    _ = (store.folder.ensure() / "MEMORY.md").write_text("- form-of-address.md: call them Sam\n")
+
+    block = await memory_catalog_instructions(_ctx(store))
+
+    assert "- form-of-address.md: call them Sam" in block
+    assert await store.list_memories(OWNER) == []
 
 
 async def test_catalog_caps_the_pinned_list_and_counts_the_overflow():
@@ -77,173 +75,62 @@ async def test_catalog_caps_the_pinned_list_and_counts_the_overflow():
 async def test_catalog_is_byte_stable_across_an_unrelated_save():
     store = await _unlocked()
     _ = await store.remember(OWNER, "Call them Sam.", description="Form of address", pinned=True)
-    _ = await store.remember(OWNER, "x", description="x")
+    other = await store.remember(OWNER, "x", description="x")
     before = await memory_catalog_instructions(_ctx(store))
-    _ = await store.update(OWNER, (await store.list_memories(OWNER))[0].id, content="y")
+    _ = await store.update(OWNER, other.id, content="y")
     assert await memory_catalog_instructions(_ctx(store)) == before
 
 
-async def test_catalog_is_empty_without_pins_store_or_unlocked_vault():
+async def test_catalog_is_empty_without_a_store_or_an_unlocked_vault():
     assert await memory_catalog_instructions(_ctx(None)) == ""
 
     _engine, vault, store = memory_store(FakeEmbedder())
     await vault.setup("pw")
-    _ = await store.remember(OWNER, "unpinned")
-    assert await memory_catalog_instructions(_ctx(store)) == ""
-
-    _ = await store.remember(OWNER, "Call them Sam.", pinned=True)
-    assert await memory_catalog_instructions(_ctx(store)) != ""
+    assert "`~/memory`" in await memory_catalog_instructions(_ctx(store))
     vault.lock()
     assert await memory_catalog_instructions(_ctx(store)) == ""
 
 
-# --- tools ----------------------------------------------------------------
+# --- the files are the memory ------------------------------------------------
 
 
-async def test_open_returns_the_full_memory():
+async def test_a_file_the_agent_writes_is_a_memory_and_its_edits_are_seen():
     store = await _unlocked()
-    view = await store.remember(OWNER, "Call them Sam.\nNever Samuel.", description="Name")
+    path = store.folder.ensure() / "boiler.md"
+    head = "---\ndescription: Where the boiler is\n"
+    _ = path.write_text(f"{head}pinned: true\n---\nIn the cellar.\n")
 
-    result = await _invoke("open", _ctx(store), id=view.id)
+    [memory] = await store.list_memories(OWNER)
+    assert (memory.id, memory.description, memory.pinned) == ("boiler.md", head[17:-1], True)
 
-    assert result == {
-        "id": view.id,
-        "description": "Name",
-        "content": "Call them Sam.\nNever Samuel.",
-        "pinned": False,
-    }
+    _ = path.write_text(f"{head}---\nIn the attic.\n")
+    later = path.stat().st_mtime_ns + 1_000_000
+    os.utime(path, ns=(later, later))
+    changed = await store.get(OWNER, "boiler.md")
+    assert changed.content == "In the attic." and not changed.pinned
 
-
-async def test_open_unknown_id_retries_with_a_help_line():
-    store = await _unlocked()
-    with pytest.raises(ModelRetry) as raised:
-        _ = await _invoke("open", _ctx(store), id="nope")
-    assert str(raised.value).startswith("error: no memory with id 'nope'")
-    assert "\n  help: " in str(raised.value)
-
-
-async def test_update_changes_only_what_is_given():
-    store = await _unlocked()
-    view = await store.remember(OWNER, "Call them Samuel.", description="Name")
-
-    result = await _invoke("update", _ctx(store), id=view.id, content="Call them Sam.", pinned=True)
-
-    assert result["content"] == "Call them Sam."
-    assert result["description"] == "Name"
-    assert result["pinned"] is True
-    assert "Name" in await memory_catalog_instructions(_ctx(store))
-
-
-async def test_update_unknown_id_retries():
-    store = await _unlocked()
-    with pytest.raises(ModelRetry):
-        _ = await _invoke("update", _ctx(store), id="nope", pinned=True)
-
-
-async def test_remember_and_recall_carry_id_and_description():
-    store = await _unlocked()
-    ctx = _ctx(store)
-    saved = TypeAdapter(str).validate_python(
-        await memory_toolset()
-        .tools["remember"]
-        .function(ctx, content="The boiler is in the cellar.", description="Boiler location")
-    )
-    assert "Remembered" in saved
-
-    hits = TypeAdapter(list[dict[str, JsonValue]]).validate_python(
-        await memory_toolset().tools["recall"].function(ctx, query="boiler")
-    )
-    assert hits[0]["description"] == "Boiler location"
-    assert hits[0]["id"] == (await store.list_memories(OWNER))[0].id
-
-
-async def test_list_pages_the_index_without_content():
-    store = await _unlocked()
-    for i in range(3):
-        _ = await store.remember(OWNER, f"fact {i}", description=f"fact {i}", pinned=i == 0)
-
-    page = await _invoke("list", _ctx(store), offset=1, limit=1)
-    assert page["total"] == 3
-    assert page["memories"] == [
-        {"id": (await store.list_memories(OWNER))[1].id, "description": "fact 1", "pinned": False}
-    ]
-
-    pinned = await _invoke("list", _ctx(store), pinned_only=True)
-    assert pinned["total"] == 1
-
-
-async def test_audit_names_each_groups_members():
-    store = await _unlocked()
-    assert await _call("audit", _ctx(store)) == []
-    cat = await store.remember(OWNER, "I have a cat", description="Pet")
-    kitten = await store.remember(OWNER, "my kitten is here", description="Kitten")
-    _ = await store.remember(OWNER, "I drive a car", description="Car")
-
-    groups = await _call("audit", _ctx(store))
-
-    assert isinstance(groups, list) and len(groups) == 1
-    group = groups[0]
-    assert isinstance(group, dict) and isinstance(group["memories"], list)
-    assert {str(m["id"]) for m in group["memories"] if isinstance(m, dict)} == {cat.id, kitten.id}
-
-
-async def test_forget_asks_with_the_stored_description_then_deletes():
-    store = await _unlocked()
-    view = await store.remember(OWNER, "Call them Samuel.", description="Old name")
-
-    with pytest.raises(ApprovalRequired) as asked:
-        _ = await _call("forget", _ctx(store), id=view.id)
-    assert asked.value.metadata == {"explanation": "Forget memory “Old name”"}
-    assert len(await store.list_memories(OWNER)) == 1
-
-    assert await _call("forget", _ctx(store, approved=True), id=view.id) == f"Forgot {view.id}."
+    path.unlink()
     assert await store.list_memories(OWNER) == []
 
 
-async def test_forget_unknown_id_retries_before_asking():
+async def test_a_link_in_the_folder_is_not_read_as_a_memory():
     store = await _unlocked()
-    with pytest.raises(ModelRetry):
-        _ = await _call("forget", _ctx(store), id="nope")
+    secret = store.folder.ensure().parent / "secret.txt"
+    _ = secret.write_text("the operator's key")
+    (store.folder.root / "leak.md").symlink_to(secret)
+
+    assert await store.list_memories(OWNER) == []
 
 
-async def test_consolidate_asks_then_merges_in_one_step():
+async def test_a_save_replaces_a_planted_link_rather_than_writing_through_it():
     store = await _unlocked()
-    keep = await store.remember(OWNER, "Has a cat.", description="Pet")
-    other = await store.remember(OWNER, "The cat is Miso.", description="Pet name", pinned=True)
+    saved = await store.remember(OWNER, "first", description="Note")
+    outside = store.folder.root.parent / "outside.txt"
+    _ = outside.write_text("untouched")
+    (store.folder.root / saved.id).unlink()
+    (store.folder.root / saved.id).symlink_to(outside)
 
-    with pytest.raises(ApprovalRequired) as asked:
-        _ = await _call(
-            "consolidate", _ctx(store), keep=keep.id, merge=[other.id], content="c", description="d"
-        )
-    assert asked.value.metadata == {"explanation": "Merge into “Pet” and delete: “Pet name”"}
+    _ = store.folder.write(saved.id, "replaced")
 
-    result = await _invoke(
-        "consolidate",
-        _ctx(store, approved=True),
-        keep=keep.id,
-        merge=[other.id],
-        content="Has a cat named Miso.",
-        description="Pet",
-    )
-
-    assert result == {
-        "id": keep.id,
-        "description": "Pet",
-        "content": "Has a cat named Miso.",
-        "pinned": True,
-    }
-    assert [v.id for v in await store.list_memories(OWNER)] == [keep.id]
-
-
-async def test_consolidate_rejects_a_bad_merge_list():
-    store = await _unlocked()
-    keep = await store.remember(OWNER, "a")
-    for merge in ([], [keep.id]):
-        with pytest.raises(ModelRetry):
-            _ = await _call(
-                "consolidate", _ctx(store), keep=keep.id, merge=merge, content="c", description="d"
-            )
-    with pytest.raises(ModelRetry):
-        _ = await _call(
-            "consolidate", _ctx(store), keep=keep.id, merge=["nope"], content="c", description="d"
-        )
+    assert outside.read_text() == "untouched"
+    assert not (store.folder.root / saved.id).is_symlink()

@@ -83,9 +83,6 @@ async def test_ungated_tools_are_not_scopes():
         "files_read_file",
         "mail_read",
         "mail_list",
-        # Long-term memory is the operator's own notes — the recall gate covers content
-        # someone else wrote, which this never is.
-        "memory_recall",
         # A skill the agent writes is a draft the operator must publish before it can
         # ever reach the model — their review already stands where the prompt would.
         "skills_create",

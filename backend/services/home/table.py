@@ -11,7 +11,7 @@ from services.projects.store import ProjectStore
 
 from .backend import HomeBackend, Mount
 from .leases import WriteLeases, place_key
-from .paths import SESSION, HomePathError, Place, parse
+from .paths import MEMORY, SESSION, HomePathError, Place, parse
 
 
 @dataclass(frozen=True)
@@ -59,6 +59,8 @@ async def thread_mounts(
     owner_id: str,
     session: Path | None,
     projects: ProjectStore | None,
+    memory: Path | None = None,
+    memory_writable: bool = True,
     leases: WriteLeases | None,
     lease_holder: str | None,
     filed_project_id: str | None = None,
@@ -67,7 +69,8 @@ async def thread_mounts(
     worktree_name: str | None = None,
     child_worktrees: Sequence[tuple[str, str, Path]] = (),
 ) -> list[Mount]:
-    """The thread's session folder, writable, then its filed project and any project its
+    """The thread's session folder, writable, the operator's ``memory`` folder (read-only
+    unless ``memory_writable``), then its filed project and any project its
     ``lease_holder`` holds a lease on, the thread's worktree of its filed project at
     ``~/worktrees/<worktree_name>`` (by default its slug), and each worktree of a sub-agent
     it spawned, given as (project id, handle, folder), at ``~/worktrees/<slug>-<handle>``.
@@ -78,6 +81,8 @@ async def thread_mounts(
     worktree is a branch of the thread's own or of its sub-agent's, so it is always writable.
     """
     mounts = [] if session is None else [Mount(SESSION, session, writable=True)]
+    if memory is not None:
+        mounts.append(Mount(MEMORY, memory, writable=memory_writable))
     if projects is None:
         return mounts
     slugs = await projects.slugs(owner_id)

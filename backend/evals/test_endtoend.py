@@ -51,19 +51,26 @@ from runs import RunRegistry, RunStatus
 from runs.events import AnswerDelta, ToolStarted
 from services.conversation_search import ConversationSearch
 from services.conversations import ConversationStore
-from services.corpus import ConversationAdapter, CorpusChunkStore, CorpusIndex, FolderAdapter
+from services.corpus import (
+    ConversationAdapter,
+    CorpusChunkStore,
+    CorpusIndex,
+    FolderAdapter,
+    MemoryAdapter,
+    SourceAdapter,
+)
 from services.embeddings import Embedder
 from services.memory import MemoryStore
 from services.registry import ModelRegistry
 from tools.deps import RunDeps
-from tools.memory import memory_toolset
 from tools.platform import platform_toolset
 
 OWNER = "operator"
 
 # The namespaced retrieval tool each consumer's category exposes (the category name
-# prefixes the tool, per tools/toolsets.py).
-MEMORY_RETRIEVAL_TOOL = "memory_recall"
+# prefixes the tool, per tools/toolsets.py). Memory is files the agent can also grep; the
+# scored path is the search by meaning.
+MEMORY_RETRIEVAL_TOOL = "platform_search"
 CONVERSATION_RETRIEVAL_TOOL = "platform_search"
 
 
@@ -235,29 +242,31 @@ def _assert_agent_benefits(scores: ConsumerScores) -> None:
 # --- tests --------------------------------------------------------------------
 
 
-async def test_memory_end_to_end_benefit(chat_model: Model, memory_store: MemoryStore) -> None:
+async def test_memory_end_to_end_benefit(
+    chat_model: Model, embedder: EnvEmbedder, memory_store: MemoryStore
+) -> None:
     corpus = memory_corpus()
     await seed_memory(memory_store, corpus)
     scores = await score_consumer(
         consumer="memory",
         retrieval_tool=MEMORY_RETRIEVAL_TOOL,
         model=chat_model,
-        categories={"memory": memory_toolset()},
-        capabilities_on=ServiceContainer.of(memory_store),
+        categories={"platform": platform_toolset()},
+        capabilities_on=ServiceContainer.of(platform_over(MemoryAdapter(memory_store), embedder)),
         questions=corpus.questions,
     )
     _assert_agent_benefits(scores)
 
 
-def platform_over(search: ConversationSearch, embedder: Embedder) -> CorpusIndex:
-    """A corpus index whose one source is ``search``, for scoring ``platform_search``."""
+def platform_over(source: SourceAdapter, embedder: Embedder) -> CorpusIndex:
+    """A corpus index whose one source is ``source``, for scoring ``platform_search``."""
     engine = make_engine("sqlite:///:memory:")
     init_db(engine)
     vault = Vault(Path(tempfile.mkdtemp()) / "keyfile.json")
     chunks = CorpusChunkStore(engine, vault, embedder)
     folder = FolderAdapter(engine, chunks, vault.unlocked_event)
     index = CorpusIndex(embedder, ModelRegistry.__new__(ModelRegistry), chunks, folder)
-    index.register(ConversationAdapter(search))
+    index.register(source)
     return index
 
 
@@ -274,7 +283,7 @@ async def test_conversation_end_to_end_benefit(
         retrieval_tool=CONVERSATION_RETRIEVAL_TOOL,
         model=chat_model,
         categories={"platform": platform_toolset()},
-        capabilities_on=ServiceContainer.of(platform_over(search, embedder)),
+        capabilities_on=ServiceContainer.of(platform_over(ConversationAdapter(search), embedder)),
         questions=corpus.questions,
     )
     _assert_agent_benefits(scores)

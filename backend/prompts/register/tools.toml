@@ -259,42 +259,6 @@ source = "tool.mail_read"
 kind = "fact"
 
 [[boundary]]
-id = "B-446"
-text = "Open it when the task depends on details its description only names."
-source = "tool.memory_open"
-kind = "fact"
-
-[[boundary]]
-id = "B-447"
-text = "If memory already holds it, change that memory with `memory_update` instead of saving a second."
-source = "tool.memory_remember"
-kind = "fact"
-
-[[boundary]]
-id = "B-448"
-text = "``content`` must make sense with no conversation around it."
-source = "tool.memory_remember"
-kind = "fact"
-
-[[boundary]]
-id = "B-449"
-text = "``description`` is one short line naming what it is (\"How the operator wants to be addressed\"); it is the index entry you see instead of the content."
-source = "tool.memory_remember"
-kind = "fact"
-
-[[boundary]]
-id = "B-450"
-text = "Pass only what changes; ``content`` replaces the whole text."
-source = "tool.memory_update"
-kind = "fact"
-
-[[boundary]]
-id = "B-451"
-text = "Use it when the operator revises something memory holds (\"call me Sam, not Samuel\"), so the old version stops steering you."
-source = "tool.memory_update"
-kind = "fact"
-
-[[boundary]]
 id = "B-452"
 text = "Use it when the operator asks for a plan, or when a request is ambiguous in a way only they can settle and acting on the wrong reading would waste a lot of work."
 source = "tool.plan_enter"

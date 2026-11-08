@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tempfile
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -33,6 +34,7 @@ from services.corpus import (
 )
 from services.corpus.chunk_store import stitch
 from services.memory import MemoryStore
+from services.memory_files import MemoryFolder
 from services.plugins import PluginStore
 from services.registry import ModelRegistry
 from services.skills import SkillStore
@@ -116,7 +118,7 @@ async def make_platform() -> Platform:
     """A platform over an in-memory DB; the caller stops ``store``."""
     engine, vault, store, search = await setup_search(DegradedEmbedder())
     embedder = DegradedEmbedder()
-    memory = MemoryStore(engine, vault, embedder)
+    memory = MemoryStore(engine, vault, embedder, MemoryFolder(Path(tempfile.mkdtemp())))
     chunks = CorpusChunkStore(engine, vault, embedder)
     folder = FolderAdapter(engine, chunks, vault.unlocked_event)
     index = CorpusIndex(embedder, ModelRegistry.__new__(ModelRegistry), chunks, folder)

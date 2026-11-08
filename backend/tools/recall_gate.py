@@ -5,7 +5,7 @@ pulls content the operator did not write into the model's context, so it pauses 
 approval: a denial keeps that content out. ``platform_search`` raises it unless the
 search stays within memory and the catalogs.
 
-``memory_recall`` is deliberately **not** gated. Long-term memory holds only what
+A search of memory alone is deliberately **not** gated. Long-term memory holds only what
 this agent was told to remember on the operator's behalf — their own notes, never a
 document someone else wrote — so there is nothing there to keep out, and gating it bought
 a park on the one lookup the agent needs most often to answer in the operator's own terms.

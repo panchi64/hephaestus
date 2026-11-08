@@ -103,7 +103,6 @@ class TestPlanNarrowsTheCatalog:
         """The file tools stay, held to the plan file by the files toolset."""
         assert {
             "mail_send",
-            "memory_remember",
             "shell_run_command",
             "vault_get",
         } <= permission_disabled_tools("plan")

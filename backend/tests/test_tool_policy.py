@@ -139,14 +139,6 @@ _PINNED_CATALOG = {
     "mail_mark",
     "mail_read",
     "mail_send",
-    "memory_audit",
-    "memory_consolidate",
-    "memory_forget",
-    "memory_list",
-    "memory_open",
-    "memory_recall",
-    "memory_remember",
-    "memory_update",
     "plan_enter",
     "plan_submit",
     "platform_read",
@@ -202,8 +194,6 @@ async def test_booted_app_assembles_the_same_catalog():
             "plugins_test",
             "routines_write",
             "routines_delete",
-            "memory_forget",
-            "memory_consolidate",
         }
         assert _gated(app) <= _PINNED_CATALOG
 
@@ -225,9 +215,9 @@ async def test_operator_disabled_tool_is_absent_from_the_catalog_the_agent_sees(
 
 async def test_flip_round_trips_and_persists():
     store = make_store()
-    _ = await set_tool_enabled(store, OWNER, "memory_recall", False)
-    assert await get_disabled_tools(store, OWNER) == {"memory_recall"}
-    _ = await set_tool_enabled(store, OWNER, "memory_recall", True)
+    _ = await set_tool_enabled(store, OWNER, "platform_search", False)
+    assert await get_disabled_tools(store, OWNER) == {"platform_search"}
+    _ = await set_tool_enabled(store, OWNER, "platform_search", True)
     assert await get_disabled_tools(store, OWNER) == frozenset()
 
 
@@ -236,7 +226,7 @@ async def test_a_corrupt_stored_value_reads_as_nothing_disabled():
     store = make_store()
     await store.set(OWNER, DISABLED_TOOLS_KEY, "{not json")
     assert await get_disabled_tools(store, OWNER) == frozenset()
-    await store.set(OWNER, DISABLED_TOOLS_KEY, json.dumps({"memory_recall": True}))
+    await store.set(OWNER, DISABLED_TOOLS_KEY, json.dumps({"platform_search": True}))
     assert await get_disabled_tools(store, OWNER) == frozenset()
 
 
@@ -344,7 +334,7 @@ async def test_route_lists_the_catalog_with_enabled_state():
 
         rows = [obj(r) for r in json_list(await client.get("/tools"))]
         assert next(r for r in rows if r["name"] == "files_grep")["enabled"] is False
-        assert next(r for r in rows if r["name"] == "memory_recall")["enabled"] is True
+        assert next(r for r in rows if r["name"] == "platform_search")["enabled"] is True
 
 
 async def test_route_rejects_an_unknown_tool_name():

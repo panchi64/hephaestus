@@ -39,8 +39,12 @@ class BackupSpec:
 
     ``order`` sorts entities within an import, lowest first, so a parent lands before rows that
     reference it (a skill before its files).
+
+    ``fresh_ids`` gives each imported row a new id: for an entity whose id names something
+    on the exporting host alone (a memory's file there).
     """
 
     section: str
     natural_key: tuple[str, ...] = ()
     order: int = 0
+    fresh_ids: bool = False

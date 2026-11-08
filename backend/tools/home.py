@@ -7,6 +7,7 @@ opened one, and the open worktrees of the sub-agents it spawned.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import posixpath
 from collections.abc import Iterable
@@ -19,6 +20,8 @@ from services.home.leases import WriteLeases
 from services.home.paths import HomePathError, Place, parse
 from services.home.scratch import ScratchDirs
 from services.home.table import RunHome, default_place, thread_mounts
+from services.memory import MemoryStore
+from services.private_area import PrivateArea
 from services.projects.store import ProjectStore
 from services.subagents import SubagentLauncher
 from services.workspace import sandbox_workspace, split_workspace_key
@@ -44,6 +47,8 @@ async def resolve_run_home(deps: RunDeps) -> RunHome | None:
         if scratch_dirs is not None
         else None
     )
+    store = deps.caps.get_optional(MemoryStore)
+    memory = await asyncio.to_thread(store.folder.ensure) if store is not None else None
     slug = None
     worktree_root: Path | None = None
     worktree_name: str | None = None
@@ -58,6 +63,9 @@ async def resolve_run_home(deps: RunDeps) -> RunHome | None:
     mounts = await thread_mounts(
         owner_id=deps.owner_id,
         session=scratch,
+        memory=memory,
+        # Every chat reads memory, so a private one keeps what it learns to itself.
+        memory_writable=not await _is_private(deps),
         projects=projects,
         leases=deps.caps.get_optional(WriteLeases),
         lease_holder=lease_holder(deps),
@@ -74,6 +82,13 @@ async def resolve_run_home(deps: RunDeps) -> RunHome | None:
         return None
     deps.home = RunHome(mounts=tuple(mounts), default=default, key=deps.workspace_key)
     return deps.home
+
+
+async def _is_private(deps: RunDeps) -> bool:
+    area = deps.caps.get_optional(PrivateArea)
+    if area is None or not deps.conversation_id:
+        return False
+    return await area.is_private(deps.conversation_id)
 
 
 async def _child_worktrees(deps: RunDeps) -> list[tuple[str, str, Path]]:

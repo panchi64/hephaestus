@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import cast
 
 import pytest
@@ -22,11 +23,13 @@ from models.subagent import SubagentRecord
 from routes.deps import app_state
 from runs import Run, RunStream
 from services.exits import ONCE_KEY
+from services.home.paths import MEMORY
+from services.home.scratch import ScratchDirs
 from services.memory import MemoryStore
 from services.private_area import MAX_FAILED_UNLOCKS, PrivateArea
 from services.settings_store import SettingsStore
 from tools.deps import RunDeps
-from tools.memory import memory_toolset
+from tools.home import resolve_run_home
 from tools.platform import PlatformDocument, PlatformResults
 
 from ._helpers import client_app
@@ -87,17 +90,13 @@ class Env:
             ),
         )
 
-    async def remember(self, conversation_id: str, *, approved: bool = False) -> str:
-        return cast(
-            str,
-            await memory_toolset()
-            .tools["remember"]
-            .function(
-                self.ctx(conversation_id=conversation_id, approved=approved),
-                "owes 3,120",
-                description="Tax owed",
-            ),
-        )
+    async def memory_writable(self, conversation_id: str, scratch: ScratchDirs) -> bool:
+        deps = self.ctx(conversation_id=conversation_id).deps
+        deps.caps.add(scratch)
+        home = await resolve_run_home(deps)
+        mount = home.mount(MEMORY) if home is not None else None
+        assert mount is not None
+        return mount.writable
 
 
 @pytest.fixture
@@ -320,15 +319,14 @@ async def test_recall_without_the_area_shows_nothing_private(env: Env):
 # --- memory and notifications ------------------------------------------------------------
 
 
-async def test_a_private_chat_asks_before_writing_memory(env: Env):
+async def test_a_private_chat_reads_memory_but_cannot_write_it(env: Env, tmp_path: Path):
     await env.area.set_pin(OWNER, PIN)
     chat = await _private_chat(env, ("q", "a"))
-    with pytest.raises(ApprovalRequired) as asked:
-        _ = await env.remember(chat)
-    assert ONCE_KEY in (asked.value.metadata or {})
-    assert (await env.remember(chat, approved=True)).startswith("Remembered")
     ordinary = await record_conversation(env.platform.store, OWNER, ("q", "a"))
-    assert (await env.remember(ordinary)).startswith("Remembered")
+    scratch = ScratchDirs(tmp_path / "sessions")
+
+    assert not await env.memory_writable(chat, scratch)
+    assert await env.memory_writable(ordinary, scratch)
 
 
 async def test_a_notification_never_names_a_private_chat(env: Env):

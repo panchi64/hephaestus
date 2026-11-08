@@ -294,6 +294,11 @@ class Settings(BaseSettings):
         return self.volume_dir / "sandbox" / "work"
 
     @property
+    def memory_dir(self) -> Path:
+        """The operator's memory files, ``~/memory`` to the agent."""
+        return self.volume_dir / "memory"
+
+    @property
     def plugins_install_dir(self) -> Path:
         return self.volume_dir / "plugins" / "installed"
 

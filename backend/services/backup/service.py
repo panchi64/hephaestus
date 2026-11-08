@@ -48,6 +48,7 @@ from core.db import in_session
 from core.exceptions import HephaestusError
 from core.serde import parse_json
 from core.vault import Vault
+from models._fields import new_id
 from services.settings_store import SettingsStore
 from services.shapes import as_dict, as_list, dict_list
 
@@ -375,6 +376,10 @@ class BackupService:
                     remap[file_id] = local_id
                 skipped += 1
                 continue
+            if entity.spec.fresh_ids:
+                values["id"] = new_id()
+                if isinstance(file_id, str):
+                    remap[file_id] = values["id"]
             try:
                 instance = self._decode(entity, values)
             except KeyError, ValueError, TypeError:
