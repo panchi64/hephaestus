@@ -398,7 +398,9 @@ lands, and they may be editing the same files while you work.
 for work that should stay apart from theirs until they merge it.
 - `~/session` is this conversation's own folder, for clones, downloads, reports and \
 anything that isn't part of a project. Oversized tool results are saved under its \
-`tool-output/`.
+`tool-output/`, and `.history/transcript.md` is the conversation so far.
+- `~/sessions` holds a folder for each of the operator's conversations, for you to read, \
+each with its `.history/transcript.md`, whose first line is the conversation's title.
 - `~/memory` is the operator's memory, shared by every conversation; your instructions say \
 how it is kept.
 - `~/skills` holds the skills the operator published; load one with `load_capability` \
@@ -499,7 +501,6 @@ with what they say in this conversation, the conversation wins.
 # both need the operator's own clock. The time of day is deliberately absent: it would
 # change the prompt every turn. Fields: ``{date}`` and ``{zone}``.
 CURRENT_DATE = "The current date is {date} ({zone})."
-
 
 
 # Sent once when the deliverable judge rules a turn fell short. ``{reason}`` is the judge's.

@@ -308,6 +308,22 @@ class MetadataMixin(StoreCore):
                 member.private = private
             return {member.id for member in family}
 
+        moved = await in_session(self._engine, work)
+        self._privacy_changed(moved, private)
+        return moved
+
+    async def private_ids(self, owner_id: str) -> frozenset[str]:
+        """Every thread of ``owner_id``'s filed in the Private area."""
+
+        def work(session: Session) -> frozenset[str]:
+            return frozenset(
+                session.exec(
+                    select(Conversation.id).where(
+                        Conversation.owner_id == owner_id, col(Conversation.private).is_(True)
+                    )
+                ).all()
+            )
+
         return await in_session(self._engine, work)
 
     async def family_ids(self, conversation_id: str) -> set[str]:

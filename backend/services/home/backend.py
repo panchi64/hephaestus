@@ -25,6 +25,9 @@ from core.diagnostics import render_tool_error
 
 from .paths import GROUPS, HOME, SESSION, SINGLE, HomePath, HomePathError, Place, absolute, parse
 
+#: The session folder's record the platform rewrites each turn (`home/transcripts.py`).
+HISTORY = ".history"
+
 
 @dataclass(frozen=True, slots=True)
 class Mount:
@@ -117,6 +120,10 @@ class HomeBackend:
             raise WorkspaceReadOnlyError(
                 f"{mount.place.path} is read-only to you here; writing to it needs the "
                 + "operator's approval"
+            )
+        if target.place == SESSION and target.rel.split("/", 1)[0] == HISTORY:
+            raise WorkspaceReadOnlyError(
+                f"{SESSION.path}/{HISTORY} is the platform's record of this conversation"
             )
         return mount, host, target
 

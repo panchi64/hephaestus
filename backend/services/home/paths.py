@@ -3,7 +3,8 @@
 The home is one fixed layout, the same for every thread::
 
     ~/session                 this conversation's own folder
-    ~/memory                  the operator's memory, shared by every conversation
+    ~/sessions                every conversation's folder, read-only
+    ~/memory                 the operator's memory, shared by every conversation
     ~/skills                  the skills the operator published, read-only
     ~/agents                  the agents the operator published, read-only
     ~/plugins                 the plugins the operator published, read-only
@@ -31,6 +32,7 @@ HOME = "/home/agent"
 
 type PlaceKind = Literal[
     "session",
+    "sessions",
     "memory",
     "skills",
     "agents",
@@ -43,6 +45,7 @@ type PlaceKind = Literal[
 #: The places that are one folder, and those holding one folder per name.
 SINGLE: tuple[PlaceKind, ...] = (
     "session",
+    "sessions",
     "memory",
     "skills",
     "agents",
@@ -87,6 +90,7 @@ class Place:
 
 
 SESSION = Place("session")
+SESSIONS = Place("sessions")
 MEMORY = Place("memory")
 SKILLS = Place("skills")
 AGENTS = Place("agents")

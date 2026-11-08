@@ -142,6 +142,7 @@ class Settings(BaseSettings):
     # their own, narrower list (`services/projects/repo.py`).
     # Matched against every part of a path, so `build` covers `packages/x/build/` too.
     sandbox_walk_excludes: tuple[str, ...] = (
+        ".history",
         ".venv",
         "venv",
         "env",
@@ -288,6 +289,15 @@ class Settings(BaseSettings):
     def volume_dir(self) -> Path:
         """Where the encrypted volume mounts; every path below exists only while unlocked."""
         return self.data_dir / "volume"
+
+    @property
+    def private_volume_dir(self) -> Path:
+        """Where the Private area's container mounts, only while the area is open."""
+        return self.data_dir / "private"
+
+    @property
+    def private_sessions_dir(self) -> Path:
+        return self.private_volume_dir / "sessions"
 
     @property
     def scratch_dir(self) -> Path:

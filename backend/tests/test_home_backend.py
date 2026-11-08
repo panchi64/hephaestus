@@ -54,6 +54,7 @@ async def test_the_home_lists_its_places(tmp_path: Path) -> None:
     backend, _scratch, _api, _web = _home(tmp_path)
     assert [e.name for e in await backend.list_dir(HOME)] == [
         "session",
+        "sessions",
         "memory",
         "skills",
         "agents",

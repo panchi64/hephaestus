@@ -15,8 +15,10 @@ import httpx
 from fastapi import FastAPI
 from sqlalchemy import Engine
 
+import core.volume
 from agent.work_summary import summarize_work
 from core.config import Settings
+from core.periodic import PeriodicTask
 from core.vault import Vault
 from harness import LifecycleRegistry
 from harness.builtin_plugins import BuiltinPlugins
@@ -36,6 +38,7 @@ from services.embeddings import RegistryEmbedder
 from services.home.scratch import ScratchDirs
 from services.plan_mode import PlanMode
 from services.private_area import PrivateArea
+from services.private_container import PrivateContainer
 from services.registry import ModelRegistry
 from services.sealing import seal_legacy_column
 from services.settings_store import SettingsStore, TurnTuning
@@ -146,8 +149,34 @@ async def wire_workspace(
     # Built before the capabilities that read it: the notification channels resolve their
     # configuration from it.
     state.settings_store = SettingsStore(engine)
-    state.private_area = PrivateArea(vault, state.settings_store, state.conversations)
+    state.scratch = ScratchDirs(
+        settings.scratch_dir,
+        excludes=settings.sandbox_walk_excludes,
+        private_root=settings.private_sessions_dir,
+    )
+    state.scratch.file(await state.conversations.private_ids(OPERATOR_ID), True)
+    state.conversations.on_privacy(state.scratch.file)
+    state.machines = None
+
+    async def release_private(key: str) -> None:
+        if state.machines is not None:
+            await state.machines.purge(key)
+
+    private_container = PrivateContainer(
+        core.volume.select_volume(settings, private=True),
+        partial(vault.subkey, "private"),
+        state.scratch,
+        release=release_private,
+    )
+    # Registered before the machines, so it unmounts after every one has stopped.
+    lifecycle.on_stop("private-container", private_container.close)
+    await private_container.take_in_strays()
+    state.private_area = PrivateArea(
+        vault, state.settings_store, state.conversations, container=private_container
+    )
     vault.register_on_lock(state.private_area.lock)
+    relock = PeriodicTask("private-relock", interval_s=15.0, work=state.private_area.sweep)
+    await lifecycle.start("private-relock", start=relock.start, stop=relock.stop)
     # Conversation-scoped tool auto-approval grants; core, beside the run substrate the
     # approvals park on.
     state.approval_grants = ApprovalGrantStore(engine, settings.approval_grant_ttl_s)
@@ -167,7 +196,6 @@ async def wire_workspace(
     await lifecycle.start(
         "services-machine", start=services_machine.start, stop=services_machine.stop
     )
-    state.scratch = ScratchDirs(settings.scratch_dir, excludes=settings.sandbox_walk_excludes)
     upload_grants = UploadGrants()
     gate = EgressGate(upload_grants)
     # Registered before the machines, so it stops after them: no machine outlives its gate.

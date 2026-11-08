@@ -145,6 +145,7 @@ async def _wire(app: FastAPI, settings: Settings, lifecycle: LifecycleRegistry) 
 
     volume = core.volume.select_volume(settings)
     # A crashed process can leave the volume mounted, decrypted, while this one is locked.
+    await core.volume.close_volume(core.volume.select_volume(settings, private=True))
     await core.volume.close_volume(volume)
     workspace = WorkspaceSession(
         app,

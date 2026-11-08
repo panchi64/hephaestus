@@ -5,7 +5,8 @@ Unlocking holds the area open for a sliding window that each use of a private th
 extends. The open state lives only in memory, so a restart, a vault lock or logout closes
 it. The PIN guards access, not storage: private threads are sealed under the vault key like
 every other thread, so the PIN needs no key of its own and resetting it with the account
-password loses nothing.
+password loses nothing. Their session folders sit in a container of their own
+(`services/private_container.py`), mounted only while the area is open.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from core.exceptions import InvalidInputError, PermissionDeniedError, PrivateAre
 from core.vault import Vault
 from models._fields import utcnow
 from services.conversations import ConversationStore
+from services.private_container import PrivateContainer
 from services.settings_store import SettingsStore
 
 PIN_VERIFIER_KEY = "private.pin_verifier"
@@ -50,7 +52,9 @@ class PrivateArea:
         conversations: ConversationStore,
         *,
         clock: Callable[[], datetime] = utcnow,
+        container: PrivateContainer | None = None,
     ) -> None:
+        self._container: PrivateContainer | None = container
         self._vault: Vault = vault
         self._settings: SettingsStore = settings
         self._conversations: ConversationStore = conversations
@@ -119,11 +123,23 @@ class PrivateArea:
             self._vault.lock()
 
     async def _open(self, owner_id: str) -> None:
+        if self._container is not None:
+            await self._container.open()
         self._window = timedelta(minutes=await self.relock_minutes(owner_id))
         self._unlocked_until = self._clock() + self._window
 
     def lock(self) -> None:
+        """Close the area; its container unmounts at :meth:`relock` or the next sweep."""
         self._unlocked_until = None
+
+    async def relock(self) -> None:
+        self.lock()
+        await self.sweep()
+
+    async def sweep(self) -> None:
+        """Unmount the container of an area that closed, or whose window ran out."""
+        if self._container is not None and not self.is_unlocked():
+            await self._container.close()
 
     def touch(self) -> None:
         """Hold an open area open for another window; a locked one stays locked."""
@@ -197,7 +213,10 @@ class PrivateArea:
             InvalidInputError: filing a thread in with no PIN set.
         """
         await self.require_writable(owner_id, filing_in=private)
-        return await self._conversations.set_private(conversation_id, private)
+        moved = await self._conversations.set_private(conversation_id, private)
+        if self._container is not None:
+            await self._container.filed(moved)
+        return moved
 
     async def require_writable(self, owner_id: str, *, filing_in: bool = True) -> None:
         """Refuse to file a thread in or out unless the area is open, and to file one in

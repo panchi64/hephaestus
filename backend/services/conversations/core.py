@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter, OrderedDict
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from sqlalchemy import Engine, delete
@@ -108,6 +109,7 @@ class StoreCore:
         self._owners: OrderedDict[str, str] = OrderedDict()
         self._max_memoized_owners: int = max_cached_conversations * _OWNER_MEMO_MULTIPLE
         self._locks: dict[str, asyncio.Lock] = {}
+        self._privacy_listeners: list[Callable[[set[str], bool], None]] = []
         self._worker: WriteBehindWorker[PersistJob] = WriteBehindWorker(
             self._persist,
             name="persistence-drainer",
@@ -117,6 +119,15 @@ class StoreCore:
 
     async def start(self) -> None:
         await self._worker.start()
+
+    def on_privacy(self, listener: Callable[[set[str], bool], None]) -> None:
+        """Call ``listener`` with the threads filed in (True) or out of the Private area,
+        and with each thread that starts out private."""
+        self._privacy_listeners.append(listener)
+
+    def _privacy_changed(self, conversation_ids: set[str], private: bool) -> None:
+        for listener in self._privacy_listeners:
+            listener(conversation_ids, private)
 
     async def stop(self) -> None:
         await self._worker.stop()
@@ -241,7 +252,7 @@ class StoreCore:
         run on. A child of a private thread is private whatever ``private`` says, so
         delegation can't carry its content out of the area."""
 
-        def work(session: Session) -> str:
+        def work(session: Session) -> tuple[str, bool]:
             parent = session.get(Conversation, parent_id) if parent_id is not None else None
             conversation = Conversation(
                 private=private or (parent is not None and parent.private),
@@ -261,11 +272,13 @@ class StoreCore:
             )
             session.add(conversation)
             session.flush()
-            return conversation.id
+            return conversation.id, conversation.private
 
-        conversation_id = await in_session(self._engine, work)
+        conversation_id, is_private = await in_session(self._engine, work)
         _ = self._cache_put(conversation_id, Tree())
         self._remember_owner(conversation_id, owner_id)
+        if is_private:
+            self._privacy_changed({conversation_id}, True)
         return conversation_id
 
     async def exists(self, conversation_id: str, owner_id: str) -> bool:

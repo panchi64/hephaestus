@@ -23,6 +23,7 @@ from services.home.paths import (
     MEMORY,
     PLUGINS,
     ROUTINES,
+    SESSIONS,
     SKILLS,
     HomePathError,
     Place,
@@ -92,12 +93,19 @@ async def resolve_run_home(deps: RunDeps) -> RunHome | None:
 
 
 async def _shared_mounts(deps: RunDeps) -> list[Mount]:
-    """The folders every thread holds: memory and the drafts, which a private chat may read
-    but not write, since every chat reads them; and the published skills, agents, plugins
-    and routines,
-    read-only, as their stores last wrote them out (``services/library.py``)."""
-    writable = not await _is_private(deps)
+    """The folders every thread holds: the other sessions' folders, read-only, a private
+    chat's the private ones and every other chat's the rest; memory and the drafts, which a
+    private chat may read but not write, since every chat reads them; and the published
+    skills, agents, plugins and routines, read-only, as their stores last wrote them out
+    (``services/library.py``)."""
+    private = await _is_private(deps)
+    writable = not private
     mounts: list[Mount] = []
+    scratch = deps.caps.get_optional(ScratchDirs)
+    sessions = scratch.sessions_root(private=private) if scratch is not None else None
+    if sessions is not None:
+        await asyncio.to_thread(sessions.mkdir, parents=True, exist_ok=True)
+        mounts.append(Mount(SESSIONS, sessions, writable=False))
     memory = deps.caps.get_optional(MemoryStore)
     if memory is not None:
         mounts.append(Mount(MEMORY, await asyncio.to_thread(memory.folder.ensure), writable))

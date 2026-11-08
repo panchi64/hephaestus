@@ -39,5 +39,5 @@ class DirectoryVolume:
         self._mounted = False
 
 
-def select_directory_volume(settings: Settings) -> DirectoryVolume:
-    return DirectoryVolume(settings.volume_dir)
+def select_directory_volume(settings: Settings, *, private: bool = False) -> DirectoryVolume:
+    return DirectoryVolume(settings.private_volume_dir if private else settings.volume_dir)

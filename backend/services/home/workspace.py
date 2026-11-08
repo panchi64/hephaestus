@@ -24,8 +24,8 @@ from services.vm.egress import EgressRules
 from services.vm.errors import MachineUnavailableError
 from services.vm.machines import Bind, ConversationMachines, MachineSpec
 
-from .backend import HomeBackend, Mount
-from .paths import SKILLS
+from .backend import HISTORY, HomeBackend, Mount
+from .paths import SESSION, SKILLS
 from .table import RunHome
 
 #: What a commit in a linked worktree writes in the shared git directory.
@@ -40,7 +40,8 @@ def machine_spec(home: RunHome, allow_hosts: tuple[str, ...] | None) -> MachineS
     """What the conversation's machine mounts and reaches: every place of the home, at
     its path, read-only where the thread may not write it.
 
-    A writable project checkout gets its `.git` bound read-only over it. A worktree's git
+    A writable project checkout gets its `.git` bound read-only over it, and the session
+    folder its `.history`, which the platform writes. A worktree's git
     directory is bound read-only at its host path, where the worktree's `.git` file points,
     except what a commit in that worktree writes: `objects/`, `refs/`, `logs/` and the
     worktree's own admin directory. `config`, `hooks/` and `info/` stay read-only, because
@@ -55,6 +56,11 @@ def machine_spec(home: RunHome, allow_hosts: tuple[str, ...] | None) -> MachineS
         binds.append(Bind(str(m.root), m.place.path, read_only=not m.writable))
         if m.writable and m.place.kind == "projects" and (m.root / ".git").is_dir():
             binds.append(Bind(str(m.root / ".git"), f"{m.place.path}/.git", read_only=True))
+        if m.place == SESSION and m.root.is_dir():
+            history = m.root / HISTORY
+            history.mkdir(exist_ok=True)
+            if history.is_dir() and not history.is_symlink():
+                binds.append(Bind(str(history), f"{m.place.path}/{HISTORY}", read_only=True))
         if m.git_dir is None:
             continue
         if m.git_dir not in git_dirs:

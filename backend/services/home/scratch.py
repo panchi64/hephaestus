@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import shutil
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from pathlib import Path
 
+from core.exceptions import PrivateAreaLocked
 from services.sandbox.base import SandboxError, contained_path, safe_key
 from services.sandbox.walk import walk_files
 
@@ -61,11 +62,18 @@ class HostFiles:
 
 
 class ScratchDirs:
-    """Every conversation's scratch, under ``<data>/sandbox/work``."""
+    """Every conversation's session folder: under ``root``, or, for a thread in the Private
+    area, under ``private_root`` in the private container, which exists only while it is
+    mounted."""
 
-    def __init__(self, root: Path, *, excludes: tuple[str, ...] = ()) -> None:
+    def __init__(
+        self, root: Path, *, excludes: tuple[str, ...] = (), private_root: Path | None = None
+    ) -> None:
         self._root: Path = root
         self._excludes: tuple[str, ...] = excludes
+        self._private_root: Path | None = private_root
+        self._private: set[str] = set()
+        self._private_open: bool = False
 
     @property
     def root(self) -> Path:
@@ -76,7 +84,55 @@ class ScratchDirs:
         """What a walk of a scratch skips: virtualenvs, caches, ``.git``."""
         return self._excludes
 
+    def is_private(self, key: str) -> bool:
+        return key in self._private
+
+    def private_keys(self) -> frozenset[str]:
+        return frozenset(self._private)
+
+    def sessions_root(self, *, private: bool) -> Path | None:
+        """The folder holding every ordinary session's folder, or every private one's; None
+        for the private ones while the container is closed."""
+        if not private:
+            return self._root
+        return self._private_root if self._private_open else None
+
+    def file(self, keys: Iterable[str], private: bool) -> None:
+        """Record threads filed in or out of the Private area; :meth:`settle` moves their
+        folders."""
+        if private:
+            self._private.update(keys)
+        else:
+            self._private.difference_update(keys)
+
+    def strays(self) -> bool:
+        """Whether a private thread's folder sits among the ordinary ones."""
+        private = {safe_key(key) for key in self._private}
+        return any(child.name in private for child in _children(self._root))
+
+    def opened_private(self, is_open: bool) -> None:
+        self._private_open = is_open
+
+    def settle(self) -> None:
+        """Move each folder that sits on the wrong side of the Private area to the other.
+        Synchronous file IO, and only while the container is open."""
+        if self._private_root is None or not self._private_open:
+            return
+        private = {safe_key(key) for key in self._private}
+        for plain in _children(self._root):
+            if plain.name in private:
+                _move(plain, self._private_root / plain.name)
+        for sealed in _children(self._private_root):
+            if sealed.name not in private:
+                _move(sealed, self._root / sealed.name)
+
     def path(self, key: str) -> Path:
+        """Raises ``PrivateAreaLocked`` for a private thread while the container is closed."""
+        if key in self._private:
+            root = self.sessions_root(private=True)
+            if root is None:
+                raise PrivateAreaLocked
+            return root / safe_key(key)
         return self._root / safe_key(key)
 
     def acquire(self, key: str) -> HostFiles:
@@ -89,3 +145,16 @@ class ScratchDirs:
 
     async def purge(self, key: str) -> None:
         await asyncio.to_thread(shutil.rmtree, self.path(key), True)
+
+
+def _children(root: Path) -> list[Path]:
+    if not root.is_dir():
+        return []
+    return [child for child in root.iterdir() if child.is_dir() and not child.is_symlink()]
+
+
+def _move(source: Path, target: Path) -> None:
+    if target.exists():
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    _ = shutil.move(source, target)
