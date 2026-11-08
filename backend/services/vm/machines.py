@@ -70,6 +70,15 @@ class MachineSpec:
         )
 
 
+def mount_specs(spec: MachineSpec) -> list[smol.MountSpec]:
+    """The machine's mounts, each live: a staged mount would be a guest-local copy, so the
+    operator's editor would not see a write until the machine synced it back."""
+    return [
+        smol.MountSpec(source=b.source, target=b.target, read_only=b.read_only, staged=False)
+        for b in spec.binds
+    ]
+
+
 @dataclass
 class _Slot:
     spec: MachineSpec
@@ -311,10 +320,7 @@ class ConversationMachines:
         config = smol.MachineConfig(
             name=name,
             image=image,
-            mounts=[
-                smol.MountSpec(source=b.source, target=b.target, read_only=b.read_only)
-                for b in spec.binds
-            ],
+            mounts=mount_specs(spec),
             resources=resources,
             persistent=True,
             workdir="/home/agent",

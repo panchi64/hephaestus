@@ -26,7 +26,7 @@ from services.vm import ConversationMachines, GuestImage, MachineUnavailableErro
 from services.vm import machines as machines_module
 from services.vm.egress import EgressGate, UploadGrants
 from services.vm.guest import AS_AGENT, AgentBackend, GuestOwner, account_setup
-from services.vm.machines import Bind, MachineSpec
+from services.vm.machines import Bind, MachineSpec, mount_specs
 from services.vm.services import public_cidrs
 from tools import RunDeps
 from tools.home_workspace import allowed_hosts
@@ -37,6 +37,16 @@ SPEC_A = MachineSpec(binds=(Bind("/host/a", "/home/agent/scratch", False),), all
 SPEC_B = MachineSpec(
     binds=(Bind("/host/a", "/home/agent/scratch", False),), allow_hosts=("pypi.org",)
 )
+
+
+def test_every_mount_is_live_never_a_staged_copy():
+    spec = MachineSpec(
+        binds=(Bind("/host/p", "/home/agent/projects/p", False), Bind("/host/r", "/r", True)),
+        allow_hosts=None,
+    )
+    mounts = mount_specs(spec)
+    assert [m.target for m in mounts] == ["/home/agent/projects/p", "/r"]
+    assert not any(m.staged for m in mounts)
 
 
 async def _pool(
