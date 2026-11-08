@@ -6,9 +6,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from httpx import AsyncClient
 
 from routes.deps import app_state
-from services.home.checkpoints import Checkpoints, Turn
+from services.home.checkpoints import SHARED_STORES, Checkpoints, Turn
+from services.home.paths import MEMORY
 
 from ._helpers import client_app, patch_model_resolution
 from ._json import arr, json_body, obj, s
@@ -65,6 +67,39 @@ async def test_a_turn_is_previewed_then_put_back(monkeypatch: pytest.MonkeyPatch
         assert (root / "app.py").read_text() == "zero\n"
         assert not (root / "made.py").exists()
         assert (root / "notes.md").read_text() == "by hand since\n"
+
+
+async def _prompt_id(client: AsyncClient, conv: str) -> str:
+    created = json_body(await client.post("/chat", json={"prompt": "go", "conversation_id": conv}))
+    async with client.stream("GET", f"/runs/{s(created['run_id'])}/events") as resp:
+        async for _ in resp.aiter_lines():
+            pass
+    messages = [
+        obj(m) for m in arr(json_body(await client.get(f"/conversations/{conv}"))["messages"])
+    ]
+    return next(s(m["id"]) for m in messages if m["role"] == "user")
+
+
+async def test_a_turns_memory_edit_is_previewed_and_put_back(monkeypatch: pytest.MonkeyPatch):
+    patch_model_resolution(monkeypatch)
+    async with client_app() as (client, app):
+        conv = await app_state(app).conversations.create_conversation("operator")
+        user = await _prompt_id(client, conv)
+        memory = app_state(app).memory.folder.ensure()
+        _ = (memory / "tea.md").write_text("green\n")
+
+        checkpoints = app_state(app).capabilities.get(Checkpoints)
+        await checkpoints.begin("run-x", Turn(conv, user), SHARED_STORES[MEMORY], memory)
+        _ = (memory / "tea.md").write_text("black\n")
+        await checkpoints.finish("run-x")
+
+        url = f"/conversations/{conv}/turns/put-back"
+        preview = json_body(await client.get(f"{url}?messageId={user}"))
+        [changed] = [obj(p) for p in arr(preview["projects"])]
+        assert changed["name"] == "Memory"
+        done = json_body(await client.post(url, json={"messageId": user}))
+        assert done["reverted"] == 1
+        assert (memory / "tea.md").read_text() == "green\n"
 
 
 async def test_an_unknown_message_is_not_found(monkeypatch: pytest.MonkeyPatch):

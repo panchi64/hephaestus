@@ -15,7 +15,7 @@ from pathlib import Path
 
 from services.home.backend import Mount
 from services.home.changes import ChangeLog, ThreadChanges
-from services.home.checkpoints import CheckpointError, Checkpoints, Turn
+from services.home.checkpoints import CheckpointError, Checkpoints, Turn, turn_store
 from services.home.leases import WriteLeases
 from services.home.paths import (
     AGENTS,
@@ -164,18 +164,20 @@ def change_log(deps: RunDeps) -> ChangeLog | None:
 
 
 async def checkpoint(deps: RunDeps, mounts: Iterable[Mount]) -> None:
-    """Snapshot each of the operator's checkouts among ``mounts`` before this turn first
-    writes to it, so the turn can be put back (``services/home/checkpoints.py``)."""
+    """Snapshot each of the operator's checkouts, the memory and the drafts among ``mounts``
+    before this turn first writes to it, so the turn can be put back
+    (``services/home/checkpoints.py``)."""
     store = deps.caps.get_optional(Checkpoints)
     thread = ledger_thread(deps)
     if store is None or not thread:
         return
     turn = Turn(thread, ledger_prompt(deps))
     for mount in mounts:
-        if mount.project_id is None or not ChangeLog.records(mount):
+        key = turn_store(mount)
+        if key is None:
             continue
         try:
-            await store.begin(deps.run.id, turn, mount.project_id, mount.root)
+            await store.begin(deps.run.id, turn, key, mount.root)
         except CheckpointError:
             # The work goes ahead; only putting this turn back is lost.
             logger.warning("checkpoint: could not snapshot %s", mount.root, exc_info=True)

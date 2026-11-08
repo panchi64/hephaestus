@@ -1,5 +1,6 @@
-"""Putting one turn's changes to the operator's project folders back, from its checkpoints:
-whatever wrote them, a file tool, a VM command or a sub-agent the turn started.
+"""Putting one turn's changes to the operator's project folders, memory and drafts back, from
+its checkpoints: whatever wrote them, a file tool, a VM command or a sub-agent the turn
+started.
 
 - ``GET /conversations/{id}/turns/put-back?messageId=`` — what the turn holding that
   message changed, by project. Writes nothing.
@@ -17,7 +18,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from routes import deps
 from routes.camel import CamelModel
 from routes.deps import OPERATOR_ID
-from services.home.checkpoints import ChangeStatus, Checkpoints, Turn
+from services.home.checkpoints import SHARED_STORES, ChangeStatus, Checkpoints, Turn
+from services.home.paths import DRAFTS, MEMORY
+from services.library import LibraryFolders
+from services.memory import MemoryStore
 
 router = APIRouter(
     prefix="/conversations", tags=["projects"], dependencies=[Depends(deps.private_gate)]
@@ -63,11 +67,27 @@ async def _turn(request: Request, conversation_id: str, message_id: str) -> Turn
     return Turn(conversation_id, prompts[0])
 
 
+def _shared_roots(request: Request) -> dict[str, Path]:
+    caps = deps.capabilities(request)
+    roots: dict[str, Path] = {}
+    memory = caps.get_optional(MemoryStore)
+    if memory is not None:
+        roots[SHARED_STORES[MEMORY]] = memory.folder.root
+    folders = caps.get_optional(LibraryFolders)
+    if folders is not None:
+        roots[SHARED_STORES[DRAFTS]] = folders.drafts
+    return roots
+
+
 async def _changed(request: Request, turn: Turn) -> dict[str, tuple[Path, list[TurnFileOut]]]:
-    """Each project the turn changed: its folder, and the files."""
+    """Each project, and the memory and drafts, the turn changed: its folder, and the files."""
     checkpoints = deps.capabilities(request).get(Checkpoints)
     found: dict[str, tuple[Path, list[TurnFileOut]]] = {}
-    for project_id, root in (await deps.projects(request).workspace_roots(OPERATOR_ID)).items():
+    roots = {
+        **(await deps.projects(request).workspace_roots(OPERATOR_ID)),
+        **_shared_roots(request),
+    }
+    for project_id, root in roots.items():
         changes = await checkpoints.changes(turn, project_id, root)
         if changes:
             files = [TurnFileOut(path=c.path, status=c.status) for c in changes]
@@ -84,7 +104,11 @@ async def preview_put_back(
     turn = await _turn(request, conversation_id, message_id)
     changed = await _changed(request, turn)
     projects = await deps.projects(request).list(OPERATOR_ID, include_archived=True)
-    names = {view.id: view.name for view in projects}
+    names = {
+        SHARED_STORES[MEMORY]: "Memory",
+        SHARED_STORES[DRAFTS]: "Drafts",
+        **{view.id: view.name for view in projects},
+    }
     return TurnChangesOut(
         projects=[
             TurnProjectOut(project_id=pid, name=names.get(pid, pid), files=files)

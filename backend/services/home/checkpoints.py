@@ -1,5 +1,5 @@
-"""Per-turn snapshots of the operator's project folders, so a turn can be put back whatever
-wrote to them: a file tool, a VM command, a formatter it started.
+"""Per-turn snapshots of the operator's project folders, memory and drafts, so a turn can be
+put back whatever wrote to them: a file tool, a VM command, a formatter it started.
 
 Each project has a bare git store under the encrypted volume, outside every mount, run with
 no system or global config and the hook, fsmonitor, pager and signing pins: nothing in the
@@ -26,7 +26,20 @@ from typing import Literal
 
 from services.sandbox.gitenv import COMMIT_EMAIL, COMMIT_NAME, GIT_ARG_PINS
 
-from .changes import MAX_KEPT_BYTES, RevertReport, target_of
+from .backend import Mount
+from .changes import MAX_KEPT_BYTES, ChangeLog, RevertReport, target_of
+from .paths import DRAFTS, MEMORY, Place
+
+#: The store each shared folder's history is kept in, beside the projects' (keyed by id).
+SHARED_STORES: dict[Place, str] = {MEMORY: "home-memory", DRAFTS: "home-drafts"}
+
+
+def turn_store(mount: Mount) -> str | None:
+    """The store a turn's writes to ``mount`` are snapshotted in, or None when they aren't."""
+    if mount.place in SHARED_STORES:
+        return SHARED_STORES[mount.place] if mount.writable else None
+    return mount.project_id if ChangeLog.records(mount) else None
+
 
 #: Folders a package manager or build rebuilds, never snapshotted at any depth.
 REGENERABLE = frozenset(

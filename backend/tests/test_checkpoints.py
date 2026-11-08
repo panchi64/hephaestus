@@ -9,8 +9,8 @@ from pathlib import Path
 from core.container import ServiceContainer
 from runs import Run, RunStream
 from services.home.backend import Mount
-from services.home.checkpoints import Checkpoints, Turn, TurnChange
-from services.home.paths import SESSION, Place
+from services.home.checkpoints import SHARED_STORES, Checkpoints, Turn, TurnChange
+from services.home.paths import DRAFTS, MEMORY, SESSION, Place
 from tools import RunDeps
 from tools.home import checkpoint
 
@@ -185,6 +185,33 @@ async def test_a_tool_snapshots_only_the_operators_writable_checkouts(tmp_path: 
 
     assert await store.changes(TURN, PROJECT, root) == [TurnChange("main.py", "modified")]
     assert await store.changes(TURN, "proj-2", other) == []
+
+
+async def test_a_turn_keeps_the_memory_and_drafts_history_unless_read_only(tmp_path: Path):
+    memory, drafts = tmp_path / "memory", tmp_path / "drafts"
+    for root in (memory, drafts):
+        root.mkdir()
+        _ = (root / "a.md").write_text("one\n")
+    store = Checkpoints(tmp_path / "checkpoints")
+    caps = ServiceContainer()
+    caps.add(store)
+    run = Run(id="run-1", kind="chat", owner_id="op", stream=RunStream())
+    run.prompt_message_id = "prompt-1"
+    deps = RunDeps(run=run, owner_id="op", caps=caps, conversation_id="conv-1")
+
+    await checkpoint(
+        deps, [Mount(MEMORY, memory, writable=True), Mount(DRAFTS, drafts, writable=False)]
+    )
+    _ = (memory / "a.md").write_text("two\n")
+    _ = (drafts / "a.md").write_text("two\n")
+    await store.finish("run-1")
+
+    assert await store.changes(TURN, SHARED_STORES[MEMORY], memory) == [
+        TurnChange("a.md", "modified")
+    ]
+    assert await store.changes(TURN, SHARED_STORES[DRAFTS], drafts) == []
+    _ = await store.put_back(TURN, SHARED_STORES[MEMORY], memory)
+    assert (memory / "a.md").read_text() == "one\n"
 
 
 async def test_forgetting_a_conversation_drops_its_turns(tmp_path: Path):
