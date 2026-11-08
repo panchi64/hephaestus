@@ -12,8 +12,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import posixpath
 import shutil
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+import stat
+from collections.abc import Awaitable, Callable, Generator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -54,8 +57,13 @@ class LibraryFolders:
         return self.library / "routines"
 
     def ensure_drafts(self) -> Path:
+        """The drafts folder, with a real folder per kind; a link in place of one is
+        removed (the agent's computer can plant one)."""
         for kind in DRAFT_KINDS:
-            (self.drafts / kind).mkdir(parents=True, exist_ok=True)
+            folder = self.drafts / kind
+            if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
+                folder.unlink()
+            folder.mkdir(parents=True, exist_ok=True)
         return self.drafts
 
 
@@ -152,19 +160,47 @@ class LibraryWriter:
             logger.warning("could not write the published %s out", self._what, exc_info=True)
 
 
-class FileDrafts:
-    """Drafts that are one ``<name>.md`` each in a folder the agent's computer writes, so
-    every read follows no link (``services/home/reads.py``)."""
+class _KindFolder:
+    """One kind's folder under the drafts folder. The agent's computer writes the kind
+    folder but not the drafts folder itself, its mount point, so every operation starts at
+    the drafts folder and opens the kind with no link followed (``services/home/reads.py``).
+    """
 
-    def __init__(self, root: Path, *, max_bytes: int) -> None:
-        self._root: Path = root
+    def __init__(self, drafts: Path, kind: str, *, max_bytes: int) -> None:
+        self._drafts: Path = drafts
+        self._kind: str = kind
         self._max_bytes: int = max_bytes
 
-    def names(self) -> list[str]:
+    @contextmanager
+    def _opened(self) -> Generator[int]:
+        """The kind folder's fd. Raises ``OSError`` when it is missing or a link."""
+        base = os.open(self._drafts, os.O_RDONLY | os.O_DIRECTORY)
         try:
-            entries = list(os.scandir(self._root))
-        except FileNotFoundError:
+            fd = os.open(self._kind, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=base)
+        finally:
+            os.close(base)
+        try:
+            yield fd
+        finally:
+            os.close(fd)
+
+    def _entries(self) -> list[os.DirEntry[str]]:
+        try:
+            with self._opened() as fd, os.scandir(fd) as entries:
+                return list(entries)
+        except OSError:
             return []
+
+    def _read(self, rel: str) -> bytes | None:
+        found = read_within(self._drafts, f"{self._kind}/{rel}")
+        return found[0] if found is not None else None
+
+
+class FileDrafts(_KindFolder):
+    """Drafts that are one ``<name>.md`` each."""
+
+    def names(self) -> list[str]:
+        entries = self._entries()
         return sorted(
             entry.name.removesuffix(".md")
             for entry in entries
@@ -180,11 +216,11 @@ class FileDrafts:
             NotFoundError: there is no such draft, it is over the size limit, or it isn't
                 UTF-8 text.
         """
-        found = read_within(self._root, f"{name}.md") if _plain(name) else None
-        if found is None or len(found[0]) > self._max_bytes:
+        data = self._read(f"{name}.md") if _plain(name) else None
+        if data is None or len(data) > self._max_bytes:
             raise NotFoundError(f"no readable draft named {name!r}")
         try:
-            return found[0].decode("utf-8")
+            return data.decode("utf-8")
         except UnicodeDecodeError:
             raise NotFoundError(f"the draft {name!r} is not UTF-8 text") from None
 
@@ -192,24 +228,17 @@ class FileDrafts:
         if not _plain(name):
             raise NotFoundError(f"no draft named {name!r}")
         try:
-            (self._root / f"{name}.md").unlink()
-        except FileNotFoundError:
+            with self._opened() as fd:
+                os.unlink(f"{name}.md", dir_fd=fd)
+        except OSError:
             raise NotFoundError(f"no draft named {name!r}") from None
 
 
-class FolderDrafts:
-    """Drafts that are one folder each, of files at paths within it, in a folder the
-    agent's computer writes, so every read follows no link."""
-
-    def __init__(self, root: Path, *, max_bytes: int) -> None:
-        self._root: Path = root
-        self._max_bytes: int = max_bytes
+class FolderDrafts(_KindFolder):
+    """Drafts that are one folder each, of files at paths within it."""
 
     def names(self) -> list[str]:
-        try:
-            entries = list(os.scandir(self._root))
-        except FileNotFoundError:
-            return []
+        entries = self._entries()
         return sorted(
             entry.name
             for entry in entries
@@ -222,32 +251,49 @@ class FolderDrafts:
         Raises:
             NotFoundError: there is no such draft, or it is over the size limit.
         """
-        folder = self._folder(name)
         files: dict[str, bytes] = {}
         total = 0
-        for current, dirs, names in os.walk(folder):
-            dirs[:] = [d for d in dirs if not d.startswith(".")]
-            for file_name in names:
-                if file_name.startswith("."):
-                    continue
-                rel = os.path.relpath(Path(current) / file_name, folder)
-                found = read_within(folder, rel)
-                if found is None:
-                    continue
-                total += len(found[0])
-                if total > self._max_bytes:
-                    raise NotFoundError(f"the draft {name!r} is over the size limit")
-                files[rel] = found[0]
+        if not _plain(name):
+            raise NotFoundError(f"no draft named {name!r}")
+        try:
+            with self._opened() as fd:
+                if not _is_folder(fd, name):
+                    raise NotFoundError(f"no draft named {name!r}")
+                # fwalk follows no link and reads each folder through an fd it opened.
+                for current, dirs, names, _ in os.fwalk(name, dir_fd=fd):
+                    dirs[:] = [d for d in dirs if not d.startswith(".")]
+                    for file_name in names:
+                        if file_name.startswith("."):
+                            continue
+                        rel = posixpath.relpath(posixpath.join(current, file_name), name)
+                        data = self._read(f"{name}/{rel}")
+                        if data is None:
+                            continue
+                        total += len(data)
+                        if total > self._max_bytes:
+                            raise NotFoundError(f"the draft {name!r} is over the size limit")
+                        files[rel] = data
+        except OSError:
+            raise NotFoundError(f"no draft named {name!r}") from None
         return files
 
     def discard(self, name: str) -> None:
-        shutil.rmtree(self._folder(name))
-
-    def _folder(self, name: str) -> Path:
-        folder = self._root / name
-        if not _plain(name) or folder.is_symlink() or not folder.is_dir():
+        if not _plain(name):
             raise NotFoundError(f"no draft named {name!r}")
-        return folder
+        try:
+            with self._opened() as fd:
+                if not _is_folder(fd, name):
+                    raise NotFoundError(f"no draft named {name!r}")
+                shutil.rmtree(name, dir_fd=fd)
+        except OSError:
+            raise NotFoundError(f"no draft named {name!r}") from None
+
+
+def _is_folder(dir_fd: int, name: str) -> bool:
+    try:
+        return stat.S_ISDIR(os.stat(name, dir_fd=dir_fd, follow_symlinks=False).st_mode)
+    except OSError:
+        return False
 
 
 def _plain(name: str) -> bool:

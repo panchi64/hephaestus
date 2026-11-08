@@ -38,7 +38,7 @@ class SkillDrafts:
 
     def __init__(self, folders: LibraryFolders) -> None:
         self._folders: FolderDrafts = FolderDrafts(
-            folders.drafts / "skills", max_bytes=BUNDLE_MAX_BYTES
+            folders.drafts, "skills", max_bytes=BUNDLE_MAX_BYTES
         )
 
     def list(self) -> list[SkillDraft]:

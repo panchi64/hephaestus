@@ -40,7 +40,7 @@ class AgentDrafts:
 
     def __init__(self, folders: LibraryFolders) -> None:
         self._files: FileDrafts = FileDrafts(
-            folders.drafts / "agents", max_bytes=AGENT_FILE_MAX_BYTES
+            folders.drafts, "agents", max_bytes=AGENT_FILE_MAX_BYTES
         )
 
     def list(self) -> list[AgentDraft]:

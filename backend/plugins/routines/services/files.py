@@ -122,7 +122,7 @@ class RoutineDrafts:
 
     def __init__(self, folders: LibraryFolders) -> None:
         self._files: FileDrafts = FileDrafts(
-            folders.drafts / "routines", max_bytes=ROUTINE_FILE_MAX_BYTES
+            folders.drafts, "routines", max_bytes=ROUTINE_FILE_MAX_BYTES
         )
 
     def list(self) -> list[RoutineDraft]:
