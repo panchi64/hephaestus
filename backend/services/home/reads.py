@@ -16,11 +16,16 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from services.revisions import unified_patch
+
 #: Conversations and files per conversation held; the least recently used goes past these.
 _MAX_CONVERSATIONS = 256
 _MAX_FILES = 200
 #: Past this a file's text is not kept, so an outside change to it is named without a diff.
 _MAX_KEPT_BYTES = 256_000
+#: The most of one file's diff, and of all of them, a notice carries.
+_NOTICE_FILE_CHARS = 4_000
+_NOTICE_CHARS = 12_000
 
 
 def content_hash(data: bytes) -> str:
@@ -39,16 +44,6 @@ class Seen:
     size: int
     #: The agent's own command changed it since; it reads it again before editing.
     stale: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class OutsideChange:
-    """A file the agent had read that someone else changed."""
-
-    path: str
-    before: bytes | None
-    #: None when the file is gone.
-    after: bytes | None
 
 
 class FileReads:
@@ -89,35 +84,49 @@ class FileReads:
             if seen is not None:
                 files[host] = Seen(seen.path, seen.hash, seen.text, 0, -1, stale=True)
 
-    async def outside_changes(self, key: str) -> list[OutsideChange]:
-        """The files the agent read that changed since without its doing, each recorded
-        afresh so it is reported once and may then be edited."""
+    async def outside_changes_notice(self, key: str) -> str | None:
+        """A notice of the files the agent read that someone else changed since, each with
+        its diff, or None for none.
+
+        Each is recorded afresh so it is reported once. One whose whole diff the notice
+        shows may then be edited; any other must be read again first.
+        """
         files = self._by_key.get(key)
         if not files:
-            return []
-        changes: list[OutsideChange] = []
+            return None
+        lines: list[str] = []
+        budget = _NOTICE_CHARS
         for host, seen in list(files.items()):
             if seen.stale:
                 continue
             now = await asyncio.to_thread(_current, host, seen)
             if now is None:
                 continue
-            data, info = now
+            data, (mtime_ns, size) = now
             if data is None:
                 del files[host]
-                changes.append(OutsideChange(seen.path, seen.text, None))
+                lines.append(f"{seen.path} was deleted.")
                 continue
-            fresh = Seen(
-                path=seen.path,
-                hash=content_hash(data),
-                text=data if len(data) <= _MAX_KEPT_BYTES else None,
-                mtime_ns=info[0],
-                size=info[1],
-            )
-            files[host] = fresh
-            if fresh.hash != seen.hash:
-                changes.append(OutsideChange(seen.path, seen.text, data))
-        return changes
+            digest = content_hash(data)
+            if digest == seen.hash:
+                files[host] = Seen(seen.path, digest, seen.text, mtime_ns, size)
+                continue
+            patch = unified_patch(seen.path, seen.text, data) if seen.text is not None else None
+            shown = patch is not None and len(patch) <= min(budget, _NOTICE_FILE_CHARS)
+            kept = data if len(data) <= _MAX_KEPT_BYTES else None
+            files[host] = Seen(seen.path, digest, kept, mtime_ns, size, stale=not shown)
+            if shown and patch is not None:
+                budget -= len(patch)
+                lines.append(f"{seen.path}:\n```diff\n{patch.rstrip()}\n```")
+            else:
+                lines.append(f"{seen.path} changed; read it again before editing it.")
+        if not lines:
+            return None
+        lead = (
+            "Files you read were changed by someone else (the operator, or a process running "
+            + "beside you) since you last saw them. Work from these versions."
+        )
+        return "\n\n".join((lead, *lines))
 
     def _files(self, key: str) -> OrderedDict[Path, Seen]:
         files = self._by_key.get(key)

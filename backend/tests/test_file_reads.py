@@ -1,0 +1,123 @@
+"""What the agent last saw of each file, and the notice of changes it didn't make."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+from pydantic_ai import FunctionToolset, RunContext
+from pydantic_ai.messages import ModelMessage, UserPromptPart
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
+
+from agent.engine import build_chat_orchestrator
+from core.container import ServiceContainer
+from runs import RunRegistry
+from services.home.reads import FileReads, content_hash
+from tools import RunDeps
+
+
+def _seen(tmp_path: Path, text: str) -> tuple[FileReads, Path]:
+    reads = FileReads()
+    target = tmp_path / "a.txt"
+    _ = target.write_text(text)
+    reads.saw("c", target, "/home/agent/scratch/a.txt", text.encode())
+    return reads, target
+
+
+def _touch_later(target: Path, text: str) -> None:
+    """Rewrite with a newer time, so a same-size edit still reads as a change."""
+    before = target.stat().st_mtime_ns
+    _ = target.write_text(text)
+    os.utime(target, ns=(before + 1_000_000, before + 1_000_000))
+
+
+async def test_an_outside_edit_arrives_once_with_its_diff_and_may_then_be_edited(tmp_path: Path):
+    reads, target = _seen(tmp_path, "one\n")
+    _touch_later(target, "one\ntwo\n")
+
+    notice = await reads.outside_changes_notice("c")
+
+    assert notice is not None and "/home/agent/scratch/a.txt:" in notice and "+two" in notice
+    seen = reads.last("c", target)
+    assert seen is not None and not seen.stale and seen.hash == content_hash(b"one\ntwo\n")
+    assert await reads.outside_changes_notice("c") is None
+
+
+async def test_an_unchanged_file_and_another_conversations_reads_raise_nothing(tmp_path: Path):
+    reads, target = _seen(tmp_path, "one\n")
+
+    assert await reads.outside_changes_notice("c") is None
+    _touch_later(target, "two\n")
+    assert await reads.outside_changes_notice("other") is None
+
+
+async def test_a_deleted_file_is_named_and_forgotten(tmp_path: Path):
+    reads, target = _seen(tmp_path, "one\n")
+    target.unlink()
+
+    notice = await reads.outside_changes_notice("c")
+
+    assert notice is not None and "a.txt was deleted." in notice
+    assert reads.last("c", target) is None
+
+
+async def test_a_change_too_large_to_show_must_be_read_again(tmp_path: Path):
+    reads, target = _seen(tmp_path, "one\n")
+    _touch_later(target, "".join(f"line {n}\n" for n in range(2_000)))
+
+    notice = await reads.outside_changes_notice("c")
+
+    assert notice is not None and "read it again before editing it" in notice
+    seen = reads.last("c", target)
+    assert seen is not None and seen.stale
+
+
+async def test_the_next_request_of_a_turn_carries_the_notice(tmp_path: Path):
+    reads = FileReads()
+    target = tmp_path / "a.txt"
+    _ = target.write_text("one\n")
+    toolset = FunctionToolset[RunDeps]()
+
+    @toolset.tool(metadata={"reach": "read"})
+    def operator_edits(ctx: RunContext[RunDeps]) -> str:
+        """Stands in for the operator editing a file the agent read, mid-turn."""
+        reads.saw(ctx.deps.run.id, target, "/home/agent/scratch/a.txt", b"one\n")
+        _touch_later(target, "one\nfrom the operator\n")
+        return "ok"
+
+    seen_texts: list[str] = []
+
+    async def model(
+        messages: list[ModelMessage], _info: AgentInfo
+    ) -> AsyncIterator[str | dict[int, DeltaToolCall]]:
+        if len(messages) == 1:
+            yield {0: DeltaToolCall(name="poke_operator_edits", json_args="{}")}
+            return
+        seen_texts.extend(
+            str(part.content)
+            for part in messages[-1].parts
+            if isinstance(part, UserPromptPart)
+        )
+        yield "done"
+
+    caps = ServiceContainer()
+    caps.add(reads)
+    orch = build_chat_orchestrator(
+        "go",
+        model=FunctionModel(stream_function=model),
+        categories={"poke": toolset},
+        capabilities=caps,
+    )
+    run = RunRegistry().submit(kind="chat", owner_id="operator", orchestrator=orch)
+    await run.wait()
+
+    assert any('kind="files-changed"' in t and "+from the operator" in t for t in seen_texts)
+
+
+async def test_a_file_the_agents_command_changed_raises_no_notice(tmp_path: Path):
+    reads, target = _seen(tmp_path, "one\n")
+    reads.changed_by_agent("c", [target])
+    _touch_later(target, "two\n")
+
+    assert await reads.outside_changes_notice("c") is None

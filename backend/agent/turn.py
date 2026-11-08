@@ -46,8 +46,10 @@ from core.exceptions import ModelLoadError
 from runs import AnswerRetracted, LimitNotice, QueuedMessage, Run
 from runs.run import StopCause
 from services.conversations import ConversationBinding, ConversationStore
+from services.home.reads import FileReads
 from services.notifications import NotificationService
 from tools import NO_DISABLED_TOOLS, RunDeps
+from tools.home import reads_key
 from tools.provenance import observe_operator
 
 from .compaction_context import CompactionContext
@@ -205,6 +207,16 @@ def _observe_queued(deps: RunDeps, queued: Sequence[QueuedMessage]) -> None:
             observe_operator(deps, message.text)
 
 
+async def _queue_outside_edits(deps: RunDeps, run: Run) -> None:
+    """Queue a notice of the files the agent read that someone else changed since."""
+    reads = deps.caps.get_optional(FileReads)
+    if reads is None:
+        return
+    notice = await reads.outside_changes_notice(reads_key(deps))
+    if notice is not None:
+        _ = run.messages.enqueue(notice, source="system", notice="files-changed")
+
+
 async def drive_turn(
     run: Run,
     agent: TurnAgent,
@@ -276,7 +288,7 @@ async def drive_turn(
     def _partial_history() -> list[ModelMessage]:
         return list(agent_run.ctx.state.message_history) if agent_run is not None else []
 
-    def _inject_queued(node: ModelRequestNode[RunDeps, object]) -> None:
+    async def _inject_queued(node: ModelRequestNode[RunDeps, object]) -> None:
         # Mid-run steering: amend the not-yet-sent request with operator messages queued
         # since the last one. The node is yielded before streaming, so no in-flight stream
         # is touched; a request mixing tool returns with these user parts is split on persist
@@ -286,6 +298,7 @@ async def drive_turn(
         # Rebinds `parts` to a new list: on a regenerate the request reuses the parts list
         # the store shares by reference, so appending would graft the steering text into the
         # operator's original bubble. Same invariant as `with_tail_context`.
+        await _queue_outside_edits(deps, run)
         queued = run.drain_messages()
         _observe_queued(deps, queued)
         if queued:

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from datetime import UTC, datetime
 
@@ -360,7 +360,7 @@ async def stream_agent_run[DepsT](
     announced: set[str] | None = None,
     loop_breaker: LoopBreaker | None = None,
     on_step: Callable[[list[ModelMessage]], None] | None = None,
-    on_request_node: Callable[[ModelRequestNode[DepsT, object]], None] | None = None,
+    on_request_node: Callable[[ModelRequestNode[DepsT, object]], Awaitable[None]] | None = None,
     first_token_timeout_s: float | None = None,
 ) -> None:
     """Iterate the AgentRun's graph nodes, emitting our events as they happen.
@@ -383,7 +383,7 @@ async def stream_agent_run[DepsT](
     async for node in agent_run:
         if Agent.is_model_request_node(node):
             if on_request_node is not None:
-                on_request_node(node)
+                await on_request_node(node)
             step += 1
             _settle_step(run)
             _ = run.emit(StepStarted(index=step))

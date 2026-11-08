@@ -41,5 +41,7 @@ export function noticeLabel(
       detail: `${n} ${n === 1 ? "task" : "tasks"} open`,
     };
   }
+  if (kind === "files-changed")
+    return { label: "Files changed", detail: "edited outside the agent" };
   return { label: "Notice", detail: kind };
 }

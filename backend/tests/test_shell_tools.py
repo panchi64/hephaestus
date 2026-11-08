@@ -133,7 +133,7 @@ async def test_a_file_a_command_rewrote_is_read_again_before_an_edit(tmp_path: P
 
     seen = reads.last("conv-1", target)
     assert seen is not None and seen.stale
-    assert await reads.outside_changes("conv-1") == []
+    assert await reads.outside_changes_notice("conv-1") is None
 
 
 @pytest.mark.usefixtures("vm")
