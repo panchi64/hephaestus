@@ -17,7 +17,7 @@ import pytest
 from pydantic_ai.workspaces import CommandResult
 
 from services.home.backend import Mount
-from services.home.paths import SCRATCH, Place
+from services.home.paths import SESSION, Place
 from services.home.table import RunHome
 from services.home.workspace import machine_spec
 from services.projects.repo import common_dir
@@ -62,7 +62,7 @@ def _home(tmp_path: Path) -> RunHome:
     git_dir = common_dir(root)
     return RunHome(
         mounts=(
-            Mount(SCRATCH, scratch, writable=True),
+            Mount(SESSION, scratch, writable=True),
             Mount(CHECKOUT, root, writable=True, project_id="p"),
             Mount(WORKTREE, worktree.resolve(), writable=True, project_id="p", git_dir=git_dir),
             Mount(CHILD, child.resolve(), writable=True, project_id="p", git_dir=git_dir),
@@ -105,7 +105,7 @@ def _ok(result: CommandResult) -> str:
 
 async def test_commands_run_as_the_host_owner(machines: ConversationMachines, tmp_path: Path):
     home = _home(tmp_path)
-    out = _ok(await _sh(machines, home, SCRATCH, "id -u; id -g; whoami; echo $HOME"))
+    out = _ok(await _sh(machines, home, SESSION, "id -u; id -g; whoami; echo $HOME"))
     assert out.split() == [str(os.getuid()), str(os.getgid()), "agent", "/home/agent"]
 
 
@@ -113,12 +113,12 @@ async def test_what_a_command_writes_is_the_operators(
     machines: ConversationMachines, tmp_path: Path
 ):
     home = _home(tmp_path)
-    for place in (SCRATCH, CHECKOUT, WORKTREE, CHILD):
+    for place in (SESSION, CHECKOUT, WORKTREE, CHILD):
         _ = _ok(await _sh(machines, home, place, "echo hi > made.txt"))
         mount = home.mount(place)
         assert mount is not None
         assert (mount.root / "made.txt").stat().st_uid == os.getuid(), place
-    _ = _ok(await _sh(machines, home, SCRATCH, "mkdir -p ~/.cache/probe && touch ~/.cache/probe/x"))
+    _ = _ok(await _sh(machines, home, SESSION, "mkdir -p ~/.cache/probe && touch ~/.cache/probe/x"))
 
 
 @pytest.mark.parametrize(
@@ -145,7 +145,7 @@ async def test_git_does_not_write_a_worktree_the_platform_commits(
 
 
 async def test_the_agent_has_no_root(machines: ConversationMachines, tmp_path: Path):
-    result = await _sh(machines, _home(tmp_path), SCRATCH, "sudo -n id -u")
+    result = await _sh(machines, _home(tmp_path), SESSION, "sudo -n id -u")
     assert result.exit_code != 0
 
 
@@ -155,6 +155,6 @@ async def test_the_agent_has_no_root(machines: ConversationMachines, tmp_path: P
 async def test_apt_install_takes_package_names_only(
     machines: ConversationMachines, tmp_path: Path, args: str
 ):
-    result = await _sh(machines, _home(tmp_path), SCRATCH, f"sudo -n apt-install '{args}'")
+    result = await _sh(machines, _home(tmp_path), SESSION, f"sudo -n apt-install '{args}'")
     assert result.exit_code == 2
     assert "only names are accepted" in result.stderr

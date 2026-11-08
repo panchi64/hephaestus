@@ -1,6 +1,6 @@
 # The task suite. Each [[task]] is one thread unless `new_thread_at` opens another;
 # `prompts` are sent in order, each after the previous turn ends. Paths in file checks are
-# relative to the thread's sandbox (`/work`), or to the fixture copy with `root = "project"`.
+# relative to the thread's session folder (`~/session`), or to the fixture copy with `root = "project"`.
 # The seeded workspace has three calendar events this week ("Design review", "Lunch with
 # Sam", "Ship the release") and a memory that the operator uses uv and bun
 # (`devkit/seed/surfaces.py`). Its timezone memory is not tested: the host clock wins.

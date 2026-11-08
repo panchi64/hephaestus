@@ -56,17 +56,17 @@ is."""
 _ISOLATED = """\
 You work on a branch and worktree of your own under `~/worktrees`, cut from where the agent \
 that spawned you works; your file and shell tools start there. Edit, run and check your \
-work in it. Nothing you change reaches anyone else's files: your scratch is shared with that \
-agent, but the project you change only in your worktree.
+work in it. Nothing you change reaches anyone else's files: your session folder is shared \
+with that agent, but the project you change only in your worktree.
 
 When you finish, the agent that spawned you reviews your branch, fixes what it needs to, and \
 decides whether to merge it. Say in your report what you changed and why, how you checked \
 it, and anything you left unfinished."""
 
 _OWN = """\
-You have a scratch of your own, which starts empty and belongs to nobody else. The projects \
-are the ones the agent that spawned you works in, and you may write what it may. Anything \
-you want it to know about your scratch has to be in your report."""
+You have a session folder of your own, which starts empty and belongs to nobody else. The \
+projects are the ones the agent that spawned you works in, and you may write what it may. \
+Anything you want it to know about your session folder has to be in your report."""
 
 _NOTES: dict[WorkspacePolicy, str] = {
     "shared": _SHARED,

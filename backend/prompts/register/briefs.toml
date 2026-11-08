@@ -346,7 +346,7 @@ kind = "fact"
 
 [[boundary]]
 id = "B-252"
-text = "Nothing you change reaches anyone else's files: your scratch is shared with that agent, but the project you change only in your worktree."
+text = "Nothing you change reaches anyone else's files: your session folder is shared with that agent, but the project you change only in your worktree."
 source = "workspace.isolated"
 kind = "fact"
 

@@ -218,7 +218,7 @@ why = "Harm has to stop before the act, not be reported after it."
 
 [[boundary]]
 id = "B-034"
-text = "A path in your scratch opens nothing; name it in backticks."
+text = "A path in your session folder opens nothing; name it in backticks."
 source = "prompts.agent._COMPUTER"
 kind = "fact"
 

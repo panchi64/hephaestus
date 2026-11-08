@@ -7,7 +7,7 @@ containment boundary. The two searches run `rg` in the conversation's machine, w
 mounts the same folders at the same paths, and walk the host folders when there is no
 machine. Paths are read from the home, so a result's path can be passed back as written; a
 path naming no folder of the home lands in the thread's own place, its project or else its
-scratch.
+session folder.
 
 A write over an existing file needs the agent to have read the version there now
 (``services/home/reads.py``), and is guarded with that version's hash, so an edit the
@@ -49,7 +49,7 @@ from core.untrusted import wrap_untrusted
 from services.conversation_view import FILE_DIFF_KEY
 from services.home.backend import Mount
 from services.home.command_changes import cap_patch
-from services.home.paths import HOME, SCRATCH, absolute, climbs_out
+from services.home.paths import GROUPS, HOME, SESSION, absolute, climbs_out
 from services.home.reads import FileReads, content_hash, read_within
 from services.home.table import RunHome
 from services.projects.worktree import WorktreeBusyError
@@ -95,9 +95,6 @@ _REPORTED_HASH = re.compile(r"hash:([0-9a-f]{12})\]")
 #: The tools that walk a folder, and the spellings that name no folder in particular.
 _WALKS = frozenset({"list_files", "grep"})
 _HERE = frozenset({"", ".", "./"})
-
-#: The home's group folders a relative path may name by dropping its `~/`.
-_GROUPS = frozenset({"projects", "worktrees", "shared"})
 
 
 def _delegate_read_only(place: str) -> str:
@@ -272,7 +269,7 @@ async def read_again(deps: RunDeps, path: str, *, max_chars: int) -> FileRead | 
 
 def _is_fenced(mount: Mount, rel: str) -> bool:
     """Whether a read of this file reaches the model fenced: a saved untrusted tool output."""
-    return mount.place == SCRATCH and is_untrusted_spill(rel)
+    return mount.place == SESSION and is_untrusted_spill(rel)
 
 
 async def _unseen(
@@ -327,7 +324,7 @@ async def _in_home_terms(
     """The call's ``path`` as the absolute home path it names.
 
     Spelled out here because the harness checks a path against ``~`` before the home sees
-    it, reading ``~`` as a folder name and ``/work`` as outside it. A relative path is
+    it, reading ``~`` as a folder name. A relative path is
     read from the thread's own place, so ``projects/x`` in a project is that project's own
     folder, unless nothing is there and it names a place of the home, mounted or a project
     a write may mount: models drop the ``~/``. A listing or search with no folder named
@@ -349,7 +346,7 @@ async def _in_home_terms(
     head = text.split("/", 1)[0]
     at_home = absolute(text, cwd=HOME)
     if (
-        head in _GROUPS
+        head in GROUPS
         and not _exists(home, f"{home.default.path}/{head}")
         and (
             home.locate(at_home) is not None

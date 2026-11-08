@@ -20,7 +20,7 @@ from services.conversation_view import FILE_DIFF_KEY
 from services.home.backend import Mount
 from services.home.checkpoints import Checkpoints
 from services.home.command_changes import CommandBaselines
-from services.home.paths import SCRATCH
+from services.home.paths import SESSION
 from services.home.reads import FileReads, content_hash
 from services.home.table import RunHome
 from services.vm.egress import EgressGate, Stopped, UploadGrants
@@ -80,8 +80,8 @@ async def test_a_command_that_would_not_run_in_the_vm_is_refused(tmp_path: Path)
 
 
 def _watched(tmp_path: Path) -> tuple[RunDeps, Path, FileReads]:
-    """A run whose home is one writable scratch folder, with the snapshot store."""
-    folder = tmp_path / "scratch"
+    """A run whose home is one writable session folder, with the snapshot store."""
+    folder = tmp_path / "session"
     folder.mkdir()
     reads = FileReads()
     caps = ServiceContainer()
@@ -90,7 +90,7 @@ def _watched(tmp_path: Path) -> tuple[RunDeps, Path, FileReads]:
     caps.add(reads)
     deps = _deps(caps)
     deps.home = RunHome(
-        mounts=(Mount(place=SCRATCH, root=folder, writable=True),), default=SCRATCH, key="k"
+        mounts=(Mount(place=SESSION, root=folder, writable=True),), default=SESSION, key="k"
     )
     return deps, folder, reads
 
@@ -106,7 +106,7 @@ async def test_a_commands_file_changes_ride_its_result_as_one_patch(tmp_path: Pa
 
     assert isinstance(out, ToolReturn)
     diff = cast(dict[str, str], out.metadata)[FILE_DIFF_KEY]
-    assert "diff --git a/scratch/keep.txt b/scratch/keep.txt" in diff and "+two" in diff
+    assert "diff --git a/session/keep.txt b/session/keep.txt" in diff and "+two" in diff
     assert "+++ /dev/null" in diff and "-bye" in diff
     assert "--- /dev/null" in diff and "+hi" in diff
 
@@ -125,7 +125,7 @@ async def test_a_file_a_command_rewrote_is_read_again_before_an_edit(tmp_path: P
     deps, folder, reads = _watched(tmp_path)
     target = folder / "a.txt"
     _ = target.write_text("one\n")
-    reads.saw("conv-1", folder, "a.txt", "/home/agent/scratch/a.txt", content_hash(b"one\n"))
+    reads.saw("conv-1", folder, "a.txt", "/home/agent/session/a.txt", content_hash(b"one\n"))
 
     _ = await _call(
         ShellCategory(), _ctx(deps, folder), "run_command", {"command": "echo two > a.txt"}

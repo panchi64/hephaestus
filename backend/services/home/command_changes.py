@@ -3,7 +3,7 @@
 Each writable place is snapshotted into the checkpoint store (``checkpoints.py``) before
 the command and read again after it, so a file a command creates, changes or deletes shows
 the same way a file tool's edit does. The operator's checkouts use their project's store;
-a worktree or the scratch folder has one of its own, keyed by its host folder. Regenerable
+a worktree or the session folder has one of its own, keyed by its host folder. Regenerable
 folders and files past the store's size cap are not snapshotted, so they don't show.
 
 A background command is read from a baseline taken when it started, moved forward at each

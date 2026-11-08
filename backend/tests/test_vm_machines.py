@@ -18,7 +18,7 @@ from core.container import ServiceContainer
 from runs import Run, RunStream
 from services.egress import EgressPolicy
 from services.home.backend import Mount
-from services.home.paths import SCRATCH, Place
+from services.home.paths import SESSION, Place
 from services.home.table import RunHome
 from services.home.workspace import machine_spec
 from services.offline import OfflineModeService
@@ -33,9 +33,9 @@ from tools.home_workspace import allowed_hosts
 
 from .vm_support import FakeMachine, FakeSmol, install_fake_smol, ready_platform
 
-SPEC_A = MachineSpec(binds=(Bind("/host/a", "/home/agent/scratch", False),), allow_hosts=None)
+SPEC_A = MachineSpec(binds=(Bind("/host/a", "/home/agent/session", False),), allow_hosts=None)
 SPEC_B = MachineSpec(
-    binds=(Bind("/host/a", "/home/agent/scratch", False),), allow_hosts=("pypi.org",)
+    binds=(Bind("/host/a", "/home/agent/session", False),), allow_hosts=("pypi.org",)
 )
 
 
@@ -70,7 +70,7 @@ async def _pool(
 
 
 async def _touch_use(pool: ConversationMachines, key: str, spec: MachineSpec = SPEC_A) -> None:
-    async with pool.use(key, spec, working_dir="/home/agent/scratch"):
+    async with pool.use(key, spec, working_dir="/home/agent/session"):
         pass
 
 
@@ -100,7 +100,7 @@ class TestCreateAndReuse:
         [mount] = config.mounts
         assert (mount.source, mount.target, mount.read_only) == (
             "/host/a",
-            "/home/agent/scratch",
+            "/home/agent/session",
             False,
         )
         assert config.resources is not None
@@ -134,9 +134,9 @@ class TestCreateAndReuse:
     ):
         pool, _ = await _pool(tmp_path, monkeypatch)
 
-        async with pool.use("c", SPEC_A, working_dir="/home/agent/scratch") as first:
+        async with pool.use("c", SPEC_A, working_dir="/home/agent/session") as first:
             pass
-        async with pool.use("c", SPEC_A, working_dir="/home/agent/scratch") as again:
+        async with pool.use("c", SPEC_A, working_dir="/home/agent/session") as again:
             pass
         async with pool.use("c", SPEC_A, working_dir="/home/agent/projects/x") as other:
             pass
@@ -333,7 +333,7 @@ class TestRestart:
         leave = asyncio.Event()
 
         async def hold() -> None:
-            async with pool.use("conv-1", SPEC_A, working_dir="/home/agent/scratch"):
+            async with pool.use("conv-1", SPEC_A, working_dir="/home/agent/session"):
                 entered.set()
                 _ = await leave.wait()
 
@@ -361,7 +361,7 @@ class TestRestart:
         leave = asyncio.Event()
 
         async def hold() -> None:
-            async with pool.use("conv-1", SPEC_A, working_dir="/home/agent/scratch"):
+            async with pool.use("conv-1", SPEC_A, working_dir="/home/agent/session"):
                 entered.set()
                 _ = await leave.wait()
 
@@ -383,7 +383,7 @@ class TestReaping:
         pool, fake = await _pool(tmp_path, monkeypatch, idle_ttl_s=0.0)
         await _touch_use(pool, "idle")
 
-        async with pool.use("busy", SPEC_A, working_dir="/home/agent/scratch"):
+        async with pool.use("busy", SPEC_A, working_dir="/home/agent/session"):
             await pool.sweep()
             assert not pool.running("idle")
             assert pool.running("busy")
@@ -447,7 +447,7 @@ class TestTheCap:
     ):
         pool, _ = await _pool(tmp_path, monkeypatch, max_machines=1)
 
-        async with pool.use("busy", SPEC_A, working_dir="/home/agent/scratch"):
+        async with pool.use("busy", SPEC_A, working_dir="/home/agent/session"):
             with pytest.raises(MachineUnavailableError, match="busy"):
                 await _touch_use(pool, "other")
 
@@ -459,7 +459,7 @@ class TestTheCap:
         pool, _ = await _pool(tmp_path, monkeypatch, max_machines=2)
         await _touch_use(pool, "idle")
 
-        async with pool.use("busy", SPEC_A, working_dir="/home/agent/scratch"):
+        async with pool.use("busy", SPEC_A, working_dir="/home/agent/session"):
             await _touch_use(pool, "third")
             assert pool.running("busy") and pool.running("third")
             assert not pool.running("idle")
@@ -506,7 +506,7 @@ class TestTheReaperAndAcquire:
         leave = asyncio.Event()
 
         async def hold() -> None:
-            async with pool.use("conv-1", SPEC_A, working_dir="/home/agent/scratch"):
+            async with pool.use("conv-1", SPEC_A, working_dir="/home/agent/session"):
                 entered.set()
                 _ = await leave.wait()
 
@@ -603,7 +603,7 @@ def _home(root: Path, mounts: Iterable[tuple[Place, bool]]) -> RunHome:
     built = tuple(
         Mount(place, root / place.path.strip("/"), writable) for place, writable in mounts
     )
-    return RunHome(mounts=built, default=SCRATCH, key="t")
+    return RunHome(mounts=built, default=SESSION, key="t")
 
 
 class TestTheAgentRunsCommands:
@@ -647,12 +647,12 @@ class TestTheAgentRunsCommands:
 
 class TestMachineSpec:
     def test_every_place_is_bound_at_its_home_path(self, tmp_path: Path):
-        home = _home(tmp_path, [(SCRATCH, True), (Place("worktrees", "app"), True)])
+        home = _home(tmp_path, [(SESSION, True), (Place("worktrees", "app"), True)])
 
         spec = machine_spec(home, None)
 
         targets = [bind.target for bind in spec.binds]
-        assert "/home/agent/scratch" in targets
+        assert "/home/agent/session" in targets
         assert "/home/agent/worktrees/app" in targets
         assert spec.allow_hosts is None
 
@@ -662,7 +662,7 @@ class TestMachineSpec:
             Mount(Place("worktrees", name), tmp_path / name, True, git_dir=git_dir)
             for name in ("app", "app-fixer")
         ]
-        home = RunHome(mounts=tuple(worktrees), default=SCRATCH, key="t")
+        home = RunHome(mounts=tuple(worktrees), default=SESSION, key="t")
 
         spec = machine_spec(home, None)
 
@@ -671,23 +671,13 @@ class TestMachineSpec:
         assert binds[0].source == str(git_dir)
         assert binds[0].read_only
 
-    def test_scratch_is_also_bound_at_the_work_alias(self, tmp_path: Path):
-        home = _home(tmp_path, [(SCRATCH, True)])
-
-        spec = machine_spec(home, None)
-
-        scratch = next(b for b in spec.binds if b.target == "/home/agent/scratch")
-        alias = next(b for b in spec.binds if b.target == "/work")
-        assert alias.source == scratch.source
-        assert not alias.read_only
-
     def test_a_place_the_thread_may_not_write_is_bound_read_only(self, tmp_path: Path):
-        home = _home(tmp_path, [(SCRATCH, True), (Place("projects", "app"), False)])
+        home = _home(tmp_path, [(SESSION, True), (Place("projects", "app"), False)])
 
         spec = machine_spec(home, None)
 
         project = next(b for b in spec.binds if b.target == "/home/agent/projects/app")
-        scratch = next(b for b in spec.binds if b.target == "/home/agent/scratch")
+        scratch = next(b for b in spec.binds if b.target == "/home/agent/session")
         assert project.read_only is True
         assert scratch.read_only is False
 
@@ -715,7 +705,7 @@ class TestMachineSpec:
         _ = (admin / "gitdir").write_text(str(tree / ".git"))
         (git_dir / "hooks").mkdir()
         mount = Mount(Place("worktrees", "app"), tree, True, git_dir=git_dir)
-        home = RunHome(mounts=(mount,), default=SCRATCH, key="t")
+        home = RunHome(mounts=(mount,), default=SESSION, key="t")
 
         binds = {b.target: b.read_only for b in machine_spec(home, None).binds}
 
@@ -724,21 +714,14 @@ class TestMachineSpec:
             assert binds[str(git_dir / writable)] is False
         assert str(git_dir / "hooks") not in binds
 
-    def test_a_home_without_scratch_has_no_work_alias(self, tmp_path: Path):
-        home = _home(tmp_path, [(Place("projects", "app"), False)])
-
-        spec = machine_spec(home, None)
-
-        assert "/work" not in [b.target for b in spec.binds]
-
     def test_the_allowlist_is_carried_into_the_spec(self, tmp_path: Path):
-        spec = machine_spec(_home(tmp_path, [(SCRATCH, True)]), ("pypi.org",))
+        spec = machine_spec(_home(tmp_path, [(SESSION, True)]), ("pypi.org",))
 
         assert spec.allow_hosts == ("pypi.org",)
 
     def test_a_lease_that_widens_a_place_changes_the_spec(self, tmp_path: Path):
         project = Place("projects", "app")
-        home = _home(tmp_path, [(SCRATCH, True), (project, False)])
+        home = _home(tmp_path, [(SESSION, True), (project, False)])
 
         assert machine_spec(home, None) != machine_spec(home.with_writable(project), None)
 

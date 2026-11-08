@@ -10,7 +10,7 @@ from pydantic_ai.workspaces.conformance import WorkspaceBackendSuite
 from pydantic_ai.workspaces.protocol import WorkspaceBackend, WorkspaceReadOnlyError
 
 from services.home.backend import HomeBackend, Mount
-from services.home.paths import HOME, SCRATCH, Place
+from services.home.paths import HOME, SESSION, Place
 
 API = Place("projects", "api")
 WEB = Place("projects", "web")
@@ -22,7 +22,7 @@ def anyio_backend() -> str:
 
 
 class TestTheLibrarysContract(WorkspaceBackendSuite):
-    """Run from scratch: the suite needs a writable working directory, and the home's own
+    """Run from the session folder: the suite needs a writable working directory, and the home's own
     top level is not one."""
 
     @pytest.fixture
@@ -30,7 +30,7 @@ class TestTheLibrarysContract(WorkspaceBackendSuite):
         scratch = tmp_path / "scratch"
         scratch.mkdir()
         return HomeBackend(
-            [Mount(SCRATCH, scratch, writable=True)], key="t", working_dir=SCRATCH.path
+            [Mount(SESSION, scratch, writable=True)], key="t", working_dir=SESSION.path
         )
 
 
@@ -41,7 +41,7 @@ def _home(tmp_path: Path) -> tuple[HomeBackend, Path, Path, Path]:
     _ = (api / "README.md").write_text("api\n")
     backend = HomeBackend(
         [
-            Mount(SCRATCH, scratch, writable=True),
+            Mount(SESSION, scratch, writable=True),
             Mount(API, api, writable=True),
             Mount(WEB, web, writable=False),
         ],
@@ -53,10 +53,9 @@ def _home(tmp_path: Path) -> tuple[HomeBackend, Path, Path, Path]:
 async def test_the_home_lists_its_places(tmp_path: Path) -> None:
     backend, _scratch, _api, _web = _home(tmp_path)
     assert [e.name for e in await backend.list_dir(HOME)] == [
-        "scratch",
+        "session",
         "projects",
         "worktrees",
-        "shared",
     ]
     assert [e.name for e in await backend.list_dir("~/projects")] == ["api", "web"]
     assert (await backend.stat("~/projects")).is_dir
@@ -66,11 +65,9 @@ async def test_the_home_lists_its_places(tmp_path: Path) -> None:
 
 async def test_a_file_lands_in_its_mounts_folder(tmp_path: Path) -> None:
     backend, scratch, api, _web = _home(tmp_path)
-    await backend.write_bytes("~/scratch/notes.md", b"n")
-    await backend.write_bytes("/work/alias.md", b"a")
+    await backend.write_bytes("~/session/notes.md", b"n")
     await backend.write_bytes("~/projects/api/src/x.py", b"x")
     assert (scratch / "notes.md").read_bytes() == b"n"
-    assert (scratch / "alias.md").read_bytes() == b"a"
     assert (api / "src" / "x.py").read_bytes() == b"x"
     listed = await backend.list_dir("~/projects/api")
     project = f"{HOME}/projects/api"
@@ -96,14 +93,14 @@ async def test_a_symlink_out_of_its_mount_is_refused(tmp_path: Path) -> None:
     os.symlink(secret, scratch / "leak")
     os.symlink(api, scratch / "into-api")
     with pytest.raises(PermissionError):
-        _ = await backend.read_bytes("~/scratch/leak")
+        _ = await backend.read_bytes("~/session/leak")
     with pytest.raises(PermissionError):
-        await backend.write_bytes("~/scratch/leak", b"overwritten")
+        await backend.write_bytes("~/session/leak", b"overwritten")
     # Another mount's folder is still outside this one.
     with pytest.raises(PermissionError):
-        _ = await backend.read_bytes("~/scratch/into-api/README.md")
+        _ = await backend.read_bytes("~/session/into-api/README.md")
     with pytest.raises(OSError):
-        _ = await backend.realpath("~/scratch/leak")
+        _ = await backend.realpath("~/session/leak")
     assert secret.read_text() == "operator's"
 
 
@@ -130,13 +127,13 @@ async def test_a_path_naming_no_group_lands_in_the_default_place(tmp_path: Path)
     scratch, api = tmp_path / "scratch", tmp_path / "api"
     scratch.mkdir()
     api.mkdir()
-    mounts = [Mount(SCRATCH, scratch, writable=True), Mount(API, api, writable=True)]
+    mounts = [Mount(SESSION, scratch, writable=True), Mount(API, api, writable=True)]
     await HomeBackend(mounts, key="t").write_bytes("notes.md", b"n")
     assert (scratch / "notes.md").read_bytes() == b"n"
     in_project = HomeBackend(mounts, key="t", default=API)
     await in_project.write_bytes("src/a.py", b"a")
     assert (api / "src" / "a.py").read_bytes() == b"a"
-    assert await in_project.read_bytes("scratch/notes.md") == b"n"
+    assert await in_project.read_bytes("session/notes.md") == b"n"
     assert (await in_project.stat("src/a.py")).path == f"{HOME}/projects/api/src/a.py"
 
 

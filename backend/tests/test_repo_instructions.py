@@ -21,7 +21,7 @@ from pydantic_ai_harness.repo_context._loader import ContextFile
 from core.envelopes import BRIEF_KEY
 from runs import Run, RunStream
 from services.home.backend import Mount
-from services.home.paths import SCRATCH, Place
+from services.home.paths import SESSION, Place
 from services.home.table import RunHome
 from tools.briefing import project_instructions, with_brief, with_brief_payload
 from tools.deps import RunDeps
@@ -100,8 +100,8 @@ def test_the_budget_is_sized_against_a_small_window_not_a_large_one():
 
 def _home(project: Path, scratch: Path) -> RunHome:
     return RunHome(
-        mounts=(Mount(SCRATCH, scratch, writable=True), Mount(API, project, writable=True)),
-        default=SCRATCH,
+        mounts=(Mount(SESSION, scratch, writable=True), Mount(API, project, writable=True)),
+        default=SESSION,
         key="conv-1",
     )
 
@@ -128,7 +128,7 @@ async def test_the_first_result_in_a_project_carries_its_instructions(tmp_path: 
     # Once a run, however many calls it makes there.
     assert await with_brief(ctx, home, [API], "again") == "again"
     # A scratch result carries nothing.
-    assert await with_brief(_ctx(), home, [SCRATCH], "x") == "x"
+    assert await with_brief(_ctx(), home, [SESSION], "x") == "x"
 
 
 async def test_a_brief_still_in_the_history_is_not_handed_over_again(tmp_path: Path):
@@ -166,7 +166,7 @@ def _own_ctx(home: RunHome, project_id: str | None) -> RunContext[RunDeps]:
 def _own_home(project: Path, other: Path, scratch: Path) -> RunHome:
     return RunHome(
         mounts=(
-            Mount(SCRATCH, scratch, writable=True),
+            Mount(SESSION, scratch, writable=True),
             Mount(API, project, writable=True, project_id="p-api"),
             Mount(Place("projects", "web"), other, writable=True, project_id="p-web"),
         ),

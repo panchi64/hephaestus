@@ -23,10 +23,7 @@ from pydantic_ai.workspaces.protocol import WorkspaceReadOnlyError
 
 from core.diagnostics import render_tool_error
 
-from .paths import HOME, SCRATCH, HomePath, HomePathError, Place, absolute, parse
-
-#: The group folders under the home, in the order a listing shows them.
-_GROUPS = ("scratch", "projects", "worktrees", "shared")
+from .paths import GROUPS, HOME, SESSION, SINGLE, HomePath, HomePathError, Place, absolute, parse
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,7 +33,7 @@ class Mount:
     place: Place
     root: Path
     writable: bool
-    #: The registered project a project or worktree place is of; None for scratch.
+    #: The registered project a project or worktree place is of; None for any other place.
     project_id: str | None = None
     #: A worktree's project's common git directory, found from the project's root. It holds
     #: what the worktree's `.git` file names, and the machine binds it read-only there.
@@ -52,10 +49,10 @@ class HomeBackend:
         *,
         key: str,
         working_dir: str = HOME,
-        default: Place = SCRATCH,
+        default: Place = SESSION,
     ) -> None:
         """``default`` is the place a path lands in when it names no group of the home,
-        so ``notes.md`` from the home is ``~/scratch/notes.md``, or the thread's project."""
+        so ``notes.md`` from the home is ``~/session/notes.md``, or the thread's project."""
         self._mounts: dict[Place, Mount] = {mount.place: mount for mount in mounts}
         self._locals: dict[Place, LocalWorkspaceBackend] = {
             place: LocalWorkspaceBackend(mount.root) for place, mount in self._mounts.items()
@@ -81,7 +78,7 @@ class HomeBackend:
         if not normal.startswith(f"{HOME}/"):
             return path
         head = normal[len(HOME) + 1 :].split("/", 1)[0]
-        return path if head in _GROUPS else self._default.path + normal[len(HOME) :]
+        return path if head in GROUPS else self._default.path + normal[len(HOME) :]
 
     def spell(self, path: str) -> str:
         """``path`` as the absolute home path an operation on it acts on."""
@@ -90,9 +87,9 @@ class HomeBackend:
     def _virtual_children(self, path: str) -> list[str] | None:
         """The names in a virtual directory of the home, or None when ``path`` is not one."""
         if path == HOME:
-            return list(_GROUPS)
+            return list(GROUPS)
         group = path.removeprefix(f"{HOME}/")
-        if path.startswith(f"{HOME}/") and group in _GROUPS and group != "scratch":
+        if path.startswith(f"{HOME}/") and group in GROUPS and group not in SINGLE:
             return sorted(p.name for p in self._mounts if p.kind == group)
         return None
 

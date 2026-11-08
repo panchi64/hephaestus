@@ -28,17 +28,17 @@ _SYSTEM_BUNDLE = "/etc/ssl/certs/ca-certificates.crt"
 _GATE_CA = "/usr/local/share/ca-certificates/hephaestus-egress.crt"
 
 #: `~` is the agent's home, so its paths mean the same in a command as in a file tool, and
-#: packages install into the scratch, which outlives the machine.
+#: packages install into the session folder, which outlives the machine.
 GUEST_ENV = (
     ("HOME", "/home/agent"),
     (
         "PATH",
-        "/home/agent/scratch/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "/home/agent/session/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
     ),
     ("LANG", "C.UTF-8"),
     ("USER", "agent"),
     ("LOGNAME", "agent"),
-    ("PYTHONUSERBASE", "/home/agent/scratch/.local"),
+    ("PYTHONUSERBASE", "/home/agent/session/.local"),
     ("PIP_USER", "1"),
     ("PIP_BREAK_SYSTEM_PACKAGES", "1"),
     ("GIT_AUTHOR_NAME", COMMIT_NAME),

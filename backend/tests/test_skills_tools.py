@@ -144,8 +144,8 @@ async def test_open_returns_the_instructions_and_stages_the_bundle():
     assert "PDF processing" in s(result["instructions"])
     assert result["allowed_tools"] == ["Read", "Bash"]
     assert result["files"] == [
-        "/work/skills/pdf-processing/SKILL.md",
-        "/work/skills/pdf-processing/scripts/fill.py",
+        "/home/agent/session/skills/pdf-processing/SKILL.md",
+        "/home/agent/session/skills/pdf-processing/scripts/fill.py",
     ]
     assert sessions.session.files["skills/pdf-processing/scripts/fill.py"] == b"print('filling')\n"
     # The staged SKILL.md is the rendered standard artifact, not just the body.

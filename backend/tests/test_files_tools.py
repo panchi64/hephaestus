@@ -130,17 +130,6 @@ async def test_a_listing_with_no_folder_named_is_of_the_threads_own_place(tmp_pa
     assert "mine.txt" in listed and "README.md" not in listed
 
 
-async def test_the_scratch_alias_names_the_same_file(tmp_path: Path):
-    # `/work/...` is how the code tool and a sandbox workspace name scratch, so a path one
-    # tool hands back has to be one the file tools take.
-    caps, _root, _leases = await _with_project(tmp_path)
-    manager = ScratchDirs(tmp_path)
-    args: dict[str, object] = {"path": "/work/report.md", "content": "ok"}
-    _ = await _call("write_file", args, manager=manager, caps=caps)
-    read = await _call("read_file", {"path": "~/scratch/report.md"}, manager=manager, caps=caps)
-    assert "ok" in str(read)
-
-
 async def test_a_relative_path_is_inside_the_threads_own_place(tmp_path: Path):
     # A folder of the thread's own named like a group of the home is still its own folder.
     caps, _root, leases = await _with_project(tmp_path)
@@ -155,7 +144,7 @@ async def test_a_relative_path_is_inside_the_threads_own_place(tmp_path: Path):
     args: dict[str, object] = {"path": "projects/api/x.md", "content": "mine"}
     _ = await _call("write_file", args, manager=manager, caps=caps)
     read = await _call(
-        "read_file", {"path": "~/scratch/projects/api/x.md"}, manager=manager, caps=caps
+        "read_file", {"path": "~/session/projects/api/x.md"}, manager=manager, caps=caps
     )
     assert "mine" in str(read)
     with pytest.raises(ModelRetry, match="climbs out"):
@@ -362,8 +351,8 @@ async def test_a_search_glob_without_a_machine_is_read_from_the_searched_folder(
 @pytest.mark.parametrize(
     ("tool", "args"),
     [
-        ("list_files", {"path": "~/scratch/summaries"}),
-        ("grep", {"pattern": "x", "path": "~/scratch/summaries"}),
+        ("list_files", {"path": "~/session/summaries"}),
+        ("grep", {"pattern": "x", "path": "~/session/summaries"}),
         ("list_files", {"glob": "*", "path": "summaries"}),
     ],
 )
@@ -386,7 +375,7 @@ async def test_a_file_named_as_the_folder_is_said_not_to_be_a_directory(tmp_path
     work = manager.path("conv-1")
     work.mkdir(exist_ok=True)
     _ = (work / "notes.txt").write_text("hello")
-    args: dict[str, object] = {"path": "~/scratch/notes.txt"}
+    args: dict[str, object] = {"path": "~/session/notes.txt"}
 
     with pytest.raises(ModelRetry, match="not a directory") as caught:
         _ = await _call("list_files", args, manager=manager)
@@ -400,7 +389,7 @@ async def test_searching_a_file_named_as_the_folder_searches_that_file(tmp_path:
     work.mkdir(exist_ok=True)
     _ = (work / "notes.txt").write_text("hello world\n")
 
-    args: dict[str, object] = {"pattern": "hello", "path": "~/scratch/notes.txt"}
+    args: dict[str, object] = {"pattern": "hello", "path": "~/session/notes.txt"}
     found = await _call("grep", args, manager=manager)
 
     assert "notes.txt" in str(found) and "no such folder" not in str(found)

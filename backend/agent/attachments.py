@@ -1,11 +1,11 @@
 """Chat attachments — a file goes to the agent's computer, not into its context.
 
-A document the operator attaches is **staged into the conversation's sandbox** (``/work``)
-under ``attachments/`` and announced to the model as a short marker: filename, upload id,
-mime, size, and the path it lives at. The model then decides what to read and pages
-through the file itself with its files/code tools. Nothing of the file's *text* enters the
-prompt — a 300-page PDF costs the same handful of marker tokens as a one-line note, and
-the model reads only the parts it actually needs.
+A document the operator attaches is **staged into the conversation's session folder**
+(``~/session``) under ``attachments/`` and announced to the model as a short marker:
+filename, upload id, mime, size, and the path it lives at. The model then decides what to
+read and pages through the file itself with its files/code tools. Nothing of the file's
+*text* enters the prompt — a 300-page PDF costs the same handful of marker tokens as a
+one-line note, and the model reads only the parts it actually needs.
 
 The live turn and replayed history carry the same content, so the cached prefix survives
 the save. An **image** is handed to a vision model as pixels and kept inline (there is no

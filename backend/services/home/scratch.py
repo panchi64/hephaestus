@@ -1,4 +1,4 @@
-"""Each conversation's scratch folder on the host: ``~/scratch`` to the agent."""
+"""Each conversation's own folder on the host: ``~/session`` to the agent."""
 
 from __future__ import annotations
 

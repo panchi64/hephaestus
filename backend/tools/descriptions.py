@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from .limits import READ_PAGE_CHARS, SHELL_MAX_OUTPUT_CHARS, SHELL_TIMEOUT_S
 
 _PATHS = (
-    "`~/projects/<name>/…`, `~/worktrees/<name>/…`, `~/scratch/…`, or relative to this "
+    "`~/projects/<name>/…`, `~/worktrees/<name>/…`, `~/session/…`, or relative to this "
     + "conversation's own folder."
 )
 
@@ -41,7 +41,7 @@ diff.
 anything that keeps running (a dev server, a watcher, a long build), use \
 `shell_start_command`.
 - Output past {SHELL_MAX_OUTPUT_CHARS:,} characters keeps its tail. A long result is saved \
-to a file under `~/scratch`, and you get its start, its end and the path.
+to a file under `~/session/tool-output`, and you get its start, its end and the path.
 - The network reaches package registries and source hosts, for reading, over web ports \
 (80 and 443). Sending data out (a git push, publishing a package, a form post) and any \
 other host stop for the operator's approval: ask with `shell_request_egress`. HTTPS passes \

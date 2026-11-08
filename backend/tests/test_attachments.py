@@ -185,7 +185,7 @@ async def test_a_document_becomes_a_marker_not_its_text():
     body = _text(resolved.content)
     assert "zebra dossier" not in body
     assert "dossier" in body and uid in body and "text/plain" in body
-    assert "/work/attachments/dossier" in body
+    assert "/home/agent/session/attachments/dossier" in body
     assert "platform_search" in body
 
 
@@ -202,7 +202,7 @@ async def test_vision_model_gets_pixels_and_the_image_is_staged_too():
     # bytes are staged as well, so code can act on it with no round-trip.
     assert _binaries(resolved.content)
     assert sessions.session.files == {"attachments/dossier": b"raw-bytes"}
-    assert "/work/attachments/dossier" in _text(resolved.content)
+    assert "/home/agent/session/attachments/dossier" in _text(resolved.content)
 
 
 async def test_an_image_for_a_text_only_model_is_a_staged_file_like_any_other():
@@ -215,7 +215,7 @@ async def test_an_image_for_a_text_only_model_is_a_staged_file_like_any_other():
     )
 
     assert not _binaries(resolved.content)
-    assert "/work/attachments/dossier" in _text(resolved.content)
+    assert "/home/agent/session/attachments/dossier" in _text(resolved.content)
 
 
 async def test_staging_failure_degrades_to_the_full_text_inline():
@@ -230,7 +230,7 @@ async def test_staging_failure_degrades_to_the_full_text_inline():
     assert "zebra dossier" in body
     assert "untrusted" in body.lower()  # wrap_untrusted sentinel/instruction present
     assert "could not be staged" in body
-    assert "/work/attachments" not in body
+    assert "/home/agent/session/attachments" not in body
 
 
 async def test_no_sandbox_wired_degrades_the_same_way():
@@ -257,7 +257,7 @@ async def test_still_processing_attachment_is_staged_by_its_bytes():
     )
 
     assert sessions.session.files == {"attachments/dossier": b"raw-bytes"}
-    assert "/work/attachments/dossier" in _text(resolved.content)
+    assert "/home/agent/session/attachments/dossier" in _text(resolved.content)
 
 
 async def test_still_processing_attachment_without_a_sandbox_yields_a_placeholder():
@@ -293,7 +293,7 @@ async def test_two_files_sharing_a_basename_stage_to_distinct_paths():
 
     assert set(sessions.session.files) == {"attachments/dossier", "attachments/dossier-2"}
     body = _text(resolved.content)
-    assert "/work/attachments/dossier-2" in body
+    assert "/home/agent/session/attachments/dossier-2" in body
 
 
 def _counted[**P, R](calls: list[str], name: str, original: Callable[P, R]) -> Callable[P, R]:
@@ -384,7 +384,8 @@ def test_the_bubble_shows_only_what_the_operator_typed():
     # Flattened the way the projection reads a persisted turn: the prompt, the attachment
     # marker, then the `@` block.
     text = (
-        f"summarize this {ATTACHMENTS_MARKER_OPEN}\n- a.pdf → /work/attachments/a.pdf]"
+        f"summarize this {ATTACHMENTS_MARKER_OPEN}\n"
+        "- a.pdf → /home/agent/session/attachments/a.pdf]"
         f" {FILE_REFS_MARKER_OPEN}\n- src/app.py]"
     )
     assert strip_chassis_markers(text) == "summarize this"

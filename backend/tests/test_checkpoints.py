@@ -10,7 +10,7 @@ from core.container import ServiceContainer
 from runs import Run, RunStream
 from services.home.backend import Mount
 from services.home.checkpoints import Checkpoints, Turn, TurnChange
-from services.home.paths import SCRATCH, Place
+from services.home.paths import SESSION, Place
 from tools import RunDeps
 from tools.home import checkpoint
 
@@ -175,7 +175,7 @@ async def test_a_tool_snapshots_only_the_operators_writable_checkouts(tmp_path: 
     mounts = [
         Mount(Place("projects", "app"), root, writable=True, project_id=PROJECT),
         Mount(Place("projects", "other"), other, writable=False, project_id="proj-2"),
-        Mount(SCRATCH, tmp_path / "scratch", writable=True),
+        Mount(SESSION, tmp_path / "scratch", writable=True),
     ]
 
     await checkpoint(deps, mounts)

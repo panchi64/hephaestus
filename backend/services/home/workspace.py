@@ -24,7 +24,6 @@ from services.vm.egress import EgressRules
 from services.vm.errors import MachineUnavailableError
 from services.vm.machines import Bind, ConversationMachines, MachineSpec
 
-from .paths import SCRATCH, SCRATCH_ALIAS
 from .table import RunHome
 
 #: What a commit in a linked worktree writes in the shared git directory.
@@ -69,9 +68,6 @@ def machine_spec(home: RunHome, allow_hosts: tuple[str, ...] | None) -> MachineS
             if part is not None and part.is_dir() and part not in git_dirs:
                 git_dirs.add(part)
                 binds.append(Bind(str(part), str(part), read_only=False))
-    scratch = home.mount(SCRATCH)
-    if scratch is not None:
-        binds.append(Bind(str(scratch.root), SCRATCH_ALIAS, read_only=False))
     return MachineSpec(binds=tuple(binds), allow_hosts=allow_hosts)
 
 

@@ -94,9 +94,9 @@ class TestTheHomePart:
         assert await _brief(project_id="proj-1") == await _brief(project_id=None)
 
     async def test_the_path_link_rule_names_which_paths_open(self):
-        """A project or worktree path renders a control; a scratch path opens nothing."""
+        """A project or worktree path renders a control; a session path opens nothing."""
         assert "opens that file in the operator's" in INSTRUCTIONS
-        assert "scratch opens nothing" in INSTRUCTIONS
+        assert "session folder opens nothing" in INSTRUCTIONS
         assert "editor" not in SYSTEM_PROMPT
 
 

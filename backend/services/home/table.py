@@ -11,7 +11,7 @@ from services.projects.store import ProjectStore
 
 from .backend import HomeBackend, Mount
 from .leases import WriteLeases, place_key
-from .paths import SCRATCH, HomePathError, Place, parse
+from .paths import SESSION, HomePathError, Place, parse
 
 
 @dataclass(frozen=True)
@@ -57,7 +57,7 @@ class RunHome:
 async def thread_mounts(
     *,
     owner_id: str,
-    scratch: Path | None,
+    session: Path | None,
     projects: ProjectStore | None,
     leases: WriteLeases | None,
     lease_holder: str | None,
@@ -67,7 +67,7 @@ async def thread_mounts(
     worktree_name: str | None = None,
     child_worktrees: Sequence[tuple[str, str, Path]] = (),
 ) -> list[Mount]:
-    """The thread's scratch, writable, then its filed project and any project its
+    """The thread's session folder, writable, then its filed project and any project its
     ``lease_holder`` holds a lease on, the thread's worktree of its filed project at
     ``~/worktrees/<worktree_name>`` (by default its slug), and each worktree of a sub-agent
     it spawned, given as (project id, handle, folder), at ``~/worktrees/<slug>-<handle>``.
@@ -77,7 +77,7 @@ async def thread_mounts(
     so: starting a thread in a project is the operator saying the agent works there. A
     worktree is a branch of the thread's own or of its sub-agent's, so it is always writable.
     """
-    mounts = [] if scratch is None else [Mount(SCRATCH, scratch, writable=True)]
+    mounts = [] if session is None else [Mount(SESSION, session, writable=True)]
     if projects is None:
         return mounts
     slugs = await projects.slugs(owner_id)
@@ -123,11 +123,11 @@ def default_place(
     mounts: Sequence[Mount], filed_slug: str | None, worktree_name: str | None = None
 ) -> Place | None:
     """Where a path naming no group lands: the thread's worktree, else the project it is
-    filed under, else its scratch."""
+    filed under, else its session folder."""
     places = {m.place for m in mounts}
     if filed_slug:
         own = Place("worktrees", worktree_name or filed_slug)
         for place in (own, Place("projects", filed_slug)):
             if place in places:
                 return place
-    return SCRATCH if SCRATCH in places else None
+    return SESSION if SESSION in places else None

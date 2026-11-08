@@ -14,7 +14,7 @@ from services.vm.previews import Previews
 
 from .vm_support import FakeSmol, install_fake_smol, ready_platform
 
-SPEC = MachineSpec(binds=(Bind("/host/a", "/home/agent/scratch", False),), allow_hosts=None)
+SPEC = MachineSpec(binds=(Bind("/host/a", "/home/agent/session", False),), allow_hosts=None)
 
 
 async def _previews(
@@ -46,7 +46,7 @@ async def test_every_preview_command_runs_as_the_agent(
     previews, fake = await _previews(tmp_path, monkeypatch)
 
     _ = await previews.start(
-        "conv-1", SPEC, working_dir="/home/agent/scratch", command=["npm", "run", "dev"], port=5173
+        "conv-1", SPEC, working_dir="/home/agent/session", command=["npm", "run", "dev"], port=5173
     )
     await previews.stop("conv-1")
 
@@ -65,7 +65,7 @@ async def test_a_base_placeholder_becomes_the_preview_path(
     handle = await previews.start(
         "conv-1",
         SPEC,
-        working_dir="/home/agent/scratch",
+        working_dir="/home/agent/session",
         command=["npx", "vite", "--base", "{base}"],
         port=5173,
     )

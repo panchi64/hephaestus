@@ -3,7 +3,7 @@
 Attachment staging, the skills bundler, the project's agents and commands and the
 thread's home all read one resolved value:
 
-    "sandbox"  → the conversation's scratch, at ``/work`` in the VM
+    "sandbox"  → the conversation's own folder, at ``~/session`` in the VM
     "checkout" → the project the thread is filed under, on the host, on its current branch
     "worktree" → the thread's own git worktree of that project, on the host
 
@@ -12,7 +12,7 @@ the project it is filed under, else its scratch.
 
 :class:`RunWorkspace` carries both halves — the host directory to act on, and
 :meth:`RunWorkspace.display`, the path *string the model is told*. Those differ in a
-sandbox (host `<data>/sandbox/work/<key>/x` is `/work/x` to the model) and are the same in
+sandbox (host `<data>/sandbox/work/<key>/x` is `~/session/x` to the model) and are the same in
 a worktree, which is exactly the kind of detail that goes wrong when four modules each
 build it themselves.
 
@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol
 
-from services.home.paths import HOME
+from services.home.paths import HOME, SESSION
 from services.home.scratch import HostFiles, ScratchDirs
 from services.projects.repo import run_git
 from services.projects.store import ProjectStore
@@ -46,10 +46,6 @@ def place_kind(project_id: str | None, worktree: bool) -> PlaceKind:
         return "sandbox"
     return "worktree" if worktree else "checkout"
 
-
-#: Where a conversation's sandbox workspace appears inside the VM. The model is
-#: told this, never the host path — the host path means nothing in the guest.
-SANDBOX_MOUNT = "/work"
 
 #: Hephaestus' own scratch inside a worktree: staged attachments and opened skill bundles.
 #: Excluded from git, so the diff the operator reviews is the agent's work and nothing else.
@@ -92,7 +88,7 @@ class RunWorkspace:
         """
         rel = relpath.lstrip("/")
         if self.kind == "sandbox":
-            return f"{SANDBOX_MOUNT}/{rel}"
+            return f"{SESSION.path}/{rel}"
         if self.home_path is not None:
             return f"{self.home_path}/{rel}"
         return str(self.root / relpath)

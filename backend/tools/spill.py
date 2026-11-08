@@ -1,11 +1,11 @@
-"""Oversized tool results go to the thread's scratch; the model gets a preview and the path.
+"""Oversized tool results go to the session folder; the model gets a preview and the path.
 
 A result past ``tool_output_spill_chars`` would flood the context if returned whole, and
 cutting it silently loses what the model may need. The unit is the string leaf: the result
 keeps its type and shape, and each oversized string inside it is saved raw to its own file
 under ``tool-output/`` and replaced by a head-and-tail preview. When what is left is still
-too big, the whole value is saved as one JSON file instead and shape is lost. Scratch is
-mounted at ``~/scratch`` on every thread, project or not, so ``files_read_file`` pages
+too big, the whole value is saved as one JSON file instead and shape is lost. The session
+folder is mounted at ``~/session`` on every thread, project or not, so ``files_read_file`` pages
 through it; a file of untrusted text is read back fenced (``tools/files.py``).
 """
 
@@ -29,7 +29,7 @@ from core.config import get_settings
 from core.declarations import DeclaredSet
 from core.text import elide_middle
 from core.untrusted import PREAMBLE_LINE, wrap_untrusted
-from services.home.paths import SCRATCH
+from services.home.paths import SESSION
 from services.home.scratch import ScratchDirs
 from services.tool_policy import permission_disabled_tools
 from services.workspace import sandbox_workspace
@@ -87,7 +87,7 @@ def _category(name: str) -> str:
 
 
 def is_untrusted_spill(rel: str) -> bool:
-    """Whether ``rel``, a path inside the scratch, is a saved untrusted result."""
+    """Whether ``rel``, a path inside the session folder, is a saved untrusted result."""
     folder, _, name = rel.rpartition("/")
     return folder == SPILL_DIR and name.endswith(UNTRUSTED_SUFFIX)
 
@@ -245,7 +245,7 @@ async def _spilled(
     if await _save(ctx.deps, relpath, text):
         note = (
             f"[The full text, {len(text):,} characters, is saved at "
-            + f"{SCRATCH.path}/{relpath}; read it in pieces with {READ_BACK_TOOL}.]"
+            + f"{SESSION.path}/{relpath}; read it in pieces with {READ_BACK_TOOL}.]"
         )
     else:
         note = "[The middle was left out, and the full text could not be saved.]"

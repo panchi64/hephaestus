@@ -46,7 +46,7 @@ class Evidence:
 
     answer: str
     tools_completed: list[str]
-    #: The thread's sandbox on the host, the model's ``/work``.
+    #: The thread's sandbox on the host, the model's ``~/session``.
     workdir: Path
     #: The project copy the task's thread was opened on, when it has a fixture.
     project: Path | None = None

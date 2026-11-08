@@ -7,7 +7,7 @@ from typing import ClassVar, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict
 
-#: ``sandbox`` is the thread's ``/work``; ``project`` is the fixture copy it was opened on.
+#: ``sandbox`` is the thread's ``~/session``; ``project`` is the fixture copy it was opened on.
 type Root = Literal["sandbox", "project"]
 
 

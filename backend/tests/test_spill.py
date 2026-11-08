@@ -260,7 +260,7 @@ async def test_a_string_result_is_one_leaf_saved_whole_and_previewed(tmp_path: P
     [saved] = _saved(workspace)
     assert re.fullmatch(r"call_1-[0-9a-f]{8}\.txt", saved.name)
     assert saved.read_text() == BIG
-    assert f"/home/agent/scratch/tool-output/{saved.name}" in text
+    assert f"/home/agent/session/tool-output/{saved.name}" in text
     assert "line 0000" in text and "line 0399" in text and "line 0200" not in text
     assert len(text) < len(BIG)
 
@@ -449,7 +449,7 @@ async def test_a_file_read_is_not_spilled(tmp_path: Path):
     workspace.mkdir()
     _ = (workspace / "big.txt").write_text(BIG)
     messages, _ = await _run_tool(
-        tmp_path, "files_read_file", {"path": "~/scratch/big.txt", "limit": 400}
+        tmp_path, "files_read_file", {"path": "~/session/big.txt", "limit": 400}
     )
     assert "line 0399" in str(_content(messages, "files_read_file"))
     assert not (workspace / "tool-output").exists()
@@ -523,14 +523,14 @@ async def _read_back(
     """The spilled result read back with `files_read_file`, or with `files_grep` for
     ``search`` across the scratch."""
     messages, _ = await _run_tool(tmp_path, tool, caps=caps, project_id=project_id)
-    found = re.search(r"/home/agent/scratch/\S+?\.txt", str(_content(messages, tool)))
+    found = re.search(r"/home/agent/session/\S+?\.txt", str(_content(messages, tool)))
     assert found is not None
     path = found.group()
     reading = "files_read_file" if search is None else "files_grep"
     args = (
         {"path": path, "limit": 400, **(read_args or {})}
         if search is None
-        else {"pattern": search, "path": "/home/agent/scratch"}
+        else {"pattern": search, "path": "/home/agent/session"}
     )
 
     async def reader(

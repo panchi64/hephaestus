@@ -3,7 +3,7 @@
 A conversation has a single **View**: a canvas beside the chat that holds a history
 of **versions** to compare against, optionally fronted by a live, interactive
 **head**. A ``show`` is the only thing that mints a version: it captures the
-conversation's scratch as a new version (the version's *code*, via
+conversation's session folder as a new version (the version's *code*, via
 ``services/workspace_history``) and stamps **how it previews**:
 
 - ``show(file=…)`` captures the file's bytes as the version's preview (via
@@ -12,7 +12,7 @@ conversation's scratch as a new version (the version's *code*, via
   the backend reverse-proxies it into a sandboxed iframe — overlaid on the version.
 
 Every version is one ``view.snapshot`` event carrying its preview descriptor; the
-scratch tree behind it is the comparable, diffable code. If the VM or the version store
+session tree behind it is the comparable, diffable code. If the VM or the version store
 isn't wired into the run, the tool says so rather than failing.
 """
 
@@ -27,7 +27,7 @@ from pydantic_ai.workspaces import WorkspaceUnavailableError
 from core.diagnostics import render_tool_error
 from runs import ViewLive, ViewLiveStopped, ViewSnapshot
 from services.artifacts import ArtifactStore
-from services.home.paths import SCRATCH
+from services.home.paths import SESSION
 from services.home.scratch import ScratchDirs
 from services.sandbox import SandboxError
 from services.vm import Previews, VMError
@@ -139,7 +139,7 @@ async def _show_live(
         handle = await previews.start(
             ctx.deps.workspace_key,
             spec,
-            working_dir=SCRATCH.path,
+            working_dir=SESSION.path,
             command=serve,
             port=port,
             rules=rules,
@@ -201,12 +201,12 @@ def view_toolset() -> FunctionToolset[RunDeps]:
         showing a result, not for storing data or handing over a file.
 
         Pass exactly one of:
-        - `file`: a file you made, as a path relative to `~/scratch` (`chart.png`,
+        - `file`: a file you made, as a path relative to `~/session` (`chart.png`,
           `site/index.html`). It renders by kind: an HTML page, an image, a code
           snippet. Only that one file is captured, so a page that loads scripts or
           styles from neighboring files needs them inlined, or `serve` instead. A
-          project file has to be copied into `~/scratch` first.
-        - `serve` with `port`: the argv of a server to run from `~/scratch`
+          project file has to be copied into `~/session` first.
+        - `serve` with `port`: the argv of a server to run from `~/session`
           (`["python", "-m", "http.server", "8000"]`) and the port it listens on. It
           becomes the View's live, interactive head, replacing any server already shown
           here, and the call returns once the server answers. The View serves it under
@@ -215,8 +215,8 @@ def view_toolset() -> FunctionToolset[RunDeps]:
           `$PREVIEW_BASE` in its config (Next's `basePath`), and its root-relative
           assets and hot reload work there. For a server that takes a base path
           nowhere, load assets by relative URL, since a root-relative `/app.js` misses.
-          If its root
-          would show a directory listing, pass `path` for the entry page (`index.html`).
+          If its root would show a directory listing, pass `path` for the entry page
+          (`index.html`).
         - `stop=true`: stops the live server, when the operator is done with it or asks.
           The saved versions stay. A new `serve` replaces a running server on its own.
 
@@ -225,7 +225,7 @@ def view_toolset() -> FunctionToolset[RunDeps]:
 
         Args:
             title: A short label for this version, shown in the View.
-            file: The file to show, relative to `~/scratch`.
+            file: The file to show, relative to `~/session`.
             serve: The server's argv, one list item per argument.
             port: The port the server listens on. Required with `serve`.
             path: The page to open on the live server, relative to its root.

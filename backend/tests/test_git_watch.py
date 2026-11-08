@@ -55,7 +55,7 @@ def test_only_writable_projects_and_worktrees_are_shared():
             Bind("/host/app/.git", "/home/agent/projects/app/.git", True),
             Bind("/host/docs", "/home/agent/projects/docs", True),
             Bind("/host/wt", "/home/agent/worktrees/app-fix", False),
-            Bind("/host/scratch", "/home/agent/scratch", False),
+            Bind("/host/session", "/home/agent/session", False),
             Bind("/host/repo/.git/objects", "/host/repo/.git/objects", False),
         ),
         allow_hosts=None,

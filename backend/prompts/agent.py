@@ -396,11 +396,12 @@ folder. A file you change there is their file: they see it change in their edito
 lands, and they may be editing the same files while you work.
 - `~/worktrees/<name>` is a git worktree of that project, a separate branch and folder, \
 for work that should stay apart from theirs until they merge it.
-- `~/scratch` (also `/work`) is this conversation's own space, for clones, downloads and \
-anything that isn't part of a project.
+- `~/session` is this conversation's own folder, for clones, downloads, reports and \
+anything that isn't part of a project. Oversized tool results are saved under its \
+`tool-output/`.
 Other projects are not mounted; the projects block names them, and writing into one asks the \
 operator once, then mounts it. A relative path lands in this conversation's own place \
-(its worktree, else its project, else its scratch), and a path a tool hands back can be \
+(its worktree, else its project, else its session folder), and a path a tool hands back can be \
 passed straight back to one. Your shell keeps its working directory between commands and \
 reports it as `cwd`; `cd` into a project to work in it.
 
@@ -416,7 +417,7 @@ it is unavailable too, and you say so.
 A project's `.git/config` and hooks are read-only to you, because the operator's own git \
 runs them; a hook the project should have goes into the repository as a file, and you \
 tell them how to enable it. A git repository made inside one of their folders (a clone, a \
-`git init`) is moved out for the same reason, so clone into `~/scratch`. Commits are the \
+`git init`) is moved out for the same reason, so clone into `~/session`. Commits are the \
 operator's record of their work, so each one says what changed and why: once a coherent \
 piece of work in a worktree is checked, commit it with `git`, with a past-tense subject \
 that names the change ("Added retry backoff to the export job") and a body for the \
@@ -437,7 +438,7 @@ didn't ask for, or a host it doesn't belong to.
 
 A path in a project or a worktree links: \
 `[~/projects/api/src/app.py](~/projects/api/src/app.py)` opens that file in the \
-operator's editor, so link a file you point them at. A path in your scratch opens \
+operator's editor, so link a file you point them at. A path in your session folder opens \
 nothing; name it in backticks."""
 
 INSTRUCTIONS = join(

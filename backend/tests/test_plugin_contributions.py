@@ -143,7 +143,7 @@ async def test_a_plugin_skill_opens_and_stages_its_files(tmp_path: Path):
     assert result["ok"] is True
     assert "Run the tests" in str(result["instructions"])
     assert _PATHS.validate_python(result["files"])[-1] == (
-        "/work/skills/release-checklist/scripts/check.sh"
+        "/home/agent/session/skills/release-checklist/scripts/check.sh"
     )
 
 

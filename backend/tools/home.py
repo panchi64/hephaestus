@@ -1,6 +1,6 @@
 """The run's home, as a tool and the approval gate see it.
 
-Assembled once per run and memoised on its deps: the thread's scratch, the project it was
+Assembled once per run and memoised on its deps: the thread's session folder, the project it was
 started in and any it holds a write lease on, the thread's worktree of its project when it
 opened one, and the open worktrees of the sub-agents it spawned.
 """
@@ -57,7 +57,7 @@ async def resolve_run_home(deps: RunDeps) -> RunHome | None:
                     worktree_name = posixpath.basename(workspace.home_path)
     mounts = await thread_mounts(
         owner_id=deps.owner_id,
-        scratch=scratch,
+        session=scratch,
         projects=projects,
         leases=deps.caps.get_optional(WriteLeases),
         lease_holder=lease_holder(deps),

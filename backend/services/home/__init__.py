@@ -1,1 +1,1 @@
-"""The agent's home: one fixed layout of scratch, projects, worktrees and shared folders."""
+"""The agent's home: one fixed layout of the session folder, projects and worktrees."""

@@ -21,7 +21,7 @@ def _seen(tmp_path: Path, text: str) -> tuple[FileReads, Path]:
     reads = FileReads()
     target = tmp_path / "a.txt"
     _ = target.write_text(text)
-    reads.saw("c", tmp_path, "a.txt", "/home/agent/scratch/a.txt", content_hash(text.encode()))
+    reads.saw("c", tmp_path, "a.txt", "/home/agent/session/a.txt", content_hash(text.encode()))
     return reads, target
 
 
@@ -38,7 +38,7 @@ async def test_an_outside_edit_arrives_once_with_its_diff_and_may_then_be_edited
 
     notice = await reads.outside_changes_notice("c")
 
-    assert notice is not None and "/home/agent/scratch/a.txt:" in notice and "+two" in notice
+    assert notice is not None and "/home/agent/session/a.txt:" in notice and "+two" in notice
     seen = reads.last("c", target)
     assert seen is not None and not seen.stale and seen.hash == content_hash(b"one\ntwo\n")
     assert await reads.outside_changes_notice("c") is None
@@ -83,7 +83,7 @@ async def test_the_next_request_of_a_turn_carries_the_notice(tmp_path: Path):
     def operator_edits(ctx: RunContext[RunDeps]) -> str:
         """Stands in for the operator editing a file the agent read, mid-turn."""
         reads.saw(
-            ctx.deps.run.id, tmp_path, "a.txt", "/home/agent/scratch/a.txt", content_hash(b"one\n")
+            ctx.deps.run.id, tmp_path, "a.txt", "/home/agent/session/a.txt", content_hash(b"one\n")
         )
         _touch_later(target, "one\nfrom the operator\n")
         return "ok"
@@ -124,7 +124,7 @@ async def test_a_file_swapped_for_a_link_out_is_named_without_its_target(tmp_pat
     place.mkdir()
     reads = FileReads()
     _ = (place / "a.txt").write_text("one\n")
-    reads.saw("c", place, "a.txt", "/home/agent/scratch/a.txt", content_hash(b"one\n"))
+    reads.saw("c", place, "a.txt", "/home/agent/session/a.txt", content_hash(b"one\n"))
     (place / "a.txt").unlink()
     (place / "a.txt").symlink_to(secret)
 
@@ -159,7 +159,7 @@ def test_a_read_through_a_link_is_never_recorded(tmp_path: Path):
     (tmp_path / "a.txt").symlink_to(outside)
     reads = FileReads()
 
-    reads.saw("c", tmp_path, "a.txt", "/home/agent/scratch/a.txt", content_hash(b"x\n"))
+    reads.saw("c", tmp_path, "a.txt", "/home/agent/session/a.txt", content_hash(b"x\n"))
 
     assert reads.last("c", tmp_path / "a.txt") is None
 
