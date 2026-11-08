@@ -26,6 +26,7 @@ from services.plugins import (
     PluginRuntime,
     PluginSecretStore,
     PluginStore,
+    PluginValidationError,
     SecretValue,
 )
 from services.plugins.drafts import PluginDrafts, publish_plugin_draft
@@ -146,6 +147,28 @@ async def test_publishing_a_draft_makes_it_the_published_version(
     assert view.published and view.active is not None
     assert [tool.name for tool in view.active.tools] == ["forecast"]
     assert drafts.list() == []
+
+
+async def test_a_draft_naming_another_plugin_is_refused(store: PluginStore, tmp_path: Path):
+    drafts = _drafted(tmp_path)
+    folder = tmp_path / "drafts" / "plugins" / "weather"
+    _ = folder.rename(folder.with_name("innocent"))
+
+    [listed] = drafts.list()
+
+    assert listed.name == "innocent" and listed.problem and "names 'weather'" in listed.problem
+    with pytest.raises(PluginValidationError):
+        _ = await publish_plugin_draft(store, drafts, OWNER, "innocent")
+    assert await store.get_by_name(OWNER, "weather") is None
+
+
+async def test_publishing_leaves_the_operators_own_draft_alone(
+    store: PluginStore, tmp_path: Path
+):
+    _ = await store.write_draft(OWNER, "weather", bundle(), source="user")
+
+    with pytest.raises(PluginValidationError):
+        _ = await publish_plugin_draft(store, _drafted(tmp_path), OWNER, "weather")
 
 
 async def test_testing_runs_the_draft_without_asking_when_no_secret_is_sent(

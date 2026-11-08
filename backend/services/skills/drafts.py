@@ -13,7 +13,13 @@ from dataclasses import dataclass
 
 from core.exceptions import NotFoundError, SkillValidationError
 from services.library import FolderDrafts, LibraryFolders
-from services.skills.bundle import BUNDLE_MAX_BYTES, SKILL_FILE, parse_skill_md, write_bundle
+from services.skills.bundle import (
+    BUNDLE_MAX_BYTES,
+    SKILL_FILE,
+    ParsedSkill,
+    parse_skill_md,
+    write_bundle,
+)
 from services.skills.store import SkillStore, SkillView
 
 
@@ -40,7 +46,7 @@ class SkillDrafts:
         for name in self._folders.names():
             try:
                 bundle = self.read(name)
-                parsed = parse_skill_md(bundle[SKILL_FILE].decode("utf-8"))
+                parsed = parse_draft(name, bundle)
             except (NotFoundError, SkillValidationError, UnicodeDecodeError) as exc:
                 drafts.append(SkillDraft(name, None, str(exc), 0))
                 continue
@@ -63,12 +69,31 @@ class SkillDrafts:
         self._folders.discard(name)
 
 
+def parse_draft(name: str, bundle: dict[str, bytes]) -> ParsedSkill:
+    """The draft's skill, which must be named as its folder is: the operator publishes what
+    the list showed them, and nothing else.
+
+    Raises:
+        SkillValidationError: ``SKILL.md`` is no valid skill, or names another.
+        UnicodeDecodeError: ``SKILL.md`` is not UTF-8.
+    """
+    parsed = parse_skill_md(bundle[SKILL_FILE].decode("utf-8"))
+    if parsed.name != name:
+        raise SkillValidationError(
+            "name", f"{SKILL_FILE} names {parsed.name!r}, but its folder is {name!r}"
+        )
+    return parsed
+
+
 async def publish_draft(
     store: SkillStore, drafts: SkillDrafts, owner_id: str, name: str
 ) -> SkillView:
     """Publish the draft ``name``, replacing a stored skill of the same name, and remove it."""
     bundle = await asyncio.to_thread(drafts.read, name)
-    parsed = parse_skill_md(bundle[SKILL_FILE].decode("utf-8"))
+    try:
+        parsed = parse_draft(name, bundle)
+    except UnicodeDecodeError:
+        raise SkillValidationError("bundle", f"{SKILL_FILE} is not UTF-8 text") from None
     try:
         existing = await store.get_by_name(owner_id, parsed.name)
     except NotFoundError:

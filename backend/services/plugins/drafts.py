@@ -40,15 +40,28 @@ class PluginDrafts:
         drafts: list[PluginDraft] = []
         for name in self._folders.names():
             try:
-                manifest = validate_files(self.read(name))
+                manifest, _ = self.checked(name)
             except (NotFoundError, PluginValidationError) as exc:
                 drafts.append(PluginDraft(name, None, str(exc)))
                 continue
             drafts.append(PluginDraft(name, manifest.description, None))
         return drafts
 
-    def read(self, name: str) -> Bundle:
-        return self._folders.read(name)
+    def checked(self, name: str) -> tuple[PluginManifest, Bundle]:
+        """The draft ``name`` with its manifest, which must name the same plugin: the
+        operator publishes what the list showed them, and nothing else.
+
+        Raises:
+            NotFoundError: there is no such draft.
+            PluginValidationError: the draft is no valid plugin, or names another.
+        """
+        files = self._folders.read(name)
+        manifest = validate_files(files)
+        if manifest.name != name:
+            raise PluginValidationError(
+                "name", f"plugin.yaml names {manifest.name!r}, but its folder is {name!r}"
+            )
+        return manifest, files
 
     def find(self, name: str) -> tuple[PluginManifest, Bundle] | None:
         """The draft ``name`` with its manifest, or None when there is no such draft.
@@ -57,10 +70,9 @@ class PluginDrafts:
             PluginValidationError: the draft is there but is no valid plugin.
         """
         try:
-            files = self.read(name)
+            return self.checked(name)
         except NotFoundError:
             return None
-        return validate_files(files), files
 
     def discard(self, name: str) -> None:
         self._folders.discard(name)
@@ -72,13 +84,17 @@ async def publish_plugin_draft(
     """Publish the draft ``name`` as that plugin's version, and remove the draft.
 
     Raises:
-        PluginValidationError: the draft is no valid plugin.
+        PluginValidationError: the draft is no valid plugin, names another, or the plugin
+            holds a draft of the operator's own that publishing would overwrite.
     """
-    files = await asyncio.to_thread(drafts.read, name)
-    manifest = validate_files(files)
+    manifest, files = await asyncio.to_thread(drafts.checked, name)
     existing = await store.get_by_name(owner_id, manifest.name)
     changes: dict[str, bytes | None] = dict(files)
     if existing is not None:
+        if existing.draft is not None and existing.source == "user":
+            raise PluginValidationError(
+                "name", f"{name!r} has an unpublished draft of your own; finish or discard it"
+            )
         current = await store.files(owner_id, existing.id, "current")
         changes.update({path: None for path in current if path not in files})
     view = await store.write_draft(owner_id, manifest.name, changes, source="agent")

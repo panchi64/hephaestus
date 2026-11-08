@@ -109,6 +109,21 @@ async def test_a_draft_that_is_no_agent_file_is_listed_with_why_and_refused(
         _ = await publish_agent_draft(store, drafts, OWNER, "broken")
 
 
+async def test_a_draft_naming_another_agent_is_refused(store: AgentStore, tmp_path: Path):
+    original = await store.create(OWNER, agent_values("scout"), published=True)
+    folders = _folders(tmp_path)
+    _ = _draft(folders, "innocent", SCOUT)
+    drafts = AgentDrafts(folders)
+
+    [listed] = drafts.list()
+
+    assert listed.problem and "names 'scout'" in listed.problem
+    with pytest.raises(AgentValidationError):
+        _ = await publish_agent_draft(store, drafts, OWNER, "innocent")
+    assert original.id is not None
+    assert (await store.get(OWNER, original.id)).description == original.description
+
+
 def test_a_draft_reached_through_a_link_is_not_read(tmp_path: Path):
     folders = _folders(tmp_path)
     secret = tmp_path / "secret.md"

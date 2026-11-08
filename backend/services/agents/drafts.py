@@ -47,8 +47,8 @@ class AgentDrafts:
         drafts: list[AgentDraft] = []
         for name in self._files.names():
             try:
-                agent = parse_agent_file(self._files.read(name), name=name, clip=False)
-            except (NotFoundError, AgentFileError, AgentNameError) as exc:
+                agent = parse_draft(name, self._files.read(name))
+            except (NotFoundError, AgentValidationError) as exc:
                 drafts.append(AgentDraft(name, None, str(exc)))
                 continue
             drafts.append(AgentDraft(name, agent.description, None))
@@ -61,6 +61,24 @@ class AgentDrafts:
         self._files.discard(name)
 
 
+def parse_draft(name: str, text: str) -> AgentDefinition:
+    """The draft's agent, which must be named as its file is: the operator publishes what
+    the list showed them, and nothing else.
+
+    Raises:
+        AgentValidationError: the file is no agent definition, or names another.
+    """
+    try:
+        parsed = parse_agent_file(text, name=name, clip=False)
+    except (AgentFileError, AgentNameError) as exc:
+        raise AgentValidationError("file", str(exc)) from None
+    if parsed.name != name:
+        raise AgentValidationError(
+            "name", f"the file names {parsed.name!r}, but it is {name}.md"
+        )
+    return parsed
+
+
 async def publish_agent_draft(
     store: AgentStore, drafts: AgentDrafts, owner_id: str, name: str
 ) -> AgentDefinition:
@@ -70,10 +88,7 @@ async def publish_agent_draft(
         AgentValidationError: the draft isn't a usable agent definition.
     """
     text = await asyncio.to_thread(drafts.read, name)
-    try:
-        parsed = parse_agent_file(text, name=name, clip=False)
-    except (AgentFileError, AgentNameError) as exc:
-        raise AgentValidationError("file", str(exc)) from None
+    parsed = parse_draft(name, text)
     existing = await store.get_by_name(owner_id, parsed.name)
     if existing is not None and existing.id is not None:
         saved = await store.replace_document(owner_id, existing.id, text)
