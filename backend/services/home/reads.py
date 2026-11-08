@@ -4,6 +4,10 @@ An edit lands only on the text the agent read: a file it never read, or one chan
 is refused until it reads it again. A change it didn't make, by the operator or a process
 running beside it, reaches it as a notice before its next request, with the diff.
 
+Every read here is of a folder the VM can write, so it goes through :func:`read_within`,
+which follows no link: a file swapped for a link to a host path would otherwise hand that
+path's contents to the agent in a notice.
+
 In memory only: after a restart an agent reads a file again before editing it.
 """
 
@@ -11,10 +15,13 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
+import stat
 from collections import OrderedDict
 from collections.abc import Iterable
 from dataclasses import dataclass
-from pathlib import Path
+from enum import Enum
+from pathlib import Path, PurePosixPath
 
 from services.revisions import unified_patch
 
@@ -33,16 +40,50 @@ def content_hash(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()[:12]
 
 
+def read_within(root: Path, rel: str) -> tuple[bytes, os.stat_result] | None:
+    """The bytes and status of the regular file at ``rel`` under ``root``, or None when
+    something on the way is a link, it is not a regular file, or it can't be read.
+
+    Each folder is opened from the one before with no link followed, so a folder swapped
+    for a link between a check and the read can't redirect it either.
+    """
+    parts = PurePosixPath(rel).parts
+    if not parts or any(part in ("", ".", "..", "/") for part in parts):
+        return None
+    opened: list[int] = []
+    try:
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        opened.append(fd)
+        for part in parts[:-1]:
+            fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            opened.append(fd)
+        # Non-blocking, so a FIFO planted in place of the file can't hold the open.
+        fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+        opened.append(fd)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            return None
+        with os.fdopen(os.dup(fd), "rb") as file:
+            return file.read(), info
+    except OSError:
+        return None
+    finally:
+        for fd in opened:
+            os.close(fd)
+
+
 @dataclass(frozen=True, slots=True)
 class Seen:
     """One file as the agent last saw it."""
 
     path: str
+    root: Path
+    rel: str
     hash: str
     text: bytes | None
     mtime_ns: int
     size: int
-    #: The agent's own command changed it since; it reads it again before editing.
+    #: Changed since in a way the agent hasn't seen; it reads it again before editing.
     stale: bool = False
 
 
@@ -52,20 +93,17 @@ class FileReads:
     def __init__(self) -> None:
         self._by_key: OrderedDict[str, OrderedDict[Path, Seen]] = OrderedDict()
 
-    def saw(self, key: str, host: Path, path: str, data: bytes) -> None:
-        """Record ``data`` as what the agent now knows ``host`` (``path`` in its home) holds."""
-        try:
-            info = host.stat()
-        except OSError:
+    def saw(self, key: str, root: Path, rel: str, path: str, reported: str) -> None:
+        """Record that the agent now knows ``rel`` under ``root`` (``path`` in its home) as
+        the version whose hash a tool ``reported``. Left unrecorded when the file there
+        now is another, or is reached through a link, so it is read again."""
+        found = read_within(root, rel)
+        if found is None or content_hash(found[0]) != reported:
             return
+        data = found[0]
         files = self._files(key)
-        files[host] = Seen(
-            path=path,
-            hash=content_hash(data),
-            text=data if len(data) <= _MAX_KEPT_BYTES else None,
-            mtime_ns=info.st_mtime_ns,
-            size=info.st_size,
-        )
+        host = root / rel
+        files[host] = self._seen(path, root, rel, data, found[1])
         files.move_to_end(host)
         while len(files) > _MAX_FILES:
             _ = files.popitem(last=False)
@@ -82,7 +120,7 @@ class FileReads:
         for host in hosts:
             seen = files.get(host)
             if seen is not None:
-                files[host] = Seen(seen.path, seen.hash, seen.text, 0, -1, stale=True)
+                files[host] = _stale(seen)
 
     async def outside_changes_notice(self, key: str) -> str | None:
         """A notice of the files the agent read that someone else changed since, each with
@@ -99,22 +137,25 @@ class FileReads:
         for host, seen in list(files.items()):
             if seen.stale:
                 continue
-            now = await asyncio.to_thread(_current, host, seen)
-            if now is None:
+            now = await asyncio.to_thread(_current, seen)
+            if now is _Now.UNCHANGED:
                 continue
-            data, (mtime_ns, size) = now
-            if data is None:
+            if now is _Now.GONE:
                 del files[host]
                 lines.append(f"{seen.path} was deleted.")
                 continue
-            digest = content_hash(data)
-            if digest == seen.hash:
-                files[host] = Seen(seen.path, digest, seen.text, mtime_ns, size)
+            if now is _Now.UNREADABLE:
+                files[host] = _stale(seen)
+                lines.append(f"{seen.path} changed; read it again before editing it.")
+                continue
+            data, info = now
+            fresh = self._seen(seen.path, seen.root, seen.rel, data, info)
+            if fresh.hash == seen.hash:
+                files[host] = fresh
                 continue
             patch = unified_patch(seen.path, seen.text, data) if seen.text is not None else None
             shown = patch is not None and len(patch) <= min(budget, _NOTICE_FILE_CHARS)
-            kept = data if len(data) <= _MAX_KEPT_BYTES else None
-            files[host] = Seen(seen.path, digest, kept, mtime_ns, size, stale=not shown)
+            files[host] = fresh if shown else _stale(fresh)
             if shown and patch is not None:
                 budget -= len(patch)
                 lines.append(f"{seen.path}:\n```diff\n{patch.rstrip()}\n```")
@@ -128,6 +169,18 @@ class FileReads:
         )
         return "\n\n".join((lead, *lines))
 
+    @staticmethod
+    def _seen(path: str, root: Path, rel: str, data: bytes, info: os.stat_result) -> Seen:
+        return Seen(
+            path=path,
+            root=root,
+            rel=rel,
+            hash=content_hash(data),
+            text=data if len(data) <= _MAX_KEPT_BYTES else None,
+            mtime_ns=info.st_mtime_ns,
+            size=info.st_size,
+        )
+
     def _files(self, key: str) -> OrderedDict[Path, Seen]:
         files = self._by_key.get(key)
         if files is None:
@@ -138,18 +191,30 @@ class FileReads:
         return files
 
 
-def _current(host: Path, seen: Seen) -> tuple[bytes | None, tuple[int, int]] | None:
-    """What ``host`` holds now and its time and size, or None when those say it is
-    unchanged or it can't be read; the bytes are None for a file that is gone."""
+def _stale(seen: Seen) -> Seen:
+    return Seen(seen.path, seen.root, seen.rel, seen.hash, seen.text, 0, -1, stale=True)
+
+
+class _Now(Enum):
+    UNCHANGED = "unchanged"
+    GONE = "gone"
+    UNREADABLE = "unreadable"
+
+
+def _current(seen: Seen) -> tuple[bytes, os.stat_result] | _Now:
+    """What the file holds now with its status, or a marker: unchanged by time and size,
+    gone, or no longer a regular file reached through no link."""
+    host = seen.root / seen.rel
     try:
-        info = host.stat()
+        info = host.lstat()
     except FileNotFoundError:
-        return None, (0, 0)
+        return _Now.GONE
     except OSError:
-        return None
-    if (info.st_mtime_ns, info.st_size) == (seen.mtime_ns, seen.size):
-        return None
-    try:
-        return host.read_bytes(), (info.st_mtime_ns, info.st_size)
-    except OSError:
-        return None
+        return _Now.UNREADABLE
+    if stat.S_ISREG(info.st_mode) and (info.st_mtime_ns, info.st_size) == (
+        seen.mtime_ns,
+        seen.size,
+    ):
+        return _Now.UNCHANGED
+    found = read_within(seen.root, seen.rel)
+    return found if found is not None else _Now.UNREADABLE

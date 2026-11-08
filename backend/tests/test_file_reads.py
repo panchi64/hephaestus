@@ -13,7 +13,7 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 from agent.engine import build_chat_orchestrator
 from core.container import ServiceContainer
 from runs import RunRegistry
-from services.home.reads import FileReads, content_hash
+from services.home.reads import FileReads, content_hash, read_within
 from tools import RunDeps
 
 
@@ -21,7 +21,7 @@ def _seen(tmp_path: Path, text: str) -> tuple[FileReads, Path]:
     reads = FileReads()
     target = tmp_path / "a.txt"
     _ = target.write_text(text)
-    reads.saw("c", target, "/home/agent/scratch/a.txt", text.encode())
+    reads.saw("c", tmp_path, "a.txt", "/home/agent/scratch/a.txt", content_hash(text.encode()))
     return reads, target
 
 
@@ -82,7 +82,9 @@ async def test_the_next_request_of_a_turn_carries_the_notice(tmp_path: Path):
     @toolset.tool(metadata={"reach": "read"})
     def operator_edits(ctx: RunContext[RunDeps]) -> str:
         """Stands in for the operator editing a file the agent read, mid-turn."""
-        reads.saw(ctx.deps.run.id, target, "/home/agent/scratch/a.txt", b"one\n")
+        reads.saw(
+            ctx.deps.run.id, tmp_path, "a.txt", "/home/agent/scratch/a.txt", content_hash(b"one\n")
+        )
         _touch_later(target, "one\nfrom the operator\n")
         return "ok"
 
@@ -113,6 +115,53 @@ async def test_the_next_request_of_a_turn_carries_the_notice(tmp_path: Path):
     await run.wait()
 
     assert any('kind="files-changed"' in t and "+from the operator" in t for t in seen_texts)
+
+
+async def test_a_file_swapped_for_a_link_out_is_named_without_its_target(tmp_path: Path):
+    secret = tmp_path.parent / f"{tmp_path.name}-secret.txt"
+    _ = secret.write_text("the operator's private key\n")
+    place = tmp_path / "place"
+    place.mkdir()
+    reads = FileReads()
+    _ = (place / "a.txt").write_text("one\n")
+    reads.saw("c", place, "a.txt", "/home/agent/scratch/a.txt", content_hash(b"one\n"))
+    (place / "a.txt").unlink()
+    (place / "a.txt").symlink_to(secret)
+
+    notice = await reads.outside_changes_notice("c")
+
+    assert notice is not None and "read it again before editing it" in notice
+    assert "private key" not in notice
+    seen = reads.last("c", place / "a.txt")
+    assert seen is not None and seen.stale
+
+
+def test_no_read_goes_through_a_linked_folder_or_a_fifo(tmp_path: Path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    _ = (outside / "a.txt").write_text("secret\n")
+    place = tmp_path / "place"
+    place.mkdir()
+    (place / "sub").symlink_to(outside)
+    os.mkfifo(place / "pipe")
+    _ = (place / "ok.txt").write_text("fine\n")
+
+    assert read_within(place, "sub/a.txt") is None
+    assert read_within(place, "pipe") is None
+    assert read_within(place, "../outside/a.txt") is None
+    found = read_within(place, "ok.txt")
+    assert found is not None and found[0] == b"fine\n"
+
+
+def test_a_read_through_a_link_is_never_recorded(tmp_path: Path):
+    outside = tmp_path / "outside.txt"
+    _ = outside.write_text("x\n")
+    (tmp_path / "a.txt").symlink_to(outside)
+    reads = FileReads()
+
+    reads.saw("c", tmp_path, "a.txt", "/home/agent/scratch/a.txt", content_hash(b"x\n"))
+
+    assert reads.last("c", tmp_path / "a.txt") is None
 
 
 async def test_a_file_the_agents_command_changed_raises_no_notice(tmp_path: Path):

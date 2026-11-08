@@ -50,7 +50,7 @@ from services.conversation_view import FILE_DIFF_KEY
 from services.home.backend import Mount
 from services.home.command_changes import cap_patch
 from services.home.paths import HOME, SCRATCH, absolute, climbs_out
-from services.home.reads import FileReads, content_hash
+from services.home.reads import FileReads, content_hash, read_within
 from services.home.table import RunHome
 from services.projects.worktree import WorktreeBusyError
 from services.revisions import unified_patch
@@ -162,9 +162,9 @@ class _HomeFiles(WrapperToolset[RunDeps]):
                 home = await resolve_run_home(ctx.deps) or home
         located = home.locate(path) if isinstance(path, str) else None
         reads = ctx.deps.caps.get_optional(FileReads)
-        host = located[0].root / located[1] if located is not None and located[1] else None
-        if reads is not None and host is not None and name in WRITE_TOOLS:
-            refusal, current = await _unseen(reads, reads_key(ctx.deps), host, str(path))
+        where = (located[0].root, located[1]) if located is not None and located[1] else None
+        if reads is not None and where is not None and name in WRITE_TOOLS:
+            refusal, current = await _unseen(reads, reads_key(ctx.deps), *where, str(path))
             if refusal is not None:
                 return refusal
             if current is not None and tool_args.get("expected_hash") is None:
@@ -186,8 +186,8 @@ class _HomeFiles(WrapperToolset[RunDeps]):
                 await home.backend.make_dir(parent)
         inward = replace(attributable(ctx, f"files_{name}"), workspace=Workspace(home.backend))
         result = cast(object, await super().call_tool(name, tool_args, inward, tool))
-        if reads is not None and host is not None and isinstance(path, str):
-            await _record_seen(reads, reads_key(ctx.deps), host, path, result)
+        if reads is not None and where is not None and isinstance(path, str):
+            await _record_seen(reads, reads_key(ctx.deps), *where, path, result)
         if log is not None and located is not None:
             await log.after(located[0], [located[1]])
         diff = (
@@ -276,15 +276,16 @@ def _is_fenced(mount: Mount, rel: str) -> bool:
 
 
 async def _unseen(
-    reads: FileReads, key: str, host: Path, path: str
+    reads: FileReads, key: str, root: Path, rel: str, path: str
 ) -> tuple[str | None, str | None]:
     """A refusal for a write over a file the agent hasn't seen as it is now, else the
-    file's current hash, or None for a file that doesn't exist yet."""
-    try:
-        data = await asyncio.to_thread(host.read_bytes)
-    except OSError:
+    file's current hash, or None for one that doesn't exist yet or that a link reaches,
+    whose containment the home backend checks."""
+    found = await asyncio.to_thread(read_within, root, rel)
+    if found is None:
         return None, None
-    seen = reads.last(key, host)
+    data, _ = found
+    seen = reads.last(key, root / rel)
     if seen is None:
         return (
             render_tool_error(
@@ -306,7 +307,7 @@ async def _unseen(
 
 
 async def _record_seen(
-    reads: FileReads, key: str, host: Path, path: str, result: object
+    reads: FileReads, key: str, root: Path, rel: str, path: str, result: object
 ) -> None:
     """Record the version a successful read, write or edit left the agent knowing."""
     first = result
@@ -316,15 +317,8 @@ async def _record_seen(
     if not isinstance(first, str):
         return
     found = _REPORTED_HASH.search(first.split("\n", 1)[0])
-    if found is None:
-        return
-    try:
-        data = await asyncio.to_thread(host.read_bytes)
-    except OSError:
-        return
-    # A file changed between the tool and this read is left unrecorded, so it is read again.
-    if content_hash(data) == found.group(1):
-        reads.saw(key, host, path, data)
+    if found is not None:
+        await asyncio.to_thread(reads.saw, key, root, rel, path, found.group(1))
 
 
 async def _in_home_terms(

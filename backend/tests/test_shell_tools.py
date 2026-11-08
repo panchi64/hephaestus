@@ -21,7 +21,7 @@ from services.home.backend import Mount
 from services.home.checkpoints import Checkpoints
 from services.home.command_changes import CommandBaselines
 from services.home.paths import SCRATCH
-from services.home.reads import FileReads
+from services.home.reads import FileReads, content_hash
 from services.home.table import RunHome
 from services.vm.egress import EgressGate, Stopped, UploadGrants
 from tools import RunDeps
@@ -125,7 +125,7 @@ async def test_a_file_a_command_rewrote_is_read_again_before_an_edit(tmp_path: P
     deps, folder, reads = _watched(tmp_path)
     target = folder / "a.txt"
     _ = target.write_text("one\n")
-    reads.saw(deps.conversation_id or "", target, "/home/agent/scratch/a.txt", b"one\n")
+    reads.saw("conv-1", folder, "a.txt", "/home/agent/scratch/a.txt", content_hash(b"one\n"))
 
     _ = await _call(
         ShellCategory(), _ctx(deps, folder), "run_command", {"command": "echo two > a.txt"}
