@@ -48,6 +48,7 @@ from core.diagnostics import render_tool_error
 from core.untrusted import wrap_untrusted
 from services.conversation_view import FILE_DIFF_KEY
 from services.home.backend import Mount
+from services.home.command_changes import cap_patch
 from services.home.paths import HOME, SCRATCH, absolute, climbs_out
 from services.home.reads import FileReads, content_hash
 from services.home.table import RunHome
@@ -84,8 +85,6 @@ GATED_TOOLS = frozenset(f"files_{name}" for name in WRITE_TOOLS)
 
 #: Files past this size get no diff in the work log: reading one twice per write is the cost.
 _DIFF_SOURCE_BYTES = 512_000
-#: The most of a diff the work log carries; a longer one is cut at a line and says so.
-_DIFF_CHARS = 40_000
 
 #: A successful text read opens with the harness's `[path | N lines | hash:…]` header; a
 #: binary read names its type and size instead, and a failure has no header.
@@ -388,12 +387,7 @@ def _diff(path: str, before: bytes | None, after: bytes | None) -> str | None:
     """The change a write made, as a unified diff capped for the wire, or None for none."""
     if before is None or after is None or before == after:
         return None
-    patch = unified_patch(path.removeprefix("~/"), before, after)
-    if not patch or len(patch) <= _DIFF_CHARS:
-        return patch or None
-    # A `\` line is a patch note the diff view renders dim, outside any hunk's counts.
-    kept = patch[: patch.rfind("\n", 0, _DIFF_CHARS) + 1]
-    return kept + f"\\ The rest of the change is cut; the diff runs {len(patch):,} characters.\n"
+    return cap_patch(unified_patch(path.removeprefix("~/"), before, after) or "")
 
 
 async def _is_missing(home: RunHome, path: str) -> bool:

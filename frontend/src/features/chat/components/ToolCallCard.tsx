@@ -253,21 +253,22 @@ export function ToolCallCard(props: {
               `run_code` call's arguments ARE its script, which would
               otherwise push the result the operator opened the card for off the
               bottom of the screen. */}
-          {/* A file write shows what it changed; its arguments are that change restated. */}
+          {/* A file write's arguments are its diff restated, so they give way to it; a
+              command keeps its text above what it changed. */}
           <Show
-            when={props.tool.diff}
-            fallback={
-              <Text
-                as="div"
-                variant="micro"
-                tone="dim"
-                class="max-h-24 overflow-y-auto break-words"
-              >
-                <span class="text-text">{props.tool.name}</span>
-                {props.tool.args ? ` ${props.tool.args}` : ""}
-              </Text>
-            }
+            when={!props.tool.diff || !props.tool.name.startsWith("files_")}
           >
+            <Text
+              as="div"
+              variant="micro"
+              tone="dim"
+              class="max-h-24 overflow-y-auto break-words"
+            >
+              <span class="text-text">{props.tool.name}</span>
+              {props.tool.args ? ` ${props.tool.args}` : ""}
+            </Text>
+          </Show>
+          <Show when={props.tool.diff}>
             {(diff) => (
               <DiffView
                 diff={diff()}

@@ -284,7 +284,6 @@ export const TOOLS: Record<string, ToolEntry> = {
   shell_run_on_host: HOST_COMMAND_ENTRY,
   code_run_host_command: HOST_COMMAND_ENTRY,
 
-
   files_edit_file: {
     icon: "edit",
     label: "Edit",

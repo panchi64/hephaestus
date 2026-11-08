@@ -3,17 +3,26 @@ gate stopped meanwhile is appended to its result."""
 
 from __future__ import annotations
 
+import asyncio
+import re
 from pathlib import Path
-from typing import override
+from typing import cast, override
 
 import pytest
-from pydantic_ai import RunContext
+from pydantic_ai import RunContext, ToolReturn
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 from pydantic_ai.workspaces import LocalWorkspaceBackend, Workspace
 
 from core.container import ServiceContainer
 from runs import Run, RunStream
+from services.conversation_view import FILE_DIFF_KEY
+from services.home.backend import Mount
+from services.home.checkpoints import Checkpoints
+from services.home.command_changes import CommandBaselines
+from services.home.paths import SCRATCH
+from services.home.reads import FileReads
+from services.home.table import RunHome
 from services.vm.egress import EgressGate, Stopped, UploadGrants
 from tools import RunDeps
 from tools import shell as shell_module
@@ -68,6 +77,81 @@ async def test_a_command_that_would_not_run_in_the_vm_is_refused(tmp_path: Path)
     )
     assert out == shell_module.NOT_IN_VM
     assert not marker.exists()
+
+
+def _watched(tmp_path: Path) -> tuple[RunDeps, Path, FileReads]:
+    """A run whose home is one writable scratch folder, with the snapshot store."""
+    folder = tmp_path / "scratch"
+    folder.mkdir()
+    reads = FileReads()
+    caps = ServiceContainer()
+    caps.add(Checkpoints(tmp_path / "store"))
+    caps.add(CommandBaselines())
+    caps.add(reads)
+    deps = _deps(caps)
+    deps.home = RunHome(
+        mounts=(Mount(place=SCRATCH, root=folder, writable=True),), default=SCRATCH, key="k"
+    )
+    return deps, folder, reads
+
+
+@pytest.mark.usefixtures("vm")
+async def test_a_commands_file_changes_ride_its_result_as_one_patch(tmp_path: Path):
+    deps, folder, _ = _watched(tmp_path)
+    _ = (folder / "keep.txt").write_text("one\n")
+    _ = (folder / "gone.txt").write_text("bye\n")
+    command = "printf 'one\\ntwo\\n' > keep.txt && rm gone.txt && echo hi > new.txt"
+
+    out = await _call(ShellCategory(), _ctx(deps, folder), "run_command", {"command": command})
+
+    assert isinstance(out, ToolReturn)
+    diff = cast(dict[str, str], out.metadata)[FILE_DIFF_KEY]
+    assert "diff --git a/scratch/keep.txt b/scratch/keep.txt" in diff and "+two" in diff
+    assert "+++ /dev/null" in diff and "-bye" in diff
+    assert "--- /dev/null" in diff and "+hi" in diff
+
+
+@pytest.mark.usefixtures("vm")
+async def test_a_command_that_changes_nothing_carries_no_patch(tmp_path: Path):
+    deps, folder, _ = _watched(tmp_path)
+
+    out = await _call(ShellCategory(), _ctx(deps, folder), "run_command", {"command": "true"})
+
+    assert not isinstance(out, ToolReturn)
+
+
+@pytest.mark.usefixtures("vm")
+async def test_a_file_a_command_rewrote_is_read_again_before_an_edit(tmp_path: Path):
+    deps, folder, reads = _watched(tmp_path)
+    target = folder / "a.txt"
+    _ = target.write_text("one\n")
+    reads.saw(deps.conversation_id or "", target, "/home/agent/scratch/a.txt", b"one\n")
+
+    _ = await _call(
+        ShellCategory(), _ctx(deps, folder), "run_command", {"command": "echo two > a.txt"}
+    )
+
+    seen = reads.last("conv-1", target)
+    assert seen is not None and seen.stale
+    assert await reads.outside_changes("conv-1") == []
+
+
+@pytest.mark.usefixtures("vm")
+async def test_a_background_commands_changes_show_on_the_check_that_finds_them(tmp_path: Path):
+    deps, folder, _ = _watched(tmp_path)
+    shell, ctx = ShellCategory(), _ctx(deps, folder)
+    started = await _call(shell, ctx, "start_command", {"command": "echo made > bg.txt"})
+    command_id = re.search(r"[0-9a-f]{6,}", str(started))
+    assert command_id is not None
+    for _ in range(50):
+        if (folder / "bg.txt").exists():
+            break
+        await asyncio.sleep(0.02)
+
+    checked = await _call(shell, ctx, "check_command", {"command_id": command_id.group(0)})
+
+    assert isinstance(checked, ToolReturn)
+    assert "+made" in cast(dict[str, str], checked.metadata)[FILE_DIFF_KEY]
 
 
 class _StoppedGate(EgressGate):

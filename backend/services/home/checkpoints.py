@@ -47,10 +47,15 @@ REGENERABLE = frozenset(
     }
 )
 
+#: A repository's own store, and the harness shell's state (its working directory and
+#: background logs, which ignore themselves).
+_NOT_SNAPSHOTTED = frozenset({".git", ".pydantic-ai-harness"})
+
 type Which = Literal["before", "after"]
 type ChangeStatus = Literal["added", "modified", "deleted"]
 
 _OVERSIZE_HEADER = "oversize:"
+_SYMLINK_MODE = "120000"
 _REF_UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
 _STATUS: dict[str, ChangeStatus] = {"A": "added", "M": "modified", "D": "deleted", "T": "modified"}
 
@@ -76,6 +81,17 @@ class Turn:
 class TurnChange:
     path: str
     status: ChangeStatus
+
+
+@dataclass(frozen=True, slots=True)
+class FileChange:
+    """One file a command changed, with its bytes before and after; None for a side where
+    it didn't exist or is a symlink."""
+
+    path: str
+    status: ChangeStatus
+    before: bytes | None
+    after: bytes | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,7 +195,46 @@ class Checkpoints:
             _ = await self._git(store, None, "init", "-q", "--bare", str(store))
         return store
 
+    async def tree(self, store_key: str, root: Path) -> str:
+        """``root`` as it is now, as a tree in the store keyed ``store_key``, with no ref
+        kept to it: the point a command's changes are read from."""
+        async with self._lock(store_key):
+            store = await self._store(store_key)
+            tree, _ = await self._tree(store, root)
+            return tree
+
+    async def changes_between(
+        self, store_key: str, root: Path, before: str, after: str
+    ) -> list[FileChange]:
+        """Each file that differs between two of :meth:`tree`'s snapshots, with both sides."""
+        async with self._lock(store_key):
+            store = await self._store(store_key)
+            changes: list[FileChange] = []
+            for path, status, old, new in await self._diff(store, root, before, after):
+                changes.append(
+                    FileChange(
+                        path=path,
+                        status=status,
+                        before=await self._blob(store, old),
+                        after=await self._blob(store, new),
+                    )
+                )
+            return changes
+
+    async def _blob(self, store: Path, entry: _Entry) -> bytes | None:
+        if entry.blob is None or entry.mode == _SYMLINK_MODE:
+            return None
+        return await self._git(store, None, "cat-file", "blob", entry.blob)
+
     async def _snapshot(self, store: Path, root: Path, turn: Turn) -> str:
+        tree, oversize = await self._tree(store, root)
+        message = f"{turn.conversation_id} {turn.prompt_id or ''}".strip()
+        if oversize:
+            message += f"\n\n{_OVERSIZE_HEADER}\n" + "\n".join(sorted(oversize))
+        commit = await self._git(store, root, "commit-tree", tree, "-m", message)
+        return commit.decode().strip()
+
+    async def _tree(self, store: Path, root: Path) -> tuple[str, list[str]]:
         wanted, oversize = await asyncio.to_thread(_walk, root, self._max)
         indexed = await self._git(store, root, "ls-files", "-z")
         stale = set(indexed.decode("utf-8", "surrogateescape").split("\0")) - set(wanted) - {""}
@@ -190,11 +245,7 @@ class Checkpoints:
         if wanted:
             _ = await self._git(store, root, "add", "-f", *from_stdin, stdin=_nul(wanted))
         tree = (await self._git(store, root, "write-tree")).decode().strip()
-        message = f"{turn.conversation_id} {turn.prompt_id or ''}".strip()
-        if oversize:
-            message += f"\n\n{_OVERSIZE_HEADER}\n" + "\n".join(sorted(oversize))
-        commit = await self._git(store, root, "commit-tree", tree, "-m", message)
-        return commit.decode().strip()
+        return tree, oversize
 
     async def _resolve(self, store: Path, root: Path, ref: str) -> str | None:
         try:
@@ -305,7 +356,9 @@ def _walk(root: Path, max_bytes: int) -> tuple[list[str], list[str]]:
         dirs[:] = [
             d
             for d in dirs
-            if d != ".git" and d not in REGENERABLE and not (directory / d / ".git").exists()
+            if d not in _NOT_SNAPSHOTTED
+            and d not in REGENERABLE
+            and not (directory / d / ".git").exists()
         ]
         # Unfollowed, a symlinked folder is listed here and snapshotted as the link.
         for name in files:

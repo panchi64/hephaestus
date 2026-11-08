@@ -5,7 +5,9 @@
 conversation's machine, which mounts the home's folders at their home paths. A command
 runs without asking at every level that may act: the VM bounds it, each turn's file
 changes can be put back, and what it sends out passes the egress gate. ``cd`` carries over
-between the commands of one turn.
+between the commands of one turn. What a command changed in the folders it may write rides
+its result to the work log as a patch (``services/home/command_changes.py``), and a file it
+changed must be read again before a file tool edits it.
 
 ``request_egress`` is an exit: reaching a host the allowlist does not name, or sending
 data to one, leaves the box. A grant applies to the running VM.
@@ -13,21 +15,34 @@ data to one, leaves the box. A grant applies to the running VM.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import cast, override
 
-from pydantic_ai import AbstractToolset, RunContext, ToolDefinition, ToolsetTool
+from pydantic_ai import AbstractToolset, RunContext, ToolDefinition, ToolReturn, ToolsetTool
 from pydantic_ai_harness import LLM_API_KEY_ENV_PATTERNS
 from pydantic_ai_harness.shell import ShellToolset
 
 from core.exceptions import InvalidInputError
+from services.conversation_view import FILE_DIFF_KEY
 from services.egress import EgressPolicy, normalise_domain
+from services.home.backend import Mount
+from services.home.checkpoints import Checkpoints
+from services.home.command_changes import (
+    CommandBaselines,
+    PlacedChange,
+    Trees,
+    changes_since,
+    render,
+    snapshot,
+)
 from services.home.git_watch import NestedRepoGuard
+from services.home.reads import FileReads, content_hash
 from services.home.workspace import HomeWorkspace
 from services.projects.worktree import WorktreeBusyError
 from services.vm.egress import EgressGate, UploadGrants
 
 from .deps import RunDeps
-from .home import checkpoint, resolve_run_home
+from .home import checkpoint, reads_key, resolve_run_home
 from .limits import SHELL_MAX_OUTPUT_CHARS, SHELL_TIMEOUT_S
 
 #: A background command's log is emptied past this, so one that logs without end cannot
@@ -93,10 +108,15 @@ class ShellCategory(ShellToolset[RunDeps]):
             if not in_vm(ctx):
                 return NOT_IN_VM
             await _checkpoint_home(ctx.deps)
+        watch = await _watch(ctx.deps, name) if in_vm(ctx) else None
         result = cast(object, await super().call_tool(name, tool_args, ctx, tool))
         notes = [*await _quarantine_notes(ctx.deps), *_egress_notes(ctx.deps)]
         if notes and isinstance(result, str):
-            return "\n\n".join((result, *notes))
+            result = "\n\n".join((result, *notes))
+        diff = await _changed(ctx.deps, name, watch) if watch is not None else None
+        if diff is not None:
+            # Metadata rides the stored tool part to the work log and never reaches the model.
+            return ToolReturn(return_value=result, metadata={FILE_DIFF_KEY: diff})
         return result
 
 
@@ -145,6 +165,64 @@ async def request_egress(
     if uploads and grants is not None:
         grants.grant(ctx.deps.scratch_key, (normalise_domain(d) for d in domains))
     return {"allowed": sorted(allowed), "uploads": uploads}
+
+
+@dataclass(frozen=True, slots=True)
+class _Watch:
+    store: Checkpoints
+    mounts: tuple[Mount, ...]
+    #: The snapshot this call's changes are read from; None to only start a baseline.
+    before: Trees | None
+
+
+async def _watch(deps: RunDeps, name: str) -> _Watch | None:
+    """What a command call's changes will be read against: a snapshot taken now for a
+    command run to completion, the background baseline for a check or a stop."""
+    store = deps.caps.get_optional(Checkpoints)
+    baselines = deps.caps.get_optional(CommandBaselines)
+    if store is None or baselines is None:
+        return None
+    try:
+        home = await resolve_run_home(deps)
+    except WorktreeBusyError:
+        return None
+    if home is None:
+        return None
+    mounts = tuple(home.mounts)
+    baseline = baselines.get(deps.workspace_key)
+    if name == "run_command":
+        return _Watch(store, mounts, await snapshot(store, mounts))
+    if name == "start_command":
+        if baseline is None:
+            baselines.set(deps.workspace_key, await snapshot(store, mounts))
+        return None
+    return _Watch(store, mounts, baseline) if baseline is not None else None
+
+
+async def _changed(deps: RunDeps, name: str, watch: _Watch) -> str | None:
+    """The patch of what the call's command changed, leaving out files the agent's file
+    tools wrote meanwhile; each file it shows must be read again before an edit."""
+    if watch.before is None:
+        return None
+    changes, after = await changes_since(watch.store, watch.mounts, watch.before)
+    baselines = deps.caps.get_optional(CommandBaselines)
+    if baselines is not None and (name != "run_command" or baselines.get(deps.workspace_key)):
+        # A background command's changes made during this call are shown with it.
+        baselines.set(deps.workspace_key, after)
+    reads = deps.caps.get_optional(FileReads)
+    key = reads_key(deps)
+
+    def written_by_a_file_tool(placed: PlacedChange) -> bool:
+        seen = reads.last(key, placed.host) if reads is not None else None
+        after_bytes = placed.change.after
+        return seen is not None and after_bytes is not None and seen.hash == content_hash(
+            after_bytes
+        )
+
+    shown = [c for c in changes if not written_by_a_file_tool(c)]
+    if reads is not None:
+        reads.changed_by_agent(key, (c.host for c in shown))
+    return render(shown)
 
 
 async def _checkpoint_home(deps: RunDeps) -> None:
