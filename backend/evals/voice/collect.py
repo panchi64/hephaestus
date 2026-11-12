@@ -1,7 +1,7 @@
 """Run the voice scenarios on each model and write one blind transcript per model.
 
     uv run python -m evals.voice.collect --models M [M ...] [--only ID ...] [--label NAME]
-        [--samples N] [--summary-wait S] [--profile NAME] [--provider anthropic] [--tpm N]
+        [--samples N] [--profile NAME] [--provider anthropic] [--tpm N]
 
 The dev instance must be up (``dev_instance.py up --detach --with-vm``) with its ``main``
 role bound to the endpoint serving the models, or ``--provider`` given: the run then adds
@@ -11,7 +11,8 @@ the eval sends requests back to back, so the one-hour cache chat uses only costs
 write. Each run's ``cost.md`` breaks down its token use and cost, and ``--tpm`` caps the
 prompt tokens sent per minute. The label defaults to the UTC start time and the profile.
 Each model's pass rebinds ``main`` and ``utility`` to it, so the voice under test also
-writes the titles and summaries; the original bindings are restored at the end. Output
+writes the titles; the original bindings are restored at the end. Work summaries are not
+part of this eval. Output
 lands in ``evals/voice/runs/<label>/``: ``A/``, ``B/``… each with ``transcript.md`` and
 ``run.json``, ``key.json`` naming the model behind each letter, and ``prompt.md``, the
 Talos prompt the run used.
@@ -25,7 +26,6 @@ import json
 import random
 import string
 import sys
-import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -58,7 +58,6 @@ from .spec import FIXTURES_DIR, KEY_FILE, PROJECT_TOKEN, RUNS_DIR, Scenario, loa
 
 __all__ = ["HOSTED", "Collector", "main"]
 
-_POLL_S = 15.0
 #: The usage bucket for calls made after the scenarios.
 _HELPERS = "helpers"
 #: Prompt tokens per minute a hosted run stays under: 80% of a 2M limit, leaving room
@@ -68,7 +67,6 @@ _DEFAULT_TPM = 1_600_000
 
 class _Conversation(BaseModel):
     title: str | None = None
-    work_summary: str | None = None
 
 
 class Collector(Instance):
@@ -127,31 +125,20 @@ class Collector(Instance):
                 _ = await self.http.delete(f"/memory/{memory_id}")
         return record
 
-    async def helpers(self, samples: list[Sample], wait_s: float) -> None:
-        """Fill in titles at once and work summaries as the idle sweep writes them.
+    async def titles(self, samples: list[Sample]) -> None:
+        """Fill in each sample's title.
 
         A live title races the turn for the endpoint and times out on a server that runs
         one request at a time, so a missing one is regenerated through the retitle route."""
-        deadline = time.monotonic() + wait_s
-        pending = [s for s in samples if s.conversation_id]
-        for sample in pending:
-            response = await self.http.get(f"/conversations/{sample.conversation_id}")
-            if read(response, _Conversation).title is None:
-                retitled = await self.http.post(f"/conversations/{sample.conversation_id}/retitle")
+        for sample in samples:
+            if not sample.conversation_id:
+                continue
+            path = f"/conversations/{sample.conversation_id}"
+            sample.title = read(await self.http.get(path), _Conversation).title
+            if sample.title is None:
+                retitled = await self.http.post(f"{path}/retitle")
                 sample.title_regenerated = retitled.is_success
-        while True:
-            waiting: list[Sample] = []
-            for sample in pending:
-                response = await self.http.get(f"/conversations/{sample.conversation_id}")
-                found = read(response, _Conversation)
-                sample.title = found.title
-                sample.work_summary = found.work_summary
-                if found.work_summary is None:
-                    waiting.append(sample)
-            pending = waiting
-            if not pending or time.monotonic() > deadline:
-                return
-            await asyncio.sleep(_POLL_S)
+                sample.title = read(await self.http.get(path), _Conversation).title
 
 
 class _Args(argparse.Namespace):
@@ -159,7 +146,6 @@ class _Args(argparse.Namespace):
     only: list[str] | None = None
     label: str | None = None
     samples: int = 2
-    summary_wait: float = 600.0
     profile: str | None = None
     provider: str | None = None
     tpm: int | None = None
@@ -177,7 +163,6 @@ async def _pass(
     scenarios: list[Scenario],
     *,
     samples: int,
-    summary_wait: float,
     live: Session,
 ) -> None:
     """Every sample of every scenario, saved after each so a crash keeps what ran."""
@@ -193,9 +178,9 @@ async def _pass(
             run.samples.append(record)
             _save(run, run_dir, scenarios)
             print(f"    {record.problem or 'ok'}", flush=True)
-    print("  waiting for titles and work summaries …", flush=True)
+    print("  collecting titles …", flush=True)
     live.attribute(_HELPERS)
-    await collector.helpers(run.samples, summary_wait)
+    await collector.titles(run.samples)
     run.helper_usage = live.take(_HELPERS)
     run.peak_tokens_per_minute = live.window.peak
     _save(run, run_dir, scenarios)
@@ -217,7 +202,6 @@ async def main(argv: list[str]) -> int:
     _ = parser.add_argument("--only", nargs="*", help="scenario ids to run")
     _ = parser.add_argument("--label", help="name of the run group")
     _ = parser.add_argument("--samples", type=int, default=2)
-    _ = parser.add_argument("--summary-wait", type=float, default=600.0)
     _ = parser.add_argument(
         "--profile", help=f"workspace profile to run in: {', '.join(available())}"
     )
@@ -309,7 +293,6 @@ async def main(argv: list[str]) -> int:
                         run_dir,
                         scenarios,
                         samples=args.samples,
-                        summary_wait=args.summary_wait,
                         live=live,
                     )
                     print(f"  wrote {run_dir / 'transcript.md'}", flush=True)

@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field, TypeAdapter
 from devkit.instance import DevInstance
 from runs.events.approvals import ApprovalRequired, QuestionAsked
 from runs.events.union import EventBody
+from services.settings_store import WORK_SUMMARY_IDLE_MINUTES_MAX
 
 from .client import DevClient, Policy, Settler
 from .proxy import Proxied, RecordingProxy
@@ -424,12 +425,12 @@ async def session(
     label: str = "voice-eval",
     also: Sequence[str] = (),
     restore: Sequence[str] = ("main", "utility"),
-    idle_minutes: int = 1,
 ) -> AsyncGenerator[Session]:
     """Proxy the endpoint under test, and each of ``also``, for the length of the block.
 
     The endpoint under test is a temporary one for ``hosted`` or the head of ``main``. The
-    work-summary idle window is set to ``idle_minutes``. On the way out every endpoint is
+    work-summary idle window is set to its maximum, so the sweep spends nothing on the
+    model under test: summaries are evaluated separately. On the way out every endpoint is
     pointed back, each role in ``restore`` rebound as it was (or unbound), the temporary
     endpoint deleted and the idle window restored."""
     original = await driver.bindings()
@@ -457,7 +458,7 @@ async def session(
             # The temporary endpoint is deleted on the way out, so it is never pointed back.
             if not (temporary and target.id == endpoint.id):
                 pointed.append(target)
-        _ = await driver.idle_minutes(idle_minutes)
+        _ = await driver.idle_minutes(WORK_SUMMARY_IDLE_MINUTES_MAX)
         yield Session(endpoint, temporary, stub, original, proxies, window)
     finally:
         for target in pointed:
