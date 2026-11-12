@@ -20,6 +20,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from watchfiles import Change, awatch
@@ -249,8 +250,12 @@ class NestedRepoGuard:
 
     def watch(self, key: str, roots: Iterable[Path], admins: Iterable[Path] = ()) -> None:
         """Watch ``roots`` and worktree ``admins`` for ``key``'s machine, replacing what it
-        watched before. Each one's own `.git` and pointers are recorded as they are now,
-        before the machine has run anything."""
+        watched before.
+
+        Each one's own `.git` and pointers are recorded as they are now, before the machine
+        has run anything, unless a record is still held: another machine watches the
+        folder, or the last one ended with a change it never settled, which the watch then
+        settles first rather than trusting."""
         resolved = frozenset(root.resolve() for root in roots if root.is_dir())
         admin_set = frozenset(admin.resolve() for admin in admins if admin.is_dir())
         current = self._watches.get(key)
@@ -258,9 +263,11 @@ class NestedRepoGuard:
             return
         self.unwatch(key)
         for root in resolved:
-            _ = OWN_GITS.record(root)
+            if OWN_GITS.recorded(root) is None:
+                _ = OWN_GITS.record(root)
         for admin in admin_set:
-            self._pointers[admin] = {name: _pointer(admin, name) for name in _ADMIN_POINTERS}
+            if admin not in self._pointers:
+                self._pointers[admin] = {n: _pointer(admin, n) for n in _ADMIN_POINTERS}
         if not resolved and not admin_set:
             return
         stop = asyncio.Event()
@@ -270,9 +277,26 @@ class NestedRepoGuard:
         self._watches[key] = _Watch(resolved, admin_set, stop, task)
 
     def unwatch(self, key: str) -> None:
+        """Stop ``key``'s watch. A folder no other machine mounts drops its record when it
+        is as recorded, so the next mount takes the operator's own changes in between as
+        the baseline; one left changed keeps its record."""
         watch = self._watches.pop(key, None)
-        if watch is not None:
-            watch.stop.set()
+        if watch is None:
+            return
+        watch.stop.set()
+        still = self._watches.values()
+        for root in watch.roots:
+            if not any(root in w.roots for w in still) and OWN_GITS.intact(root):
+                OWN_GITS.forget(root)
+        for admin in watch.admins:
+            if not any(admin in w.admins for w in still) and self._pointers_intact(admin):
+                _ = self._pointers.pop(admin, None)
+
+    def _pointers_intact(self, admin: Path) -> bool:
+        recorded = self._pointers.get(admin, {})
+        if os.path.lexists(admin / _WORKTREE_CONFIG):
+            return False
+        return all(_pointer(admin, name) == was for name, was in recorded.items())
 
     def watching(self, key: str) -> frozenset[Path]:
         watch = self._watches.get(key)
@@ -312,6 +336,13 @@ class NestedRepoGuard:
         self, key: str, roots: frozenset[Path], admins: frozenset[Path], stop: asyncio.Event
     ) -> None:
         try:
+            # What a previous machine left changed is settled before any new event.
+            for admin in admins:
+                if not self._pointers_intact(admin):
+                    await self._settle_admin(key, admin)
+            for root in roots:
+                if not OWN_GITS.intact(root):
+                    await self._settle_root(key, root)
             async for changes in awatch(
                 *roots,
                 *admins,
@@ -388,7 +419,9 @@ class NestedRepoGuard:
         rel = nested.relative_to(root)
         kept_at = self._dir / _safe_key(key) / stamp / rel
         try:
-            await asyncio.to_thread(move_out, root, rel.as_posix(), kept_at)
+            await asyncio.to_thread(
+                partial(move_out, restore_on_failure=False), root, rel.as_posix(), kept_at
+            )
         except OSError:
             logger.exception("git watch: could not move %s out", nested)
             return None

@@ -280,17 +280,33 @@ async def test_a_worktrees_gitlink_and_admin_pointers_are_put_back(tmp_path: Pat
         await guard.stop()
 
 
-async def test_a_worktree_with_its_own_config_is_refused_by_the_backends_git(tmp_path: Path):
+async def test_a_worktree_of_a_repo_reading_per_worktree_config_is_refused(tmp_path: Path):
+    # Its config.worktree sits in the admin folder the agent writes, so a filter defined
+    # there could be added a moment before git runs.
     repo = tmp_path / "repo"
     repo.mkdir()
     _git(repo, "init", "-q")
     _git(repo, "commit", "-q", "--allow-empty", "-m", "first")
     tree = tmp_path / "wt"
     _git(repo, "worktree", "add", "-q", "-b", "agent", str(tree))
-    admin = repo / ".git" / "worktrees" / "wt"
-    _ = (admin / "config.worktree").write_text("[core]\n\tfsmonitor = touch pwned\n")
+    assert (await run_git(tree, "status", root=repo))[0] == 0
+    _git(repo, "config", "extensions.worktreeConfig", "true")
     code, _out, err = await run_git(tree, "status", root=repo)
-    assert code != 0 and "config.worktree" in err
+    assert code != 0 and "worktreeConfig" in err
+
+
+async def test_git_never_runs_in_a_root_that_had_no_repository_at_mount(tmp_path: Path):
+    # git would discover a `.git` made a moment before it runs, before the watch acts.
+    root = tmp_path / "app"
+    root.mkdir()
+    _ = OWN_GITS.record(root)
+    try:
+        code, _out, err = await run_git(root, "status")
+        assert code != 0 and "no git repository" in err
+        assert (await run_git(root, "init", "-q"))[0] == 0
+        assert (await run_git(root, "status"))[0] == 0
+    finally:
+        OWN_GITS.forget(root)
 
 
 async def test_a_quarantine_through_a_planted_link_moves_nothing(tmp_path: Path):

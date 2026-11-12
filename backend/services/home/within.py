@@ -242,12 +242,14 @@ def remove_within(root: Path, rel: str) -> None:
         _remove_at(folder, name)
 
 
-def move_out(root: Path, rel: str, target: Path) -> None:
+def move_out(root: Path, rel: str, target: Path, *, restore_on_failure: bool = True) -> None:
     """Moves what is at ``rel`` (a file, link or folder, never followed) to ``target``, a
     host path the VM can't reach.
 
     It is first renamed to a name of ours beside it, which is atomic and never follows the
-    leaf; a copy across file systems then reads it by fds alone."""
+    leaf; a copy across file systems then reads it by fds alone. A copy that fails puts
+    it back under ``rel`` for another try, unless ``restore_on_failure`` is off: what is
+    being moved out (a repository git would run) then stays under the parked name."""
     with _leaf(root, rel) as (folder, name):
         _ = os.stat(name, dir_fd=folder, follow_symlinks=False)
         parked = f".hephaestus-moving-{uuid.uuid4().hex}"
@@ -263,11 +265,11 @@ def move_out(root: Path, rel: str, target: Path) -> None:
         try:
             _copy(folder, parked, dest, target.name)
         except BaseException:
-            # Leave it as it was, so whoever moves it can find it and try again.
             with suppress(OSError):
                 _remove_at(dest, target.name)
-            with suppress(OSError):
-                os.rename(parked, name, src_dir_fd=folder, dst_dir_fd=folder)
+            if restore_on_failure:
+                with suppress(OSError):
+                    os.rename(parked, name, src_dir_fd=folder, dst_dir_fd=folder)
             raise
         finally:
             os.close(dest)
