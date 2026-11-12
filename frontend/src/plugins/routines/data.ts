@@ -177,9 +177,11 @@ export function useRoutineDrafts(): Resource<DraftRow[]> {
 /** Publish what Talos drafted as an approved routine. */
 export async function publishRoutineDraft(
   name: string,
+  digest: string,
 ): Promise<ScheduledTask> {
   const dto = await api.post<TaskOut>(
     `/tasks/drafts/${encodeURIComponent(name)}/publish`,
+    { digest },
   );
   setDraftTick((n) => n + 1);
   refreshTasks();

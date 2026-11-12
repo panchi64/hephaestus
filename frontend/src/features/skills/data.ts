@@ -393,9 +393,13 @@ export function refreshSkillDrafts(): void {
 }
 
 /** Publish what the agent drafted; it replaces a stored skill of the same name. */
-export async function publishSkillDraft(name: string): Promise<Skill> {
+export async function publishSkillDraft(
+  name: string,
+  digest: string,
+): Promise<Skill> {
   const dto = await api.post<SkillOut>(
     `/skills/drafts/${encodeURIComponent(name)}/publish`,
+    { digest },
   );
   refreshSkillDrafts();
   refreshSkills();

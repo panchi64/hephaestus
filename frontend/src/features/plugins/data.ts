@@ -271,9 +271,13 @@ export function usePluginDrafts(): Resource<DraftRow[]> {
 }
 
 /** Publish what Talos drafted as that plugin's version. */
-export async function publishPluginDraft(name: string): Promise<Plugin> {
+export async function publishPluginDraft(
+  name: string,
+  digest: string,
+): Promise<Plugin> {
   const dto = await api.post<PluginOut>(
     `/plugins/drafts/${encodeURIComponent(name)}/publish`,
+    { digest },
   );
   setDraftTick((n) => n + 1);
   refreshAll();

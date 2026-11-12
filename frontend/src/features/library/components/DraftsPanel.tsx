@@ -1,5 +1,12 @@
-import { For, Show, type JSX } from "solid-js";
+import { For, Show, createSignal, type JSX } from "solid-js";
 import { Button, Panel, StatusFlag, Text, confirm, toast } from "~/ui";
+import {
+  fetchDraftReview,
+  isStaleDraft,
+  type DraftKindPath,
+  type DraftReview,
+} from "../review";
+import { DraftReviewDialog } from "./DraftReviewDialog";
 
 /** One thing Talos drafted in `~/drafts`, as a drafts panel lists it. */
 export interface DraftRow {
@@ -12,23 +19,57 @@ export interface DraftRow {
 interface DraftsPanelProps<T extends DraftRow> {
   /** What a draft becomes once published, singular: "skill", "agent". */
   noun: string;
+  /** The route the kind's drafts live under. */
+  kind: DraftKindPath;
   drafts: T[];
-  publish: (draft: T) => Promise<unknown>;
+  /** Publish the draft whose review had `digest`. */
+  publish: (draft: T, digest: string) => Promise<unknown>;
   discard: (draft: T) => Promise<void>;
   errorMessage: (err: unknown, fallback: string) => string;
 }
 
 /** Drafts Talos wrote for the operator to read and publish. Publishing is what lets
- *  the agent use one; until then it is a file in its drafts folder and nothing more. */
+ *  the agent use one; until then it is a file in its drafts folder and nothing more.
+ *  Publish goes through a review, and publishes only the bytes that review showed. */
 export function DraftsPanel<T extends DraftRow>(
   props: DraftsPanelProps<T>,
 ): JSX.Element {
-  const publish = async (draft: T): Promise<void> => {
+  const [reviewing, setReviewing] = createSignal<{
+    draft: T;
+    review: DraftReview;
+  } | null>(null);
+  const [publishing, setPublishing] = createSignal(false);
+
+  const openReview = async (draft: T): Promise<void> => {
     try {
-      await props.publish(draft);
+      setReviewing({
+        draft,
+        review: await fetchDraftReview(props.kind, draft.name),
+      });
+    } catch (err) {
+      toast.error(props.errorMessage(err, `Could not read "${draft.name}"`));
+    }
+  };
+
+  const publish = async (draft: T, review: DraftReview): Promise<void> => {
+    setPublishing(true);
+    try {
+      await props.publish(draft, review.digest);
+      setReviewing(null);
       toast.success(`Published "${draft.name}".`);
     } catch (err) {
-      toast.error(props.errorMessage(err, `Could not publish "${draft.name}"`));
+      if (isStaleDraft(err)) {
+        toast.error(
+          `"${draft.name}" changed since you reviewed it. Review it again.`,
+        );
+        await openReview(draft);
+      } else {
+        toast.error(
+          props.errorMessage(err, `Could not publish "${draft.name}"`),
+        );
+      }
+    } finally {
+      setPublishing(false);
     }
   };
 
@@ -73,7 +114,7 @@ export function DraftsPanel<T extends DraftRow>(
                 when={draft.problem === null}
                 fallback={<StatusFlag status="alert">INVALID</StatusFlag>}
               >
-                <Button size="sm" onClick={() => void publish(draft)}>
+                <Button size="sm" onClick={() => void openReview(draft)}>
                   Publish
                 </Button>
               </Show>
@@ -88,6 +129,16 @@ export function DraftsPanel<T extends DraftRow>(
           )}
         </For>
       </Panel>
+      <DraftReviewDialog
+        noun={props.noun}
+        review={reviewing()?.review ?? null}
+        publishing={publishing()}
+        onPublish={(review) => {
+          const current = reviewing();
+          if (current) void publish(current.draft, review);
+        }}
+        onClose={() => setReviewing(null)}
+      />
     </Show>
   );
 }

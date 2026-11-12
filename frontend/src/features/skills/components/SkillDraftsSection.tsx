@@ -14,8 +14,9 @@ export function SkillDraftsSection(): JSX.Element {
   return (
     <DraftsPanel
       noun="skill"
+      kind="skills"
       drafts={settled(drafts) ?? []}
-      publish={(draft) => publishSkillDraft(draft.name)}
+      publish={(draft, digest) => publishSkillDraft(draft.name, digest)}
       discard={(draft) => discardSkillDraft(draft.name)}
       errorMessage={skillErrorMessage}
     />

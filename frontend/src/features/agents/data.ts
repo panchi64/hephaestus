@@ -271,9 +271,13 @@ export function useAgentDrafts(): Resource<DraftRow[]> {
 }
 
 /** Publish what Talos drafted; it replaces a stored agent of the same name. */
-export async function publishAgentDraft(name: string): Promise<Agent> {
+export async function publishAgentDraft(
+  name: string,
+  digest: string,
+): Promise<Agent> {
   const dto = await api.post<AgentOut>(
     `/agents/drafts/${encodeURIComponent(name)}/publish`,
+    { digest },
   );
   setDraftTick((n) => n + 1);
   refreshAll();

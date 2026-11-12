@@ -212,8 +212,9 @@ export function TasksScreen(): JSX.Element {
 
       <DraftsPanel
         noun="routine"
+        kind="tasks"
         drafts={routineDrafts() ?? []}
-        publish={(draft) => publishRoutineDraft(draft.name)}
+        publish={(draft, digest) => publishRoutineDraft(draft.name, digest)}
         discard={(draft) => discardRoutineDraft(draft.name)}
         errorMessage={taskErrorMessage}
       />

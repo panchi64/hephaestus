@@ -14,8 +14,9 @@ export function AgentDraftsSection(): JSX.Element {
   return (
     <DraftsPanel
       noun="agent"
+      kind="agents"
       drafts={settled(drafts) ?? []}
-      publish={(draft) => publishAgentDraft(draft.name)}
+      publish={(draft, digest) => publishAgentDraft(draft.name, digest)}
       discard={(draft) => discardAgentDraft(draft.name)}
       errorMessage={agentErrorMessage}
     />

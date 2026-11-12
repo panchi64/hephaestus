@@ -14,8 +14,9 @@ export function PluginDraftsSection(): JSX.Element {
   return (
     <DraftsPanel
       noun="plugin"
+      kind="plugins"
       drafts={settled(drafts) ?? []}
-      publish={(draft) => publishPluginDraft(draft.name)}
+      publish={(draft, digest) => publishPluginDraft(draft.name, digest)}
       discard={(draft) => discardPluginDraft(draft.name)}
       errorMessage={pluginErrorMessage}
     />
