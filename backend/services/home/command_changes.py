@@ -21,7 +21,13 @@ from services.revisions import unified_patch
 
 from .backend import Mount
 from .changes import ChangeLog
-from .checkpoints import PRIVATE_KEY_PREFIX, CheckpointError, Checkpoints, FileChange
+from .checkpoints import (
+    PLACE_KEY_PREFIX,
+    PRIVATE_KEY_PREFIX,
+    CheckpointError,
+    Checkpoints,
+    FileChange,
+)
 from .paths import HOME
 
 #: The most of a patch the work log carries; a longer one is cut at a line and says so.
@@ -60,7 +66,7 @@ def store_key(store: Checkpoints, mount: Mount) -> str:
     if mount.project_id is not None and ChangeLog.records(mount):
         return mount.project_id
     digest = hashlib.sha256(str(mount.root).encode()).hexdigest()[:16]
-    prefix = PRIVATE_KEY_PREFIX if store.is_private(mount.root) else "place-"
+    prefix = PRIVATE_KEY_PREFIX if store.is_private(mount.root) else PLACE_KEY_PREFIX
     return f"{prefix}{digest}"
 
 

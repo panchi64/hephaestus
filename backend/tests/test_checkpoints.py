@@ -3,6 +3,7 @@ kept, and the operator's own repository is never touched."""
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -244,6 +245,27 @@ async def test_forgetting_a_conversation_drops_its_turns(tmp_path: Path):
     await store.finish("run-1")
     await store.forget("conv-1")
     assert await store.changes(TURN, PROJECT, root) == []
+
+
+async def test_a_places_snapshots_go_once_its_folder_is_gone(tmp_path: Path):
+    # A deleted chat's session folder, or one filed into the Private area: the trees its
+    # commands left hold its files and no conversation's ref.
+    session = tmp_path / "sessions" / "s1"
+    session.mkdir(parents=True)
+    _ = (session / "secret.txt").write_text("private words\n")
+    project = _checkout(tmp_path)
+    store = Checkpoints(tmp_path / "checkpoints")
+    _ = await snapshot(store, [Mount(SESSION, session, writable=True)])
+    _ = await store.tree(PROJECT, project)
+    stores = sorted(p.name for p in (tmp_path / "checkpoints").iterdir())
+    assert len(stores) == 2
+
+    shutil.rmtree(session)
+    shutil.rmtree(project)
+    await store.drop_orphans()
+
+    # The project's history stays: its folder may only be on a drive not mounted now.
+    assert [p.name for p in (tmp_path / "checkpoints").iterdir()] == [f"{PROJECT}.git"]
 
 
 async def test_a_private_chats_folder_is_never_snapshotted_onto_the_main_volume(tmp_path: Path):

@@ -57,6 +57,7 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
         await checkpoints.finish(run.id)
 
     _ = ctx.lifecycle.track("projects.legacy_branches", _rename_branches(store, ctx.vault))
+    _ = ctx.lifecycle.track("projects.orphan_snapshots", checkpoints.drop_orphans())
     return FeatureRuntime(
         services=(store, worktrees, leases, changes, checkpoints, reads, baselines),
         capabilities=(store, worktrees, leases, changes, checkpoints, reads, baselines),

@@ -129,8 +129,6 @@ class ConversationTeardown:
             await self._plan_mode.delete_for_conversation(owner_id, conversation_id)
             if self._changes is not None:
                 await self._changes.delete_for_conversation(owner_id, conversation_id)
-            if self._checkpoints is not None:
-                await self._checkpoints.forget(conversation_id)
             await self._discard_subagents(conversation_id, subagents)
             _ = await self._notifications.delete_for_conversations(owner_id, thread_ids)
             await self._traces.delete_for_conversations(owner_id, thread_ids)
@@ -138,6 +136,10 @@ class ConversationTeardown:
                 await self.purge_unreferenced_images(owner_id, attached)
                 await self._upload_privacy.reconcile(owner_id, attached)
             await self._purge_disk_state(conversation_id)
+            if self._checkpoints is not None:
+                # After the purge: a place whose folder is gone has its snapshots dropped.
+                await self._checkpoints.forget(conversation_id)
+                await self._checkpoints.drop_orphans()
             return attached
         finally:
             self._registry.release_and_kick(conversation_id, owner_id, self._inbox_dispatcher)

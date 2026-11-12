@@ -19,6 +19,7 @@ import asyncio
 import hashlib
 import os
 import re
+import shutil
 import stat
 from contextlib import suppress
 from dataclasses import dataclass
@@ -135,6 +136,10 @@ class _Begun:
 
 #: The store key prefix of a place in the Private area's container.
 PRIVATE_KEY_PREFIX = "private-"
+PLACE_KEY_PREFIX = "place-"
+#: In a place's store: the folder it snapshots, so a store whose folder is gone is known.
+_PLACE_ROOT = "place-root"
+_PLACE_PREFIXES = (PLACE_KEY_PREFIX, PRIVATE_KEY_PREFIX)
 
 
 @dataclass(frozen=True, slots=True)
@@ -303,10 +308,35 @@ class Checkpoints:
     async def tree(self, store_key: str, root: Path) -> str:
         """``root`` as it is now, as a tree in the store keyed ``store_key``, with no ref
         kept to it: the point a command's changes are read from."""
+        fresh = not (self._path(store_key) / "HEAD").is_file()
         async with self._lock(store_key):
             store = await self._store(store_key)
+            # Places only: a project's folder can be missing for a while (a drive not
+            # mounted) without its history being anyone's to drop.
+            marker = store / _PLACE_ROOT
+            if store_key.startswith(_PLACE_PREFIXES) and not marker.is_file():
+                _ = marker.write_text(str(root))
             tree, _ = await self._tree(store, root)
-            return tree
+        if fresh and store_key.startswith(PRIVATE_KEY_PREFIX):
+            # A place newly in the Private area was just filed there; its folder's
+            # snapshots on the main volume are now an orphan's.
+            await self.drop_orphans()
+        return tree
+
+    async def drop_orphans(self) -> None:
+        """Delete every place store whose folder is gone: a deleted chat's session, or one
+        filed into the Private area. Their snapshots hold that folder's files and no
+        conversation's ref, so nothing else ever removes them."""
+        private_open = self._private is not None and os.path.ismount(self._private.volume)
+        for store in self._all_stores(private=private_open):
+            try:
+                root = Path((store / _PLACE_ROOT).read_text())
+            except OSError:
+                continue
+            if root.exists():
+                continue
+            async with self._lock(store.stem):
+                await asyncio.to_thread(shutil.rmtree, store, True)
 
     async def changes_between(
         self, store_key: str, root: Path, before: str, after: str
