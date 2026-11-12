@@ -27,15 +27,14 @@ def _names(body: list[JsonValue]) -> set[str]:
 
 async def test_statically_marked_tools_are_scopes():
     """A `requires_approval=True` tool is read off the live registry, so one lands in the
-    vocabulary the day it lands in the catalog — mail send/reply and the vault reads were
-    all missing from the constant this replaced."""
+    vocabulary the day it lands in the catalog."""
     async with client_app() as (client, _app):
         body = json_list(await client.get("/tools/approval-scopes"))
     names = _names(body)
-    assert {
-        "mail_send",
-        "vault_get",
-    } <= names
+    assert "settings_change" in names
+    # Gated statically too, but each call asks: one grant would cover every recipient or
+    # every secret.
+    assert not {"mail_send", "vault_get"} & names
 
 
 async def test_once_only_tools_are_not_scopes():

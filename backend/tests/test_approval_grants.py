@@ -8,6 +8,7 @@ import json
 from collections.abc import AsyncIterator, Mapping
 from datetime import timedelta
 
+import pytest
 from pydantic_ai import Agent, DeferredToolRequests, FunctionToolset, ModelMessage
 from pydantic_ai.models.function import (
     AgentInfo,
@@ -27,11 +28,13 @@ from models._fields import utcnow
 from models.approval_grant import ApprovalGrant
 from runs import Orchestrator, Run, RunRegistry, RunStatus, RunStream
 from services.approval_grants import (
+    NO_GRANT_KEY,
     ONCE_ONLY_TOOLS,
     ApprovalGrantStore,
     GrantInfo,
     covered_by_grant,
     grantable,
+    once_only_reason,
 )
 from services.conversations import ConversationBinding
 from services.exits import ONCE_KEY
@@ -343,6 +346,22 @@ def test_a_once_only_call_is_covered_by_no_grant_on_its_tool():
 
 def test_the_egress_request_is_never_grantable():
     assert not grantable("shell_request_egress")
+
+
+@pytest.mark.parametrize("tool", ["mail_send", "vault_get"])
+def test_mail_and_the_vault_ask_every_time(tool: str):
+    # One grant would cover every recipient, or every secret.
+    held = _grants(tool)
+    assert not grantable(tool)
+    assert not covered_by_grant(tool, {}, held)
+    assert once_only_reason(tool, {})
+
+
+def test_a_write_lease_ask_leaves_no_grant_on_the_tool():
+    lease = {NO_GRANT_KEY: "writing to ~/memory is approved for that place alone"}
+    assert not grantable("files_write_file", lease)
+    assert once_only_reason("files_write_file", lease) == lease[NO_GRANT_KEY]
+    assert grantable("files_write_file", {})
 
 
 async def test_expired_grants_are_pruned_on_read():

@@ -40,8 +40,8 @@ from pydantic_ai.models.fallback import FallbackModel
 from core.text import clip
 from runs import ApprovalRequired, EventBody, QuestionAsked, Run, RunStatus
 from services.answers import questions_of
+from services.approval_grants import once_only_reason
 from services.conversations import ConversationBinding, ConversationStore
-from services.exits import once_reason
 from services.notification_view import NotificationView
 from services.permissions import AUTO_KEY
 
@@ -189,7 +189,7 @@ def announcements(
                 args=args,
                 summary=summarize_call(call.tool_name, args),
                 explanation=explanation if isinstance(explanation, str) else None,
-                guard=once_reason(metadata),
+                guard=once_only_reason(call.tool_name, metadata),
                 auto_reason=_text(metadata.get(AUTO_KEY)),
             )
         )

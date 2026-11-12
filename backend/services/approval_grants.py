@@ -28,23 +28,44 @@ from core.db import in_session, upsert
 from core.serde import as_utc
 from models._fields import new_id, utcnow
 from models.approval_grant import ApprovalGrant
-from services.exits import is_once
+from services.exits import is_once, once_reason
 from services.permissions import OPERATOR_ONLY_TOOLS
 
-#: Tools no grant may cover. A grant approves a tool name only, so one on the egress request
-#: would cover every domain (the egress policy remembers approved domains instead), one on
-#: a hook or a kept repository would cover every script or place after it, and one on a
-#: plan approval would let the agent raise its own level. Both grant writers consult it,
-#: and :func:`covered_by_grant` ignores any row on one.
-ONCE_ONLY_TOOLS = (
-    frozenset({"shell_request_egress", "project_keep_repository", "project_set_hook"})
-    | OPERATOR_ONLY_TOOLS
-)
+#: Tools no grant may cover, each with why it asks every time. A grant approves a tool
+#: name only, so one on the egress request would cover every domain (the egress policy
+#: remembers approved domains instead), one on a hook or a kept repository would cover
+#: every script or place after it, one on mail or the vault every recipient or secret, and
+#: one on a plan approval would let the agent raise its own level. Both grant writers
+#: consult it, and :func:`covered_by_grant` ignores any row on one.
+_ONCE_ONLY_REASONS: dict[str, str] = {
+    "shell_request_egress": "each new host is approved on its own",
+    "project_keep_repository": "each repository is kept on its own",
+    "project_set_hook": "each hook is approved on its own",
+    "mail_send": "each email goes out only with your yes",
+    "vault_get": "each secret is handed over only with your yes",
+} | {name: "only you approve a plan" for name in OPERATOR_ONLY_TOOLS}
+ONCE_ONLY_TOOLS = frozenset(_ONCE_ONLY_REASONS)
+
+
+#: Metadata on a call whose approval covers that call's own subject only (a write lease on
+#: one place), with why. Unlike `ONCE_KEY` it doesn't change when the level asks.
+NO_GRANT_KEY = "no_grant"
 
 
 def grantable(tool_name: str, metadata: Mapping[str, object] | None = None) -> bool:
     """Whether an approval of this call may leave a standing grant behind."""
-    return tool_name not in ONCE_ONLY_TOOLS and not is_once(metadata)
+    return once_only_reason(tool_name, metadata) is None
+
+
+def once_only_reason(tool_name: str, metadata: Mapping[str, object] | None) -> str | None:
+    """Why this call asks every time, so the card offers no standing approval; None when
+    an approval of it may stand."""
+    no_grant = metadata.get(NO_GRANT_KEY) if metadata else None
+    if isinstance(no_grant, str) and no_grant:
+        return no_grant
+    if is_once(metadata):
+        return once_reason(metadata) or "this call is approved on its own"
+    return _ONCE_ONLY_REASONS.get(tool_name)
 
 
 @dataclass(frozen=True)

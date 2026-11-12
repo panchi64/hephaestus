@@ -46,6 +46,7 @@ from pydantic_ai_harness.filesystem import FileSystemToolset
 from core.config import get_settings
 from core.diagnostics import render_tool_error
 from core.untrusted import wrap_untrusted
+from services.approval_grants import NO_GRANT_KEY
 from services.conversation_view import FILE_DIFF_KEY
 from services.home.backend import Mount
 from services.home.command_changes import cap_patch
@@ -442,7 +443,11 @@ async def _clear_write(
     if not may_lease(ctx.deps):
         return _delegate_read_only(place.path), False
     if not ctx.tool_call_approved:
-        raise ApprovalRequired()
+        # The lease is the standing approval, for this place alone; a grant on the tool
+        # would cover writes to every other place too.
+        raise ApprovalRequired(
+            metadata={NO_GRANT_KEY: f"writing to {place.path} is approved for that place alone"}
+        )
     try:
         _ = await lease(ctx.deps, home, place)
     except WorktreeBusyError as exc:
