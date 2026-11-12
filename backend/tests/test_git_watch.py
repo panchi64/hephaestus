@@ -79,6 +79,11 @@ def test_a_submodule_link_into_the_checkout_is_its_own(tmp_path: Path):
     assert is_own_submodule(root, link)
     _ = link.write_text(f"gitdir: {tmp_path / 'elsewhere'}\n")
     assert not is_own_submodule(root, link)
+    # A real submodule's link copied into another folder names the wrong git dir.
+    (root / "other").mkdir()
+    copied = root / "other" / ".git"
+    _ = copied.write_text("gitdir: ../.git/modules/lib\n")
+    assert not is_own_submodule(root, copied)
 
 
 async def _until(predicate: Callable[[], object], timeout: float = 10.0) -> None:

@@ -176,15 +176,14 @@ def is_own_submodule(root: Path, candidate: Path) -> bool:
     """A submodule's link file, pointing into the checkout's own repository, whose files the
     guest can't write."""
     own = _own_git_dir(root)
-    target = _gitlink_target(root, candidate.relative_to(root).as_posix())
-    # Only a git dir that exists: one named under `modules/` but never made there is a
-    # line of text the agent wrote, and the guest can't make one there.
-    return (
-        own is not None
-        and target is not None
-        and target.is_relative_to(own / "modules")
-        and target.is_dir()
-    )
+    rel = candidate.relative_to(root)
+    target = _gitlink_target(root, rel.as_posix())
+    if own is None or target is None or rel.parent == Path():
+        return False
+    # The git dir git makes for a submodule at that very folder, and only if it exists:
+    # one named but never made is a line of text the agent wrote, and the guest can't
+    # make one there. A link copied from another submodule's folder names another dir.
+    return target == (own / "modules" / rel.parent).resolve() and target.is_dir()
 
 
 def shared_roots(spec: MachineSpec) -> list[Path]:
