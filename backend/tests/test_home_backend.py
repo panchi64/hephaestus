@@ -36,6 +36,12 @@ class TestTheLibrarysContract(WorkspaceBackendSuite):
             [Mount(SESSION, scratch, writable=True)], key="t", working_dir=SESSION.path
         )
 
+    @pytest.fixture
+    def can_detect_exit_with_inherited_output_pipes(self) -> bool:
+        # The home runs no commands. Upstream's own skip for that sits inside a `finally`
+        # that waits 30s for a file no command will ever write.
+        return False
+
 
 def _home(tmp_path: Path) -> tuple[HomeBackend, Path, Path, Path]:
     scratch, api, web = (tmp_path / name for name in ("scratch", "api", "web"))

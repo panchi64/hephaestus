@@ -12,9 +12,12 @@ collected, so patching here reaches every caller, including the ones inside ``ap
 from __future__ import annotations
 
 import os
+import tempfile
+from collections.abc import Iterator
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+import pytest
 from argon2 import PasswordHasher
 from pydantic_ai.models.test import TestModel as _TestModel
 
@@ -76,6 +79,15 @@ def pytest_configure() -> None:
     from harness.discovery import discover_manifests  # after the patches above
 
     _ = discover_manifests()
+
+
+@pytest.fixture(autouse=True)
+def _own_temp_dir() -> Iterator[None]:
+    """An unlocked workspace points the process's temp files into its volume and points
+    them back when it locks. A test that dies before its app shuts down would leave every
+    later test on the worker writing into a deleted folder."""
+    yield
+    tempfile.tempdir = None
 
 
 def egress_policy(domains: tuple[str, ...] = ("pypi.org",)) -> EgressPolicy:
