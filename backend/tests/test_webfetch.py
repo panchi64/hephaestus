@@ -457,7 +457,9 @@ async def test_fetch_distills_when_goal_given_and_body_over_cap(monkeypatch: pyt
     assert distiller.calls == 1
     assert "DISTILLED — RAV4 trim price: $38,795" in page.content
     assert '<untrusted id="' in page.content  # still untrusted-fenced
-    assert "distillation focused on: RAV4 prices" in page.content
+    assert "distillation focused on your goal" in page.content
+    # The goal is the model's own text, and this result is a source of seen addresses.
+    assert "RAV4 prices" not in page.content
     assert "Fetched content truncated" not in page.content  # distilled, not truncated
 
 

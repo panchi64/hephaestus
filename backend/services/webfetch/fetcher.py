@@ -253,9 +253,11 @@ class BrowserFetcher:
             if digest is not None:
                 digest = truncate_on_boundary(digest, cap_chars)
                 content = wrap_untrusted(digest, source=final_url)
+                # The goal isn't repeated: the model wrote it, and a fetched page's text is
+                # where seen addresses come from.
                 content += (
                     f"\n[The page's full text is {total} characters; this result is a "
-                    f"distillation focused on: {goal}. To read the raw text instead, call "
+                    "distillation focused on your goal. To read the raw text instead, call "
                     "this tool again without a goal and page through it with offset.]"
                 )
                 return FetchedPage(url=final_url, title=title, content=content)

@@ -71,6 +71,7 @@ class UnattendedTurns:
         run_id: str | None = None,
         ledger_prompt_message_id: str | None = None,
         takes_messages: bool = True,
+        operator_prompt: bool = True,
     ) -> ChatCreated:
         return compose_turn(
             run_id=run_id,
@@ -95,4 +96,5 @@ class UnattendedTurns:
             ephemeral=ephemeral,
             ledger_prompt_message_id=ledger_prompt_message_id,
             takes_messages=takes_messages,
+            operator_prompt=operator_prompt,
         )

@@ -26,8 +26,9 @@ from .deps import RunDeps
 
 #: The results whose addresses count as seen: what a search returned and what a page the
 #: agent read showed. A result the model's own input shapes (a shell command's output, a
-#: file, a script run on a page, the page's network log) is excluded, since echoing a
-#: composed address through one would launder it.
+#: file, a script run on a page, the page's network log, `browse_wait_for` repeating the
+#: text it waited for) is excluded, since echoing a composed address through one would
+#: launder it.
 SOURCE_TOOLS = frozenset(
     {
         "web_search",
@@ -35,7 +36,6 @@ SOURCE_TOOLS = frozenset(
         "browse_navigate",
         "browse_snapshot",
         "browse_get_text",
-        "browse_wait_for",
         "browse_go_back",
         "browse_go_forward",
         "browse_tabs",

@@ -175,6 +175,7 @@ def compose_turn(
     max_requests: int | None = None,
     ledger_prompt_message_id: str | None = None,
     takes_messages: bool = True,
+    operator_prompt: bool = True,
 ) -> ChatCreated:
     """Build the chat orchestrator from pre-resolved parts and submit the Run.
 
@@ -229,6 +230,7 @@ def compose_turn(
         workspace_key=workspace_key or (binding.workspace_key if binding else ""),
         max_requests=max_requests,
         ledger_prompt_message_id=ledger_prompt_message_id,
+        operator_prompt=operator_prompt,
     )
     try:
         run = registry.submit(

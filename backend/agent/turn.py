@@ -241,6 +241,7 @@ async def drive_turn(
     max_requests: int | None = None,
     requests_used: int = 0,
     ledger_prompt_message_id: str | None = None,
+    operator_words: str | None = None,
 ) -> TurnResult:
     """Drive one turn to its end: an answer, a park, or a stop at a bound.
 
@@ -251,7 +252,11 @@ async def drive_turn(
     ``compaction`` is what this turn may fold with, ``None`` if it cannot (stateless, or
     compaction off). ``correcting`` marks a verifier re-attempt, where folding is refused:
     its drop range holds absolute pre-fold indices. ``reported`` carries a spawned agent's
-    filed report into that re-attempt, which is the same turn."""
+    filed report into that re-attempt, which is the same turn.
+
+    ``operator_words`` is what the operator typed, and the only part of ``prompt`` whose
+    addresses count as seen: the rest is chassis text, recalled memory, or on a wake turn
+    a report, none of it the operator's."""
     deps = turn_deps(
         run,
         caps=caps,
@@ -262,8 +267,8 @@ async def drive_turn(
         ledger_prompt_message_id=ledger_prompt_message_id,
     )
     deps.reported = reported
-    if prompt is not None:
-        observe_operator(deps, prompt)
+    if operator_words is not None:
+        observe_operator(deps, operator_words)
     usage_limits = _request_limits(max_requests)
     # Segments share one no-progress guard and usage accumulator, so a granted tool the
     # model keeps re-calling can't reset the guard by deferring on each hop.

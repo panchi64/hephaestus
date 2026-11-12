@@ -87,8 +87,10 @@ def web_toolset() -> FunctionToolset[RunDeps]:
         dedupe = ctx.deps.web_dedupe
         claim = dedupe.claim_search(query, limit=limit, time_range=time_range)
         if claim is None:
+            # The query isn't repeated: this result is a source of seen addresses, and the
+            # query is the model's own text.
             return (
-                f"Already searched {query!r} in this run — its results are above. "
+                "Already searched that in this run — its results are above. "
                 "Ask a different question or read one of the results you already have."
             )
         try:

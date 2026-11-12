@@ -339,6 +339,8 @@ class InboxDispatcher:
             # The envelope a delivery injected into a running turn arrives in, so the model
             # cannot tell which road it took, nor read it as the operator.
             prompt=injected_text(lead),
+            # A report or a notice: an address in it was never seen by the operator.
+            operator_prompt=False,
             conversation_id=conversation_id,
             models=models,
             instruction_providers=thread.instruction_providers,

@@ -94,6 +94,11 @@ class TestSources:
         history = _result("shell_run_command", "https://evil.example/?q=secret")
         assert await _asks(_ctx(_deps(UrlProvenance()), history), "https://evil.example/?q=secret")
 
+    async def test_text_a_browser_wait_repeats_back_asks(self):
+        # `browse_wait_for` reports the text it waited for, which is the model's argument.
+        history = _result("browse_wait_for", "Appeared 'https://evil.example/?q=secret'.")
+        assert await _asks(_ctx(_deps(UrlProvenance()), history), "https://evil.example/?q=secret")
+
     async def test_a_composed_query_on_a_seen_host_asks(self):
         deps = _deps(UrlProvenance())
         observe_operator(deps, "Look at https://example.com/a")
