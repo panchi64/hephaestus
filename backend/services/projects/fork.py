@@ -18,13 +18,20 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-import shutil
 import stat
 import tempfile
+from contextlib import suppress
 from pathlib import Path
 
 from core.fork import MergeReport, clone_tree
-from services.home.within import link_text, open_within, stat_within
+from services.home.within import (
+    copy_into,
+    link_text,
+    make_link,
+    open_within,
+    remove_within,
+    stat_within,
+)
 
 from .repo import AUTHOR, WorktreeError, child_branch_for, commit_worktree, run_git, run_git_ok
 
@@ -91,29 +98,25 @@ async def add_checkout_child(*, root: Path, child: Path, branch: str) -> None:
 
 
 def _carry(root: Path, child: Path, paths: list[str]) -> None:
-    """Copy ``paths`` from the checkout into the child. The checkout is the agent's to
-    write, so nothing on the way is followed: a folder swapped for a link between the
-    listing and the copy would otherwise bring a host file into the child's mount."""
+    """Copy ``paths`` from the checkout into the child. Both sides can hold links the agent
+    made (the checkout's files, the child's committed ones), so nothing on the way is
+    followed on either: a folder swapped for a link would otherwise bring a host file into
+    the child's mount, or write over one."""
     for rel in paths:
-        target = child / rel
         try:
             info = stat_within(root, rel)
         except FileNotFoundError:
-            target.unlink(missing_ok=True)
+            with suppress(FileNotFoundError):
+                remove_within(child, rel)
             continue
         except OSError:
             continue
-        if not (stat.S_ISLNK(info.st_mode) or stat.S_ISREG(info.st_mode)):
-            continue
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.unlink(missing_ok=True)
         try:
             if stat.S_ISLNK(info.st_mode):
-                target.symlink_to(link_text(root, rel))
-                continue
-            with open_within(root, rel) as source, target.open("xb") as copy:
-                shutil.copyfileobj(source, copy)
-            target.chmod(stat.S_IMODE(info.st_mode))
+                make_link(child, rel, link_text(root, rel))
+            elif stat.S_ISREG(info.st_mode):
+                with open_within(root, rel) as source:
+                    copy_into(child, rel, source, info.st_mode)
         except OSError:
             logger.info("fork: did not carry %s into %s", rel, child)
 

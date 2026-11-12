@@ -565,3 +565,19 @@ async def test_a_checkout_child_carries_links_as_links_and_nothing_through_them(
     assert (child / "notes.md").read_text() == "untracked\n"
     assert (child / "key").is_symlink() and str((child / "key").readlink()) == str(secret)
     assert (child / "outside").is_symlink()
+
+
+async def test_a_committed_link_in_the_child_is_never_written_through(tmp_path: Path):
+    root = await _repo(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (root / "d").symlink_to(outside)
+    await _run(root, "git", "add", "d")
+    await _run(root, "git", "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-m", "d")
+    (root / "d").unlink()
+    (root / "d").mkdir()
+    _ = (root / "d" / "x").write_text("from the checkout\n")
+
+    await add_checkout_child(root=root, child=tmp_path / "child", branch="agent/child")
+
+    assert list(outside.iterdir()) == []

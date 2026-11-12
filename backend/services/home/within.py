@@ -167,6 +167,21 @@ def write_file(root: Path, rel: str, data: bytes, *, executable: bool | None = N
                     os.fchmod(fd, wanted)
 
 
+def copy_into(root: Path, rel: str, source: BinaryIO, mode: int) -> None:
+    """A new file at ``rel`` holding ``source``'s bytes, in place of a file or link there,
+    creating its folders as needed."""
+    with _leaf(root, rel, create_parents=True) as (folder, name):
+        with suppress(FileNotFoundError):
+            info = os.stat(name, dir_fd=folder, follow_symlinks=False)
+            if stat.S_ISDIR(info.st_mode):
+                raise IsADirectoryError(rel)
+            os.unlink(name, dir_fd=folder)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        fd = os.open(name, flags, stat.S_IMODE(mode), dir_fd=folder)
+        with os.fdopen(fd, "wb") as file:
+            shutil.copyfileobj(source, file)
+
+
 def link_text(root: Path, rel: str) -> str:
     """What the link at ``rel`` points at, never followed."""
     with _leaf(root, rel) as (folder, name):
