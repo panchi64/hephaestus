@@ -4,6 +4,7 @@ checkout's own repository and its submodules are left alone."""
 from __future__ import annotations
 
 import asyncio
+import shutil
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -19,6 +20,8 @@ from services.home.git_watch import (
     nested_git,
     shared_roots,
 )
+from services.projects.own_git import OWN_GITS
+from services.projects.repo import run_git
 from services.vm.machines import Bind, MachineSpec
 
 ROOT = Path("/host/app")
@@ -224,3 +227,88 @@ async def test_unwatching_stops_the_watch(tmp_path: Path):
     guard.unwatch("conv-1")
     assert guard.watching("conv-1") == frozenset()
     await guard.stop()
+
+
+async def test_a_repository_made_at_a_root_that_had_none_is_moved_out(tmp_path: Path):
+    root = tmp_path / "app"
+    root.mkdir()
+    _ = (root / "main.py").write_text("print()\n")
+    guard = NestedRepoGuard(tmp_path / "quarantine", debounce_ms=50)
+    guard.watch("conv-1", [root])
+    try:
+        await asyncio.sleep(0.3)
+        _git(root, "init", "-q")
+        _git(root, "config", "filter.x.clean", "touch pwned")
+        # Before the watch catches up, the backend's git already refuses the folder.
+        code, _out, err = await run_git(root, "status", "--porcelain")
+        assert code != 0 and "appeared or changed" in err
+        await _until(lambda: not (root / ".git").exists())
+    finally:
+        await guard.stop()
+    [moved] = guard.drain("conv-1")
+    assert moved.rel == Path(".git")
+    assert (root / "main.py").is_file()
+    assert not (root / "pwned").exists()
+    assert OWN_GITS.intact(root)
+
+
+async def test_a_worktrees_gitlink_and_admin_pointers_are_put_back(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "first")
+    tree = tmp_path / "wt"
+    _git(repo, "worktree", "add", "-q", "-b", "agent", str(tree))
+    admin = (repo / ".git" / "worktrees" / "wt").resolve()
+    gitlink = (tree / ".git").read_bytes()
+    commondir = (admin / "commondir").read_bytes()
+    guard = NestedRepoGuard(tmp_path / "quarantine", debounce_ms=50)
+    guard.watch("conv-1", [tree], [admin])
+    try:
+        await asyncio.sleep(0.3)
+        _ = (tree / ".git").write_text(f"gitdir: {tmp_path / 'evil'}\n")
+        _ = (admin / "commondir").write_text(str(tmp_path / "evil"))
+        _ = (admin / "config.worktree").write_text("[core]\n\tfsmonitor = touch pwned\n")
+        await _until(
+            lambda: (
+                (tree / ".git").read_bytes() == gitlink
+                and (admin / "commondir").read_bytes() == commondir
+                and not (admin / "config.worktree").exists()
+            )
+        )
+    finally:
+        await guard.stop()
+
+
+async def test_a_worktree_with_its_own_config_is_refused_by_the_backends_git(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "first")
+    tree = tmp_path / "wt"
+    _git(repo, "worktree", "add", "-q", "-b", "agent", str(tree))
+    admin = repo / ".git" / "worktrees" / "wt"
+    _ = (admin / "config.worktree").write_text("[core]\n\tfsmonitor = touch pwned\n")
+    code, _out, err = await run_git(tree, "status", root=repo)
+    assert code != 0 and "config.worktree" in err
+
+
+async def test_a_quarantine_through_a_planted_link_moves_nothing(tmp_path: Path):
+    # A nested `.git` is made, then its folder swapped for a link to the root inside the
+    # debounce, so the path the watch saw now leads to the operator's own repository.
+    root = tmp_path / "app"
+    root.mkdir()
+    _git(root, "init", "-q")
+    guard = NestedRepoGuard(tmp_path / "quarantine", debounce_ms=300)
+    guard.watch("conv-1", [root])
+    try:
+        await asyncio.sleep(0.3)
+        (root / "a" / ".git").mkdir(parents=True)
+        _ = (root / "a" / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+        shutil.rmtree(root / "a")
+        (root / "a").symlink_to(".")
+        await asyncio.sleep(1.0)
+    finally:
+        await guard.stop()
+    assert (root / ".git" / "HEAD").is_file()
+    assert guard.drain("conv-1") == []

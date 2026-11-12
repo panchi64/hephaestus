@@ -13,19 +13,31 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import shutil
+import os
+import stat
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Iterable
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
 from watchfiles import Change, awatch
 
 from core.tasks import STOP_TIMEOUT_S, cancel_and_wait
+from services.projects.own_git import OWN_GITS
 from services.vm.machines import ConversationMachines, MachineSpec
 
 from .paths import HOME
+from .within import (
+    list_within,
+    move_in,
+    move_out,
+    read_within,
+    remove_within,
+    stat_within,
+    write_file,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -134,34 +146,36 @@ def nested_below(root: Path, added: Path) -> list[Path]:
 def _own_git_dir(root: Path) -> Path | None:
     """The repository directory of the checkout or worktree at ``root``: for a worktree,
     the main repository's, which holds `modules/`."""
-    dot_git = root / ".git"
-    if dot_git.is_dir():
-        return dot_git.resolve()
-    target = _gitlink_target(dot_git)
+    try:
+        if stat.S_ISDIR(stat_within(root, ".git").st_mode):
+            return (root / ".git").resolve()
+    except OSError:
+        return None
+    target = _gitlink_target(root, ".git")
     if target is None:
         return None
-    common = target / "commondir"
-    if common.is_file():
-        return (target / common.read_text(encoding="utf-8").strip()).resolve()
+    common = read_within(target, "commondir", limit=_GITLINK_MAX_BYTES)
+    if common is not None:
+        return (target / common[0].decode("utf-8", errors="replace").strip()).resolve()
     return target
 
 
-def _gitlink_target(path: Path) -> Path | None:
-    """Where a `gitdir:` link file points, or None when ``path`` isn't one."""
-    if path.is_symlink() or not path.is_file():
+def _gitlink_target(root: Path, rel: str) -> Path | None:
+    """Where a `gitdir:` link file at ``rel`` points, or None when it isn't one."""
+    found = read_within(root, rel, limit=_GITLINK_MAX_BYTES)
+    if found is None:
         return None
-    with path.open("rb") as handle:
-        head = handle.read(_GITLINK_MAX_BYTES).decode("utf-8", errors="replace")
+    head = found[0].decode("utf-8", errors="replace")
     if not head.startswith("gitdir:"):
         return None
-    return (path.parent / head.removeprefix("gitdir:").strip()).resolve()
+    return ((root / rel).parent / head.removeprefix("gitdir:").strip()).resolve()
 
 
 def is_own_submodule(root: Path, candidate: Path) -> bool:
     """A submodule's link file, pointing into the checkout's own repository, whose files the
     guest can't write."""
     own = _own_git_dir(root)
-    target = _gitlink_target(candidate)
+    target = _gitlink_target(root, candidate.relative_to(root).as_posix())
     return own is not None and target is not None and target.is_relative_to(own / "modules")
 
 
@@ -175,13 +189,33 @@ def shared_roots(spec: MachineSpec) -> list[Path]:
     ]
 
 
+def admin_dirs(spec: MachineSpec) -> list[Path]:
+    """The worktree admin folders (``<common>/worktrees/<name>``) ``spec`` binds writable at
+    their own host path."""
+    return [
+        Path(bind.source)
+        for bind in spec.binds
+        if not bind.read_only
+        and bind.source == bind.target
+        and Path(bind.source).parent.name == "worktrees"
+    ]
+
+
 def _safe_key(key: str) -> str:
     return "".join(c if c.isalnum() or c in "-_" else "_" for c in key)
+
+
+#: What git reads from a worktree's admin folder that could point it at config the agent
+#: wrote: the shared repository it uses, and the worktree it belongs to.
+_ADMIN_POINTERS = ("commondir", "gitdir")
+#: Per-worktree config git reads from the admin folder when the repository allows it.
+_WORKTREE_CONFIG = "config.worktree"
 
 
 @dataclass
 class _Watch:
     roots: frozenset[Path]
+    admins: frozenset[Path]
     stop: asyncio.Event
     task: asyncio.Task[None]
 
@@ -205,24 +239,35 @@ class NestedRepoGuard:
         self._moved: dict[tuple[str, Path], Quarantined] = {}
         #: Repositories the operator let a conversation keep, left alone from then on.
         self._kept: dict[str, set[Path]] = {}
+        #: Each watched admin folder's pointer files as they were at mount.
+        self._pointers: dict[Path, dict[str, bytes | None]] = {}
 
     def attach(self, machines: ConversationMachines) -> None:
         """Follow ``machines``: watch what each one mounts while it runs."""
-        machines.on_start(lambda key, spec: self.watch(key, shared_roots(spec)))
+        machines.on_start(lambda key, spec: self.watch(key, shared_roots(spec), admin_dirs(spec)))
         machines.on_end(self.unwatch)
 
-    def watch(self, key: str, roots: Iterable[Path]) -> None:
-        """Watch ``roots`` for ``key``'s machine, replacing what it watched before."""
+    def watch(self, key: str, roots: Iterable[Path], admins: Iterable[Path] = ()) -> None:
+        """Watch ``roots`` and worktree ``admins`` for ``key``'s machine, replacing what it
+        watched before. Each one's own `.git` and pointers are recorded as they are now,
+        before the machine has run anything."""
         resolved = frozenset(root.resolve() for root in roots if root.is_dir())
+        admin_set = frozenset(admin.resolve() for admin in admins if admin.is_dir())
         current = self._watches.get(key)
-        if current is not None and current.roots == resolved:
+        if current is not None and (current.roots, current.admins) == (resolved, admin_set):
             return
         self.unwatch(key)
-        if not resolved:
+        for root in resolved:
+            _ = OWN_GITS.record(root)
+        for admin in admin_set:
+            self._pointers[admin] = {name: _pointer(admin, name) for name in _ADMIN_POINTERS}
+        if not resolved and not admin_set:
             return
         stop = asyncio.Event()
-        task = asyncio.create_task(self._run(key, resolved, stop), name=f"git-watch:{key}")
-        self._watches[key] = _Watch(resolved, stop, task)
+        task = asyncio.create_task(
+            self._run(key, resolved, admin_set, stop), name=f"git-watch:{key}"
+        )
+        self._watches[key] = _Watch(resolved, admin_set, stop, task)
 
     def unwatch(self, key: str) -> None:
         watch = self._watches.pop(key, None)
@@ -241,7 +286,9 @@ class NestedRepoGuard:
         moved = self._moved.pop((key, nested), None)
         if moved is None or not moved.kept_at.exists() or nested.exists():
             return None
-        await asyncio.to_thread(_move, moved.kept_at, nested)
+        await asyncio.to_thread(move_in, moved.kept_at, moved.root, moved.rel.as_posix())
+        if len(moved.rel.parts) == 1 and is_git_dir_name(moved.rel.name):
+            _ = OWN_GITS.record(moved.root)
         return moved
 
     def _is_kept(self, key: str, nested: Path) -> bool:
@@ -261,11 +308,23 @@ class NestedRepoGuard:
         for watch in watches:
             await cancel_and_wait(watch.task, STOP_TIMEOUT_S)
 
-    async def _run(self, key: str, roots: frozenset[Path], stop: asyncio.Event) -> None:
+    async def _run(
+        self, key: str, roots: frozenset[Path], admins: frozenset[Path], stop: asyncio.Event
+    ) -> None:
         try:
             async for changes in awatch(
-                *roots, watch_filter=watched_change, stop_event=stop, debounce=self._debounce_ms
+                *roots,
+                *admins,
+                watch_filter=_watched(admins),
+                stop_event=stop,
+                debounce=self._debounce_ms,
             ):
+                for admin in admins:
+                    if any(Path(raw).is_relative_to(admin) for _, raw in changes):
+                        await self._settle_admin(key, admin)
+                for root in roots:
+                    if not OWN_GITS.intact(root):
+                        await self._settle_root(key, root)
                 found = {
                     (root, nested)
                     for _, raw in changes
@@ -284,15 +343,52 @@ class NestedRepoGuard:
         except Exception:  # a folder gone mid-watch must not take the machine with it
             logger.exception("git watch: stopped watching %s", key)
 
-    async def _quarantine(self, key: str, root: Path, nested: Path) -> Quarantined | None:
-        if not nested.exists() and not nested.is_symlink():
+    async def _settle_root(self, key: str, root: Path) -> None:
+        """Puts a worktree's gitlink file back as it was, or moves out a `.git` that
+        appeared at a root that had none (or replaced the one it had)."""
+        recorded = OWN_GITS.recorded(root)
+        if recorded is None:
+            return
+        if recorded.kind == "file" and recorded.text is not None:
+            text = recorded.text
+            try:
+                await asyncio.to_thread(_put_back, root, ".git", text)
+            except OSError:
+                logger.exception("git watch: could not put back %s/.git", root)
+            else:
+                logger.warning("git watch: put back the gitlink of %s", root)
+            return
+        names = await asyncio.to_thread(_git_names, root)
+        for name in names:
+            _ = await self._quarantine(key, root, root / name, own=True)
+
+    async def _settle_admin(self, key: str, admin: Path) -> None:
+        """Puts back a worktree admin folder's pointers and moves out a `config.worktree`."""
+        for name, was in self._pointers.get(admin, {}).items():
+            if was is not None and _pointer(admin, name) != was:
+                try:
+                    await asyncio.to_thread(_put_back, admin, name, was)
+                except OSError:
+                    logger.exception("git watch: could not put back %s/%s", admin, name)
+                else:
+                    logger.warning("git watch: put back %s/%s", admin, name)
+        if os.path.lexists(admin / _WORKTREE_CONFIG):
+            _ = await self._quarantine(key, admin, admin / _WORKTREE_CONFIG, own=True)
+
+    async def _quarantine(
+        self, key: str, root: Path, nested: Path, *, own: bool = False
+    ) -> Quarantined | None:
+        """Moves ``nested`` out. ``own`` is the root's own `.git` or an admin file, which no
+        submodule rule covers."""
+        if not os.path.lexists(nested):
             return None
-        if is_own_submodule(root, nested) or self._is_kept(key, nested):
+        if self._is_kept(key, nested) or (not own and is_own_submodule(root, nested)):
             return None
         stamp = f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
-        kept_at = self._dir / _safe_key(key) / stamp / nested.relative_to(root)
+        rel = nested.relative_to(root)
+        kept_at = self._dir / _safe_key(key) / stamp / rel
         try:
-            await asyncio.to_thread(_move, nested, kept_at)
+            await asyncio.to_thread(move_out, root, rel.as_posix(), kept_at)
         except OSError:
             logger.exception("git watch: could not move %s out", nested)
             return None
@@ -317,6 +413,31 @@ def _topmost(paths: Iterable[Path]) -> list[Path]:
     return kept
 
 
-def _move(source: Path, target: Path) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    _ = shutil.move(source, target)
+def _watched(admins: frozenset[Path]) -> Callable[[Change, str], bool]:
+    """Every change in an admin folder counts; elsewhere, :func:`watched_change`."""
+
+    def accept(change: Change, path: str) -> bool:
+        return any(Path(path).is_relative_to(a) for a in admins) or watched_change(change, path)
+
+    return accept
+
+
+def _pointer(admin: Path, name: str) -> bytes | None:
+    found = read_within(admin, name, limit=_GITLINK_MAX_BYTES)
+    return found[0] if found is not None else None
+
+
+def _put_back(root: Path, rel: str, text: bytes) -> None:
+    """``text`` at ``rel`` as a plain file, in place of whatever is there now."""
+    with suppress(FileNotFoundError):
+        if not stat.S_ISREG(stat_within(root, rel).st_mode):
+            remove_within(root, rel)
+    write_file(root, rel, text)
+
+
+def _git_names(root: Path) -> list[str]:
+    """The names at ``root`` git would take for its `.git`, in any letter case."""
+    try:
+        return [entry.name for entry in list_within(root, "") if is_git_dir_name(entry.name)]
+    except OSError:
+        return []

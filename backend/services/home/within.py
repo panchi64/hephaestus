@@ -17,11 +17,12 @@ import shutil
 import stat
 import uuid
 from collections.abc import Generator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+_MAX_COPY_DEPTH = 128
 
 
 class LinkRefused(PermissionError):
@@ -261,6 +262,13 @@ def move_out(root: Path, rel: str, target: Path) -> None:
         dest = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
         try:
             _copy(folder, parked, dest, target.name)
+        except BaseException:
+            # Leave it as it was, so whoever moves it can find it and try again.
+            with suppress(OSError):
+                _remove_at(dest, target.name)
+            with suppress(OSError):
+                os.rename(parked, name, src_dir_fd=folder, dst_dir_fd=folder)
+            raise
         finally:
             os.close(dest)
         _remove_at(folder, parked)
@@ -278,14 +286,21 @@ def move_in(source: Path, root: Path, rel: str) -> None:
         src = os.open(source.parent, os.O_RDONLY | os.O_DIRECTORY)
         try:
             _copy(src, source.name, folder, name)
+        except BaseException:
+            with suppress(OSError):
+                _remove_at(folder, name)
+            raise
         finally:
             os.close(src)
     _remove_at_path(source)
 
 
-def _copy(src_dir: int, src: str, dst_dir: int, dst: str) -> None:
+def _copy(src_dir: int, src: str, dst_dir: int, dst: str, depth: int = 0) -> None:
     """Copies ``src`` to ``dst`` by fds: folders and regular files, links as links;
-    anything else (a FIFO, a device) is left out."""
+    anything else (a FIFO, a device) is left out. Each level holds two fds open, so the
+    depth is capped."""
+    if depth > _MAX_COPY_DEPTH:
+        raise OSError(errno.ELOOP, f"{src!r} nests deeper than {_MAX_COPY_DEPTH} folders")
     info = os.stat(src, dir_fd=src_dir, follow_symlinks=False)
     if stat.S_ISLNK(info.st_mode):
         os.symlink(os.readlink(src, dir_fd=src_dir), dst, dir_fd=dst_dir)
@@ -303,7 +318,7 @@ def _copy(src_dir: int, src: str, dst_dir: int, dst: str) -> None:
             inner_dst = _open_dir(dst, dst_dir)
             try:
                 for name in os.listdir(inner_src):
-                    _copy(inner_src, name, inner_dst, name)
+                    _copy(inner_src, name, inner_dst, name, depth + 1)
             finally:
                 os.close(inner_dst)
         finally:

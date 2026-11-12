@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from core.config import get_settings
+from services.projects.own_git import OWN_GITS
 from services.sandbox.gitenv import (
     COMMIT_EMAIL,
     COMMIT_NAME,
@@ -124,6 +125,24 @@ def _location(tree: Path, root: Path | None) -> tuple[str, ...] | None:
     return ()
 
 
+def _untrusted_config(tree: Path, root: Path | None, location: tuple[str, ...]) -> str | None:
+    """Why git must not run here, or None: a root `.git` that appeared or changed while a
+    machine had the folder mounted, or a worktree's own `config.worktree`. Both are config
+    the agent could have written, and git runs the filters and helpers it names."""
+    checked = root if root is not None else tree
+    if not OWN_GITS.intact(checked):
+        return (
+            f"the git repository at {checked} appeared or changed while the agent worked; "
+            + "the operator keeps it before git runs there"
+        )
+    flag = "--git-dir="
+    git_dir = next((arg.removeprefix(flag) for arg in location if arg.startswith(flag)), None)
+    linked = root is not None and tree.resolve() != root.resolve()
+    if git_dir is not None and linked and os.path.lexists(Path(git_dir) / "config.worktree"):
+        return f"{tree}'s worktree has its own config.worktree, which git would run"
+    return None
+
+
 def _with_diff_pins(args: tuple[str, ...]) -> tuple[str, ...]:
     """``args`` with :data:`_DIFF_PINS` after the subcommand when it is `diff`."""
     i = 0
@@ -147,6 +166,9 @@ async def run_git(tree: Path, *args: str, root: Path | None = None) -> tuple[int
     location = await asyncio.to_thread(_location, tree, root)
     if location is None:
         return 1, "", f"{tree} is not a worktree this project registered"
+    refusal = await asyncio.to_thread(_untrusted_config, tree, root, location)
+    if refusal is not None:
+        return 1, "", refusal
     env = git_config_pins(os.environ)
     if root is not None and tree.resolve() != root.resolve():
         # A worktree's admin directory is writable from the VM, so its `commondir` file

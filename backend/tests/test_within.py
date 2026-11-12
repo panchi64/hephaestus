@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import stat
 from pathlib import Path
@@ -55,6 +56,35 @@ def test_moving_in_refuses_a_folder_swapped_for_a_link(tmp_path: Path):
     with pytest.raises(LinkRefused):
         move_in(source, root, "a/.git")
     assert not (outside / ".git").exists()
+
+
+def test_a_copy_that_fails_leaves_the_folder_where_it_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    root = tmp_path / "root"
+    (root / "s1").mkdir(parents=True)
+    _ = (root / "s1" / "ok").write_text("ok")
+    unreadable = root / "s1" / "locked"
+    _ = unreadable.write_text("x")
+    unreadable.chmod(0)
+    target = tmp_path / "private" / "s1"
+    real_rename = os.rename
+
+    def across_file_systems(src: str, dst: str | Path, **kwargs: int) -> None:
+        if Path(dst) == target:
+            raise OSError(errno.EXDEV, "cross-device link")
+        real_rename(src, dst, **kwargs)
+
+    monkeypatch.setattr(os, "rename", across_file_systems)
+    try:
+        with pytest.raises(PermissionError):
+            move_out(root, "s1", target)
+    finally:
+        unreadable.chmod(0o644)
+
+    assert (root / "s1" / "ok").read_text() == "ok"
+    assert not target.exists()
+    assert [p.name for p in root.iterdir()] == ["s1"]
 
 
 def test_a_fifo_is_not_read(tmp_path: Path):
