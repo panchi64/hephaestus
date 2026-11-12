@@ -17,6 +17,7 @@ from pydantic_ai.usage import RunUsage
 from sqlmodel import Session
 
 from agent.naming import approval_conversation_title
+from core import crypto
 from core.container import ServiceContainer
 from core.exceptions import InvalidInputError, PermissionDeniedError, PrivateAreaLocked
 from models.conversation import Conversation
@@ -205,6 +206,24 @@ async def test_a_right_pin_landing_while_the_lockout_runs_opens_nothing(env: Env
     assert not area.is_unlocked()
     release.set()
     assert not await fifth
+
+
+async def test_guesses_made_at_once_get_no_more_tries_than_guesses_made_in_turn(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+):
+    await env.area.set_pin(OWNER, PIN)
+    env.area.lock()
+    checked: list[str] = []
+    real = crypto.verify_password
+
+    def counting(verifier: str, pin: str) -> bool:
+        checked.append(pin)
+        return real(verifier, pin)
+
+    monkeypatch.setattr(crypto, "verify_password", counting)
+    results = await asyncio.gather(*(env.area.unlock(OWNER, f"{n:04d}") for n in range(20)))
+    assert not any(results)
+    assert len(checked) <= MAX_FAILED_UNLOCKS
 
 
 async def test_wrong_proofs_on_a_pin_change_count_toward_the_vault_lock(env: Env):

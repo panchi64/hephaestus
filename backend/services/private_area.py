@@ -67,6 +67,8 @@ class PrivateArea:
         self._window: timedelta = timedelta(minutes=DEFAULT_RELOCK_MINUTES)
         self._failures: int = 0
         self._locking_out: bool = False
+        #: Guesses being checked right now.
+        self._checking: int = 0
 
     def is_unlocked(self) -> bool:
         return self._unlocked_until is not None and self._clock() < self._unlocked_until
@@ -99,13 +101,15 @@ class PrivateArea:
             raise InvalidInputError("The PIN must be 4 to 12 digits.")
         existing = await self._verifier(owner_id)
         if existing is not None:
-            by_pin = current_pin is not None and await _verify(existing, current_pin)
-            by_password = password is not None and await self._vault.verify_password(password)
-            if not (by_pin or by_password):
-                await self._count_failure()
+
+            async def proof() -> bool:
+                by_pin = current_pin is not None and await _verify(existing, current_pin)
+                return by_pin or (
+                    password is not None and await self._vault.verify_password(password)
+                )
+
+            if not await self._proven(proof):
                 raise PermissionDeniedError("The current PIN or password is wrong.")
-            if self._locking_out:
-                raise PermissionDeniedError("The workspace is locking.")
         verifier = await asyncio.to_thread(crypto.hash_password, pin)
         await self._settings.set(owner_id, PIN_VERIFIER_KEY, self._vault.encrypt_str(verifier))
         self._failures = 0
@@ -114,14 +118,31 @@ class PrivateArea:
     async def unlock(self, owner_id: str, pin: str) -> bool:
         """Open the area. False on a wrong PIN; the fifth in a row locks the vault."""
         verifier = await self._verifier(owner_id)
-        if verifier is None or not await _verify(verifier, pin):
+        if verifier is None:
             await self._count_failure()
             return False
-        if self._locking_out:
+        if not await self._proven(lambda: _verify(verifier, pin)):
             return False
         self._failures = 0
         await self._open(owner_id)
         return True
+
+    async def _proven(self, proof: Callable[[], Awaitable[bool]]) -> bool:
+        """Whether ``proof`` holds, counting a guess against the lock before it is checked:
+        the check takes a while, and guesses made meanwhile would otherwise each get one.
+        Every refusal reads the same, so a right guess refused during a lockout isn't told
+        apart from a wrong one."""
+        if self._locking_out or self._failures + self._checking >= MAX_FAILED_UNLOCKS:
+            return False
+        self._checking += 1
+        try:
+            proven = await proof()
+        finally:
+            self._checking -= 1
+        if not proven:
+            await self._count_failure()
+            return False
+        return not self._locking_out
 
     async def _count_failure(self) -> None:
         """Wrong proofs from unlock and PIN change share one count, so neither path can
