@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from core.exceptions import NotFoundError
+from core.tasks import wait_all
 from services.home.within import folder_within, read_within
 from services.sandbox.base import SandboxError, contained_path
 
@@ -150,8 +151,7 @@ class LibraryWriter:
 
     async def settle(self) -> None:
         """Wait for every rewrite in flight."""
-        while self._tasks:
-            _ = await asyncio.gather(*self._tasks, return_exceptions=True)
+        await wait_all(self._tasks)
 
     async def _refresh_logged(self, owner_id: str) -> None:
         try:

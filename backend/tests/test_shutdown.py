@@ -17,7 +17,7 @@ from core.shutdown import (
     wait_shutdown,
 )
 from core.sse import sse_stream
-from core.tasks import cancel_and_wait
+from core.tasks import cancel_and_wait, wait_all
 from core.worker import WriteBehindWorker
 from runs.stream import RunStream
 
@@ -180,3 +180,20 @@ async def test_sse_response_ends_on_shutdown_instead_of_pinging_forever():
         return [frame async for frame in frames]
 
     assert await asyncio.wait_for(drain(), 2.0) == []
+
+
+async def test_waiting_on_a_task_that_finished_but_is_still_in_its_set_returns():
+    # The task is done and its done callback, which removes it, hasn't run yet. Gathering
+    # finished tasks never yields to the loop, so a gather loop would spin here forever.
+    tasks: set[asyncio.Task[None]] = set()
+
+    async def nothing() -> None:
+        pass
+
+    task = asyncio.create_task(nothing())
+    tasks.add(task)
+    task.add_done_callback(tasks.discard)
+    await asyncio.sleep(0)
+    assert task.done() and task in tasks
+
+    await wait_all(tasks)

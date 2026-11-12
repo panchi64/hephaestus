@@ -28,6 +28,7 @@ from fastapi import FastAPI, HTTPException
 
 from agent.injected import injected_text
 from agent.recompose import ParkedFacts, Recomposed, register_recompose
+from core.tasks import wait_all
 from harness.manifest import HarnessContext
 from harness.turns import UnattendedTurns
 from models.subagent import SubagentRecord
@@ -110,8 +111,7 @@ class InboxDispatcher:
 
     async def drain(self) -> None:
         """Wait for scheduled dispatches; for shutdown and for tests."""
-        while self._kicks:
-            _ = await asyncio.gather(*self._kicks, return_exceptions=True)
+        await wait_all(self._kicks)
 
     async def settle(self, conversation_id: str) -> None:
         """Return once nothing is about to start a turn on this thread: a run that ended
