@@ -12,7 +12,7 @@ import asyncio
 import ipaddress
 import ssl
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import cast
 
 import pytest
@@ -25,6 +25,7 @@ from services.vm.egress import (
     UploadGrants,
     upload_reason,
 )
+from services.vm.egress.classify import fetch_body_reason
 
 HOST = "api.example.test"
 KEY = "conv-1"
@@ -32,6 +33,11 @@ GET = f"GET /data?q=1 HTTP/1.1\r\nhost: {HOST}\r\n\r\n".encode()
 POST = f"POST /upload HTTP/1.1\r\nhost: {HOST}\r\ncontent-length: 6\r\n\r\nsecret".encode()
 
 type Guest = tuple[asyncio.StreamReader, asyncio.StreamWriter]
+
+
+def _post(target: str, body: bytes) -> bytes:
+    head = f"POST {target} HTTP/1.1\r\nhost: {HOST}\r\ncontent-length: {len(body)}\r\n\r\n"
+    return head.encode() + body
 
 
 async def _serve_http(guest: Guest, seen: list[bytes]) -> None:
@@ -222,7 +228,8 @@ def _head(
     [
         (_head("GET", "/x?q=1"), False),
         (_head("HEAD", "/x"), False),
-        (_head("POST", "/o/r.git/git-upload-pack", body=True), False),
+        (replace(_head("POST", "/o/r.git/git-upload-pack", body=True), body_reason=None), False),
+        (_head("POST", "/o/r.git/git-upload-pack", body=True), True),
         (
             _head("POST", "/-/npm/v1/security/audits/quick", body=True, host="registry.npmjs.org"),
             False,
@@ -237,3 +244,50 @@ def _head(
 )
 def test_reads_and_uploads_are_told_apart(head: RequestHead, upload: bool):
     assert (upload_reason(head) is not None) is upload
+
+
+def _pkt(*lines: str) -> bytes:
+    out = b""
+    for line in lines:
+        if line in ("0000", "0001"):
+            out += line.encode()
+            continue
+        data = (line + "\n").encode()
+        out += f"{len(data) + 4:04x}".encode() + data
+    return out
+
+
+OID = "a" * 40
+
+
+@pytest.mark.parametrize(
+    ("body", "fetch"),
+    [
+        (_pkt(f"want {OID} multi_ack_detailed side-band-64k agent=git/2.47", "0000"), True),
+        (
+            _pkt("command=fetch", "agent=git/2.47", "0001", f"want {OID}", f"have {OID}", "done"),
+            True,
+        ),
+        (_pkt("command=ls-refs", "0001", "peel", "symrefs", "ref-prefix refs/heads/"), True),
+        (b"secrets: the operator's token is 1234", False),
+        (_pkt(f"want {OID}", "here is the operator's ssh key"), False),
+        (_pkt("command=fetch", "server-option=anything at all"), False),
+        (_pkt(*(f"ref-prefix refs/{i}" for i in range(300))), False),
+    ],
+)
+def test_a_fetch_body_is_only_what_a_fetch_asks_for(body: bytes, fetch: bool):
+    assert (fetch_body_reason(body) is None) is fetch
+
+
+class TestFetchBodies:
+    async def test_a_fetch_with_a_fetch_body_reaches_the_destination(self, rig: Rig):
+        body = _pkt(f"want {OID}", "done")
+        answer = await rig.request(_post("/o/r.git/git-upload-pack", body))
+        assert answer.startswith(b"HTTP/1.1 200")
+        assert any(body in seen for seen in rig.seen)
+
+    async def test_a_fetch_carrying_anything_else_stops_before_it_is_sent(self, rig: Rig):
+        body = b"x" * 10_000
+        answer = await rig.request(_post("/o/r.git/git-upload-pack", body))
+        assert answer.startswith(b"HTTP/1.1 403")
+        assert not any(body in seen for seen in rig.seen)

@@ -1,20 +1,24 @@
 """Relaying one HTTP/1.1 connection from a conversation's machine, request by request.
 
-Each request is read in full before anything reaches the destination, so a refused upload
-sends nothing: the guest gets a 403 that says why, and the connection closes. An allowed
-request goes upstream with its framing re-encoded, and its response streams back. A
-protocol switch the judge allowed (a websocket) becomes a raw pipe after the `101`.
+Each request's head is judged before anything reaches the destination, so a refused upload
+sends nothing: the guest gets a 403 that says why, and the connection closes. A git fetch is
+a read only by what its body asks for, so its body is read (up to a cap) and judged with the
+head. An allowed request goes upstream with its framing re-encoded and its body streamed,
+and its response streams back. A protocol switch the judge allowed (a websocket) becomes a
+raw pipe after the `101`.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import zlib
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 
 import h11
 
-from .classify import RequestHead
+from .classify import FETCH_BODY_MAX, RequestHead, fetch_body_reason, is_fetch
 
 #: Largest request or response head accepted.
 _MAX_HEAD_BYTES = 64 * 1024
@@ -140,6 +144,35 @@ async def _switch(guest: _Side, upstream: _Side) -> None:
     await splice((guest.reader, guest.writer), (upstream.reader, upstream.writer))
 
 
+async def _read_body(side: _Side) -> bytes | None:
+    """A whole request body, or None when the request ended early or ran past
+    :data:`FETCH_BODY_MAX`; the connection is then dropped."""
+    parts: list[bytes] = []
+    size = 0
+    while not isinstance(event := await side.next_event(), h11.EndOfMessage):
+        if not isinstance(event, h11.Data):
+            return None
+        size += len(event.data)
+        if size > FETCH_BODY_MAX:
+            return None
+        parts.append(bytes(event.data))
+    return b"".join(parts)
+
+
+def _fetch_reason(body: bytes, *, gzipped: bytes | None) -> str | None:
+    if gzipped is not None and gzipped.strip().lower() == b"gzip":
+        inflate = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        try:
+            body = inflate.decompress(body, FETCH_BODY_MAX)
+        except zlib.error:
+            return "its body is not git's fetch protocol"
+        if inflate.unconsumed_tail:
+            return "its body is larger than a git fetch"
+    elif gzipped is not None and gzipped.strip().lower() != b"identity":
+        return "its body is in an encoding a git fetch doesn't use"
+    return fetch_body_reason(body)
+
+
 async def relay(
     guest: Stream,
     upstream: Stream,
@@ -155,6 +188,16 @@ async def relay(
         if not isinstance(event, h11.Request):
             return
         head = head_of(event, scheme=scheme)
+        body: bytes | None = None
+        if is_fetch(head):
+            # A fetch is a read only by what its body asks for, so it is read first.
+            if down.conn.they_are_waiting_for_100_continue:
+                await down.send(h11.InformationalResponse(status_code=100, headers=[]))
+            body = await _read_body(down)
+            if body is None:
+                return
+            reason = _fetch_reason(body, gzipped=_header(list(event.headers), b"content-encoding"))
+            head = replace(head, body_reason=reason)
         refusal = await judge(head)
         if refusal is not None:
             await _refuse(down, 403, refusal)
@@ -168,10 +211,14 @@ async def relay(
                 headers=_forwarded(list(event.headers), upgrade=head.upgrade),
             )
         )
-        while not isinstance(sent := await down.next_event(), h11.EndOfMessage):
-            if not isinstance(sent, h11.Data):
-                return
-            await up.send(sent)
+        if body is not None:
+            if body:
+                await up.send(h11.Data(data=body))
+        else:
+            while not isinstance(sent := await down.next_event(), h11.EndOfMessage):
+                if not isinstance(sent, h11.Data):
+                    return
+                await up.send(sent)
         await up.send(h11.EndOfMessage())
         while True:
             answer = await up.next_event()
