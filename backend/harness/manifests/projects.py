@@ -37,7 +37,9 @@ from tools.projects import project_toolset, projects_context
 
 
 async def _build(ctx: HarnessContext) -> FeatureRuntime:
-    store = ProjectStore(ctx.engine, ctx.vault, ctx.services.get(SettingsStore))
+    store = ProjectStore(
+        ctx.engine, ctx.vault, ctx.services.get(SettingsStore), data_dir=ctx.settings.data_dir
+    )
     # From `ctx.settings`, never `get_settings()`: this app has its own Settings (a test
     # app's are a throwaway temp dir), and reading the process-global here had every test
     # cutting real worktrees into the operator's own home directory.

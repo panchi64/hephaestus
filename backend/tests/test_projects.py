@@ -39,12 +39,12 @@ from tests._helpers import client_app
 from tests._json import arr, json_body, json_list, obj, s
 
 
-async def _store(tmp_path: Path) -> ProjectStore:
+async def _store(tmp_path: Path, *, data_dir: Path | None = None) -> ProjectStore:
     engine = make_engine("sqlite:///:memory:")
     init_db(engine)
     vault = Vault(tmp_path / "keyfile.json")
     await vault.setup("pw")
-    return ProjectStore(engine, vault, SettingsStore(engine))
+    return ProjectStore(engine, vault, SettingsStore(engine), data_dir=data_dir)
 
 
 class TestScopeRule:
@@ -92,6 +92,16 @@ class TestCatalog:
         store = await _store(tmp_path)
         with pytest.raises(InvalidInputError):
             _ = await store.create("operator", "x", str(tmp_path / "nope"))
+
+    async def test_a_folder_holding_or_inside_the_data_directory_is_refused(self, tmp_path: Path):
+        # Its files would reach the agent's computer, and the vault and Private area with
+        # them.
+        data = tmp_path / "home" / "data"
+        (data / "volume").mkdir(parents=True)
+        store = await _store(tmp_path, data_dir=data)
+        for root in (data, data / "volume", data.parent):
+            with pytest.raises(InvalidInputError, match="Hephaestus's own data"):
+                _ = await store.create("operator", "x", str(root))
 
     async def test_another_owners_project_is_not_found(self, tmp_path: Path):
         store = await _store(tmp_path)
