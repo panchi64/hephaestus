@@ -23,6 +23,7 @@ from services.vm.egress import (
     EgressRules,
     RequestHead,
     UploadGrants,
+    is_public,
     upload_reason,
 )
 from services.vm.egress.classify import fetch_body_reason
@@ -244,6 +245,20 @@ def _head(
 )
 def test_reads_and_uploads_are_told_apart(head: RequestHead, upload: bool):
     assert (upload_reason(head) is not None) is upload
+
+
+@pytest.mark.parametrize(
+    ("address", "public"),
+    [
+        ("93.184.216.34", True),
+        ("10.0.0.1", False),
+        ("64:ff9b::5db8:d822", True),
+        ("64:ff9b::a00:1", False),
+        ("64:ff9b::7f00:1", False),
+    ],
+)
+def test_a_nat64_address_is_judged_by_the_ipv4_inside_it(address: str, public: bool):
+    assert is_public(ipaddress.ip_address(address)) is public
 
 
 def _pkt(*lines: str) -> bytes:

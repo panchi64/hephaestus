@@ -30,6 +30,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Literal, cast
 
+import h11
 import smol
 import truststore
 
@@ -59,8 +60,15 @@ _MAX_STOPS = 50
 type Address = ipaddress.IPv4Address | ipaddress.IPv6Address
 
 
+#: NAT64's well-known prefix: on a network that translates it, the address is the IPv4
+#: one in its last 32 bits.
+_NAT64 = ipaddress.IPv6Network("64:ff9b::/96")
+
+
 def is_public(address: Address) -> bool:
     """Whether ``address`` is on the internet rather than this computer or its network."""
+    if isinstance(address, ipaddress.IPv6Address) and address in _NAT64:
+        address = ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
     return address.is_global and not address.is_multicast
 
 
@@ -174,6 +182,9 @@ class EgressGate:
             await self._connection(machine, guest)
         except OSError, EOFError, asyncio.IncompleteReadError:
             pass
+        except h11.ProtocolError as exc:
+            # A malformed request from the guest: one line, not a traceback per request.
+            logger.info("egress gate: dropped a malformed request from %s: %s", key, exc)
         except Exception:  # one bad connection must not take the listener with it
             logger.exception("egress gate: a connection from %s failed", key)
         finally:
