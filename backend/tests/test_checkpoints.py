@@ -135,6 +135,21 @@ async def test_a_nested_repository_is_left_to_its_own_git(tmp_path: Path):
     assert await store.changes(TURN, PROJECT, root) == []
 
 
+async def test_a_gitlink_file_pointing_elsewhere_keeps_its_folder_in_the_snapshot(
+    tmp_path: Path,
+):
+    # Otherwise one line of text would take a folder out of every put-back.
+    root = _checkout(tmp_path)
+    store = Checkpoints(tmp_path / "checkpoints")
+    (root / "src").mkdir()
+    _ = (root / "src" / "app.py").write_text("one\n")
+    _ = (root / "src" / ".git").write_text("gitdir: ../.git/modules/fake\n")
+    await store.begin("run-1", TURN, PROJECT, root)
+    (root / "src" / "app.py").unlink()
+    await store.finish("run-1")
+    assert [c.path for c in await store.changes(TURN, PROJECT, root)] == ["src/app.py"]
+
+
 async def test_the_operators_repository_is_never_written_or_run(tmp_path: Path):
     root = _checkout(tmp_path)
     marker = tmp_path / "ran"

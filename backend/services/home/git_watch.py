@@ -177,7 +177,14 @@ def is_own_submodule(root: Path, candidate: Path) -> bool:
     guest can't write."""
     own = _own_git_dir(root)
     target = _gitlink_target(root, candidate.relative_to(root).as_posix())
-    return own is not None and target is not None and target.is_relative_to(own / "modules")
+    # Only a git dir that exists: one named under `modules/` but never made there is a
+    # line of text the agent wrote, and the guest can't make one there.
+    return (
+        own is not None
+        and target is not None
+        and target.is_relative_to(own / "modules")
+        and target.is_dir()
+    )
 
 
 def shared_roots(spec: MachineSpec) -> list[Path]:

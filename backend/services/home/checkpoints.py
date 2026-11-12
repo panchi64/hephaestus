@@ -29,6 +29,7 @@ from services.sandbox.gitenv import COMMIT_EMAIL, COMMIT_NAME, GIT_ARG_PINS
 
 from .backend import Mount
 from .changes import MAX_KEPT_BYTES, ChangeLog, RevertReport
+from .git_watch import is_own_submodule
 from .paths import DRAFTS, MEMORY, Place
 from .within import (
     LinkRefused,
@@ -455,6 +456,20 @@ def _nul(paths: set[str] | list[str]) -> bytes:
     return b"".join(p.encode("utf-8", "surrogateescape") + b"\0" for p in sorted(paths))
 
 
+def _own_repository(root: Path, folder: Path) -> bool:
+    """Whether ``folder`` is left to a repository of its own: a nested clone (a `.git`
+    folder) or a submodule of the checkout. A `.git` file pointing anywhere else is the
+    agent's to write, and would otherwise take the folder out of every snapshot."""
+    dot_git = folder / ".git"
+    try:
+        info = dot_git.lstat()
+    except OSError:
+        return False
+    if stat.S_ISDIR(info.st_mode):
+        return True
+    return stat.S_ISREG(info.st_mode) and is_own_submodule(root, dot_git)
+
+
 def _walk(root: Path, max_bytes: int) -> tuple[list[str], list[str]]:
     """Every file and symlink under ``root`` to snapshot, and those over ``max_bytes``."""
     wanted: list[str] = []
@@ -466,7 +481,7 @@ def _walk(root: Path, max_bytes: int) -> tuple[list[str], list[str]]:
             for d in dirs
             if d not in _NOT_SNAPSHOTTED
             and d not in REGENERABLE
-            and not (directory / d / ".git").exists()
+            and not _own_repository(root, directory / d)
         ]
         # Unfollowed, a symlinked folder is listed here and snapshotted as the link.
         for name in files:
