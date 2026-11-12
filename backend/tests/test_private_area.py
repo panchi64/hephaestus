@@ -20,6 +20,7 @@ from agent.naming import approval_conversation_title
 from core import crypto
 from core.container import ServiceContainer
 from core.exceptions import InvalidInputError, PermissionDeniedError, PrivateAreaLocked
+from core.vault import VaultLocked
 from models.conversation import Conversation
 from models.subagent import SubagentRecord
 from routes.deps import app_state
@@ -221,8 +222,10 @@ async def test_guesses_made_at_once_get_no_more_tries_than_guesses_made_in_turn(
         return real(verifier, pin)
 
     monkeypatch.setattr(crypto, "verify_password", counting)
-    results = await asyncio.gather(*(env.area.unlock(OWNER, f"{n:04d}") for n in range(20)))
-    assert not any(results)
+    # Once the fifth fails, the vault is locked and a later guess can't even be read.
+    guesses = (env.area.unlock(OWNER, f"{n:04d}") for n in range(20))
+    results = await asyncio.gather(*guesses, return_exceptions=True)
+    assert all(result is False or isinstance(result, VaultLocked) for result in results)
     assert len(checked) <= MAX_FAILED_UNLOCKS
 
 
