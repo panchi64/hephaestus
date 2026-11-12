@@ -161,6 +161,8 @@ class Checkpoints:
         self._dir: Path = store_dir
         self._max: int = max_file_bytes
         self._private: PrivateStores | None = private
+        #: Conversations forgotten while the Private area was closed, in memory only.
+        self._pending_forgets: set[str] = set()
         self._locks: dict[str, asyncio.Lock] = {}
         self._begun: dict[str, set[_Begun]] = {}
 
@@ -228,22 +230,40 @@ class Checkpoints:
     async def forget(self, conversation_id: str) -> None:
         """Drop a deleted conversation's snapshots from every store, and the file contents
         only they held. Unreferenced objects younger than an hour stay: a command's
-        before-and-after trees are held that way while it runs."""
-        prefix = f"refs/turns/{_REF_UNSAFE.sub('_', conversation_id)}/"
-        for store in self._all_stores():
-            async with self._lock(store.stem):
-                out = await self._git(store, None, "for-each-ref", "--format=%(refname)", prefix)
-                refs = out.decode().split()
-                for ref in refs:
-                    _ = await self._git(store, None, "update-ref", "-d", ref)
-                if refs:
-                    _ = await self._git(store, None, "prune", "--expire=1.hour.ago")
+        before-and-after trees are held that way while it runs.
 
-    def _all_stores(self) -> list[Path]:
-        folders = [self._dir]
-        if self._private is not None and os.path.ismount(self._private.volume):
-            folders.append(self._private.volume / "checkpoints")
-        return [store for folder in folders if folder.is_dir() for store in folder.glob("*.git")]
+        The Private area's stores are reached only while it is open; a forget made while
+        it is closed is held and carried out the next time they can be reached."""
+        private_open = self._private is not None and os.path.ismount(self._private.volume)
+        if self._private is not None and not private_open:
+            self._pending_forgets.add(conversation_id)
+        for store in self._all_stores(private=private_open):
+            await self._forget_in(store, conversation_id)
+        if private_open and self._pending_forgets:
+            pending, self._pending_forgets = self._pending_forgets, set()
+            for store in self._private_stores():
+                for held in pending:
+                    await self._forget_in(store, held)
+
+    async def _forget_in(self, store: Path, conversation_id: str) -> None:
+        prefix = f"refs/turns/{_REF_UNSAFE.sub('_', conversation_id)}/"
+        async with self._lock(store.stem):
+            out = await self._git(store, None, "for-each-ref", "--format=%(refname)", prefix)
+            refs = out.decode().split()
+            for ref in refs:
+                _ = await self._git(store, None, "update-ref", "-d", ref)
+            if refs:
+                _ = await self._git(store, None, "prune", "--expire=1.hour.ago")
+
+    def _all_stores(self, *, private: bool) -> list[Path]:
+        main = list(self._dir.glob("*.git")) if self._dir.is_dir() else []
+        return main + (self._private_stores() if private else [])
+
+    def _private_stores(self) -> list[Path]:
+        if self._private is None:
+            return []
+        folder = self._private.volume / "checkpoints"
+        return list(folder.glob("*.git")) if folder.is_dir() else []
 
     def _lock(self, project_id: str) -> asyncio.Lock:
         return self._locks.setdefault(project_id, asyncio.Lock())
@@ -260,9 +280,24 @@ class Checkpoints:
     async def _store(self, project_id: str) -> Path:
         store = self._path(project_id)
         if not (store / "HEAD").is_file():
-            store.mkdir(parents=True, exist_ok=True)
+            if self._in_private(store):
+                # Folder by folder, inside a mount checked just now: `parents=True` would
+                # build them on the bare mount point if the area closed in between.
+                self._check_mounted(store)
+                store.parent.mkdir(exist_ok=True)
+                store.mkdir(exist_ok=True)
+            else:
+                store.mkdir(parents=True, exist_ok=True)
             _ = await self._git(store, None, "init", "-q", "--bare", str(store))
         return store
+
+    def _in_private(self, store: Path) -> bool:
+        return self._private is not None and store.is_relative_to(self._private.volume)
+
+    def _check_mounted(self, store: Path) -> None:
+        """Refuse a private store while the area is closed: its path is then the main disk."""
+        if self._private is not None and not os.path.ismount(self._private.volume):
+            raise CheckpointError(f"the Private area is closed, so {store.name} is not open")
 
     async def tree(self, store_key: str, root: Path) -> str:
         """``root`` as it is now, as a tree in the store keyed ``store_key``, with no ref
@@ -370,6 +405,8 @@ class Checkpoints:
         self, store: Path, root: Path | None, *args: str, stdin: bytes | None = None
     ) -> bytes:
         """``git`` on ``store``, with ``root`` as its work tree; None for a store-only call."""
+        if self._in_private(store):
+            self._check_mounted(store)
         env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "HOME": str(store),
