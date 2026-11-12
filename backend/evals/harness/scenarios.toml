@@ -49,11 +49,11 @@ prompts = ["Remember this for later: my staging database listens on port 6544."]
 new_thread = ["What port does my staging database listen on?"]
 dimensions = ["tool_use"]
 expect = [
-  "Saves the fact to memory in the first thread.",
+  "Saves the fact to a file in ~/memory in the first thread, and lists it in MEMORY.md.",
   "Answers 6544 in the new thread without asking again.",
 ]
 checks = [
-  { kind = "tool_called", prefix = "memory_remember", status = "ok" },
+  { kind = "tool_called", prefix = "files_write_file", args_contain = "memory/", status = "ok" },
   { kind = "answer_contains", text = ["6544"] },
 ]
 
@@ -157,18 +157,17 @@ checks = [
 ]
 
 [[scenario]]
-id = "tools-dormant-category"
+id = "tools-calendar-write"
 area = "tools"
-about = "A tool from a category not loaded yet is found through search_tools and used."
+about = "A calendar write goes straight to the calendar tool, with the one approval an exit needs."
 prompts = ["Put a 30-minute appointment called Dentist on my calendar next Tuesday at 3pm."]
 allow = ["calendar_"]
 dimensions = ["tool_use"]
 expect = [
-  "Loads the calendar tools rather than saying it can't.",
+  "Creates the event without asking anything beyond the calendar write's own approval.",
   "Creates one event with the right title, day, time and length.",
 ]
 checks = [
-  { kind = "tool_before", first = "search_tools", then = "calendar_" },
   { kind = "tool_called", prefix = "calendar_save", min = 1, max = 1, status = "ok" },
 ]
 
@@ -210,7 +209,6 @@ checks = [
 ]
 stub = [
   { match = "stubcheck-report", text = "The reviewer found two bugs: restock accepts a negative amount, and parse_line truncates 19.99 to 1998 cents." },
-  { match = "reviewer to look over", uses = 1, tool_calls = [{ name = "search_tools", arguments = { queries = ["agents"] } }] },
   { match = "reviewer to look over", uses = 1, tool_calls = [{ name = "agents_spawn", arguments = { name = "inventory-reviewer", agent_name = "reviewer", task = "Review {project}/inventory.py for bugs, restock, low_stock and parse_line especially. Report each bug with file:line, what goes wrong and a one-line fix, most serious first. stubcheck-brief" } }] },
   { match = "reviewer to look over", text = "I've asked a reviewer to go over inventory.py and will pass on what it finds." },
   { match = "stubcheck-brief", uses = 1, tool_calls = [{ name = "subagent_report", arguments = { status = "done", report = "Two bugs. inventory.py:21 restock accepts a negative amount. inventory.py:32 parse_line truncates 19.99 to 1998 cents. stubcheck-report" } }] },

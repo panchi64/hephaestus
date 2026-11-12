@@ -671,8 +671,8 @@
       "suspect": "agents_spawn",
       "gap": "filled a gap in the request with unrequested work and invented values instead of naming it",
       "principle": "scope",
-      "status": "open",
-      "note": "Boundary present and recurred (B-068); the next lever is a mechanism, not prose."
+      "status": "wontfix",
+      "note": "Retired with the one-computer rework: a clear adjacent change in what the agent touches (the README's function list for a new function), reported, is correct initiative now."
     },
     {
       "id": "H-035",

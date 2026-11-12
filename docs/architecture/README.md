@@ -46,7 +46,7 @@ A **Run** is the central abstraction: one server-side, identified, background-ex
 
 A Run owns:
 
-- an **id, owner, and status** state machine (`queued → running → {done | blocked | error | cancelled}`, with a parked `awaiting_input` state when a sensitive tool call needs approval),
+- an **id, owner, and status** state machine (`queued → running → {done | blocked | error | cancelled}`, with a parked `awaiting_input` state when an exit needs approval),
 - a **typed, sequence-numbered event stream** (Pillar II) published to an in-process broker,
 - an **in-memory event buffer** so a reconnecting client can replay what it missed (`AE-7`); it lives only as long as the server process,
 - a background **asyncio task** tracked in a `RunRegistry`, decoupled from any client connection: closing the browser does not stop the work (`AE-7.1`),
@@ -56,7 +56,6 @@ A Run owns:
 
 Because every long-running feature is a Run, continuity/resume/cancel/timeout/metrics are written **once** and inherited everywhere.
 
-→ detail: [`10-run-substrate.md`](./10-run-substrate.md)
 
 ### Pillar II — The event protocol (the contract)
 
@@ -64,7 +63,6 @@ Because every long-running feature is a Run, continuity/resume/cancel/timeout/me
 
 We model this as **one versioned, typed union of events** (Pydantic models), each carrying a monotonic `seq` for `Last-Event-ID` resume. This union *is* the backend↔frontend contract — it replaces any ad-hoc shapes. **The v1 set is frozen:** `run.*`, `step.*`, `thinking.delta`/`answer.delta`, `tool.*`, `document.*`, and the `citation.added`/`approval.required`/`limit.notice` notices — named `entity.event`, dot.lowercase, past-tense for discrete events and `delta`/`progress` for streams. The agent engine produces it by **translating Pydantic AI's native stream** (`PartStartEvent`/`PartDeltaEvent` for text and thinking parts, tool-call and tool-return events, `FinalResultEvent`) into our domain events, and by emitting the events Pydantic AI knows nothing about (step boundaries, document lifecycle, budget notices, run metrics, end-of-turn).
 
-→ detail: [`20-event-protocol.md`](./20-event-protocol.md)
 
 ### Pillar III — The agent engine, tools, and capabilities (the engine + its reach)
 
@@ -75,19 +73,17 @@ Three nested concerns:
 2. **Tools** are exposed to the model as Pydantic AI toolsets, but *which* tools a given run sees is **our policy**, expressed as a stack of toolset wrappers evaluated against the run's `RunContext` deps:
 
    ```
-   CombinedToolset(all categories + MCP servers + integrations)
-     → .filtered(privilege_gate)     # AE-3.1 / AE-3.2  drop tools above the user's tier
-     → .filtered(enabled_gate)       # AE-3.3           drop user-disabled tools
-     → .renamed(namespacing)         #                  stable "category.tool" names
-     # (no relevance pre-filter: the model discerns from the full gated catalog;
-     #  a .prepared() relevance step can slot in here later if the catalog ever grows too large)
+   CombinedToolset(every category, prefixed "category_tool")
+     → .filtered(enabled_gate)    # drop operator-disabled tools
+     → .prepared(approval_gate)   # mark what the thread's level asks about
+     → .prepared(describe)        # restate descriptions in catalog names
    ```
 
-   Access control and namespacing are *composition of library primitives keyed on per-run dependencies*, not bespoke machinery. Relevance pre-filtering (`AE-4.1`, a waivable SHOULD) is deliberately omitted: capable native-tool-call models on one powerful host select their own tools, and `AE-4.2` is met because every tool is always present.
+   Every built-in tool loads from the first request, and the model picks its own tools from the full catalog; there is no relevance pre-filter.
 
 3. **Capabilities** (`services/`) are the actual implementations — web search, vector store, memory, embeddings, the model registry, mail — each an async interface with a graceful-degradation story (`XC-DEG-*`). **Tools are thin adapters over capabilities.** The same capability is reused by a tool (agent calls it) and by a plain REST route (user calls it directly). Logic never hides inside a tool.
 
-→ details: [`30-agent-engine.md`](./30-agent-engine.md), [`40-tools-and-toolsets.md`](./40-tools-and-toolsets.md), [`50-capabilities.md`](./50-capabilities.md)
+→ detail: [`40-tools-and-toolsets.md`](./40-tools-and-toolsets.md)
 
 ---
 
@@ -95,11 +91,11 @@ Three nested concerns:
 
 - **Platform-agnostic by construction.** The backend MUST run on Linux, macOS, and other POSIX hosts with no OS-specific dependency. Concretely: **no OS keystore** (the encryption key is password-derived and memory-only), filesystem access via `pathlib` not hard-coded separators, no shelling out to platform-only binaries in the core, and all crypto/storage deps chosen for cross-platform wheels (SQLCipher, `argon2-cffi`, pyca `cryptography`, sqlite-vec). Model inference is an HTTP call to a local OpenAI-compatible server, which is itself OS-portable. A genuinely platform-specific capability sits behind an interface with a portable default. The encrypted volume is the one exception: it has a native backend per OS (`hdiutil` on macOS, `gocryptfs` on Linux) and deliberately no plaintext default, so a host with neither refuses to unlock and says why.
 - **Topology — origin-agnostic.** The backend is a pure API: **bearer-token** auth (works same-origin or split-origin), CORS configurable, no assumption about who serves the SPA. A deployment may put the API and the built frontend behind one reverse proxy or run them apart; the backend does not care.
-- **Security posture (single-operator).** Auth is enforced **globally** by middleware before any feature is reached (`XC-SEC-1`). The spec's "privilege" is split into three axes: **(A)** authenticate fully even for one user; **(B)** *sensitive capabilities* (shell, Python, fs-write, email-send, vault, config) are gated by **explicit user approval** rather than a vacuous admin-vs-user check — a sensitive tool call **parks the Run and asks** before it executes, which is what actually constrains the autonomous agent; **(C)** multi-tenancy is **seam-only** — every record carries an `owner_id` defaulting to the operator, but isolation enforcement and per-user management are deferred until a second human exists. Reusable secrets encrypted at rest, auth secrets one-way hashed (`XC-SEC-3`). Untrusted external content is wrapped as data, not instructions, before it enters a prompt (`XC-SEC-5`). All user data is encrypted at rest; see *Encryption at rest* below. Agent-invoked **commands and code run in a per-conversation VM** that mounts only the folders of the agent's home, with network limited to an egress allowlist and fail-closed when no VM is available (file tools keep working on the host folders); direct host execution is reachable only through one distinct, explained, approval-gated tool inside a confining fence (`XC-SEC-7`).
+- **Security posture (single-operator).** Auth is enforced **globally** by middleware before any feature is reached (`XC-SEC-1`). The spec's "privilege" is split into three axes: **(A)** authenticate fully even for one user; **(B)** the agent is constrained by a **boundary**, not by judging each act: it has one computer, a per-conversation VM, where everything runs freely and each turn can be put back, and only **exits** park the Run and ask (acting in the operator's signed-in browser, calendar and mail writes, settings, the vault, a new host, an upload); **(C)** multi-tenancy is **seam-only** — every record carries an `owner_id` defaulting to the operator, but isolation enforcement and per-user management are deferred until a second human exists. Reusable secrets encrypted at rest, auth secrets one-way hashed (`XC-SEC-3`). Untrusted external content is wrapped as data, not instructions, before it enters a prompt (`XC-SEC-5`). All user data is encrypted at rest; see *Encryption at rest* below. Agent-invoked **commands run in a per-conversation VM** that mounts only the folders of the agent's home, as a user with no root and with no secrets inside. Its network is limited to an egress allowlist, and a host-side gate reads every request and stops uploads. Nothing falls back to the host when the VM is unavailable, and there is no host shell (`XC-SEC-7`). Each turn's changes to projects, memory and drafts are checkpointed outside every mount. The levels (Plan, Auto, Full), the exits, the egress gate and the accepted risks are in [`40-tools-and-toolsets.md`](./40-tools-and-toolsets.md).
 - **Encryption at rest.** Every layer is symmetric with 256-bit keys, so none depends on the public-key schemes a quantum computer breaks.
   - *Keys.* The operator's password stretches through Argon2id (512 MiB, t=4, p=4; the work factors are recorded in `keyfile.json`) into a KEK that wraps a random 256-bit DEK. The DEK lives only in memory and is zeroed at lock. HKDF-SHA512 derives an independent subkey per layer from it.
   - *Database.* `app.db` is a SQLCipher 4 file (AES-256, HMAC-SHA512 per page, WAL included) under the `db` subkey. Sensitive columns are also sealed with AES-256-GCM under the DEK (`*_enc`).
-  - *Files.* Scratch, plugin source, the browser profile and temp files live in an encrypted volume mounted at `data/volume` under the `volume` subkey: an AES-256 APFS sparse bundle on macOS, gocryptfs (AES-256-GCM) on Linux.
+  - *Files.* Session folders, memory, drafts, the published library, checkpoints, plugin source, the browser profile and temp files live in an encrypted volume mounted at `data/volume` under the `volume` subkey: an AES-256 APFS sparse bundle on macOS, gocryptfs (AES-256-GCM) on Linux. Private threads' session folders are in a second volume at `data/private` under the `private` subkey, mounted only while the Private area is open.
   - *Lock.* The process boots locked and touches no operator data. Unlock opens the workspace (mount, decrypt, migrate, wire; `harness/workspace.py`). Lock closes all of it and then zeroes the key.
   - *Upgrade.* The first open after upgrading encrypts a plaintext database in place, moves plaintext files into the volume, and shreds the originals (`harness/workspace_migration.py`).
   - *Out of scope.* Coding worktrees and the operator's own project folders stay plaintext, as the repositories they check out are.

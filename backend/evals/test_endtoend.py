@@ -10,7 +10,7 @@ turn twice:
 
 Each turn is submitted via ``RunRegistry().submit(...)`` + ``await run.wait()``;
 its event stream is read with ``run.stream.replay()`` to (a) detect whether the
-retrieval tool fired (``memory_recall`` / ``platform_search``, from the
+retrieval tool fired (``platform_search``, from the
 ``tool.*`` events) and (b) capture the final answer text. Scored three ways per
 consumer:
 
