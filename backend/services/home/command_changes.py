@@ -21,7 +21,7 @@ from services.revisions import unified_patch
 
 from .backend import Mount
 from .changes import ChangeLog
-from .checkpoints import CheckpointError, Checkpoints, FileChange
+from .checkpoints import PRIVATE_KEY_PREFIX, CheckpointError, Checkpoints, FileChange
 from .paths import HOME
 
 #: The most of a patch the work log carries; a longer one is cut at a line and says so.
@@ -55,12 +55,13 @@ class CommandBaselines:
         _ = self._trees.pop(key, None)
 
 
-def store_key(mount: Mount) -> str:
+def store_key(store: Checkpoints, mount: Mount) -> str:
     """The checkpoint store a place's snapshots go in."""
     if mount.project_id is not None and ChangeLog.records(mount):
         return mount.project_id
     digest = hashlib.sha256(str(mount.root).encode()).hexdigest()[:16]
-    return f"place-{digest}"
+    prefix = PRIVATE_KEY_PREFIX if store.is_private(mount.root) else "place-"
+    return f"{prefix}{digest}"
 
 
 async def snapshot(store: Checkpoints, mounts: Iterable[Mount]) -> Trees:
@@ -70,7 +71,7 @@ async def snapshot(store: Checkpoints, mounts: Iterable[Mount]) -> Trees:
         if not mount.writable or not mount.root.is_dir():
             continue
         try:
-            trees[mount.root] = await store.tree(store_key(mount), mount.root)
+            trees[mount.root] = await store.tree(store_key(store, mount), mount.root)
         except CheckpointError:
             continue
     return trees
@@ -87,7 +88,7 @@ async def changes_since(
         if old is None or new is None or old == new:
             continue
         try:
-            found = await store.changes_between(store_key(mount), mount.root, old, new)
+            found = await store.changes_between(store_key(store, mount), mount.root, old, new)
         except CheckpointError:
             continue
         place = mount.place.path.removeprefix(f"{HOME}/")

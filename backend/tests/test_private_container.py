@@ -145,14 +145,15 @@ async def test_strays_move_in_at_startup_without_opening_the_area(env: Env):
     assert (env.volume.mountpoint / "sessions" / safe_key(chat)).is_dir()
 
 
-async def test_only_a_private_chat_sees_the_private_sessions(env: Env):
+async def test_no_chat_mounts_the_private_sessions(env: Env):
+    # A private chat reads another one only through `platform_read`, which asks each time.
     await env.area.set_pin(OWNER, PIN)
     ordinary = await env.platform.store.create_conversation(OWNER)
     private = await env.platform.store.create_conversation(OWNER)
     _ = await env.area.set_private(OWNER, private, True)
 
     assert await env.sessions_root(ordinary) == env.scratch.root
-    assert await env.sessions_root(private) == env.volume.mountpoint / "sessions"
+    assert await env.sessions_root(private) == env.scratch.root
 
 
 async def test_the_session_history_is_not_the_agents_to_write(tmp_path: Path):

@@ -9,7 +9,14 @@ from pathlib import Path
 from core.container import ServiceContainer
 from runs import Run, RunStream
 from services.home.backend import Mount
-from services.home.checkpoints import SHARED_STORES, Checkpoints, Turn, TurnChange
+from services.home.checkpoints import (
+    SHARED_STORES,
+    Checkpoints,
+    PrivateStores,
+    Turn,
+    TurnChange,
+)
+from services.home.command_changes import snapshot
 from services.home.paths import DRAFTS, MEMORY, SESSION, Place
 from tools import RunDeps
 from tools.home import checkpoint
@@ -222,3 +229,19 @@ async def test_forgetting_a_conversation_drops_its_turns(tmp_path: Path):
     await store.finish("run-1")
     await store.forget("conv-1")
     assert await store.changes(TURN, PROJECT, root) == []
+
+
+async def test_a_private_chats_folder_is_never_snapshotted_onto_the_main_volume(tmp_path: Path):
+    # The Private area's container isn't mounted here, so its snapshot is skipped rather
+    # than written to the bare mount point or the main volume.
+    volume = tmp_path / "private"
+    session = volume / "sessions" / "s1"
+    session.mkdir(parents=True)
+    _ = (session / "transcript.md").write_text("private words\n")
+    store = Checkpoints(
+        tmp_path / "checkpoints", private=PrivateStores(volume, volume / "sessions")
+    )
+    trees = await snapshot(store, [Mount(SESSION, session, writable=True)])
+    assert trees == {}
+    assert not (tmp_path / "checkpoints").exists()
+    assert not (volume / "checkpoints").exists()

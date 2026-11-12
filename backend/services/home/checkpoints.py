@@ -132,14 +132,41 @@ class _Begun:
     root: Path
 
 
-class Checkpoints:
-    """The snapshot stores, one per project, under ``store_dir``."""
+#: The store key prefix of a place in the Private area's container.
+PRIVATE_KEY_PREFIX = "private-"
 
-    def __init__(self, store_dir: Path, *, max_file_bytes: int = MAX_KEPT_BYTES) -> None:
+
+@dataclass(frozen=True, slots=True)
+class PrivateStores:
+    """Where a private place's snapshots go: inside the Private area's container, so
+    nothing of a private chat is written to the main volume."""
+
+    #: The container's mount point; its stores are touched only while it is mounted.
+    volume: Path
+    #: The folder holding private chats' session folders.
+    sessions: Path
+
+
+class Checkpoints:
+    """The snapshot stores, one per project or place, under ``store_dir``; a private
+    place's under the Private area's container."""
+
+    def __init__(
+        self,
+        store_dir: Path,
+        *,
+        max_file_bytes: int = MAX_KEPT_BYTES,
+        private: PrivateStores | None = None,
+    ) -> None:
         self._dir: Path = store_dir
         self._max: int = max_file_bytes
+        self._private: PrivateStores | None = private
         self._locks: dict[str, asyncio.Lock] = {}
         self._begun: dict[str, set[_Begun]] = {}
+
+    def is_private(self, root: Path) -> bool:
+        """Whether ``root`` is a place in the Private area's container."""
+        return self._private is not None and root.is_relative_to(self._private.sessions)
 
     async def begin(self, run_id: str, turn: Turn, project_id: str, root: Path) -> None:
         """Snapshot ``root`` as ``turn``'s ``before`` unless the turn already has one, and
@@ -199,19 +226,36 @@ class Checkpoints:
         return report
 
     async def forget(self, conversation_id: str) -> None:
-        """Drop a deleted conversation's snapshots from every store."""
+        """Drop a deleted conversation's snapshots from every store, and the file contents
+        only they held. Unreferenced objects younger than an hour stay: a command's
+        before-and-after trees are held that way while it runs."""
         prefix = f"refs/turns/{_REF_UNSAFE.sub('_', conversation_id)}/"
-        for store in self._dir.glob("*.git") if self._dir.is_dir() else ():
+        for store in self._all_stores():
             async with self._lock(store.stem):
                 out = await self._git(store, None, "for-each-ref", "--format=%(refname)", prefix)
-                for ref in out.decode().split():
+                refs = out.decode().split()
+                for ref in refs:
                     _ = await self._git(store, None, "update-ref", "-d", ref)
+                if refs:
+                    _ = await self._git(store, None, "prune", "--expire=1.hour.ago")
+
+    def _all_stores(self) -> list[Path]:
+        folders = [self._dir]
+        if self._private is not None and os.path.ismount(self._private.volume):
+            folders.append(self._private.volume / "checkpoints")
+        return [store for folder in folders if folder.is_dir() for store in folder.glob("*.git")]
 
     def _lock(self, project_id: str) -> asyncio.Lock:
         return self._locks.setdefault(project_id, asyncio.Lock())
 
     def _path(self, project_id: str) -> Path:
-        return self._dir / f"{_REF_UNSAFE.sub('_', project_id)}.git"
+        name = f"{_REF_UNSAFE.sub('_', project_id)}.git"
+        if project_id.startswith(PRIVATE_KEY_PREFIX):
+            if self._private is None or not os.path.ismount(self._private.volume):
+                # Never onto the bare mount point, which is the main disk while closed.
+                raise CheckpointError("the Private area is closed")
+            return self._private.volume / "checkpoints" / name
+        return self._dir / name
 
     async def _store(self, project_id: str) -> Path:
         store = self._path(project_id)

@@ -40,6 +40,7 @@ from services.commands.spec import Invocation
 from services.conversation_view import estimate_tokens
 from services.conversations import ConversationBinding, ConversationStore
 from services.home.scratch import ScratchDirs
+from services.private_area import PrivateArea
 from services.projects import ProjectStore, WorktreeManager
 from services.uploads import UploadStore
 from services.workspace import resolve_workspace
@@ -95,6 +96,13 @@ class TurnSetup:
     # `finally` can always call `reap_title(setup.title_namer)`
     title_ctx: TitleContext | None = None
     title_namer: Namer | None = None
+
+
+async def _is_private(caps: ServiceContainer, conversation_id: str | None) -> bool:
+    area = caps.get_optional(PrivateArea)
+    if area is None or not conversation_id:
+        return False
+    return await area.is_private(conversation_id)
 
 
 def record_prompt(
@@ -271,12 +279,26 @@ async def prepare_turn(
         )
 
     if attachment_ids and prompt is not None and uploads is not None:
+        staged_in = workspace
+        if binding.project_id and await _is_private(caps, conversation_id):
+            # A private chat's files stay in its own session folder, in the private
+            # container, never in the project folder every chat of the project reads.
+            staged_in = await resolve_workspace(
+                project_id=None,
+                worktree=False,
+                conversation_id=conversation_id,
+                workspace_key=workspace_key or default_workspace_key(conversation_id, run),
+                owner_id=run.owner_id,
+                scratch=caps.get_optional(ScratchDirs),
+                projects=None,
+                worktrees=None,
+            )
         resolved = await resolve_attachments(
             uploads,
             run.owner_id,
             attachment_ids,
             vision=vision,
-            workspace=workspace,
+            workspace=staged_in,
         )
         # Only build a multimodal prompt when something actually resolved — else leave
         # the plain string, so an all-deleted-ids turn doesn't persist as a bare list

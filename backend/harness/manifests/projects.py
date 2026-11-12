@@ -25,7 +25,7 @@ from routes import worktrees as worktree_routes
 from routes.deps import OPERATOR_ID
 from runs import Run
 from services.home.changes import ThreadChanges
-from services.home.checkpoints import Checkpoints
+from services.home.checkpoints import Checkpoints, PrivateStores
 from services.home.command_changes import CommandBaselines
 from services.home.leases import WriteLeases
 from services.home.reads import FileReads
@@ -44,7 +44,10 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     worktrees = WorktreeManager(ctx.settings.worktrees_dir)
     leases = WriteLeases(ctx.engine, ttl_s=ctx.settings.approval_grant_ttl_s)
     changes = ThreadChanges(ctx.engine, ctx.vault)
-    checkpoints = Checkpoints(ctx.settings.volume_dir / "checkpoints")
+    checkpoints = Checkpoints(
+        ctx.settings.volume_dir / "checkpoints",
+        private=PrivateStores(ctx.settings.private_volume_dir, ctx.settings.private_sessions_dir),
+    )
     reads = FileReads()
     baselines = CommandBaselines()
 
