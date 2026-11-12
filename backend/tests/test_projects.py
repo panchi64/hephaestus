@@ -102,6 +102,9 @@ class TestCatalog:
         for root in (data, data / "volume", data.parent):
             with pytest.raises(InvalidInputError, match="Hephaestus's own data"):
                 _ = await store.create("operator", "x", str(root))
+        # The same folder spelled in other case, which a case-insensitive disk opens.
+        with pytest.raises(InvalidInputError):
+            _ = await store.create("operator", "x", str(data.parent / "DATA" / "Volume"))
 
     async def test_another_owners_project_is_not_found(self, tmp_path: Path):
         store = await _store(tmp_path)

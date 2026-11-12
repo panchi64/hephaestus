@@ -50,6 +50,13 @@ _SLUG_ATTEMPTS = 3
 _DROPPED_WITH_PROJECT = (ThreadWorktree, ThreadChange)
 
 
+def _nests(inner: Path, outer: Path) -> bool:
+    """Whether ``inner`` is ``outer`` or inside it, ignoring case: the operator's disk is
+    case-insensitive, so a differently cased spelling is the same folder."""
+    parts, prefix = [p.casefold() for p in inner.parts], [p.casefold() for p in outer.parts]
+    return parts[: len(prefix)] == prefix
+
+
 def scoped_tables() -> list[Table]:
     """Every table whose rows are unfiled when their project is deleted.
 
@@ -247,7 +254,7 @@ class ProjectStore:
             raise InvalidInputError(f"no such directory: {root}")
         resolved = root.resolve()
         data = self._data_dir
-        if data is not None and (resolved.is_relative_to(data) or data.is_relative_to(resolved)):
+        if data is not None and (_nests(resolved, data) or _nests(data, resolved)):
             # Its files would reach the agent's computer, the vault and Private area with them.
             raise InvalidInputError(
                 f"{resolved} holds Hephaestus's own data, so it can't be a project"
