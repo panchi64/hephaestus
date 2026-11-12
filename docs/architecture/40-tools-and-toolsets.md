@@ -83,7 +83,7 @@ A mount is the operator's folder itself, never a copy (`staged=False`, pinned by
 
 **File operations the backend makes in VM-writable folders follow no link.** Every read, write, listing, stat, removal and move there goes through `services/home/within.py`, which opens each folder from the one before with `O_NOFOLLOW` and refuses anything but a regular file at the leaf. A link the agent plants, or swaps in between two calls, can't point a host-side operation at the operator's files, and a FIFO can't hang one.
 
-**Previews are walled off.** A dev server's page is served under a CSP sandbox with `connect-src`, `form-action` and `frame-src` limited to its own origin, and no popups (`routes/previews.py`). The app's own CSP limits `frame-src` to the frontend and API origins, so a framed preview or plugin window can't navigate itself to another site.
+**Previews are walled off.** A dev server's page is served under a CSP sandbox with `connect-src`, `form-action` and `frame-src` limited to its own origin, and no popups (`routes/previews.py`). The app's own CSP limits `frame-src` to the frontend and API origins and `blob:`, so a framed preview or plugin window can't navigate itself to another site. An HTML view is framed from a blob, which would run under the app's policy, so each one is sealed with its own meta CSP that allows its scripts and styles and no requests, forms or frames (`frontend/src/lib/api/sealHtml.ts`).
 
 ---
 
@@ -170,6 +170,8 @@ Memory, skills, agents, plugins and routines are files the agent reads where it 
 - **A worktree shares the operator's refs.** A worktree thread can move or delete local branches through the writable `refs/`; put-back restores files, not refs.
 - **Project skills load from the project.** An agent-written `.claude/skills/*` in a writable project loads as a project skill in later turns.
 - **A preview in its own tab is outside the app's CSP.** Opened as a top-level page, it can navigate itself away.
+- **WebRTC is not fully closed.** Previews and HTML views carry `webrtc 'block'`, which only some browsers enforce; elsewhere a page's script can still reach a STUN/TURN host.
+- **Markdown images load unasked.** An image in the agent's answer is fetched through `/media/remote-image` as it renders, so its URL can carry data to the image's host (`services/webimage.py`).
 - **`host_open` checks, then opens.** The operator's launcher reopens the path after the no-link check, so a link swapped in at that instant can redirect which file opens (never what is written).
 - **Pending private forgets live in memory.** Forgetting a private conversation while the area is closed prunes its store at the next open; a restart in between leaves those objects until the next forget.
 

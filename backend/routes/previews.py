@@ -72,7 +72,8 @@ _STRIP_RESPONSE = _HOP_BY_HOP | {
 _PREVIEW_POLICY = (
     "sandbox allow-scripts allow-forms allow-modals allow-downloads; "
     "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; "
-    "connect-src 'self'; form-action 'self'; frame-src 'self'; base-uri 'self'"
+    "connect-src 'self'; form-action 'self'; frame-src 'self'; base-uri 'self'; "
+    "webrtc 'block'"
 )
 
 

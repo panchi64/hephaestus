@@ -1,14 +1,19 @@
 /**
  * The policy an agent-written HTML page runs under when the app frames it from a blob.
  * A blob document inherits the app's own policy, which only limits framing, so without
- * this a page could send what it shows to any host. It runs its own scripts and styles
- * and reaches nothing: no requests, forms, frames or base rewrites.
+ * this a page could send what it shows to any host. It runs its own scripts and styles,
+ * with no requests, forms, frames or base rewrites. WebRTC is blocked only where the
+ * browser knows `webrtc` (see the accepted risks in the tools doc).
  */
 export const VIEW_POLICY =
   "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob: data:; " +
   "style-src 'unsafe-inline' blob: data:; img-src blob: data:; font-src blob: data:; " +
   "media-src blob: data:; connect-src 'none'; form-action 'none'; frame-src 'none'; " +
-  "base-uri 'none'";
+  "base-uri 'none'; webrtc 'block'";
+
+/** The type a sealed page is framed as: the policy is an HTML meta tag, which an XML
+ *  parser (XHTML) wouldn't treat as one. */
+export const SEALED_TYPE = "text/html";
 
 const DOCTYPE = /^\s*<!doctype[^>]*>/i;
 
