@@ -90,6 +90,8 @@ class StoreCore:
     ) -> None:
         self._engine: Engine = engine
         self._vault: Vault = vault
+        #: Called with a conversation and its new level whenever the level is set.
+        self._level_listeners: list[Callable[[str, str], None]] = []
         # Embeds each persisted turn for cross-chat semantic search. Best-effort: without
         # one, messages persist without a vector and recall falls back to keyword.
         self._embedder: Embedder | None = embedder

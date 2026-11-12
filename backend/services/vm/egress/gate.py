@@ -27,7 +27,7 @@ import logging
 import secrets
 import ssl
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal, cast
 
 import h11
@@ -35,6 +35,7 @@ import smol
 import truststore
 
 from services.egress import domain_covers
+from services.workspace import DELEGATION_SEP
 
 from .ca import ALPN, EgressCA
 from .classify import RequestHead, upload_reason
@@ -124,6 +125,8 @@ class EgressGate:
         self._address_allowed: Callable[[Address], bool] = address_allowed
         self._web_ports: Mapping[int, Literal["http", "https"]] = web_ports
         self._machines: dict[str, _Machine] = {}
+        #: Threads that left Full since a run there started at it.
+        self._below_full: set[str] = set()
 
     @property
     def ca_pem(self) -> str:
@@ -140,14 +143,30 @@ class EgressGate:
 
         server = await asyncio.start_server(accept, "127.0.0.1", 0)
         _, port = cast(tuple[str, int], server.sockets[0].getsockname())
-        self._machines[key] = _Machine(token=token, server=server, rules=rules)
+        self._machines[key] = _Machine(token=token, server=server, rules=self._capped(key, rules))
         return smol.EgressInterceptor(f"127.0.0.1:{port}", token.hex())
 
     def update(self, key: str, rules: EgressRules) -> None:
         """Apply ``rules`` to ``key``'s machine from its next request on."""
         machine = self._machines.get(key)
         if machine is not None:
-            machine.rules = rules
+            machine.rules = self._capped(key, rules)
+
+    def leave_full(self, thread: str) -> None:
+        """``thread`` left Full: uploads stop passing unasked from its machines (its own,
+        and a delegated agent's keyed under it) from their next request on, whatever level
+        a run still in flight there started at, until the thread is at Full again."""
+        self._below_full.add(thread)
+        for key, machine in self._machines.items():
+            machine.rules = self._capped(key, machine.rules)
+
+    def enter_full(self, thread: str) -> None:
+        self._below_full.discard(thread)
+
+    def _capped(self, key: str, rules: EgressRules) -> EgressRules:
+        if rules.uploads_free and key.partition(DELEGATION_SEP)[0] in self._below_full:
+            return replace(rules, uploads_free=False)
+        return rules
 
     async def close(self, key: str) -> None:
         machine = self._machines.pop(key, None)

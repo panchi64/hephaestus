@@ -198,6 +198,14 @@ async def wire_workspace(
     )
     upload_grants = UploadGrants()
     gate = EgressGate(upload_grants)
+    # A thread's machine is keyed by the thread; leaving Full closes what it left running.
+    state.conversations.on_level_change(
+        lambda conversation_id, level: (
+            gate.enter_full(conversation_id)
+            if level == "full"
+            else gate.leave_full(conversation_id)
+        )
+    )
     # Registered before the machines, so it stops after them: no machine outlives its gate.
     lifecycle.on_stop("egress-gate", gate.stop)
     machines = (

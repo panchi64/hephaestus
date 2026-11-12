@@ -4,6 +4,7 @@ compaction override and context overhead.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import override
 
@@ -239,7 +240,14 @@ class MetadataMixin(StoreCore):
                 conversation.permission_level = resolved
 
         await in_session(self._engine, work)
+        for listener in self._level_listeners:
+            listener(conversation_id, resolved)
         return resolved
+
+    def on_level_change(self, listener: Callable[[str, str], None]) -> None:
+        """Call ``listener`` with a thread and its new level each time the level is set,
+        for what was granted at the old level and is still running (the egress gate)."""
+        self._level_listeners.append(listener)
 
     async def set_effort(self, conversation_id: str, effort: str | None) -> None:
         """Run this thread's chat turns at ``effort`` from its next turn; None falls back to

@@ -182,6 +182,18 @@ class TestUploads:
         rig.rules(uploads_free=True)
         assert (await rig.request(POST)).endswith(b"ok")
 
+    async def test_leaving_full_stops_uploads_at_once_and_after(self, rig: Rig):
+        # A background uploader started at Full must not keep sending after the switch, nor
+        # a run still at Full (a sub-agent's) reopen it with its next command.
+        rig.rules(uploads_free=True)
+        rig.gate.leave_full(KEY)
+        assert (await rig.request(POST)).startswith(b"HTTP/1.1 403")
+        rig.rules(uploads_free=True)
+        assert (await rig.request(POST)).startswith(b"HTTP/1.1 403")
+        rig.gate.enter_full(KEY)
+        rig.rules(uploads_free=True)
+        assert (await rig.request(POST)).endswith(b"ok")
+
     async def test_a_git_push_stops_at_its_ref_advertisement(self, rig: Rig):
         push = f"GET /o/r/info/refs?service=git-receive-pack HTTP/1.1\r\nhost: {HOST}\r\n\r\n"
         assert (await rig.request(push.encode())).startswith(b"HTTP/1.1 403")
