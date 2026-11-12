@@ -168,6 +168,23 @@ async def test_proxied_html_is_sandboxed_by_csp_not_by_the_client():
             assert resp.headers["x-content-type-options"] == "nosniff"
 
 
+async def test_a_preview_page_can_send_nothing_off_its_own_origin():
+    # The page runs in the operator's browser, outside the VM's egress gate.
+    record: dict[str, str | None] = {}
+    with _http_upstream(record) as port:
+        async with client_app() as (client, app):
+            app_state(app).previews = _previews("tok", port)
+            resp = await client.get("/previews/tok/index.html")
+            directives = {
+                d.strip().split(" ", 1)[0]: d.strip()
+                for d in resp.headers["content-security-policy"].split(";")
+            }
+            assert directives["connect-src"] == "connect-src 'self'"
+            assert directives["form-action"] == "form-action 'self'"
+            assert directives["default-src"].startswith("default-src 'self'")
+            assert "allow-popups" not in directives["sandbox"]
+
+
 async def test_upstream_cannot_weaken_the_preview_sandbox():
     # A dev server that sets its own permissive CSP must not be able to relax ours:
     # the upstream header is stripped, never merged.

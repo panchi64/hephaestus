@@ -1,6 +1,11 @@
 // @refresh reload
 import { createHandler, StartServer } from "@solidjs/start/server";
+import { API_BASE } from "~/lib/config";
 import { NO_FLASH_SCRIPT } from "~/ui/theme/no-flash";
+
+// A framed preview or plugin window can't navigate itself to another site with what it
+// read in the URL: frame-src governs a frame's own navigations too.
+const FRAME_POLICY = `frame-src 'self' ${new URL(API_BASE).origin}`;
 
 export default createHandler(() => (
   <StartServer
@@ -9,6 +14,7 @@ export default createHandler(() => (
         <head>
           <meta charset="utf-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1" />
+          <meta http-equiv="content-security-policy" content={FRAME_POLICY} />
           <title>Hephaestus</title>
           <link rel="icon" href="/favicon.ico" sizes="32x32" />
           <link rel="icon" href="/favicon.svg" type="image/svg+xml" />

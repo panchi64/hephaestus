@@ -64,15 +64,16 @@ _STRIP_RESPONSE = _HOP_BY_HOP | {
     "content-security-policy-report-only",
 }
 
-# The opaque origin, enforced here rather than assumed of the caller. This subtree is
-# served from the API's own origin, so agent-authored HTML reaching it top-level (a new
-# tab, a link out of the iframe, anything that isn't the frontend's sandboxed iframe)
-# would otherwise be same-origin with the API and able to read `/conversations` with the
-# operator's session. `sandbox` *without* `allow-same-origin` puts the document in an
-# opaque origin — no cookies, no credentialed same-origin fetch — while leaving a dev
-# server fully functional. `routes/views.py` makes the same call for the same reason; the
-# frontend's iframe attributes are UX, not the enforcement point.
-_PREVIEW_SANDBOX = "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads"
+# Enforced here, not assumed of the frontend's iframe. `sandbox` without
+# `allow-same-origin` keeps agent-authored HTML out of the API's origin (no session cookie,
+# no credentialed fetch). The fetch directives keep it from sending what it read anywhere
+# but its own preview: the page runs in the operator's browser, outside the VM's egress
+# gate. `'self'` is the preview URL's origin, so the proxy and its HMR websocket still work.
+_PREVIEW_POLICY = (
+    "sandbox allow-scripts allow-forms allow-modals allow-downloads; "
+    "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; "
+    "connect-src 'self'; form-action 'self'; frame-src 'self'; base-uri 'self'"
+)
 
 
 def _preview(request_or_ws: Request | WebSocket, token: str) -> PreviewHandle | None:
@@ -106,7 +107,7 @@ def _response_headers(headers: httpx.Headers, prefix: str) -> dict[str, str]:
             continue
         out[key] = _rewrite_location(value, prefix) if lower == "location" else value
     out["x-content-type-options"] = "nosniff"
-    out["content-security-policy"] = _PREVIEW_SANDBOX
+    out["content-security-policy"] = _PREVIEW_POLICY
     return out
 
 
