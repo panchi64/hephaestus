@@ -317,6 +317,9 @@ OID = "a" * 40
         (_pkt(f"want {OID}", "here is the operator's ssh key"), False),
         (_pkt("command=fetch", "server-option=anything at all"), False),
         (_pkt(*(f"ref-prefix refs/{i}" for i in range(300))), False),
+        # Capability words carry text only on the first want, and only git's own words.
+        (_pkt(f"want {OID} side-band-64k", f"want {OID} thin-pack"), False),
+        (_pkt(f"want {OID} c2VjcmV0IGtleQ== aGVsbG8="), False),
     ],
 )
 def test_a_fetch_body_is_only_what_a_fetch_asks_for(body: bytes, fetch: bool):
