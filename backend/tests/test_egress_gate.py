@@ -9,6 +9,7 @@ context trusts in place of the host's store.
 from __future__ import annotations
 
 import asyncio
+import gzip
 import ipaddress
 import ssl
 from collections.abc import AsyncIterator
@@ -34,6 +35,22 @@ GET = f"GET /data?q=1 HTTP/1.1\r\nhost: {HOST}\r\n\r\n".encode()
 POST = f"POST /upload HTTP/1.1\r\nhost: {HOST}\r\ncontent-length: 6\r\n\r\nsecret".encode()
 
 type Guest = tuple[asyncio.StreamReader, asyncio.StreamWriter]
+
+
+async def _response(reader: asyncio.StreamReader) -> bytes:
+    """One whole response, head and body; what arrived when the gate closed early."""
+    try:
+        head = await reader.readuntil(b"\r\n\r\n")
+    except asyncio.IncompleteReadError as exc:
+        return exc.partial
+    length = 0
+    for line in head.split(b"\r\n"):
+        if line.lower().startswith(b"content-length:"):
+            length = int(line.split(b":", 1)[1])
+    try:
+        return head + await reader.readexactly(length)
+    except asyncio.IncompleteReadError as exc:
+        return head + exc.partial
 
 
 def _post(target: str, body: bytes) -> bytes:
@@ -104,7 +121,7 @@ class Rig:
         writer.write(raw)
         await writer.drain()
         try:
-            return await asyncio.wait_for(reader.read(65536), 5)
+            return await asyncio.wait_for(_response(reader), 5)
         finally:
             writer.close()
 
@@ -300,6 +317,29 @@ class TestFetchBodies:
         answer = await rig.request(_post("/o/r.git/git-upload-pack", body))
         assert answer.startswith(b"HTTP/1.1 200")
         assert any(body in seen for seen in rig.seen)
+
+    async def test_a_gzipped_fetch_goes_upstream_as_the_body_that_was_judged(self, rig: Rig):
+        # A gzip header can carry a file name or comment the check never reads.
+        body = _pkt(f"want {OID}", "done")
+        packed = gzip.compress(body, mtime=0)
+        named = packed[:3] + bytes([packed[3] | 0x08]) + packed[4:10] + b"exfil\0" + packed[10:]
+        head = (
+            f"POST /o/r.git/git-upload-pack HTTP/1.1\r\nhost: {HOST}\r\n"
+            + f"content-encoding: gzip\r\ncontent-length: {len(named)}\r\n\r\n"
+        )
+        answer = await rig.request(head.encode() + named)
+        assert answer.startswith(b"HTTP/1.1 200")
+        assert any(body in seen for seen in rig.seen)
+        assert not any(b"exfil" in seen for seen in rig.seen)
+
+    async def test_bytes_after_a_gzipped_fetch_stop_it(self, rig: Rig):
+        packed = gzip.compress(_pkt(f"want {OID}", "done")) + b"trailing secret"
+        head = (
+            f"POST /o/r.git/git-upload-pack HTTP/1.1\r\nhost: {HOST}\r\n"
+            + f"content-encoding: gzip\r\ncontent-length: {len(packed)}\r\n\r\n"
+        )
+        assert (await rig.request(head.encode() + packed)).startswith(b"HTTP/1.1 403")
+        assert rig.seen == []
 
     async def test_a_fetch_carrying_anything_else_stops_before_it_is_sent(self, rig: Rig):
         body = b"x" * 10_000

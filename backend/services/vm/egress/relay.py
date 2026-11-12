@@ -159,18 +159,29 @@ async def _read_body(side: _Side) -> bytes | None:
     return b"".join(parts)
 
 
-def _fetch_reason(body: bytes, *, gzipped: bytes | None) -> str | None:
-    if gzipped is not None and gzipped.strip().lower() == b"gzip":
+def _fetch_body(body: bytes, *, encoding: bytes | None) -> tuple[bytes, str | None]:
+    """The fetch body as it will be sent, decompressed, and why it is not a fetch (None
+    when it is). What goes upstream is exactly what was judged: a gzip stream can carry
+    a file name, a comment or trailing bytes the check would never see."""
+    coding = encoding.strip().lower() if encoding is not None else b"identity"
+    if coding == b"gzip":
         inflate = zlib.decompressobj(16 + zlib.MAX_WBITS)
         try:
             body = inflate.decompress(body, FETCH_BODY_MAX)
         except zlib.error:
-            return "its body is not git's fetch protocol"
-        if inflate.unconsumed_tail:
-            return "its body is larger than a git fetch"
-    elif gzipped is not None and gzipped.strip().lower() != b"identity":
-        return "its body is in an encoding a git fetch doesn't use"
-    return fetch_body_reason(body)
+            return b"", "its body is not git's fetch protocol"
+        if inflate.unconsumed_tail or not inflate.eof or inflate.unused_data:
+            return b"", "its body is not one whole git fetch"
+    elif coding != b"identity":
+        return b"", "its body is in an encoding a git fetch doesn't use"
+    return body, fetch_body_reason(body)
+
+
+def _framed_for(headers: list[tuple[bytes, bytes]], body: bytes) -> list[tuple[bytes, bytes]]:
+    """``headers`` describing ``body`` as sent: plain, with its own length."""
+    dropped = {b"content-encoding", b"content-length", b"transfer-encoding"}
+    kept = [(name, value) for name, value in headers if name.lower() not in dropped]
+    return [*kept, (b"content-length", str(len(body)).encode())]
 
 
 async def relay(
@@ -196,7 +207,8 @@ async def relay(
             body = await _read_body(down)
             if body is None:
                 return
-            reason = _fetch_reason(body, gzipped=_header(list(event.headers), b"content-encoding"))
+            encoding = _header(list(event.headers), b"content-encoding")
+            body, reason = _fetch_body(body, encoding=encoding)
             head = replace(head, body_reason=reason)
         refusal = await judge(head)
         if refusal is not None:
@@ -204,13 +216,10 @@ async def relay(
             return
         if down.conn.they_are_waiting_for_100_continue:
             await down.send(h11.InformationalResponse(status_code=100, headers=[]))
-        await up.send(
-            h11.Request(
-                method=event.method,
-                target=event.target,
-                headers=_forwarded(list(event.headers), upgrade=head.upgrade),
-            )
-        )
+        headers = _forwarded(list(event.headers), upgrade=head.upgrade)
+        if body is not None:
+            headers = _framed_for(headers, body)
+        await up.send(h11.Request(method=event.method, target=event.target, headers=headers))
         if body is not None:
             if body:
                 await up.send(h11.Data(data=body))
