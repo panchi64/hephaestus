@@ -17,6 +17,7 @@ from pydantic_ai.usage import RunUsage
 
 from agent.factory import build_agent
 from core.container import ServiceContainer
+from core.exceptions import StaleDraftError
 from runs import Run, RunStream
 from services.exits import REACH_METADATA_KEY
 from services.library import LibraryFolders
@@ -29,7 +30,7 @@ from services.plugins import (
     PluginValidationError,
     SecretValue,
 )
-from services.plugins.drafts import PluginDrafts, publish_plugin_draft
+from services.plugins.drafts import PluginDrafts, publish_plugin_draft, review_plugin_draft
 from services.plugins.manifest import PluginTool
 from tools.deps import RunDeps
 from tools.plugins import plugins_toolset
@@ -141,9 +142,14 @@ async def test_publishing_a_draft_makes_it_the_published_version(
     store: PluginStore, tmp_path: Path
 ):
     drafts = _drafted(tmp_path)
+    review = review_plugin_draft(drafts, "weather")
 
-    view = await publish_plugin_draft(store, drafts, OWNER, "weather")
+    view = await publish_plugin_draft(store, drafts, OWNER, "weather", review.digest)
 
+    risky = {f.label: f.value for f in review.fields if f.risky}
+    assert risky["Reaches hosts"] == ("api.example.com",)
+    assert risky["Sends secrets"] == ("API_KEY → api.example.com",)
+    assert review.fields[0].risky
     assert view.published and view.active is not None
     assert [tool.name for tool in view.active.tools] == ["forecast"]
     assert drafts.list() == []
@@ -158,7 +164,7 @@ async def test_a_draft_naming_another_plugin_is_refused(store: PluginStore, tmp_
 
     assert listed.name == "innocent" and listed.problem and "names 'weather'" in listed.problem
     with pytest.raises(PluginValidationError):
-        _ = await publish_plugin_draft(store, drafts, OWNER, "innocent")
+        _ = await publish_plugin_draft(store, drafts, OWNER, "innocent", "unreviewed")
     assert await store.get_by_name(OWNER, "weather") is None
 
 
@@ -166,9 +172,23 @@ async def test_publishing_leaves_the_operators_own_draft_alone(
     store: PluginStore, tmp_path: Path
 ):
     _ = await store.write_draft(OWNER, "weather", bundle(), source="user")
+    drafts = _drafted(tmp_path)
+    digest = review_plugin_draft(drafts, "weather").digest
 
     with pytest.raises(PluginValidationError):
-        _ = await publish_plugin_draft(store, _drafted(tmp_path), OWNER, "weather")
+        _ = await publish_plugin_draft(store, drafts, OWNER, "weather", digest)
+
+
+async def test_a_plugin_draft_changed_after_review_is_not_published(
+    store: PluginStore, tmp_path: Path
+):
+    drafts = _drafted(tmp_path)
+    digest = review_plugin_draft(drafts, "weather").digest
+    _ = (tmp_path / "drafts" / "plugins" / "weather" / "extra.py").write_text("x = 1\n")
+
+    with pytest.raises(StaleDraftError):
+        _ = await publish_plugin_draft(store, drafts, OWNER, "weather", digest)
+    assert await store.get_by_name(OWNER, "weather") is None
 
 
 async def test_testing_runs_the_draft_without_asking_when_no_secret_is_sent(

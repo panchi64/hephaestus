@@ -13,6 +13,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from core.exceptions import NotFoundError, PluginValidationError
+from services.draft_review import (
+    DraftReview,
+    ReviewField,
+    draft_digest,
+    ordered,
+    require_digest,
+)
 from services.library import FolderDrafts, LibraryFolders, LibraryWriter, sync_tree
 from services.plugins.manifest import BUNDLE_MAX_BYTES, PluginManifest, validate_files
 from services.plugins.store import PluginStore, PluginView
@@ -78,16 +85,46 @@ class PluginDrafts:
         self._folders.discard(name)
 
 
+def review_plugin_draft(drafts: PluginDrafts, name: str) -> DraftReview:
+    """The draft ``name`` as the operator reviews it before publishing.
+
+    Raises:
+        NotFoundError: there is no such draft.
+        PluginValidationError: it is no valid plugin, or names another.
+    """
+    manifest, files = drafts.checked(name)
+    fields = [ReviewField("Description", manifest.description)]
+    if manifest.egress:
+        fields.append(ReviewField("Reaches hosts", manifest.egress, risky=True))
+    if manifest.secrets:
+        sent = tuple(f"{secret} → {host}" for secret, host in sorted(manifest.secrets.items()))
+        fields.append(ReviewField("Sends secrets", sent, risky=True))
+    unasked = tuple(tool.name for tool in manifest.tools if tool.sensitivity == "read")
+    if unasked:
+        fields.append(ReviewField("Tools that run without asking", unasked, risky=True))
+    if manifest.tools:
+        tools = tuple(f"{tool.name} ({tool.sensitivity})" for tool in manifest.tools)
+        fields.append(ReviewField("Tools", tools))
+    for key, items in manifest.described().items():
+        names = tuple(str(item.get("name") or item.get("id") or key) for item in items)
+        fields.append(ReviewField(f"Contributes {key}", names))
+    return DraftReview(
+        name, draft_digest(files), ordered(fields), manifest.description, tuple(sorted(files))
+    )
+
+
 async def publish_plugin_draft(
-    store: PluginStore, drafts: PluginDrafts, owner_id: str, name: str
+    store: PluginStore, drafts: PluginDrafts, owner_id: str, name: str, digest: str
 ) -> PluginView:
     """Publish the draft ``name`` as that plugin's version, and remove the draft.
 
     Raises:
+        StaleDraftError: the draft is no longer the one reviewed under ``digest``.
         PluginValidationError: the draft is no valid plugin, names another, or the plugin
             holds a draft of the operator's own that publishing would overwrite.
     """
     manifest, files = await asyncio.to_thread(drafts.checked, name)
+    require_digest(name, draft_digest(files), digest)
     existing = await store.get_by_name(owner_id, manifest.name)
     changes: dict[str, bytes | None] = dict(files)
     if existing is not None:

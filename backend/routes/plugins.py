@@ -18,10 +18,11 @@ from pydantic import BaseModel
 
 from routes import deps
 from routes.deps import OPERATOR_ID
+from routes.draft_review import DraftReviewOut, PublishDraftIn, review_out
 from routes.revisions import add_revision_routes
 from services.plugins import PluginManifest, PluginSecretStore, PluginView
 from services.plugins.contributions.base import Described
-from services.plugins.drafts import publish_plugin_draft
+from services.plugins.drafts import publish_plugin_draft, review_plugin_draft
 from services.plugins.manifest import BUNDLE_MAX_BYTES, validate_path
 
 router = APIRouter(prefix="/plugins", tags=["plugins"])
@@ -102,12 +103,20 @@ async def list_plugin_drafts(request: Request) -> list[PluginDraftOut]:
     ]
 
 
+@router.get("/drafts/{name}", response_model=DraftReviewOut)
+async def review_plugin_draft_route(request: Request, name: str) -> DraftReviewOut:
+    review = await asyncio.to_thread(review_plugin_draft, deps.plugin_drafts(request), name)
+    return review_out(review)
+
+
 @router.post("/drafts/{name}/publish", response_model=PluginOut)
-async def publish_plugin_draft_route(request: Request, name: str) -> PluginOut:
+async def publish_plugin_draft_route(
+    request: Request, name: str, body: PublishDraftIn
+) -> PluginOut:
     """Publish what the agent drafted as that plugin's version. The operator's act: until
     now its code ran only in a test."""
     view = await publish_plugin_draft(
-        deps.plugins(request), deps.plugin_drafts(request), OPERATOR_ID, name
+        deps.plugins(request), deps.plugin_drafts(request), OPERATOR_ID, name, body.digest
     )
     return _out(view)
 

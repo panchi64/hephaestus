@@ -21,7 +21,7 @@ from pydantic_ai.usage import RunUsage
 
 from core.container import ServiceContainer
 from core.db import init_db, make_engine
-from core.exceptions import InvalidInputError, RoutineValidationError
+from core.exceptions import InvalidInputError, RoutineValidationError, StaleDraftError
 from core.vault import Vault
 from plugins.routines.scheduler import ScheduledTaskView, SchedulerService, TaskRunResult
 from plugins.routines.services import (
@@ -39,12 +39,14 @@ from plugins.routines.services.files import (
     RoutineDraftText,
     parse_routine_draft,
     publish_routine_draft,
+    review_routine_draft,
     routine_library,
 )
 from plugins.routines.tools import routines_toolset
 from routes.deps import app_state
 from runs import Run, RunStream
 from services.agents import AgentCatalog
+from services.draft_review import text_digest
 from services.library import LibraryFolders
 from services.settings_store import SettingsStore
 from tools.deps import RunDeps
@@ -241,9 +243,13 @@ def _drafts(tmp_path: Path, **files: str) -> RoutineDrafts:
 async def test_publishing_a_draft_adds_an_approved_routine(store: RoutineStore, tmp_path: Path):
     drafts = _drafts(tmp_path, brief=DRAFT)
     [listed] = drafts.list()
+    review = review_routine_draft(drafts, "brief")
 
-    routine = await publish_routine_draft(store, drafts, OWNER, "brief")
+    routine = await publish_routine_draft(store, drafts, OWNER, "brief", review.digest)
 
+    assert [(f.label, f.value) for f in review.fields if f.risky] == [
+        ("Runs without asking", ("web_search",))
+    ]
     assert listed.problem is None and listed.description == ("Morning brief · cron 0 9 * * 1-5 UTC")
     assert (routine.approved, routine.agent_name, routine.pre_authorized) == (
         True,
@@ -258,8 +264,10 @@ async def test_a_draft_carrying_an_id_rewrites_that_routine(store: RoutineStore,
     drafts = _drafts(tmp_path, brief=DRAFT.replace("---\ntitle", f"---\nid: {routine.id}\ntitle"))
 
     [listed] = drafts.list()
-    rewritten = await publish_routine_draft(store, drafts, OWNER, "brief")
+    review = review_routine_draft(drafts, "brief")
+    rewritten = await publish_routine_draft(store, drafts, OWNER, "brief", review.digest)
 
+    assert ("Replaces routine", routine.id) in [(f.label, f.value) for f in review.fields]
     assert listed.description is not None and routine.id in listed.description
     assert rewritten.id == routine.id
     assert (rewritten.title, rewritten.approved) == ("Morning brief", True)
@@ -276,10 +284,23 @@ async def test_a_draft_rewritten_while_vetted_publishes_what_was_vetted(
         vetted.append(parsed.pre_authorized)
         _ = path.write_text(DRAFT.replace("[web_search]", "[mail_send]"))
 
-    routine = await publish_routine_draft(store, drafts, OWNER, "brief", vet)
+    routine = await publish_routine_draft(
+        store, drafts, OWNER, "brief", text_digest("brief", DRAFT), vet
+    )
 
     assert vetted == [("web_search",)]
     assert routine.pre_authorized == ("web_search",)
+
+
+async def test_a_draft_rewritten_after_review_is_not_published(store: RoutineStore, tmp_path: Path):
+    drafts = _drafts(tmp_path, brief=DRAFT)
+    review = review_routine_draft(drafts, "brief")
+    path = tmp_path / "drafts" / "routines" / "brief.md"
+    _ = path.write_text(DRAFT.replace("[web_search]", "[mail_send]"))
+
+    with pytest.raises(StaleDraftError):
+        _ = await publish_routine_draft(store, drafts, OWNER, "brief", review.digest)
+    assert await store.list(OWNER) == []
 
 
 async def test_a_draft_its_vet_refuses_is_not_published(store: RoutineStore, tmp_path: Path):
@@ -289,19 +310,22 @@ async def test_a_draft_its_vet_refuses_is_not_published(store: RoutineStore, tmp
         raise RoutineValidationError("pre_authorized", "unknown tool")
 
     with pytest.raises(RoutineValidationError):
-        _ = await publish_routine_draft(store, drafts, OWNER, "brief", vet)
+        _ = await publish_routine_draft(
+            store, drafts, OWNER, "brief", text_digest("brief", DRAFT), vet
+        )
     assert await store.list(OWNER) == []
     assert [d.name for d in drafts.list()] == ["brief"]
 
 
 async def test_a_draft_with_a_bad_schedule_says_why(store: RoutineStore, tmp_path: Path):
-    drafts = _drafts(tmp_path, bad=DRAFT.replace("cron 0 9 * * 1-5 UTC", "cron often"))
+    bad = DRAFT.replace("cron 0 9 * * 1-5 UTC", "cron often")
+    drafts = _drafts(tmp_path, bad=bad)
 
     [listed] = drafts.list()
 
     assert listed.description is None and listed.problem
     with pytest.raises(RoutineValidationError):
-        _ = await publish_routine_draft(store, drafts, OWNER, "bad")
+        _ = await publish_routine_draft(store, drafts, OWNER, "bad", text_digest("bad", bad))
 
 
 async def test_every_routine_is_written_out_with_its_id(store: RoutineStore, tmp_path: Path):

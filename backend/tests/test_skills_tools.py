@@ -19,11 +19,12 @@ from core.exceptions import SkillValidationError
 from core.vault import Vault
 from routes.deps import app_state
 from runs import Run, RunRegistry, RunStream
+from services.draft_review import draft_digest
 from services.home.scratch import ScratchDirs
 from services.library import LibraryFolders, sync_tree
 from services.settings_store import SettingsStore
 from services.skills import SkillStore
-from services.skills.drafts import SkillDrafts, publish_draft
+from services.skills.drafts import SkillDrafts, publish_draft, review_skill_draft
 from services.skills.library import skill_library, write_skills
 from services.skills.platform import PlatformSkills
 from tools.deps import RunDeps
@@ -198,8 +199,10 @@ async def test_publishing_a_draft_adds_it_and_removes_the_draft(tmp_path: Path):
     drafts = SkillDrafts(folders)
 
     [listed] = drafts.list()
-    view = await publish_draft(store, drafts, OWNER, "triage")
+    review = review_skill_draft(drafts, "triage")
+    view = await publish_draft(store, drafts, OWNER, "triage", review.digest)
 
+    assert review.files == ("SKILL.md", "scripts/label.py")
     assert (listed.name, listed.description, listed.problem) == ("triage", "Sort the inbox.", None)
     assert view.published and view.name == "triage"
     assert [f.relpath for f in view.files] == ["scripts/label.py"]
@@ -212,7 +215,9 @@ async def test_publishing_a_draft_of_a_published_skill_replaces_it(tmp_path: Pat
     folders = library_folders(tmp_path)
     _ = write_draft(folders, "release-notes", "Better notes.", "New steps.")
 
-    view = await publish_draft(store, SkillDrafts(folders), OWNER, "release-notes")
+    drafts = SkillDrafts(folders)
+    digest = review_skill_draft(drafts, "release-notes").digest
+    view = await publish_draft(store, drafts, OWNER, "release-notes", digest)
 
     assert view.id == original.id
     assert (view.description, view.body.strip()) == ("Better notes.", "New steps.")
@@ -232,7 +237,9 @@ async def test_a_draft_naming_another_skill_is_refused(tmp_path: Path):
 
     assert listed.problem and "names 'release-notes'" in listed.problem
     with pytest.raises(SkillValidationError):
-        _ = await publish_draft(store, drafts, OWNER, "innocent")
+        _ = await publish_draft(
+            store, drafts, OWNER, "innocent", draft_digest(drafts.read("innocent"))
+        )
     assert (await store.get(OWNER, original.id)).body == original.body
 
 
@@ -254,9 +261,15 @@ async def test_the_draft_routes_list_publish_and_discard(tmp_path: Path):
         _ = write_draft(folders, "scrap", "Never mind.", "x")
 
         rows = [obj(row) for row in json_list(await client.get("/skills/drafts"))]
-        published = json_body(await client.post("/skills/drafts/triage/publish"))
+        review = json_body(await client.get("/skills/drafts/triage"))
+        stale = await client.post("/skills/drafts/triage/publish", json={"digest": "0" * 64})
+        published = json_body(
+            await client.post("/skills/drafts/triage/publish", json={"digest": review["digest"]})
+        )
         discarded = await client.delete("/skills/drafts/scrap")
 
+        assert stale.status_code == 409
+        assert s(review["body"]).strip() == "Read, then label."
         assert [s(row["name"]) for row in rows] == ["scrap", "triage"]
         assert published["name"] == "triage" and published["published"] is True
         assert discarded.status_code == 204

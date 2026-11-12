@@ -11,11 +11,17 @@ from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 
 from core.container import ServiceContainer
-from core.exceptions import AgentValidationError
+from core.exceptions import AgentValidationError, StaleDraftError
 from routes.deps import app_state
 from runs import Run, RunStream
 from services.agents import UNRESTRICTED, AgentStore, ToolAccess
-from services.agents.drafts import AgentDrafts, agent_library, publish_agent_draft
+from services.agents.drafts import (
+    AgentDrafts,
+    agent_library,
+    publish_agent_draft,
+    review_agent_draft,
+)
+from services.draft_review import text_digest
 from services.library import LibraryFolders
 from tools import build_agent_toolsets
 from tools.ask import ask_toolset
@@ -75,8 +81,10 @@ async def test_publishing_a_draft_adds_a_published_agent_and_removes_the_draft(
     drafts = AgentDrafts(folders)
 
     [listed] = drafts.list()
-    agent = await publish_agent_draft(store, drafts, OWNER, "scout")
+    review = review_agent_draft(drafts, "scout")
+    agent = await publish_agent_draft(store, drafts, OWNER, "scout", review.digest)
 
+    assert review.body.startswith("Look around")
     assert (listed.name, listed.description, listed.problem) == ("scout", "Looks around.", None)
     assert agent.published and agent.instructions.startswith("Look around")
     assert not path.exists()
@@ -87,12 +95,19 @@ async def test_publishing_a_draft_of_a_published_agent_replaces_it(
 ):
     original = await store.create(OWNER, agent_values("scout"), published=True)
     folders = _folders(tmp_path)
-    _ = _draft(folders, "scout", SCOUT)
+    path = _draft(folders, "scout", SCOUT)
+    drafts = AgentDrafts(folders)
+    digest = review_agent_draft(drafts, "scout").digest
+    _ = path.write_text(SCOUT.replace("Looks around.", "Looks everywhere."))
 
-    agent = await publish_agent_draft(store, AgentDrafts(folders), OWNER, "scout")
+    with pytest.raises(StaleDraftError):
+        _ = await publish_agent_draft(store, drafts, OWNER, "scout", digest)
+    agent = await publish_agent_draft(
+        store, drafts, OWNER, "scout", review_agent_draft(drafts, "scout").digest
+    )
 
     assert agent.id == original.id
-    assert agent.description == "Looks around."
+    assert agent.description == "Looks everywhere."
 
 
 async def test_a_draft_that_is_no_agent_file_is_listed_with_why_and_refused(
@@ -106,7 +121,9 @@ async def test_a_draft_that_is_no_agent_file_is_listed_with_why_and_refused(
 
     assert listed.description is None and listed.problem
     with pytest.raises(AgentValidationError):
-        _ = await publish_agent_draft(store, drafts, OWNER, "broken")
+        _ = await publish_agent_draft(
+            store, drafts, OWNER, "broken", text_digest("broken", "---\nname: [unclosed\n---\n")
+        )
 
 
 async def test_a_draft_naming_another_agent_is_refused(store: AgentStore, tmp_path: Path):
@@ -119,7 +136,9 @@ async def test_a_draft_naming_another_agent_is_refused(store: AgentStore, tmp_pa
 
     assert listed.problem and "names 'scout'" in listed.problem
     with pytest.raises(AgentValidationError):
-        _ = await publish_agent_draft(store, drafts, OWNER, "innocent")
+        _ = await publish_agent_draft(
+            store, drafts, OWNER, "innocent", text_digest("innocent", SCOUT)
+        )
     assert original.id is not None
     assert (await store.get(OWNER, original.id)).description == original.description
 
@@ -159,7 +178,10 @@ async def test_the_draft_routes_list_publish_and_discard(tmp_path: Path):
         _ = _draft(folders, "scrap", SCOUT.replace("scout", "scrap"))
 
         rows = [obj(row) for row in json_list(await client.get("/agents/drafts"))]
-        published = json_body(await client.post("/agents/drafts/scout/publish"))
+        review = json_body(await client.get("/agents/drafts/scout"))
+        published = json_body(
+            await client.post("/agents/drafts/scout/publish", json={"digest": review["digest"]})
+        )
         discarded = await client.delete("/agents/drafts/scrap")
 
         assert [s(row["name"]) for row in rows] == ["scout", "scrap"]

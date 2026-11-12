@@ -20,6 +20,13 @@ from services.agents.files import (
     render_agent_file,
 )
 from services.agents.store import AgentStore
+from services.draft_review import (
+    DraftReview,
+    ReviewField,
+    ordered,
+    require_digest,
+    text_digest,
+)
 from services.library import FileDrafts, LibraryFolders, LibraryWriter, sync_files
 
 #: An agent file's size limit, the import route's.
@@ -73,21 +80,48 @@ def parse_draft(name: str, text: str) -> AgentDefinition:
     except (AgentFileError, AgentNameError) as exc:
         raise AgentValidationError("file", str(exc)) from None
     if parsed.name != name:
-        raise AgentValidationError(
-            "name", f"the file names {parsed.name!r}, but it is {name}.md"
-        )
+        raise AgentValidationError("name", f"the file names {parsed.name!r}, but it is {name}.md")
     return parsed
 
 
+def review_agent_draft(drafts: AgentDrafts, name: str) -> DraftReview:
+    """The draft ``name`` as the operator reviews it before publishing.
+
+    Raises:
+        NotFoundError: there is no such draft.
+        AgentValidationError: it is no usable agent definition.
+    """
+    text = drafts.read(name)
+    agent = parse_draft(name, text)
+    fields = [
+        ReviewField("Description", agent.description),
+        ReviewField("Model", agent.model or "the thread's model"),
+        ReviewField("Workspace", agent.workspace),
+    ]
+    if agent.tools.allow is None:
+        fields.append(ReviewField("Tools", "every tool", risky=True))
+    else:
+        fields.append(ReviewField("Tools", tuple(sorted(agent.tools.allow))))
+    if agent.tools.deny:
+        fields.append(ReviewField("Denied tools", tuple(sorted(agent.tools.deny))))
+    if agent.permission_ceiling is not None:
+        fields.append(ReviewField("Permission ceiling", agent.permission_ceiling, risky=True))
+    if agent.can_delegate:
+        fields.append(ReviewField("Delegates", "may hand work to other agents", risky=True))
+    return DraftReview(name, text_digest(name, text), ordered(fields), agent.instructions)
+
+
 async def publish_agent_draft(
-    store: AgentStore, drafts: AgentDrafts, owner_id: str, name: str
+    store: AgentStore, drafts: AgentDrafts, owner_id: str, name: str, digest: str
 ) -> AgentDefinition:
     """Publish the draft ``name``, replacing a stored agent of the same name, and remove it.
 
     Raises:
+        StaleDraftError: the draft is no longer the one reviewed under ``digest``.
         AgentValidationError: the draft isn't a usable agent definition.
     """
     text = await asyncio.to_thread(drafts.read, name)
+    require_digest(name, text_digest(name, text), digest)
     parsed = parse_draft(name, text)
     existing = await store.get_by_name(owner_id, parsed.name)
     if existing is not None and existing.id is not None:

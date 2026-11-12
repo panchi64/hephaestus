@@ -15,7 +15,7 @@ from core.exceptions import PluginValidationError
 from runs import PluginWindowOpened
 from services.library import LibraryFolders
 from services.plugins import validate_files
-from services.plugins.drafts import PluginDrafts, publish_plugin_draft
+from services.plugins.drafts import PluginDrafts, publish_plugin_draft, review_plugin_draft
 from services.plugins.windows import MAX_PER_PLUGIN, WindowSessions
 from tools.plugins import plugins_toolset
 
@@ -112,7 +112,9 @@ async def test_a_published_game_opens_its_window(tmp_path: Path):
     for path, blob in snake().items():
         (folder / path).parent.mkdir(parents=True, exist_ok=True)
         _ = (folder / path).write_bytes(blob)
-    _ = await publish_plugin_draft(store, PluginDrafts(folders), OWNER, "snake")
+    drafts = PluginDrafts(folders)
+    digest = review_plugin_draft(drafts, "snake").digest
+    _ = await publish_plugin_draft(store, drafts, OWNER, "snake", digest)
     caps = ServiceContainer()
     caps.add(store)
     caps.add(secrets)

@@ -19,6 +19,7 @@ from prompts.voice import CLASSES
 from routes import deps
 from routes.camel import CamelModel
 from routes.deps import OPERATOR_ID
+from routes.draft_review import DraftReviewOut, PublishDraftIn, review_out
 from routes.revisions import add_revision_routes
 from services.agent_models import ModelPin
 from services.agents import BUILTIN, AgentDefinition, ToolAccess, project_agents
@@ -30,7 +31,7 @@ from services.agents.definition import (
     AgentSource,
     WorkspacePolicy,
 )
-from services.agents.drafts import publish_agent_draft
+from services.agents.drafts import publish_agent_draft, review_agent_draft
 from services.agents.files import render_agent_file
 from services.permissions import PermissionLevel
 
@@ -137,13 +138,22 @@ async def list_agent_drafts(request: Request) -> list[AgentDraftOut]:
     ]
 
 
+@router.get("/drafts/{name}", response_model=DraftReviewOut)
+async def review_agent_draft_route(request: Request, name: str) -> DraftReviewOut:
+    try:
+        review = await asyncio.to_thread(review_agent_draft, deps.agent_drafts(request), name)
+    except AgentValidationError as exc:
+        raise _invalid(exc) from None
+    return review_out(review)
+
+
 @router.post("/drafts/{name}/publish", response_model=AgentOut)
-async def publish_agent_draft_route(request: Request, name: str) -> AgentOut:
+async def publish_agent_draft_route(request: Request, name: str, body: PublishDraftIn) -> AgentOut:
     """Publish what the agent drafted, replacing the stored agent of the same name. The
     operator's act: until now no launch or thread could run it."""
     try:
         agent = await publish_agent_draft(
-            deps.agent_store(request), deps.agent_drafts(request), OPERATOR_ID, name
+            deps.agent_store(request), deps.agent_drafts(request), OPERATOR_ID, name, body.digest
         )
     except AgentValidationError as exc:
         raise _invalid(exc) from None

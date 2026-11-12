@@ -30,9 +30,10 @@ from core.exceptions import SkillSpanError, SkillValidationError
 from routes import deps
 from routes.camel import CamelModel
 from routes.deps import OPERATOR_ID
+from routes.draft_review import DraftReviewOut, PublishDraftIn, review_out
 from routes.revisions import add_revision_routes
 from services.skills import BUNDLE_MAX_BYTES, SkillSummaryView, SkillView, render_skill_md
-from services.skills.drafts import publish_draft
+from services.skills.drafts import publish_draft, review_skill_draft
 
 router = APIRouter(prefix="/skills", tags=["skills"])
 add_revision_routes(router, deps.skills)
@@ -205,13 +206,22 @@ async def list_skill_drafts(request: Request) -> list[SkillDraftOut]:
     ]
 
 
+@router.get("/drafts/{name}", response_model=DraftReviewOut)
+async def review_skill_draft_route(name: str, request: Request) -> DraftReviewOut:
+    try:
+        review = await asyncio.to_thread(review_skill_draft, deps.skill_drafts(request), name)
+    except SkillValidationError as exc:
+        raise _invalid(exc) from None
+    return review_out(review)
+
+
 @router.post("/drafts/{name}/publish", response_model=SkillOut)
-async def publish_skill_draft(name: str, request: Request) -> SkillOut:
+async def publish_skill_draft(name: str, body: PublishDraftIn, request: Request) -> SkillOut:
     """Publish what the agent drafted, replacing the stored skill of the same name. The
     operator's act: until now the model never saw it."""
     try:
         view = await publish_draft(
-            deps.skills(request), deps.skill_drafts(request), OPERATOR_ID, name
+            deps.skills(request), deps.skill_drafts(request), OPERATOR_ID, name, body.digest
         )
     except SkillValidationError as exc:
         raise _invalid(exc) from None

@@ -12,6 +12,13 @@ import asyncio
 from dataclasses import dataclass
 
 from core.exceptions import NotFoundError, SkillValidationError
+from services.draft_review import (
+    DraftReview,
+    ReviewField,
+    draft_digest,
+    ordered,
+    require_digest,
+)
 from services.library import FolderDrafts, LibraryFolders
 from services.skills.bundle import (
     BUNDLE_MAX_BYTES,
@@ -85,15 +92,42 @@ def parse_draft(name: str, bundle: dict[str, bytes]) -> ParsedSkill:
     return parsed
 
 
-async def publish_draft(
-    store: SkillStore, drafts: SkillDrafts, owner_id: str, name: str
-) -> SkillView:
-    """Publish the draft ``name``, replacing a stored skill of the same name, and remove it."""
-    bundle = await asyncio.to_thread(drafts.read, name)
+def _parsed(name: str, bundle: dict[str, bytes]) -> ParsedSkill:
     try:
-        parsed = parse_draft(name, bundle)
+        return parse_draft(name, bundle)
     except UnicodeDecodeError:
         raise SkillValidationError("bundle", f"{SKILL_FILE} is not UTF-8 text") from None
+
+
+def review_skill_draft(drafts: SkillDrafts, name: str) -> DraftReview:
+    """The draft ``name`` as the operator reviews it before publishing.
+
+    Raises:
+        NotFoundError: there is no such draft.
+        SkillValidationError: it is no valid skill.
+    """
+    bundle = drafts.read(name)
+    parsed = _parsed(name, bundle)
+    fields = [ReviewField("Description", parsed.description)]
+    if parsed.allowed_tools:
+        fields.append(ReviewField("Allowed tools", tuple(parsed.allowed_tools)))
+    return DraftReview(
+        name, draft_digest(bundle), ordered(fields), parsed.body, tuple(sorted(bundle))
+    )
+
+
+async def publish_draft(
+    store: SkillStore, drafts: SkillDrafts, owner_id: str, name: str, digest: str
+) -> SkillView:
+    """Publish the draft ``name``, replacing a stored skill of the same name, and remove it.
+
+    Raises:
+        StaleDraftError: the draft is no longer the one reviewed under ``digest``.
+        SkillValidationError: it is no valid skill.
+    """
+    bundle = await asyncio.to_thread(drafts.read, name)
+    require_digest(name, draft_digest(bundle), digest)
+    parsed = _parsed(name, bundle)
     try:
         existing = await store.get_by_name(owner_id, parsed.name)
     except NotFoundError:

@@ -31,6 +31,7 @@ from pydantic import TypeAdapter, ValidationError
 from core.exceptions import NotFoundError, RoutineValidationError
 from core.frontmatter import FrontmatterError, split_frontmatter
 from models.calendar import DEFAULT_TIMEZONE
+from services.draft_review import DraftReview, ReviewField, ordered, require_digest, text_digest
 from services.library import FileDrafts, LibraryFolders, LibraryWriter, sync_files
 
 from .schedule import Schedule, format_schedule, parse_schedule
@@ -146,11 +147,35 @@ class RoutineDrafts:
         self._files.discard(name)
 
 
+def review_routine_draft(drafts: RoutineDrafts, name: str) -> DraftReview:
+    """The draft ``name`` as the operator reviews it before publishing.
+
+    Raises:
+        NotFoundError: there is no such draft.
+        RoutineValidationError: it is no valid routine.
+    """
+    text = drafts.read(name)
+    parsed = parse_routine_draft(text)
+    values = parsed.values
+    fields = [
+        ReviewField("Title", str(values["title"])),
+        ReviewField("Schedule", format_schedule(parsed.schedule)),
+        ReviewField("Agent", str(values["agent_name"] or "the default agent")),
+        ReviewField("Output", str(values["output"])),
+    ]
+    if parsed.pre_authorized:
+        fields.append(ReviewField("Runs without asking", parsed.pre_authorized, risky=True))
+    if parsed.routine_id is not None:
+        fields.append(ReviewField("Replaces routine", parsed.routine_id, risky=True))
+    return DraftReview(name, text_digest(name, text), ordered(fields), str(values["prompt"]))
+
+
 async def publish_routine_draft(
     store: RoutineStore,
     drafts: RoutineDrafts,
     owner_id: str,
     name: str,
+    digest: str,
     vet: Callable[[RoutineDraftText], Awaitable[None]] | None = None,
 ) -> Routine:
     """Publish the draft ``name`` as an approved routine, rewriting the routine whose ``id``
@@ -161,14 +186,18 @@ async def publish_routine_draft(
         drafts: The drafts folder holding ``name``.
         owner_id: Whose routine it is.
         name: The draft's name.
+        digest: The digest of the draft the operator reviewed.
         vet: Awaited on the parsed draft before anything is written; the draft is read once,
             so what it checks is what is published even if the agent rewrites the file.
 
     Raises:
+        StaleDraftError: the draft is no longer the one reviewed under ``digest``.
         RoutineValidationError: the draft is no valid routine.
         NotFoundError: it names a routine ``id`` that doesn't exist.
     """
-    parsed = parse_routine_draft(await asyncio.to_thread(drafts.read, name))
+    text = await asyncio.to_thread(drafts.read, name)
+    require_digest(name, text_digest(name, text), digest)
+    parsed = parse_routine_draft(text)
     if vet is not None:
         await vet(parsed)
     if parsed.routine_id is not None:
