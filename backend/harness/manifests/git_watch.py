@@ -8,6 +8,7 @@ from models.notification import NotificationKind
 from routes.deps import OPERATOR_ID
 from services.home.git_watch import NestedRepoGuard, Quarantined
 from services.notifications import NotificationService
+from services.projects.own_git import OWN_GITS
 from services.vm import ConversationMachines
 
 
@@ -27,9 +28,16 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
             conversation_id=moved.key.split("/", 1)[0],
         )
 
+    # On the volume: the records name project folders, which are sealed at rest.
+    OWN_GITS.persist_at(ctx.settings.volume_dir / "own-gits.json")
     guard = NestedRepoGuard(ctx.settings.volume_dir / "quarantine", notify)
     guard.attach(machines)
-    ctx.lifecycle.on_stop("git-watch", guard.stop)
+
+    async def stop() -> None:
+        await guard.stop()
+        OWN_GITS.persist_at(None)
+
+    ctx.lifecycle.on_stop("git-watch", stop)
     return FeatureRuntime(services=(guard,), capabilities=(guard,))
 
 

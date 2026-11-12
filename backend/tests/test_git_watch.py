@@ -20,8 +20,8 @@ from services.home.git_watch import (
     nested_git,
     shared_roots,
 )
-from services.projects.own_git import OWN_GITS
-from services.projects.repo import run_git
+from services.projects.own_git import OWN_GITS, OwnGits
+from services.projects.repo import common_dir, run_git
 from services.vm.machines import Bind, MachineSpec
 
 ROOT = Path("/host/app")
@@ -238,15 +238,15 @@ async def test_a_repository_made_at_a_root_that_had_none_is_moved_out(tmp_path: 
     root = tmp_path / "app"
     root.mkdir()
     _ = (root / "main.py").write_text("print()\n")
+    # Recorded as the watch records it at mount, then planted before the watch acts.
+    _ = OWN_GITS.record(root)
+    _git(root, "init", "-q")
+    _git(root, "config", "filter.x.clean", "touch pwned")
+    code, _out, err = await run_git(root, "status", "--porcelain")
+    assert code != 0 and "appeared or changed" in err
     guard = NestedRepoGuard(tmp_path / "quarantine", debounce_ms=50)
     guard.watch("conv-1", [root])
     try:
-        await asyncio.sleep(0.3)
-        _git(root, "init", "-q")
-        _git(root, "config", "filter.x.clean", "touch pwned")
-        # Before the watch catches up, the backend's git already refuses the folder.
-        code, _out, err = await run_git(root, "status", "--porcelain")
-        assert code != 0 and "appeared or changed" in err
         await _until(lambda: not (root / ".git").exists())
     finally:
         await guard.stop()
@@ -314,6 +314,39 @@ async def test_git_never_runs_in_a_root_that_had_no_repository_at_mount(tmp_path
     finally:
         OWN_GITS.forget(root)
     assert (await run_git(root, "init", "-q"))[0] == 0
+
+
+def test_the_records_outlive_the_process_that_made_them(tmp_path: Path):
+    # A machine can outlive a backend crash; what it plants meanwhile must not become the
+    # baseline the next process records.
+    root = tmp_path / "app"
+    root.mkdir()
+    _git(root, "init", "-q")
+    file = tmp_path / "volume" / "own-gits.json"
+    first = OwnGits()
+    first.persist_at(file)
+    _ = first.record(root)
+
+    shutil.rmtree(root / ".git")
+    _ = (root / ".git").write_text("gitdir: /Users/someone/.ssh\n")
+    after_restart = OwnGits()
+    after_restart.persist_at(file)
+
+    assert after_restart.recorded(root) is not None
+    assert not after_restart.intact(root)
+
+
+def test_the_mount_table_never_follows_a_rewritten_gitlink(tmp_path: Path):
+    root = tmp_path / "app"
+    root.mkdir()
+    _ = (root / ".git").write_text("gitdir: ../real\n")
+    _ = OWN_GITS.record(root)
+    try:
+        assert common_dir(root) == (tmp_path / "real").resolve()
+        _ = (root / ".git").write_text(f"gitdir: {tmp_path / 'elsewhere'}\n")
+        assert common_dir(root) is None
+    finally:
+        OWN_GITS.forget(root)
 
 
 async def test_a_quarantine_through_a_planted_link_moves_nothing(tmp_path: Path):

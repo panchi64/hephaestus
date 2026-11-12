@@ -16,7 +16,7 @@ from pathlib import Path
 
 from core.config import get_settings
 from services.home.within import read_within
-from services.projects.own_git import OWN_GITS
+from services.projects.own_git import OWN_GITS, own_git_now
 from services.sandbox.gitenv import (
     COMMIT_EMAIL,
     COMMIT_NAME,
@@ -94,14 +94,17 @@ def admin_dir(common: Path, tree: Path) -> Path | None:
 
 def common_dir(root: Path) -> Path | None:
     """The git directory ``root``'s worktrees register under: its own `.git`, or, when the
-    operator's project is itself a linked worktree or a submodule, the one it links to."""
-    dot = root / ".git"
-    if dot.is_dir():
-        return dot
-    try:
-        text = dot.read_text().strip()
-    except OSError:
+    operator's project is itself a linked worktree or a submodule, the one it links to.
+    None when the root's `.git` is not the one recorded: the agent may have rewritten it
+    to point elsewhere on the host."""
+    if not OWN_GITS.intact(root):
         return None
+    own = own_git_now(root)
+    if own.kind == "dir":
+        return root / ".git"
+    if own.kind != "file" or own.text is None:
+        return None
+    text = own.text.decode("utf-8", errors="replace").strip()
     if not text.startswith("gitdir:"):
         return None
     git_dir = (root / text.removeprefix("gitdir:").strip()).resolve()
