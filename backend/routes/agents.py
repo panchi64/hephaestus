@@ -33,6 +33,7 @@ from services.agents.definition import (
 )
 from services.agents.drafts import publish_agent_draft, review_agent_draft
 from services.agents.files import render_agent_file
+from services.draft_review import replacing
 from services.permissions import PermissionLevel
 
 router = APIRouter(prefix="/agents", tags=["agents"])
@@ -144,7 +145,8 @@ async def review_agent_draft_route(request: Request, name: str) -> DraftReviewOu
         review = await asyncio.to_thread(review_agent_draft, deps.agent_drafts(request), name)
     except AgentValidationError as exc:
         raise _invalid(exc) from None
-    return review_out(review)
+    existing = await deps.agent_store(request).get_by_name(OPERATOR_ID, name)
+    return review_out(replacing(review, f"the agent {name!r}" if existing else None))
 
 
 @router.post("/drafts/{name}/publish", response_model=AgentOut)

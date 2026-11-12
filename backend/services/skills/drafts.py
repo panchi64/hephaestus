@@ -15,6 +15,7 @@ from core.exceptions import NotFoundError, SkillValidationError
 from services.draft_review import (
     DraftReview,
     ReviewField,
+    discard_published,
     draft_digest,
     ordered,
     require_digest,
@@ -136,5 +137,5 @@ async def publish_draft(
     else:
         view = await store.restore_snapshot(owner_id, existing.id, bundle)
     published = await store.set_published(owner_id, view.id, True)
-    await asyncio.to_thread(drafts.discard, name)
+    await discard_published(drafts.discard, name)
     return published

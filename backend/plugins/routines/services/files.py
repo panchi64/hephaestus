@@ -31,7 +31,15 @@ from pydantic import TypeAdapter, ValidationError
 from core.exceptions import NotFoundError, RoutineValidationError
 from core.frontmatter import FrontmatterError, split_frontmatter
 from models.calendar import DEFAULT_TIMEZONE
-from services.draft_review import DraftReview, ReviewField, ordered, require_digest, text_digest
+from services.draft_review import (
+    DraftReview,
+    ReviewField,
+    discard_published,
+    ordered,
+    replacing,
+    require_digest,
+    text_digest,
+)
 from services.library import FileDrafts, LibraryFolders, LibraryWriter, sync_files
 
 from .schedule import Schedule, format_schedule, parse_schedule
@@ -147,14 +155,17 @@ class RoutineDrafts:
         self._files.discard(name)
 
 
-def review_routine_draft(drafts: RoutineDrafts, name: str) -> DraftReview:
-    """The draft ``name`` as the operator reviews it before publishing.
+async def review_routine_draft(
+    store: RoutineStore, drafts: RoutineDrafts, owner_id: str, name: str
+) -> DraftReview:
+    """The draft ``name`` as the operator reviews it before publishing, naming the routine
+    it rewrites by its title.
 
     Raises:
         NotFoundError: there is no such draft.
         RoutineValidationError: it is no valid routine.
     """
-    text = drafts.read(name)
+    text = await asyncio.to_thread(drafts.read, name)
     parsed = parse_routine_draft(text)
     values = parsed.values
     fields = [
@@ -165,9 +176,14 @@ def review_routine_draft(drafts: RoutineDrafts, name: str) -> DraftReview:
     ]
     if parsed.pre_authorized:
         fields.append(ReviewField("Runs without asking", parsed.pre_authorized, risky=True))
-    if parsed.routine_id is not None:
-        fields.append(ReviewField("Replaces routine", parsed.routine_id, risky=True))
-    return DraftReview(name, text_digest(name, text), ordered(fields), str(values["prompt"]))
+    review = DraftReview(name, text_digest(name, text), ordered(fields), str(values["prompt"]))
+    if parsed.routine_id is None:
+        return review
+    try:
+        replaced = (await store.get(owner_id, parsed.routine_id)).title
+    except NotFoundError:
+        replaced = f"routine {parsed.routine_id}, which doesn't exist"
+    return replacing(review, replaced)
 
 
 async def publish_routine_draft(
@@ -204,7 +220,7 @@ async def publish_routine_draft(
         routine = await store.update(owner_id, parsed.routine_id, parsed.values, approved=True)
     else:
         routine = await store.create(owner_id, parsed.values, approved=True)
-    await asyncio.to_thread(drafts.discard, name)
+    await discard_published(drafts.discard, name)
     return routine
 
 

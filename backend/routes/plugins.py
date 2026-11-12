@@ -20,6 +20,7 @@ from routes import deps
 from routes.deps import OPERATOR_ID
 from routes.draft_review import DraftReviewOut, PublishDraftIn, review_out
 from routes.revisions import add_revision_routes
+from services.draft_review import replacing
 from services.plugins import PluginManifest, PluginSecretStore, PluginView
 from services.plugins.contributions.base import Described
 from services.plugins.drafts import publish_plugin_draft, review_plugin_draft
@@ -106,7 +107,8 @@ async def list_plugin_drafts(request: Request) -> list[PluginDraftOut]:
 @router.get("/drafts/{name}", response_model=DraftReviewOut)
 async def review_plugin_draft_route(request: Request, name: str) -> DraftReviewOut:
     review = await asyncio.to_thread(review_plugin_draft, deps.plugin_drafts(request), name)
-    return review_out(review)
+    existing = await deps.plugins(request).get_by_name(OPERATOR_ID, name)
+    return review_out(replacing(review, f"the plugin {name!r}" if existing else None))
 
 
 @router.post("/drafts/{name}/publish", response_model=PluginOut)

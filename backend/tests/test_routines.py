@@ -46,7 +46,7 @@ from plugins.routines.tools import routines_toolset
 from routes.deps import app_state
 from runs import Run, RunStream
 from services.agents import AgentCatalog
-from services.draft_review import text_digest
+from services.draft_review import ReviewField, text_digest
 from services.library import LibraryFolders
 from services.settings_store import SettingsStore
 from services.webfetch.provenance import UrlProvenance
@@ -244,7 +244,7 @@ def _drafts(tmp_path: Path, **files: str) -> RoutineDrafts:
 async def test_publishing_a_draft_adds_an_approved_routine(store: RoutineStore, tmp_path: Path):
     drafts = _drafts(tmp_path, brief=DRAFT)
     [listed] = drafts.list()
-    review = review_routine_draft(drafts, "brief")
+    review = await review_routine_draft(store, drafts, OWNER, "brief")
 
     routine = await publish_routine_draft(store, drafts, OWNER, "brief", review.digest)
 
@@ -265,10 +265,10 @@ async def test_a_draft_carrying_an_id_rewrites_that_routine(store: RoutineStore,
     drafts = _drafts(tmp_path, brief=DRAFT.replace("---\ntitle", f"---\nid: {routine.id}\ntitle"))
 
     [listed] = drafts.list()
-    review = review_routine_draft(drafts, "brief")
+    review = await review_routine_draft(store, drafts, OWNER, "brief")
     rewritten = await publish_routine_draft(store, drafts, OWNER, "brief", review.digest)
 
-    assert ("Replaces routine", routine.id) in [(f.label, f.value) for f in review.fields]
+    assert review.fields[0] == ReviewField("Replaces", routine.title, risky=True)
     assert listed.description is not None and routine.id in listed.description
     assert rewritten.id == routine.id
     assert (rewritten.title, rewritten.approved) == ("Morning brief", True)
@@ -295,7 +295,7 @@ async def test_a_draft_rewritten_while_vetted_publishes_what_was_vetted(
 
 async def test_a_draft_rewritten_after_review_is_not_published(store: RoutineStore, tmp_path: Path):
     drafts = _drafts(tmp_path, brief=DRAFT)
-    review = review_routine_draft(drafts, "brief")
+    review = await review_routine_draft(store, drafts, OWNER, "brief")
     path = tmp_path / "drafts" / "routines" / "brief.md"
     _ = path.write_text(DRAFT.replace("[web_search]", "[mail_send]"))
 

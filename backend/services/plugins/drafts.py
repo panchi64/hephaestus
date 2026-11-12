@@ -16,6 +16,7 @@ from core.exceptions import NotFoundError, PluginValidationError
 from services.draft_review import (
     DraftReview,
     ReviewField,
+    discard_published,
     draft_digest,
     ordered,
     require_digest,
@@ -136,7 +137,7 @@ async def publish_plugin_draft(
         changes.update({path: None for path in current if path not in files})
     view = await store.write_draft(owner_id, manifest.name, changes, source="agent")
     published = await store.publish(owner_id, view.id)
-    await asyncio.to_thread(drafts.discard, name)
+    await discard_published(drafts.discard, name)
     return published
 
 

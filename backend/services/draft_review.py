@@ -7,11 +7,13 @@ operator reviewed and is refused when the draft no longer has it.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from contextlib import suppress
+from dataclasses import dataclass, replace
 
-from core.exceptions import StaleDraftError
+from core.exceptions import NotFoundError, StaleDraftError
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +60,21 @@ def require_digest(name: str, actual: str, reviewed: str) -> None:
         raise StaleDraftError(
             f"The draft {name!r} changed since you reviewed it.", hint="Review it again."
         )
+
+
+async def discard_published(discard: Callable[[str], None], name: str) -> None:
+    """Remove a draft just published. The agent may have removed it first; the publish
+    happened either way, so that is no failure."""
+    with suppress(NotFoundError):
+        await asyncio.to_thread(discard, name)
+
+
+def replacing(review: DraftReview, what: str | None) -> DraftReview:
+    """``review`` saying it replaces ``what``, the published one of its name, if any."""
+    if what is None:
+        return review
+    field = ReviewField("Replaces", what, risky=True)
+    return replace(review, fields=ordered([field, *review.fields]))
 
 
 def ordered(fields: list[ReviewField]) -> tuple[ReviewField, ...]:

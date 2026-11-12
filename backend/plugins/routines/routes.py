@@ -319,8 +319,8 @@ async def list_routine_drafts(request: Request) -> list[RoutineDraftOut]:
 
 @router.get("/drafts/{name}", response_model=DraftReviewOut)
 async def review_routine_draft_route(name: str, request: Request) -> DraftReviewOut:
-    drafts = deps.service(request, RoutineDrafts)
-    return review_out(await asyncio.to_thread(review_routine_draft, drafts, name))
+    store, drafts = deps.service(request, RoutineStore), deps.service(request, RoutineDrafts)
+    return review_out(await review_routine_draft(store, drafts, OPERATOR_ID, name))
 
 
 @router.post("/drafts/{name}/publish", response_model=TaskOut)

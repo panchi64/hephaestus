@@ -26,12 +26,13 @@ from typing import Annotated
 from fastapi import APIRouter, File, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel, JsonValue
 
-from core.exceptions import SkillSpanError, SkillValidationError
+from core.exceptions import NotFoundError, SkillSpanError, SkillValidationError
 from routes import deps
 from routes.camel import CamelModel
 from routes.deps import OPERATOR_ID
 from routes.draft_review import DraftReviewOut, PublishDraftIn, review_out
 from routes.revisions import add_revision_routes
+from services.draft_review import replacing
 from services.skills import BUNDLE_MAX_BYTES, SkillSummaryView, SkillView, render_skill_md
 from services.skills.drafts import publish_draft, review_skill_draft
 
@@ -212,7 +213,11 @@ async def review_skill_draft_route(name: str, request: Request) -> DraftReviewOu
         review = await asyncio.to_thread(review_skill_draft, deps.skill_drafts(request), name)
     except SkillValidationError as exc:
         raise _invalid(exc) from None
-    return review_out(review)
+    try:
+        existing = await deps.skills(request).get_by_name(OPERATOR_ID, name)
+    except NotFoundError:
+        return review_out(review)
+    return review_out(replacing(review, f"the skill {existing.name!r}"))
 
 
 @router.post("/drafts/{name}/publish", response_model=SkillOut)

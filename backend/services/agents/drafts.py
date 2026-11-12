@@ -23,6 +23,7 @@ from services.agents.store import AgentStore
 from services.draft_review import (
     DraftReview,
     ReviewField,
+    discard_published,
     ordered,
     require_digest,
     text_digest,
@@ -130,7 +131,7 @@ async def publish_agent_draft(
         saved = await store.import_file(owner_id, text, filename=f"{name}.md")
     assert saved.id is not None
     published = await store.set_published(owner_id, saved.id, True)
-    await asyncio.to_thread(drafts.discard, name)
+    await discard_published(drafts.discard, name)
     return published
 
 
