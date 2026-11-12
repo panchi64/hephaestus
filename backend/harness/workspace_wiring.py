@@ -172,7 +172,11 @@ async def wire_workspace(
     lifecycle.on_stop("private-container", private_container.close)
     await private_container.take_in_strays()
     state.private_area = PrivateArea(
-        vault, state.settings_store, state.conversations, container=private_container
+        vault,
+        state.settings_store,
+        state.conversations,
+        container=private_container,
+        lock_out=lambda: state.workspace.lock(),
     )
     vault.register_on_lock(state.private_area.lock)
     relock = PeriodicTask("private-relock", interval_s=15.0, work=state.private_area.sweep)

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -53,8 +53,12 @@ class PrivateArea:
         *,
         clock: Callable[[], datetime] = utcnow,
         container: PrivateContainer | None = None,
+        lock_out: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
+        """``lock_out`` locks the whole workspace (stores, machines, volumes); without it,
+        too many wrong proofs only zero the key."""
         self._container: PrivateContainer | None = container
+        self._lock_out: Callable[[], Awaitable[None]] | None = lock_out
         self._vault: Vault = vault
         self._settings: SettingsStore = settings
         self._conversations: ConversationStore = conversations
@@ -97,7 +101,7 @@ class PrivateArea:
             by_pin = current_pin is not None and await _verify(existing, current_pin)
             by_password = password is not None and await self._vault.verify_password(password)
             if not (by_pin or by_password):
-                self._count_failure()
+                await self._count_failure()
                 raise PermissionDeniedError("The current PIN or password is wrong.")
         verifier = await asyncio.to_thread(crypto.hash_password, pin)
         await self._settings.set(owner_id, PIN_VERIFIER_KEY, self._vault.encrypt_str(verifier))
@@ -108,19 +112,23 @@ class PrivateArea:
         """Open the area. False on a wrong PIN; the fifth in a row locks the vault."""
         verifier = await self._verifier(owner_id)
         if verifier is None or not await _verify(verifier, pin):
-            self._count_failure()
+            await self._count_failure()
             return False
         self._failures = 0
         await self._open(owner_id)
         return True
 
-    def _count_failure(self) -> None:
+    async def _count_failure(self) -> None:
         """Wrong proofs from unlock and PIN change share one count, so neither path can
-        guess past the vault lock."""
+        guess past the lock. The lock is the workspace's whole lock: zeroing only the key
+        would leave the volumes mounted and the machines running."""
         self._failures += 1
         if self._failures >= MAX_FAILED_UNLOCKS:
             self._failures = 0
-            self._vault.lock()
+            if self._lock_out is not None:
+                await self._lock_out()
+            else:
+                self._vault.lock()
 
     async def _open(self, owner_id: str) -> None:
         if self._container is not None:

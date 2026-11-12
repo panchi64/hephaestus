@@ -158,6 +158,27 @@ async def test_the_fifth_wrong_pin_locks_the_vault(env: Env):
     assert not env.platform.vault.is_unlocked
 
 
+async def test_the_fifth_wrong_pin_locks_the_whole_workspace_when_it_can(env: Env):
+    # Zeroing only the key would leave the volumes mounted and the machines running.
+    locked: list[bool] = []
+
+    async def lock_out() -> None:
+        locked.append(True)
+
+    area = PrivateArea(
+        env.platform.vault,
+        SettingsStore(env.platform.engine),
+        env.platform.store,
+        clock=env.clock,
+        lock_out=lock_out,
+    )
+    await area.set_pin(OWNER, PIN)
+    area.lock()
+    for _ in range(MAX_FAILED_UNLOCKS):
+        assert not await area.unlock(OWNER, "0000")
+    assert locked == [True]
+
+
 async def test_wrong_proofs_on_a_pin_change_count_toward_the_vault_lock(env: Env):
     await env.area.set_pin(OWNER, PIN)
     for _ in range(MAX_FAILED_UNLOCKS - 1):
