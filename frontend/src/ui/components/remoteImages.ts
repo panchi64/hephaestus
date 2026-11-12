@@ -3,7 +3,8 @@ import { hostLabel } from "~/lib/format";
 
 /**
  * Resolve the images an answer embedded, without the operator's browser ever
- * contacting the host that serves them.
+ * contacting the host that serves them, and only once the operator asks: an image
+ * address is the model's to write, so loading it is an act that leaves.
  *
  * `markedLinks` renders a remote image as an `<img>` with **no `src`** and its
  * address in `data-remote-src`, precisely so nothing loads on parse. This pass
@@ -71,8 +72,27 @@ function replaceWithCaption(img: HTMLImageElement, remote: string): void {
   img.replaceWith(caption);
 }
 
+/** A remote image waits for the operator's click: its address is the model's to write,
+ *  so loading it unasked would carry whatever the address holds to its host. */
+function askToLoad(img: HTMLImageElement, remote: string): void {
+  const ask = document.createElement("button");
+  ask.type = "button";
+  ask.dataset.remoteImageAsk = "";
+  ask.className = "heph-remote-image-ask";
+  const alt = img.getAttribute("alt")?.trim();
+  ask.textContent = `${alt ? `${alt} — load` : "Load"} image (${hostLabel(remote)})`;
+  ask.title = remote;
+  ask.addEventListener("click", () => {
+    ask.replaceWith(img);
+    load(img, remote);
+  });
+  img.dataset.remoteState = "asking";
+  img.replaceWith(ask);
+}
+
 /**
- * Fill in the `src` of every unresolved remote image under `root`.
+ * Fill in the `src` of every unresolved remote image under `root` the operator has
+ * already loaded; the rest wait behind a button.
  *
  * Marks each element before awaiting, so a re-run mid-flight (the next streaming
  * delta) doesn't start a second fetch for the same node.
@@ -84,19 +104,24 @@ export function hydrateRemoteImages(root: HTMLElement): void {
   pending.forEach((img) => {
     const remote = img.dataset.remoteSrc;
     if (!remote) return;
-    img.dataset.remoteState = "loading";
-    void resolveOnce(remote).then(
-      (objectUrl) => {
-        // The node can be gone by now — a streaming delta re-parsed the block it
-        // lived in. Setting `src` on a detached image is harmless but pointless.
-        if (!img.isConnected) return;
-        img.src = objectUrl;
-        img.dataset.remoteState = "ready";
-      },
-      () => {
-        if (!img.isConnected) return;
-        replaceWithCaption(img, remote);
-      },
-    );
+    if (resolved.has(remote)) load(img, remote);
+    else askToLoad(img, remote);
   });
+}
+
+function load(img: HTMLImageElement, remote: string): void {
+  img.dataset.remoteState = "loading";
+  void resolveOnce(remote).then(
+    (objectUrl) => {
+      // The node can be gone by now — a streaming delta re-parsed the block it
+      // lived in. Setting `src` on a detached image is harmless but pointless.
+      if (!img.isConnected) return;
+      img.src = objectUrl;
+      img.dataset.remoteState = "ready";
+    },
+    () => {
+      if (!img.isConnected) return;
+      replaceWithCaption(img, remote);
+    },
+  );
 }

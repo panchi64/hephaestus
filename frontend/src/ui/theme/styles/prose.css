@@ -211,6 +211,18 @@
 /* The stand-in for an image that would not load. Dim and mono — a failure to fetch
    is the machine reporting, not the interface speaking (§2), and it says which host
    it could not reach so the operator can judge whether that matters. */
+.heph-prose .heph-remote-image-ask {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: var(--type-meta-size);
+  color: var(--text);
+  border: 1px solid var(--line);
+  padding: var(--space-2) var(--space-3);
+  cursor: pointer;
+}
+.heph-prose .heph-remote-image-ask:hover {
+  color: var(--text-bright);
+}
 .heph-prose .heph-remote-image-error {
   display: block;
   font-family: var(--font-mono);
