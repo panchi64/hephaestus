@@ -383,8 +383,9 @@ class Settings(BaseSettings):
     # operator's return. `work_summary_max_per_sweep` bounds model calls per pass so the
     # first sweep over old threads backfills instead of stampeding the background endpoint.
     # Timeout and max tokens follow the titler: best-effort, with room for a `<think>`
-    # block plus the sentences.
+    # block plus the sentences. A thread under `work_summary_min_tokens` gets no summary.
     work_summary_idle_minutes: int = 15
+    work_summary_min_tokens: int = 500
     work_summary_sweep_interval_s: float = 60.0
     work_summary_max_per_sweep: int = 5
     work_summary_timeout_s: float = 60.0
