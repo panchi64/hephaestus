@@ -93,6 +93,27 @@ def urls_in(text: str, *, base: str | None = None) -> Iterable[str]:
                 yield urljoin(base, target)
 
 
+def keep_page_links(text: str, page: str, base: str, *, mark: str) -> str:
+    """``text`` with every address the ``page`` doesn't show replaced by ``mark``: what is
+    said about a page counts as seen only where the page itself says it."""
+    on_page = {n for url in urls_in(page, base=base) if (n := normalize(url)) is not None}
+
+    def foreign(url: str) -> bool:
+        return normalize(url) not in on_page
+
+    def absolute(match: re.Match[str]) -> str:
+        url = _trim(match.group(0))
+        return mark + match.group(0)[len(url) :] if foreign(url) else match.group(0)
+
+    def linked(match: re.Match[str]) -> str:
+        target = match.group(1)
+        if target.startswith(("#", "mailto:")) or not foreign(urljoin(base, target)):
+            return match.group(0)
+        return f"]({mark}"
+
+    return _LINK.sub(linked, _URL.sub(absolute, text))
+
+
 _OPENER = {")": "(", "]": "["}
 
 

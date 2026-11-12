@@ -175,7 +175,7 @@ def compose_turn(
     max_requests: int | None = None,
     ledger_prompt_message_id: str | None = None,
     takes_messages: bool = True,
-    operator_prompt: bool = True,
+    operator_prompt: bool | str = True,
 ) -> ChatCreated:
     """Build the chat orchestrator from pre-resolved parts and submit the Run.
 

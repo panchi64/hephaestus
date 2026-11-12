@@ -34,6 +34,7 @@ from core.untrusted import wrap_untrusted
 from .distill import WebDistiller
 from .extract import extract
 from .pdf import fetch_pdf_text
+from .provenance import keep_page_links
 from .status import ERROR_BODY_BYTES, served_by_cloudflare, status_hint
 from .throttle import DomainThrottle
 
@@ -251,6 +252,8 @@ class BrowserFetcher:
         if goal and offset == 0 and total > cap_chars and self._distiller is not None:
             digest = await self._distiller.distill(body, goal=goal, url=final_url)
             if digest is not None:
+                # The model's goal steers the distillation; only addresses on the page stay.
+                digest = keep_page_links(digest, body, final_url, mark="about:blank")
                 digest = truncate_on_boundary(digest, cap_chars)
                 content = wrap_untrusted(digest, source=final_url)
                 # The goal isn't repeated: the model wrote it, and a fetched page's text is

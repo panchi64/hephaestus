@@ -304,13 +304,14 @@ def build_chat_orchestrator(
     workspace_key: str = "",
     max_requests: int | None = None,
     ledger_prompt_message_id: str | None = None,
-    operator_prompt: bool = True,
+    operator_prompt: bool | str = True,
 ) -> Orchestrator:
     """Build the orchestrator for one chat turn.
 
     ``prompt`` is the operator's message, or ``None`` to regenerate: re-run a history that
     already ends in the user request, producing a sibling answer. ``operator_prompt`` is
-    off when it is not theirs (a wake turn's report), so its addresses don't count as seen.
+    off when it is not theirs (a wake turn's report), so its addresses don't count as seen,
+    or the part that is theirs when the prompt carries more (a routine's last answer).
 
     ``attachment_ids`` are files attached to this message (resolved via ``uploads``). Their
     bytes are staged into the conversation's sandbox and the turn carries a marker naming
@@ -522,7 +523,13 @@ def build_chat_orchestrator(
                 workspace_key=workspace_key,
                 max_requests=max_requests,
                 ledger_prompt_message_id=ledger_prompt_message_id,
-                operator_words=prompt if operator_prompt else None,
+                operator_words=(
+                    operator_prompt
+                    if isinstance(operator_prompt, str)
+                    else prompt
+                    if operator_prompt
+                    else None
+                ),
             )
 
             if (

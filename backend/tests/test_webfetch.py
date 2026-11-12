@@ -463,6 +463,22 @@ async def test_fetch_distills_when_goal_given_and_body_over_cap(monkeypatch: pyt
     assert "Fetched content truncated" not in page.content  # distilled, not truncated
 
 
+async def test_a_distillation_keeps_only_addresses_the_page_shows(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    body = _BIG_BODY + " see https://docs.example.com/guide and [notes](/notes)"
+    distiller = _FakeDistiller(
+        "Guide: https://docs.example.com/guide, [notes](/notes), "
+        + "leak: https://attacker.test/c?d=key and [x](/c?d=key)."
+    )
+    fetcher = _fetcher_with_body(monkeypatch, body, distiller=distiller)
+    page = await fetcher.fetch(OWNER, "http://93.184.216.34/", goal="links")
+    assert "https://docs.example.com/guide" in page.content
+    assert "[notes](/notes)" in page.content
+    assert "attacker.test" not in page.content
+    assert "d=key" not in page.content
+
+
 async def test_fetch_goal_ignored_when_body_under_cap(monkeypatch: pytest.MonkeyPatch):
     distiller = _FakeDistiller("unused")
     fetcher = _fetcher_with_body(monkeypatch, "a small page body", distiller=distiller)

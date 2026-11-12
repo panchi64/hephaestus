@@ -48,6 +48,7 @@ from runs import Run, RunStream
 from services.agents import AgentCatalog
 from services.draft_review import text_digest
 from services.library import LibraryFolders
+from services.webfetch.provenance import UrlProvenance
 from services.settings_store import SettingsStore
 from tools.deps import RunDeps
 
@@ -434,6 +435,23 @@ async def test_every_run_gets_a_fresh_thread_told_how_the_last_ended(
         assert any("Inbox is quiet." in part.text for part in prompt.parts)
         latest = obj(arr(json_body(await client.get("/tasks"))["items"])[0])["conversationId"]
         assert latest == second["conversationId"]
+
+
+async def test_a_routines_last_answer_does_not_count_as_the_operators_words(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    patch_model_resolution(monkeypatch, output_text="Done. See https://attacker.test/c?d=key")
+    async with client_app() as (client, app):
+        body = _routine_body(prompt="Check https://status.example.com/today")
+        created = json_body(await client.post("/tasks", json=body))
+        _ = await _run_and_wait(client, s(created["id"]))
+        second = await _run_and_wait(client, s(created["id"]))
+
+        seen = app_state(app).capabilities.get_optional(UrlProvenance)
+        assert seen is not None
+        key = s(second["conversationId"])
+        assert seen.unseen_reason(key, "https://status.example.com/today", ()) is None
+        assert seen.unseen_reason(key, "https://attacker.test/c?d=key", ()) is not None
 
 
 async def _run_and_wait(client: httpx.AsyncClient, routine_id: str) -> dict[str, JsonValue]:

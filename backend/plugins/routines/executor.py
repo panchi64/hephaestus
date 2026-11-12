@@ -204,6 +204,8 @@ class RoutineFires:
                 owner_id=view.owner_id,
                 kind=TASK_KIND,
                 max_requests=applied.agent.max_requests,
+                # The previous run's answer rides in the prompt; only the routine is theirs.
+                operator_prompt=view.prompt,
             )
         except Exception:
             if view.task_run_id is not None:
