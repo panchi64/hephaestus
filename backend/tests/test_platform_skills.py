@@ -76,6 +76,18 @@ def test_a_project_skill_cannot_stage_files_from_outside_its_tree(tmp_path: Path
     assert project_skills(tmp_path)[0].files == ()
 
 
+def test_a_project_skill_reached_through_a_link_is_not_read(tmp_path: Path):
+    elsewhere = tmp_path / "elsewhere"
+    _ = _write_skill(elsewhere / ".claude" / "skills", "outside")
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".claude").symlink_to(elsewhere / ".claude")
+    linked = _write_skill(project / ".agents" / "skills", "linked")
+    (linked / "SKILL.md").unlink()
+    (linked / "SKILL.md").symlink_to(elsewhere / ".claude" / "skills" / "outside" / "SKILL.md")
+    assert project_skills(project) == ()
+
+
 async def test_switching_a_platform_skill_off_and_on(tmp_path: Path):
     platform = _platform(tmp_path, "research", "delegation")
     await platform.set_enabled(OWNER, "research", False)

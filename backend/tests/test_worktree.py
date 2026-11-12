@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from core.exceptions import InvalidInputError
+from services.projects.fork import add_checkout_child
 from services.projects.repo import (
     WorktreeError,
     WorktreeState,
@@ -544,3 +545,23 @@ class TestCommitWorktree:
 
         _code, status, _err = await run_git(root, "status", "--porcelain", root=root)
         assert status.strip() == ""
+
+
+async def test_a_checkout_child_carries_links_as_links_and_nothing_through_them(
+    tmp_path: Path,
+):
+    root = await _repo(tmp_path)
+    secret = tmp_path / "secret.txt"
+    _ = secret.write_text("the operator's key\n")
+    _ = (root / "hello.txt").write_text("edited\n")
+    _ = (root / "notes.md").write_text("untracked\n")
+    (root / "key").symlink_to(secret)
+    (root / "outside").symlink_to(tmp_path)
+    child = tmp_path / "child"
+
+    await add_checkout_child(root=root, child=child, branch="agent/child")
+
+    assert (child / "hello.txt").read_text() == "edited\n"
+    assert (child / "notes.md").read_text() == "untracked\n"
+    assert (child / "key").is_symlink() and str((child / "key").readlink()) == str(secret)
+    assert (child / "outside").is_symlink()

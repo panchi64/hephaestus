@@ -240,6 +240,16 @@ class TestProjectFiles:
     def test_a_directory_with_no_commands_is_simply_empty(self, tmp_path: Path):
         assert project_specs(tmp_path) == ()
 
+    def test_a_command_file_linked_out_of_the_project_is_not_read(self, tmp_path: Path):
+        # The agent writes the project; a link would put the operator's file in the menu.
+        secret = tmp_path / "credentials"
+        _ = secret.write_text("aws_secret_access_key = abc\n")
+        project = tmp_path / "project"
+        _write(project, ".claude/commands/fine.md", "body")
+        (project / ".claude" / "commands" / "leak.md").symlink_to(secret)
+        (project / ".commands").symlink_to(tmp_path)
+        assert [s.name for s in project_specs(project)] == ["fine"]
+
     def test_a_bad_frontmatter_block_reads_as_none(self):
         # An unterminated fence is not a broken command — it is a file that opens with
         # three dashes, which the operator is allowed to do in a prompt.

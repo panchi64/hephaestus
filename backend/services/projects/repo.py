@@ -97,9 +97,10 @@ def common_dir(root: Path) -> Path | None:
     operator's project is itself a linked worktree or a submodule, the one it links to.
     None when the root's `.git` is not the one recorded: the agent may have rewritten it
     to point elsewhere on the host."""
-    if not OWN_GITS.intact(root):
-        return None
     own = own_git_now(root)
+    recorded = OWN_GITS.recorded(root)
+    if recorded is not None and own != recorded:
+        return None
     if own.kind == "dir":
         return root / ".git"
     if own.kind != "file" or own.text is None:

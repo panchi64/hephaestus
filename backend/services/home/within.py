@@ -20,6 +20,7 @@ from collections.abc import Generator, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import BinaryIO
 
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 _MAX_COPY_DEPTH = 128
@@ -128,6 +129,15 @@ def read_file(root: Path, rel: str, *, limit: int | None = None) -> tuple[bytes,
         fd = _open_file(folder, name, os.O_RDONLY)
         with os.fdopen(fd, "rb") as file:
             return file.read(-1 if limit is None else limit), os.fstat(fd)
+
+
+@contextmanager
+def open_within(root: Path, rel: str) -> Generator[BinaryIO]:
+    """The regular file at ``rel`` open for reading, for a copy too large to read whole."""
+    with _leaf(root, rel) as (folder, name):
+        fd = _open_file(folder, name, os.O_RDONLY)
+    with os.fdopen(fd, "rb") as file:
+        yield file
 
 
 def read_within(
