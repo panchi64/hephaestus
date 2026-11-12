@@ -191,6 +191,18 @@ class TestWhereTheFilesAre:
         # A directory named that is an agents directory, whatever shape the scan expects.
         assert [path.name for path in agent_files(tmp_path)] == ["flat.md"]
 
+    def test_a_link_to_a_host_file_or_folder_is_not_read(self, tmp_path: Path):
+        host = tmp_path / "host"
+        _write(host, "agents/outside.md", _AGENT_FILE)
+        project = tmp_path / "project"
+        (project / ".claude").mkdir(parents=True)
+        (project / ".claude" / "agents").symlink_to(host / "agents")
+        (project / ".agents").mkdir()
+        (project / ".agents" / "linked.md").symlink_to(host / "agents" / "outside.md")
+
+        assert agent_files(project) == []
+        assert project_agents(project) == ()
+
     def test_the_order_is_stable_between_checkouts(self, tmp_path: Path):
         for name in ("zebra.md", "alpha.md", "middle.md"):
             _write(tmp_path, f".claude/agents/{name}", _AGENT_FILE)

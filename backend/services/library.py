@@ -15,13 +15,13 @@ import os
 import posixpath
 import shutil
 import stat
-from collections.abc import Awaitable, Callable, Generator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
 
 from core.exceptions import NotFoundError
-from services.home.reads import read_within
+from services.home.reads import folder_within, read_within
 from services.sandbox.base import SandboxError, contained_path
 
 logger = logging.getLogger(__name__)
@@ -171,18 +171,8 @@ class _KindFolder:
         self._kind: str = kind
         self._max_bytes: int = max_bytes
 
-    @contextmanager
-    def _opened(self) -> Generator[int]:
-        """The kind folder's fd. Raises ``OSError`` when it is missing or a link."""
-        base = os.open(self._drafts, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            fd = os.open(self._kind, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=base)
-        finally:
-            os.close(base)
-        try:
-            yield fd
-        finally:
-            os.close(fd)
+    def _opened(self) -> AbstractContextManager[int]:
+        return folder_within(self._drafts, (self._kind,))
 
     def _entries(self) -> list[os.DirEntry[str]]:
         try:
