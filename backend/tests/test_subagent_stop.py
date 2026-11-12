@@ -13,7 +13,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from routes.deps import app_state
 from runs import Run
-from runs.run import StopCause
+from runs.run import RunStatus, StopCause
 from services.agents import builtin_roster
 from services.registry import ModelRegistry
 from services.subagents import (
@@ -67,8 +67,14 @@ async def _spawn(app: FastAPI, handle: str, parent: str) -> LaunchedSubagent:
         handle=handle,
         parent=SubagentParent(conversation_id=parent),
     )
-    await asyncio.sleep(0.05)
+    await _until(lambda: _run(app, started.run_id).status is not RunStatus.queued)
     return started
+
+
+async def _until(condition: Callable[[], bool]) -> None:
+    async with asyncio.timeout(30):
+        while not condition():
+            await asyncio.sleep(0.01)
 
 
 async def _thread(app: FastAPI) -> str:
@@ -245,10 +251,7 @@ async def test_a_stop_with_only_finished_agents_leaves_their_inboxes_alone(
         row = await records_of(app).by_child(child.conversation_id)
         assert row is not None
         await records_of(app).settle(row.id, status="done")
-        for _ in range(100):
-            if app_state(app).runs.active_run_for(root, "operator") is None:
-                break
-            await asyncio.sleep(0.05)
+        await _until(lambda: app_state(app).runs.active_run_for(root, "operator") is None)
 
         resp = await client.post(f"/conversations/{root}/agents/stop")
 
@@ -423,6 +426,9 @@ async def test_a_stop_does_not_wake_a_finished_agent_through_its_childs_report(
             await records_of(app).settle(mid_row.id, status="done")
         else:
             assert mid_row.status == "failed"
+        # The root takes mid's report in a turn of its own, which must end before the stop.
+        _ = await client.post(f"/conversations/{root}/inbox/settle")
+        await _until(lambda: app_state(app).runs.active_run_for(root, "operator") is None)
         grand = await launcher_of(app).launch(
             "operator",
             EXPLORER,
@@ -432,7 +438,7 @@ async def test_a_stop_does_not_wake_a_finished_agent_through_its_childs_report(
                 conversation_id=mid.conversation_id, workspace_key=mid_row.workspace_key
             ),
         )
-        await asyncio.sleep(0.1)
+        await _until(lambda: _run(app, grand.run_id).status is not RunStatus.queued)
         assert not _run(app, grand.run_id).is_terminal
 
         def runs_of_mid() -> list[str]:
@@ -446,5 +452,5 @@ async def test_a_stop_does_not_wake_a_finished_agent_through_its_childs_report(
 
         assert json_body(resp)["stopped"] == ["grand"]
         await settle_run(app, grand.run_id)
-        await asyncio.sleep(0.2)
+        _ = await client.post(f"/conversations/{mid.conversation_id}/inbox/settle")
         assert runs_of_mid() == before
