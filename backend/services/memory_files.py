@@ -12,7 +12,7 @@ A memory file is Markdown with a small frontmatter::
 ``MEMORY.md`` in the same folder is the index the agent keeps; it is not a memory.
 
 The folder is writable from the VM, so every read here goes through
-:func:`services.home.reads.read_within`, which follows no link, and every write lands by
+:func:`services.home.within.read_within`, which follows no link, and every write lands by
 renaming a fresh file over the name, which replaces a planted link rather than writing
 through it.
 """
@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from services.home.reads import read_within
+from services.home.within import read_within
 
 INDEX = "MEMORY.md"
 SUFFIX = ".md"

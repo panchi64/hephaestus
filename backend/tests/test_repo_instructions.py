@@ -79,6 +79,21 @@ async def test_a_repos_own_file_is_rendered_whole_when_it_is_a_sane_size(tmp_pat
     assert 'path="CLAUDE.md"' in text  # labelled relative to the project root
 
 
+async def test_a_link_to_a_sibling_loads_once_and_a_link_out_never(tmp_path: Path):
+    project = tmp_path / "p"
+    project.mkdir()
+    _ = (project / "AGENTS.md").write_text("Use bun.\n")
+    (project / "CLAUDE.md").symlink_to("AGENTS.md")
+    assert (await repo_instruction_text(project)).count("Use bun.") == 1
+
+    secret = tmp_path / "secret.md"
+    _ = secret.write_text("host only\n")
+    (project / "AGENTS.md").unlink()
+    (project / "CLAUDE.md").unlink()
+    (project / "CLAUDE.md").symlink_to(secret)
+    assert await repo_instruction_text(project) == ""
+
+
 async def test_an_oversized_file_cannot_swallow_the_window(tmp_path: Path):
     _ = (tmp_path / "CLAUDE.md").write_text("x" * (INSTRUCTIONS_BYTE_BUDGET * 3))
 

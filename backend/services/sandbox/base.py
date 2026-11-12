@@ -32,29 +32,13 @@ class SandboxError(HephaestusError):
 def contained_path(root: Path, relpath: str, *, what: str = "path") -> Path:
     """Resolve ``relpath`` under ``root``, refusing anything that escapes it.
 
-    Raises rather than dropping the path, so a traversal attempt is an error and not a
-    missing output. ``root`` is resolved too, so a symlinked workspace doesn't read as an
-    escape from itself.
+    Only for folders the VM can't write: the resolved path is used after the check, so a
+    folder swapped for a link in between would redirect it. Under a VM-writable folder,
+    use :mod:`services.home.within`. ``root`` is resolved too, so a symlinked workspace
+    doesn't read as an escape from itself.
     """
     resolved_root = root.resolve()
     target = (root / relpath).resolve()
     if not target.is_relative_to(resolved_root):
         raise SandboxError(f"{what} escapes the sandbox workspace: {relpath!r}")
     return target
-
-
-def contained_file(root: Path, relpath: str) -> Path | None:
-    """:func:`contained_path` as ``None`` instead of an exception, and only for an existing file.
-
-    For the file picker and the turn composer, where an unresolvable path is an ordinary
-    outcome of operator typing. A directory is refused too: its read tool cannot open it.
-    """
-    if not relpath or relpath.startswith("/") or "\0" in relpath:
-        return None
-    try:
-        target = contained_path(root, relpath, what="file reference")
-        return target if target.is_file() else None
-    except SandboxError, OSError:
-        return None
-
-

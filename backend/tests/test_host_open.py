@@ -98,15 +98,18 @@ class TestResolveWithin:
         with pytest.raises(PermissionDeniedError):
             _ = host_open.resolve_within([root], "notes.md")
 
-    def test_a_symlink_to_something_executable_is_judged_by_its_target(self, tmp_path: Path):
-        # Both fences read the resolved path, so a readable-looking name cannot borrow
-        # the type of a file the host would run.
+    def test_a_link_is_never_opened(self, tmp_path: Path):
+        # The agent can swap a link's target between the check and the open, so a
+        # readable-looking name can't borrow the type of a file the host would run.
         root = tmp_path / "proj"
-        root.mkdir()
+        (root / "docs").mkdir(parents=True)
         _ = (root / "build.command").write_text("#!/bin/sh\n")
         (root / "notes.md").symlink_to(root / "build.command")
-        with pytest.raises(PermissionDeniedError, match="only text, source and documents"):
+        (root / "via").symlink_to(root / "docs")
+        with pytest.raises(PermissionDeniedError, match="is a link"):
             _ = host_open.resolve_within([root], "notes.md")
+        with pytest.raises(PermissionDeniedError, match="through a link"):
+            _ = host_open.resolve_within([root], "via/readme.md")
 
     def test_a_contained_file_the_host_would_run_is_refused(self, tmp_path: Path):
         # The case containment cannot answer: the agent writes into these roots, so a

@@ -334,14 +334,7 @@ async def test_a_regenerate_whose_restore_could_not_write_still_runs_and_tells_t
         preview = json_body(
             await client.get(f"/conversations/{conv}/changes/rewind?messageId={assistant}")
         )
-        real = Path.write_bytes
-
-        def write_bytes(self: Path, data: bytes) -> int:
-            if self.name == "app.py":
-                raise OSError("read-only")
-            return real(self, data)
-
-        monkeypatch.setattr(Path, "write_bytes", write_bytes)
+        (root / "app.py").chmod(0o444)
         regenerated = await client.post(
             "/chat/regenerate",
             json={
@@ -488,26 +481,20 @@ async def test_the_rewind_survives_a_lost_database_lock(
 
 
 async def test_a_file_that_cannot_be_written_is_reported_and_the_rest_go_on(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ):
     root = _project(tmp_path)
     _ = (root / "bad.py").write_text("bad zero\n")
     store = await _store(tmp_path)
     await _turn(store, root, "t1", {"app.py": "one\n", "bad.py": "bad one\n"})
     plan = await Rewinder(store).plan(OWNER, "c1", ["t1"], {"p1": root})
-    real = Path.write_bytes
-
-    def write_bytes(self: Path, data: bytes) -> int:
-        if self.name == "bad.py":
-            raise OSError("read-only")
-        return real(self, data)
-
-    monkeypatch.setattr(Path, "write_bytes", write_bytes)
+    (root / "bad.py").chmod(0o444)
     caplog.set_level(logging.WARNING)
     done = await Rewinder(store).apply(OWNER, "c1", ["t1"], {"p1": root}, plan.preview_token)
 
     assert [f.path for f in done.restore] == ["app.py"]
-    assert [(f.path, f.reason) for f in done.failed] == [("bad.py", "read-only")]
+    [(path, reason)] = [(f.path, f.reason) for f in done.failed]
+    assert path == "bad.py" and "Permission denied" in reason
     [warning] = [r.getMessage() for r in caplog.records if "could not write" in r.getMessage()]
     assert "c1" in warning and "bad.py" in warning
     assert (root / "app.py").read_text() == "zero\n"

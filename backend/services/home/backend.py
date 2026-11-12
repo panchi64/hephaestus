@@ -1,10 +1,10 @@
 """The file side of the agent's home, as a Pydantic AI workspace backend.
 
 Every place the home holds is a host directory (a mount). A virtual path is read by
-``paths.parse`` and its file operation runs on that mount's directory through Pydantic AI's
-own local backend, so the semantics are the library's. **This class is the containment
-boundary**: each operation's real target, symlinks resolved, must stay inside its mount's
-directory, and a write needs a writable mount.
+``paths.parse`` and its file operation runs on that mount's directory through
+:mod:`.within`, which follows no link. **This class is the containment boundary**: the VM
+can swap any folder for a link to a host path, so no operation resolves one, and a write
+needs a writable mount.
 
 The home's own structure (``~``, ``~/projects``, …) is virtual: it can be listed and
 stat'ed, and refuses reads and writes like a directory the agent does not own.
@@ -12,18 +12,29 @@ stat'ed, and refuses reads and writes like a directory the agent does not own.
 
 from __future__ import annotations
 
-import os
+import asyncio
 import posixpath
-from collections.abc import Iterable, Sequence
+import stat
+from collections.abc import AsyncGenerator, Iterable, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from pydantic_ai.workspaces import FileEntry, LocalWorkspaceBackend, WorkspaceRef
+from pydantic_ai.workspaces import FileEntry, WorkspaceRef
 from pydantic_ai.workspaces.protocol import WorkspaceReadOnlyError
 
 from core.diagnostics import render_tool_error
 
 from .paths import GROUPS, HOME, SESSION, SINGLE, HomePath, HomePathError, Place, absolute, parse
+from .within import (
+    exists_within,
+    list_within,
+    make_dirs,
+    read_file,
+    remove_within,
+    stat_within,
+    write_file,
+)
 
 #: The session folder's record the platform rewrites each turn (`home/transcripts.py`).
 HISTORY = ".history"
@@ -57,9 +68,7 @@ class HomeBackend:
         """``default`` is the place a path lands in when it names no group of the home,
         so ``notes.md`` from the home is ``~/session/notes.md``, or the thread's project."""
         self._mounts: dict[Place, Mount] = {mount.place: mount for mount in mounts}
-        self._locals: dict[Place, LocalWorkspaceBackend] = {
-            place: LocalWorkspaceBackend(mount.root) for place, mount in self._mounts.items()
-        }
+        self._file_locks: dict[Path, tuple[asyncio.Lock, int]] = {}
         self._ref: WorkspaceRef = WorkspaceRef(provider="hephaestus-home", id=key)
         self._working_dir: str = working_dir
         self._default: Place = default
@@ -96,8 +105,8 @@ class HomeBackend:
             return sorted(p.name for p in self._mounts if p.kind == group)
         return None
 
-    def _host(self, path: str) -> tuple[Mount, Path, HomePath]:
-        """The mount and host path a virtual path names, refusing one outside its mount."""
+    def _host(self, path: str) -> tuple[Mount, HomePath]:
+        """The mount a virtual path is in, and the path parsed."""
         try:
             target = parse(self._regroup(path), cwd=self._working_dir)
         except HomePathError as exc:
@@ -107,52 +116,68 @@ class HomeBackend:
         mount = self._mounts.get(target.place)
         if mount is None:
             raise FileNotFoundError(f"there is no {target.place.path} in your home")
-        root = mount.root.resolve()
-        host = root / target.rel if target.rel else root
-        real = Path(os.path.realpath(host))
-        if not real.is_relative_to(root):
-            raise PermissionError(f"{path!r} leads outside {target.place.path}")
-        return mount, host, target
+        return mount, target
 
-    def _writable(self, path: str) -> tuple[Mount, Path, HomePath]:
-        mount, host, target = self._host(path)
+    def _writable(self, path: str) -> tuple[Mount, HomePath]:
+        mount, target = self._host(path)
         if not mount.writable:
             raise WorkspaceReadOnlyError(
                 f"{mount.place.path} is read-only to you here; writing to it needs the "
                 + "operator's approval"
             )
-        if target.place == SESSION and target.rel.split("/", 1)[0] == HISTORY:
+        # Case-insensitive: the operator's disk is, so `.History` is the same folder.
+        if target.place == SESSION and target.rel.split("/", 1)[0].lower() == HISTORY:
             raise WorkspaceReadOnlyError(
                 f"{SESSION.path}/{HISTORY} is the platform's record of this conversation"
             )
-        return mount, host, target
+        return mount, target
 
-    def _local(self, mount: Mount) -> LocalWorkspaceBackend:
-        return self._locals[mount.place]
+    @asynccontextmanager
+    async def _file_lock(self, mount: Mount, rel: str) -> AsyncGenerator[None]:
+        """Serialises this backend's reads and writes of one file, so parallel tool calls
+        on it can't interleave a rewrite in place."""
+        key = mount.root / rel
+        lock, users = self._file_locks.get(key, (asyncio.Lock(), 0))
+        self._file_locks[key] = (lock, users + 1)
+        try:
+            async with lock:
+                yield
+        finally:
+            lock, users = self._file_locks[key]
+            if users == 1:
+                del self._file_locks[key]
+            else:
+                self._file_locks[key] = (lock, users - 1)
 
     # --- SupportsFilesystem -------------------------------------------------------------
 
     async def read_bytes(self, path: str) -> bytes:
         if self._virtual_children(self.spell(path)) is not None:
             raise IsADirectoryError(path)
-        mount, host, _ = self._host(path)
-        return await self._local(mount).read_bytes(str(host))
+        mount, target = self._host(path)
+        async with self._file_lock(mount, target.rel):
+            data, _ = await asyncio.to_thread(read_file, mount.root, target.rel)
+        return data
 
     async def write_bytes(self, path: str, data: bytes) -> None:
         if self._virtual_children(self.spell(path)) is not None:
             raise IsADirectoryError(path)
-        mount, host, target = self._writable(path)
+        mount, target = self._writable(path)
         if not target.rel:
             raise IsADirectoryError(path)
-        await self._local(mount).write_bytes(str(host), data)
+        async with self._file_lock(mount, target.rel):
+            await asyncio.to_thread(write_file, mount.root, target.rel, data)
 
     async def stat(self, path: str) -> FileEntry:
         normal = self.spell(path)
         if self._virtual_children(normal) is not None:
             return FileEntry(name=posixpath.basename(normal), path=normal, is_dir=True, size=None)
-        mount, host, target = self._host(path)
-        entry = await self._local(mount).stat(str(host))
-        return FileEntry(name=entry.name, path=target.path, is_dir=entry.is_dir, size=entry.size)
+        mount, target = self._host(path)
+        info = await asyncio.to_thread(stat_within, mount.root, target.rel)
+        is_dir = stat.S_ISDIR(info.st_mode)
+        size = info.st_size if stat.S_ISREG(info.st_mode) else None
+        name = posixpath.basename(target.path)
+        return FileEntry(name=name, path=target.path, is_dir=is_dir, size=size)
 
     async def list_dir(self, path: str) -> Sequence[FileEntry]:
         normal = self.spell(path)
@@ -162,8 +187,8 @@ class HomeBackend:
                 FileEntry(name=name, path=f"{normal}/{name}", is_dir=True, size=None)
                 for name in children
             ]
-        mount, host, target = self._host(path)
-        entries = await self._local(mount).list_dir(str(host))
+        mount, target = self._host(path)
+        entries = await asyncio.to_thread(list_within, mount.root, target.rel)
         return [
             FileEntry(
                 name=entry.name,
@@ -177,42 +202,40 @@ class HomeBackend:
     async def make_dir(self, path: str) -> None:
         if self._virtual_children(self.spell(path)) is not None:
             return
-        mount, host, _ = self._writable(path)
-        await self._local(mount).make_dir(str(host))
+        mount, target = self._writable(path)
+        await asyncio.to_thread(make_dirs, mount.root, target.rel)
 
     async def remove(self, path: str) -> None:
         normal = self.spell(path)
         above_home = normal == "/" or HOME.startswith(normal.rstrip("/") + "/")
         if above_home or self._virtual_children(normal) is not None:
             raise ValueError("cannot remove a folder of the home itself")
-        mount, host, target = self._writable(path)
+        mount, target = self._writable(path)
         if not target.rel:
             raise ValueError(f"cannot remove {target.place.path} itself")
-        await self._local(mount).remove(str(host))
+        await asyncio.to_thread(remove_within, mount.root, target.rel)
 
     async def exists(self, path: str) -> bool:
         if self._virtual_children(self.spell(path)) is not None:
             return True
         try:
-            mount, host, _ = self._host(path)
-        except ValueError, FileNotFoundError, PermissionError:
+            mount, target = self._host(path)
+        except ValueError, FileNotFoundError:
             return False
-        return await self._local(mount).exists(str(host))
+        return await asyncio.to_thread(exists_within, mount.root, target.rel)
 
     # --- SupportsRealpath ---------------------------------------------------------------
 
     async def realpath(self, path: str) -> str:
-        """The virtual path with its symlinks followed, refusing one that leads out of its
-        place (``OSError``, per the protocol)."""
+        """The virtual path, normalised. No link is resolved: every operation refuses one,
+        so the path names what it acts on. Raises ``PermissionError`` for a path outside
+        the home, per the protocol."""
         normal = self.spell(path)
         if self._virtual_children(normal) is not None:
             return normal
         try:
-            mount, host, target = self._host(path)
-        except (ValueError, FileNotFoundError, PermissionError) as exc:
+            _, target = self._host(path)
+        except (ValueError, FileNotFoundError) as exc:
             # A `PermissionError` is what the file tools hand back to the model to correct.
             raise PermissionError(str(exc)) from exc
-        root = mount.root.resolve()
-        real = Path(os.path.realpath(host))
-        rel = real.relative_to(root).as_posix()
-        return target.place.path if rel == "." else f"{target.place.path}/{rel}"
+        return target.path

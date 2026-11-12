@@ -36,7 +36,7 @@ from services.agents.definition import (
     class_key,
     workspace_policy,
 )
-from services.home.reads import files_within, read_within
+from services.home.within import files_within, read_within
 from services.permissions import PERMISSION_LEVELS, STRICTEST_PERMISSION
 
 logger = logging.getLogger(__name__)

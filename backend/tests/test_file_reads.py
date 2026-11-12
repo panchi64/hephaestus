@@ -13,7 +13,8 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 from agent.engine import build_chat_orchestrator
 from core.container import ServiceContainer
 from runs import RunRegistry
-from services.home.reads import FileReads, content_hash, read_within
+from services.home.reads import FileReads, content_hash
+from services.home.within import read_within
 from tools import RunDeps
 
 
@@ -97,9 +98,7 @@ async def test_the_next_request_of_a_turn_carries_the_notice(tmp_path: Path):
             yield {0: DeltaToolCall(name="poke_operator_edits", json_args="{}")}
             return
         seen_texts.extend(
-            str(part.content)
-            for part in messages[-1].parts
-            if isinstance(part, UserPromptPart)
+            str(part.content) for part in messages[-1].parts if isinstance(part, UserPromptPart)
         )
         yield "done"
 

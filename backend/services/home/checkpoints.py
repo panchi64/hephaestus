@@ -20,6 +20,7 @@ import hashlib
 import os
 import re
 import stat
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -27,8 +28,19 @@ from typing import Literal
 from services.sandbox.gitenv import COMMIT_EMAIL, COMMIT_NAME, GIT_ARG_PINS
 
 from .backend import Mount
-from .changes import MAX_KEPT_BYTES, ChangeLog, RevertReport, target_of
+from .changes import MAX_KEPT_BYTES, ChangeLog, RevertReport
 from .paths import DRAFTS, MEMORY, Place
+from .within import (
+    LinkRefused,
+    link_text,
+    make_link,
+    parts_of,
+    read_file,
+    remove_empty_dirs,
+    remove_within,
+    stat_within,
+    write_file,
+)
 
 #: The store each shared folder's history is kept in, beside the projects' (keyed by id).
 SHARED_STORES: dict[Place, str] = {MEMORY: "home-memory", DRAFTS: "home-drafts"}
@@ -294,18 +306,20 @@ class Checkpoints:
     async def _restore(
         self, store: Path, root: Path, rel: str, old: _Entry, new: _Entry, oversize: bool
     ) -> str | None:
-        target = target_of(root, rel)
-        if target is None:
+        if parts_of(rel) is None:
             return "its path leads outside the project"
-        if await asyncio.to_thread(_blob_id, target) != new.blob:
-            return "it has changed since this turn last wrote it"
-        if old.blob is None:
-            if oversize:
-                return "it was too large to keep a copy of"
-            await asyncio.to_thread(_remove, root, target)
-            return None
-        content = await self._git(store, root, "cat-file", "blob", old.blob)
-        await asyncio.to_thread(_write, target, content, old.mode)
+        try:
+            if await asyncio.to_thread(_blob_id, root, rel) != new.blob:
+                return "it has changed since this turn last wrote it"
+            if old.blob is None:
+                if oversize:
+                    return "it was too large to keep a copy of"
+                await asyncio.to_thread(_remove, root, rel)
+                return None
+            content = await self._git(store, root, "cat-file", "blob", old.blob)
+            await asyncio.to_thread(_write, root, rel, content, old.mode)
+        except LinkRefused:
+            return "a folder on its path is a link"
         return None
 
     async def _git(
@@ -389,45 +403,34 @@ def _walk(root: Path, max_bytes: int) -> tuple[list[str], list[str]]:
     return wanted, oversize
 
 
-def _blob_id(path: Path) -> str | None:
-    """The git blob id of what ``path`` holds now, or None when nothing is there."""
+def _blob_id(root: Path, rel: str) -> str | None:
+    """The git blob id of what ``rel`` holds now, or None when nothing is there."""
     try:
-        info = path.lstat()
+        info = stat_within(root, rel)
     except FileNotFoundError:
         return None
+    except OSError:
+        return "not-a-file"
     if stat.S_ISLNK(info.st_mode):
-        data = os.readlink(path).encode("utf-8", "surrogateescape")
+        data = link_text(root, rel).encode("utf-8", "surrogateescape")
     elif stat.S_ISREG(info.st_mode):
-        data = path.read_bytes()
+        data = read_file(root, rel)[0]
     else:
         return "not-a-file"
     return hashlib.sha1(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
 
 
-def _write(target: Path, content: bytes, mode: str) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if target.is_symlink() or (mode == "120000" and target.exists()):
-        target.unlink()
+def _write(root: Path, rel: str, content: bytes, mode: str) -> None:
     if mode == "120000":
-        target.symlink_to(content.decode("utf-8", "surrogateescape"))
+        make_link(root, rel, content.decode("utf-8", "surrogateescape"))
         return
-    # In place, so an editor holding the file reloads it rather than losing its buffer.
-    with target.open("wb") as handle:
-        _ = handle.write(content)
-    executable = mode == "100755"
-    current = target.stat().st_mode
-    exec_bits = stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
-    wanted = (current | (current & 0o444) >> 2) if executable else current & ~exec_bits
-    if wanted != current:
-        target.chmod(wanted)
+    with suppress(FileNotFoundError):
+        if stat.S_ISLNK(stat_within(root, rel).st_mode):
+            remove_within(root, rel)
+    write_file(root, rel, content, executable=mode == "100755")
 
 
-def _remove(root: Path, target: Path) -> None:
-    target.unlink(missing_ok=True)
-    for parent in target.parents:
-        if parent == root or not parent.is_relative_to(root):
-            return
-        try:
-            parent.rmdir()
-        except OSError:
-            return
+def _remove(root: Path, rel: str) -> None:
+    with suppress(FileNotFoundError):
+        remove_within(root, rel)
+    remove_empty_dirs(root, rel)

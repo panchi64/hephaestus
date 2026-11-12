@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from services.sandbox import SandboxError
-from services.sandbox.base import contained_file, contained_path
+from services.sandbox.base import contained_path
 
 
 def test_contained_path_resolves_inside_the_root(tmp_path: Path):
@@ -28,15 +28,3 @@ def test_contained_path_refuses_a_symlink_out_of_the_root(tmp_path: Path):
     (root / "link").symlink_to(outside)
     with pytest.raises(SandboxError):
         _ = contained_path(root, "link/x")
-
-
-def test_contained_file_answers_none_instead_of_raising(tmp_path: Path):
-    _ = (tmp_path / "here.txt").write_text("x")
-    (tmp_path / "dir").mkdir()
-    assert contained_file(tmp_path, "here.txt") == tmp_path.resolve() / "here.txt"
-    assert contained_file(tmp_path, "dir") is None
-    assert contained_file(tmp_path, "missing.txt") is None
-    assert contained_file(tmp_path, "../here.txt") is None
-    assert contained_file(tmp_path, "/etc/passwd") is None
-    assert contained_file(tmp_path, "") is None
-    assert contained_file(tmp_path, "a\0b") is None

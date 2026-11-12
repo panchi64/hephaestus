@@ -16,7 +16,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
+import stat
 from collections.abc import Callable, Collection, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -29,9 +32,18 @@ from core.db import in_session
 from core.exceptions import NotFoundError
 from core.vault import Vault
 from models.thread_change import ThreadChange
-from services.sandbox.base import SandboxError, contained_path
 
 from .backend import Mount
+from .within import (
+    LinkRefused,
+    exists_within,
+    folder_within,
+    parts_of,
+    read_within,
+    remove_within,
+    stat_within,
+    write_file,
+)
 
 #: The largest file whose original is kept; a larger one is recorded as changed, without a
 #: way back.
@@ -77,30 +89,28 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def target_of(root: Path, rel: str) -> Path | None:
-    try:
-        return contained_path(root, rel)
-    except SandboxError:
-        return None
-
-
 def _read(root: Path, rel: str, limit: int) -> _Before | None:
-    """The file as it is now; None for a directory or a path outside ``root``."""
-    target = target_of(root, rel)
-    if target is None or target.is_dir():
+    """The file as it is now; None for a folder, a link, or a path outside ``root``."""
+    if parts_of(rel) is None:
         return None
-    if not target.is_file():
+    try:
+        info = stat_within(root, rel)
+    except FileNotFoundError:
         return _Before(None, missing_dirs=_missing_dirs(root, rel))
-    if target.stat().st_size > limit:
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    if info.st_size > limit:
         return _Before(None, too_large=True)
-    return _Before(target.read_bytes())
+    found = read_within(root, rel)
+    return _Before(found[0]) if found is not None else None
 
 
 def _missing_dirs(root: Path, rel: str) -> tuple[str, ...]:
     missing: list[str] = []
     for parent in PurePosixPath(rel).parents:
-        folder = target_of(root, str(parent)) if str(parent) != "." else None
-        if folder is None or folder.exists():
+        if str(parent) == "." or exists_within(root, str(parent)):
             break
         missing.append(str(parent))
     return tuple(missing)
@@ -109,11 +119,12 @@ def _missing_dirs(root: Path, rel: str) -> tuple[str, ...]:
 def _remove_if_empty(root: Path, folders: Sequence[str]) -> None:
     """Remove each folder, deepest first, stopping at the first that holds anything."""
     for rel in folders:
-        folder = target_of(root, rel)
-        if folder is None:
+        parts = parts_of(rel)
+        if not parts:
             return
         try:
-            folder.rmdir()
+            with folder_within(root, parts[:-1]) as folder:
+                os.rmdir(parts[-1], dir_fd=folder)
         except FileNotFoundError:
             continue
         except OSError:
@@ -121,10 +132,8 @@ def _remove_if_empty(root: Path, folders: Sequence[str]) -> None:
 
 
 def sha_now(root: Path, rel: str) -> str | None:
-    target = target_of(root, rel)
-    if target is None or not target.is_file():
-        return None
-    return sha(target.read_bytes())
+    found = read_within(root, rel)
+    return sha(found[0]) if found is not None else None
 
 
 def _order(row: ThreadChange) -> tuple[datetime, str]:
@@ -323,23 +332,25 @@ class ThreadChanges:
         Blocking IO."""
         if root is None:
             return "its project is no longer registered"
-        target = target_of(root, rel)
-        if target is None:
+        if not parts_of(rel):
             return "its path leads outside the project"
         if not first.original_kept:
             return "it was too large to keep a copy of"
-        if (sha(target.read_bytes()) if target.is_file() else None) != last.current_sha:
+        if sha_now(root, rel) != last.current_sha:
             return "it has changed since this conversation last wrote it"
-        if first.original_enc is None:
-            target.unlink(missing_ok=True)
-            if first.created_dirs_enc is not None:
-                folders = cast(
-                    list[str], json.loads(self._vault.decrypt_str(first.created_dirs_enc))
-                )
-                _remove_if_empty(root, folders)
-        else:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            _ = target.write_bytes(self._vault.decrypt_bytes(first.original_enc))
+        try:
+            if first.original_enc is None:
+                with suppress(FileNotFoundError):
+                    remove_within(root, rel)
+                if first.created_dirs_enc is not None:
+                    folders = cast(
+                        list[str], json.loads(self._vault.decrypt_str(first.created_dirs_enc))
+                    )
+                    _remove_if_empty(root, folders)
+            else:
+                write_file(root, rel, self._vault.decrypt_bytes(first.original_enc))
+        except LinkRefused:
+            return "a folder on its path is a link"
         return None
 
     def _all(self, session: Session, owner_id: str, conversation_id: str) -> list[ThreadChange]:

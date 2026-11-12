@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import shutil
+import stat
 from collections.abc import Collection, Iterable
 from pathlib import Path
 
 from core.exceptions import PrivateAreaLocked
-from services.sandbox.base import SandboxError, contained_path, safe_key
+from services.sandbox.base import SandboxError, safe_key
 from services.sandbox.walk import walk_files
+
+from .within import read_file, read_within, stat_within, write_file
 
 
 class HostFiles:
@@ -24,15 +28,16 @@ class HostFiles:
         return self._root
 
     def read_file(self, relpath: str) -> bytes:
-        target = contained_path(self._root, relpath)
-        if not target.is_file():
-            raise SandboxError(f"no such file in the workspace: {relpath!r}")
-        return target.read_bytes()
+        try:
+            return read_file(self._root, relpath)[0]
+        except OSError as exc:
+            raise SandboxError(f"no such file in the workspace: {relpath!r}") from exc
 
     def write_file(self, relpath: str, content: bytes) -> None:
-        target = contained_path(self.ensure_workspace(), relpath)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        _ = target.write_bytes(content)
+        try:
+            write_file(self.ensure_workspace(), relpath, content)
+        except OSError as exc:
+            raise SandboxError(f"can't write {relpath!r} in the workspace: {exc}") from exc
 
     def collect_text_files(
         self, excludes: Collection[str], *, max_file_bytes: int = 262_144, max_files: int = 2000
@@ -42,15 +47,18 @@ class HostFiles:
         if not self._root.exists():
             return {}
         files: dict[str, bytes] = {}
-        for rel, full in walk_files(self._root, excludes):
+        for rel, _ in walk_files(self._root, excludes):
             if len(files) >= max_files:
                 return files
             try:
-                if full.stat().st_size > max_file_bytes:
+                if stat_within(self._root, rel).st_size > max_file_bytes:
                     continue
-                data = full.read_bytes()
             except OSError:
                 continue
+            found = read_within(self._root, rel)
+            if found is None or found[1].st_size > max_file_bytes:
+                continue
+            data = found[0]
             if b"\x00" in data:
                 continue  # a NUL is valid UTF-8, so the decode below wouldn't catch it
             try:
@@ -154,7 +162,42 @@ def _children(root: Path) -> list[Path]:
 
 
 def _move(source: Path, target: Path) -> None:
+    """Moves a session folder across the Private area's edge, keeping only its folders and
+    regular files: a FIFO the agent planted would hold the copy open, and a link would
+    copy what it points at."""
     if target.exists():
         return
     target.parent.mkdir(parents=True, exist_ok=True)
-    _ = shutil.move(source, target)
+    try:
+        os.rename(source, target)
+        return
+    except OSError:
+        pass
+    _ = shutil.copytree(source, target, ignore=_not_files, copy_function=_copy_regular)
+    shutil.rmtree(source)
+
+
+def _not_files(folder: str, names: list[str]) -> set[str]:
+    kept = (stat.S_ISDIR, stat.S_ISREG)
+    skipped: set[str] = set()
+    for name in names:
+        try:
+            mode = os.lstat(os.path.join(folder, name)).st_mode
+        except OSError:
+            skipped.add(name)
+            continue
+        if not any(kind(mode) for kind in kept):
+            skipped.add(name)
+    return skipped
+
+
+def _copy_regular(source: str, target: str) -> None:
+    try:
+        fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return
+    with os.fdopen(fd, "rb") as file:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return
+        with open(target, "wb") as out:
+            shutil.copyfileobj(file, out)

@@ -17,8 +17,8 @@ import pytest
 
 from routes.deps import app_state
 from services.projects.listing import list_files
+from services.projects.listing import read_file as read_project_file
 from services.projects.tree import worktree_root
-from services.sandbox.base import contained_file
 
 from ._helpers import client_app
 from ._json import arr, json_body, obj, s
@@ -116,26 +116,27 @@ class TestRootResolution:
 
 
 class TestContainment:
-    def test_a_path_inside_the_root_resolves(self, repo: Path):
-        assert contained_file(repo, "src/app.tsx") == (repo / "src" / "app.tsx").resolve()
+    async def test_a_path_inside_the_root_is_read(self, repo: Path):
+        found = await read_project_file(repo, "src/app.tsx", max_bytes=1000)
+        assert found is not None and found.data == (repo / "src" / "app.tsx").read_bytes()
 
     @pytest.mark.parametrize(
         "relative",
         ["../outside.txt", "/etc/passwd", "src/../../outside.txt", "", "a\0b"],
     )
-    def test_a_path_leaving_the_root_does_not(self, repo: Path, relative: str):
-        assert contained_file(repo, relative) is None
+    async def test_a_path_leaving_the_root_is_not(self, repo: Path, relative: str):
+        assert await read_project_file(repo, relative, max_bytes=1000) is None
 
-    def test_a_symlink_pointing_out_does_not(self, repo: Path, tmp_path: Path):
+    async def test_a_link_is_not_read_wherever_it_points(self, repo: Path, tmp_path: Path):
         secret = tmp_path / "secret.txt"
         _ = secret.write_text("x")
-        # Resolved on both sides, so a link out is caught rather than merely a `..`
-        # spelled in the string.
         (repo / "link.txt").symlink_to(secret)
-        assert contained_file(repo, "link.txt") is None
+        (repo / "inner.txt").symlink_to(repo / "src" / "app.tsx")
+        assert await read_project_file(repo, "link.txt", max_bytes=1000) is None
+        assert await read_project_file(repo, "inner.txt", max_bytes=1000) is None
 
-    def test_a_directory_is_not_a_file(self, repo: Path):
-        assert contained_file(repo, "src") is None
+    async def test_a_directory_is_not_a_file(self, repo: Path):
+        assert await read_project_file(repo, "src", max_bytes=1000) is None
 
 
 class TestRoute:

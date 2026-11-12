@@ -18,13 +18,14 @@ import hashlib
 import os
 import stat
 from collections import OrderedDict
-from collections.abc import Generator, Iterable, Sequence
-from contextlib import contextmanager
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 from services.revisions import unified_patch
+
+from .within import read_within
 
 #: Conversations and files per conversation held; the least recently used goes past these.
 _MAX_CONVERSATIONS = 256
@@ -39,69 +40,6 @@ _NOTICE_CHARS = 12_000
 def content_hash(data: bytes) -> str:
     """The hash the harness file tools report and check `expected_hash` against."""
     return hashlib.sha256(data).hexdigest()[:12]
-
-
-def read_within(root: Path, rel: str) -> tuple[bytes, os.stat_result] | None:
-    """The bytes and status of the regular file at ``rel`` under ``root``, or None when
-    something on the way is a link, it is not a regular file, or it can't be read.
-
-    Each folder is opened from the one before with no link followed, so a folder swapped
-    for a link between a check and the read can't redirect it either.
-    """
-    parts = _parts(rel)
-    if not parts:
-        return None
-    try:
-        with folder_within(root, parts[:-1]) as folder:
-            # Non-blocking, so a FIFO planted in place of the file can't hold the open.
-            fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
-            try:
-                info = os.fstat(fd)
-                if not stat.S_ISREG(info.st_mode):
-                    return None
-                with os.fdopen(os.dup(fd), "rb") as file:
-                    return file.read(), info
-            finally:
-                os.close(fd)
-    except OSError:
-        return None
-
-
-def files_within(root: Path, rel: str) -> list[str]:
-    """The names of the regular files directly in the folder at ``rel`` under ``root``,
-    sorted; empty when something on the way is a link or it can't be read."""
-    parts = _parts(rel)
-    if parts is None:
-        return []
-    try:
-        with folder_within(root, parts) as fd, os.scandir(fd) as entries:
-            return sorted(e.name for e in entries if e.is_file(follow_symlinks=False))
-    except OSError:
-        return []
-
-
-@contextmanager
-def folder_within(root: Path, parts: Sequence[str]) -> Generator[int]:
-    """The fd of the folder at ``parts`` under ``root``, each folder opened from the one
-    before with no link followed. Raises ``OSError`` when one is missing or a link."""
-    opened: list[int] = []
-    try:
-        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
-        opened.append(fd)
-        for part in parts:
-            fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
-            opened.append(fd)
-        yield fd
-    finally:
-        for fd in opened:
-            os.close(fd)
-
-
-def _parts(rel: str) -> tuple[str, ...] | None:
-    parts = PurePosixPath(rel).parts
-    if any(part in ("", ".", "..", "/") for part in parts):
-        return None
-    return parts
 
 
 @dataclass(frozen=True, slots=True)

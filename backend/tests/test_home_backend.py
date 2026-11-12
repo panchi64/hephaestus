@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import os
+import shutil
+import threading
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -106,16 +109,55 @@ async def test_a_symlink_out_of_its_mount_is_refused(tmp_path: Path) -> None:
     # Another mount's folder is still outside this one.
     with pytest.raises(PermissionError):
         _ = await backend.read_bytes("~/session/into-api/README.md")
-    with pytest.raises(OSError):
-        _ = await backend.realpath("~/session/leak")
+    with pytest.raises(PermissionError):
+        await backend.make_dir("~/session/into-api/x")
+    with pytest.raises(PermissionError):
+        _ = await backend.list_dir("~/session/into-api")
     assert secret.read_text() == "operator's"
 
 
-async def test_a_symlink_inside_its_mount_resolves_to_its_virtual_path(tmp_path: Path) -> None:
+async def test_no_link_is_followed_even_one_inside_its_mount(tmp_path: Path) -> None:
+    # A link inside can be swapped for one outside between any two calls.
     backend, _scratch, api, _web = _home(tmp_path)
     os.symlink(api / "README.md", api / "LINK.md")
-    assert await backend.realpath("~/projects/api/LINK.md") == f"{HOME}/projects/api/README.md"
-    assert await backend.read_bytes("~/projects/api/LINK.md") == b"api\n"
+    assert await backend.realpath("~/projects/api/LINK.md") == f"{HOME}/projects/api/LINK.md"
+    with pytest.raises(PermissionError):
+        _ = await backend.read_bytes("~/projects/api/LINK.md")
+    entry = await backend.stat("~/projects/api/LINK.md")
+    assert (entry.is_dir, entry.size) == (False, None)
+    await backend.remove("~/projects/api/LINK.md")
+    assert (api / "README.md").read_text() == "api\n"
+
+
+async def test_a_folder_swapped_for_a_link_mid_use_never_reaches_the_host(tmp_path: Path) -> None:
+    backend, scratch, _api, _web = _home(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    _ = (outside / "x").write_text("host secret")
+    stop = threading.Event()
+
+    def swap() -> None:
+        real, parked = scratch / "d", scratch / "d.real"
+        while not stop.is_set():
+            real.mkdir(exist_ok=True)
+            _ = (real / "x").write_text("vm")
+            _ = real.rename(parked)
+            real.symlink_to(outside)
+            real.unlink()
+            shutil.rmtree(parked)
+
+    swapper = threading.Thread(target=swap)
+    swapper.start()
+    try:
+        for _ in range(300):
+            with suppress(OSError):
+                assert await backend.read_bytes("~/session/d/x") != b"host secret"
+            with suppress(OSError):
+                await backend.write_bytes("~/session/d/x", b"overwritten")
+    finally:
+        stop.set()
+        swapper.join()
+    assert (outside / "x").read_text() == "host secret"
 
 
 async def test_the_homes_own_folders_cannot_be_removed_or_written(tmp_path: Path) -> None:

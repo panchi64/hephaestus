@@ -16,8 +16,8 @@ which is the only input this feature takes.
 
 That is why :func:`resolve_within` exists and why the route hands it the operator's own
 project roots. The path arrives from a click on model-written text, so it is untrusted
-content and containment is half the gate — the same ``contained_path`` every file tool is
-fenced by, not a second check written out again here. The other half is
+content and containment is half the gate, judged with no link followed like every file
+tool's. The other half is
 ``services/host_open_policy``: the agent *writes into* those roots, so a contained path
 can still be a program, and what the host would run rather than show is refused by type.
 
@@ -39,11 +39,12 @@ import shutil
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from stat import S_ISLNK
 from typing import Literal
 
 from core.exceptions import InvalidInputError, NotFoundError, PermissionDeniedError
+from services.home.within import LinkRefused, parts_of, stat_within
 from services.host_open_policy import ensure_openable
-from services.sandbox.base import SandboxError, contained_path
 
 logger = logging.getLogger(__name__)
 
@@ -101,13 +102,9 @@ def resolve_within(roots: Sequence[Path], path: str) -> Path:
 
     ``path`` is whatever the model wrote into its answer, so both spellings it uses have
     to work and neither may be trusted: the absolute path a worktree thread is told its files
-    are called, and the workspace-relative one its file tools take. Both go through the
-    sandbox's own containment check, which is what makes one loop enough: ``root /
-    "/etc/passwd"`` *is* ``/etc/passwd`` and ``root / "../../.ssh/id_rsa"`` resolves out
-    of the tree, so the function every file tool is already fenced by refuses both —
-    rather than a second check written out here and drifting from the first. It resolves
-    symlinks on the way, so a ``notes.md`` inside a root pointing at ``~/.ssh/id_rsa``
-    lands outside the tree and is refused like any other escape.
+    are called, and the workspace-relative one its file tools take. Both are judged by
+    spelling (no ``..``, inside a root), then checked with no link followed: the agent can
+    plant or swap a link anywhere in these roots, so a path through one is refused.
 
     The first root that both contains the path and has something at it wins, which makes
     the caller's ordering the policy rather than a rule buried here: the route puts the
@@ -116,8 +113,7 @@ def resolve_within(roots: Sequence[Path], path: str) -> Path:
 
     The winner is then gated on *type* — see ``host_open_policy`` — because the agent
     writes into these roots, so containment says nothing about whether the thing at the
-    end is read or executed. It runs on the resolved path, so a harmless-looking symlink
-    is judged as whatever it actually points at.
+    end is read or executed.
 
     Refusals are three answers on purpose. Contained but absent is a stale path in an old
     answer (**404**); contained by nothing is a path outside the operator's projects, and
@@ -129,19 +125,42 @@ def resolve_within(roots: Sequence[Path], path: str) -> Path:
         raise InvalidInputError("no path was given to open")
     contained_anywhere = False
     for root in roots:
-        try:
-            target = contained_path(root, wanted, what="path")
-        except SandboxError:
+        rel = _relative(root, wanted)
+        if rel is None:
             continue
         contained_anywhere = True
-        if target.exists():
-            ensure_openable(target)
-            return target
+        try:
+            info = stat_within(root, rel)
+        except LinkRefused as exc:
+            raise PermissionDeniedError(
+                f"{wanted} goes through a link, so it isn't opened"
+            ) from exc
+        except OSError:
+            continue
+        if S_ISLNK(info.st_mode):
+            raise PermissionDeniedError(f"{wanted} is a link, so it isn't opened")
+        target = root / rel
+        ensure_openable(target)
+        return target
     if contained_anywhere:
         raise NotFoundError(f"nothing is at that path any more: {wanted}")
     raise PermissionDeniedError(
         f"{wanted} isn't inside any of your projects, so it can't be opened from here"
     )
+
+
+def _relative(root: Path, wanted: str) -> str | None:
+    """``wanted`` as a path inside ``root``, judged by its spelling alone; None outside."""
+    path = Path(wanted)
+    if path.is_absolute():
+        for base in (root, root.resolve()):
+            if path.is_relative_to(base):
+                path = path.relative_to(base)
+                break
+        else:
+            return None
+    rel = path.as_posix()
+    return rel if rel != "." and parts_of(rel) is not None else None
 
 
 async def open_path(target: Path) -> None:

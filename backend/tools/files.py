@@ -50,8 +50,9 @@ from services.conversation_view import FILE_DIFF_KEY
 from services.home.backend import Mount
 from services.home.command_changes import cap_patch
 from services.home.paths import GROUPS, HOME, SESSION, absolute, climbs_out
-from services.home.reads import FileReads, content_hash, read_within
+from services.home.reads import FileReads, content_hash
 from services.home.table import RunHome
+from services.home.within import read_within
 from services.permissions import permission_level
 from services.plan_file import PLAN_PATH
 from services.projects.worktree import WorktreeBusyError

@@ -22,22 +22,18 @@ an estimate, so nothing here is scaled or approximated.
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
+import stat
 from dataclasses import replace
 from pathlib import Path
 
-from pydantic_ai.workspaces import LocalWorkspaceBackend, Workspace
+# The `<context-file>` framing is the capability's own; restating it here would drift.
+from pydantic_ai_harness.repo_context._loader import ContextFile, render_context_files
 
-# Discovery, dedup and rendering are the capability's own, reached through its loader
-# module: re-deriving them here would mean a second implementation of symlink dedup and
-# of the `<context-file>` framing, and the two would disagree the first time either moved.
-from pydantic_ai_harness.repo_context._loader import (
-    ContextFile,
-    discover_instruction_files,
-    render_context_files,
-)
+from services.home.within import link_text, parts_of, read_within, stat_within
 
-#: Instruction filenames, in within-directory precedence order — the capability's own
-#: default, restated because the budget is applied over the same discovery.
+#: Instruction filenames, in precedence order (the harness capability's default).
 INSTRUCTION_FILENAMES = ("CLAUDE.md", "AGENTS.md")
 
 #: How many bytes of one project's instruction files may ride a brief: roughly 4k tokens,
@@ -97,8 +93,34 @@ async def repo_instruction_text(root: Path, *, budget: int = INSTRUCTIONS_BYTE_B
     No walk-up past ``root``: above a project is the operator's own home directory, so
     what is discovered here is what the project root itself carries.
     """
-    workspace = Workspace(LocalWorkspaceBackend(root))
-    files = await discover_instruction_files(workspace, root, None, INSTRUCTION_FILENAMES)
+    files = await asyncio.to_thread(_instruction_files, root)
     if not files:
         return ""
     return render_context_files(within_budget(files, budget), relative_to=root)
+
+
+def _instruction_files(root: Path) -> list[ContextFile]:
+    """The root's instruction files, each read with no link followed, except a link to
+    another file directly in the root (``CLAUDE.md -> AGENTS.md``); one content loads
+    once. The folder may be one the VM writes, so a link out of it is never read."""
+    found: list[ContextFile] = []
+    seen: set[str] = set()
+    for name in INSTRUCTION_FILENAMES:
+        rel = name
+        try:
+            if stat.S_ISLNK(stat_within(root, name).st_mode):
+                rel = link_text(root, name)
+        except OSError:
+            continue
+        if parts_of(rel) is None or "/" in rel:
+            continue
+        read = read_within(root, rel)
+        if read is None:
+            continue
+        content = read[0].decode("utf-8", errors="replace")
+        digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        if digest in seen:
+            continue
+        seen.add(digest)
+        found.append(ContextFile(directory=root, path=root / rel, content=content))
+    return found

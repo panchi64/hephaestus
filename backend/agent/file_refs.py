@@ -21,8 +21,11 @@ again is a worse trade than a turn that runs with one fewer reference.
 
 from __future__ import annotations
 
+import stat
+from pathlib import Path
+
 from services.conversation_view import FILE_REFS_MARKER_OPEN
-from services.sandbox.base import contained_file
+from services.home.within import stat_within
 from services.workspace import RunWorkspace
 
 #: How many references one turn may carry. Not a context bound — each is a path, not a
@@ -43,9 +46,17 @@ def resolve_file_refs(paths: list[str], workspace: RunWorkspace | None) -> tuple
     for relative in paths:
         if len(kept) >= MAX_FILE_REFS:
             break
-        if relative not in kept and contained_file(root, relative) is not None:
+        if relative not in kept and _is_file(root, relative):
             kept.append(relative)
     return kept, _marker(kept, workspace)
+
+
+def _is_file(root: Path, relative: str) -> bool:
+    """A regular file reached through no link."""
+    try:
+        return stat.S_ISREG(stat_within(root, relative).st_mode)
+    except OSError:
+        return False
 
 
 def _marker(paths: list[str], workspace: RunWorkspace) -> str:
