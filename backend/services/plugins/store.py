@@ -241,17 +241,6 @@ class PluginStore:
 
         return self._changed(await in_session(self._engine, work))
 
-    async def publish_if_inert(self, owner_id: str, plugin_id: str) -> PluginView:
-        """Publish the draft when it can only show the operator something; anything that
-        runs code or reaches out still waits for them. A plugin the operator switched off
-        stays off."""
-        view = await self.get(owner_id, plugin_id)
-        if view.draft is None or not view.draft.inert:
-            return view
-        if view.active is not None and not view.published:
-            return view
-        return await self.publish(owner_id, plugin_id)
-
     async def unpublish(self, owner_id: str, plugin_id: str) -> PluginView:
         """Switch the plugin's tools off, keeping its versions."""
 

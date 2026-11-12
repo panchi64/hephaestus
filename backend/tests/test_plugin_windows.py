@@ -14,14 +14,14 @@ from core.container import ServiceContainer
 from core.exceptions import PluginValidationError
 from runs import PluginWindowOpened
 from services.library import LibraryFolders
-from services.plugins import PluginStore, validate_files
+from services.plugins import validate_files
 from services.plugins.drafts import PluginDrafts, publish_plugin_draft
 from services.plugins.windows import MAX_PER_PLUGIN, WindowSessions
 from tools.plugins import plugins_toolset
 
 from ._helpers import client_app
 from ._json import arr, json_body, json_list, obj, s
-from ._plugin_helpers import OWNER, bundle, make_plugin_stores, make_store
+from ._plugin_helpers import OWNER, make_plugin_stores
 from ._recording import RecordingContext, recording_context
 
 SNAKE = """\
@@ -77,13 +77,6 @@ def test_every_bridge_permission_comes_from_the_bridge():
         _ = validate_files(snake(SNAKE.replace("chat.read", "files.write")))
 
 
-def test_a_ui_only_plugin_is_inert_and_a_tool_plugin_is_not():
-    assert validate_files(snake()).inert
-    assert not validate_files(bundle()).inert
-    with_egress = SNAKE.replace("permissions:", "egress: [example.com]\npermissions:")
-    assert not validate_files(snake(with_egress)).inert
-
-
 @pytest.mark.parametrize(
     ("files", "needle"),
     [
@@ -101,46 +94,6 @@ def test_a_ui_only_plugin_is_inert_and_a_tool_plugin_is_not():
 def test_a_bad_window_bundle_says_what_to_fix(files: dict[str, bytes], needle: str):
     with pytest.raises(PluginValidationError, match=needle):
         _ = validate_files(files)
-
-
-# --- going live -----------------------------------------------------------------
-
-
-async def test_a_ui_only_plugin_goes_live_without_publishing(tmp_path: Path):
-    store = await make_store(tmp_path)
-    view = await store.write_draft(OWNER, "snake", snake(), source="agent")
-    live = await store.publish_if_inert(OWNER, view.id)
-    assert live.published and live.draft is None
-
-
-async def test_code_added_to_a_live_ui_plugin_waits_for_the_operator(tmp_path: Path):
-    store: PluginStore = await make_store(tmp_path)
-    view = await store.write_draft(OWNER, "snake", snake(), source="agent")
-    _ = await store.publish_if_inert(OWNER, view.id)
-    with_tools = SNAKE + (
-        "tools:\n  - name: score\n    description: The score.\n    entry: game:score\n"
-    )
-    changes: dict[str, bytes | None] = {
-        "plugin.yaml": with_tools.encode(),
-        "game.py": b"def score():\n    return 1\n",
-    }
-    edited = await store.write_draft(OWNER, "snake", changes, source="agent")
-    after = await store.publish_if_inert(OWNER, edited.id)
-    assert after.draft is not None
-    assert after.active is not None and not after.active.tools
-
-
-async def test_an_edit_does_not_switch_back_on_a_plugin_the_operator_switched_off(
-    tmp_path: Path,
-):
-    store = await make_store(tmp_path)
-    view = await store.write_draft(OWNER, "snake", snake(), source="agent")
-    _ = await store.publish_if_inert(OWNER, view.id)
-    _ = await store.unpublish(OWNER, view.id)
-    restyled: dict[str, bytes | None] = {"ui/style.css": b"body { color: red; }"}
-    edited = await store.write_draft(OWNER, "snake", restyled, source="agent")
-    after = await store.publish_if_inert(OWNER, edited.id)
-    assert not after.published and after.draft is not None
 
 
 # --- the agent's tools ----------------------------------------------------------
