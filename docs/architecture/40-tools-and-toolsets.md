@@ -81,19 +81,21 @@ A mount is the operator's folder itself, never a copy (`staged=False`, pinned by
 
 **The Private area** has its own encrypted volume under the vault's `private` subkey (`services/private_container.py`). It holds private threads' session folders, is mounted only while the area is open, and only a private thread's machine mounts it; closing the area, locking the vault or stopping releases those machines first.
 
-**Reads the backend makes in VM-writable folders follow no link.** Drafts, agent files, read-before-edit hashes and transcripts go through `services/home/reads.py`, which opens each folder from the one before with `O_NOFOLLOW`, so a link the agent plants can't point a host-side read or delete at the operator's files.
+**File operations the backend makes in VM-writable folders follow no link.** Every read, write, listing, stat, removal and move there goes through `services/home/within.py`, which opens each folder from the one before with `O_NOFOLLOW` and refuses anything but a regular file at the leaf. A link the agent plants, or swaps in between two calls, can't point a host-side operation at the operator's files, and a FIFO can't hang one.
+
+**Previews are walled off.** A dev server's page is served under a CSP sandbox with `connect-src`, `form-action` and `frame-src` limited to its own origin, and no popups (`routes/previews.py`). The app's own CSP limits `frame-src` to the frontend and API origins, so a framed preview or plugin window can't navigate itself to another site.
 
 ---
 
 ## 5. Reversibility
 
-**Checkpoints** (`services/home/checkpoints.py`). Each project, and the operator's memory and drafts, has a bare git store under the encrypted volume, outside every mount, run with no system or global config and hooks, fsmonitor, pager and signing pinned off. A turn's first write takes a `before` snapshot; each run in the turn moves its `after`. "Put back this turn" (`POST /conversations/{id}/turns/put-back`) restores each path the turn changed, and reports, rather than overwrites, one changed since.
+**Checkpoints** (`services/home/checkpoints.py`). Each project, and the operator's memory and drafts, has a bare git store under the encrypted volume, outside every mount, run with no system or global config and hooks, fsmonitor, pager and signing pinned off. A turn's first write takes a `before` snapshot; each run in the turn moves its `after`. "Put back this turn" (`POST /conversations/{id}/turns/put-back`) restores each path the turn changed, and reports, rather than overwrites, one changed since. A private chat's snapshots go to stores on the Private area's volume, and refuse to run while it is closed. Forgetting a conversation prunes the objects only it reached.
 
 **Every change shows the same way.** A VM command's effect on the writable folders is diffed against the checkpoint store before and after it (`services/home/command_changes.py`) and shown on its card as a patch, like a file tool's edit. A background command is diffed at each check.
 
 **Edits respect the operator's.** The file tools refuse an edit to a file the agent hasn't read, or that changed since it read it (`services/home/reads.py:FileReads`). A file it read that someone else changed reaches it as a notice with the diff before its next request. A shell command can still overwrite; it shows and can be put back.
 
-**Git.** A checkout's `objects/`, `refs/`, `logs/`, `index` and `HEAD` follow the mount; `config`, `hooks/` and `info/` are bound read-only, and without root that holds. `project_commit` commits through the backend's git with the same pins. A nested `.git` the agent creates is moved to `volume/quarantine`, never deleted (`services/home/git_watch.py`); keeping one is the exit `project_keep_repository`, and enabling a hook is the exit `project_set_hook`. The platform's own git never trusts the tree: `services/projects/repo.py` passes `--git-dir`/`--work-tree` and pins signing, external diff and textconv off.
+**Git.** A checkout's `objects/`, `refs/`, `logs/`, `index` and `HEAD` follow the mount; `config`, `hooks/` and `info/` are bound read-only, and without root that holds. `project_commit` commits through the backend's git with the same pins. A `.git` the agent creates, nested or at a project root, and a worktree's `config.worktree`, are moved to `volume/quarantine`, never deleted (`services/home/git_watch.py`); keeping one is the exit `project_keep_repository`, and enabling a hook is the exit `project_set_hook`. The quarantine move follows no link. The platform's own git never trusts the tree: `services/projects/repo.py` passes `--git-dir`/`--work-tree`, pins signing, external diff and textconv off, and refuses to run on a root whose `.git` isn't the one recorded when the watch started (`services/projects/own_git.py`), which covers the moment before the quarantine lands.
 
 ---
 
@@ -115,6 +117,8 @@ A tool can also stop itself from inside the call (`ApprovalRequired`) for a reas
 - `web_fetch` and `browse_navigate` open freely a URL an operator message, a search result or a page the agent read showed, and a bare origin of a seen or allowlisted host (`services/webfetch/provenance.py`). Anything else is an address the model composed, the shape exfiltration takes, so it asks; the yes covers its host for the conversation. Output the model shapes (shell, files, `browse_execute_js`) never counts as a source.
 - A once-only call carries `ONCE_KEY` and asks at every level; no grant answers it.
 
+`mail_send` and `vault_get` ask every time: "always allow" is not offered for them, a routine can't pre-authorize them, and a routine that sends mail stops for the operator on each fire. A file-lease yes (a write outside the thread's project, or to memory or drafts from a private chat) answers that call only. URL provenance counts only real sources: the operator's typed message (not wake turns or the platform's own text), search results and page reads, never the model's own arguments echoed back.
+
 ### 6.2 Levels
 
 `services/permissions/levels.py`, ruled on by `decide.py`:
@@ -129,9 +133,9 @@ The task list, plan tools and in-tree coordination are offered at every level. A
 
 The machine's allowlist (`egress_allowed_domains`, package registries and source hosts by default, plus what the operator granted the conversation) is enforced by smol. Every admitted connection is handed to the host's gate (`services/vm/egress/gate.py`), which:
 
-- refuses an address that isn't public, and any port but 80 and 443 below Full;
+- refuses an address that isn't public, and any port but 80 and 443 below Full; a NAT64 address is judged by the IPv4 inside it;
 - terminates TLS with an in-memory CA the machine trusts (`ca.py`), and requires the SNI name and each request's `Host` to be on the allowlist;
-- reads each request in full before anything goes upstream (`relay.py`). A read (GET, HEAD, OPTIONS with no body, git's fetch negotiation, npm's audit) passes. Anything else is an upload (`classify.py`): it is stopped with a 403 that says why, and the agent asks with `shell_request_egress(uploads=true)`, unless the thread is at Full.
+- judges each request by its head, then streams the body (`relay.py`). A read (GET, HEAD, OPTIONS with no body, npm's audit) passes. A `git-upload-pack` POST is read in full first (up to 8 MiB, gzip undone) and passes only if every line is fetch negotiation; what passes upstream is the body that was judged. Anything else is an upload (`classify.py`): it is stopped with a 403 that says why, and the agent asks with `shell_request_egress(uploads=true)`, unless the thread is at Full. Lowering a thread from Full takes free uploads away from its machine and its running children at once.
 
 A grant changes the running machine's allowlist live (`smol-vmm machine update --reset-allow-list`), so a dev server survives it.
 
@@ -152,7 +156,7 @@ A call the level asks about is deferred by Pydantic AI before it runs. `agent/ga
 Memory, skills, agents, plugins and routines are files the agent reads where it works. The sealed stores stay the record and the trust boundary:
 
 - **Memory** is `~/memory/<name>.md` with `description` and `pinned` frontmatter, and `MEMORY.md` as the index. The `memories` table is a sealed index synced from the files, for hybrid recall and the Memory screen. The index (capped) and pinned memories ride every turn's instructions. A built-in weekly routine, "Tidy memory", consolidates the folder (`plugins/routines/services/builtin.py`).
-- **Skills, agents, plugins and routines** are drafted in `~/drafts/<kind>/` and published by the operator from their screen, which writes the sealed store; `~/<kind>` is rewritten from the store on each change. A routine draft that keeps a published routine's `id` rewrites it.
+- **Skills, agents, plugins and routines** are drafted in `~/drafts/<kind>/` and published by the operator from their screen, which writes the sealed store; `~/<kind>` is rewritten from the store on each change. A routine draft that keeps a published routine's `id` rewrites it. Publish opens a review of the draft, risky fields first (pre-authorized tools, hosts and secrets, plugin tools that run unasked, the routine it replaces), and sends back a digest of the bytes shown; the backend reads the draft once and refuses with 409 if it changed since (`services/draft_review.py`).
 
 ---
 
@@ -161,6 +165,12 @@ Memory, skills, agents, plugins and routines are files the agent reads where it 
 - **Files the operator's tools execute are ordinary edits.** An `.envrc`, a `Makefile` or a package script the agent changes runs when the operator next uses that tool. These show as diffs and can be put back; they are not blocked.
 - **Search queries leave.** `web_search` sends its query to third-party engines through SearXNG.
 - **Shell writes can overwrite the operator's edits.** The file tools refuse a stale edit, but a command doesn't know what the operator has open. Its change shows on its card and can be put back.
-- **Reads are not exits.** A GET to an allowlisted host can carry data in its URL. The allowlist bounds where; the egress gate stops bodies, not query strings.
+- **Reads are not exits.** A GET to an allowlisted host can carry data in its URL. The allowlist bounds where; the egress gate stops bodies, not query strings. Likewise the object ids in a git fetch's `want` lines are not checked against the remote.
+- **The browser is signed in.** `browse_navigate` to a link the agent saw is a GET in the operator's browser, and `browse_scroll`/`browse_hover` hand coordinates to the page's scripts.
+- **A worktree shares the operator's refs.** A worktree thread can move or delete local branches through the writable `refs/`; put-back restores files, not refs.
+- **Project skills load from the project.** An agent-written `.claude/skills/*` in a writable project loads as a project skill in later turns.
+- **A preview in its own tab is outside the app's CSP.** Opened as a top-level page, it can navigate itself away.
+- **`host_open` checks, then opens.** The operator's launcher reopens the path after the no-link check, so a link swapped in at that instant can redirect which file opens (never what is written).
+- **Pending private forgets live in memory.** Forgetting a private conversation while the area is closed prunes its store at the next open; a restart in between leaves those objects until the next forget.
 
 → related: [`45-plugins.md`](./45-plugins.md).
