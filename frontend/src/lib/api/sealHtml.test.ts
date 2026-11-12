@@ -1,14 +1,24 @@
 import { describe, expect, test } from "bun:test";
-import { VIEW_POLICY, isHtml, sealHtml } from "./sealHtml";
+import { SEALED_TYPE, VIEW_POLICY, isHtml, sealHtml } from "./sealHtml";
 
 describe("sealHtml", () => {
-  test("puts the policy first, after the doctype", () => {
+  test("puts the policy first, after a plain doctype", () => {
     const sealed = sealHtml(
       "<!DOCTYPE html><html><head></head><p>hi</p></html>",
     );
-    expect(sealed.startsWith("<!DOCTYPE html><meta http-equiv")).toBe(true);
+    expect(sealed.startsWith("<!doctype html><meta http-equiv")).toBe(true);
     expect(sealed).toContain(VIEW_POLICY);
     expect(sealed.endsWith("<p>hi</p></html>")).toBe(true);
+  });
+
+  test("keeps nothing of the page's own doctype ahead of the policy", () => {
+    const sealed = sealHtml("<!doctype html \x1b$B><p>x</p>");
+    expect(sealed.startsWith("<!doctype html><meta http-equiv")).toBe(true);
+    expect(sealed).not.toContain("\x1b");
+  });
+
+  test("frames as UTF-8 so a page's own charset can't hide the policy", () => {
+    expect(SEALED_TYPE).toBe("text/html; charset=utf-8");
   });
 
   test("puts the policy at the very start without a doctype", () => {
