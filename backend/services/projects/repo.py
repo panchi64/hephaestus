@@ -12,7 +12,6 @@ import logging
 import os
 import re
 from dataclasses import dataclass
-from functools import partial
 from pathlib import Path
 
 from core.config import get_settings
@@ -131,16 +130,13 @@ def _location(tree: Path, root: Path | None) -> tuple[str, ...] | None:
     return ()
 
 
-def _untrusted_config(
-    tree: Path, root: Path | None, location: tuple[str, ...], *, initialising: bool
-) -> str | None:
+def _untrusted_config(tree: Path, root: Path | None, location: tuple[str, ...]) -> str | None:
     """Why git must not run here, or None. Each case is config the agent could write,
     whose filters and helpers git would run:
 
     - a root `.git` that appeared or changed while a machine had the folder mounted;
-    - any git in a root that had no `.git` when the machine started, since git would
-      discover one made a moment before it runs (``initialising`` is the operator's own
-      `git init`);
+    - any git, `init` included, in a root that had no `.git` when a machine mounted it
+      that still does: git would take up one made a moment before it runs;
     - a linked worktree of a repository that reads per-worktree config, which lives in
       the admin folder the agent can write.
     """
@@ -151,8 +147,11 @@ def _untrusted_config(
             + "the operator keeps it before git runs there"
         )
     recorded = OWN_GITS.recorded(checked)
-    if recorded is not None and recorded.kind == "none" and not initialising:
-        return f"{checked} had no git repository when its machine started"
+    if recorded is not None and recorded.kind == "none":
+        return (
+            f"{checked} had no git repository when a conversation's machine mounted it; "
+            + "git runs there once that machine has stopped"
+        )
     linked = root is not None and tree.resolve() != root.resolve()
     if linked and "--git-dir=" in " ".join(location):
         common = common_dir(root) if root is not None else None
@@ -185,11 +184,6 @@ def _subcommand_at(args: tuple[str, ...]) -> int:
     return i
 
 
-def _subcommand(args: tuple[str, ...]) -> str | None:
-    i = _subcommand_at(args)
-    return args[i] if i < len(args) else None
-
-
 def _with_diff_pins(args: tuple[str, ...]) -> tuple[str, ...]:
     """``args`` with :data:`_DIFF_PINS` after the subcommand when it is `diff`."""
     i = _subcommand_at(args)
@@ -211,10 +205,7 @@ async def run_git(tree: Path, *args: str, root: Path | None = None) -> tuple[int
     location = await asyncio.to_thread(_location, tree, root)
     if location is None:
         return 1, "", f"{tree} is not a worktree this project registered"
-    initialising = _subcommand(args) == "init"
-    refusal = await asyncio.to_thread(
-        partial(_untrusted_config, initialising=initialising), tree, root, location
-    )
+    refusal = await asyncio.to_thread(_untrusted_config, tree, root, location)
     if refusal is not None:
         return 1, "", refusal
     env = git_config_pins(os.environ)
@@ -238,9 +229,6 @@ async def run_git(tree: Path, *args: str, root: Path | None = None) -> tuple[int
     except (OSError, NotADirectoryError) as exc:
         return 1, "", f"{tree} is not reachable: {exc}"
     out, err = await proc.communicate()
-    if initialising and proc.returncode == 0 and OWN_GITS.recorded(tree) is not None:
-        # The operator's own `git init`: the repository it made is theirs.
-        _ = await asyncio.to_thread(OWN_GITS.record, tree)
     return (
         proc.returncode or 0,
         out.decode("utf-8", "replace"),

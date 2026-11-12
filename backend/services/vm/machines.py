@@ -124,6 +124,7 @@ class ConversationMachines:
         self._slots: dict[str, _Slot] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._end_hooks: list[Callable[[str], None]] = []
+        self._undeleted: set[str] = set()
         self._start_hooks: list[Callable[[str, MachineSpec], None]] = []
         self._reaper: PeriodicTask = PeriodicTask(
             "vm-reaper", interval_s=reap_interval_s, work=self.sweep, logger=logger
@@ -271,10 +272,16 @@ class ConversationMachines:
             _, key = min(idle)
             await self._end(key, self._slots.pop(key))
 
+    def may_still_run(self, key: str) -> bool:
+        """Whether ``key``'s last machine ended without a confirmed delete."""
+        return key in self._undeleted
+
     async def _end(self, key: str, slot: _Slot) -> None:
         try:
             _ = await slot.machine.delete()
+            self._undeleted.discard(key)
         except smol.SmolError:
+            self._undeleted.add(key)
             logger.warning("vm: could not delete the machine for %s", key, exc_info=True)
         if self._gate is not None:
             await self._gate.close(key)

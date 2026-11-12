@@ -303,10 +303,12 @@ async def test_git_never_runs_in_a_root_that_had_no_repository_at_mount(tmp_path
     try:
         code, _out, err = await run_git(root, "status")
         assert code != 0 and "no git repository" in err
-        assert (await run_git(root, "init", "-q"))[0] == 0
-        assert (await run_git(root, "status"))[0] == 0
+        # Not even `init`, which would take up a `.git` the agent made a moment before.
+        assert (await run_git(root, "init", "-q"))[0] != 0
+        assert not (root / ".git").exists()
     finally:
         OWN_GITS.forget(root)
+    assert (await run_git(root, "init", "-q"))[0] == 0
 
 
 async def test_a_quarantine_through_a_planted_link_moves_nothing(tmp_path: Path):

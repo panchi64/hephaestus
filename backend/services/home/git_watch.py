@@ -242,9 +242,11 @@ class NestedRepoGuard:
         self._kept: dict[str, set[Path]] = {}
         #: Each watched admin folder's pointer files as they were at mount.
         self._pointers: dict[Path, dict[str, bytes | None]] = {}
+        self._machines: ConversationMachines | None = None
 
     def attach(self, machines: ConversationMachines) -> None:
         """Follow ``machines``: watch what each one mounts while it runs."""
+        self._machines = machines
         machines.on_start(lambda key, spec: self.watch(key, shared_roots(spec), admin_dirs(spec)))
         machines.on_end(self.unwatch)
 
@@ -278,12 +280,14 @@ class NestedRepoGuard:
 
     def unwatch(self, key: str) -> None:
         """Stop ``key``'s watch. A folder no other machine mounts drops its record when it
-        is as recorded, so the next mount takes the operator's own changes in between as
-        the baseline; one left changed keeps its record."""
+        is as recorded and the machine is confirmed gone, so the next mount takes the
+        operator's own changes in between as the baseline; otherwise the record stays."""
         watch = self._watches.pop(key, None)
         if watch is None:
             return
         watch.stop.set()
+        if self._machines is not None and self._machines.may_still_run(key):
+            return
         still = self._watches.values()
         for root in watch.roots:
             if not any(root in w.roots for w in still) and OWN_GITS.intact(root):
