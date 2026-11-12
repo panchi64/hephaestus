@@ -33,7 +33,6 @@ from harness.turns import UnattendedTurns
 from models.subagent import SubagentRecord
 from routes.chat import ConversationBusyError, submit_queued
 from routes.chat.thread_composer import ThreadComposer
-from routes.deps import app_state
 from runs import QueuedMessage, Run, RunRegistry
 from services.agents.definition import ToolAccess
 from services.conversations import ConversationStore
@@ -63,8 +62,9 @@ _ROOTS_CACHED = 512
 #: How many message-to-ledger-prompt notes are remembered.
 _LEDGER_NOTES_CACHED = 512
 
-#: The longest :meth:`InboxDispatcher.settle` waits on each thing it waits for.
-SETTLE_TIMEOUT_S = 3.0
+#: The longest :meth:`InboxDispatcher.settle` waits. It waits only on its own thread's
+#: dispatches, so reaching this means one is stuck.
+SETTLE_TIMEOUT_S = 10.0
 
 
 class InboxDispatcher:
@@ -85,6 +85,10 @@ class InboxDispatcher:
         # Threads of each tree left waiting at the ceiling, by root.
         self._stalled: dict[str, set[tuple[str, str]]] = {}
         self._kicks: set[asyncio.Task[None]] = set()
+        # What may still start a turn on each thread: its scheduled dispatches, and each
+        # ended run whose dispatch hook hasn't finished (keyed by run id in `_ending`).
+        self._work: dict[str, set[asyncio.Future[None]]] = {}
+        self._ending: dict[str, asyncio.Future[None]] = {}
         self._turns: UnattendedTurns = UnattendedTurns(ctx)
         self._composer: ThreadComposer = self._turns.composer
         register_recompose(self._runs, WAKE_KIND, self._recompose)
@@ -110,15 +114,32 @@ class InboxDispatcher:
             _ = await asyncio.gather(*self._kicks, return_exceptions=True)
 
     async def settle(self, conversation_id: str) -> None:
-        """Return once nothing is about to start a turn on this thread: the run-end hooks
-        already fired (each may dispatch), scheduled dispatches, and one in progress.
-        Bounded, so a stuck hook cannot hold a client's request open."""
-        pending = {*app_state(self._app).run_terminal_tasks, *self._kicks}
-        if pending:
-            _ = await asyncio.wait(pending, timeout=SETTLE_TIMEOUT_S)
+        """Return once nothing is about to start a turn on this thread: a run that ended
+        on it whose dispatch hasn't run, a scheduled dispatch, or one in progress. A
+        dispatch scheduled while this waits is waited on too. Bounded, so a stuck dispatch
+        cannot hold a client's request open."""
         with suppress(TimeoutError):
-            async with asyncio.timeout(SETTLE_TIMEOUT_S), self._lock_for(conversation_id):
-                pass
+            async with asyncio.timeout(SETTLE_TIMEOUT_S):
+                while True:
+                    work = self._work.get(conversation_id)
+                    if work:
+                        _ = await asyncio.wait(set(work))
+                        continue
+                    async with self._lock_for(conversation_id):
+                        pass
+                    if not self._work.get(conversation_id):
+                        return
+
+    def _track(self, conversation_id: str, work: asyncio.Future[None]) -> None:
+        pending = self._work.setdefault(conversation_id, set())
+        pending.add(work)
+
+        def finished(_: asyncio.Future[None]) -> None:
+            pending.discard(work)
+            if not pending and self._work.get(conversation_id) is pending:
+                del self._work[conversation_id]
+
+        work.add_done_callback(finished)
 
     @property
     def _app(self) -> FastAPI:
@@ -182,13 +203,19 @@ class InboxDispatcher:
         if run.kind == "chat" and run.conversation_id:
             root = self._roots.get(run.conversation_id, run.conversation_id)
             _ = self._chain.pop(root, None)
+        if run.conversation_id:
+            # Here rather than in `settled`: that runs as a task, which may not have
+            # started by the time a client that saw the run end asks to settle.
+            ending: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+            self._ending[run.id] = ending
+            self._track(run.conversation_id, ending)
 
     async def settled(self, run: Run, _watched: bool) -> None:
         """The async half: a run on a thread ended, so whatever waits in its inbox gets the
         next turn, and an operator turn releases the threads its tree left waiting."""
-        if run.conversation_id is None:
-            return
         try:
+            if run.conversation_id is None:
+                return
             await self.dispatch(run.owner_id, run.conversation_id)
             if run.kind == "chat":
                 root = await self.root_of(run.conversation_id)
@@ -196,6 +223,10 @@ class InboxDispatcher:
                     await self.dispatch(owner_id, conversation_id)
         except Exception:
             logger.exception("inbox: could not dispatch after run %s", run.id)
+        finally:
+            ending = self._ending.pop(run.id, None)
+            if ending is not None and not ending.done():
+                ending.set_result(None)
 
     # -- dispatching --------------------------------------------------------------------
 
@@ -207,6 +238,7 @@ class InboxDispatcher:
         task = asyncio.create_task(self.dispatch(owner_id, conversation_id))
         self._kicks.add(task)
         task.add_done_callback(self._kicks.discard)
+        self._track(conversation_id, task)
 
     async def dispatch(self, owner_id: str, conversation_id: str) -> None:
         """Start the turn that takes this thread's inbox, if nothing is running on it and

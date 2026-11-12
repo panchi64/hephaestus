@@ -135,16 +135,26 @@ async def test_a_folder_swapped_for_a_link_mid_use_never_reaches_the_host(tmp_pa
     outside.mkdir()
     _ = (outside / "x").write_text("host secret")
     stop = threading.Event()
+    swaps: list[int] = []
+
+    def clear(path: Path) -> None:
+        if path.is_symlink():
+            path.unlink(missing_ok=True)
+        elif path.is_dir():
+            shutil.rmtree(path, ignore_errors=True)
 
     def swap() -> None:
+        # The backend may recreate `d` mid-swap; a collision skips one round, never the race.
         real, parked = scratch / "d", scratch / "d.real"
         while not stop.is_set():
-            real.mkdir(exist_ok=True)
-            _ = (real / "x").write_text("vm")
-            _ = real.rename(parked)
-            real.symlink_to(outside)
-            real.unlink()
-            shutil.rmtree(parked)
+            with suppress(OSError):
+                real.mkdir(exist_ok=True)
+                _ = (real / "x").write_text("vm")
+                _ = real.rename(parked)
+                real.symlink_to(outside)
+                swaps.append(1)
+            clear(real)
+            clear(parked)
 
     swapper = threading.Thread(target=swap)
     swapper.start()
@@ -157,6 +167,7 @@ async def test_a_folder_swapped_for_a_link_mid_use_never_reaches_the_host(tmp_pa
     finally:
         stop.set()
         swapper.join()
+    assert swaps
     assert (outside / "x").read_text() == "host secret"
 
 
