@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import shutil
-import stat
 from collections.abc import Collection, Iterable
 from pathlib import Path
 
@@ -13,7 +11,7 @@ from core.exceptions import PrivateAreaLocked
 from services.sandbox.base import SandboxError, safe_key
 from services.sandbox.walk import walk_files
 
-from .within import read_file, read_within, stat_within, write_file
+from .within import move_out, read_file, read_within, stat_within, write_file
 
 
 class HostFiles:
@@ -162,42 +160,8 @@ def _children(root: Path) -> list[Path]:
 
 
 def _move(source: Path, target: Path) -> None:
-    """Moves a session folder across the Private area's edge, keeping only its folders and
-    regular files: a FIFO the agent planted would hold the copy open, and a link would
-    copy what it points at."""
+    """Moves a session folder across the Private area's edge by fds alone: the VM writes
+    in it, so a link is never followed and a FIFO is left behind rather than read."""
     if target.exists():
         return
-    target.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        os.rename(source, target)
-        return
-    except OSError:
-        pass
-    _ = shutil.copytree(source, target, ignore=_not_files, copy_function=_copy_regular)
-    shutil.rmtree(source)
-
-
-def _not_files(folder: str, names: list[str]) -> set[str]:
-    kept = (stat.S_ISDIR, stat.S_ISREG)
-    skipped: set[str] = set()
-    for name in names:
-        try:
-            mode = os.lstat(os.path.join(folder, name)).st_mode
-        except OSError:
-            skipped.add(name)
-            continue
-        if not any(kind(mode) for kind in kept):
-            skipped.add(name)
-    return skipped
-
-
-def _copy_regular(source: str, target: str) -> None:
-    try:
-        fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except OSError:
-        return
-    with os.fdopen(fd, "rb") as file:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return
-        with open(target, "wb") as out:
-            shutil.copyfileobj(file, out)
+    move_out(source.parent, source.name, target)

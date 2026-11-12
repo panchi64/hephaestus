@@ -15,6 +15,7 @@ import errno
 import os
 import shutil
 import stat
+import uuid
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -106,7 +107,7 @@ def _open_file(folder: int, name: str, flags: int) -> int:
     """``name`` opened with ``flags``, refusing a link and anything not a regular file."""
     try:
         # Non-blocking, so a FIFO planted in place of the file can't hold the open.
-        fd = os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+        fd = os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o666, dir_fd=folder)
     except OSError as exc:
         if exc.errno == errno.ELOOP or _is_link(name, folder):
             raise LinkRefused(f"{name!r} is a link, which is not followed") from exc
@@ -237,11 +238,92 @@ def remove_within(root: Path, rel: str) -> None:
     """Removes the file, link or folder (with what it holds) at ``rel``; a link is removed,
     never what it points at."""
     with _leaf(root, rel) as (folder, name):
-        info = os.stat(name, dir_fd=folder, follow_symlinks=False)
-        if stat.S_ISDIR(info.st_mode):
-            shutil.rmtree(name, dir_fd=folder)
-        else:
-            os.unlink(name, dir_fd=folder)
+        _remove_at(folder, name)
+
+
+def move_out(root: Path, rel: str, target: Path) -> None:
+    """Moves what is at ``rel`` (a file, link or folder, never followed) to ``target``, a
+    host path the VM can't reach.
+
+    It is first renamed to a name of ours beside it, which is atomic and never follows the
+    leaf; a copy across file systems then reads it by fds alone."""
+    with _leaf(root, rel) as (folder, name):
+        _ = os.stat(name, dir_fd=folder, follow_symlinks=False)
+        parked = f".hephaestus-moving-{uuid.uuid4().hex}"
+        os.rename(name, parked, src_dir_fd=folder, dst_dir_fd=folder)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.rename(parked, target, src_dir_fd=folder)
+            return
+        except OSError as exc:
+            if exc.errno != errno.EXDEV:
+                raise
+        dest = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            _copy(folder, parked, dest, target.name)
+        finally:
+            os.close(dest)
+        _remove_at(folder, parked)
+
+
+def move_in(source: Path, root: Path, rel: str) -> None:
+    """Moves ``source``, a host path the VM can't reach, to ``rel``, which must be free."""
+    with _leaf(root, rel, create_parents=True) as (folder, name):
+        try:
+            os.rename(source, name, dst_dir_fd=folder)
+            return
+        except OSError as exc:
+            if exc.errno != errno.EXDEV:
+                raise
+        src = os.open(source.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            _copy(src, source.name, folder, name)
+        finally:
+            os.close(src)
+    _remove_at_path(source)
+
+
+def _copy(src_dir: int, src: str, dst_dir: int, dst: str) -> None:
+    """Copies ``src`` to ``dst`` by fds: folders and regular files, links as links;
+    anything else (a FIFO, a device) is left out."""
+    info = os.stat(src, dir_fd=src_dir, follow_symlinks=False)
+    if stat.S_ISLNK(info.st_mode):
+        os.symlink(os.readlink(src, dir_fd=src_dir), dst, dir_fd=dst_dir)
+    elif stat.S_ISREG(info.st_mode):
+        fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=src_dir)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        out = os.open(dst, flags, 0o644, dir_fd=dst_dir)
+        os.fchmod(out, stat.S_IMODE(info.st_mode))
+        with os.fdopen(fd, "rb") as reader, os.fdopen(out, "wb") as writer:
+            shutil.copyfileobj(reader, writer)
+    elif stat.S_ISDIR(info.st_mode):
+        os.mkdir(dst, 0o755, dir_fd=dst_dir)
+        inner_src = _open_dir(src, src_dir)
+        try:
+            inner_dst = _open_dir(dst, dst_dir)
+            try:
+                for name in os.listdir(inner_src):
+                    _copy(inner_src, name, inner_dst, name)
+            finally:
+                os.close(inner_dst)
+        finally:
+            os.close(inner_src)
+
+
+def _remove_at(folder: int, name: str) -> None:
+    info = os.stat(name, dir_fd=folder, follow_symlinks=False)
+    if stat.S_ISDIR(info.st_mode):
+        shutil.rmtree(name, dir_fd=folder)
+    else:
+        os.unlink(name, dir_fd=folder)
+
+
+def _remove_at_path(path: Path) -> None:
+    parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        _remove_at(parent, path.name)
+    finally:
+        os.close(parent)
 
 
 def remove_empty_dirs(root: Path, rel: str) -> None:
