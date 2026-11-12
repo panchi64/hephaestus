@@ -8,6 +8,7 @@ other just wrote.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 
@@ -152,7 +153,10 @@ class HomeWorkspace:
             raise WorkspaceUnavailableError("commands are unavailable: the VM is disabled")
         home = await self._home()
         rules = await self._egress()
-        spec = machine_spec(home, rules.allow_hosts if rules is not None else None)
+        # Off the event loop: placing a worktree reads files the VM can write.
+        spec = await asyncio.to_thread(
+            machine_spec, home, rules.allow_hosts if rules is not None else None
+        )
         try:
             async with self._machines.use(
                 self._key, spec, working_dir=home.default.path, rules=rules

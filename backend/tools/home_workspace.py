@@ -7,6 +7,7 @@ message history are ignored: the machine is keyed by the conversation, not by a 
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import override
 
@@ -56,7 +57,9 @@ async def egress_rules(deps: RunDeps) -> EgressRules | None:
 async def run_machine(deps: RunDeps) -> tuple[MachineSpec, EgressRules | None]:
     """What this run's machine mounts and reaches, and its egress rules."""
     rules = await egress_rules(deps)
-    spec = machine_spec(await required_home(deps), rules.allow_hosts if rules else None)
+    home = await required_home(deps)
+    # Off the event loop: placing a worktree reads files the VM can write.
+    spec = await asyncio.to_thread(machine_spec, home, rules.allow_hosts if rules else None)
     return spec, rules
 
 

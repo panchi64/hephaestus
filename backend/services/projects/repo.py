@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from core.config import get_settings
+from services.home.within import read_within
 from services.projects.own_git import OWN_GITS
 from services.sandbox.gitenv import (
     COMMIT_EMAIL,
@@ -58,6 +59,8 @@ def child_branch_for(conversation_id: str, delegation_id: str) -> str:
 #: Flags every host `git diff` carries: neither an external diff nor a textconv driver
 #: runs, whatever config or `.gitattributes` names.
 _DIFF_PINS = ("--no-ext-diff", "--no-textconv")
+#: More than a `gitdir` or `commondir` pointer file ever holds.
+_POINTER_MAX_BYTES = 4096
 
 
 def linked_git_dir(root: Path, tree: Path) -> Path | None:
@@ -77,10 +80,11 @@ def admin_dir(common: Path, tree: Path) -> Path | None:
         return None
     want = (tree.resolve() / ".git").resolve()
     for entry in admin.iterdir():
-        try:
-            points_at = (entry / "gitdir").read_text().strip()
-        except OSError:
+        # The VM writes in the admin folders: a FIFO here must not hold the read.
+        found = read_within(entry, "gitdir", limit=_POINTER_MAX_BYTES)
+        if found is None:
             continue
+        points_at = found[0].decode("utf-8", errors="replace").strip()
         # `worktree.useRelativePaths` writes the path relative to the admin entry.
         if (entry / points_at).resolve() == want:
             return entry
@@ -100,10 +104,10 @@ def common_dir(root: Path) -> Path | None:
     if not text.startswith("gitdir:"):
         return None
     git_dir = (root / text.removeprefix("gitdir:").strip()).resolve()
-    try:
-        return (git_dir / (git_dir / "commondir").read_text().strip()).resolve()
-    except OSError:
+    found = read_within(git_dir, "commondir", limit=_POINTER_MAX_BYTES)
+    if found is None:
         return git_dir
+    return (git_dir / found[0].decode("utf-8", errors="replace").strip()).resolve()
 
 
 def _location(tree: Path, root: Path | None) -> tuple[str, ...] | None:
