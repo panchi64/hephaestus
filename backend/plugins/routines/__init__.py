@@ -33,12 +33,14 @@ from services.library import LibraryFolders
 from services.notifications import NotificationService
 from services.plugins.contributions.background import Background
 from services.registry import ModelRegistry
+from services.settings_store import SettingsStore
 from tools.platform import PlatformSource
 
 from . import routes as tasks_routes
 from .executor import TASK_KIND, RoutineFires, RunWaiters
 from .scheduler import SchedulerService
 from .services import RoutineStore, ScheduleNaturalLanguage
+from .services.builtin import add_builtin_routines
 from .services.corpus import SOURCE_KIND, SURFACE_ID, routine_runs_adapter
 from .services.files import RoutineDrafts, routine_library
 from .tools import routines_toolset
@@ -59,6 +61,8 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     routines = RoutineStore(ctx.engine, ctx.vault, services.get(AgentCatalog))
     folders = LibraryFolders(ctx.settings.library_dir, ctx.settings.drafts_dir)
     library = routine_library(folders.routines, routines)
+    if ctx.settings.builtin_routines:
+        await add_builtin_routines(routines, services.get(SettingsStore), OPERATOR_ID)
     routines.on_change(library.changed)
     await library.refresh(OPERATOR_ID)
     ctx.lifecycle.on_stop("routine-library", library.settle)

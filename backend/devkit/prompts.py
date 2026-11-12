@@ -106,7 +106,7 @@ _EXTRA_STRINGS: Mapping[str, tuple[str, ...]] = {
     "core.untrusted": ("_INSTRUCTION",),
     "plugins.mail.services.style": ("_LEARN_INSTRUCTIONS", "_DRAFT_INSTRUCTIONS"),
     "plugins.mail.services.triage": ("_INSTRUCTIONS",),
-    "plugins.routines.prompts": ("ROUTINE_SCHEDULE_INSTRUCTIONS",),
+    "plugins.routines.prompts": ("ROUTINE_SCHEDULE_INSTRUCTIONS", "MEMORY_TIDY_PROMPT"),
 }
 
 

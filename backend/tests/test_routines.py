@@ -33,6 +33,7 @@ from plugins.routines.services import (
     parse_schedule,
     upcoming,
 )
+from plugins.routines.services.builtin import add_builtin_routines
 from plugins.routines.services.files import (
     RoutineDrafts,
     RoutineDraftText,
@@ -45,6 +46,7 @@ from routes.deps import app_state
 from runs import Run, RunStream
 from services.agents import AgentCatalog
 from services.library import LibraryFolders
+from services.settings_store import SettingsStore
 from tools.deps import RunDeps
 
 from ._agent_helpers import make_stores as make_agent_stores
@@ -242,9 +244,7 @@ async def test_publishing_a_draft_adds_an_approved_routine(store: RoutineStore, 
 
     routine = await publish_routine_draft(store, drafts, OWNER, "brief")
 
-    assert listed.problem is None and listed.description == (
-        "Morning brief · cron 0 9 * * 1-5 UTC"
-    )
+    assert listed.problem is None and listed.description == ("Morning brief · cron 0 9 * * 1-5 UTC")
     assert (routine.approved, routine.agent_name, routine.pre_authorized) == (
         True,
         "researcher",
@@ -315,6 +315,18 @@ async def test_every_routine_is_written_out_with_its_id(store: RoutineStore, tmp
     text = (root / "morning-brief.md").read_text()
     assert f"id: {routine.id}" in text and "status: enabled" in text
     assert parse_routine_draft(text).routine_id == routine.id
+
+
+async def test_the_built_in_routines_are_added_once_and_stay_deleted(store: RoutineStore):
+    settings = SettingsStore(store.engine)
+    await add_builtin_routines(store, settings, OWNER)
+    [tidy] = await store.list(OWNER)
+    assert (tidy.title, tidy.approved, tidy.enabled) == ("Tidy memory", True, True)
+    assert tidy.output == "notification" and "~/memory" in tidy.prompt
+
+    await store.delete(OWNER, tidy.id)
+    await add_builtin_routines(store, settings, OWNER)
+    assert await store.list(OWNER) == []
 
 
 async def test_a_draft_is_not_run(store: RoutineStore):

@@ -307,8 +307,7 @@ class RoutineDraftOut(CamelModel):
 async def list_routine_drafts(request: Request) -> list[RoutineDraftOut]:
     drafts = await asyncio.to_thread(deps.service(request, RoutineDrafts).list)
     return [
-        RoutineDraftOut(name=d.name, description=d.description, problem=d.problem)
-        for d in drafts
+        RoutineDraftOut(name=d.name, description=d.description, problem=d.problem) for d in drafts
     ]
 
 

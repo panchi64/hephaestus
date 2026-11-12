@@ -31,6 +31,8 @@ if TYPE_CHECKING:
 
 # The app would otherwise build the guest image and boot machines; the VM tests fake the smol SDK.
 _ = os.environ.setdefault("HEPHAESTUS_VM_ENABLED", "false")
+# Tests count the routines they make; the built-in ones have their own test.
+_ = os.environ.setdefault("HEPHAESTUS_BUILTIN_ROUTINES", "false")
 
 # Every test database otherwise replays the full Alembic chain; see `_schema`.
 core.db.init_db = _schema.init_db

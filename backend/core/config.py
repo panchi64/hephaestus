@@ -118,6 +118,8 @@ class Settings(BaseSettings):
     # unavailable (never a host fallback). `vm_ca_bundle` is an extra CA bundle the image
     # trusts, for TLS-inspecting networks.
     vm_enabled: bool = True
+    #: Add the platform's own routines (``plugins/routines/services/builtin.py``) once.
+    builtin_routines: bool = True
     vm_image: str | None = None
     vm_ca_bundle: str | None = None
     vm_services_cpus: int = 2
