@@ -4,8 +4,9 @@ import { API_BASE } from "~/lib/config";
 import { NO_FLASH_SCRIPT } from "~/ui/theme/no-flash";
 
 // A framed preview or plugin window can't navigate itself to another site with what it
-// read in the URL: frame-src governs a frame's own navigations too.
-const FRAME_POLICY = `frame-src 'self' ${new URL(API_BASE).origin}`;
+// read in the URL: frame-src governs a frame's own navigations too. `blob:` is for HTML
+// views, each sealed with its own policy when its blob is made (`lib/api/sealHtml.ts`).
+const FRAME_POLICY = `frame-src 'self' blob: ${new URL(API_BASE).origin}`;
 
 export default createHandler(() => (
   <StartServer
