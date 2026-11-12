@@ -136,9 +136,10 @@ class WorkspaceSession:
             await self.close()
         finally:
             reset_shutdown()
-        self._vault.lock()
-        # The callbacks belonged to this session's units; the next open registers fresh ones.
-        self._vault.clear_lock_callbacks()
+            # In the finally so a failed or cancelled close still zeroes the key.
+            self._vault.lock()
+            # The callbacks belonged to this session's units; the next open registers fresh ones.
+            self._vault.clear_lock_callbacks()
 
 
 def _use_volume_tmp(tmp_dir: Path) -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -177,6 +178,33 @@ async def test_the_fifth_wrong_pin_locks_the_whole_workspace_when_it_can(env: En
     for _ in range(MAX_FAILED_UNLOCKS):
         assert not await area.unlock(OWNER, "0000")
     assert locked == [True]
+
+
+async def test_a_right_pin_landing_while_the_lockout_runs_opens_nothing(env: Env):
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def lock_out() -> None:
+        started.set()
+        _ = await release.wait()
+
+    area = PrivateArea(
+        env.platform.vault,
+        SettingsStore(env.platform.engine),
+        env.platform.store,
+        clock=env.clock,
+        lock_out=lock_out,
+    )
+    await area.set_pin(OWNER, PIN)
+    area.lock()
+    for _ in range(MAX_FAILED_UNLOCKS - 1):
+        assert not await area.unlock(OWNER, "0000")
+    fifth = asyncio.create_task(area.unlock(OWNER, "0000"))
+    _ = await started.wait()
+    assert not await area.unlock(OWNER, PIN)
+    assert not area.is_unlocked()
+    release.set()
+    assert not await fifth
 
 
 async def test_wrong_proofs_on_a_pin_change_count_toward_the_vault_lock(env: Env):

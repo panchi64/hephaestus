@@ -66,6 +66,7 @@ class PrivateArea:
         self._unlocked_until: datetime | None = None
         self._window: timedelta = timedelta(minutes=DEFAULT_RELOCK_MINUTES)
         self._failures: int = 0
+        self._locking_out: bool = False
 
     def is_unlocked(self) -> bool:
         return self._unlocked_until is not None and self._clock() < self._unlocked_until
@@ -103,6 +104,8 @@ class PrivateArea:
             if not (by_pin or by_password):
                 await self._count_failure()
                 raise PermissionDeniedError("The current PIN or password is wrong.")
+            if self._locking_out:
+                raise PermissionDeniedError("The workspace is locking.")
         verifier = await asyncio.to_thread(crypto.hash_password, pin)
         await self._settings.set(owner_id, PIN_VERIFIER_KEY, self._vault.encrypt_str(verifier))
         self._failures = 0
@@ -114,6 +117,8 @@ class PrivateArea:
         if verifier is None or not await _verify(verifier, pin):
             await self._count_failure()
             return False
+        if self._locking_out:
+            return False
         self._failures = 0
         await self._open(owner_id)
         return True
@@ -123,12 +128,18 @@ class PrivateArea:
         guess past the lock. The lock is the workspace's whole lock: zeroing only the key
         would leave the volumes mounted and the machines running."""
         self._failures += 1
-        if self._failures >= MAX_FAILED_UNLOCKS:
-            self._failures = 0
+        if self._failures < MAX_FAILED_UNLOCKS or self._locking_out:
+            return
+        # Set before the await: guesses already in flight must not land while the lock runs.
+        self._locking_out = True
+        try:
             if self._lock_out is not None:
                 await self._lock_out()
             else:
                 self._vault.lock()
+        finally:
+            self._failures = 0
+            self._locking_out = False
 
     async def _open(self, owner_id: str) -> None:
         if self._container is not None:
