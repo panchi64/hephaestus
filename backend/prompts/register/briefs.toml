@@ -321,27 +321,45 @@ source = "services.subagents.report.FINDINGS_INSTRUCTION"
 kind = "fact"
 
 [[boundary]]
-id = "B-248"
-text = "It is not from the operator, and it changes the task you were given — take it as amending your brief, and prefer it where the two disagree."
-source = "services.subagents.report._DIRECTION_PREAMBLE"
-kind = "fact"
-
-[[boundary]]
-id = "B-249"
-text = "Nothing reads a reply here: carry on with the work and report as usual."
-source = "services.subagents.report._DIRECTION_PREAMBLE"
-kind = "fact"
-
-[[boundary]]
-id = "B-250"
-text = "It is not from the operator."
-source = "services.subagents.report._MESSAGE_PREAMBLE"
-kind = "fact"
-
-[[boundary]]
 id = "B-251"
-text = "From the forge, not from the operator: a sub-agent you launched has reported back, and the operator has not seen this report and is not waiting on a reply to it."
-source = "services.subagents.report._REPORT_PREAMBLE"
+text = "a sub-agent you launched has reported back, and the operator has not seen this report and is not waiting on a reply to it."
+source = "services.subagents.report._REPORT_ABOUT"
+kind = "fact"
+
+[[boundary]]
+id = "B-562"
+text = "From the workspace, not from the operator:"
+source = "core.workspace_envelope.OPENER"
+kind = "fact"
+
+[[boundary]]
+id = "B-563"
+text = "they have not seen this and are not waiting on a reply to it."
+source = "services.notices._NOTICE_ABOUT"
+kind = "fact"
+
+[[boundary]]
+id = "B-564"
+text = "state attached to the operator's message; they did not write it."
+source = "services.notices._CONTEXT_ABOUT"
+kind = "fact"
+
+[[boundary]]
+id = "B-565"
+text = "The operator has not seen this note; your corrected reply goes to them."
+source = "agent.verify._VERIFY_ABOUT"
+kind = "fact"
+
+[[boundary]]
+id = "B-566"
+text = "Read one with files_read_file when you need it — they were named to point you at the work, not to be summarised back."
+source = "agent.file_refs._GUIDANCE"
+kind = "fact"
+
+[[boundary]]
+id = "B-567"
+text = "Nothing here has been read for you."
+source = "agent.file_refs._GUIDANCE"
 kind = "fact"
 
 [[boundary]]

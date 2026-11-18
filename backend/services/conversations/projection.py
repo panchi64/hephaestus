@@ -3,24 +3,28 @@
 from __future__ import annotations
 
 from pydantic import TypeAdapter
-from pydantic_ai import ModelMessage
+from pydantic_ai import ModelMessage, UserPromptPart
 
 from services.chassis_tail import part_content
+from services.conversation_view import strip_chassis_markers
 from services.shapes import as_list
 
 MESSAGE = TypeAdapter(ModelMessage)
 _TEXT_PARTS = {"TextPart", "UserPromptPart", "SystemPromptPart"}
 
 
-def _part_text(content: object) -> str:
+def _part_text(content: object, *, typed: bool) -> str:
     """Searchable text from a message part's content — a bare string, or the string
     items of a multimodal list (a user prompt that retains an attachment inline, where
-    content is ``[prompt, BinaryContent | str, …]``), ignoring binary parts."""
+    content is ``[prompt, BinaryContent | str, …]``), ignoring binary parts. ``typed``
+    content is the operator's, with the workspace's markers taken back off."""
     if isinstance(content, str):
-        return content
+        return strip_chassis_markers(content) if typed else content
     items = as_list(content)
     if items is not None and not isinstance(content, tuple):
-        return " ".join(item for item in items if isinstance(item, str))
+        texts = (item for item in items if isinstance(item, str))
+        kept = (strip_chassis_markers(item) if typed else item for item in texts)
+        return " ".join(text for text in kept if text)
     return ""
 
 
@@ -31,7 +35,7 @@ def project(message: ModelMessage) -> tuple[str, str]:
     A user prompt contributes only the operator's own content, never the chassis tail."""
     kind = message.kind
     pieces = (
-        _part_text(part_content(message, part))
+        _part_text(part_content(message, part), typed=isinstance(part, UserPromptPart))
         for part in message.parts
         if type(part).__name__ in _TEXT_PARTS
     )

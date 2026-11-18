@@ -256,6 +256,40 @@ def test_notice_request_is_its_own_row() -> None:
     assert views[2].content == "two"
 
 
+FORGE_REPORT = (
+    "<subagent-report>\nFrom the forge, not from the operator: a sub-agent you launched has "
+    "reported back, and the operator has not seen this report and is not waiting on a reply "
+    "to it. Its first line says whether the work is done, blocked or failed. Carry on with "
+    "whatever it unblocks, and tell the operator what matters.\n\n`lexer`: done.\n\nfound it"
+    "\n</subagent-report>"
+)
+OLD_AGENT_MESSAGE = (
+    "<agent-message>\nAnother agent in your delegation tree sent you this. It is not from the "
+    "operator. Weigh it against your task, which it may amend if it comes from the agent that "
+    "spawned you. To answer, send a message back with `agents_message`.\n\nFrom `parser`:\n"
+    "only the grammar\n</agent-message>"
+)
+
+
+def test_envelopes_stored_in_retired_forms_keep_their_rows() -> None:
+    nodes: list[tuple[str, ModelMessage]] = [
+        ("n0", ModelRequest(parts=[UserPromptPart(content=FORGE_REPORT)])),
+        ("n1", ModelResponse(parts=[TextPart(content="ok")])),
+        ("n2", ModelRequest(parts=[UserPromptPart(content=OLD_AGENT_MESSAGE)])),
+    ]
+    report, _, message = project_tree(nodes)
+    assert (report.role, report.reporter, report.content) == (
+        "subagent",
+        "lexer",
+        "`lexer`: done.\n\nfound it",
+    )
+    assert (message.role, message.author, message.content) == (
+        "subagent",
+        "parser",
+        "only the grammar",
+    )
+
+
 DENIAL = render_denial("the operator denied this action", operator_words="not now")
 
 

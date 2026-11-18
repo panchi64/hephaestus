@@ -10,8 +10,8 @@ checkpoint's sections" — so the parse lives here, once, below everything that 
 ``agent/compaction_summary.py`` imports ``services.conversation_view``, so anything in
 ``services`` (the conversation projection, which renders a checkpoint on a cold read) could
 not import the parser back from ``agent`` without a cycle. This module imports only
-``prompts.compaction`` and ``core.untrusted``, both leaves, so the producer, the live event and
-the cold-read projection can all reach it.
+``prompts.compaction`` and ``core.workspace_envelope``, neither of which reaches above
+``core``, so the producer, the live event and the cold-read projection can all reach it.
 
 **The roster is a security boundary, not a convenience.** The summarizer is asked to quote
 its sources, so a fetched page's own ``## Notes for the assistant`` arrives inside the
@@ -30,6 +30,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from core.workspace_envelope import LEGACY_COMPACT_MARKER, LEGACY_COMPACT_PREAMBLES
 from prompts.compaction import (
     COMPACT_ANCHORS_SECTION,
     COMPACT_CLOSE,
@@ -39,8 +40,6 @@ from prompts.compaction import (
     COMPACT_PREAMBLE,
     COMPACT_SECTIONS,
     COMPACT_TOOLS_SECTION,
-    LEGACY_COMPACT_MARKER,
-    LEGACY_COMPACT_PREAMBLE,
 )
 
 # Sections are asked for as `## Name` lines; anything else in the text is body. A model
@@ -265,9 +264,9 @@ def strip_preamble(text: str) -> str:
     """``text`` without the label the store wrapped it in.
 
     The label is addressed to the model; the operator's transcript already draws the
-    divider. Legacy checkpoints carry the bracketed marker, some without the note line."""
+    divider. Older checkpoints carry an earlier label, some only the bracketed marker."""
     body = text.strip().removesuffix(COMPACT_CLOSE).rstrip()
-    prefixes = (COMPACT_PREAMBLE, LEGACY_COMPACT_PREAMBLE, COMPACT_MARKER, LEGACY_COMPACT_MARKER)
+    prefixes = (COMPACT_PREAMBLE, *LEGACY_COMPACT_PREAMBLES, COMPACT_MARKER)
     for prefix in prefixes:
         if body.startswith(prefix):
             return body[len(prefix) :].strip()

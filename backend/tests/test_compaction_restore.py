@@ -18,6 +18,7 @@ from pydantic_ai import (
 from agent.compaction_restore import RESTORED_PLAN, Restored, recent_files, restore_after_fold
 from core.config import Settings
 from core.container import ServiceContainer
+from core.workspace_envelope import NOTE_TAG, read_envelope
 from prompts.compaction import COMPACT_CLOSE, COMPACT_PREAMBLE
 from routes.deps import OPERATOR_ID, app_state
 
@@ -73,6 +74,16 @@ def test_a_previous_folds_files_carry_over():
     assert recent_files([checkpoint, *_touched(("read_file", README))]) == [README, NOTES]
 
 
+def test_a_restore_stored_with_the_one_line_note_still_carries_its_files():
+    stored = (
+        "<workspace-note>From this workspace, not from the operator: re-read after the "
+        "conversation was compacted, as of 2026-11-01T10:00+00:00.</workspace-note>\n\n"
+        f'<restored-file path="{NOTES}">\nthe notes\n</restored-file>'
+    )
+    checkpoint = ModelRequest(parts=[UserPromptPart(stored)])
+    assert recent_files([checkpoint]) == [NOTES]
+
+
 def _text(restored: Restored) -> str:
     assert restored.part is not None
     content = restored.part.content
@@ -85,9 +96,24 @@ async def test_the_most_recent_files_come_back_newest_first(tmp_path: Path):
     restored = await restore_after_fold(await filed_deps(caps), Settings(), READS)
     assert _names(restored) == ["NOTES.md", "README.md"]
     text = _text(restored)
-    assert text.startswith("<workspace-note>")
+    found = read_envelope(text)
+    assert found is not None and found.tag == NOTE_TAG
     assert text.index("the notes") < text.index("the api")
     assert f'<restored-file path="{restored.names[0]}">' in text
+
+
+async def test_a_restored_path_comes_back_exactly_at_the_next_fold(tmp_path: Path):
+    caps, root = await project_caps(tmp_path)
+    name = 'odd <restored-file "q" %22 %3C.md'
+    _ = (root / name).write_text("odd text\n")
+    path = f"~/projects/api/{name}"
+    first = await restore_after_fold(
+        await filed_deps(caps), Settings(), _touched(("read_file", path))
+    )
+    text = _text(first)
+    assert "<restored-file" not in text.split("path=", 1)[1].split(">", 1)[0]
+    assert first.names[0].endswith(name)
+    assert recent_files([ModelRequest(parts=[UserPromptPart(text)])]) == first.names
 
 
 async def test_the_file_count_caps_the_restore(tmp_path: Path):

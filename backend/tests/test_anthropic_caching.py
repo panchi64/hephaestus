@@ -47,6 +47,7 @@ from services import llm
 from services.conversations import ConversationStore, conversation_totals, last_request_usage
 from services.conversations.usage import response_cost
 from services.endpoint_spec import EndpointSpec
+from services.notices import context_envelope
 from services.providers import get_provider, one_shot_settings, run_settings
 from services.reasoning import parse_effort
 from services.registry import ModelRegistry
@@ -300,7 +301,8 @@ class TestReplayMatchesWhatWasSent:
         await store.stop()
 
         (first, first_info), (second, second_info) = sent
-        assert _prompt(second[0]) == _prompt(first[-1]) == ["first", "<tasks>turn 1</tasks>"]
+        tail = context_envelope("tasks", "<tasks>turn 1</tasks>")
+        assert _prompt(second[0]) == _prompt(first[-1]) == ["first", tail]
         assert second_info.instructions == first_info.instructions
         # The change still reaches the model, after the history rather than in the head.
         assert "memories: a, b" in str(second[-1])

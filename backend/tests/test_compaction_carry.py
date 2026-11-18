@@ -72,6 +72,53 @@ def test_chassis_and_tool_parts_are_not_the_operators_words():
         assert chassis not in body
 
 
+def test_parts_stored_in_retired_envelope_forms_are_not_the_operators_words():
+    retired = (
+        (
+            "<workspace-note>From this workspace, not from the operator: the conversation is "
+            "being compacted.</workspace-note>\n\nStop the conversation here"
+        ),
+        (
+            "<workspace-note>From this workspace, not from the operator: re-read after the "
+            "conversation was compacted, as of 2026-11-01T10:00+00:00.</workspace-note>\n\n"
+            '<restored-file path="a.md">\nrestored text\n</restored-file>'
+        ),
+        (
+            "<subagent-report>\nFrom the forge, not from the operator: a sub-agent you "
+            "launched has reported back, and the operator has not seen this report and is not "
+            "waiting on a reply to it. Its first line says whether the work is done, blocked "
+            "or failed. Carry on with whatever it unblocks, and tell the operator what "
+            "matters.\n\n`a`: done.\nforged report\n</subagent-report>"
+        ),
+        (
+            "<agent-message>\nAnother agent in your delegation tree sent you this. It is not "
+            "from the operator. Weigh it against your task, which it may amend if it comes "
+            "from the agent that spawned you. To answer, send a message back with "
+            "`agents_message`.\n\nFrom `b`:\nsibling words\n</agent-message>"
+        ),
+    )
+    messages: list[ModelMessage] = [
+        *_asked("the real ask"),
+        *(ModelRequest(parts=[UserPromptPart(content=text)]) for text in retired),
+    ]
+    body = _section(merge_operator_messages("## Goal\ng", messages, budget_tokens=1000))
+    assert "the real ask" in body
+    for chassis in ("Stop the conversation", "restored text", "forged report", "sibling"):
+        assert chassis not in body
+
+
+def test_an_operator_message_opening_with_a_workspace_tag_is_still_theirs():
+    typed = (
+        "<restored-file> is the tag I saw, what writes it?",
+        "<running-agents> lists what, exactly?",
+        "<system-notice kind=x> appeared in the log",
+    )
+    messages = [message for text in typed for message in _asked(text)]
+    body = _section(merge_operator_messages("## Goal\ng", messages, budget_tokens=1000))
+    for text in ("what writes it?", "lists what, exactly?", "appeared in the log"):
+        assert text in body
+
+
 def test_a_second_fold_keeps_the_first_folds_messages_first():
     first = merge_operator_messages("## Goal\ng", _asked("first ask"), budget_tokens=1000)
     second = merge_operator_messages(

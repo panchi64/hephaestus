@@ -24,8 +24,9 @@ from __future__ import annotations
 import stat
 from pathlib import Path
 
-from services.conversation_view import FILE_REFS_MARKER_OPEN
+from services.conversation_view import FILE_REFS_KIND
 from services.home.within import stat_within
+from services.notices import context_envelope
 from services.workspace import RunWorkspace
 
 #: How many references one turn may carry. Not a context bound — each is a path, not a
@@ -35,7 +36,7 @@ MAX_FILE_REFS = 40
 
 
 def resolve_file_refs(paths: list[str], workspace: RunWorkspace | None) -> tuple[list[str], str]:
-    """The references that resolve, and the block naming them for the model."""
+    """The references that resolve, and the text naming them for the model."""
     if not paths or workspace is None:
         return [], ""
     root = workspace.root
@@ -48,7 +49,7 @@ def resolve_file_refs(paths: list[str], workspace: RunWorkspace | None) -> tuple
             break
         if relative not in kept and _is_file(root, relative):
             kept.append(relative)
-    return kept, _marker(kept, workspace)
+    return kept, _listing(kept, workspace)
 
 
 def _is_file(root: Path, relative: str) -> bool:
@@ -59,8 +60,14 @@ def _is_file(root: Path, relative: str) -> bool:
         return False
 
 
-def _marker(paths: list[str], workspace: RunWorkspace) -> str:
-    """The trusted block naming the referenced files.
+_GUIDANCE = (
+    "Read one with files_read_file when you need it — they were named to point you "
+    + "at the work, not to be summarised back. Nothing here has been read for you."
+)
+
+
+def _listing(paths: list[str], workspace: RunWorkspace) -> str:
+    """The trusted text naming the referenced files.
 
     Carries no untrusted fence, because it contains no file *content* — it is the chassis
     telling the model which paths the operator pointed at. The paths are given as the
@@ -69,9 +76,9 @@ def _marker(paths: list[str], workspace: RunWorkspace) -> str:
     if not paths:
         return ""
     lines = "\n".join(f"- {workspace.display(path)}" for path in paths)
-    return (
-        f"{FILE_REFS_MARKER_OPEN}\n"
-        f"{lines}\n\n"
-        "Read one with files_read_file when you need it — they were named to point you "
-        "at the work, not to be summarised back. Nothing here has been read for you.]"
-    )
+    return f"Files the operator referenced with @:\n{lines}\n\n" + _GUIDANCE
+
+
+def file_refs_marker(listing: str) -> str:
+    """``listing`` framed as the context item that rides the operator's prompt."""
+    return context_envelope(FILE_REFS_KIND, listing)

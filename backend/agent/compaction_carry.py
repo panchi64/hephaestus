@@ -39,6 +39,7 @@ from core.compaction_sections import (
 )
 from core.text import CHARS_PER_TOKEN_PROSE, chars_to_tokens
 from core.untrusted import neutralize_tags
+from core.workspace_envelope import NOTE_TAG, read_envelope
 from prompts.compaction import (
     COMPACT_ANCHORS_SECTION,
     COMPACT_OPERATOR_SECTION,
@@ -46,15 +47,12 @@ from prompts.compaction import (
 )
 from services.chassis_tail import operator_content
 from services.conversation_view import flatten_content, strip_chassis_markers
-from services.notices import ENVELOPE_TAGS, notice_body
 
 _MESSAGE_TAG = COMPACT_OPERATOR_TAG
 _MESSAGE = re.compile(
     rf'<{_MESSAGE_TAG} at="(?P<at>[^"]*)">\n(?P<body>.*?)\n</{_MESSAGE_TAG}>', re.DOTALL
 )
 _DROPPED_NOTE = "Earlier operator messages are summarized under Operator requests."
-# Chassis-written user parts open with one of these; none of them is the operator typing.
-_CHASSIS_OPENERS = ("<workspace-note>", *(f"<{tag}" for tag in ENVELOPE_TAGS))
 
 
 @dataclass(frozen=True)
@@ -110,7 +108,8 @@ def operator_messages(messages: list[ModelMessage]) -> tuple[list[OperatorMessag
                     out.extend(_parse_messages(body))
                     dropped = dropped or _DROPPED_NOTE in body
                 continue
-            if notice_body(text) is not None or text.startswith(_CHASSIS_OPENERS):
+            # A note can open a longer part (the compaction request, in every form).
+            if read_envelope(text) is not None or text.startswith(f"<{NOTE_TAG}>"):
                 continue
             typed = without_fenced(strip_chassis_markers(text)).strip()
             if typed:

@@ -16,7 +16,9 @@ from core.untrusted import wrap_untrusted
 from harness.turns import UnattendedTurns
 from runs import Run, RunRegistry, RunStatus
 from services.approval_grants import ONCE_ONLY_TOOLS, ApprovalGrantStore
+from services.conversation_view import PREVIOUS_RUN_KIND
 from services.conversations import ConversationStore
+from services.notices import context_envelope
 from services.notifications import NotificationService
 
 from .models import TaskOutcome, TaskOutput
@@ -157,7 +159,11 @@ class RoutineFires:
         assert previous.finished_at is not None and previous.summary
         stamp = as_utc(previous.finished_at).strftime("%Y-%m-%d %H:%M UTC")
         last = wrap_untrusted(previous.summary, source="the routine's previous run")
-        return f"{view.prompt}\n\nHow the previous run ended ({stamp}, {previous.outcome}):\n{last}"
+        ended = context_envelope(
+            PREVIOUS_RUN_KIND,
+            f"How the previous run ended ({stamp}, {previous.outcome}):\n{last}",
+        )
+        return f"{view.prompt}\n\n{ended}"
 
     async def _notify_outcome(
         self, view: ScheduledTaskView, conversation_id: str | None, summary: str | None

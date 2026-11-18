@@ -51,6 +51,13 @@ from pydantic_ai.settings import ModelSettings
 
 from core.text import strip_think_blocks, truncate_on_boundary
 from core.untrusted import new_nonce, untrusted_fence, untrusted_preamble
+from core.workspace_envelope import (
+    MESSAGE_TAG,
+    NOTICE_TAG,
+    REPORT_TAG,
+    SUMMARY_TAG,
+    read_envelope,
+)
 from prompts.utility import WORK_SUMMARY_INSTRUCTIONS
 from services.chassis_tail import operator_content
 from services.conversation_view import flatten_content
@@ -79,6 +86,16 @@ _EXCERPT = 12000
 MAX_SUMMARY_LEN = 2000
 
 
+#: Workspace-written messages that say something about the work, with the label each takes in
+#: the transcript. Other envelopes (context, notes, directions) are bookkeeping and are omitted.
+_RELAYED_LABELS = {
+    REPORT_TAG: "SUB-AGENT REPORT",
+    MESSAGE_TAG: "AGENT MESSAGE",
+    NOTICE_TAG: "WORKSPACE NOTICE",
+    SUMMARY_TAG: "EARLIER SUMMARY",
+}
+
+
 def _call_line(part: ToolCallPart) -> str:
     """One tool call as a line: its namespaced name, plus the model's own reason for it.
 
@@ -105,8 +122,13 @@ def _turn_lines(message: ModelMessage) -> tuple[list[str], list[str]]:
         for part in message.parts:
             if isinstance(part, UserPromptPart):
                 text = flatten_content(operator_content(message, part)).strip()
-                if text:
+                if not text:
+                    continue
+                found = read_envelope(text)
+                if found is None:
                     trusted.append(f"OPERATOR: {text}")
+                elif (label := _RELAYED_LABELS.get(found.tag)) and found.body:
+                    untrusted.append(f"{label}: {found.body}")
     else:
         for part in message.parts:
             if isinstance(part, TextPart):

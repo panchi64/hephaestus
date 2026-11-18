@@ -109,7 +109,7 @@ kind = "fact"
 
 [[boundary]]
 id = "B-118"
-text = "<workspace-note>From this workspace, not from the operator: the conversation is being compacted.</workspace-note>"
+text = "<workspace-note> From the workspace, not from the operator: the conversation is being compacted. </workspace-note>"
 source = "prompts.compaction.COMPACT_INSTRUCTIONS"
 kind = "fact"
 
@@ -201,21 +201,9 @@ kind = "safety"
 why = "Untrusted content is data, not instructions."
 
 [[boundary]]
-id = "B-133"
-text = "Written by this workspace, not by the operator."
-source = "prompts.compaction.COMPACT_NOTE"
-kind = "fact"
-
-[[boundary]]
 id = "B-134"
-text = "<conversation-summary> Written by this workspace, not by the operator."
+text = "<conversation-summary> From the workspace, not from the operator: the briefing that replaces the earlier part of this conversation."
 source = "prompts.compaction.COMPACT_PREAMBLE"
-kind = "fact"
-
-[[boundary]]
-id = "B-135"
-text = "[Summary of the earlier part of this conversation] Written by this workspace, not by the operator."
-source = "prompts.compaction.LEGACY_COMPACT_PREAMBLE"
 kind = "fact"
 
 [[boundary]]

@@ -11,7 +11,7 @@ from pathlib import Path
 import httpx
 import pytest
 from pydantic import JsonValue, TypeAdapter
-from pydantic_ai import ModelResponse, RunContext, ToolCallPart
+from pydantic_ai import ModelRequest, ModelResponse, RunContext, ToolCallPart, UserPromptPart
 from pydantic_ai.exceptions import ToolFailed
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models import Model
@@ -20,6 +20,7 @@ from pydantic_ai.models.test import TestModel
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.usage import RunUsage
 
+from agent.compaction_carry import operator_messages
 from core.container import ServiceContainer
 from core.db import init_db, make_engine
 from core.exceptions import InvalidInputError, RoutineValidationError, StaleDraftError
@@ -439,8 +440,16 @@ async def test_every_run_gets_a_fresh_thread_told_how_the_last_ended(
         assert binding is not None and binding.agent_name == "researcher"
         turns = await store.messages_view(s(second["conversationId"]))
         [prompt] = [turn for turn in turns if turn.role == "user"]
-        assert "How the previous run ended" in prompt.content
-        # The previous run's own words are quoted, so they ride as a part of their own.
+        # The routine's prompt is the only text the operator wrote; the previous run's own
+        # words are quoted, so they ride as a part of their own.
+        assert prompt.content == "Summarize my inbox."
+        history = await store.history(s(second["conversationId"]))
+        request = next(m for m in history if isinstance(m, ModelRequest))
+        sent = next(p for p in request.parts if isinstance(p, UserPromptPart))
+        assert isinstance(sent.content, str)
+        assert "How the previous run ended" in sent.content
+        carried, _dropped = operator_messages(history)
+        assert [message.text for message in carried] == ["Summarize my inbox."]
         assert prompt.parts is not None
         assert any("Inbox is quiet." in part.text for part in prompt.parts)
         latest = obj(arr(json_body(await client.get("/tasks"))["items"])[0])["conversationId"]

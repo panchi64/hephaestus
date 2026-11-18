@@ -49,6 +49,7 @@ from typing import Literal
 from pydantic_ai import ModelMessage, ModelRequest, UserPromptPart
 
 from core.config import Settings, get_settings
+from core.workspace_envelope import neutralized_tags
 from prompts.compaction import COMPACT_CLOSE, COMPACT_PREAMBLE
 from runs.events import CompactionReason
 from runs.overhead import TurnOverhead
@@ -402,5 +403,5 @@ async def summarize_history(
     summary = merge_operator_messages(summary, messages, budget_tokens=budget)
     # Fenced on the way out, because this text is stored as a user-shaped checkpoint the
     # main model replays as its own memory: the one section that repeats what a page or a
-    # document said must stay marked as data.
-    return fence_tool_facts(summary)
+    # document said must stay marked as data, and nothing in it may close the checkpoint.
+    return neutralized_tags(fence_tool_facts(summary))

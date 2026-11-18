@@ -23,6 +23,7 @@ values the rest of the turn does.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
@@ -40,6 +41,7 @@ from services.commands.spec import Invocation
 from services.conversation_view import estimate_tokens
 from services.conversations import ConversationBinding, ConversationStore
 from services.home.scratch import ScratchDirs
+from services.notices import context_envelope
 from services.private_area import PrivateArea
 from services.projects import ProjectStore, WorktreeManager
 from services.uploads import UploadStore
@@ -49,7 +51,7 @@ from tools import PromptContextProvider, PromptContextRequest, default_workspace
 from .attachments import resolve_attachments
 from .compaction_context import CompactionContext, build_compaction_context
 from .factory import TurnAgent
-from .file_refs import resolve_file_refs
+from .file_refs import file_refs_marker, resolve_file_refs
 from .folding import incoming_request, maybe_compact
 from .history import (
     TurnStart,
@@ -63,6 +65,18 @@ from .metrics import post_fold_metrics
 from .naming import Namer, TitleContext, start_title
 from .summarize import AutoCompactPolicy, build_auto_compact_policy
 from .turn import turn_deps
+
+_COMMAND_ABOUT = (
+    "the operator invoked this command, expanded here; follow it as their instruction for "
+    + "this turn."
+)
+_STOPPED_ABOUT = "a note on how your previous turn ended."
+
+
+def _context_kind(slug: str) -> str:
+    """A provider's slug as an envelope ``kind``: lowercase letters, digits and hyphens."""
+    kind = re.sub(r"[^a-z0-9]+", "-", slug.lower()).strip("-")
+    return kind if kind[:1].isalpha() else f"p-{kind}" if kind else "context"
 
 
 @dataclass
@@ -258,7 +272,7 @@ async def prepare_turn(
     # inline in both the live and the persisted shape. Only on a fresh turn: a
     # regenerate (prompt is None) re-runs history, which already carries the markers.
     user_prompt: str | list[UserContent] | None = prompt
-    refs_marker = ""
+    refs_listing = ""
 
     # Resolved the one way the file tools resolve it, so an attachment lands in — and a
     # reference points at — the very workspace the agent is about to work in: the
@@ -318,8 +332,8 @@ async def prepare_turn(
     # stale behind the file. Persisting is also what makes a regenerate work without a
     # second mechanism: the marker is already in the history a regenerate replays.
     if file_refs and prompt is not None:
-        setup.file_refs, refs_marker = resolve_file_refs(file_refs, workspace)
-        if refs_marker:
+        setup.file_refs, refs_listing = resolve_file_refs(file_refs, workspace)
+        if refs_listing:
             base: list[UserContent] = (
                 user_prompt
                 if isinstance(user_prompt, list)
@@ -327,7 +341,7 @@ async def prepare_turn(
                 if user_prompt is None
                 else [user_prompt]
             )
-            user_prompt = [*base, refs_marker]
+            user_prompt = [*base, file_refs_marker(refs_listing)]
 
     # Per-turn prompt context (each manifest's `prompt_context` export — the document
     # state): appended at the *tail* of the current turn's user prompt and persisted with
@@ -362,20 +376,21 @@ async def prepare_turn(
     # history's trailing request instead (`with_tail_context`, at the foot of this
     # function). Without this a re-answer would be answering a plain `/reviewer …` token.
     if turn_context:
-        context_texts.append(turn_context)
+        context_texts.append(context_envelope("command", turn_context, about=_COMMAND_ABOUT))
         announce_injection(run, "command", turn_context, "prompt")
-    if refs_marker:
+    if refs_listing:
         # Announced, but not appended: it is already on the prompt above. The operator's
         # question — what was put in front of the model that they did not write — is the
         # same either way, and the row is how they see a reference was expanded into a
         # block of instructions about reading files.
-        announce_injection(run, "file_refs", refs_marker, "prompt")
+        announce_injection(run, "file_refs", refs_listing, "prompt")
     for provider in prompt_context_providers:
         text = await provider(context_request)
         if not text:
             continue
-        context_texts.append(text)
-        announce_injection(run, contributor_id(provider), text, "prompt", standing=True)
+        slug = contributor_id(provider)
+        context_texts.append(context_envelope(_context_kind(slug), text))
+        announce_injection(run, slug, text, "prompt", standing=True)
     # First in the tail, never ahead of the prompt, so the chassis tail stays a suffix
     # (`services/chassis_tail`). Read, not taken: the engine
     # takes it once the turn is recorded, so a prelude that fails here leaves it for the retry.
@@ -383,7 +398,7 @@ async def prepare_turn(
     if stop_notice is not None:
         setup.stop_notice = stop_notice
         announce_injection(run, "stop", stop_notice, "prompt")
-        context_texts.insert(0, stop_notice)
+        context_texts.insert(0, context_envelope("stopped", stop_notice, about=_STOPPED_ABOUT))
     if context_texts and prompt is not None:
         context_base: list[UserContent] = (
             user_prompt

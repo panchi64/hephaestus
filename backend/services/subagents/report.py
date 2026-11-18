@@ -1,26 +1,12 @@
-"""How a message crossing the link between a thread and its sub-agent is framed.
+"""What crosses the link between agents of one delegation tree, and how it is framed.
 
-Two messages cross it: a **report** coming back when a sub-agent finishes, and a
-**direction** going down when the launching agent redirects one still working.
-
-Pydantic AI's only shape for a message from outside the model is ``UserPromptPart``, which
-bare would claim the operator typed it (the model would answer as though they had, and
-every replay would show it as theirs). A sub-agent has no operator at all, so unframed text
-in its thread is from nobody. Both are wrapped here.
+A **report** comes back when a sub-agent finishes; a **message** travels between any two
+agents of the tree. A **direction** (the launching agent redirecting a sub-agent) is read
+but not written, so older transcripts render. The envelopes themselves
+are ``core/workspace_envelope.py``'s; this module holds what each one says.
 
 **One envelope, both roads.** A report arrives queued into a running turn or as the prompt
 of a woken turn; the wording is identical so nothing downstream can tell the route.
-
-**Two readers, one constant.** The model reads the envelope as plain framing; the
-transcript recognises it to render a report. That reader matches the whole header (opener
-and preamble), not the tag alone, because an operator can type angle brackets.
-
-**It is a label, not a credential**: a text marker is forgeable by anyone who can type it,
-and a forgery only buys a differently styled bubble in the forger's own thread. The
-structural answer to "who sent this" is ``QueuedMessage.source``.
-
-It lives in ``services/`` because both readers are below the agent layer, and two copies of
-a marker work only while they agree.
 
 **A report also has a structured half**, appended inside the same envelope (second section
 below): findings, conflicts and per-topic coverage as data, so a fan-out of researchers
@@ -38,93 +24,50 @@ from typing import ClassVar, Literal
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from core.serde import parse_json
-from core.untrusted import neutralize_envelope_markup
-from services.notices import ENVELOPE_TAGS
+from core.workspace_envelope import (
+    DIRECTION_TAG,
+    MESSAGE_TAG,
+    REPORT_TAG,
+    envelope,
+    frame,
+    neutralized,
+    read_envelope,
+)
 
 logger = logging.getLogger(__name__)
 
-#: The opener the transcript matches on, and the closer that bounds the body.
-REPORT_OPEN = "<subagent-report>"
-REPORT_CLOSE = "</subagent-report>"
-
-#: The pair a launching agent's redirection was framed in before agents messaged each
-#: other. Still read, so older transcripts render.
-DIRECTION_OPEN = "<subagent-direction>"
-DIRECTION_CLOSE = "</subagent-direction>"
-
-#: The pair a message between two agents of one delegation tree travels in.
-MESSAGE_OPEN = "<agent-message>"
-MESSAGE_CLOSE = "</agent-message>"
-
-#: Said to the model, not the operator, and explicit that they have not seen the report;
-#: stripped before the transcript shows it.
-_REPORT_PREAMBLE = (
-    "From the forge, not from the operator: a sub-agent you launched has reported back, and "
-    "the operator has not seen this report and is not waiting on a reply to it. Its first "
-    "line says whether the work is done, blocked or failed. Carry on with whatever it "
-    "unblocks, and tell the operator what matters."
+#: Explicit that the operator has not seen the report; stripped before the transcript
+#: shows it.
+_REPORT_ABOUT = (
+    "a sub-agent you launched has reported back, and the operator has not seen this report "
+    "and is not waiting on a reply to it. Its first line says whether the work is done, "
+    "blocked or failed. Carry on with whatever it unblocks, and tell the operator what "
+    "matters."
 )
 
-#: The preamble reports were written with before they carried a status. Still read, so
-#: older transcripts render them as reports.
-_LEGACY_REPORT_PREAMBLE = (
-    "A sub-agent you launched has finished and reported back. This is its report, not a "
-    "message from the operator — they have not seen it and are not waiting on a reply to "
-    "it. Carry on with whatever it unblocks, and tell them what matters."
+_MESSAGE_ABOUT = (
+    "another agent in your delegation tree sent you this. Weigh it against your task, which "
+    "it may amend if it comes from the agent that spawned you. To answer, send a message "
+    "back with `agents_message`."
 )
-
-#: The mirror, read by the sub-agent. Explicit about who it is from, that it amends the
-#: brief, and that nobody reads a reply: its one reply is the report it ends with.
-_DIRECTION_PREAMBLE = (
-    "The agent that launched you has sent you this. It is not from the operator, and it "
-    "changes the task you were given — take it as amending your brief, and prefer it where "
-    "the two disagree. Nothing reads a reply here: carry on with the work and report as "
-    "usual."
-)
-
-
-def _header(opener: str, preamble: str) -> str:
-    """The whole header, which an envelope is recognised by: opener and preamble, never the
-    tag alone, since anyone can type an opening tag."""
-    return f"{opener}\n{preamble}\n\n"
-
-
-_MESSAGE_PREAMBLE = (
-    "Another agent in your delegation tree sent you this. It is not from the operator. "
-    "Weigh it against your task, which it may amend if it comes from the agent that "
-    "spawned you. To answer, send a message back with `agents_message`."
-)
-
-_REPORT_HEADER = _header(REPORT_OPEN, _REPORT_PREAMBLE)
-_LEGACY_REPORT_HEADER = _header(REPORT_OPEN, _LEGACY_REPORT_PREAMBLE)
-_DIRECTION_HEADER = _header(DIRECTION_OPEN, _DIRECTION_PREAMBLE)
-_MESSAGE_HEADER = _header(MESSAGE_OPEN, _MESSAGE_PREAMBLE)
 
 _SENDER_LINE = re.compile(r"From `(?P<sender>[^`\n]+)`:\n")
 
 
-def _wrap(header: str, closer: str, text: str) -> str:
-    return f"{header}{text.strip()}\n{closer}"
-
-
-def _unwrap(header: str, closer: str, text: str) -> str | None:
-    stripped = text.strip()
-    if not stripped.startswith(header):
-        return None
-    return stripped[len(header) :].removesuffix(closer).strip()
+def _body(text: str, tag: str) -> str | None:
+    found = read_envelope(text)
+    return found.body if found is not None and found.tag == tag else None
 
 
 def report_envelope(text: str) -> str:
     """A sub-agent's report, framed as one."""
     # The note follows the heading: report_sender reads the handle from the first line.
-    safe = neutralize_envelope_markup(text, ENVELOPE_TAGS, note_after_heading=True)
-    return _wrap(_REPORT_HEADER, REPORT_CLOSE, safe)
+    return envelope(REPORT_TAG, _REPORT_ABOUT, text, note_after_heading=True)
 
 
 def report_body(text: str) -> str | None:
     """The report inside an envelope, or ``None`` when this is not one."""
-    body = _unwrap(_REPORT_HEADER, REPORT_CLOSE, text)
-    return body if body is not None else _unwrap(_LEGACY_REPORT_HEADER, REPORT_CLOSE, text)
+    return _body(text, REPORT_TAG)
 
 
 def report_heading(handle: str, extras: list[str], status: str) -> str:
@@ -146,18 +89,17 @@ def report_sender(body: str) -> str | None:
 
 def direction_body(text: str) -> str | None:
     """The direction inside an envelope, or ``None`` when this is not one."""
-    return _unwrap(_DIRECTION_HEADER, DIRECTION_CLOSE, text)
+    return _body(text, DIRECTION_TAG)
 
 
 def message_envelope(sender: str, text: str) -> str:
     """A message from the agent ``sender`` names, framed as one."""
-    safe = neutralize_envelope_markup(text, ENVELOPE_TAGS)
-    return _wrap(_MESSAGE_HEADER, MESSAGE_CLOSE, f"From `{sender}`:\n{safe}")
+    return frame(MESSAGE_TAG, _MESSAGE_ABOUT, f"From `{sender}`:\n{neutralized(text)}")
 
 
 def message_body(text: str) -> tuple[str, str] | None:
     """The sender and text inside a message envelope, or ``None`` when this is not one."""
-    body = _unwrap(_MESSAGE_HEADER, MESSAGE_CLOSE, text)
+    body = _body(text, MESSAGE_TAG)
     if body is None:
         return None
     match = _SENDER_LINE.match(body)

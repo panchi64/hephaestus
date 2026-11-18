@@ -20,6 +20,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from core.db import init_db, make_engine
 from core.vault import Vault
+from core.workspace_envelope import CONTEXT_TAG, Envelope, read_envelope
 from harness.manifests._subagent_wake import SubagentWake
 from routes.deps import OPERATOR_ID, app_state
 from runs import STOP_NOTICE, ConversationInbox, QueuedMessage, RunStatus, TurnPayload
@@ -372,7 +373,8 @@ async def test_after_a_stop_everything_waits_behind_the_operators_next_message(
         # prompt, never answered, merges in ahead of them.
         texts = seen[0]
         at = texts.index("now")
-        assert texts[at : at + 3] == ["now", STOP_NOTICE, "earlier"]
+        assert texts[at] == "now" and texts[at + 2] == "earlier"
+        assert read_envelope(texts[at + 1]) == Envelope(CONTEXT_TAG, "stopped", STOP_NOTICE)
         assert "found it" in texts[at + 3]
         assert inbox.messages == () and not inbox.waiting_for_operator
 
@@ -424,7 +426,8 @@ async def test_resume_releases_the_inbox_without_a_message(monkeypatch: pytest.M
 
         assert resumed["waiting_for_operator"] is False
         texts = seen[0]
-        assert texts[texts.index("queued") + 1] == STOP_NOTICE
+        stopped = read_envelope(texts[texts.index("queued") + 1])
+        assert stopped == Envelope(CONTEXT_TAG, "stopped", STOP_NOTICE)
 
 
 async def test_a_plain_stop_tells_the_next_turn_without_holding(

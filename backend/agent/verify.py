@@ -22,6 +22,7 @@ from core.container import ServiceContainer
 from prompts.agent import VERIFIER_NUDGE
 from runs import LimitNotice, Run, RunStatus
 from services.conversations import ConversationBinding, ConversationStore
+from services.notices import notice_envelope
 from tools import NO_DISABLED_TOOLS
 
 from .factory import TurnAgent
@@ -30,6 +31,16 @@ from .meta import Judge
 from .metrics import no_room_for
 from .parking import DEFAULT_BINDING, ParkedTurn
 from .turn import NO_CAPS, TurnResult, drive_turn
+
+_VERIFY_ABOUT = (
+    "a check of your reply against the request. The operator has not seen this "
+    + "note; your corrected reply goes to them."
+)
+
+
+def verifier_nudge(reason: str) -> str:
+    """The notice asking for one correction, giving the judge's ``reason``."""
+    return notice_envelope("verify", VERIFIER_NUDGE.format(reason=reason), about=_VERIFY_ABOUT)
 
 
 def should_verify(settings: Settings, run: Run) -> bool:
@@ -78,7 +89,7 @@ async def verify_and_correct(
     verdict = await judge(prompt, turn.answer)
     if verdict.ok:
         return turn
-    nudge = VERIFIER_NUDGE.format(reason=verdict.reason)
+    nudge = verifier_nudge(verdict.reason)
     # Peak pressure and no folding (see the module docstring): against a window with no room
     # a correction buys a context stop in place of a real answer. Keep the answer, say what
     # was skipped.

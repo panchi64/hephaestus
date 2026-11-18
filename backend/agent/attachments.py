@@ -31,7 +31,8 @@ from pydantic_ai.messages import UserContent
 
 from core.untrusted import wrap_untrusted
 from models.upload import UploadStatus
-from services.conversation_view import ATTACHMENTS_MARKER_OPEN
+from services.conversation_view import ATTACHMENTS_KIND
+from services.notices import context_envelope
 from services.sandbox import stage_attachment
 from services.uploads import UploadStore, UploadView
 from services.workspace import RunWorkspace
@@ -185,7 +186,9 @@ def _marker(staged: list[_Staged], workspace: RunWorkspace | None) -> str:
         f"rather than reading it whole.{where} To search a long document's text by "
         "meaning instead of reading it, use platform_search with `files` set to its id."
     )
-    return f"{ATTACHMENTS_MARKER_OPEN}\n{body}\n\n{guidance}]"
+    return context_envelope(
+        ATTACHMENTS_KIND, f"Files the operator attached to this message:\n{body}\n\n{guidance}"
+    )
 
 
 def _line(item: _Staged) -> str:

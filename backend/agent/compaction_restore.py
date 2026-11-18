@@ -21,7 +21,14 @@ from pydantic_ai import ModelMessage, ToolCallPart, ToolReturnPart, UserPromptPa
 
 from core.config import Settings
 from core.text import CHARS_PER_TOKEN_PROSE, chars_to_tokens, clip
-from core.untrusted import neutralize_tags
+from core.workspace_envelope import (
+    NOTE_TAG,
+    RESTORED_FILE_TAG,
+    RESTORED_PLAN_TAG,
+    RUNNING_AGENTS_TAG,
+    frame,
+    neutralized_tags,
+)
 from services.plan_mode import PlanMode
 from services.subagents import SubagentLauncher, SubagentView
 from tools import RunDeps
@@ -32,9 +39,13 @@ logger = logging.getLogger(__name__)
 
 #: A plan in one of these states is still the thread's to carry out or revise.
 _LIVE_PLAN = frozenset({"pending", "approved", "revising"})
-_TAGS = ("restored-file", "restored-plan", "running-agents", "workspace-note")
 _FILE_TOOLS = frozenset({"files_read_file", "files_write_file", "files_edit_file"})
-_RESTORED_PATH = re.compile(r'<restored-file path="([^"]*)">')
+_RESTORED_PATH = re.compile(rf'<{RESTORED_FILE_TAG} path="([^"]*)">')
+#: What a path may not carry inside the attribute: its quote, any tag opener, and the escape
+#: character itself, so :func:`_unescape_path` gives back the exact path.
+_PATH_ESCAPES = {"%": "%25", '"': "%22", "<": "%3C", "＜": "%EF%BC%9C"}
+_PATH_ESCAPED = re.compile("|".join(re.escape(code) for code in _PATH_ESCAPES.values()))
+_PATH_UNESCAPES = {code: char for char, code in _PATH_ESCAPES.items()}
 #: Named in the restored list when the plan came back, beside the file paths.
 RESTORED_PLAN = "plan"
 _TASK_CHARS = 300
@@ -43,6 +54,14 @@ _RUNNING_AGENTS_NOTE = (
     "Still working when the conversation was compacted. Each one's report arrives as a "
     "message when it finishes; `agents_list` shows where they stand now."
 )
+
+
+def _escape_path(path: str) -> str:
+    return "".join(_PATH_ESCAPES.get(char, char) for char in path)
+
+
+def _unescape_path(escaped: str) -> str:
+    return _PATH_ESCAPED.sub(lambda found: _PATH_UNESCAPES[found[0]], escaped)
 
 
 @dataclass(frozen=True)
@@ -71,7 +90,7 @@ def recent_files(messages: Sequence[ModelMessage]) -> list[str]:
                     touched.append(calls[part.tool_call_id])
             elif isinstance(part, UserPromptPart) and isinstance(part.content, str):
                 found: list[str] = _RESTORED_PATH.findall(part.content)
-                touched.extend(path.replace("%22", '"') for path in found)
+                touched.extend(_unescape_path(path) for path in found)
     return list(dict.fromkeys(reversed(touched)))
 
 
@@ -97,13 +116,14 @@ async def restore_after_fold(
         spent += cost
         hosts.add(read.host)
         names.append(read.path)
-        safe_path = read.path.replace('"', "%22")
-        body = neutralize_tags(read.text, _TAGS)
-        blocks.append(f'<restored-file path="{safe_path}">\n{body}\n</restored-file>')
+        path = _escape_path(read.path)
+        body = neutralized_tags(read.text)
+        blocks.append(f'<{RESTORED_FILE_TAG} path="{path}">\n{body}\n</{RESTORED_FILE_TAG}>')
     plan_text = await _live_plan(deps)
     if plan_text is not None:
         names.append(RESTORED_PLAN)
-        blocks.append(f"<restored-plan>\n{neutralize_tags(plan_text, _TAGS)}\n</restored-plan>")
+        plan = neutralized_tags(plan_text)
+        blocks.append(f"<{RESTORED_PLAN_TAG}>\n{plan}\n</{RESTORED_PLAN_TAG}>")
     # Read last: the caller records the checkpoint with no await after this returns, so a
     # child that settles after this read settles after the checkpoint, and its report
     # lands behind it.
@@ -114,12 +134,9 @@ async def restore_after_fold(
     if not blocks:
         return Restored()
     at = datetime.now(UTC).isoformat(timespec="minutes")
-    note = (
-        "<workspace-note>From this workspace, not from the operator: re-read after the "
-        f"conversation was compacted, as of {at}.</workspace-note>"
-    )
+    about = f"re-read after the conversation was compacted, as of {at}."
     return Restored(
-        part=UserPromptPart("\n\n".join([note, *blocks])),
+        part=UserPromptPart(frame(NOTE_TAG, about, "\n\n".join(blocks))),
         names=names,
         agents=None if agents is None else agents.block,
     )
@@ -149,11 +166,11 @@ def _render_agents(agents: list[SubagentView]) -> _AgentsBlock | None:
     for agent in agents:
         callsign = f" ({agent.callsign})" if agent.callsign else ""
         status = _STATUS_WORDS.get(agent.status, "running")
-        task = neutralize_tags(clip(" ".join(agent.task.split()), _TASK_CHARS), _TAGS)
+        task = neutralized_tags(clip(" ".join(agent.task.split()), _TASK_CHARS))
         lines.append(f"- `{agent.handle}`{callsign} — {status}: {task}")
     body = "\n".join(lines)
     return _AgentsBlock(
-        block=f"<running-agents>\n{body}\n</running-agents>",
+        block=f"<{RUNNING_AGENTS_TAG}>\n{body}\n</{RUNNING_AGENTS_TAG}>",
         names=[f"agent {agent.handle}" for agent in agents],
     )
 

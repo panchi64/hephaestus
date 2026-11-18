@@ -16,7 +16,7 @@ still working — has the mirror of that problem and takes the mirror of this ro
 queue, same boundary, a different envelope. Which one a message gets is decided by its
 ``source``, never by looking at its text.
 
-The envelopes themselves are ``services/subagents/report.py``, not here: the transcript
+The envelopes themselves are ``core/workspace_envelope.py``, not here: the transcript
 reads them back on the way out and sits below this layer, so one home for the markers is
 the only way their writers and their readers cannot drift.
 """

@@ -1,46 +1,44 @@
-"""The envelope a chassis notice reaches the model in, and the transcript reads back.
+"""The two workspace envelopes that carry a ``kind``: notices and per-turn context.
 
-A notice (the open-tasks reminder) rides into a thread as a user message, the only shape
-Pydantic AI has for words from outside the model. Wrapped, so neither the model nor the
-transcript reads it as the operator's. Recognised by opener *and* preamble, like the
-sub-agent envelopes (``services/subagents/report.py``): anyone can type an opening tag.
+A notice (the open-tasks reminder, a verification nudge) is a message of its own; context
+(the task list, session files, memory recall) rides the operator's message. Both are built
+and recognised through ``core/workspace_envelope.py``, so a new kind needs no change here.
 """
 
 from __future__ import annotations
 
-import re
+from core.workspace_envelope import CONTEXT_TAG, NOTICE_TAG, envelope, read_envelope
 
-from core.untrusted import neutralize_envelope_markup
-
-NOTICE_TAG = "system-notice"
-
-#: Every envelope tag a body must not carry. The findings tags are absent on purpose: a
-#: child writes that block itself and ``report_structure`` reads it from the body.
-ENVELOPE_TAGS = ("subagent-report", "subagent-direction", "agent-message", NOTICE_TAG)
-NOTICE_CLOSE = "</system-notice>"
-
-_PREAMBLE = (
-    "From the workspace, not from the operator: they have not seen this and are not "
-    "waiting on a reply to it."
-)
-
-_OPENER = re.compile(r'<system-notice kind="(?P<kind>[a-z][a-z0-9-]*)">\n')
+_NOTICE_ABOUT = "they have not seen this and are not waiting on a reply to it."
+_CONTEXT_ABOUT = "state attached to the operator's message; they did not write it."
 
 
-def notice_envelope(kind: str, text: str) -> str:
-    """A ``kind`` notice, framed as one."""
-    safe = neutralize_envelope_markup(text, ENVELOPE_TAGS)
-    return f'<system-notice kind="{kind}">\n{_PREAMBLE}\n\n{safe}\n{NOTICE_CLOSE}'
+def notice_envelope(kind: str, text: str, *, about: str | None = None) -> str:
+    """A ``kind`` notice, framed as one.
+
+    ``about`` replaces the default description for a notice the operator is waiting on."""
+    return envelope(NOTICE_TAG, about or _NOTICE_ABOUT, text, kind=kind)
 
 
 def notice_body(text: str) -> tuple[str, str] | None:
     """``(kind, body)`` of a notice envelope, or None for anything else."""
-    stripped = text.strip()
-    opened = _OPENER.match(stripped)
-    if opened is None:
+    return _kinded(text, NOTICE_TAG)
+
+
+def context_envelope(kind: str, text: str, *, about: str | None = None) -> str:
+    """``text`` as ``kind`` context riding the operator's message, framed as the workspace's.
+
+    ``about`` replaces the default description for context the operator did ask for."""
+    return envelope(CONTEXT_TAG, about or _CONTEXT_ABOUT, text, kind=kind)
+
+
+def context_open(kind: str) -> str:
+    """The opening tag of a ``kind`` context envelope, for readers that cut at it."""
+    return f'<{CONTEXT_TAG} kind="{kind}">'
+
+
+def _kinded(text: str, tag: str) -> tuple[str, str] | None:
+    found = read_envelope(text)
+    if found is None or found.tag != tag or found.kind is None:
         return None
-    rest = stripped[opened.end() :]
-    if not rest.startswith(f"{_PREAMBLE}\n\n") or not rest.endswith(NOTICE_CLOSE):
-        return None
-    body = rest[len(_PREAMBLE) + 2 : -len(NOTICE_CLOSE)].strip()
-    return opened.group("kind"), body
+    return found.kind, found.body
