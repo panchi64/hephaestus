@@ -8,13 +8,20 @@ import os
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
+from typing import cast
 
 import pytest
+from pydantic_ai import RunContext, ToolFailed
+from pydantic_ai.models.test import TestModel
+from pydantic_ai.usage import RunUsage
 
+from runs import Run, RunStream
 from services.approval_grants import grantable
 from services.exits import Reach, reach_of
 from services.home.git_watch import NestedRepoGuard, Quarantined
 from services.projects.hooks import HookError, write_hook
+from tools.deps import RunDeps
+from tools.projects import project_toolset
 
 
 def _git(cwd: Path, *args: str) -> None:
@@ -98,3 +105,16 @@ async def test_a_kept_repository_comes_back_and_stays(tmp_path: Path):
     assert (root / "vendor" / ".git" / "HEAD").is_file()
     assert (root / "lib" / ".git" / "HEAD").is_file()
     assert len(heard) == 1
+
+
+async def test_keeping_a_repository_without_the_watch_fails_without_spending_a_retry():
+    run = Run(id="r", kind="chat", owner_id="operator", stream=RunStream())
+    ctx = RunContext(
+        deps=RunDeps(run=run, owner_id="operator"), model=TestModel(), usage=RunUsage()
+    )
+    tool = project_toolset().tools["keep_repository"]
+
+    with pytest.raises(ToolFailed) as raised:
+        _ = cast(object, await tool.function(ctx, "~/projects/demo/vendor", "the build expects it"))
+
+    assert raised.value.message.startswith("error[unavailable]: this deployment does not move")

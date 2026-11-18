@@ -27,6 +27,9 @@ REFUSED_CODE = "refused"
 #: The operator or the permission level said no.
 DENIED_CODE = "denied"
 
+#: The operator sent the call back with changes and wants a revised attempt.
+REVISE_CODE = "revise"
+
 
 def render_tool_error(
     what: str,
@@ -51,7 +54,23 @@ def render_denial(
 ) -> str:
     """A call that was not run because it was denied, with the operator's own words, if
     any, on their own labelled line."""
-    lines = [f"error[{DENIED_CODE}]: {what}"]
+    return _with_operator_words(DENIED_CODE, what, operator_words, hints)
+
+
+def render_revision(
+    what: str,
+    *,
+    operator_words: str | None = None,
+    hints: Sequence[str] = (),
+) -> str:
+    """A call the operator sent back for a revised attempt, worded as ``render_denial``."""
+    return _with_operator_words(REVISE_CODE, what, operator_words, hints)
+
+
+def _with_operator_words(
+    code: str, what: str, operator_words: str | None, hints: Sequence[str]
+) -> str:
+    lines = [f"error[{code}]: {what}"]
     if operator_words and operator_words.strip():
         quoted = "\n    ".join(operator_words.strip().splitlines())
         lines.append(f"  operator said: {quoted}")
@@ -70,6 +89,10 @@ def render_rejection(what: str, exc: FieldValidationError) -> str:
 
 def is_platform_failure(message: str) -> bool:
     return message.startswith(f"error[{PLATFORM_CODE}]")
+
+
+def is_revision(message: str) -> bool:
+    return message.startswith(f"error[{REVISE_CODE}]")
 
 
 def suggest(name: str, candidates: Iterable[str]) -> str | None:

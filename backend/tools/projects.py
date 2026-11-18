@@ -188,9 +188,14 @@ def project_toolset() -> FunctionToolset[RunDeps]:
         """
         del reason  # The approval card reads it from the call's arguments.
         guard = ctx.deps.caps.get_optional(NestedRepoGuard)
+        if guard is None:
+            raise unavailable(
+                "this deployment does not move repositories out of project folders",
+                hints=["there is nothing to keep; a repository there stays where it is"],
+            )
         home = await resolve_run_home(ctx.deps)
         located = home.locate(path) if home is not None else None
-        if guard is None or located is None or located[0].project_id is None:
+        if located is None or located[0].project_id is None:
             raise ModelRetry(
                 render_tool_error(
                     f"{path} is not inside one of this conversation's project folders",

@@ -92,6 +92,8 @@ export interface ToolCallDTO {
   platform?: boolean;
   /** The operator or the permission level refused the call. Absent from older backends. */
   denied?: boolean;
+  /** With `denied`: the operator sent the call back for a revised attempt. */
+  revised?: boolean;
 }
 
 /** An inline View chip re-attached to the message that minted it, by version id. */

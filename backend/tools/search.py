@@ -15,8 +15,9 @@ research thread most of all — loops: it re-asks a search it already ran, or re
 page whose text is already sitting in its own context, and pays a full network round trip
 and a second copy of the result for nothing. The run's :class:`~services.search.DedupeSets`
 (``RunDeps.web_dedupe``) is *claimed* before the call and handed back if the call then
-failed, or if the ``run_code`` script that made it failed, so a read the model never saw
-stays eligible while two parallel calls for the same thing cannot both slip past the check.
+failed, and a ``run_code`` script's claims hold only for that script until it returns, so
+a read the model never saw stays eligible while two parallel calls for the same thing
+cannot both slip past the check.
 The repeat returns a note saying where the answer is, because a bare "no results" would
 read as "the web has nothing" and send the model looking again. It is a result rather than
 a failure, so a script that repeats one read keeps its other results.
@@ -57,11 +58,10 @@ ALREADY_FETCHED = (
 BLOCKED_HINT = "this address is blocked; do not try variants of it, use another source"
 
 
-def _release(dedupe: DedupeSets, claim: str | None) -> None:
-    """Hand a claimed key back after a read that didn't happen. A no-op for the paging
-    fetch that never took one, so the failure paths don't each have to say so."""
+def _release(dedupe: DedupeSets, claim: str | None, script: str | None) -> None:
+    """Hand a claimed key back after a read that didn't happen; a no-op without a claim."""
     if claim is not None:
-        dedupe.release(claim)
+        dedupe.release(claim, script=script)
 
 
 def web_toolset() -> FunctionToolset[RunDeps]:
@@ -99,10 +99,8 @@ def web_toolset() -> FunctionToolset[RunDeps]:
         svc = ctx.deps.caps.get_optional(SearchService)
         if svc is None:
             raise unavailable("web search is unavailable")
-        dedupe = ctx.deps.web_dedupe
-        claim = dedupe.claim_search(
-            query, limit=limit, time_range=time_range, script=script_call_of(ctx)
-        )
+        dedupe, script = ctx.deps.web_dedupe, script_call_of(ctx)
+        claim = dedupe.claim_search(query, limit=limit, time_range=time_range, script=script)
         if claim is None:
             # The query isn't repeated: this result is a source of seen addresses, and the
             # query is the model's own text.
@@ -110,12 +108,12 @@ def web_toolset() -> FunctionToolset[RunDeps]:
         try:
             results = await svc.search(ctx.deps.owner_id, query, limit=limit, time_range=time_range)
         except DegradedCapabilityError as exc:
-            dedupe.release(claim)
+            dedupe.release(claim, script=script)
             raise unavailable("web search is unavailable", cause=str(exc)) from exc
         except BaseException:
             # Anything else — including the turn being cancelled mid-call — means this
             # search never produced results either, so it must stay askable.
-            dedupe.release(claim)
+            dedupe.release(claim, script=script)
             raise
         return results
 
@@ -152,11 +150,11 @@ def web_toolset() -> FunctionToolset[RunDeps]:
                 hints=["answer from search results and what you know, and say so"],
             )
         await require_seen(ctx, url)
-        dedupe = ctx.deps.web_dedupe
+        dedupe, script = ctx.deps.web_dedupe, script_call_of(ctx)
         # `offset` is how a truncated page is continued, so a paging call is a different
         # read of the same URL rather than a repeat of one — and takes no key at all.
         first_read = offset == 0
-        claim = dedupe.claim_url(url, script=script_call_of(ctx)) if first_read else None
+        claim = dedupe.claim_url(url, script=script) if first_read else None
         if first_read and claim is None:
             return ALREADY_FETCHED.format(url=url)
         try:
@@ -164,7 +162,7 @@ def web_toolset() -> FunctionToolset[RunDeps]:
         except SSRFError as exc:
             # A refused target is a hard boundary, not a "try again" — tell the model
             # plainly so it moves on instead of probing variants of a blocked address.
-            _release(dedupe, claim)
+            _release(dedupe, claim, script)
             raise refused(
                 f"refused to fetch {url}",
                 cause=str(exc),
@@ -173,14 +171,14 @@ def web_toolset() -> FunctionToolset[RunDeps]:
         except WebFetchError as exc:
             # Terminal for this URL: the same fetch would fail again, so the model is told
             # to move on rather than asked to retry.
-            _release(dedupe, claim)
+            _release(dedupe, claim, script)
             raise failed(
                 f"could not read {url}",
                 cause=str(exc),
                 hints=[exc.hint or "pick a different source"],
             ) from exc
         except BaseException:
-            _release(dedupe, claim)
+            _release(dedupe, claim, script)
             raise
         return page
 

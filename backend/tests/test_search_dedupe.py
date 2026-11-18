@@ -89,3 +89,19 @@ def test_a_failed_script_hands_back_what_it_claimed():
     assert dedupe.claim_url("https://example.com/kept") is None
     assert dedupe.claim_url("https://example.com/direct") is None
     assert dedupe.held == {}
+
+
+def test_a_scripts_claim_dedupes_only_that_script_until_it_settles():
+    """Until a script returns, its reads may never reach the model, so only its own repeats
+    are told the results went to it; another script's failure cannot take a key back."""
+    dedupe = DedupeSets()
+    url = "https://example.com/a"
+    assert dedupe.claim_url(url, script="s1") is not None
+    assert dedupe.claim_url(url, script="s1") is None
+    assert dedupe.claim_url(url, script="s2") is not None
+    assert dedupe.claim_url(url) is not None
+
+    dedupe.release(url, script="s2")
+    dedupe.settle_script("s1", delivered=False)
+    assert dedupe.claim_url(url) is None
+    assert dedupe.claim_url(url, script="s3") is None

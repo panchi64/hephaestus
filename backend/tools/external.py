@@ -48,7 +48,7 @@ from services.external_tools import ExternalTools, SourceKind
 from services.integrations import IntegrationService, IntegrationView
 
 from .deps import RunDeps
-from .failures import failed, refused, unavailable
+from .failures import failed, refused, unavailable, withdrawn
 
 logger = logging.getLogger(__name__)
 
@@ -136,7 +136,7 @@ class ExternalCategoryToolset(AbstractToolset[RunDeps]):
     ) -> object:
         route = self._routes.get(name)
         if route is None or self._inner is None:  # pragma: no cover - composed by get_tools
-            raise unavailable(f"`{name}` is no longer available")
+            raise withdrawn(name)
         await self._gate(ctx, route)
         return cast(object, await self._inner.call_tool(name, tool_args, ctx, tool))
 

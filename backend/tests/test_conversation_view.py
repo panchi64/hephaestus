@@ -22,7 +22,7 @@ from pydantic_ai import (
     UserPromptPart,
 )
 
-from core.diagnostics import render_denial
+from core.diagnostics import render_denial, render_revision
 from core.envelopes import ContentPart
 from core.untrusted import wrap_untrusted
 from services.conversation_view import MAX_TOOL_IMAGE_BYTES, project_tree, tool_images
@@ -339,3 +339,35 @@ def test_a_denied_call_reloads_as_denied_at_the_top_level_and_inside_a_script() 
         assert (tool.status, tool.denied, tool.error) == ("error", True, DENIAL)
         assert tool.result is None
     assert (tools["s"].status, tools["s"].denied) == ("ok", False)
+    assert not direct.revised
+
+
+def test_a_call_sent_back_for_revision_reloads_as_revised() -> None:
+    sent_back = render_revision("the operator sent this back", operator_words="smaller")
+    nodes: list[tuple[str, ModelMessage]] = [
+        ("n0", ModelRequest(parts=[UserPromptPart(content="go")])),
+        (
+            "n1",
+            ModelResponse(parts=[ToolCallPart(tool_name="plan_submit", tool_call_id="p")]),
+        ),
+        (
+            "n2",
+            ModelRequest(
+                parts=[
+                    ToolReturnPart(
+                        tool_name="plan_submit",
+                        content=sent_back,
+                        tool_call_id="p",
+                        outcome="denied",
+                    )
+                ]
+            ),
+        ),
+    ]
+    (tool,) = project_tree(nodes)[1].tools
+    assert (tool.status, tool.denied, tool.revised, tool.error) == (
+        "error",
+        True,
+        True,
+        sent_back,
+    )

@@ -579,3 +579,322 @@ id = "B-543"
 text = "The card shows them the script, which runs on their machine rather than your VM."
 source = "tool.project_set_hook"
 kind = "fact"
+
+[[boundary]]
+id = "B-700"
+text = "carry on with whatever does not depend on them, or end your turn"
+source = "harness.manifests._subagents._check_capacity"
+kind = "fact"
+
+[[boundary]]
+id = "B-701"
+text = "wait for a running agent's report before spawning another, and do not retry this: each report reaches you as it finishes"
+source = "harness.manifests._subagents._check_capacity"
+kind = "preference"
+why = "A launch over the cap fails the same way until a slot frees, so a retry only spends the turn."
+
+[[boundary]]
+id = "B-702"
+text = "`{spawner.name}` is not allowed to delegate"
+source = "harness.manifests._subagents._check_depth"
+kind = "fact"
+
+[[boundary]]
+id = "B-703"
+text = "could not cut a worktree for it"
+source = "harness.manifests._subagents._cut_worktree"
+kind = "fact"
+
+[[boundary]]
+id = "B-704"
+text = "this thread is not filed under a project, so there is no project to cut a worktree from"
+source = "harness.manifests._subagents._cut_worktree"
+kind = "fact"
+
+[[boundary]]
+id = "B-705"
+text = "no usable model is configured for it"
+source = "harness.manifests._subagents._launch"
+kind = "fact"
+
+[[boundary]]
+id = "B-706"
+text = "this run has no thread, so there is no project to cut a worktree from"
+source = "harness.manifests._subagents._launch"
+kind = "fact"
+
+[[boundary]]
+id = "B-707"
+text = "give your answer in your reply instead"
+source = "harness.manifests._subagents.file_report"
+kind = "fact"
+
+[[boundary]]
+id = "B-708"
+text = "no agent spawned this thread, so there is nobody to report to"
+source = "harness.manifests._subagents.file_report"
+kind = "fact"
+
+[[boundary]]
+id = "B-709"
+text = "`{found.label}` was {stopped_phrase(cause)}, so nothing will read this"
+source = "harness.manifests._subagents.message"
+kind = "fact"
+
+[[boundary]]
+id = "B-710"
+text = "no agent spawned this thread, so it has no parent to message"
+source = "harness.manifests._subagents.recipient"
+kind = "fact"
+
+[[boundary]]
+id = "B-711"
+text = "`{row.handle}` was not spawned by you or by an agent below you, so it is not yours to stop"
+source = "harness.manifests._subagents.stop"
+kind = "fact"
+
+[[boundary]]
+id = "B-712"
+text = "message it, or its parent, instead"
+source = "harness.manifests._subagents.stop"
+kind = "fact"
+
+[[boundary]]
+id = "B-713"
+text = "`{row.handle}` has no worktree open: it worked in your files, or its worktree was already merged or discarded"
+source = "harness.manifests._subagents.worktree"
+kind = "fact"
+
+[[boundary]]
+id = "B-714"
+text = "`{row.handle}` was not spawned by you, so its work is not yours to merge or discard"
+source = "harness.manifests._subagents.worktree"
+kind = "fact"
+
+[[boundary]]
+id = "B-715"
+text = "email is not available: no mail account is connected in this workspace"
+source = "plugins.mail.tools._service"
+kind = "fact"
+
+[[boundary]]
+id = "B-716"
+text = "the mailboxes could not be listed"
+source = "plugins.mail.tools.list_mail"
+kind = "fact"
+
+[[boundary]]
+id = "B-717"
+text = "the message's flags were not changed"
+source = "plugins.mail.tools.mark"
+kind = "fact"
+
+[[boundary]]
+id = "B-718"
+text = "the message could not be read"
+source = "plugins.mail.tools.read"
+kind = "fact"
+
+[[boundary]]
+id = "B-719"
+text = "the message was not sent"
+source = "plugins.mail.tools.send"
+kind = "fact"
+
+[[boundary]]
+id = "B-720"
+text = "routines are not available in this deployment"
+source = "plugins.routines.tools.run_now"
+kind = "fact"
+
+[[boundary]]
+id = "B-721"
+text = "{routine.title} is a draft; the operator has not approved it"
+source = "plugins.routines.tools.run_now"
+kind = "fact"
+
+[[boundary]]
+id = "B-722"
+text = "nothing in your delegation tree is called {reference}"
+source = "services.subagents.callsigns.resolve"
+kind = "fact"
+
+[[boundary]]
+id = "B-723"
+text = "{place.path} is read-only to you, so `{child.handle}`'s work cannot land there"
+source = "tools.child_worktrees._apply_to_checkout"
+kind = "fact"
+
+[[boundary]]
+id = "B-724"
+text = "`{child.handle}` could not be merged"
+source = "tools.child_worktrees.merge_child"
+kind = "fact"
+
+[[boundary]]
+id = "B-725"
+text = "nothing was changed; edit its worktree to match yours, then merge again"
+source = "tools.child_worktrees.merge_child"
+kind = "fact"
+
+[[boundary]]
+id = "B-726"
+text = "if nothing else can do it, ask the operator to enable it"
+source = "tools.external._gate"
+kind = "fact"
+
+[[boundary]]
+id = "B-727"
+text = "{connector.name} could not be reached"
+source = "tools.external.call"
+kind = "fact"
+
+[[boundary]]
+id = "B-728"
+text = "{connector.name} is not available"
+source = "tools.external.call"
+kind = "fact"
+
+[[boundary]]
+id = "B-729"
+text = "{connector.name} may not be called there"
+source = "tools.external.call"
+kind = "fact"
+
+[[boundary]]
+id = "B-730"
+text = "`{tool}` is no longer available"
+source = "tools.failures.withdrawn"
+kind = "fact"
+
+[[boundary]]
+id = "B-731"
+text = "{place} is read-only to you"
+source = "tools.files._delegate_read_only"
+kind = "fact"
+
+[[boundary]]
+id = "B-732"
+text = "{path} has not been read in this conversation"
+source = "tools.files._unseen"
+kind = "fact"
+
+[[boundary]]
+id = "B-733"
+text = "the plan at {PLAN_PATH} could not be read"
+source = "tools.plan._plan_file"
+kind = "fact"
+
+[[boundary]]
+id = "B-734"
+text = "nothing could be opened for ref {ref}"
+source = "tools.platform.read"
+kind = "fact"
+
+[[boundary]]
+id = "B-735"
+text = "plugins run in a VM, which is not running right now"
+source = "tools.plugins.run_plugin_tool"
+kind = "fact"
+
+[[boundary]]
+id = "B-736"
+text = "{manifest.name}.{tool.name} did not run"
+source = "tools.plugins.run_plugin_tool"
+kind = "fact"
+
+[[boundary]]
+id = "B-737"
+text = "nothing was committed"
+source = "tools.projects.commit"
+kind = "fact"
+
+[[boundary]]
+id = "B-738"
+text = "this conversation works in no project folder, so there is nothing to commit"
+source = "tools.projects.commit"
+kind = "fact"
+
+[[boundary]]
+id = "B-739"
+text = "you work in a worktree, so this tool does not commit there"
+source = "tools.projects.commit"
+kind = "fact"
+
+[[boundary]]
+id = "B-740"
+text = "{mount.place.path} is read-only to you, so you cannot commit there"
+source = "tools.projects.commit"
+kind = "fact"
+
+[[boundary]]
+id = "B-741"
+text = "there is nothing to keep; a repository there stays where it is"
+source = "tools.projects.keep_repository"
+kind = "fact"
+
+[[boundary]]
+id = "B-742"
+text = "this deployment does not move repositories out of project folders"
+source = "tools.projects.keep_repository"
+kind = "fact"
+
+[[boundary]]
+id = "B-743"
+text = "this conversation is not filed under a project, so there is nothing to open"
+source = "tools.projects.open_worktree"
+kind = "fact"
+
+[[boundary]]
+id = "B-744"
+text = "the hook was not installed"
+source = "tools.projects.set_hook"
+kind = "fact"
+
+[[boundary]]
+id = "B-745"
+text = "this conversation works in no project, so there is nowhere to put a hook"
+source = "tools.projects.set_hook"
+kind = "fact"
+
+[[boundary]]
+id = "B-746"
+text = "could not read {url}"
+source = "tools.search.fetch"
+kind = "fact"
+
+[[boundary]]
+id = "B-747"
+text = "egress cannot be widened right now: no allowlist is configured"
+source = "tools.shell.request_egress"
+kind = "fact"
+
+[[boundary]]
+id = "B-748"
+text = "no agent can be spawned, messaged or reported to here; do the work yourself and give what you found as your final answer"
+source = "tools.subagent_access.NO_DELEGATION_HINT"
+kind = "fact"
+
+[[boundary]]
+id = "B-749"
+text = "the live view is unavailable: your computer is not available right now"
+source = "tools.view._no_live_view"
+kind = "fact"
+
+[[boundary]]
+id = "B-750"
+text = "could not read {file}"
+source = "tools.view._show_file"
+kind = "fact"
+
+[[boundary]]
+id = "B-751"
+text = "the view is not available in this run"
+source = "tools.view._show_file"
+kind = "fact"
+
+[[boundary]]
+id = "B-752"
+text = "the live server did not start"
+source = "tools.view._show_live"
+kind = "fact"

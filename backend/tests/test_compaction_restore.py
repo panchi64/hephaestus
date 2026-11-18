@@ -85,6 +85,17 @@ def test_a_restore_stored_with_the_one_line_note_still_carries_its_files():
     assert recent_files([checkpoint]) == [NOTES]
 
 
+def test_a_restore_stored_before_full_escaping_keeps_its_literal_percent_codes():
+    path = "~/projects/api/100%25 %3C %EF%BC%9C %22q%22.txt"
+    stored = (
+        "<workspace-note>From this workspace, not from the operator: re-read after the "
+        "conversation was compacted, as of 2026-11-01T10:00+00:00.</workspace-note>\n\n"
+        f'<restored-file path="{path}">\nx\n</restored-file>'
+    )
+    checkpoint = ModelRequest(parts=[UserPromptPart(stored)])
+    assert recent_files([checkpoint]) == ['~/projects/api/100%25 %3C %EF%BC%9C "q".txt']
+
+
 def _text(restored: Restored) -> str:
     assert restored.part is not None
     content = restored.part.content

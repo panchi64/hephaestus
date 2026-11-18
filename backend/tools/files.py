@@ -291,12 +291,9 @@ def _is_fenced(mount: Mount, rel: str) -> bool:
 
 
 async def _unseen(reads: FileReads, key: str, root: Path, rel: str, path: str) -> str | None:
-    """The hash of the file a write would replace, or None for one that doesn't exist yet
-    or that a link reaches, whose containment the home backend checks. Refuses the write
-    when the agent hasn't seen the file as it is now: a refusal spends no retry budget, so
-    a file the operator keeps changing cannot strand the model on read-then-edit."""
+    """Refused, not retried, so a file the operator keeps changing can't spend the retries."""
     found = await asyncio.to_thread(read_within, root, rel)
-    if found is None:
+    if found is None:  # A new file, or a link, whose containment the home backend checks.
         return None
     data, _ = found
     seen = reads.last(key, root / rel)

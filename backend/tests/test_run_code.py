@@ -542,6 +542,37 @@ class TestAFailingCallInAScript:
         script_frames = [f for f in _frames(run) if f.tool_call_id == "s0"]
         assert [f.type for f in script_frames] == ["tool.started", "tool.failed"]
 
+    async def test_an_uncaught_denial_fails_the_script_without_spending_retries(self):
+        """A call the level denies mid-script, left uncaught, fails `run_code` naming the
+        call rather than spending a retry on it."""
+        calls: list[str] = []
+        categories = _gated_categories(calls)
+        narrow: FunctionToolset[RunDeps] = FunctionToolset()
+
+        @narrow.tool(metadata={"reach": "read"})
+        async def down(ctx: RunContext[RunDeps]) -> str:
+            ctx.deps.permission = "plan"
+            return "narrowed"
+
+        categories["n"] = narrow
+        code = 'await n_down()\nawait x_jot(text="a")\n"unreached"'
+        model, seen = _scripts_then_answer([code])
+        run, result, _ = await _drive(model, categories)
+
+        assert calls == []
+        assert result.output == "done"
+        parts = _script_parts(seen)
+        assert [part.outcome for part in parts] == ["failed"]
+        text = s(_JSON.validate_python(parts[0].content))
+        assert text.startswith(blocked_message("plan", "x_jot"))
+        assert UNCAUGHT_NOTE in text
+        assert "the call that was denied: x_jot" in text
+        assert "calls that finished before it: n_down" in text
+        nested = next(
+            f for f in _frames(run) if isinstance(f, ToolFailed) and f.parent_tool_call_id == "s0"
+        )
+        assert nested.denied
+
     async def test_a_bug_in_the_script_is_still_a_retry(self):
         model, seen = _scripts_then_answer(["undefined_name"])
         _ = await _drive(model, _failing_categories([]))

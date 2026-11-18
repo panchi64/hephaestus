@@ -57,6 +57,7 @@ from core.workspace_envelope import (
     REPORT_TAG,
     SUMMARY_TAG,
     read_envelope,
+    without_context,
 )
 from prompts.utility import WORK_SUMMARY_INSTRUCTIONS
 from services.chassis_tail import operator_content
@@ -126,7 +127,8 @@ def _turn_lines(message: ModelMessage) -> tuple[list[str], list[str]]:
                     continue
                 found = read_envelope(text)
                 if found is None:
-                    trusted.append(f"OPERATOR: {text}")
+                    if typed := without_context(text):
+                        trusted.append(f"OPERATOR: {typed}")
                 elif (label := _RELAYED_LABELS.get(found.tag)) and found.body:
                     untrusted.append(f"{label}: {found.body}")
     else:

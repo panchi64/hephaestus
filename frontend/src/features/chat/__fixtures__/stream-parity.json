@@ -71,7 +71,8 @@
         "answers": [],
         "parent_tool_call_id": null,
         "platform": false,
-        "denied": false
+        "denied": false,
+        "revised": false
       },
       {
         "id": "c2",
@@ -85,7 +86,8 @@
         "answers": [],
         "parent_tool_call_id": null,
         "platform": false,
-        "denied": false
+        "denied": false,
+        "revised": false
       }
     ],
     "versions": [],

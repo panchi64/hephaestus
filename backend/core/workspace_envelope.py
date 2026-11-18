@@ -39,9 +39,8 @@ RESTORED_FILE_TAG = "restored-file"
 RESTORED_PLAN_TAG = "restored-plan"
 RUNNING_AGENTS_TAG = "running-agents"
 
-#: Every tag the workspace frames text in, and so every tag a body must not carry. The
-#: findings tags are absent on purpose: a child writes that block itself and
-#: ``report_structure`` reads it from the body.
+#: Every tag the workspace frames text in, so every tag a body must not carry. Not the
+#: findings tags: a child writes that block itself, and ``report_structure`` reads it back.
 ENVELOPE_TAGS = (
     NOTICE_TAG,
     CONTEXT_TAG,
@@ -139,6 +138,40 @@ def read_envelope(text: str) -> Envelope | None:
     return _read_legacy(stripped)
 
 
+# The body stops short of another opening tag, so a tag the operator typed without a close
+# never swallows their text up to a real envelope's.
+_EMBEDDED_CONTEXT = re.compile(
+    rf'<{CONTEXT_TAG} kind="(?P<kind>{_KIND})">\n{re.escape(OPENER)} [^\n]*'
+    + rf"(?:\n\n(?P<body>(?:(?!<{CONTEXT_TAG}[ >]).)*?))?\n</{CONTEXT_TAG}>",
+    re.DOTALL,
+)
+
+
+def split_context(text: str) -> tuple[str, list[Envelope]]:
+    """The operator's words in ``text`` and the context envelopes riding in it, in order.
+
+    Text with neither comes back unchanged.
+    """
+    found: list[Envelope] = []
+    pieces: list[str] = []
+    cursor = 0
+    for match in _EMBEDDED_CONTEXT.finditer(text):
+        pieces.append(text[cursor : match.start()])
+        found.append(Envelope(CONTEXT_TAG, match["kind"], (match["body"] or "").strip()))
+        cursor = match.end()
+    words = text
+    if found:
+        pieces.append(text[cursor:])
+        words = "\n\n".join(piece.strip() for piece in pieces if piece.strip())
+    cuts = [at for opener in _LEGACY_OPENS if (at := words.find(opener)) >= 0]
+    return (words[: min(cuts)].rstrip() if cuts else words), found
+
+
+def without_context(text: str) -> str:
+    """The operator's words in ``text``, with every context envelope riding in it taken off."""
+    return split_context(text)[0]
+
+
 # Older forms, frozen: each was written into stored history and is replayed as it was.
 
 _LEGACY_REPORT_PREAMBLES = (
@@ -190,6 +223,12 @@ LEGACY_COMPACT_PREAMBLES = (
     LEGACY_COMPACT_PREAMBLE,
     LEGACY_COMPACT_MARKER,
 )
+
+
+#: How the attachment and `@` context opened before it was an envelope; it closed the prompt.
+LEGACY_ATTACHMENTS_OPEN = "[Attached file(s):"
+LEGACY_FILE_REFS_OPEN = "[The operator referenced these files with @:"
+_LEGACY_OPENS = (LEGACY_ATTACHMENTS_OPEN, LEGACY_FILE_REFS_OPEN)
 
 
 def _read_legacy(stripped: str) -> Envelope | None:

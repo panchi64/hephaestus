@@ -18,7 +18,7 @@ from agent import AwaitingKind, ParkedTurn, awaiting_kind, build_resume_orchestr
 from agent.gating import GrantApproved
 from agent.recompose import RecomposeError, recompose
 from core.auth import via_api_token
-from core.diagnostics import render_denial
+from core.diagnostics import render_denial, render_revision
 from routes import deps
 from runs import (
     AnsweredQuestionOut,
@@ -58,8 +58,8 @@ def refusal_message(intent: str, written: str | None) -> str:
     are quoted; the intent decides the framing.
     """
     if intent == "revise":
-        return render_denial(
-            "the operator did not approve this and asked for a different version of it"
+        return render_revision(
+            "the operator sent this back with changes and wants a revised version of it"
             + ("" if written else ", without saying what to change"),
             operator_words=written,
             hints=[

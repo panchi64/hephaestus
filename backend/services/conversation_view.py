@@ -33,12 +33,12 @@ from pydantic_ai.messages import (
 )
 
 from core.compaction_sections import SummarySection, summary_sections
-from core.diagnostics import is_platform_failure
+from core.diagnostics import is_platform_failure, is_revision
 from core.envelopes import ContentPart, result_parts, split_envelopes
 from core.serde import jsonable
 from core.text import chars_to_tokens
 from core.untrusted import strip_envelope_note
-from core.workspace_envelope import CONTEXT_TAG, read_envelope
+from core.workspace_envelope import Envelope, split_context
 from services.answers import (
     ASK_USER_TOOL,
     LEGACY_ASK_USER_TOOL,
@@ -49,7 +49,7 @@ from services.answers import (
 )
 from services.chassis_tail import operator_content
 from services.commands.spec import Invocation
-from services.notices import context_open, notice_body
+from services.notices import notice_body
 from services.shapes import as_dict, as_list
 from services.subagents.report import (
     direction_body,
@@ -73,22 +73,6 @@ COMPACTION_RESTORED_KEY = "compaction_restored"
 #: Request-metadata key holding a turn's `@` file references, the structured form the
 #: operator's chips are drawn from.
 FILE_REFS_KEY = "file_refs"
-
-#: The context-envelope kinds of the `@` and attachment markers, defined here and imported
-#: by their writers (`agent/file_refs.py`, `agent/attachments.py`), since `services` sits
-#: below `agent`.
-#:
-#: Both persist so a regenerate still tells the model which files were meant, but are never
-#: rendered: the bubble is captioned with the operator's name and the files show as chips.
-FILE_REFS_KIND = "file-refs"
-ATTACHMENTS_KIND = "attachments"
-#: The kind of the block a routine run appends to its prompt about how its previous run
-#: ended (`plugins/routines/executor.py`); its fenced part renders, its framing does not.
-PREVIOUS_RUN_KIND = "previous-run"
-
-#: How the same markers opened before they were envelopes; stored history keeps this form.
-FILE_REFS_MARKER_OPEN = "[The operator referenced these files with @:"
-ATTACHMENTS_MARKER_OPEN = "[Attached file(s):"
 
 #: Request-metadata key holding the slash command a turn was sent with; unlike the others,
 #: the backend reads it back.
@@ -150,6 +134,8 @@ class ToolView:
     platform: bool = False
     #: The call was refused by the operator or the level; ``error`` is what the model read.
     denied: bool = False
+    #: With ``denied``: the operator sent it back for a revised attempt.
+    revised: bool = False
     #: A file write's unified diff, for the work log.
     diff: str | None = None
 
@@ -595,38 +581,14 @@ def compaction_restored(message: object) -> list[str]:
     return [item for item in items if isinstance(item, str) and item] if items else []
 
 
-_PREVIOUS_RUN_OPEN = context_open(PREVIOUS_RUN_KIND)
-_MARKER_OPENINGS = (
-    context_open(ATTACHMENTS_KIND),
-    context_open(FILE_REFS_KIND),
-    _PREVIOUS_RUN_OPEN,
-    ATTACHMENTS_MARKER_OPEN,
-    FILE_REFS_MARKER_OPEN,
-)
-
-
-def strip_chassis_markers(text: str) -> str:
-    """The operator's text with the chassis's attachment, `@` and previous-run blocks taken
-    back off.
-
-    The blocks persist on purpose (see ``FILE_REFS_KIND``); the files show as chips from
-    the structured fields. They close the prompt, so everything from the first exact
-    sentinel on, envelope or older bracket form, is chassis text.
-    """
-    found = [text.find(marker) for marker in _MARKER_OPENINGS]
-    cut = min((at for at in found if at >= 0), default=-1)
-    return text[:cut].rstrip() if cut >= 0 else text
-
-
-def _previous_run_parts(text: str) -> list[ContentPart]:
-    """The fenced parts of the previous-run block ``text`` carries, without its framing."""
-    start = text.find(_PREVIOUS_RUN_OPEN)
-    close = f"</{CONTEXT_TAG}>"
-    end = text.find(close, start) if start >= 0 else -1
-    found = read_envelope(text[start : end + len(close)]) if end >= 0 else None
-    if found is None or found.kind != PREVIOUS_RUN_KIND:
-        return []
-    return [part for part in split_envelopes(found.body, vouched_only=True) if part.kind != "text"]
+def _fenced_parts(context: list[Envelope]) -> list[ContentPart]:
+    """The vouched fences inside ``context``, which render; its framing does not."""
+    return [
+        part
+        for found in context
+        for part in split_envelopes(found.body, vouched_only=True)
+        if part.kind != "text"
+    ]
 
 
 def stamped_file_refs(message: object) -> list[str]:
@@ -777,12 +739,14 @@ def project_tree(
                     )
                     continue
                 body = report if report is not None else direction
-                content = strip_chassis_markers(text if body is None else strip_envelope_note(body))
+                content, context = split_context(
+                    text if body is None else strip_envelope_note(body)
+                )
                 parts: list[ContentPart] | None = None
                 if report is None:
                     split = [
                         *split_envelopes(content, vouched_only=True),
-                        *_previous_run_parts(text),
+                        *_fenced_parts(context),
                     ]
                     if any(piece.kind != "text" for piece in split):
                         content = "\n\n".join(p.text for p in split if p.kind == "text")
@@ -811,6 +775,7 @@ def project_tree(
                         tool.error = error
                         tool.platform = is_platform_failure(error)
                         tool.denied = part.outcome == "denied"
+                        tool.revised = tool.denied and is_revision(error)
                 elif isinstance(part, ToolReturnPart):
                     tool = by_call.get(part.tool_call_id)
                     if tool is not None:

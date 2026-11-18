@@ -188,6 +188,7 @@ export function foldTools(ev: RunEvent, c: FoldContext): boolean {
           t.error = ev.error;
           t.platform = ev.platform || undefined;
           t.denied = ev.denied || undefined;
+          t.revised = ev.revised || undefined;
           t.progress = undefined; // the run is over — drop the spin-up note
         }
       });

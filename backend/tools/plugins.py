@@ -26,6 +26,7 @@ from pydantic_ai.toolsets import ToolsetTool, WrapperToolset
 from pydantic_core import SchemaValidator, core_schema
 
 from core.diagnostics import render_rejection, render_tool_error
+from core.text import elide_middle
 from core.untrusted import wrap_untrusted
 from services.egress import EgressPolicy
 from services.exits import REACH_METADATA_KEY
@@ -47,13 +48,17 @@ from services.vm import VMError
 
 from .deps import RunDeps
 from .describe import registered_tools
-from .failures import failed, unavailable
+from .failures import failed, unavailable, withdrawn
 from .plugin_windows import add_window_tools
 
 #: Raised for approval only when a test would send the operator's secrets.
 GATED_TOOLS: frozenset[str] = frozenset({"plugins_test"})
 
 _ANY_ARGS = SchemaValidator(core_schema.any_schema())
+
+#: A failure is a ``ToolFailed`` message, which ``tools/spill.py`` never sees, so its error
+#: and log are cut here, each to a head and a tail.
+_FAILURE_CHARS = 4_000
 
 
 async def run_plugin_tool(
@@ -77,16 +82,15 @@ async def run_plugin_tool(
     except (PluginError, VMError) as exc:
         raise failed(f"{manifest.name}.{tool.name} did not run", cause=str(exc)) from exc
     source = f"plugin {manifest.name}"
-    log = wrap_untrusted(result.log, source=source) if result.log.strip() else None
     if not result.ok:
-        cause = wrap_untrusted(result.output, source=source)
-        raise failed(
-            f"{manifest.name}.{tool.name} failed",
-            cause=cause if log is None else f"{cause}\n{log}",
-        )
+        cause = wrap_untrusted(elide_middle(result.output, _FAILURE_CHARS), source=source)
+        if result.log.strip():
+            log = wrap_untrusted(elide_middle(result.log, _FAILURE_CHARS), source=source)
+            cause = f"{cause}\n{log}"
+        raise failed(f"{manifest.name}.{tool.name} failed", cause=cause)
     reply: dict[str, object] = {"result": wrap_untrusted(result.output, source=source)}
-    if log is not None:
-        reply["log"] = log
+    if result.log.strip():
+        reply["log"] = wrap_untrusted(result.log, source=source)
     return reply
 
 
@@ -221,7 +225,7 @@ class PluginsToolset(WrapperToolset[RunDeps]):
         store = ctx.deps.caps.get_optional(PluginStore)
         runtime = ctx.deps.caps.get_optional(PluginRuntime)
         if store is None or runtime is None:
-            raise unavailable(f"`{name}` is no longer available")
+            raise withdrawn(name)
         problem = argument_problem(route.tool, tool_args)
         if problem is not None:
             raise ModelRetry(
@@ -233,7 +237,7 @@ class PluginsToolset(WrapperToolset[RunDeps]):
             )
         secret_store = ctx.deps.caps.get_optional(PluginSecretStore)
         if secret_store is None:
-            raise unavailable(f"`{name}` is no longer available")
+            raise withdrawn(name)
         secrets = await plugin_secrets(
             secret_store, ctx.deps.owner_id, route.plugin_id, route.manifest
         )

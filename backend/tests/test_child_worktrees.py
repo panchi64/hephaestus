@@ -20,7 +20,7 @@ from services.agent_models import ChoosableModel
 from services.agents import AgentDefinition
 from services.home.changes import ThreadChanges
 from services.home.paths import Place
-from services.projects.repo import WorktreeState, run_git, run_git_ok
+from services.projects.repo import WorktreeError, WorktreeState, run_git, run_git_ok
 from services.projects.store import ProjectStore
 from services.projects.worktree import WorktreeManager
 from services.settings_store import SettingsStore
@@ -268,17 +268,51 @@ async def test_a_child_still_working_is_not_merged(tmp_path: Path):
     world = await _world(tmp_path)
     _ = await world.cut(None, status="running")
 
-    with pytest.raises(ModelRetry, match="still working"):
+    with pytest.raises(ToolFailed) as raised:
         _ = await merge_child(world.ctx(), "fixer")
+
+    assert raised.value.message.startswith("error[refused]: `fixer` is still working")
+
+
+async def test_a_merge_git_turns_down_fails_without_spending_a_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    world = await _world(tmp_path)
+    child = await world.cut(None)
+
+    async def _refuse(*_args: object, **_kwargs: object) -> object:
+        raise WorktreeError("fatal: index.lock exists")
+
+    monkeypatch.setattr(world.worktrees, "child_changes", _refuse)
+
+    with pytest.raises(ToolFailed) as raised:
+        _ = await merge_child(world.ctx(), "fixer")
+
+    assert raised.value.message.startswith("error: `fixer` could not be merged")
+    assert "index.lock" in raised.value.message
+    assert child.path.exists()
+
+
+async def test_a_child_still_working_is_not_discarded(tmp_path: Path):
+    world = await _world(tmp_path)
+    child = await world.cut(None, status="running")
+
+    with pytest.raises(ToolFailed) as raised:
+        _ = await discard_child(world.ctx(), "fixer")
+
+    assert raised.value.message.startswith("error[refused]: `fixer` is still working")
+    assert child.path.exists()
 
 
 async def test_a_blocked_child_names_how_to_settle_it(tmp_path: Path):
     world = await _world(tmp_path)
     _ = await world.cut(None, status="blocked")
 
-    with pytest.raises(ModelRetry, match="blocked on a question") as raised:
+    with pytest.raises(ToolFailed) as raised:
         _ = await merge_child(world.ctx(), "fixer")
-    assert "agents_stop" in str(raised.value)
+
+    assert raised.value.message.startswith("error[refused]: `fixer` is blocked on a question")
+    assert "agents_stop" in raised.value.message
 
 
 async def test_discarding_drops_the_worktree_and_its_branch(tmp_path: Path):

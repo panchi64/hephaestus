@@ -6,6 +6,7 @@ from __future__ import annotations
 import random
 
 import pytest
+from pydantic_ai import ModelRetry
 
 from harness.manifests._subagent_wake import report_text
 from models.subagent import SubagentRecord
@@ -25,6 +26,7 @@ from services.subagents.callsigns import (
 )
 from tests._helpers import client_app, patch_model_resolution
 from tests.test_subagents_launch import launcher_of, settle_run
+from tools.subagent_access import delegation_failure
 
 TRIPODES = CLASSES["tripodes"].callsigns
 KOURAI = CLASSES["kourai"].callsigns
@@ -132,16 +134,18 @@ class TestResolve:
         rows = [_row("one", "BRAX"), _row("two", "BRAX")]
         with pytest.raises(SubagentUnavailableError) as raised:
             _ = resolve("brax", rows)
-        message = str(raised.value)
-        assert message.startswith("error: ")
-        assert "`one`" in message and "`two`" in message
-        assert "\n  help: " in message
+        retry = delegation_failure(raised.value)
+        assert isinstance(retry, ModelRetry)
+        assert retry.message.startswith("error: ")
+        assert "`one`" in retry.message and "`two`" in retry.message
+        assert "\n  help: " in retry.message
 
     def test_an_unknown_reference_is_refused_with_help(self):
         rows = [_row("migrate-schema", "BRAX")]
         with pytest.raises(SubagentUnavailableError) as raised:
             _ = resolve("BRAK", rows)
-        message = str(raised.value)
+        assert str(raised.value) == "nothing in your delegation tree is called 'BRAK'"
+        message = delegation_failure(raised.value).message
         assert message.startswith("error: nothing in your delegation tree is called 'BRAK'")
         assert "help: did you mean `BRAX`?" in message
         assert "help: call agents_list" in message

@@ -118,6 +118,29 @@ async def test_a_denied_call_fails_as_denied_at_the_top_level_and_inside_a_scrip
     assert (direct.parent_tool_call_id, nested.parent_tool_call_id) == (None, "s")
 
 
+async def test_a_call_sent_back_for_revision_is_marked_revised_not_only_denied():
+    from routes.runs import refusal_message
+
+    run = _run()
+    for call_id, intent in (("c1", "revise"), ("c2", "deny")):
+        on_tool_event(
+            FunctionToolResultEvent(
+                part=ToolReturnPart(
+                    tool_name="plan_submit",
+                    content=refusal_message(intent, "use the helper"),
+                    tool_call_id=call_id,
+                    outcome="denied",
+                )
+            ),
+            run,
+            None,
+            None,
+        )
+    revised, refused = bodies_of(run, ToolFailed)
+    assert (revised.denied, revised.revised) == (True, True)
+    assert (refused.denied, refused.revised) == (True, False)
+
+
 async def test_a_failed_call_is_not_marked_denied():
     run = _run()
     on_tool_event(

@@ -135,6 +135,8 @@ export interface ToolInvocation {
   /** With status='error': the call never ran because the operator or the permission
    *  level refused it, and `error` is what the model was told. */
   denied?: boolean;
+  /** With `denied`: the operator sent it back for a revised attempt. */
+  revised?: boolean;
   /** How long the call took: `tool.progress` elapsed seconds while out, then the result's
    *  own measurement. Never a client stopwatch, which would time the stream. */
   elapsedMs?: number;

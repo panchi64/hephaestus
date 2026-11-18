@@ -853,6 +853,18 @@ describe("a parked approval's cautions and replay", () => {
     });
   });
 
+  test("a call sent back for revision is marked revised on its card", () => {
+    const h = harness(turn());
+    h.fold(started("plan_submit"));
+    h.fold({ ...deniedFrame("plan_submit"), revised: true } as RunEvent);
+    const block = blocks(h.messages, "tool")?.[0];
+    expect(block?.kind === "tool" && block.tool).toMatchObject({
+      status: "error",
+      denied: true,
+      revised: true,
+    });
+  });
+
   test("an ordinary failure is not marked denied", () => {
     const h = harness(turn());
     h.fold(started("mail_send"));

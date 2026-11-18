@@ -27,6 +27,7 @@ from core.workspace_envelope import (
     RESTORED_PLAN_TAG,
     RUNNING_AGENTS_TAG,
     frame,
+    header,
     neutralized_tags,
 )
 from services.plan_mode import PlanMode
@@ -64,6 +65,10 @@ def _unescape_path(escaped: str) -> str:
     return _PATH_ESCAPED.sub(lambda found: _PATH_UNESCAPES[found[0]], escaped)
 
 
+def _unescape_legacy_path(escaped: str) -> str:
+    return escaped.replace("%22", '"')
+
+
 @dataclass(frozen=True)
 class Restored:
     """The part to attach to the checkpoint, and what it holds for the divider."""
@@ -90,8 +95,11 @@ def recent_files(messages: Sequence[ModelMessage]) -> list[str]:
                     touched.append(calls[part.tool_call_id])
             elif isinstance(part, UserPromptPart) and isinstance(part.content, str):
                 found: list[str] = _RESTORED_PATH.findall(part.content)
+                # Restores framed before the current note header escaped only the quote.
+                current = part.content.startswith(header(NOTE_TAG, ""))
+                unescape = _unescape_path if current else _unescape_legacy_path
                 # A restore lists its files newest first; ``touched`` runs oldest first.
-                touched.extend(_unescape_path(path) for path in reversed(found))
+                touched.extend(unescape(path) for path in reversed(found))
     return list(dict.fromkeys(reversed(touched)))
 
 

@@ -544,7 +544,7 @@ def test_the_two_refusals_say_different_things():
     assert "propose again" in revise
     assert "do not abandon" in revise.lower()
 
-    assert revise.startswith("error[denied]:")
+    assert revise.startswith("error[revise]:")
     assert "  operator said: use the existing helper" in revise.splitlines()
 
     deny = refusal_message("deny", "not now")

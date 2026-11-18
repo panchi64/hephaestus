@@ -31,15 +31,15 @@ from agent import build_chat_orchestrator
 from agent.attachments import resolve_attachments
 from core.db import in_session, init_db, make_engine
 from core.vault import Vault
+from core.workspace_envelope import (
+    LEGACY_ATTACHMENTS_OPEN,
+    LEGACY_FILE_REFS_OPEN,
+    without_context,
+)
 from models.corpus import CorpusChunk
 from models.upload import Upload, UploadStatus
 from runs import RunRegistry, RunStatus
 from services.chassis_tail import operator_content, tail_stamp
-from services.conversation_view import (
-    ATTACHMENTS_MARKER_OPEN,
-    FILE_REFS_MARKER_OPEN,
-    strip_chassis_markers,
-)
 from services.conversations import ConversationStore
 from services.conversations.projection import project
 from services.corpus.chunk_store import CorpusChunkStore
@@ -384,12 +384,12 @@ def test_the_bubble_shows_only_what_the_operator_typed():
     # Flattened the way the projection reads a persisted turn: the prompt, the attachment
     # marker, then the `@` block.
     text = (
-        f"summarize this {ATTACHMENTS_MARKER_OPEN}\n"
+        f"summarize this {LEGACY_ATTACHMENTS_OPEN}\n"
         "- a.pdf → /home/agent/session/attachments/a.pdf]"
-        f" {FILE_REFS_MARKER_OPEN}\n- src/app.py]"
+        f" {LEGACY_FILE_REFS_OPEN}\n- src/app.py]"
     )
-    assert strip_chassis_markers(text) == "summarize this"
-    assert strip_chassis_markers("no markers here") == "no markers here"
+    assert without_context(text) == "summarize this"
+    assert without_context("no markers here") == "no markers here"
 
 
 # --- the engine: an attachment persists as sent ------------------------------
@@ -651,5 +651,3 @@ async def test_patch_upload_toggles_kb_excluded(monkeypatch: pytest.MonkeyPatch)
 
         back = await client.patch(f"/uploads/{uid}", json={"kbExcluded": False})
         assert json_body(back)["kbExcluded"] is False
-
-

@@ -25,6 +25,7 @@ from services.subagents import (
 from tests._helpers import client_app, register_stub_provider, stub_resolution
 from tests._json import arr, json_body, s
 from tests.test_subagents_launch import launcher_of, records_of, settle_run
+from tools.subagent_access import delegation_failure
 
 EXPLORER = builtin_roster()["explorer"]
 
@@ -294,7 +295,7 @@ async def test_a_message_to_an_agent_the_operator_stopped_names_the_operator(
         with pytest.raises(SubagentUnavailableError, match="stopped by the operator") as refused:
             _ = await launcher_of(app).message("operator", root, "reader", "still there?")
 
-        assert "unless the operator asks" in str(refused.value)
+        assert "unless the operator asks" in delegation_failure(refused.value).message
 
 
 async def test_cancelling_without_a_hold_still_keeps_the_stopped_agents_from_waking_the_thread(
@@ -351,8 +352,9 @@ async def test_a_message_to_an_agent_stopped_before_a_restart_is_neutral(
         with pytest.raises(SubagentUnavailableError) as refused:
             _ = await launcher_of(app).message("operator", root, "reader", "still there?")
 
-        assert str(refused.value) == "error: `reader` was stopped, so nothing will read this"
-        assert "Spawn" not in str(refused.value)
+        assert str(refused.value) == "`reader` was stopped, so nothing will read this"
+        message = delegation_failure(refused.value).message
+        assert message == "error: `reader` was stopped, so nothing will read this"
         _ = await launcher_of(app).stop("operator", root, "reader")
         await settle_run(app, child.run_id)
 

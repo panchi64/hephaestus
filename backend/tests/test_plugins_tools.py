@@ -277,6 +277,23 @@ async def test_a_plugin_that_errors_fails_the_call_with_its_untrusted_error_and_
     assert message.count('source="plugin weather"') == 2
 
 
+async def test_a_huge_plugin_error_reaches_the_model_cut_to_a_head_and_tail(
+    store: PluginStore, secrets: PluginSecretStore, tmp_path: Path
+):
+    error = "ValueError: start " + "x" * 500_000 + " end of error"
+    log = "log start " + "y" * 500_000 + " end of log"
+    runtime = _Runtime(outcome=CallResult(False, error, log))
+    args: dict[str, object] = {"name": "weather", "tool": "forecast", "args": {"city": "Oslo"}}
+    with pytest.raises(ToolFailed) as raised:
+        _ = await _call(_ctx(store, secrets, runtime, drafts=_drafted(tmp_path)), "test", args)
+    message = raised.value.message
+    assert len(message) < 12_000
+    assert "ValueError: start" in message and "end of error" in message
+    assert "log start" in message and "end of log" in message
+    assert message.count("characters omitted") == 2
+    assert message.count('source="plugin weather"') == 2
+
+
 async def test_testing_while_the_vm_is_down_fails_as_unavailable(
     store: PluginStore, secrets: PluginSecretStore, tmp_path: Path
 ):

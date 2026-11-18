@@ -82,3 +82,6 @@ class ToolFailed(Body):
     #: The call was not run because the operator or the permission level said no; ``error``
     #: is what the model was told. Additive to v1.
     denied: bool = False
+    #: With ``denied``: the operator sent the call back for a revised attempt rather than
+    #: refusing it. Additive to v1.
+    revised: bool = False

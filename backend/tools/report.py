@@ -16,10 +16,11 @@ from pydantic_ai import AbstractToolset, FunctionToolset, ModelRetry, RunContext
 
 from core.diagnostics import render_tool_error
 from runs.lanes import is_attended
-from services.subagents import FiledReport, SubagentLauncher, SubagentUnavailableError
+from services.subagents import FiledReport, SubagentUnavailableError
 
 from .deps import RunDeps
-from .failures import refused, unavailable
+from .failures import refused
+from .subagent_access import delegation_failure, require_launcher
 
 #: The tool's namespaced name, which the enabled gate offers to spawned threads alone.
 REPORT_TOOL = "subagent_report"
@@ -59,12 +60,7 @@ def report_toolset() -> AbstractToolset[RunDeps]:
                     hints=["write what you found or did; your parent sees nothing else"],
                 )
             )
-        launcher = ctx.deps.caps.get_optional(SubagentLauncher)
-        if launcher is None:
-            raise unavailable(
-                "delegation is unavailable in this deployment",
-                hints=["give your report as your final answer instead"],
-            )
+        launcher = require_launcher(ctx)
         # Claimed before the await, so parallel calls in one response cannot both file.
         ctx.deps.reported = True
         parent: str | None = None
@@ -76,7 +72,7 @@ def report_toolset() -> AbstractToolset[RunDeps]:
                 FiledReport(status=status, text=text),
             )
         except SubagentUnavailableError as exc:
-            raise exc.for_tool() from exc
+            raise delegation_failure(exc) from exc
         finally:
             ctx.deps.reported = parent is not None
         return {

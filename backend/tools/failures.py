@@ -26,6 +26,14 @@ def failed(what: str, *, cause: str | None = None, hints: Sequence[str] = ()) ->
     return ToolFailed(render_tool_error(what, cause=cause, hints=hints))
 
 
+def withdrawn(tool: str) -> ToolFailed:
+    """A tool offered at the start of the turn whose backing has since gone."""
+    return unavailable(
+        f"`{tool}` is no longer available",
+        hints=["it was switched off or removed during this turn; carry on without it"],
+    )
+
+
 class WorkspaceFailure(WorkspaceUnavailableError):
     """A workspace that cannot be reached, raised where only a ``WorkspaceUnavailableError``
     may be, carrying the failure the model reads (``tools/recover.py`` raises it)."""

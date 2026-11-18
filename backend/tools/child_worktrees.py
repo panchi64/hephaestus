@@ -10,9 +10,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pydantic_ai import ModelRetry, RunContext
+from pydantic_ai import RunContext
 
-from core.diagnostics import render_tool_error
 from core.fork import MergeReport
 from services.home.paths import Place
 from services.home.table import child_worktree_name
@@ -24,6 +23,7 @@ from services.subagents import ChildWorktree, SubagentLauncher, SubagentUnavaila
 from .deps import RunDeps
 from .failures import failed, refused, unavailable
 from .home import change_log, checkpoint, resolve_run_home
+from .subagent_access import delegation_failure, require_launcher
 from .workspace import resolve_run_workspace
 
 
@@ -62,12 +62,17 @@ async def merge_child(ctx: RunContext[RunDeps], name: str) -> dict[str, object]:
         else:
             slug = (await projects.slugs(ctx.deps.owner_id)).get(child.project_id, "")
             report, into = await _apply_to_checkout(ctx, worktrees, root, child, slug)
-    except (WorktreeError, WorktreeBusyError) as exc:
-        raise ModelRetry(
-            render_tool_error(
-                f"could not merge `{child.handle}`: {exc}",
-                hints=["its worktree is untouched; fix the cause there and merge again"],
-            )
+    except WorktreeBusyError as exc:
+        raise refused(
+            f"`{child.handle}` cannot be merged while the project's worktree is in use",
+            cause=str(exc),
+            hints=["its worktree is untouched; carry on with other work and merge it later"],
+        ) from exc
+    except WorktreeError as exc:
+        raise failed(
+            f"`{child.handle}` could not be merged",
+            cause=str(exc),
+            hints=["its worktree is untouched; fix the cause there and merge again"],
         ) from exc
     if not report.merged:
         raise failed(
@@ -112,34 +117,25 @@ def _worktree_services(ctx: RunContext[RunDeps]) -> tuple[WorktreeManager, Proje
 
 async def _settled_child(ctx: RunContext[RunDeps], name: str) -> ChildWorktree:
     """The sub-agent's open worktree, once it has stopped writing to it."""
-    launcher = ctx.deps.caps.get_optional(SubagentLauncher)
-    if launcher is None:
-        raise unavailable(
-            "delegation is unavailable in this deployment",
-            hints=["work in the project yourself; there is no sub-agent to merge"],
-        )
+    launcher = require_launcher(ctx)
     conversation_id = ctx.deps.conversation_id or ""
     try:
         child = await launcher.worktree(ctx.deps.owner_id, conversation_id, name)
         view = await launcher.read(ctx.deps.owner_id, conversation_id, name)
     except SubagentUnavailableError as exc:
-        raise exc.for_tool() from exc
+        raise delegation_failure(exc) from exc
     if view.status == "blocked":
-        raise ModelRetry(
-            render_tool_error(
-                f"`{child.handle}` is blocked on a question and may still write to its worktree",
-                hints=[
-                    "answer it with agents_message and merge once it reports done, or "
-                    + "settle it with agents_stop and merge then"
-                ],
-            )
+        raise refused(
+            f"`{child.handle}` is blocked on a question and may still write to its worktree",
+            hints=[
+                "answer it with agents_message and merge once it reports done, or "
+                + "settle it with agents_stop and merge then"
+            ],
         )
     if view.status == "running":
-        raise ModelRetry(
-            render_tool_error(
-                f"`{child.handle}` is still working in its worktree",
-                hints=["wait for its report, or stop it with agents_stop first"],
-            )
+        raise refused(
+            f"`{child.handle}` is still working in its worktree",
+            hints=["wait for its report, or stop it with agents_stop first"],
         )
     return child
 

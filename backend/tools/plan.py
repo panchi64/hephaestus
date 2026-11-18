@@ -61,16 +61,13 @@ def render_plan(plan: Plan) -> str:
 #: from inside the call, which no amount of inspection can discover.
 GATED_TOOLS: frozenset[str] = frozenset({PLAN_SUBMIT_TOOL})
 
-#: Why a tool here fails when plan mode is not wired (a stateless run, or a turn with no
-#: conversation to key on). Plan mode belongs to a thread, and a park nobody can answer
-#: is worse than a failure.
+#: Plan mode belongs to a thread, and a park nobody can answer is worse than a failure.
 NO_THREAD = (
     "plan mode is not available in this run: it belongs to a conversation, and this one has none"
 )
 
-#: Why a turn that tries to plan in a run nobody is watching fails instead of stranding
-#: itself. ``services/tool_policy.ATTENDED_ONLY_TOOLS`` already withholds both tools there;
-#: a hung run, with ``plan_enter`` having removed its other tools, is too costly for one gate.
+#: ``services/tool_policy.ATTENDED_ONLY_TOOLS`` already withholds both tools there; this
+#: backs it, since an unattended run stranded in plan mode would hang.
 NO_OPERATOR = "no operator is available to approve a plan in this run, which is running unattended"
 
 #: A submission is read from the session folder; without one there is nothing the panel
@@ -93,9 +90,15 @@ ENTERED = (
 )
 
 
-def _unattended(ctx: RunContext[RunDeps]) -> bool:
-    """Whether this run has nobody in front of it to answer a plan. See :data:`NO_OPERATOR`."""
-    return not is_attended(ctx.deps.run.kind)
+def _plan_mode(ctx: RunContext[RunDeps]) -> tuple[PlanMode, str]:
+    """Plan mode and the conversation it keys on, or the failure for a run that can't plan."""
+    plans = ctx.deps.caps.get_optional(PlanMode)
+    conversation_id = ctx.deps.conversation_id
+    if plans is None or conversation_id is None:
+        raise unavailable(NO_THREAD, hints=[_CARRY_ON])
+    if not is_attended(ctx.deps.run.kind):
+        raise unavailable(NO_OPERATOR, hints=[_CARRY_ON])
+    return plans, conversation_id
 
 
 def retarget(ctx: RunContext[RunDeps], level: str) -> None:
@@ -164,12 +167,7 @@ def plan_toolset() -> FunctionToolset[RunDeps]:
         Args:
             reason: One line on why this work needs a plan, shown to the operator.
         """
-        plans = ctx.deps.caps.get_optional(PlanMode)
-        conversation_id = ctx.deps.conversation_id
-        if plans is None or conversation_id is None:
-            raise unavailable(NO_THREAD, hints=["carry on and decide with your best judgment"])
-        if _unattended(ctx):
-            raise unavailable(NO_OPERATOR, hints=[_CARRY_ON])
+        plans, conversation_id = _plan_mode(ctx)
         _ = await plans.enter(conversation_id, reason=reason, run=ctx.deps.run)
         retarget(ctx, PLANNING_LEVEL)
         return ENTERED
@@ -192,12 +190,7 @@ def plan_toolset() -> FunctionToolset[RunDeps]:
         revise the file and submit again; the conversation stays in plan mode until they
         approve. Settle open questions with `ask_user_question` before you submit.
         """
-        plans = ctx.deps.caps.get_optional(PlanMode)
-        conversation_id = ctx.deps.conversation_id
-        if plans is None or conversation_id is None:
-            raise unavailable(NO_THREAD, hints=["carry on and decide with your best judgment"])
-        if _unattended(ctx):
-            raise unavailable(NO_OPERATOR, hints=[_CARRY_ON])
+        plans, conversation_id = _plan_mode(ctx)
         owner_id = ctx.deps.run.owner_id
         if not ctx.tool_call_approved:
             written = await _plan_file(ctx.deps)

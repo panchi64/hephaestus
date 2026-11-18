@@ -22,26 +22,17 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
-from pydantic_ai import ModelRetry, ToolFailed
-
-from core.diagnostics import REFUSED_CODE, UNAVAILABLE_CODE, render_tool_error
 from services.agent_models import ChoosableModel
 from services.agents.definition import AgentDefinition
 
-#: How the calling tool reports a delegation error: ``retry`` when other arguments would
-#: succeed, ``refused`` for a policy limit, ``unavailable`` for a missing capability,
-#: ``failed`` when the act itself did not go through.
+#: ``retry`` when other arguments would succeed, ``refused`` for a policy limit,
+#: ``unavailable`` for a missing capability, ``failed`` when the act did not go through.
 FailureKind = Literal["retry", "refused", "unavailable", "failed"]
-
-_CODES: dict[FailureKind, str] = {"refused": REFUSED_CODE, "unavailable": UNAVAILABLE_CODE}
 
 
 class SubagentUnavailableError(Exception):
-    """A delegation call that cannot go ahead, worded as a ``render_tool_error`` block.
-
-    Not a bug but a state (misconfigured registry, unforkable workspace, operator cap, a
-    name nothing answers to); ``kind`` decides how the calling tool raises it.
-    """
+    """A delegation call that cannot go ahead: a state, not a bug (a misconfigured registry,
+    an operator cap, a name nothing answers to). ``kind`` decides how a tool raises it."""
 
     def __init__(
         self,
@@ -51,14 +42,11 @@ class SubagentUnavailableError(Exception):
         cause: str | None = None,
         hints: Sequence[str] = (),
     ) -> None:
-        super().__init__(render_tool_error(what, cause=cause, hints=hints, code=_CODES.get(kind)))
+        super().__init__(f"{what}: {cause}" if cause else what)
+        self.what: str = what
         self.kind: FailureKind = kind
-
-    def for_tool(self) -> ModelRetry | ToolFailed:
-        """The exception the calling tool raises: a retry, or a call that failed."""
-        if self.kind == "retry":
-            return ModelRetry(str(self))
-        return ToolFailed(str(self))
+        self.cause: str | None = cause
+        self.hints: tuple[str, ...] = tuple(hints)
 
 
 @dataclass(frozen=True)

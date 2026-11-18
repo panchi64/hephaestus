@@ -39,14 +39,14 @@ from core.compaction_sections import (
 )
 from core.text import CHARS_PER_TOKEN_PROSE, chars_to_tokens
 from core.untrusted import neutralize_tags
-from core.workspace_envelope import NOTE_TAG, read_envelope
+from core.workspace_envelope import NOTE_TAG, read_envelope, without_context
 from prompts.compaction import (
     COMPACT_ANCHORS_SECTION,
     COMPACT_OPERATOR_SECTION,
     COMPACT_OPERATOR_TAG,
 )
 from services.chassis_tail import operator_content
-from services.conversation_view import flatten_content, strip_chassis_markers
+from services.conversation_view import flatten_content
 
 _MESSAGE_TAG = COMPACT_OPERATOR_TAG
 _MESSAGE = re.compile(
@@ -111,7 +111,7 @@ def operator_messages(messages: list[ModelMessage]) -> tuple[list[OperatorMessag
             # A note can open a longer part (the compaction request, in every form).
             if read_envelope(text) is not None or text.startswith(f"<{NOTE_TAG}>"):
                 continue
-            typed = without_fenced(strip_chassis_markers(text)).strip()
+            typed = without_fenced(without_context(text)).strip()
             if typed:
                 out.append(OperatorMessage(at=_stamp(part.timestamp), text=typed))
     return out, dropped

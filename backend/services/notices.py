@@ -32,11 +32,6 @@ def context_envelope(kind: str, text: str, *, about: str | None = None) -> str:
     return envelope(CONTEXT_TAG, about or _CONTEXT_ABOUT, text, kind=kind)
 
 
-def context_open(kind: str) -> str:
-    """The opening tag of a ``kind`` context envelope, for readers that cut at it."""
-    return f'<{CONTEXT_TAG} kind="{kind}">'
-
-
 def _kinded(text: str, tag: str) -> tuple[str, str] | None:
     found = read_envelope(text)
     if found is None or found.tag != tag or found.kind is None:

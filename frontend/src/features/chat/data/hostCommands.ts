@@ -1,10 +1,10 @@
 /**
  * A command the agent ran, read off whatever its tool returned.
  *
- * A command tool returns a structured record when it executes and a plain sentence when
- * it was refused. Everything here keys off that, not a tool name, so a transcript from
- * before the host shell was removed still renders. The same functions serve the cold load
- * and the live SSE fold, so a result renders identically either way.
+ * A command tool returns a structured record when it executes; a refusal arrives as a
+ * failed call carrying the denial text. Everything here keys off that, not a tool name,
+ * so a transcript from before the host shell was removed still renders. The same functions
+ * serve the cold load and the live SSE fold, so a result renders identically either way.
  */
 
 import type {

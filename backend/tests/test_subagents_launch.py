@@ -31,6 +31,7 @@ from services.subagents import (
 )
 from services.subagents.callsigns import stem_of
 from tests._helpers import client_app, patch_model_resolution
+from tools.subagent_access import delegation_failure
 
 EXPLORER = builtin_roster()["explorer"]
 WORKER = builtin_roster()["worker"]
@@ -469,9 +470,10 @@ class TestTheCap:
                     parent=SubagentParent(conversation_id=parent),
                 )
 
-            assert str(refused.value).startswith("error[refused]: 8 agents are already working")
-            assert "wait for a running agent's report" in str(refused.value)
-            assert "do not retry" in str(refused.value)
+            message = delegation_failure(refused.value).message
+            assert message.startswith("error[refused]: 8 agents are already working")
+            assert "wait for a running agent's report" in message
+            assert "do not retry" in message
 
     async def test_the_default_cap_leaves_room_to_split_work(self, monkeypatch: pytest.MonkeyPatch):
         async with client_app() as (_client, app):
@@ -502,7 +504,7 @@ class TestTheCap:
                     "operator", EXPLORER, "look there", handle="there-looker"
                 )
 
-            assert "finishes" in str(refused.value)
+            assert "finishes" in delegation_failure(refused.value).message
             await settle_run(app, first.run_id)
 
     async def test_a_finished_subagent_gives_its_slot_back(self, monkeypatch: pytest.MonkeyPatch):

@@ -16,7 +16,6 @@ from core.untrusted import wrap_untrusted
 from harness.turns import UnattendedTurns
 from runs import Run, RunRegistry, RunStatus
 from services.approval_grants import ONCE_ONLY_TOOLS, ApprovalGrantStore
-from services.conversation_view import PREVIOUS_RUN_KIND
 from services.conversations import ConversationStore
 from services.notices import context_envelope
 from services.notifications import NotificationService
@@ -32,6 +31,8 @@ _TASK_SUMMARY_MAX_CHARS = 280
 
 #: The kind a routine's run is submitted under (``runs/lanes.py``).
 TASK_KIND = "task"
+#: The context kind of how the routine's previous run ended, appended to its prompt.
+PREVIOUS_RUN_KIND = "previous-run"
 
 # `TaskRun.outcome` by the Run status it settled at.
 _TASK_OUTCOME_BY_RUN_STATUS = {

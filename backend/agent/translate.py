@@ -38,7 +38,7 @@ from pydantic_ai import (
 from pydantic_ai.messages import ERROR_OUTCOMES
 
 from core.citations import Citable
-from core.diagnostics import is_platform_failure
+from core.diagnostics import is_platform_failure, is_revision
 from core.envelopes import result_parts
 from core.serde import jsonable
 from runs import (
@@ -342,6 +342,7 @@ def on_tool_event(
                     error=error,
                     platform=is_platform_failure(error),
                     denied=part.outcome == "denied",
+                    revised=part.outcome == "denied" and is_revision(error),
                 )
             )
         else:

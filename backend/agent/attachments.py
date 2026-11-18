@@ -31,13 +31,14 @@ from pydantic_ai.messages import UserContent
 
 from core.untrusted import wrap_untrusted
 from models.upload import UploadStatus
-from services.conversation_view import ATTACHMENTS_KIND
 from services.notices import context_envelope
 from services.sandbox import stage_attachment
 from services.uploads import UploadStore, UploadView
 from services.workspace import RunWorkspace
 
 logger = logging.getLogger(__name__)
+
+ATTACHMENTS_KIND = "attachments"
 
 # Only true images get handed to a vision model as pixels; every other file is read from
 # the sandbox by the agent itself, which is both cheaper and better than any amount of

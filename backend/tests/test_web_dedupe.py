@@ -166,6 +166,22 @@ class TestSearch:
             _ = await _call("search", ctx, query="a")
         assert svc.queries == ["a", "a"]
 
+    async def test_a_direct_search_runs_past_a_scripts_unsettled_claim(self):
+        """A script's results may never reach the model, so a direct call is not told they
+        did: it runs the search, and keeps its key once the script fails."""
+        svc = _FakeSearch()
+        ctx = _ctx(search=svc)
+        dedupe = ctx.deps.web_dedupe
+        assert dedupe.claim_search("a", limit=10, time_range=None, script="s") is not None
+
+        direct = await _call("search", ctx, query="a")
+        assert direct != ALREADY_SEARCHED
+        assert svc.queries == ["a"]
+
+        dedupe.settle_script("s", delivered=False)
+        assert await _call("search", ctx, query="a") == ALREADY_SEARCHED
+        assert svc.queries == ["a"]
+
     async def test_each_run_starts_with_a_clean_slate(self):
         svc = _FakeSearch()
         _ = await _call("search", _ctx(search=svc), query="a")

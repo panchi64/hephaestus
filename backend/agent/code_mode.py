@@ -109,8 +109,9 @@ class _NestedFailure:
     name: str
     text: str
     raised: str
-    #: Raised as ``ToolFailed``: different arguments would not fix it.
+    #: Raised as ``ToolFailed`` or denied: different arguments would not fix it.
     terminal: bool
+    denied: bool = False
 
 
 @dataclass(slots=True)
@@ -156,8 +157,7 @@ def call_directly_message(tool: str, *, refused: bool = False) -> str:
 
 
 def _uncaught_failure(retry: ModelRetry, record: _ScriptRecord) -> ToolFailed | None:
-    """The failure ``run_code`` reports for a script that died of a nested call's terminal
-    failure, or None when the script failed some other way (a bug in it, a limit)."""
+    """``run_code``'s failure for a script a nested call's terminal failure ended, else None."""
     error = retry.__cause__
     if not isinstance(error, MontyRuntimeError):
         return None
@@ -165,7 +165,12 @@ def _uncaught_failure(retry: ModelRetry, record: _ScriptRecord) -> ToolFailed | 
     failure = next((f for f in record.failures.values() if f.terminal and f.raised == shown), None)
     if failure is None:
         return None
-    lines = [failure.text, f"  help: {UNCAUGHT_NOTE}"]
+    ended = "was denied" if failure.denied else "failed"
+    lines = [
+        failure.text,
+        f"  help: {UNCAUGHT_NOTE}",
+        f"  note: the call that {ended}: {failure.name}",
+    ]
     if record.finished:
         lines.append(f"  note: calls that finished before it: {', '.join(record.finished)}")
     body = retry.message.removeprefix(_RUNTIME_PREFIX)
@@ -176,8 +181,7 @@ def _uncaught_failure(retry: ModelRetry, record: _ScriptRecord) -> ToolFailed | 
 
 
 def _record_failures(result: object, record: _ScriptRecord) -> None:
-    """Record each failed call's text beside the script's returns, where the library keeps
-    none, so a reload shows the row's text as the live view did."""
+    """Add each failed call's text to the script's returns, so a reload shows it as live did."""
     if not record.failures or not isinstance(result, ToolReturn):
         return
     metadata = cast(object, cast(ToolReturn[object], result).metadata)
@@ -521,12 +525,15 @@ class CodeModeCapability(CodeMode[RunDeps]):
         record = self._scripts.get(parent)
         if record is not None and error is None:
             record.finished.append(call.tool_name)
-        elif record is not None and error is not None and not denied:
+        elif record is not None and error is not None:
+            # A denial reaches the script as the library's own RuntimeError, worded thus.
+            shown = f"Tool {call.tool_name!r} call denied: {error}" if denied else None
             record.failures[call.tool_call_id] = _NestedFailure(
                 name=call.tool_name,
                 text=error,
-                raised=error if raised is None else str(raised),
-                terminal=isinstance(raised, ToolFailed),
+                raised=shown or (error if raised is None else str(raised)),
+                terminal=denied or isinstance(raised, ToolFailed),
+                denied=denied,
             )
         _ = await ctx.emit(
             NestedToolFinished(

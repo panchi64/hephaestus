@@ -252,6 +252,8 @@ export interface ToolFailed extends Base, Nestable {
   /** The operator or the permission level refused the call; `error` is what the model
    *  was told. Absent from older backends. */
   denied?: boolean;
+  /** With `denied`: the operator sent the call back for a revised attempt. */
+  revised?: boolean;
 }
 
 // --- Traces ----------------------------------------------------------------

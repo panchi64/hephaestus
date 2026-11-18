@@ -24,7 +24,6 @@ from __future__ import annotations
 import stat
 from pathlib import Path
 
-from services.conversation_view import FILE_REFS_KIND
 from services.home.within import stat_within
 from services.notices import context_envelope
 from services.workspace import RunWorkspace
@@ -33,6 +32,7 @@ from services.workspace import RunWorkspace
 #: file — but a message naming two hundred files is asking the model to do something no
 #: single turn can do, and the cap makes that visible instead of quietly expensive.
 MAX_FILE_REFS = 40
+FILE_REFS_KIND = "file-refs"
 
 
 def resolve_file_refs(paths: list[str], workspace: RunWorkspace | None) -> tuple[list[str], str]:

@@ -8,20 +8,25 @@ from pydantic_ai import ModelRequest, UserPromptPart
 
 from agent.compaction_carry import operator_messages
 from agent.history import with_tail_context
+from agent.title import first_user_text
 from agent.verify import verifier_nudge
+from agent.work_summary import work_transcript
 from core.envelopes import ContentPart
 from core.untrusted import ENVELOPE_NOTE, wrap_untrusted
-from core.workspace_envelope import CONTEXT_TAG, OPENER, read_envelope
+from core.workspace_envelope import (
+    CONTEXT_TAG,
+    LEGACY_ATTACHMENTS_OPEN,
+    LEGACY_FILE_REFS_OPEN,
+    OPENER,
+    read_envelope,
+    split_context,
+    without_context,
+)
+from plugins.routines.executor import PREVIOUS_RUN_KIND
 from services.chassis_tail import operator_content, tail_stamp
 from services.commands.expand import expand
 from services.commands.spec import CommandSpec
-from services.conversation_view import (
-    ATTACHMENTS_MARKER_OPEN,
-    FILE_REFS_MARKER_OPEN,
-    PREVIOUS_RUN_KIND,
-    project_tree,
-    strip_chassis_markers,
-)
+from services.conversation_view import project_tree
 from services.conversations.projection import project
 from services.notices import context_envelope, notice_body
 
@@ -70,18 +75,52 @@ def test_a_regenerate_swaps_in_wrapped_items() -> None:
 
 
 def test_the_old_bracket_markers_and_the_new_envelopes_are_both_stripped() -> None:
-    old = f"summarize this {ATTACHMENTS_MARKER_OPEN}\n- d (id: up2).]"
-    old_refs = f"summarize this {FILE_REFS_MARKER_OPEN}\n- src/app.py]"
+    old = f"summarize this {LEGACY_ATTACHMENTS_OPEN}\n- d (id: up2).]"
+    old_refs = f"summarize this {LEGACY_FILE_REFS_OPEN}\n- src/app.py]"
     new = (
         "summarize this "
         + context_envelope("attachments", "- d (id: up2)")
         + " "
         + context_envelope("file-refs", "- src/app.py")
     )
-    assert strip_chassis_markers(old) == "summarize this"
-    assert strip_chassis_markers(old_refs) == "summarize this"
-    assert strip_chassis_markers(new) == "summarize this"
-    assert strip_chassis_markers(context_envelope("file-refs", "- a")) == ""
+    assert without_context(old) == "summarize this"
+    assert without_context(old_refs) == "summarize this"
+    assert without_context(new) == "summarize this"
+    assert without_context(context_envelope("file-refs", "- a")) == ""
+
+
+PASTED = (
+    'why does the prompt contain <workspace-context kind="attachments"> and what follows '
+    "it? please fix"
+)
+
+
+def test_a_pasted_opening_tag_stays_in_the_operators_words() -> None:
+    attached = context_envelope("attachments", "- d (id: up2)")
+    assert without_context(PASTED) == PASTED
+    assert without_context(f"{PASTED}\n\n{attached}") == PASTED
+    request = ModelRequest(parts=[UserPromptPart(content=f"{PASTED}\n\n{attached}")])
+    [view] = project_tree([("n0", request)])
+    assert view.content == PASTED
+    assert project(request)[1] == PASTED
+    carried, _dropped = operator_messages([request])
+    assert [message.text for message in carried] == [PASTED]
+
+
+def test_any_context_kind_riding_the_message_is_split_off() -> None:
+    words, found = split_context(f"go\n\n{context_envelope('custom-kind', 'body')}")
+    assert words == "go"
+    assert [(envelope.kind, envelope.body) for envelope in found] == [("custom-kind", "body")]
+
+
+def test_the_work_summary_does_not_put_the_workspaces_context_under_operator() -> None:
+    attached = context_envelope("attachments", "- d (id: up2)\n\nRead a file from its path.")
+    request = ModelRequest(parts=[UserPromptPart(content=f"fix this\n\n{attached}")])
+    transcript = work_transcript([request])
+    assert "OPERATOR: fix this" in transcript
+    assert "Read a file from its path" not in transcript
+    assert OPENER not in transcript
+    assert first_user_text([request]) == "fix this"
 
 
 def test_a_wrapped_command_still_says_the_template_is_theirs_to_follow() -> None:
