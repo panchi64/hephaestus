@@ -18,6 +18,15 @@ from core.exceptions import FieldValidationError
 #: environment. ``is_platform_failure`` keys on it.
 PLATFORM_CODE = "internal"
 
+#: Something the call needs is not there: no VM, no workspace, a service not configured.
+UNAVAILABLE_CODE = "unavailable"
+
+#: A policy turned the call down without asking anyone: plan mode, a read-only place.
+REFUSED_CODE = "refused"
+
+#: The operator or the permission level said no.
+DENIED_CODE = "denied"
+
 
 def render_tool_error(
     what: str,
@@ -30,6 +39,22 @@ def render_tool_error(
     lines = [f"error[{code}]: {what}" if code else f"error: {what}"]
     if cause:
         lines.append(f"  cause: {cause}")
+    lines.extend(f"  help: {hint}" for hint in hints)
+    return "\n".join(lines)
+
+
+def render_denial(
+    what: str,
+    *,
+    operator_words: str | None = None,
+    hints: Sequence[str] = (),
+) -> str:
+    """A call that was not run because it was denied, with the operator's own words, if
+    any, on their own labelled line."""
+    lines = [f"error[{DENIED_CODE}]: {what}"]
+    if operator_words and operator_words.strip():
+        quoted = "\n    ".join(operator_words.strip().splitlines())
+        lines.append(f"  operator said: {quoted}")
     lines.extend(f"  help: {hint}" for hint in hints)
     return "\n".join(lines)
 

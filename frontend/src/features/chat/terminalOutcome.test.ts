@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { commandBoundary, toTerminalOutcome } from "./data/hostCommands";
+import {
+  commandBoundary,
+  toHostCommand,
+  toTerminalOutcome,
+} from "./data/hostCommands";
 import { isTerminalTool } from "./toolPresentation";
 
 /**
@@ -157,6 +161,23 @@ describe("a plain string means it never ran", () => {
   test("and so does a shape this build does not know", () => {
     expect(toTerminalOutcome({ something: "else" })).toBeNull();
     expect(toTerminalOutcome(null)).toBeNull();
+  });
+});
+
+describe("a command that failed to start", () => {
+  test("a stored failure reads as an error carrying its text, not as stdout", () => {
+    const text =
+      "error[unavailable]: this command was not run: your computer is unavailable";
+    const command = toHostCommand({
+      id: "c1",
+      name: "shell_run_command",
+      args: { command: "ls" },
+      status: "error",
+      error: text,
+    });
+    expect(command.phase).toBe("error");
+    expect(command.error).toBe(text);
+    expect(command.stdout).toBeUndefined();
   });
 });
 

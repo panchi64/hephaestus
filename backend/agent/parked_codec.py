@@ -13,6 +13,7 @@ from pydantic import BaseModel, JsonValue, TypeAdapter
 from pydantic_ai import DeferredToolRequests, ModelRequest, ToolApproved, ToolDenied
 from pydantic_ai.messages import ModelMessagesTypeAdapter
 
+from core.diagnostics import render_denial
 from runs import Endpoint, Run
 from services.conversations import ConversationBinding
 
@@ -22,6 +23,8 @@ from .parking import ParkedTurn
 
 _REQUESTS = TypeAdapter(DeferredToolRequests)
 _BINDING = TypeAdapter(ConversationBinding)
+#: A stored denial with no text, in place of the library's own default sentence.
+_UNEXPLAINED_DENIAL = render_denial("this call was not approved, so it was not run")
 
 
 class StoredDecision(BaseModel):
@@ -122,9 +125,7 @@ def decode_park(payload: str, *, kind: str) -> tuple[ParkedTurn, Endpoint | None
     settled: dict[str, ToolApproved | ToolDenied] = {}
     for each in stored.settled:
         if each.kind == "denied":
-            settled[each.call_id] = (
-                ToolDenied(message=each.message) if each.message else ToolDenied()
-            )
+            settled[each.call_id] = ToolDenied(message=each.message or _UNEXPLAINED_DENIAL)
         elif each.kind == "grant":
             settled[each.call_id] = GrantApproved(override_args=each.override_args)
         else:

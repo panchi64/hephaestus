@@ -25,8 +25,9 @@ from services.vm.egress import EgressRules
 from services.vm.machines import ConversationMachines, MachineSpec
 
 from .deps import RunDeps
+from .failures import WorkspaceFailure
 from .home import resolve_run_home
-from .workspace import unavailable
+from .workspace import no_workspace
 
 
 async def allowed_hosts(deps: RunDeps) -> tuple[str, ...] | None:
@@ -70,7 +71,7 @@ async def required_home(deps: RunDeps) -> RunHome:
     except WorktreeBusyError as exc:
         raise WorkspaceUnavailableError(str(exc)) from exc
     if resolved is None:
-        raise WorkspaceUnavailableError(unavailable(deps))
+        raise WorkspaceFailure(no_workspace(deps))
     return resolved
 
 

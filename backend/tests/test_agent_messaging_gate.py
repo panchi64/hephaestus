@@ -75,7 +75,7 @@ async def _message(ctx: RunContext[RunDeps], to: str) -> dict[str, JsonValue]:
 async def test_a_message_anywhere_in_the_tree_goes_unasked(to: str):
     launcher = FakeLauncher()
     result = await _message(_ctx(launcher), to)
-    assert result == {"sent": True, "to": RECIPIENTS[to].label}
+    assert result == {"to": RECIPIENTS[to].label}
     assert launcher.sent == [(to, "found it")]
 
 

@@ -12,6 +12,7 @@ import httpx
 import pytest
 from pydantic import JsonValue, TypeAdapter
 from pydantic_ai import ModelResponse, RunContext, ToolCallPart
+from pydantic_ai.exceptions import ToolFailed
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, FunctionModel
@@ -356,8 +357,17 @@ async def test_the_built_in_routines_are_added_once_and_stay_deleted(store: Rout
 
 async def test_a_draft_is_not_run(store: RoutineStore):
     routine = await store.create(OWNER, _values(), approved=False)
-    started = await _call(_ctx(store, _Scheduler()), "run_now", {"routine_id": routine.id})
-    assert started["ok"] is False
+    scheduler = _Scheduler()
+    with pytest.raises(ToolFailed, match=r"error\[refused\].*draft"):
+        _ = await _call(_ctx(store, scheduler), "run_now", {"routine_id": routine.id})
+    assert scheduler.fired == []
+
+
+async def test_a_switched_off_routine_is_refused(store: RoutineStore):
+    routine = await store.create(OWNER, _values(), approved=True)
+    _ = await store.update(OWNER, routine.id, {"enabled": False})
+    with pytest.raises(ToolFailed, match=r"error\[refused\].*switched off"):
+        _ = await _call(_ctx(store, _Scheduler()), "run_now", {"routine_id": routine.id})
 
 
 async def test_a_routine_deleted_by_a_run_names_that_run_to_the_delete_hook(store: RoutineStore):
@@ -379,7 +389,7 @@ async def test_running_an_approved_routine_fires_it(store: RoutineStore):
     routine = await store.create(OWNER, _values(), approved=True)
     scheduler = _Scheduler()
     result = await _call(_ctx(store, scheduler), "run_now", {"routine_id": routine.id})
-    assert result["ok"] and scheduler.fired == [routine.id]
+    assert result == {"started": routine.title} and scheduler.fired == [routine.id]
 
 
 def _routine_body(**more: object) -> dict[str, object]:

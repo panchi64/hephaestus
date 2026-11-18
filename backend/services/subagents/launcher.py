@@ -16,21 +16,49 @@ as wakes, so parent and child cannot deadlock.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
+from pydantic_ai import ModelRetry, ToolFailed
+
+from core.diagnostics import REFUSED_CODE, UNAVAILABLE_CODE, render_tool_error
 from services.agent_models import ChoosableModel
 from services.agents.definition import AgentDefinition
 
+#: How the calling tool reports a delegation error: ``retry`` when other arguments would
+#: succeed, ``refused`` for a policy limit, ``unavailable`` for a missing capability,
+#: ``failed`` when the act itself did not go through.
+FailureKind = Literal["retry", "refused", "unavailable", "failed"]
+
+_CODES: dict[FailureKind, str] = {"refused": REFUSED_CODE, "unavailable": UNAVAILABLE_CODE}
+
 
 class SubagentUnavailableError(Exception):
-    """A sub-agent cannot be launched right now, with an agent-legible reason.
+    """A delegation call that cannot go ahead, worded as a ``render_tool_error`` block.
 
-    Not a bug but a state (misconfigured registry, unforkable workspace, operator cap); the
-    launch tool turns it into a result the model can act on rather than a failed turn.
+    Not a bug but a state (misconfigured registry, unforkable workspace, operator cap, a
+    name nothing answers to); ``kind`` decides how the calling tool raises it.
     """
+
+    def __init__(
+        self,
+        what: str,
+        *,
+        kind: FailureKind,
+        cause: str | None = None,
+        hints: Sequence[str] = (),
+    ) -> None:
+        super().__init__(render_tool_error(what, cause=cause, hints=hints, code=_CODES.get(kind)))
+        self.kind: FailureKind = kind
+
+    def for_tool(self) -> ModelRetry | ToolFailed:
+        """The exception the calling tool raises: a retry, or a call that failed."""
+        if self.kind == "retry":
+            return ModelRetry(str(self))
+        return ToolFailed(str(self))
 
 
 @dataclass(frozen=True)

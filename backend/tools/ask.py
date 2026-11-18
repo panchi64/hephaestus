@@ -16,6 +16,7 @@ from pydantic_ai_harness.ask_user import AskUserToolset, Question
 from runs.lanes import is_attended
 
 from .deps import RunDeps
+from .failures import unavailable
 
 
 def _unique_headers(questions: list[Question]) -> list[Question]:
@@ -29,12 +30,9 @@ type Questions = Annotated[
     list[Question], Field(min_length=1, max_length=4), AfterValidator(_unique_headers)
 ]
 
-#: What a call in a run nobody is watching returns. `services/tool_policy` withholds the
+#: What a call in a run nobody is watching fails with. `services/tool_policy` withholds the
 #: tool from those runs; this keeps a missed case from parking a run forever.
-NO_OPERATOR = (
-    "No operator is available to answer in this run (it is running unattended). "
-    "Decide with your best judgment and continue."
-)
+NO_OPERATOR = "no operator is available to answer in this run, which is running unattended"
 
 
 def ask_toolset() -> FunctionToolset[RunDeps]:
@@ -61,7 +59,7 @@ def ask_toolset() -> FunctionToolset[RunDeps]:
         words.
         """
         if not is_attended(ctx.deps.run.kind):
-            return NO_OPERATOR
+            raise unavailable(NO_OPERATOR, hints=["decide with your best judgment and continue"])
         return await harness.ask_user_question(ctx, questions)
 
     return toolset

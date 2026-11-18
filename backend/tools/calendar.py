@@ -5,7 +5,7 @@ every rule about zones, recurrence expansion, and validation lives in the servic
 the same one the REST routes call. Writes are exits (``services/exits.py``): an event can
 reach other people through a synced calendar.
 
-If the calendar isn't wired into the run, each tool says so rather than failing.
+If the calendar isn't wired into the run, each tool fails as unavailable.
 """
 
 from __future__ import annotations
@@ -20,8 +20,9 @@ from models.calendar import DEFAULT_TIMEZONE
 from services.calendar import CalendarService, EventView, OccurrenceView
 
 from .deps import RunDeps
+from .failures import unavailable
 
-_UNAVAILABLE = "The calendar is unavailable."
+_UNAVAILABLE = "the calendar is unavailable in this run"
 # How far ahead `agenda` looks when the caller names no end — a fortnight answers "what's
 # coming up" without expanding a decade of a daily rule.
 _DEFAULT_AGENDA_DAYS = 14
@@ -51,7 +52,7 @@ def calendar_toolset() -> FunctionToolset[RunDeps]:
         """
         service = ctx.deps.caps.get_optional(CalendarService)
         if service is None:
-            return {"error": _UNAVAILABLE}
+            raise unavailable(_UNAVAILABLE)
         window_start = _moment(start) if start else datetime.now(UTC)
         window_end = _moment(end) if end else window_start + timedelta(days=_DEFAULT_AGENDA_DAYS)
         if window_end < window_start:
@@ -118,7 +119,7 @@ def calendar_toolset() -> FunctionToolset[RunDeps]:
         """
         service = ctx.deps.caps.get_optional(CalendarService)
         if service is None:
-            return {"error": _UNAVAILABLE}
+            raise unavailable(_UNAVAILABLE)
         if event_id is not None and occurrence_start is not None:
             return await _move_occurrence(
                 ctx,
@@ -203,7 +204,7 @@ def calendar_toolset() -> FunctionToolset[RunDeps]:
         """
         service = ctx.deps.caps.get_optional(CalendarService)
         if service is None:
-            return _UNAVAILABLE
+            raise unavailable(_UNAVAILABLE)
         try:
             if occurrence_start:
                 _ = await service.cancel_occurrence(

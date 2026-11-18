@@ -175,7 +175,7 @@ export function foldTools(ev: RunEvent, c: FoldContext): boolean {
       if (!ev.parent_tool_call_id && isTerminalTool(ev.name)) {
         patchById(assistantId, (m) =>
           upsertHost(m, ev.tool_call_id, ev.name, {
-            phase: "error",
+            phase: ev.denied ? "denied" : "error",
             error: ev.error,
           }),
         );
@@ -187,6 +187,7 @@ export function foldTools(ev: RunEvent, c: FoldContext): boolean {
           t.status = "error";
           t.error = ev.error;
           t.platform = ev.platform || undefined;
+          t.denied = ev.denied || undefined;
           t.progress = undefined; // the run is over — drop the spin-up note
         }
       });

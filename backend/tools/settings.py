@@ -11,22 +11,23 @@ from core.exceptions import InvalidInputError
 from services.platform_settings import PlatformSettings, SettingChange
 
 from .deps import RunDeps
+from .failures import unavailable
 
-_UNAVAILABLE = "Platform settings cannot be read or changed in this deployment."
+_UNAVAILABLE = "platform settings are unavailable in this deployment"
 
 
 def settings_toolset() -> AbstractToolset[RunDeps]:
     toolset = FunctionToolset[RunDeps]()
 
     @toolset.tool
-    async def read(ctx: RunContext[RunDeps]) -> dict[str, JsonValue] | str:
+    async def read(ctx: RunContext[RunDeps]) -> dict[str, JsonValue]:
         """The platform's settings as they stand: the model bound to each role
         (`models`), the endpoints a role can bind (`endpoints`), the chat preferences
         (`chat`) and which platform skills are on (`skills`). Read this before
         `settings_change`, to name real endpoint ids and preferences."""
         platform = ctx.deps.caps.get_optional(PlatformSettings)
         if platform is None:
-            return _UNAVAILABLE
+            raise unavailable(_UNAVAILABLE)
         return await platform.read(ctx.deps.owner_id)
 
     @toolset.tool(requires_approval=True)
@@ -43,7 +44,7 @@ def settings_toolset() -> AbstractToolset[RunDeps]:
         refused whole."""
         platform = ctx.deps.caps.get_optional(PlatformSettings)
         if platform is None:
-            return _UNAVAILABLE
+            raise unavailable(_UNAVAILABLE)
         try:
             written = await platform.apply(ctx.deps.owner_id, changes)
         except InvalidInputError as exc:

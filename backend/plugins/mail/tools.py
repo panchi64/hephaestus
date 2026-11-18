@@ -27,15 +27,18 @@ from core.diagnostics import render_tool_error
 from core.exceptions import NotFoundError
 from core.untrusted import untrusted_fence, untrusted_preamble, wrap_untrusted
 from tools.deps import RunDeps
+from tools.failures import failed, unavailable
 
 from .services import MailError, MailService, MessageDetail, MessageView
 
-# The capability isn't wired for this run — the model is told plainly rather than shown a
-# broken tool, and adapts (the degrade posture every toolset here shares).
-_UNAVAILABLE: dict[str, object] = {
-    "ok": False,
-    "error": "Email is not available: no mail account is connected in this workspace.",
-}
+
+def _service(ctx: RunContext[RunDeps]) -> MailService:
+    """The mail capability for this run; fails the call when no account is connected."""
+    service = ctx.deps.caps.get_optional(MailService)
+    if service is None:
+        raise unavailable("email is not available: no mail account is connected in this workspace")
+    return service
+
 
 # How much of a body one read returns before it is truncated. Mail is unbounded in
 # principle; the context is not.
@@ -43,12 +46,6 @@ _BODY_MAX_CHARS = 12_000
 
 # Bounds on one listing — a model asking for "all of it" still gets a page.
 _LIST_MAX = 50
-
-
-def _service(ctx: RunContext[RunDeps]) -> MailService | None:
-    """The mail capability for this run, or ``None`` when no account is connected (or the
-    service isn't wired) — in which case every tool here degrades instead of raising."""
-    return ctx.deps.caps.get_optional(MailService)
 
 
 def _summarize(view: MessageView) -> str:
@@ -166,8 +163,6 @@ def mail_toolset() -> FunctionToolset[RunDeps]:
             unread_only: True to list only unread messages.
         """
         service = _service(ctx)
-        if service is None:
-            return _UNAVAILABLE
         accounts = [
             {
                 "id": account.id,
@@ -189,14 +184,13 @@ def mail_toolset() -> FunctionToolset[RunDeps]:
         except NotFoundError as exc:
             raise _no_such_account(exc) from exc
         except MailError as exc:
-            return {"ok": False, "error": str(exc)}
+            raise failed("the mailboxes could not be listed", cause=str(exc)) from exc
         if not messages:
-            return {"ok": True, "accounts": accounts, "count": 0, "messages": []}
+            return {"accounts": accounts, "count": 0, "messages": []}
         # One preamble for the batch, one fence per message sharing its nonce — the shape
         # `search` already uses, so a listing doesn't repeat the warning on every row.
         nonce = secrets.token_hex(8)
         return {
-            "ok": True,
             "accounts": accounts,
             "count": len(messages),
             "instruction": untrusted_preamble(nonce),
@@ -218,15 +212,13 @@ def mail_toolset() -> FunctionToolset[RunDeps]:
             message_id: The `id` from `mail_list`.
         """
         service = _service(ctx)
-        if service is None:
-            return _UNAVAILABLE
         try:
             detail = await service.read_message(ctx.deps.owner_id, message_id)
         except NotFoundError as exc:
             raise _no_such_message(exc) from exc
         except MailError as exc:
-            return {"ok": False, "error": str(exc)}
-        return {"ok": True, "message": wrap_untrusted(_detail_text(detail), source="email")}
+            raise failed("the message could not be read", cause=str(exc)) from exc
+        return {"message": wrap_untrusted(_detail_text(detail), source="email")}
 
     @toolset.tool
     async def send(
@@ -267,8 +259,6 @@ def mail_toolset() -> FunctionToolset[RunDeps]:
         """
         del explanation  # Read by the approval card from the call's arguments, not by this body.
         service = _service(ctx)
-        if service is None:
-            return _UNAVAILABLE
         if in_reply_to is None and (account_id is None or not to or subject is None):
             raise ModelRetry(
                 render_tool_error(
@@ -284,7 +274,7 @@ def mail_toolset() -> FunctionToolset[RunDeps]:
                 saved = await _save_draft(
                     service, owner_id, body, account_id, to, subject, cc, in_reply_to, reply_all
                 )
-                return {"ok": True, "draft_id": saved, "saved": True, "sent": False}
+                return {"draft_id": saved}
             if in_reply_to is not None:
                 sent_id = await service.reply(owner_id, in_reply_to, body, reply_all=reply_all)
             else:
@@ -297,8 +287,8 @@ def mail_toolset() -> FunctionToolset[RunDeps]:
                 _no_such_message(exc) if in_reply_to is not None else _no_such_account(exc)
             ) from exc
         except MailError as exc:
-            return {"ok": False, "error": str(exc)}
-        return {"ok": True, "sent": True, "message_id": sent_id}
+            raise failed("the message was not sent", cause=str(exc)) from exc
+        return {"message_id": sent_id}
 
     @toolset.tool
     async def mark(
@@ -319,14 +309,13 @@ def mail_toolset() -> FunctionToolset[RunDeps]:
             flagged: True to flag, False to clear the flag.
         """
         service = _service(ctx)
-        if service is None:
-            return _UNAVAILABLE
         try:
             await service.set_flags(ctx.deps.owner_id, message_id, seen=seen, flagged=flagged)
         except NotFoundError as exc:
             raise _no_such_message(exc) from exc
         except MailError as exc:
-            return {"ok": False, "error": str(exc)}
-        return {"ok": True}
+            raise failed("the message's flags were not changed", cause=str(exc)) from exc
+        changed = {"seen": seen, "flagged": flagged}
+        return {"message_id": message_id, **{k: v for k, v in changed.items() if v is not None}}
 
     return toolset

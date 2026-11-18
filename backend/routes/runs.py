@@ -18,6 +18,7 @@ from agent import AwaitingKind, ParkedTurn, awaiting_kind, build_resume_orchestr
 from agent.gating import GrantApproved
 from agent.recompose import RecomposeError, recompose
 from core.auth import via_api_token
+from core.diagnostics import render_denial
 from routes import deps
 from runs import (
     AnsweredQuestionOut,
@@ -44,6 +45,10 @@ from services.subagents import SubtreeStopper
 router = APIRouter(prefix="/runs", tags=["runs"])
 logger = logging.getLogger(__name__)
 
+LAPSED_GRANT = render_denial(
+    "this call was not run: this tool's conversation auto-approval is no longer in effect"
+)
+
 
 def refusal_message(intent: str, written: str | None) -> str:
     """What the model is told in place of the result, when the operator said no.
@@ -53,14 +58,16 @@ def refusal_message(intent: str, written: str | None) -> str:
     are quoted; the intent decides the framing.
     """
     if intent == "revise":
-        detail = f": {written}" if written else ", without saying what to change"
-        return (
-            f"The operator did not approve this and asked for a different version of it"
-            f"{detail}. Revise it and propose again — do not carry on as though it had "
-            "been approved, and do not abandon the work."
+        return render_denial(
+            "the operator did not approve this and asked for a different version of it"
+            + ("" if written else ", without saying what to change"),
+            operator_words=written,
+            hints=[
+                "revise it and propose again",
+                "do not carry on as though it had been approved, and do not abandon the work",
+            ],
         )
-    detail = f" {written}" if written else ""
-    return f"The operator denied this action.{detail}"
+    return render_denial("the operator denied this action", operator_words=written)
 
 
 class RunView(BaseModel):
@@ -360,9 +367,7 @@ async def approve_run(run_id: str, body: ApprovalDecisions, request: Request) ->
             decisions[call_id] = (
                 ToolApproved()
                 if covered
-                else ToolDenied(
-                    message="This tool's conversation auto-approval is no longer in effect."
-                )
+                else ToolDenied(message=LAPSED_GRANT)
             )
         else:
             decisions[call_id] = outcome

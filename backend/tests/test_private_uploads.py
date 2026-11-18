@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import cast
 
 import pytest
-from pydantic_ai import RunContext
+from pydantic_ai import RunContext, ToolFailed
 from pydantic_ai.messages import (
     ModelMessage,
     ModelRequest,
@@ -210,7 +210,8 @@ async def test_only_a_private_chat_opens_its_private_files_even_while_locked(env
     assert await env.retrieve(private_chat, upload) == [upload]
 
     assert isinstance(await env.read(private_chat, upload), PlatformDocument)
-    assert isinstance(await env.read(ordinary, upload), str)
+    with pytest.raises(ToolFailed, match="nothing could be opened"):
+        _ = await env.read(ordinary, upload)
 
 
 async def test_a_private_chat_cannot_open_another_private_chats_file(env: Env):
@@ -218,7 +219,8 @@ async def test_a_private_chat_cannot_open_another_private_chats_file(env: Env):
     _ = await env.chat(upload, private=True)
     other = await env.store.create_conversation(OWNER, private=True)
     assert await env.retrieve(other, upload) == []
-    assert isinstance(await env.read(other, upload), str)
+    with pytest.raises(ToolFailed, match="nothing could be opened"):
+        _ = await env.read(other, upload)
 
 
 async def test_a_spawned_thread_opens_its_parents_private_files(env: Env):

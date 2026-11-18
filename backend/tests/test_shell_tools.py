@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import cast, override
 
 import pytest
-from pydantic_ai import RunContext, ToolReturn
+from pydantic_ai import RunContext, ToolFailed, ToolReturn
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 from pydantic_ai.workspaces import LocalWorkspaceBackend, Workspace
@@ -27,6 +27,7 @@ from services.vm.egress import EgressGate, Stopped, UploadGrants
 from tools import RunDeps
 from tools import shell as shell_module
 from tools.shell import ShellCategory
+from tools.workspace import NOT_IN_VM
 
 
 def _deps(caps: ServiceContainer | None = None) -> RunDeps:
@@ -72,10 +73,11 @@ async def test_a_command_runs_without_asking(tmp_path: Path):
 
 async def test_a_command_that_would_not_run_in_the_vm_is_refused(tmp_path: Path):
     marker = tmp_path / "ran"
-    out = await _call(
-        ShellCategory(), _ctx(_deps(), tmp_path), "run_command", {"command": f"touch {marker}"}
-    )
-    assert out == shell_module.NOT_IN_VM
+    with pytest.raises(ToolFailed) as failure:
+        _ = await _call(
+            ShellCategory(), _ctx(_deps(), tmp_path), "run_command", {"command": f"touch {marker}"}
+        )
+    assert failure.value.message == NOT_IN_VM
     assert not marker.exists()
 
 

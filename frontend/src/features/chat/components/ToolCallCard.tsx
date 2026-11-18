@@ -59,8 +59,8 @@ const ELAPSED_WIDTH = "min-w-[6ch]";
  *  are the two states that must interrupt; OK and Running are ambient, already
  *  said by the glyph and the trunk, and a row that announces its own success on
  *  every line is a row that has stopped meaning anything. Colour is never the
- *  sole carrier of the failure either (§12) — the word "Failed" is there beside
- *  the alert-toned glyph.
+ *  sole carrier of the failure either (§12) — the word ("Failed", "Denied") is
+ *  there beside the alert-toned glyph.
  *
  *  `open` makes expand/collapse controlled (expand-all/collapse-all); when
  *  undefined the card keeps its default behavior (auto-open on a platform error).
@@ -150,7 +150,11 @@ export function ToolCallCard(props: {
             </Text>
             <Show when={props.tool.status === "error"}>
               <StatusFlag status="alert">
-                {props.tool.platform ? "Platform error" : "Failed"}
+                {props.tool.denied
+                  ? "Denied"
+                  : props.tool.platform
+                    ? "Platform error"
+                    : "Failed"}
               </StatusFlag>
             </Show>
             {/* Running has no visible word by design — the trunk's light and the

@@ -34,6 +34,7 @@ from pydantic_ai import (
     AbstractToolset,
     RunContext,
     Tool,
+    ToolFailed,
     ToolReturn,
     ToolsetTool,
     WrapperToolset,
@@ -62,6 +63,7 @@ from services.revisions import unified_patch
 from .briefing import with_brief
 from .deps import RunDeps
 from .describe import registered_tools
+from .failures import refused
 from .harness_events import attributable
 from .home import (
     change_log,
@@ -76,7 +78,7 @@ from .home_workspace import home_workspace
 from .limits import READ_PAGE_CHARS
 from .run_home import home_of
 from .spill import UNTRUSTED_SUFFIX, is_untrusted_spill
-from .workspace import unavailable
+from .workspace import no_workspace
 
 #: The tools this category offers, by their bare names.
 FILE_TOOLS = ("read_file", "write_file", "edit_file", "grep", "list_files")
@@ -101,14 +103,22 @@ _WALKS = frozenset({"list_files", "grep"})
 _HERE = frozenset({"", ".", "./"})
 
 
-def _delegate_read_only(place: str) -> str:
-    return render_tool_error(
+def _delegate_read_only(place: str) -> ToolFailed:
+    return refused(
         f"{place} is read-only to you",
         hints=[
             "you may write what the agent that spawned you may, and it cannot write here "
             + "either; finish what you can and say in your report what needs writing, so "
             + "it can ask the operator"
         ],
+    )
+
+
+def _worktree_busy(exc: WorktreeBusyError) -> ToolFailed:
+    return refused(
+        "this project's worktree is in use by another conversation",
+        cause=str(exc),
+        hints=["carry on with other work and tell the operator it is waiting on that conversation"],
     )
 
 
@@ -133,9 +143,9 @@ class _HomeFiles(WrapperToolset[RunDeps]):
         try:
             home = await resolve_run_home(ctx.deps)
         except WorktreeBusyError as exc:
-            return str(exc)
+            raise _worktree_busy(exc) from exc
         if home is None:
-            return unavailable(ctx.deps)
+            raise no_workspace(ctx.deps)
         tool_args = await _in_home_terms(ctx.deps, name, tool_args, home)
         path = tool_args.get("path")
         if (
@@ -143,7 +153,7 @@ class _HomeFiles(WrapperToolset[RunDeps]):
             and permission_level(ctx.deps.permission) == "plan"
             and path != PLAN_PATH
         ):
-            return render_tool_error(
+            raise refused(
                 "in plan mode the one file you write is the plan",
                 hints=[f"write the plan to {PLAN_PATH}, then call plan_submit"],
             )
@@ -164,19 +174,14 @@ class _HomeFiles(WrapperToolset[RunDeps]):
                 return wrap_untrusted(str(result), source="saved tool output")
             return result
         if name in WRITE_TOOLS and isinstance(path, str):
-            refusal, leased = await _clear_write(ctx, home, path)
-            if refusal is not None:
-                return refusal
-            if leased:
+            if await _clear_write(ctx, home, path):
                 # The lease is on the run's memo, which the workspace reads its home from.
                 home = await resolve_run_home(ctx.deps) or home
         located = home.locate(path) if isinstance(path, str) else None
         reads = ctx.deps.caps.get_optional(FileReads)
         where = (located[0].root, located[1]) if located is not None and located[1] else None
         if reads is not None and where is not None and name in WRITE_TOOLS:
-            refusal, current = await _unseen(reads, reads_key(ctx.deps), *where, str(path))
-            if refusal is not None:
-                return refusal
+            current = await _unseen(reads, reads_key(ctx.deps), *where, str(path))
             if current is not None and tool_args.get("expected_hash") is None:
                 # The harness checks it again just before writing, so a change made while
                 # this call is in flight is refused too.
@@ -285,35 +290,28 @@ def _is_fenced(mount: Mount, rel: str) -> bool:
     return mount.place == SESSION and is_untrusted_spill(rel)
 
 
-async def _unseen(
-    reads: FileReads, key: str, root: Path, rel: str, path: str
-) -> tuple[str | None, str | None]:
-    """A refusal for a write over a file the agent hasn't seen as it is now, else the
-    file's current hash, or None for one that doesn't exist yet or that a link reaches,
-    whose containment the home backend checks."""
+async def _unseen(reads: FileReads, key: str, root: Path, rel: str, path: str) -> str | None:
+    """The hash of the file a write would replace, or None for one that doesn't exist yet
+    or that a link reaches, whose containment the home backend checks. Refuses the write
+    when the agent hasn't seen the file as it is now: a refusal spends no retry budget, so
+    a file the operator keeps changing cannot strand the model on read-then-edit."""
     found = await asyncio.to_thread(read_within, root, rel)
     if found is None:
-        return None, None
+        return None
     data, _ = found
     seen = reads.last(key, root / rel)
     if seen is None:
-        return (
-            render_tool_error(
-                f"{path} has not been read in this conversation",
-                hints=["read it with files_read_file, then make the change"],
-            ),
-            None,
+        raise refused(
+            f"{path} has not been read in this conversation",
+            hints=["read it with files_read_file, then make the change"],
         )
     current = content_hash(data)
     if seen.stale or seen.hash != current:
-        return (
-            render_tool_error(
-                f"{path} changed since you last read it",
-                hints=["the operator or a command changed it; read it again, then edit"],
-            ),
-            None,
+        raise refused(
+            f"{path} changed since you last read it",
+            hints=["the operator or a command changed it; read it again, then edit"],
         )
-    return None, current
+    return current
 
 
 async def _record_seen(
@@ -432,16 +430,14 @@ def _spelled(text: str, *, cwd: str) -> str:
     return absolute(text, cwd=cwd)
 
 
-async def _clear_write(
-    ctx: RunContext[RunDeps], home: RunHome, path: str
-) -> tuple[str | None, bool]:
+async def _clear_write(ctx: RunContext[RunDeps], home: RunHome, path: str) -> bool:
     """Ask before a write into a place the thread may only read; lease it once approved.
-    Returns the refusal, if any, and whether a lease was taken."""
+    Returns whether a lease was taken."""
     place = home.place_of(path) or await unmounted_project(ctx.deps, home, path)
     if place is None or home.writable(place):
-        return None, False
+        return False
     if not may_lease(ctx.deps):
-        return _delegate_read_only(place.path), False
+        raise _delegate_read_only(place.path)
     if not ctx.tool_call_approved:
         # The lease is the standing approval, for this place alone; a grant on the tool
         # would cover writes to every other place too.
@@ -452,8 +448,8 @@ async def _clear_write(
         _ = await lease(ctx.deps, home, place)
     except WorktreeBusyError as exc:
         # The lease stands, as the operator approved it; the remount waits for the worktree.
-        return str(exc), False
-    return None, True
+        raise _worktree_busy(exc) from exc
+    return True
 
 
 def files_toolset() -> AbstractToolset[RunDeps]:

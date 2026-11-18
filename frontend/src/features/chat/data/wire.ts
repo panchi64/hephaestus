@@ -90,6 +90,8 @@ export interface ToolCallDTO {
   parent_tool_call_id?: string | null;
   /** The failure was the platform's own fault. Absent from older backends. */
   platform?: boolean;
+  /** The operator or the permission level refused the call. Absent from older backends. */
+  denied?: boolean;
 }
 
 /** An inline View chip re-attached to the message that minted it, by version id. */

@@ -10,25 +10,28 @@ plain-language ``reason`` that rides onto the approval prompt, so the operator j
 a credential is wanted without reconstructing it from the conversation.
 
 Thin, like every tool: the lock, the key, and the sealing live in ``services/secret_vault``.
-A locked vault is reported back as a fact the model can act on (ask the operator to unlock),
-not raised — the model retrying cannot open a lock only the operator can.
+A locked vault is a failure the model can act on (ask the operator to unlock), not a retry
+— the model retrying cannot open a lock only the operator can.
 """
 
 from __future__ import annotations
 
-from pydantic_ai import FunctionToolset, RunContext
+from pydantic_ai import FunctionToolset, ModelRetry, RunContext, ToolFailed
 
+from core.diagnostics import UNAVAILABLE_CODE, render_tool_error
 from core.exceptions import NotFoundError
 from services.secret_vault import SecretEntryView, SecretVaultLocked, SecretVaultService
 
 from .deps import RunDeps
+from .failures import unavailable
 
-_UNAVAILABLE = (
-    "The password vault is not available in this session, so stored credentials cannot be read."
-)
-_LOCKED = (
-    "The password vault is locked. Only the operator can unlock it — ask them to "
-    "open it before trying again."
+_UNAVAILABLE = "the password vault is unavailable in this session"
+
+# Module-level so the prompt corpus (`devkit/prompts.py`) audits its wording.
+_LOCKED = render_tool_error(
+    "the password vault is locked",
+    hints=["only the operator can unlock it; ask them to open it"],
+    code=UNAVAILABLE_CODE,
 )
 
 
@@ -49,7 +52,7 @@ def vault_toolset() -> FunctionToolset[RunDeps]:
         given. Stops for the operator's approval.
 
         Use a secret only where the task needs it, such as signing in or configuring a
-        service, never in a reply or a file. When the vault is locked, the result says so;
+        service, never in a reply or a file. When the vault is locked, the call fails;
         only the operator can unlock it, so ask them rather than retrying.
 
         Args:
@@ -59,19 +62,24 @@ def vault_toolset() -> FunctionToolset[RunDeps]:
         del reason  # Read by the approval card from the call's arguments, not by this body.
         service = ctx.deps.caps.get_optional(SecretVaultService)
         if service is None:
-            return {"ok": False, "error": _UNAVAILABLE}
+            raise unavailable(_UNAVAILABLE, hints=["tell the operator the vault is out of reach"])
         if entry_id is None:
             try:
                 views = await service.list_entries(ctx.deps.owner_id)
-            except SecretVaultLocked:
-                return {"ok": False, "error": _LOCKED}
-            return {"ok": True, "entries": [_summary(v) for v in views]}
+            except SecretVaultLocked as exc:
+                raise ToolFailed(_LOCKED) from exc
+            return {"entries": [_summary(v) for v in views]}
         try:
             view = await service.get(ctx.deps.owner_id, entry_id)
-        except SecretVaultLocked:
-            return {"ok": False, "error": _LOCKED}
-        except NotFoundError:
-            return {"ok": False, "error": f"No vault entry with id {entry_id!r}."}
-        return {"ok": True, "entry": {**_summary(view), "password": view.password}}
+        except SecretVaultLocked as exc:
+            raise ToolFailed(_LOCKED) from exc
+        except NotFoundError as exc:
+            raise ModelRetry(
+                render_tool_error(
+                    f"no vault entry with id {entry_id!r}",
+                    hints=["call `vault_get` without `entry_id` for the ids that exist"],
+                )
+            ) from exc
+        return {"entry": {**_summary(view), "password": view.password}}
 
     return toolset

@@ -13,7 +13,7 @@ conversation's session folder as a new version (the version's *code*, via
 
 Every version is one ``view.snapshot`` event carrying its preview descriptor; the
 session tree behind it is the comparable, diffable code. If the VM or the version store
-isn't wired into the run, the tool says so rather than failing.
+isn't wired into the run, the call fails as unavailable.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from pydantic_ai import FunctionToolset, ModelRetry, RunContext
+from pydantic_ai import FunctionToolset, ModelRetry, RunContext, ToolFailed
 from pydantic_ai.workspaces import WorkspaceUnavailableError
 
 from core.diagnostics import render_tool_error
@@ -35,9 +35,17 @@ from services.workspace_history import SnapshotView, WorkspaceHistoryStore, form
 
 from .deps import RunDeps
 from .emit import RunEventEmitted
+from .failures import WorkspaceFailure, failed, unavailable
 from .home_workspace import run_machine
 
 logger = logging.getLogger(__name__)
+
+
+def _no_live_view() -> ToolFailed:
+    return unavailable(
+        "the live view is unavailable: your computer is not available right now",
+        hints=["tell the operator your computer is unavailable"],
+    )
 
 
 async def _capture_version(
@@ -88,11 +96,11 @@ async def _show_file(ctx: RunContext[RunDeps], file: str, title: str | None) -> 
     store = ctx.deps.caps.get_optional(ArtifactStore)
     history = ctx.deps.caps.get_optional(WorkspaceHistoryStore)
     if scratch is None or store is None or history is None:
-        return "The view is unavailable."
+        raise unavailable("the view is not available in this run")
     try:
         content = scratch.acquire(ctx.deps.scratch_key).read_file(file)
     except (SandboxError, OSError) as exc:
-        return f"Could not read {file!r}: {exc}"
+        raise failed(f"could not read {file!r}", cause=str(exc)) from exc
     artifact = await store.publish(
         ctx.deps.owner_id,
         ctx.deps.scratch_key,
@@ -126,7 +134,7 @@ async def _show_live(
     of the workspace, so the head's code is recorded and comparable like any other."""
     previews = ctx.deps.caps.get_optional(Previews)
     if previews is None:
-        return "The live view is unavailable — your computer isn't available right now."
+        raise _no_live_view()
     if port is None:
         raise ModelRetry(
             render_tool_error(
@@ -144,8 +152,10 @@ async def _show_live(
             port=port,
             rules=rules,
         )
+    except WorkspaceFailure as exc:
+        raise exc.failure from exc
     except (VMError, WorkspaceUnavailableError) as exc:
-        return f"The live server did not start: {exc}"
+        raise failed("the live server did not start", cause=str(exc)) from exc
     # Announce the running head first — point the iframe at the entry path so a static
     # server whose root would list the directory (`python -m http.server` with no
     # `index.html`) renders the page instead.
@@ -220,8 +230,8 @@ def view_toolset() -> FunctionToolset[RunDeps]:
         - `stop=true`: stops the live server, when the operator is done with it or asks.
           The saved versions stay. A new `serve` replaces a running server on its own.
 
-        Returns a short confirmation, or the reason it could not show the result: a
-        missing file, or the server's own log when it exited without serving.
+        Returns a short confirmation, or fails with the reason it could not show the
+        result: a missing file, or the server's own log when it exited without serving.
 
         Args:
             title: A short label for this version, shown in the View.
@@ -254,7 +264,7 @@ def view_toolset() -> FunctionToolset[RunDeps]:
 async def _stop_live(ctx: RunContext[RunDeps]) -> str:
     previews = ctx.deps.caps.get_optional(Previews)
     if previews is None:
-        return "The live view is unavailable — your computer isn't available right now."
+        raise _no_live_view()
     await previews.stop(ctx.deps.workspace_key)
     _ = await ctx.emit(RunEventEmitted(body=ViewLiveStopped(conversation_id=ctx.deps.scratch_key)))
     return "Stopped the live view."

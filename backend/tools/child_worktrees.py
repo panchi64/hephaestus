@@ -22,10 +22,9 @@ from services.projects.worktree import WorktreeBusyError, WorktreeManager
 from services.subagents import ChildWorktree, SubagentLauncher, SubagentUnavailableError
 
 from .deps import RunDeps
+from .failures import failed, refused, unavailable
 from .home import change_log, checkpoint, resolve_run_home
 from .workspace import resolve_run_workspace
-
-_UNAVAILABLE = "Worktrees are unavailable in this deployment."
 
 
 async def worktree_paths(ctx: RunContext[RunDeps]) -> dict[str, dict[str, str]]:
@@ -54,10 +53,7 @@ async def worktree_paths(ctx: RunContext[RunDeps]) -> dict[str, dict[str, str]]:
 async def merge_child(ctx: RunContext[RunDeps], name: str) -> dict[str, object]:
     """Land a sub-agent's worktree where this thread works, and retire it."""
     child = await _settled_child(ctx, name)
-    worktrees = ctx.deps.caps.get_optional(WorktreeManager)
-    projects = ctx.deps.caps.get_optional(ProjectStore)
-    if worktrees is None or projects is None:
-        return {"merged": False, "detail": _UNAVAILABLE}
+    worktrees, projects = _worktree_services(ctx)
     project = await projects.get(ctx.deps.owner_id, child.project_id)
     root = Path(project.root_path)
     try:
@@ -73,18 +69,28 @@ async def merge_child(ctx: RunContext[RunDeps], name: str) -> dict[str, object]:
                 hints=["its worktree is untouched; fix the cause there and merge again"],
             )
         ) from exc
-    if report.merged:
-        ctx.deps.home = None
-    return _merged(child, report, into)
+    if not report.merged:
+        raise failed(
+            f"`{child.handle}`'s changes clash with {into}",
+            cause="these files changed on both sides: " + ", ".join(report.conflicts),
+            hints=[
+                "nothing was changed; edit its worktree to match yours, then merge again",
+                "or make the change yourself and agents_discard it",
+            ],
+        )
+    ctx.deps.home = None
+    return {
+        "name": child.handle,
+        "into": into,
+        "files": report.files,
+        "deleted": report.deleted,
+    }
 
 
 async def discard_child(ctx: RunContext[RunDeps], name: str) -> dict[str, object]:
     """Throw a sub-agent's worktree and branch away."""
     child = await _settled_child(ctx, name)
-    worktrees = ctx.deps.caps.get_optional(WorktreeManager)
-    projects = ctx.deps.caps.get_optional(ProjectStore)
-    if worktrees is None or projects is None:
-        return {"discarded": False, "detail": _UNAVAILABLE}
+    worktrees, projects = _worktree_services(ctx)
     project = await projects.get(ctx.deps.owner_id, child.project_id)
     await worktrees.discard_child(
         project_id=child.project_id,
@@ -93,26 +99,31 @@ async def discard_child(ctx: RunContext[RunDeps], name: str) -> dict[str, object
         delegation_id=child.delegation_id,
     )
     ctx.deps.home = None
-    return {"discarded": True, "name": child.handle, "branch": child.branch}
+    return {"name": child.handle, "branch": child.branch}
+
+
+def _worktree_services(ctx: RunContext[RunDeps]) -> tuple[WorktreeManager, ProjectStore]:
+    worktrees = ctx.deps.caps.get_optional(WorktreeManager)
+    projects = ctx.deps.caps.get_optional(ProjectStore)
+    if worktrees is None or projects is None:
+        raise unavailable("worktrees are unavailable in this deployment")
+    return worktrees, projects
 
 
 async def _settled_child(ctx: RunContext[RunDeps], name: str) -> ChildWorktree:
     """The sub-agent's open worktree, once it has stopped writing to it."""
     launcher = ctx.deps.caps.get_optional(SubagentLauncher)
     if launcher is None:
-        raise ModelRetry(
-            render_tool_error(
-                "delegation is unavailable in this deployment",
-                hints=["work in the project yourself; there is no sub-agent to merge"],
-            )
+        raise unavailable(
+            "delegation is unavailable in this deployment",
+            hints=["work in the project yourself; there is no sub-agent to merge"],
         )
     conversation_id = ctx.deps.conversation_id or ""
     try:
         child = await launcher.worktree(ctx.deps.owner_id, conversation_id, name)
         view = await launcher.read(ctx.deps.owner_id, conversation_id, name)
     except SubagentUnavailableError as exc:
-        hints = ["call agents_list for your agents and their worktrees"]
-        raise ModelRetry(render_tool_error(str(exc), hints=hints)) from exc
+        raise exc.for_tool() from exc
     if view.status == "blocked":
         raise ModelRetry(
             render_tool_error(
@@ -160,11 +171,9 @@ async def _apply_to_checkout(
     home = await resolve_run_home(ctx.deps)
     mount = home.mount(place) if home is not None and slug else None
     if mount is None or not mount.writable:
-        raise ModelRetry(
-            render_tool_error(
-                f"{place.path} is read-only to you, so `{child.handle}`'s work cannot land there",
-                hints=["its worktree stays open; say in your answer what it holds"],
-            )
+        raise refused(
+            f"{place.path} is read-only to you, so `{child.handle}`'s work cannot land there",
+            hints=["its worktree stays open; say in your answer what it holds"],
         )
     changed = await worktrees.child_changes(
         project_id=child.project_id,
@@ -188,27 +197,3 @@ async def _apply_to_checkout(
     if log is not None:
         await log.after(mount, paths)
     return report, place.path
-
-
-def _merged(child: ChildWorktree, report: MergeReport, into: str) -> dict[str, object]:
-    if not report.merged:
-        return {
-            "merged": False,
-            "name": child.handle,
-            "conflicts": report.conflicts,
-            "detail": render_tool_error(
-                f"`{child.handle}`'s changes clash with {into}",
-                cause="these files changed on both sides: " + ", ".join(report.conflicts),
-                hints=[
-                    "nothing was changed; edit its worktree to match yours, then merge again",
-                    "or make the change yourself and agents_discard it",
-                ],
-            ),
-        }
-    return {
-        "merged": True,
-        "name": child.handle,
-        "into": into,
-        "files": report.files,
-        "deleted": report.deleted,
-    }

@@ -19,6 +19,7 @@ from runs.lanes import is_attended
 from services.subagents import FiledReport, SubagentLauncher, SubagentUnavailableError
 
 from .deps import RunDeps
+from .failures import refused, unavailable
 
 #: The tool's namespaced name, which the enabled gate offers to spawned threads alone.
 REPORT_TOOL = "subagent_report"
@@ -46,10 +47,10 @@ def report_toolset() -> AbstractToolset[RunDeps]:
         For `failed`, say what broke and what you tried.
         """
         if ctx.deps.reported:
-            return {
-                "filed": False,
-                "detail": "Your report is already filed, and a turn carries one.",
-            }
+            raise refused(
+                "your report is already filed, and a turn carries one",
+                hints=["end your turn"],
+            )
         text = report.strip()
         if not text:
             raise ModelRetry(
@@ -60,7 +61,10 @@ def report_toolset() -> AbstractToolset[RunDeps]:
             )
         launcher = ctx.deps.caps.get_optional(SubagentLauncher)
         if launcher is None:
-            return {"filed": False, "detail": "Delegation is unavailable in this deployment."}
+            raise unavailable(
+                "delegation is unavailable in this deployment",
+                hints=["give your report as your final answer instead"],
+            )
         # Claimed before the await, so parallel calls in one response cannot both file.
         ctx.deps.reported = True
         parent: str | None = None
@@ -72,11 +76,10 @@ def report_toolset() -> AbstractToolset[RunDeps]:
                 FiledReport(status=status, text=text),
             )
         except SubagentUnavailableError as exc:
-            return {"filed": False, "detail": str(exc)}
+            raise exc.for_tool() from exc
         finally:
             ctx.deps.reported = parent is not None
         return {
-            "filed": True,
             "to": parent,
             "detail": "It reaches them when this turn ends; nobody reads this thread.",
         }

@@ -19,7 +19,8 @@ concurrent calls in one turn both pass it and both hit the network. So
 synchronously and hand it back, and a caller whose call then failed returns it with
 :meth:`DedupeSets.release` — a search that errored or a page that refused to render was
 never actually read, and keeping its key would tell the model it has evidence it does not
-have.
+have. A key a ``run_code`` script claimed is handed back the same way when the script
+fails, because its results then never reached the model.
 
 This began as the deep-research pipeline's own bookkeeping, where one orchestrator owned
 the whole gathering loop. Gathering is now something any thread does through the ordinary
@@ -72,23 +73,39 @@ class DedupeSets:
     """Run-wide seen-keys for searches and URLs."""
 
     seen: set[str] = field(default_factory=set)
+    #: Keys claimed inside a ``run_code`` script, by the script's call id, until its
+    #: result reaches the model (:meth:`settle_script`).
+    held: dict[str, set[str]] = field(default_factory=dict)
 
-    def claim_search(self, query: str, *, limit: int, time_range: str | None) -> str | None:
+    def claim_search(
+        self, query: str, *, limit: int, time_range: str | None, script: str | None = None
+    ) -> str | None:
         """Take the key for this search, returning it the first time and None when it is
         already taken (or the query is blank). Hand the key back to :meth:`release` if the
         search then didn't happen."""
-        return self._claim(search_key(query, limit=limit, time_range=time_range))
+        return self._claim(search_key(query, limit=limit, time_range=time_range), script)
 
-    def claim_url(self, url: str) -> str | None:
+    def claim_url(self, url: str, *, script: str | None = None) -> str | None:
         """Take the key for this URL — :meth:`claim_search` for a page."""
-        return self._claim(canonicalize_url(url))
+        return self._claim(canonicalize_url(url), script)
 
     def release(self, key: str) -> None:
         """Return a claimed key, so the read that never happened can be tried again."""
         self.seen.discard(key)
+        for keys in self.held.values():
+            keys.discard(key)
 
-    def _claim(self, key: str) -> str | None:
+    def settle_script(self, script: str, *, delivered: bool) -> None:
+        """Stop holding the keys ``script`` claimed; a script whose result never reached
+        the model hands them back, since the model never read what they fetched."""
+        keys = self.held.pop(script, set())
+        if not delivered:
+            self.seen -= keys
+
+    def _claim(self, key: str, script: str | None) -> str | None:
         if not key or key in self.seen:
             return None
         self.seen.add(key)
+        if script is not None:
+            self.held.setdefault(script, set()).add(key)
         return key

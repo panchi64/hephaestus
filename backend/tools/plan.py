@@ -35,9 +35,10 @@ be held by is the one it exists to end.
 
 from __future__ import annotations
 
-from pydantic_ai import FunctionToolset, RunContext
+from pydantic_ai import FunctionToolset, ModelRetry, RunContext
 from pydantic_ai.exceptions import ApprovalRequired
 
+from core.diagnostics import render_tool_error
 from runs.lanes import is_attended
 from services.home.paths import SESSION
 from services.permissions import stricter_permission
@@ -46,6 +47,7 @@ from services.plan_mode import ACTING_LEVEL, PLAN_SUBMIT_TOOL, PLANNING_LEVEL, P
 from services.task_list import seeded_task_id
 
 from .deps import RunDeps
+from .failures import failed, unavailable
 from .home import resolve_run_home
 
 
@@ -59,37 +61,28 @@ def render_plan(plan: Plan) -> str:
 #: from inside the call, which no amount of inspection can discover.
 GATED_TOOLS: frozenset[str] = frozenset({PLAN_SUBMIT_TOOL})
 
-#: What a tool here returns when plan mode is not wired (a stateless run, or a turn with no
-#: conversation to key on). Plan mode is a property of a thread; a run without one cannot
-#: enter it, and saying so plainly is better than a park nobody can answer.
+#: Why a tool here fails when plan mode is not wired (a stateless run, or a turn with no
+#: conversation to key on). Plan mode belongs to a thread, and a park nobody can answer
+#: is worse than a failure.
 NO_THREAD = (
-    "Plan mode is not available in this run — it belongs to a conversation, and this "
-    "one has none. Carry on and decide with your best judgment."
+    "plan mode is not available in this run: it belongs to a conversation, and this one has none"
 )
 
-#: What a turn that tries to plan in a run nobody is watching gets back instead of
-#: stranding itself. Belt-and-braces, exactly as ``tools/ask.py`` is for its question:
-#: ``services/tool_policy.ATTENDED_ONLY_TOOLS`` withholds both tools from those runs, so
-#: this should be unreachable — but "unreachable" and "hangs the run until the process
-#: restarts" are too far apart to leave to one gate. Worse here than for a question, in
-#: fact: ``plan_enter`` also takes away every tool the run could have finished with.
-NO_OPERATOR = (
-    "No operator is available to approve a plan in this run (it is running unattended). "
-    "Carry the work out directly, and say what you assumed."
-)
+#: Why a turn that tries to plan in a run nobody is watching fails instead of stranding
+#: itself. ``services/tool_policy.ATTENDED_ONLY_TOOLS`` withholds both tools from those
+#: runs, so this is unreachable; a hung run is too costly to leave to one gate, and
+#: ``plan_enter`` would also take away every tool the run could have finished with.
+NO_OPERATOR = "no operator is available to approve a plan in this run, which is running unattended"
 
-#: What a submission that could not be stored gets back instead of parking on it. The
-#: operator would be asked to approve a document the panel cannot show them — the store is
-#: also what the panel reads on a reload — so there is nothing to decide about.
-NO_SESSION = (
-    "A plan is submitted from the session folder, which this run lacks. Carry the work "
-    "out directly, and say what you assumed."
-)
+#: A submission is read from the session folder; without one there is nothing the panel
+#: can show the operator, so nothing to decide about.
+NO_SESSION = "a plan is submitted from the session folder, which this run lacks"
 
-NO_RECORD = (
-    "This plan could not be stored, so it cannot be put to the operator (the vault is "
-    "locked). Ask them to unlock it, then submit again."
-)
+#: The store is also what the panel reads on a reload, so a plan that was not stored
+#: cannot be put to the operator.
+NO_RECORD = "this plan could not be stored, so it cannot be put to the operator"
+
+_CARRY_ON = "carry the work out directly, and say what you assumed"
 
 
 ENTERED = (
@@ -127,20 +120,28 @@ def retarget(ctx: RunContext[RunDeps], level: str) -> None:
     ctx.deps.permission = stricter_permission(level, ctx.deps.permission_ceiling or level)
 
 
-async def _plan_file(deps: RunDeps) -> PlanText | str:
-    """The plan the agent wrote, or what to tell it when there is none to submit."""
+async def _plan_file(deps: RunDeps) -> PlanText:
+    """The plan the agent wrote; raises what to tell it when there is none to submit."""
     home = await resolve_run_home(deps)
     if home is None or home.mount(SESSION) is None:
-        return NO_SESSION
+        raise unavailable(NO_SESSION, hints=[_CARRY_ON])
     try:
         data = await home.backend.read_bytes(PLAN_PATH)
-    except FileNotFoundError:
-        return f"There is no plan at {PLAN_PATH} yet. Write it there, then submit."
+    except FileNotFoundError as exc:
+        raise ModelRetry(
+            render_tool_error(
+                f"there is no plan at {PLAN_PATH} yet", hints=["write it there, then submit"]
+            )
+        ) from exc
     except (OSError, ValueError) as exc:
-        return f"The plan at {PLAN_PATH} could not be read: {exc}"
+        raise failed(f"the plan at {PLAN_PATH} could not be read", cause=str(exc)) from exc
     parsed = parse_plan(data.decode("utf-8", errors="replace"))
     if parsed is None:
-        return f"{PLAN_PATH} needs {PLAN_SHAPE}. Fix it, then submit again."
+        raise ModelRetry(
+            render_tool_error(
+                f"{PLAN_PATH} is not shaped as a plan", hints=[f"it needs {PLAN_SHAPE}"]
+            )
+        )
     return parsed
 
 
@@ -167,9 +168,9 @@ def plan_toolset() -> FunctionToolset[RunDeps]:
         plans = ctx.deps.caps.get_optional(PlanMode)
         conversation_id = ctx.deps.conversation_id
         if plans is None or conversation_id is None:
-            return NO_THREAD
+            raise unavailable(NO_THREAD, hints=["carry on and decide with your best judgment"])
         if _unattended(ctx):
-            return NO_OPERATOR
+            raise unavailable(NO_OPERATOR, hints=[_CARRY_ON])
         _ = await plans.enter(conversation_id, reason=reason, run=ctx.deps.run)
         retarget(ctx, PLANNING_LEVEL)
         return ENTERED
@@ -195,14 +196,12 @@ def plan_toolset() -> FunctionToolset[RunDeps]:
         plans = ctx.deps.caps.get_optional(PlanMode)
         conversation_id = ctx.deps.conversation_id
         if plans is None or conversation_id is None:
-            return NO_THREAD
+            raise unavailable(NO_THREAD, hints=["carry on and decide with your best judgment"])
         if _unattended(ctx):
-            return NO_OPERATOR
+            raise unavailable(NO_OPERATOR, hints=[_CARRY_ON])
         owner_id = ctx.deps.run.owner_id
         if not ctx.tool_call_approved:
             written = await _plan_file(ctx.deps)
-            if isinstance(written, str):
-                return written
             # Record and announce first, *then* park: the panel renders the plan the
             # operator is being asked about, and it has to exist before they are asked.
             recorded = await plans.submit(
@@ -218,7 +217,11 @@ def plan_toolset() -> FunctionToolset[RunDeps]:
                 # anyway would put the turn in front of an operator with no plan on screen
                 # to read — the panel would say there is none while the dock pointed at it
                 # — and leave Stop as the only way out. Say so instead.
-                return NO_RECORD
+                raise unavailable(
+                    NO_RECORD,
+                    cause="the vault is locked",
+                    hints=["ask the operator to unlock it, then submit again"],
+                )
             raise ApprovalRequired()
         plan, level = await plans.approve(owner_id, conversation_id, run=ctx.deps.run)
         retarget(ctx, ACTING_LEVEL)

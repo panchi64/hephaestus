@@ -11,9 +11,11 @@ from agent import ParkedTurn, build_chat_orchestrator, build_resume_orchestrator
 from core.container import ServiceContainer
 from core.db import init_db, make_engine
 from core.vault import Vault
-from runs import ApprovalRequired, Run, RunRegistry, RunStatus, ToolCompleted
+from runs import ApprovalRequired, Run, RunRegistry, RunStatus, ToolCompleted, ToolFailed
 from services.secret_vault import SecretVaultService
 from tools.vault import vault_toolset
+
+from ._helpers import bodies_of
 
 OWNER = "operator"
 PASSPHRASE = "vault-passphrase"
@@ -74,6 +76,10 @@ def _results(run: Run) -> list[str]:
     return [str(e.body.result) for e in run.stream.replay() if isinstance(e.body, ToolCompleted)]
 
 
+def _failures(run: Run) -> list[str]:
+    return [body.error for body in bodies_of(run, ToolFailed)]
+
+
 async def test_every_vault_tool_is_statically_approval_gated():
     # The marking is a property of the toolset itself — no run, no deps, no condition.
     tools = vault_toolset().tools
@@ -125,7 +131,8 @@ async def test_without_the_capability_the_tools_report_it_absent():
     run = await _run_tool(reg, None, "get")
 
     await _resume(reg, run, None, ToolApproved())
-    assert any("not available" in result for result in _results(run))
+    [failure] = _failures(run)
+    assert failure.startswith("error[unavailable]: the password vault is unavailable")
 
 
 async def test_an_approved_read_still_meets_the_vaults_own_lock(tmp_path: Path):
@@ -136,5 +143,7 @@ async def test_an_approved_read_still_meets_the_vaults_own_lock(tmp_path: Path):
 
     await _resume(reg, run, service, ToolApproved())
     # Approval is not a key: the operator's lock still stands behind it.
-    assert any("locked" in result for result in _results(run))
+    [failure] = _failures(run)
+    assert failure.startswith("error[unavailable]: the password vault is locked")
+    assert "Production DB" not in failure
     assert all("Production DB" not in result for result in _results(run))

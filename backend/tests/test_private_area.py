@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from pydantic_ai import ModelRetry, RunContext
+from pydantic_ai import ModelRetry, RunContext, ToolFailed
 from pydantic_ai.exceptions import ApprovalRequired
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
@@ -328,8 +328,8 @@ async def test_a_locked_area_leaves_no_trace_in_recall(env: Env):
     env.area.lock()
     results = await env.search("taxes owed", ["conversations", "summaries", "reports"])
     assert results.hits == []
-    read = await env.read(f"surf-conversations:{chat}", "need the total")
-    assert isinstance(read, str) and read.startswith("Nothing found")
+    with pytest.raises(ToolFailed, match="nothing could be opened"):
+        _ = await env.read(f"surf-conversations:{chat}", "need the total")
 
 
 async def test_an_open_area_shows_only_a_placeholder(env: Env):
@@ -366,8 +366,8 @@ async def test_an_approval_landing_after_relock_reads_nothing(env: Env):
     await env.area.set_pin(OWNER, PIN)
     chat = await _private_material(env)
     env.area.lock()
-    read = await env.read(f"surf-conversations:{chat}", "the total", approved=True)
-    assert isinstance(read, str) and read.startswith("Nothing found")
+    with pytest.raises(ToolFailed, match="nothing could be opened"):
+        _ = await env.read(f"surf-conversations:{chat}", "the total", approved=True)
 
 
 async def test_recall_without_the_area_shows_nothing_private(env: Env):
@@ -383,8 +383,8 @@ async def test_recall_without_the_area_shows_nothing_private(env: Env):
         ),
     )
     assert found.hits == []
-    read = cast(str, await tools["read"].function(ctx, f"surf-conversations:{chat}", "total"))
-    assert read.startswith("Nothing found")
+    with pytest.raises(ToolFailed, match="nothing could be opened"):
+        _ = cast(object, await tools["read"].function(ctx, f"surf-conversations:{chat}", "total"))
 
 
 # --- memory and notifications ------------------------------------------------------------

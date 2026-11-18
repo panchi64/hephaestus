@@ -1137,3 +1137,40 @@ async def test_web_fetch_tool_reaches_the_fetcher():
     assert len(citations) == 1
     assert citations[0].url == seen["url"]
     assert citations[0].title == "t"
+
+
+@pytest.mark.parametrize(
+    ("raised", "code"),
+    [
+        (SSRFError("private address"), "error[refused]: refused to fetch"),
+        (WebFetchError("timed out"), "error: could not read"),
+    ],
+)
+async def test_a_url_that_cannot_be_fetched_fails_the_call(raised: Exception, code: str):
+    from pydantic_ai.models.test import TestModel
+
+    from agent import build_chat_orchestrator
+    from core.container import ServiceContainer
+    from runs import RunRegistry
+    from services.webfetch import BrowserFetcher
+    from tools.search import web_toolset
+
+    class _FailingFetcher:
+        async def fetch(self, _owner_id: str, _url: str, **_kwargs: object) -> FetchedPage:
+            raise raised
+
+    caps = ServiceContainer()
+    caps.add(_FailingFetcher(), as_type=BrowserFetcher)
+    orch = build_chat_orchestrator(
+        "read it",
+        model=TestModel(call_tools=["web_fetch"]),
+        categories={"web": web_toolset()},
+        capabilities=caps,
+    )
+    run = RunRegistry().submit(kind="chat", owner_id=OWNER, orchestrator=orch)
+    _ = await run.wait()
+
+    failures = [e.body for e in run.stream.replay() if e.body.type == "tool.failed"]
+    assert len(failures) == 1
+    assert failures[0].error.startswith(code)
+    assert not [e for e in run.stream.replay() if e.body.type == "tool.completed"]

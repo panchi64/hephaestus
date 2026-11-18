@@ -351,7 +351,7 @@ async def test_a_message_to_an_agent_stopped_before_a_restart_is_neutral(
         with pytest.raises(SubagentUnavailableError) as refused:
             _ = await launcher_of(app).message("operator", root, "reader", "still there?")
 
-        assert "stopped, so nothing will read this." in str(refused.value)
+        assert str(refused.value) == "error: `reader` was stopped, so nothing will read this"
         assert "Spawn" not in str(refused.value)
         _ = await launcher_of(app).stop("operator", root, "reader")
         await settle_run(app, child.run_id)

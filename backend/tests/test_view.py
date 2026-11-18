@@ -25,7 +25,7 @@ from agent import stream_agent_run
 from core.container import ServiceContainer
 from core.db import init_db, make_engine
 from core.vault import Vault
-from runs import EventBody, Run, RunStream
+from runs import EventBody, Run, RunStream, ToolFailed
 from services.artifacts import ArtifactStore
 from services.home.scratch import ScratchDirs
 from services.vm import PreviewHandle, Previews, VMError
@@ -38,6 +38,7 @@ from services.workspace_history import (
     snapshot_id_from_result,
 )
 from tools import RunDeps, build_agent_toolsets
+from tools.failures import WorkspaceFailure, unavailable
 from tools.harness_events import harness_events_capability
 from tools.view import view_toolset
 
@@ -46,13 +47,20 @@ class FakeManager:
     """A real scratch folder holding canned files, and a duck-typed stand-in for
     ``Previews`` (which needs a machine) that records the live-head launches."""
 
-    def __init__(self, files: dict[str, bytes] | None = None, *, fail: bool = False) -> None:
+    def __init__(
+        self,
+        files: dict[str, bytes] | None = None,
+        *,
+        fail: bool = False,
+        raises: Exception | None = None,
+    ) -> None:
         self.scratch: ScratchDirs = ScratchDirs(Path(tempfile.mkdtemp()))
         folder = self.scratch.acquire("conv-1")
         _ = folder.ensure_workspace()
         for relpath, content in (files or {}).items():
             folder.write_file(relpath, content)
         self.fail: bool = fail
+        self.raises: Exception | None = raises
         self.started: list[tuple[str, tuple[str, ...], int]] = []
         self.stopped: list[str] = []
 
@@ -68,6 +76,8 @@ class FakeManager:
     ) -> PreviewHandle:
         del spec, working_dir, rules
         self.started.append((key, tuple(command), port))
+        if self.raises is not None:
+            raise self.raises
         if self.fail:
             raise VMError("address already in use")
         return PreviewHandle(
@@ -279,6 +289,16 @@ async def test_show_live_failure_feeds_back_without_event():
     await _drive(agent, run, deps, "serve it")
     assert "view.live" not in [b.type for b in _bodies(run)]
     assert manager.started  # it tried; the error went back to the model as text
+
+
+async def test_show_live_without_a_workspace_reports_that_failure_alone():
+    """A missing workspace is reported as its own diagnostic, not nested inside another."""
+    carried = unavailable("your computer is unavailable right now")
+    manager = FakeManager(raises=WorkspaceFailure(carried))
+    agent, run, deps = _run(_call_then_finish({"serve": ["x"], "port": 8000}), manager=manager)
+    await _drive(agent, run, deps, "serve it")
+    failure = next(b for b in _bodies(run) if isinstance(b, ToolFailed))
+    assert failure.error == carried.message
 
 
 class BrokenHistory:

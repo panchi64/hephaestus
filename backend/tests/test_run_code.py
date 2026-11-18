@@ -19,6 +19,7 @@ from pydantic_ai import (
     FunctionToolset,
     RunContext,
 )
+from pydantic_ai import ToolFailed as PydanticToolFailed
 from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart
 from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
@@ -29,17 +30,22 @@ from pydantic_ai.usage import RunUsage
 from agent import stream_agent_run
 from agent.code_mode import (
     NATIVE_ONLY,
+    UNCAUGHT_NOTE,
     CodeModeLimits,
+    call_directly_message,
     code_mode_capability,
     code_mode_limits,
 )
 from agent.factory import build_agent
 from core.config import Settings
+from core.container import ServiceContainer
 from runs import Run, RunStream, ToolCompleted, ToolFailed, ToolProgress, ToolStarted
 from services.conversation_view import ToolView, project_tree
 from services.permissions import PermissionLevel, blocked_message
+from services.search import SearchResults, SearchService
 from tools import RunDeps, build_agent_toolsets, core_categories
 from tools.code_mode_marks import RUN_CODE
+from tools.search import ALREADY_SEARCHED, web_toolset
 
 from ._json import s
 from .command_workspace import command_workspace
@@ -239,10 +245,13 @@ async def _drive(
     *,
     permission: PermissionLevel = "auto",
     limits: CodeModeLimits | None = None,
+    caps: ServiceContainer | None = None,
 ) -> tuple[Run, AgentRunResult[DeferredToolRequests | str], RunDeps]:
     agent = build_agent(model, categories=categories, code_mode=limits)
     run = _run()
-    deps = RunDeps(run=run, owner_id="operator", permission=permission)
+    deps = RunDeps(
+        run=run, owner_id="operator", permission=permission, caps=caps or ServiceContainer()
+    )
     async with agent.iter("go", deps=deps) as agent_run:
         await stream_agent_run(agent_run, run)
     assert agent_run.result is not None
@@ -255,8 +264,10 @@ def _frames(run: Run) -> list[ToolStarted | ToolCompleted | ToolFailed]:
     return [b for b in bodies if isinstance(b, ToolStarted | ToolCompleted | ToolFailed)]
 
 
-def _script_result(run: Run) -> ToolCompleted:
-    return next(f for f in _frames(run) if isinstance(f, ToolCompleted) and f.tool_call_id == "s")
+def _script_result(run: Run, call_id: str = "s") -> ToolCompleted:
+    return next(
+        f for f in _frames(run) if isinstance(f, ToolCompleted) and f.tool_call_id == call_id
+    )
 
 
 class TestAScriptsCalls:
@@ -347,7 +358,8 @@ class TestAScriptsCalls:
         assert calls == []
         failed = next(f for f in _frames(run) if isinstance(f, ToolFailed))
         assert failed.name == "x_launch"
-        assert "directly, outside `run_code`" in failed.error
+        assert failed.error == call_directly_message("x_launch")
+        assert failed.denied
 
     async def test_a_level_that_now_withholds_the_tool_says_so_rather_than_the_way_round(self):
         """At Plan a direct call is refused too, so "call it directly" would mislead the model."""
@@ -357,6 +369,7 @@ class TestAScriptsCalls:
         failed = next(f for f in _frames(run) if isinstance(f, ToolFailed))
         assert failed.name == "x_jot"
         assert failed.error == blocked_message("plan", "x_jot")
+        assert failed.denied
 
     async def test_a_call_deferred_for_someone_else_to_run_fails_with_the_way_round(self):
         """A deferred call can't be awaited in a script: it fails in place and its row settles."""
@@ -380,7 +393,9 @@ class TestAScriptsCalls:
         assert [f.type for f in nested] == ["tool.started", "tool.failed"]
         nested_failure = nested[1]
         assert isinstance(nested_failure, ToolFailed)
+        assert nested_failure.error.startswith("error[refused]:")
         assert "directly, outside `run_code`" in nested_failure.error
+        assert not nested_failure.denied
         assert "directly, outside `run_code`" in s(_result_of(_script_result(run)))
 
     async def test_the_call_cap_is_enforced(self):
@@ -445,3 +460,151 @@ class TestAScriptsCalls:
         out = message_out(project_tree([(str(i), m) for i, m in enumerate(stored)])[-1], {})
         assert [t.parent_tool_call_id for t in out.tools] == [None, "s", "s", "s"]
         assert out.model_dump()["tools"][1]["parent_tool_call_id"] == "s"
+
+
+_BROKEN = "error[unavailable]: the probe is unavailable\n  help: try later"
+
+
+def _failing_categories(calls: list[str]) -> dict[str, AbstractToolset[RunDeps]]:
+    """A read that works and one that always fails terminally."""
+    probe: FunctionToolset[RunDeps] = FunctionToolset()
+
+    @probe.tool_plain(metadata={"reach": "read"})
+    def look(name: str) -> str:
+        calls.append(f"look:{name}")
+        return f"saw {name}"
+
+    @probe.tool_plain(metadata={"reach": "read"})
+    def broken() -> str:
+        calls.append("broken")
+        raise PydanticToolFailed(_BROKEN)
+
+    return {"x": probe}
+
+
+def _scripts_then_answer(codes: list[str]):
+    """A model that sends each script in turn, ids ``s0``, ``s1``…, then answers."""
+    seen: list[list[ModelMessage]] = []
+
+    async def stream_fn(
+        messages: list[ModelMessage], _info: AgentInfo
+    ) -> AsyncIterator[str | dict[int, DeltaToolCall]]:
+        seen.append(messages)
+        step = len(seen) - 1
+        if step < len(codes):
+            arguments = json.dumps({"code": codes[step]})
+            yield {0: DeltaToolCall(name=RUN_CODE, json_args=arguments, tool_call_id=f"s{step}")}
+        else:
+            yield "done"
+
+    return FunctionModel(stream_function=stream_fn), seen
+
+
+def _script_parts(seen: list[list[ModelMessage]]) -> list[ToolReturnPart]:
+    return [
+        part
+        for message in seen[-1]
+        if isinstance(message, ModelRequest)
+        for part in message.parts
+        if isinstance(part, ToolReturnPart) and part.tool_name == RUN_CODE
+    ]
+
+
+class _FakeSearch:
+    def __init__(self) -> None:
+        self.queries: list[str] = []
+
+    async def search(
+        self, _owner_id: str, query: str, *, limit: int = 10, time_range: str | None = None
+    ) -> SearchResults:
+        _ = (limit, time_range)
+        self.queries.append(query)
+        return SearchResults(instruction="", results=[])
+
+
+class TestAFailingCallInAScript:
+    async def test_an_uncaught_failure_fails_the_script_without_spending_retries(self):
+        """Four scripts in a row that die of the same failure leave the turn running: each
+        fails `run_code` rather than retrying it, and the model reads the call's text."""
+        calls: list[str] = []
+        code = 'print("before")\nawait x_look(name="a")\nawait x_broken()\n"unreached"'
+        model, seen = _scripts_then_answer([code] * 4)
+        run, result, _ = await _drive(model, _failing_categories(calls))
+
+        assert result.output == "done"
+        parts = _script_parts(seen)
+        assert [part.outcome for part in parts] == ["failed"] * 4
+        text = s(_JSON.validate_python(parts[0].content))
+        assert _BROKEN in text
+        assert UNCAUGHT_NOTE in text
+        assert "calls that finished before it: x_look" in text
+        assert "before" in text
+        script_frames = [f for f in _frames(run) if f.tool_call_id == "s0"]
+        assert [f.type for f in script_frames] == ["tool.started", "tool.failed"]
+
+    async def test_a_bug_in_the_script_is_still_a_retry(self):
+        model, seen = _scripts_then_answer(["undefined_name"])
+        _ = await _drive(model, _failing_categories([]))
+
+        assert [part.outcome for part in _script_parts(seen)] == ["retried"]
+
+    async def test_a_caught_failure_keeps_the_scripts_other_results(self):
+        """The script catches the failure and returns its other results; a reload shows the
+        failed row with the text the live row had."""
+        calls: list[str] = []
+        code = (
+            'got = [await x_look(name="a")]\n'
+            "try:\n"
+            "    await x_broken()\n"
+            "except Exception as e:\n"
+            "    got.append(str(e))\n"
+            "got"
+        )
+        model, _ = _script_then_answer(code)
+        run, result, _ = await _drive(model, _failing_categories(calls))
+
+        assert calls == ["look:a", "broken"]
+        assert _result_of(_script_result(run)) == ["saw a", _BROKEN]
+        live = next(f for f in _frames(run) if isinstance(f, ToolFailed))
+        assert live.error == _BROKEN
+
+        adapter = TypeAdapter(list[ModelMessage])
+        stored = adapter.validate_json(adapter.dump_json(result.all_messages()))
+        tools = project_tree([(str(i), m) for i, m in enumerate(stored)])[-1].tools
+        assert [(t.name, t.status) for t in tools] == [
+            (RUN_CODE, "ok"),
+            ("x_look", "ok"),
+            ("x_broken", "error"),
+        ]
+        assert tools[2].error == _BROKEN
+
+    async def test_a_repeated_search_is_a_result_the_script_can_use(self):
+        """A script searching ["a", "b", "a"] completes: the repeat is a note, not a failure."""
+        search = _FakeSearch()
+        caps = ServiceContainer()
+        caps.add(search, as_type=SearchService)
+        code = 'out = []\nfor q in ["a", "b", "a"]:\n    out.append(await web_search(query=q))\nout'
+        model, _ = _script_then_answer(code)
+        run, _, _ = await _drive(model, {"web": web_toolset()}, caps=caps)
+
+        assert search.queries == ["a", "b"]
+        returned = _result_of(_script_result(run))
+        assert isinstance(returned, list)
+        assert returned[2] == ALREADY_SEARCHED
+
+    async def test_a_failed_script_leaves_its_searches_askable(self):
+        """The model never saw what a failed script searched, so the next one may search
+        it again rather than being told its results are in context."""
+        search = _FakeSearch()
+        caps = ServiceContainer()
+        caps.add(search, as_type=SearchService)
+        categories = {"web": web_toolset(), **_failing_categories([])}
+        first = 'await web_search(query="a")\nawait x_broken()'
+        second = 'await web_search(query="a")'
+        model, seen = _scripts_then_answer([first, second])
+        run, _, deps = await _drive(model, categories, caps=caps)
+
+        assert search.queries == ["a", "a"]
+        assert [part.outcome for part in _script_parts(seen)] == ["failed", "success"]
+        assert deps.web_dedupe.held == {}
+        assert _result_of(_script_result(run, "s1")) != ALREADY_SEARCHED

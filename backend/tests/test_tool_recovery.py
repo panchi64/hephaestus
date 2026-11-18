@@ -7,18 +7,22 @@ import json
 from collections.abc import AsyncIterator
 from typing import override
 
+import pytest
 from pydantic_ai import Agent, DeferredToolRequests, ModelRetry, RunContext
 from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.toolsets import FunctionToolset, ToolsetTool
+from pydantic_ai.workspaces import WorkspaceUnavailableError
 
 from agent import stream_agent_run
-from core.diagnostics import is_platform_failure, render_tool_error, suggest
+from core.diagnostics import is_platform_failure, render_denial, render_tool_error, suggest
 from core.exceptions import DegradedCapabilityError
 from runs import Run, RunStream, ToolFailed
 from services.conversation_view import project_tree
-from tools import RunDeps, build_agent_toolsets
+from tools import RunDeps, build_agent_toolsets, failures
+from tools.failures import WorkspaceFailure
+from tools.home_workspace import required_home
 from tools.recover import describe_failure
 
 from ._helpers import bodies_of
@@ -49,6 +53,20 @@ def _boom_toolset() -> FunctionToolset[RunDeps]:
     @toolset.tool_plain
     async def distill() -> str:
         raise ModelHTTPError(400, "utility", body="context length exceeded")
+
+    @toolset.tool_plain
+    async def offline() -> str:
+        raise failures.unavailable("the mail server is not set up", hints=["ask the operator"])
+
+    @toolset.tool_plain
+    async def homeless() -> str:
+        raise WorkspaceFailure(
+            failures.unavailable("no workspace here", hints=["tell the operator"])
+        )
+
+    @toolset.tool_plain
+    async def vm_down() -> str:
+        raise WorkspaceUnavailableError("commands are unavailable: the VM is disabled")
 
     @toolset.tool_plain
     async def build(timeout_seconds: float) -> str:
@@ -146,6 +164,36 @@ async def test_a_domain_error_is_the_environment_and_carries_its_hint() -> None:
     assert not failed.platform
 
 
+async def test_a_failure_the_tool_worded_reaches_the_model_unchanged() -> None:
+    answer, messages, run = await _drive("boom_offline")
+    assert answer == "carried on"
+    [result] = _results(messages)
+    assert result.outcome == "failed"
+    assert str(result.content) == (
+        "error[unavailable]: the mail server is not set up\n  help: ask the operator"
+    )
+    [failed] = bodies_of(run, ToolFailed)
+    assert not failed.platform
+
+
+async def test_a_workspace_failure_reaches_the_model_as_its_own_words() -> None:
+    _, messages, run = await _drive("boom_homeless")
+    [result] = _results(messages)
+    assert str(result.content) == "error[unavailable]: no workspace here\n  help: tell the operator"
+    [failed] = bodies_of(run, ToolFailed)
+    assert not failed.platform
+
+
+async def test_an_unreachable_workspace_is_unavailable_not_a_platform_fault() -> None:
+    _, messages, run = await _drive("boom_vm_down")
+    [result] = _results(messages)
+    text = str(result.content)
+    assert text.startswith("error[unavailable]: boom_vm_down could not run")
+    assert "cause: commands are unavailable: the VM is disabled" in text
+    [failed] = bodies_of(run, ToolFailed)
+    assert not failed.platform
+
+
 async def test_a_call_past_its_timeout_is_stopped_and_reported() -> None:
     answer, messages, _ = await _drive("boom_stall", call_timeout_s=0.05)
     assert answer == "carried on"
@@ -200,6 +248,40 @@ def test_the_renderer_reads_like_a_compiler_diagnostic() -> None:
     )
     assert not is_platform_failure(text)
     assert is_platform_failure(describe_failure("t", ValueError("bad")))
+
+
+async def test_a_run_with_nowhere_to_work_says_its_computer_is_unavailable() -> None:
+    run = Run(id="r1", kind="chat", owner_id=OWNER, stream=RunStream())
+    with pytest.raises(WorkspaceFailure) as raised:
+        _ = await required_home(RunDeps(run=run, owner_id=OWNER))
+    assert raised.value.failure.message.startswith(
+        "error[unavailable]: your computer is unavailable right now"
+    )
+
+
+def test_each_failure_kind_carries_its_code() -> None:
+    assert failures.unavailable("no VM").message == "error[unavailable]: no VM"
+    assert failures.refused("plan mode", cause="writes wait").message == (
+        "error[refused]: plan mode\n  cause: writes wait"
+    )
+    assert failures.failed("merge conflict", hints=["resolve a.py"]).message == (
+        "error: merge conflict\n  help: resolve a.py"
+    )
+
+
+def test_a_denial_quotes_the_operator_on_its_own_line() -> None:
+    text = render_denial(
+        "the operator denied shell_run_command",
+        operator_words="not on main\nuse a branch",
+        hints=["do not retry it"],
+    )
+    assert text == (
+        "error[denied]: the operator denied shell_run_command\n"
+        "  operator said: not on main\n"
+        "    use a branch\n"
+        "  help: do not retry it"
+    )
+    assert render_denial("denied", operator_words="  ") == "error[denied]: denied"
 
 
 def test_suggest_names_the_closest_candidate_or_nothing() -> None:

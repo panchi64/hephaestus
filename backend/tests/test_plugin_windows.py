@@ -121,7 +121,7 @@ async def test_a_published_game_opens_its_window(tmp_path: Path):
     ctx = recording_context(caps, "conv-1", owner_id=OWNER)
 
     opened = await _call(ctx, "open_window", {"name": "snake"})
-    assert opened["ok"] is True
+    assert opened == {"opened": "snake/main"}
     (event,) = ctx.emitted
     assert isinstance(event, PluginWindowOpened)
     assert (event.conversation_id, event.plugin, event.window) == ("conv-1", "snake", "main")

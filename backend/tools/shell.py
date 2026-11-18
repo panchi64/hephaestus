@@ -18,10 +18,18 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import cast, override
 
-from pydantic_ai import AbstractToolset, RunContext, ToolDefinition, ToolReturn, ToolsetTool
+from pydantic_ai import (
+    AbstractToolset,
+    ModelRetry,
+    RunContext,
+    ToolDefinition,
+    ToolReturn,
+    ToolsetTool,
+)
 from pydantic_ai_harness import LLM_API_KEY_ENV_PATTERNS
 from pydantic_ai_harness.shell import ShellToolset
 
+from core.diagnostics import render_tool_error
 from core.exceptions import InvalidInputError
 from services.conversation_view import FILE_DIFF_KEY
 from services.egress import EgressPolicy, normalise_domain
@@ -42,8 +50,10 @@ from services.projects.worktree import WorktreeBusyError
 from services.vm.egress import EgressGate, UploadGrants
 
 from .deps import RunDeps
+from .failures import unavailable
 from .home import checkpoint, reads_key, resolve_run_home
 from .limits import SHELL_MAX_OUTPUT_CHARS, SHELL_TIMEOUT_S
+from .workspace import not_in_vm
 
 #: A background command's log is emptied past this, so one that logs without end cannot
 #: fill the disk it shares with the thread's files.
@@ -51,11 +61,6 @@ _MAX_LOG_BYTES = 100_000_000
 
 #: The tools that start something new, so a checkpoint is taken first.
 _STARTING_TOOLS = frozenset({"run_command", "start_command"})
-
-NOT_IN_VM = (
-    "This command was not run: your computer is unavailable right now, and commands run "
-    "nowhere else."
-)
 
 
 def in_vm(ctx: RunContext[RunDeps]) -> bool:
@@ -106,7 +111,7 @@ class ShellCategory(ShellToolset[RunDeps]):
             # A command runs unasked because the VM bounds it, so one that would run
             # anywhere else is refused rather than run.
             if not in_vm(ctx):
-                return NOT_IN_VM
+                raise not_in_vm()
             await _checkpoint_home(ctx.deps)
         watch = await _watch(ctx.deps, name) if in_vm(ctx) else None
         result = cast(object, await super().call_tool(name, tool_args, ctx, tool))
@@ -151,16 +156,21 @@ async def request_egress(
     del reason  # The approval card reads it from the call's arguments.
     policy = ctx.deps.caps.get_optional(EgressPolicy)
     if policy is None:
-        return {
-            "ok": False,
-            "error": "Egress cannot be widened right now: no allowlist is "
-            + "configured. Work with the hosts you can already reach.",
-        }
+        raise unavailable(
+            "egress cannot be widened right now: no allowlist is configured",
+            hints=["work with the hosts you can already reach"],
+        )
     try:
         allowed = await policy.allow(ctx.deps.scratch_key, domains)
     except InvalidInputError as exc:
         # Approval precedes parsing, so a malformed domain comes back as something to fix.
-        return {"ok": False, "error": str(exc)}
+        raise ModelRetry(
+            render_tool_error(
+                "a domain was not accepted",
+                cause=str(exc),
+                hints=["name each host as a domain such as `api.example.com`, then call again"],
+            )
+        ) from exc
     grants = ctx.deps.caps.get_optional(UploadGrants)
     if uploads and grants is not None:
         grants.grant(ctx.deps.scratch_key, (normalise_domain(d) for d in domains))

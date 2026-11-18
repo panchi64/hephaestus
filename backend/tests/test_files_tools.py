@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from pydantic_ai import ModelRetry, RunContext, ToolReturn
+from pydantic_ai import ModelRetry, RunContext, ToolFailed, ToolReturn
 from pydantic_ai.exceptions import ApprovalRequired
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
@@ -131,10 +131,10 @@ async def test_in_plan_mode_the_one_file_written_is_the_plan(tmp_path: Path):
     other: dict[str, object] = {"path": "~/session/notes.md", "content": "x"}
 
     _ = await _call("write_file", plan, manager=manager, permission="plan")
-    refused = await _call("write_file", other, manager=manager, permission="plan")
+    with pytest.raises(ToolFailed, match=r"error\[refused\]: in plan mode the one file you write"):
+        _ = await _call("write_file", other, manager=manager, permission="plan")
 
     assert (manager.path("conv-1") / "plan.md").read_text() == "# P\n"
-    assert "the one file you write is the plan" in str(refused)
     assert not (manager.path("conv-1") / "notes.md").exists()
 
 
@@ -221,10 +221,15 @@ async def test_a_relative_write_into_an_unmounted_project_asks_to_mount_it(tmp_p
 async def test_a_delegated_agent_cannot_take_write_access(tmp_path: Path):
     caps, root, leases = await _with_project(tmp_path)
     args: dict[str, object] = {"path": "~/projects/api/notes.md", "content": "hi"}
-    refused = await _call(
-        "write_file", args, manager=ScratchDirs(tmp_path), caps=caps, approved=True, delegated=True
-    )
-    assert "read-only to you" in str(refused)
+    with pytest.raises(ToolFailed, match=r"error\[refused\].*read-only to you"):
+        _ = await _call(
+            "write_file",
+            args,
+            manager=ScratchDirs(tmp_path),
+            caps=caps,
+            approved=True,
+            delegated=True,
+        )
     assert not (root / "notes.md").exists()
     assert await leases.held("operator", "conv-1") == set()
 
@@ -285,10 +290,11 @@ async def test_an_edit_of_a_file_never_read_is_refused(tmp_path: Path):
     _ = (manager.path("conv-1") / "a.txt").write_text("one\n")
     args: dict[str, object] = {"path": "a.txt", "old_text": "one", "new_text": "two"}
 
-    refused = await _call("edit_file", args, manager=manager, caps=caps)
-    over = await _call("write_file", {"path": "a.txt", "content": "x"}, manager=manager, caps=caps)
+    with pytest.raises(ToolFailed, match=r"error\[refused\].*has not been read"):
+        _ = await _call("edit_file", args, manager=manager, caps=caps)
+    with pytest.raises(ToolFailed, match=r"error\[refused\].*has not been read"):
+        _ = await _call("write_file", {"path": "a.txt", "content": "x"}, manager=manager, caps=caps)
 
-    assert "has not been read" in str(refused) and "has not been read" in str(over)
     assert (manager.path("conv-1") / "a.txt").read_text() == "one\n"
     _ = await _call("read_file", {"path": "a.txt"}, manager=manager, caps=caps)
     edited = await _call("edit_file", args, manager=manager, caps=caps)
@@ -302,9 +308,9 @@ async def test_an_edit_after_an_outside_change_is_refused_until_read_again(tmp_p
     _ = (manager.path("conv-1") / "a.txt").write_text("one\noperator\n")
     args: dict[str, object] = {"path": "a.txt", "old_text": "one", "new_text": "two"}
 
-    refused = await _call("edit_file", args, manager=manager, caps=caps)
+    with pytest.raises(ToolFailed, match=r"error\[refused\].*changed since you last read it"):
+        _ = await _call("edit_file", args, manager=manager, caps=caps)
 
-    assert "changed since you last read it" in str(refused)
     _ = await _call("read_file", {"path": "a.txt"}, manager=manager, caps=caps)
     _ = await _call("edit_file", args, manager=manager, caps=caps)
     assert (manager.path("conv-1") / "a.txt").read_text() == "two\noperator\n"
@@ -466,8 +472,8 @@ async def test_a_correctable_failure_comes_back_as_a_retry_not_a_dead_run(tmp_pa
 async def test_no_sandbox_runtime_degrades_instead_of_failing():
     # Fail-closed means the capability is absent, not that the turn dies: the model is
     # told its machine is unavailable and adapts.
-    result = await _call("read_file", {"path": "note.txt"}, manager=None)
-    assert "unavailable" in str(result).lower()
+    with pytest.raises(ToolFailed, match=r"error\[unavailable\]"):
+        _ = await _call("read_file", {"path": "note.txt"}, manager=None)
 
 
 async def test_reading_materializes_the_workspace_without_the_vm(tmp_path: Path):
@@ -493,8 +499,9 @@ async def test_a_sub_agent_writes_where_its_parent_may_and_nowhere_new(tmp_path:
         )
 
     # Sharing its parent's files, it works under the parent's leases...
-    refused = await child(approved=True)
-    assert "read-only to you" in str(refused) and not (root / "notes.md").exists()
+    with pytest.raises(ToolFailed, match="read-only to you"):
+        _ = await child(approved=True)
+    assert not (root / "notes.md").exists()
     await leases.lease("operator", "parent", Place("projects", "api"))
     _ = await child()
     assert (root / "notes.md").read_text() == "hi"

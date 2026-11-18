@@ -817,6 +817,49 @@ describe("a parked approval's cautions and replay", () => {
       "denied",
     );
   });
+
+  const deniedFrame = (name: string): RunEvent => ({
+    type: "tool.failed",
+    seq: ++seq,
+    ts: "",
+    tool_call_id: "t1",
+    name,
+    error: "error[denied]: ls was not run and the operator was not asked",
+    denied: true,
+  });
+
+  test("a shell command the level refused reads as denied, not as its output", () => {
+    const h = harness(turn());
+    h.fold(started("shell_run_command"));
+    h.fold(deniedFrame("shell_run_command"));
+    const block = blocks(h.messages, "host_command")?.[0];
+    expect(block?.kind === "host_command" && block.command).toMatchObject({
+      phase: "denied",
+      error: "error[denied]: ls was not run and the operator was not asked",
+    });
+    expect(block?.kind === "host_command" && block.command.stdout).toBe(
+      undefined,
+    );
+  });
+
+  test("any other denied call is marked denied on its card", () => {
+    const h = harness(turn());
+    h.fold(started("mail_send"));
+    h.fold(deniedFrame("mail_send"));
+    const block = blocks(h.messages, "tool")?.[0];
+    expect(block?.kind === "tool" && block.tool).toMatchObject({
+      status: "error",
+      denied: true,
+    });
+  });
+
+  test("an ordinary failure is not marked denied", () => {
+    const h = harness(turn());
+    h.fold(started("mail_send"));
+    h.fold({ ...deniedFrame("mail_send"), denied: undefined } as RunEvent);
+    const block = blocks(h.messages, "tool")?.[0];
+    expect(block?.kind === "tool" && block.tool.denied).toBe(undefined);
+  });
 });
 
 describe("the turn-limit notice", () => {

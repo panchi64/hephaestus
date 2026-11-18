@@ -280,7 +280,7 @@ async def test_explicit_source_read_is_not_gated():
     agent, run, deps = _corpus_agent({"query": "cats", "files": ["s1"]})
     out = await _drive(agent, run, deps, "read the attached file")
     assert not isinstance(out, DeferredToolRequests)  # ran straight through, no approval
-    assert "tool.completed" in _types(run)
+    assert "tool.failed" in _types(run)  # ...and reported that no corpus is wired here
 
 
 def _platform(tool: str, args: dict[str, object]) -> tuple[Agent[RunDeps, Output], Run, RunDeps]:
@@ -316,7 +316,8 @@ async def test_platform_read_is_not_gated():
     agent, run, deps = _platform("platform_read", {"ref": "surf-conversations:c9"})
     out = await _drive(agent, run, deps, "read it")
     assert not isinstance(out, DeferredToolRequests)
-    assert "tool.completed" in _types(run)
+    # The ref names nothing, so the call ran and was sent back rather than completing.
+    assert "tool.failed" in _types(run)
 
 
 # --- the shared grant-coverage predicate + lazy prune -----------------------

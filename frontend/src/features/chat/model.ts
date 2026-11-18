@@ -132,6 +132,9 @@ export interface ToolInvocation {
   /** The failure was the platform's own fault, not the call's or the environment's.
    *  The model was told and carried on; the card marks it so the bug stays visible. */
   platform?: boolean;
+  /** With status='error': the call never ran because the operator or the permission
+   *  level refused it, and `error` is what the model was told. */
+  denied?: boolean;
   /** How long the call took: `tool.progress` elapsed seconds while out, then the result's
    *  own measurement. Never a client stopwatch, which would time the stream. */
   elapsedMs?: number;

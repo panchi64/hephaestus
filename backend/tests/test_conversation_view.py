@@ -22,6 +22,7 @@ from pydantic_ai import (
     UserPromptPart,
 )
 
+from core.diagnostics import render_denial
 from core.envelopes import ContentPart
 from core.untrusted import wrap_untrusted
 from services.conversation_view import MAX_TOOL_IMAGE_BYTES, project_tree, tool_images
@@ -253,3 +254,54 @@ def test_notice_request_is_its_own_row() -> None:
     assert [v.role for v in views] == ["user", "assistant", "notice"]
     assert views[2].notice == "open-tasks"
     assert views[2].content == "two"
+
+
+DENIAL = render_denial("the operator denied this action", operator_words="not now")
+
+
+def test_a_denied_call_reloads_as_denied_at_the_top_level_and_inside_a_script() -> None:
+    script_metadata = {
+        "code_mode": True,
+        "tool_calls": {"s__1": {"tool_name": "shell_run_command", "args": {"command": "ls"}}},
+        "tool_returns": {"s__1": {"outcome": "denied", "content": DENIAL}},
+    }
+    nodes: list[tuple[str, ModelMessage]] = [
+        ("n0", ModelRequest(parts=[UserPromptPart(content="go")])),
+        (
+            "n1",
+            ModelResponse(
+                parts=[
+                    ToolCallPart(
+                        tool_name="shell_run_command", args={"command": "ls"}, tool_call_id="c1"
+                    ),
+                    ToolCallPart(tool_name="run_code", args={"code": "..."}, tool_call_id="s"),
+                ]
+            ),
+        ),
+        (
+            "n2",
+            ModelRequest(
+                parts=[
+                    ToolReturnPart(
+                        tool_name="shell_run_command",
+                        content=DENIAL,
+                        tool_call_id="c1",
+                        outcome="denied",
+                    ),
+                    ToolReturnPart(
+                        tool_name="run_code",
+                        content="done",
+                        tool_call_id="s",
+                        metadata=script_metadata,
+                    ),
+                ]
+            ),
+        ),
+    ]
+    tools = {t.id: t for t in project_tree(nodes)[1].tools}
+    direct, nested = tools["c1"], tools["s__1"]
+    assert nested.parent_tool_call_id == "s"
+    for tool in (direct, nested):
+        assert (tool.status, tool.denied, tool.error) == ("error", True, DENIAL)
+        assert tool.result is None
+    assert (tools["s"].status, tools["s"].denied) == ("ok", False)

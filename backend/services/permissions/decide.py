@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from enum import StrEnum
 
+from core.diagnostics import render_denial
 from services.exits import Reach, exit_reason, is_once, once_reason, reach_of
 
 from .levels import OPERATOR_ONLY_TOOLS, asks, permission_level, permission_spec, withheld
@@ -64,8 +65,11 @@ def ask_reason(level: str, tool: str, metadata: Mapping[str, object] | None) -> 
 def blocked_message(level: str, tool: str) -> str:
     """What the model reads in place of a refused call's result: the level, and that no
     prompt is coming, so it re-plans rather than retrying."""
-    return (
-        f"This conversation is at the {permission_spec(level).level} permission level, so "
-        f"{tool} was not run and the operator was not asked. Nothing here can change "
-        "anything until they raise the level; say what you would do instead."
+    return render_denial(
+        f"{tool} was not run and the operator was not asked: "
+        + f"this conversation is at the {permission_spec(level).level} permission level",
+        hints=[
+            "nothing here can change anything until the operator raises the level",
+            "say what you would do instead",
+        ],
     )

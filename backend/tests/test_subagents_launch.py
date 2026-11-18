@@ -469,8 +469,8 @@ class TestTheCap:
                     parent=SubagentParent(conversation_id=parent),
                 )
 
-            assert "8 agents are already working" in str(refused.value)
-            assert "Wait for a running agent's report" in str(refused.value)
+            assert str(refused.value).startswith("error[refused]: 8 agents are already working")
+            assert "wait for a running agent's report" in str(refused.value)
             assert "do not retry" in str(refused.value)
 
     async def test_the_default_cap_leaves_room_to_split_work(self, monkeypatch: pytest.MonkeyPatch):

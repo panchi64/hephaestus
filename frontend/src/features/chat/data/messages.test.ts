@@ -168,6 +168,48 @@ describe("toMessage replays an assistant turn in emission order", () => {
     expect(plain?.platform).toBeUndefined();
   });
 
+  test("a denied call reloads as denied, a shell command and any other tool alike", () => {
+    const denial = "error[denied]: the operator denied this action";
+    const message = toMessage(
+      turn({
+        tools: [
+          call("c1", {
+            name: "shell_run_command",
+            args: { command: "ls" },
+            status: "error",
+            error: denial,
+            denied: true,
+          }),
+          call("c2", { status: "error", error: denial, denied: true }),
+          call("c3", {
+            name: "shell_run_command",
+            args: { command: "ls" },
+            status: "error",
+            error: "error: y",
+          }),
+        ],
+        segments: [
+          { kind: "tool", tool_call_id: "c1" },
+          { kind: "tool", tool_call_id: "c2" },
+          { kind: "tool", tool_call_id: "c3" },
+        ],
+      }),
+    );
+    const [shell, other, failed] = message.blocks ?? [];
+    expect(shell?.kind === "host_command" && shell.command).toMatchObject({
+      phase: "denied",
+      error: denial,
+    });
+    expect(other?.kind === "tool" && other.tool).toMatchObject({
+      status: "error",
+      denied: true,
+      error: denial,
+    });
+    expect(failed?.kind === "host_command" && failed.command.phase).toBe(
+      "error",
+    );
+  });
+
   test("passages and calls interleave as the segments say", () => {
     expect(
       shape(

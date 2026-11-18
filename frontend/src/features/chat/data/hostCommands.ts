@@ -112,13 +112,14 @@ export function toHostCommand(dto: ToolCallDTO): HostCommand {
     !outcome && typeof dto.result === "string" && dto.result
       ? dto.result
       : undefined;
-  const phase: HostCommandPhase = denial
-    ? "denied"
-    : dto.status === "running"
-      ? "running"
-      : dto.status === "error"
-        ? "error"
-        : (outcome?.phase ?? "ok");
+  const phase: HostCommandPhase =
+    dto.denied || denial
+      ? "denied"
+      : dto.status === "running"
+        ? "running"
+        : dto.status === "error"
+          ? "error"
+          : (outcome?.phase ?? "ok");
   return {
     toolCallId: dto.id,
     name: dto.name,

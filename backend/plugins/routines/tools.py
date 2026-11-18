@@ -12,11 +12,10 @@ from pydantic_ai import AbstractToolset, FunctionToolset, ModelRetry, RunContext
 from core.diagnostics import render_tool_error
 from core.exceptions import NotFoundError
 from tools.deps import RunDeps
+from tools.failures import refused, unavailable
 
 from .scheduler import SchedulerService
 from .services import RoutineStore
-
-_UNAVAILABLE = "Routines are not available in this deployment."
 
 
 def routines_toolset() -> AbstractToolset[RunDeps]:
@@ -36,7 +35,7 @@ def routines_toolset() -> AbstractToolset[RunDeps]:
         store = ctx.deps.caps.get_optional(RoutineStore)
         scheduler = ctx.deps.caps.get_optional(SchedulerService)
         if store is None or scheduler is None:
-            return {"ok": False, "error": _UNAVAILABLE}
+            raise unavailable("routines are not available in this deployment")
         try:
             routine = await store.get(ctx.deps.owner_id, routine_id)
         except NotFoundError:
@@ -47,10 +46,10 @@ def routines_toolset() -> AbstractToolset[RunDeps]:
                 )
             ) from None
         if not routine.approved:
-            return {"ok": False, "error": "It is a draft; the operator has not approved it."}
+            raise refused(f"{routine.title!r} is a draft; the operator has not approved it")
         if not routine.enabled:
-            return {"ok": False, "error": "It is switched off."}
+            raise refused(f"{routine.title!r} is switched off")
         _ = await scheduler.fire_now(routine.id)
-        return {"ok": True, "started": routine.title}
+        return {"started": routine.title}
 
     return toolset

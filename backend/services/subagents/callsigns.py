@@ -11,7 +11,7 @@ from __future__ import annotations
 import random
 from collections.abc import Collection, Sequence
 
-from core.diagnostics import render_tool_error, suggest
+from core.diagnostics import suggest
 from models.subagent import SubagentRecord
 from prompts.voice import CLASSES
 from services.subagent_store import LIVE_STATUSES
@@ -88,7 +88,7 @@ def resolve(reference: str, agents: Sequence[SubagentRecord]) -> SubagentRecord:
 
     Raises:
         SubagentUnavailableError: nothing matches, or the callsign fits more than one live
-            agent. The message is a ``render_tool_error`` block with help lines.
+            agent; either is a retry with help lines.
     """
     wanted = fold(reference)
     keys = {wanted, wanted.replace(" ", "-")}
@@ -107,16 +107,14 @@ def resolve(reference: str, agents: Sequence[SubagentRecord]) -> SubagentRecord:
     if matches:
         named = ", ".join(f"`{row.handle}` ({row.status})" for row in matches)
         raise SubagentUnavailableError(
-            render_tool_error(
-                f"{reference!r} names more than one agent in your tree: {named}",
-                hints=["call again with the handle of the one you mean"],
-            )
+            f"{reference!r} names more than one agent in your tree: {named}",
+            kind="retry",
+            hints=["call again with the handle of the one you mean"],
         )
     names = [name for row in agents for name in (row.handle, row.callsign) if name]
     hints = [hint for hint in (suggest(reference, names),) if hint]
     raise SubagentUnavailableError(
-        render_tool_error(
-            f"nothing in your delegation tree is called {reference!r}",
-            hints=[*hints, "call agents_list for every handle and callsign in your tree"],
-        )
+        f"nothing in your delegation tree is called {reference!r}",
+        kind="retry",
+        hints=[*hints, "call agents_list for every handle and callsign in your tree"],
     )

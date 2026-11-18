@@ -51,7 +51,14 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import cast, override
 
-from pydantic_ai import AbstractToolset, BinaryContent, RunContext, ToolReturn, ToolsetTool
+from pydantic_ai import (
+    AbstractToolset,
+    BinaryContent,
+    RunContext,
+    ToolFailed,
+    ToolReturn,
+    ToolsetTool,
+)
 from pydantic_ai_harness.playwright import (
     EgressPolicy,
     PlaywrightBrowser,
@@ -59,6 +66,7 @@ from pydantic_ai_harness.playwright import (
     PlaywrightBrowserToolset,
 )
 
+from core.diagnostics import REFUSED_CODE, UNAVAILABLE_CODE, render_tool_error
 from prompts.browse import BROWSER_ADDENDUM
 from runs import BrowserOpened
 from services.browser import BrowserSessionManager
@@ -104,21 +112,29 @@ NETWORK_TOOLS = frozenset(f"browse_{name}" for name in TOOL_NAMES)
 #: Declared here (the category that owns the tool) and applied by `services/tool_policy`.
 VISION_TOOLS = frozenset({"browse_screenshot"})
 
-_UNAVAILABLE = (
-    "The browser is not available right now — the services VM's browser is not running. "
-    "Use web_fetch or web_search to read a page instead, or try again later."
+_UNAVAILABLE = render_tool_error(
+    "the browser is unavailable right now",
+    cause="the services VM's browser is not running",
+    hints=["read the page with web_fetch or web_search instead, or try again later"],
+    code=UNAVAILABLE_CODE,
 )
 
 #: Said when the *operator* ended the browser rather than when none could be opened. It
 #: names what is gone (the page), what is not (the logins), and the one call that starts
 #: over — so the model's next move is a decision rather than a retry.
-_CLOSED = (
-    "The operator ended this conversation's browser, so the page you were working on is "
-    "gone along with anything unsaved on it. This is something they did, not a failure to "
-    "retry: they may well be finished with it. If the work still needs a browser, say what "
-    "you were in the middle of and call navigate to start again — the saved logins carry "
-    "over, the page you were on does not. If it does not, read what you need with "
-    "web_fetch or web_search, or ask them how they want to go on."
+_CLOSED = render_tool_error(
+    "the operator ended this conversation's browser",
+    cause=(
+        "they did it on purpose and may well be finished with it; the page you were "
+        "working on is gone, along with anything unsaved on it"
+    ),
+    hints=[
+        "if the work still needs a browser, say what you were in the middle of and call "
+        + "navigate to start again; the saved logins carry over, the page you were on does not",
+        "if it does not, read what you need with web_fetch or web_search, or ask the "
+        + "operator how they want to go on",
+    ],
+    code=REFUSED_CODE,
 )
 
 #: The one tool allowed to start a browser after the operator ended one. A navigation is
@@ -132,15 +148,15 @@ class BrowserToolset(ReboundToolset):
     """The harness browser tools, dispatched through the conversation's live session."""
 
     @override
-    async def bind(self, name: str, ctx: RunContext[RunDeps]) -> AbstractToolset[RunDeps] | str:
+    async def bind(self, name: str, ctx: RunContext[RunDeps]) -> AbstractToolset[RunDeps]:
         sessions = ctx.deps.caps.get_optional(BrowserSessionManager)
         if sessions is None:
-            return _UNAVAILABLE
+            raise ToolFailed(_UNAVAILABLE)
         key = ctx.deps.scratch_key
         before = sessions.existing(key)
         live = await sessions.acquire(key, reopen=name in REOPENING_TOOLS)
         if live is None:
-            return _CLOSED if sessions.closed(key) else _UNAVAILABLE
+            raise ToolFailed(_CLOSED if sessions.closed(key) else _UNAVAILABLE)
         if before is None or before.token != live.token:
             _ = await ctx.emit(RunEventEmitted(body=BrowserOpened()))
         # A reaped conversation can be re-attached under a *new* session; the cached

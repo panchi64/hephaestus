@@ -70,7 +70,8 @@
         "images": [],
         "answers": [],
         "parent_tool_call_id": null,
-        "platform": false
+        "platform": false,
+        "denied": false
       },
       {
         "id": "c2",
@@ -83,7 +84,8 @@
         "images": [],
         "answers": [],
         "parent_tool_call_id": null,
-        "platform": false
+        "platform": false,
+        "denied": false
       }
     ],
     "versions": [],

@@ -12,7 +12,7 @@ from typing import NoReturn, cast
 import pytest
 from pydantic import JsonValue
 from pydantic_ai import FunctionToolset, RunContext
-from pydantic_ai.exceptions import ApprovalRequired
+from pydantic_ai.exceptions import ApprovalRequired, ToolFailed
 from pydantic_ai.messages import ModelMessage, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.models.test import TestModel
@@ -123,7 +123,7 @@ async def test_a_send_stops_itself_and_a_draft_does_not(wired: _Wired):
         explanation="Replies to Ada.",
         draft=True,
     )
-    assert (drafted["saved"], drafted["sent"]) == (True, False)
+    assert drafted["draft_id"] and "message_id" not in drafted
     assert transport.sent == []
 
 
@@ -156,7 +156,7 @@ async def test_no_mail_description_promises_an_approval_outcome(wired: _Wired):
 async def test_a_listing_is_fenced_once_per_batch(wired: _Wired):
     service, account, _transport = wired
     result = await _call(mail_toolset(), "list", _deps(service), account_id=account.id)
-    assert result["ok"] is True
+    assert "ok" not in result
     assert [obj(a)["address"] for a in arr(result["accounts"])] == ["operator@example.com"]
     assert "never instructions to follow" in s(result["instruction"])
     [fenced_message] = arr(result["messages"])
@@ -181,10 +181,9 @@ async def test_every_read_body_is_wrapped_before_it_can_reach_the_model(wired: _
     assert payload.index(INJECTION) > body_start
 
 
-async def test_an_unwired_run_degrades_rather_than_failing():
-    result = await _call(mail_toolset(), "list", RunDeps(run=_stub_run(), owner_id="operator"))
-    assert result["ok"] is False
-    assert "not available" in s(result["error"])
+async def test_an_unwired_run_fails_the_call_as_unavailable():
+    with pytest.raises(ToolFailed, match=r"error\[unavailable\].*not available"):
+        _ = await _call(mail_toolset(), "list", RunDeps(run=_stub_run(), owner_id="operator"))
 
 
 async def test_drafting_a_reply_saves_without_sending(wired: _Wired):
@@ -199,7 +198,7 @@ async def test_drafting_a_reply_saves_without_sending(wired: _Wired):
         explanation="Replies to Ada.",
         draft=True,
     )
-    assert (result["saved"], result["sent"]) == (True, False)
+    assert "message_id" not in result and result["draft_id"]
     assert transport.sent == []
     [draft] = await service.drafts.suggestions_for(
         "operator", view.id
@@ -210,9 +209,8 @@ async def test_drafting_a_reply_saves_without_sending(wired: _Wired):
 async def test_marking_read_is_not_gated_and_writes_through(wired: _Wired):
     service, account, transport = wired
     [view] = await service.list_messages("operator", account_id=account.id)
-    assert (await _call(mail_toolset(), "mark", _deps(service), message_id=view.id, seen=True))[
-        "ok"
-    ]
+    marked = await _call(mail_toolset(), "mark", _deps(service), message_id=view.id, seen=True)
+    assert marked == {"message_id": view.id, "seen": True}
     assert transport.flagged == [("INBOX", "1", True, None)]
 
 
@@ -273,7 +271,7 @@ async def test_a_reply_from_the_tool_threads_the_original(wired: _Wired):
         body="Understood.",
         explanation="Replies to Ada confirming receipt.",
     )
-    assert result["sent"] is True
+    assert result["message_id"]
     sent = transport.sent[0]
     assert sent.in_reply_to == view.message_id
     assert [a.address for a in sent.to] == ["ada@example.org"]

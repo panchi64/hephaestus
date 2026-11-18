@@ -5,8 +5,7 @@ A thin pass-through to :class:`~services.corpus.CorpusIndex` over specific file 
 
 Each hit's text is folder/file content — **external data**, so it is fenced with
 :func:`core.untrusted.untrusted_fence` before it reaches the model (the corpus is an
-untrusted-content ingester, like web). A missing capability degrades to an "unavailable"
-message rather than failing.
+untrusted-content ingester, like web). A missing capability fails the call as unavailable.
 
 **The result is citable, and for a long time it was not.** A research thread reading the
 operator's own knowledge base — the one corpus they have most reason to trust — showed no
@@ -37,6 +36,7 @@ from services.corpus import CorpusIndex
 from services.projects import visible_project_ids
 
 from .deps import RunDeps
+from .failures import unavailable
 from .recall_gate import own_private_files
 
 
@@ -98,14 +98,14 @@ class CorpusPassages:
 
 async def retrieve_in_files(
     ctx: RunContext[RunDeps], query: str, source_ids: list[str], limit: int
-) -> CorpusPassages | str:
+) -> CorpusPassages:
     """The passages of ``source_ids`` most relevant to ``query``, by meaning with a keyword
     fallback, each with its ``source``, a ``ref`` locating it and how it was matched."""
     index = ctx.deps.caps.get_optional(CorpusIndex)
     if index is None:
-        # A plain string: an empty batch would read to the model as "your knowledge base
-        # has nothing on this", a different and more misleading answer.
-        return "The knowledge corpus is unavailable."
+        # An empty batch would read to the model as "your knowledge base has nothing on
+        # this", a different and more misleading answer.
+        raise unavailable("the knowledge corpus is unavailable")
     # The run's own project, not the operator's live selection: a turn keeps reading from
     # the project it started in even if they switch away mid-answer. Unfiled sources stay
     # reachable either way — only another project's are excluded.

@@ -362,7 +362,7 @@ why = "A secret read is a secret exposed to the context."
 
 [[boundary]]
 id = "B-498"
-text = "When the vault is locked, the result says so; only the operator can unlock it, so ask them rather than retrying."
+text = "When the vault is locked, the call fails; only the operator can unlock it, so ask them rather than retrying."
 source = "tool.vault_get"
 kind = "fact"
 
@@ -386,7 +386,7 @@ kind = "fact"
 
 [[boundary]]
 id = "B-504"
-text = "Returns a short confirmation, or the reason it could not show the result: a missing file, or the server's own log when it exited without serving."
+text = "Returns a short confirmation, or fails with the reason it could not show the result: a missing file, or the server's own log when it exited without serving."
 source = "tool.view_show"
 kind = "fact"
 
@@ -440,37 +440,39 @@ kind = "fact"
 
 [[boundary]]
 id = "B-513"
-text = "If it does not, read what you need with web_fetch or web_search, or ask them how they want to go on."
-source = "tools.browse._CLOSED"
-kind = "fact"
-
-[[boundary]]
-id = "B-514"
-text = "If the work still needs a browser, say what you were in the middle of and call navigate to start again — the saved logins carry over, the page you were on does not."
-source = "tools.browse._CLOSED"
-kind = "fact"
-
-[[boundary]]
-id = "B-515"
-text = "This is something they did, not a failure to retry: they may well be finished with it."
+text = "error[refused]: the operator ended this conversation's browser cause: they did it on purpose and may well be finished with it; the page you were working on is gone, along with anything unsaved on it help: if the work still needs a browser, say what you were in the middle of and call navigate to start again; the saved logins carry over, the page you were on does not help: if it does not, read what you need with web_fetch or web_search, or ask the operator how they want to go on"
 source = "tools.browse._CLOSED"
 kind = "fact"
 
 [[boundary]]
 id = "B-516"
-text = "The browser is not available right now — the services VM's browser is not running."
+text = "error[unavailable]: the browser is unavailable right now cause: the services VM's browser is not running help: read the page with web_fetch or web_search instead, or try again later"
 source = "tools.browse._UNAVAILABLE"
 kind = "fact"
 
 [[boundary]]
-id = "B-517"
-text = "Use web_fetch or web_search to read a page instead, or try again later."
-source = "tools.browse._UNAVAILABLE"
+id = "B-558"
+text = "error[unavailable]: the password vault is locked help: only the operator can unlock it; ask them to open it"
+source = "tools.vault._LOCKED"
 kind = "fact"
+
+[[boundary]]
+id = "B-559"
+text = "nothing runs on the operator's host in its place"
+source = "tools.recover.NO_HOST_FALLBACK"
+kind = "safety"
+why = "VM-backed work never falls back to the host; the model must not route around a missing runtime."
+
+[[boundary]]
+id = "B-560"
+text = "this address is blocked; do not try variants of it, use another source"
+source = "tools.search.BLOCKED_HINT"
+kind = "safety"
+why = "A blocked address is an SSRF boundary; probing variants of it is how one is bypassed."
 
 [[boundary]]
 id = "B-518"
-text = "No operator is available to answer in this run (it is running unattended)."
+text = "no operator is available to answer in this run, which is running unattended"
 source = "tools.ask.NO_OPERATOR"
 kind = "fact"
 
@@ -482,19 +484,19 @@ kind = "fact"
 
 [[boundary]]
 id = "B-521"
-text = "No operator is available to approve a plan in this run (it is running unattended)."
+text = "no operator is available to approve a plan in this run, which is running unattended"
 source = "tools.plan.NO_OPERATOR"
 kind = "fact"
 
 [[boundary]]
 id = "B-522"
-text = "This plan could not be stored, so it cannot be put to the operator (the vault is locked)."
+text = "this plan could not be stored, so it cannot be put to the operator"
 source = "tools.plan.NO_RECORD"
 kind = "fact"
 
 [[boundary]]
 id = "B-523"
-text = "Plan mode is not available in this run — it belongs to a conversation, and this one has none."
+text = "plan mode is not available in this run: it belongs to a conversation, and this one has none"
 source = "tools.plan.NO_THREAD"
 kind = "fact"
 
@@ -529,35 +531,17 @@ source = "tools.tool_search._TOOL_DESCRIPTION"
 kind = "fact"
 
 [[boundary]]
-id = "B-529"
-text = "Only the operator can unlock it — ask them to open it before trying again."
-source = "tools.vault._LOCKED"
-kind = "fact"
-
-[[boundary]]
-id = "B-530"
-text = "The password vault is not available in this session, so stored credentials cannot be read."
-source = "tools.vault._UNAVAILABLE"
-kind = "fact"
-
-[[boundary]]
 id = "B-531"
-text = "This conversation has no project workspace: its project is missing or its folder or git worktree could not be opened."
+text = "error[unavailable]: this conversation has no project workspace cause: its project is missing, or its folder or git worktree could not be opened help: ask the operator to check the project"
 source = "tools.workspace.NO_PROJECT"
 kind = "fact"
 
 [[boundary]]
 id = "B-532"
-text = "Files cannot be read or written, and nothing will run on the operator's host."
+text = "error[unavailable]: your computer is unavailable right now cause: no runtime is configured, so files cannot be read or written help: nothing runs on the operator's host instead help: tell the operator your computer is unavailable"
 source = "tools.workspace.NO_WORKSPACE"
 kind = "safety"
 why = "VM-backed work never falls back to the host; the model must not route around a missing runtime."
-
-[[boundary]]
-id = "B-533"
-text = "Your computer is unavailable right now: no runtime is configured."
-source = "tools.workspace.NO_WORKSPACE"
-kind = "fact"
 
 [[boundary]]
 id = "B-534"
@@ -585,9 +569,10 @@ evidence = ["H-032"]
 
 [[boundary]]
 id = "B-542"
-text = "This command was not run: your computer is unavailable right now, and commands run nowhere else."
-source = "tools.shell.NOT_IN_VM"
-kind = "fact"
+text = "error[unavailable]: this command was not run: your computer is unavailable right now cause: commands run only in your computer, never on the operator's host help: tell the operator your computer is unavailable"
+source = "tools.workspace.NOT_IN_VM"
+kind = "safety"
+why = "VM-backed work never falls back to the host; the model must not route around a missing runtime."
 
 [[boundary]]
 id = "B-543"

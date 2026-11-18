@@ -31,13 +31,18 @@ The library streams no event for a script's call, so this capability announces e
 (``agent/emit.py``'s ``NestedToolStarted`` / ``NestedToolFinished``) and
 ``agent/translate.py`` turns them into ordinary ``tool.*`` frames carrying the script's
 ``parent_tool_call_id``. A reload rebuilds the rows from the record the library writes on
-the script's result (``services/conversation_view.py``).
+the script's result, to which this module adds each failed call's text
+(``services/conversation_view.py``).
+
+A nested call's failure raises inside the script. One the script does not catch fails
+``run_code`` with that call's text instead of the library's retry, since no change to the
+script's arguments would fix it and a retry spends a budget whose end is the turn's.
 """
 
 from __future__ import annotations
 
 import warnings
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import cast, override
 
 from pydantic_ai import (
@@ -55,12 +60,13 @@ from pydantic_ai.capabilities.abstract import (
     WrapToolExecuteHandler,
 )
 from pydantic_ai.exceptions import ApprovalRequired, CallDeferred, ModelRetry, ToolFailed
-from pydantic_ai.messages import ToolCallPart, ToolReturn
+from pydantic_ai.messages import ToolCallPart, ToolReturn, ToolReturnPart
 from pydantic_ai.toolsets.abstract import ToolsetTool
 from pydantic_ai_harness.code_mode import CodeMode, CodeModeReturnSchemaWarning, CodeModeToolset
+from pydantic_monty import MontyRuntimeError
 
 from core.config import Settings
-from core.diagnostics import render_tool_error
+from core.diagnostics import REFUSED_CODE, render_denial, render_tool_error
 from services.exits import CHASSIS_TOOLS, REACH_METADATA_KEY, declared_reach
 from services.permissions import asks, withheld
 from tools import RunDeps
@@ -81,8 +87,39 @@ NATIVE_ONLY: frozenset[str] = frozenset({"ask_user_question", "plan_enter", "pla
 _CATALOG_NOTE = (
     "\n\nEach function is the tool of the same name, offered to you directly as well; its "
     "description there says what it does. Call a tool directly for one lookup, and write "
-    "a script when many calls feed one answer and only the answer needs to come back."
+    "a script when many calls feed one answer and only the answer needs to come back. "
+    "A tool that fails raises an exception inside the script; catch it with try/except to "
+    "keep the script's other results."
 )
+
+#: Added to a nested failure the script let escape, which is what ``run_code`` fails with.
+UNCAUGHT_NOTE = (
+    "the script stopped at this failure because it did not catch it, so its other results "
+    "were not returned; catch a tool's failure with try/except to keep them"
+)
+
+#: Prefixes the run-time error the library reports for a script that raised.
+_RUNTIME_PREFIX = "Runtime error:\n"
+
+
+@dataclass(frozen=True, slots=True)
+class _NestedFailure:
+    """A script's call that failed: its row's text, and what the script saw raised."""
+
+    name: str
+    text: str
+    raised: str
+    #: Raised as ``ToolFailed``: different arguments would not fix it.
+    terminal: bool
+
+
+@dataclass(slots=True)
+class _ScriptRecord:
+    """What one ``run_code`` script's calls did, for its result and its failure."""
+
+    finished: list[str] = field(default_factory=list[str])
+    failures: dict[str, _NestedFailure] = field(default_factory=dict[str, _NestedFailure])
+
 
 # The harness warns that folded tools have no return schema (`-> Any`); true of most of this
 # catalog and not actionable.
@@ -108,12 +145,58 @@ def code_mode_limits(settings: Settings) -> CodeModeLimits:
     )
 
 
-def call_directly_message(tool: str) -> str:
-    """What a script is told when a call it made needs the operator."""
-    return (
-        f"`{tool}` needs the operator's approval, which a script cannot wait for. Call "
-        f"`{tool}` directly, outside `run_code`, so it can be approved."
-    )
+def call_directly_message(tool: str, *, refused: bool = False) -> str:
+    """What a script is told when a call it made needs the operator: a denial where it is
+    answered as one, ``refused`` where it fails in place."""
+    what = f"`{tool}` needs the operator's approval, which a script cannot wait for"
+    hints = [f"call `{tool}` directly, outside `run_code`, so it can be approved"]
+    if refused:
+        return render_tool_error(what, hints=hints, code=REFUSED_CODE)
+    return render_denial(what, hints=hints)
+
+
+def _uncaught_failure(retry: ModelRetry, record: _ScriptRecord) -> ToolFailed | None:
+    """The failure ``run_code`` reports for a script that died of a nested call's terminal
+    failure, or None when the script failed some other way (a bug in it, a limit)."""
+    error = retry.__cause__
+    if not isinstance(error, MontyRuntimeError):
+        return None
+    shown = error.display(format="msg")
+    failure = next((f for f in record.failures.values() if f.terminal and f.raised == shown), None)
+    if failure is None:
+        return None
+    lines = [failure.text, f"  help: {UNCAUGHT_NOTE}"]
+    if record.finished:
+        lines.append(f"  note: calls that finished before it: {', '.join(record.finished)}")
+    body = retry.message.removeprefix(_RUNTIME_PREFIX)
+    printed = body[: max(body.find(error.display()), 0)].rstrip("\n")
+    if printed:
+        lines.append(printed)
+    return ToolFailed("\n".join(lines))
+
+
+def _record_failures(result: object, record: _ScriptRecord) -> None:
+    """Record each failed call's text beside the script's returns, where the library keeps
+    none, so a reload shows the row's text as the live view did."""
+    if not record.failures or not isinstance(result, ToolReturn):
+        return
+    metadata = cast(object, cast(ToolReturn[object], result).metadata)
+    if not isinstance(metadata, dict):
+        return
+    returns = cast(dict[str, object], metadata).get("tool_returns")
+    if not isinstance(returns, dict):
+        return
+    recorded = cast(dict[str, ToolReturnPart], returns)
+    for call_id, failure in record.failures.items():
+        _ = recorded.setdefault(
+            call_id,
+            ToolReturnPart(
+                tool_name=failure.name,
+                content=failure.text,
+                tool_call_id=call_id,
+                outcome="failed",
+            ),
+        )
 
 
 def clears_unasked(_ctx: RunContext[RunDeps], tool_def: ToolDefinition) -> bool:
@@ -174,9 +257,34 @@ class _NarratedCodeModeToolset(CodeModeToolset[RunDeps]):
         tool: ToolsetTool[RunDeps],
     ) -> object:
         """A script's own result is spilled here: it never passes the inner stack's
-        recovery layer, which spills every other tool's."""
-        result = cast(object, await super().call_tool(name, tool_args, ctx, tool))
-        return await spill_large(ctx, name, result) if name == RUN_CODE else result
+        recovery layer, which spills every other tool's.
+
+        A script that died of a nested call's terminal failure fails ``run_code`` with that
+        failure rather than spending its retry budget on a call no argument could fix."""
+        if name != RUN_CODE:
+            return cast(object, await super().call_tool(name, tool_args, ctx, tool))
+        script = ctx.tool_call_id or ""
+        capability = self.capability
+        record = (
+            capability.open_script(script)
+            if isinstance(capability, CodeModeCapability)
+            else _ScriptRecord()
+        )
+        delivered = False
+        try:
+            result = cast(object, await super().call_tool(name, tool_args, ctx, tool))
+            delivered = True
+        except ModelRetry as retry:
+            failure = _uncaught_failure(retry, record)
+            if failure is None:
+                raise
+            raise failure from retry
+        finally:
+            if isinstance(capability, CodeModeCapability):
+                capability.close_script(script)
+            ctx.deps.web_dedupe.settle_script(script, delivered=delivered)
+        _record_failures(result, record)
+        return await spill_large(ctx, name, result)
 
     @override
     async def get_tools(self, ctx: RunContext[RunDeps]) -> dict[str, ToolsetTool[RunDeps]]:
@@ -220,6 +328,18 @@ class CodeModeCapability(CodeMode[RunDeps]):
     """``CodeMode`` configured for this chassis, plus the rulings and frames nested calls
     need. Every hook acts only on a script's call and passes direct calls through; a
     top-level batch still goes to ``settle_deferred`` and the park."""
+
+    _scripts: dict[str, _ScriptRecord] = field(
+        default_factory=dict[str, _ScriptRecord], init=False, repr=False
+    )
+
+    def open_script(self, script: str) -> _ScriptRecord:
+        """Start recording the calls of the ``run_code`` call ``script``."""
+        record = self._scripts[script] = _ScriptRecord()
+        return record
+
+    def close_script(self, script: str) -> None:
+        _ = self._scripts.pop(script, None)
 
     @override
     def get_wrapper_toolset(
@@ -276,7 +396,7 @@ class CodeModeCapability(CodeMode[RunDeps]):
                 if isinstance(error, ModelRetry | ToolFailed)
                 else render_tool_error(f"the arguments to {call.tool_name} are invalid: {error}")
             )
-            await self._finished(ctx, parent, call, error=text)
+            await self._finished(ctx, parent, call, error=text, raised=error)
         raise error
 
     @override
@@ -325,7 +445,9 @@ class CodeModeCapability(CodeMode[RunDeps]):
         except ApprovalRequired, CallDeferred:
             raise
         except Exception as exc:
-            await self._finished(ctx, parent, call, error=_error_text(call.tool_name, exc))
+            await self._finished(
+                ctx, parent, call, error=_error_text(call.tool_name, exc), raised=exc
+            )
             raise
         outcome: object = result
         if isinstance(outcome, ToolReturn):
@@ -375,13 +497,13 @@ class CodeModeCapability(CodeMode[RunDeps]):
             )
             approvals[call.tool_call_id] = decision
             if isinstance(decision, ToolDenied):
-                await self._finished(ctx, parent, call, error=decision.message)
+                await self._finished(ctx, parent, call, error=decision.message, denied=True)
         # A call that deferred itself for someone else to run — nobody inside a script can.
         calls: dict[str, ToolFailed] = {}
         for call in requests.calls:
-            message = call_directly_message(call.tool_name)
-            calls[call.tool_call_id] = ToolFailed(message)
-            await self._finished(ctx, parent, call, error=message)
+            failure = ToolFailed(call_directly_message(call.tool_name, refused=True))
+            calls[call.tool_call_id] = failure
+            await self._finished(ctx, parent, call, error=failure.message, raised=failure)
         return DeferredToolResults(approvals=approvals, calls=calls)
 
     async def _finished(
@@ -393,13 +515,26 @@ class CodeModeCapability(CodeMode[RunDeps]):
         content: object = None,
         user_content: object = None,
         error: str | None = None,
+        raised: Exception | None = None,
+        denied: bool = False,
     ) -> None:
+        record = self._scripts.get(parent)
+        if record is not None and error is None:
+            record.finished.append(call.tool_name)
+        elif record is not None and error is not None and not denied:
+            record.failures[call.tool_call_id] = _NestedFailure(
+                name=call.tool_name,
+                text=error,
+                raised=error if raised is None else str(raised),
+                terminal=isinstance(raised, ToolFailed),
+            )
         _ = await ctx.emit(
             NestedToolFinished(
                 parent_tool_call_id=parent,
                 content=content,
                 user_content=user_content,
                 error=error,
+                denied=denied,
                 tool_call_id=call.tool_call_id,
                 tool_name=call.tool_name,
             )

@@ -19,7 +19,7 @@ from pydantic_ai import FunctionToolset, ModelRetry, RunContext, Tool
 from pydantic_ai.toolsets import ToolsetTool, WrapperToolset
 
 from core.config import get_settings
-from core.diagnostics import render_tool_error
+from core.diagnostics import render_tool_error, suggest
 from services.agent_models import AgentModels, ChoosableModel
 from services.agents import (
     AgentDefinition,
@@ -42,13 +42,12 @@ from services.subagents.models import UnpickableModelError, is_pinned, offered, 
 from tools.child_worktrees import discard_child, merge_child, worktree_paths
 from tools.deps import RunDeps
 from tools.describe import registered_tools
+from tools.failures import unavailable
 from tools.home import ledger_prompt, ledger_thread
 from tools.project_agents import run_roster
 
 #: The spawn tool's name inside the category, before the prefix makes it ``agents_spawn``.
 SPAWN_TOOL = "spawn"
-
-_UNAVAILABLE = "Delegation is unavailable in this deployment."
 
 #: The fewest words a task can say what to do, where to start and what done looks like in.
 _MIN_TASK_WORDS = 15
@@ -89,19 +88,27 @@ def add_delegation_tools(toolset: FunctionToolset[RunDeps]) -> None:
         worktree: bool = False,
         model: str | None = None,
     ) -> dict[str, object]:
-        launcher = ctx.deps.caps.get_optional(SubagentLauncher)
-        if launcher is None:
-            return {"spawned": False, "detail": _UNAVAILABLE}
+        launcher = _launcher(ctx)
         try:
             name = normalize_agent_name(name)
         except AgentNameError as exc:
-            raise ModelRetry(f"{exc} Name it for the job, like `helper-function-finder`.") from exc
+            raise ModelRetry(
+                render_tool_error(
+                    str(exc), hints=["name it for the job, like `helper-function-finder`"]
+                )
+            ) from exc
         roster = await run_roster(ctx)
         agent = roster.get(agent_name)
         if agent is None:
+            close = suggest(agent_name, roster)
             raise ModelRetry(
-                f"There is no agent called {agent_name!r}. Choose one of: "
-                + f"{', '.join(sorted(roster))}."
+                render_tool_error(
+                    f"there is no agent called {agent_name!r}",
+                    hints=[
+                        *([close] if close else []),
+                        f"choose one of: {', '.join(sorted(roster))}",
+                    ],
+                )
             )
         if len(task.split()) < _MIN_TASK_WORDS:
             raise ModelRetry(
@@ -125,14 +132,13 @@ def add_delegation_tools(toolset: FunctionToolset[RunDeps]) -> None:
                 model=requested,
             )
         except SubagentUnavailableError as exc:
-            return {"spawned": False, "detail": str(exc)}
+            raise exc.for_tool() from exc
         renamed = (
             ""
             if started.handle == name
             else f" Named `{started.handle}`, because `{name}` was taken in this tree."
         )
         return {
-            "spawned": True,
             "name": started.handle,
             "callsign": started.callsign,
             "class": class_display(started.agent_class),
@@ -150,9 +156,7 @@ def add_delegation_tools(toolset: FunctionToolset[RunDeps]) -> None:
         its next step and wakes an idle one. A spawned agent's own question for its parent
         travels as a `blocked` report instead, which wakes the parent with the question and
         the agent with the answer."""
-        launcher = ctx.deps.caps.get_optional(SubagentLauncher)
-        if launcher is None:
-            return {"sent": False, "detail": _UNAVAILABLE}
+        launcher = _launcher(ctx)
         conversation_id = ctx.deps.conversation_id or ""
         try:
             label = await launcher.message(
@@ -164,8 +168,8 @@ def add_delegation_tools(toolset: FunctionToolset[RunDeps]) -> None:
                 ledger_thread=ledger_thread(ctx.deps),
             )
         except SubagentUnavailableError as exc:
-            return {"sent": False, "detail": str(exc)}
-        return {"sent": True, "to": label}
+            raise exc.for_tool() from exc
+        return {"to": label}
 
     @toolset.tool(name="merge")
     async def merge(ctx: RunContext[RunDeps], name: str) -> dict[str, object]:
@@ -191,15 +195,13 @@ def add_delegation_tools(toolset: FunctionToolset[RunDeps]) -> None:
             name: An agent's handle or callsign, for its report.
             start: Where to resume a long report: the `next_start` of the previous page.
         """
-        launcher = ctx.deps.caps.get_optional(SubagentLauncher)
-        if launcher is None:
-            return {"available": False, "detail": _UNAVAILABLE}
+        launcher = _launcher(ctx)
         conversation_id = ctx.deps.conversation_id or ""
         if name is not None:
             try:
                 view = await launcher.read(ctx.deps.owner_id, conversation_id, name)
             except SubagentUnavailableError as exc:
-                raise ModelRetry(f"could not read {name!r}:\n{exc}") from exc
+                raise exc.for_tool() from exc
             return {
                 **_paged(_read_out(view), start),
                 **(await worktree_paths(ctx)).get(view.handle, {}),
@@ -208,7 +210,6 @@ def add_delegation_tools(toolset: FunctionToolset[RunDeps]) -> None:
         handles = {view.conversation_id: view.handle for view in views}
         opened = await worktree_paths(ctx)
         return {
-            "available": True,
             "you": handles.get(conversation_id, ROOT_HANDLE),
             "agents": [
                 {
@@ -230,14 +231,21 @@ def add_delegation_tools(toolset: FunctionToolset[RunDeps]) -> None:
     async def stop(ctx: RunContext[RunDeps], name: str) -> dict[str, object]:
         """Stop an agent you spawned, or one below it, and everything it spawned. Each
         reports what it got through."""
-        launcher = ctx.deps.caps.get_optional(SubagentLauncher)
-        if launcher is None:
-            return {"stopped": [], "detail": _UNAVAILABLE}
+        launcher = _launcher(ctx)
         try:
             stopped = await launcher.stop(ctx.deps.owner_id, ctx.deps.conversation_id or "", name)
         except SubagentUnavailableError as exc:
-            return {"stopped": [], "detail": str(exc)}
+            raise exc.for_tool() from exc
         return {"stopped": stopped}
+
+
+def _launcher(ctx: RunContext[RunDeps]) -> SubagentLauncher:
+    launcher = ctx.deps.caps.get_optional(SubagentLauncher)
+    if launcher is None:
+        raise unavailable(
+            "delegation is unavailable in this deployment", hints=["do the work yourself"]
+        )
+    return launcher
 
 
 def spawn_description(roster: Mapping[str, AgentDefinition], models: str) -> str:
@@ -310,7 +318,6 @@ def _paged(out: dict[str, object], start: int) -> dict[str, object]:
 
 def _read_out(view: SubagentView) -> dict[str, object]:
     return {
-        "available": True,
         "name": view.handle,
         "callsign": view.callsign,
         "class": class_display(view.agent_class),

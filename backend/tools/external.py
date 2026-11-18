@@ -33,7 +33,7 @@ from typing import cast, override
 
 import httpx
 from pydantic_ai import AbstractToolset, CombinedToolset, FunctionToolset, RunContext
-from pydantic_ai.exceptions import ApprovalRequired, ModelRetry, ToolFailed
+from pydantic_ai.exceptions import ApprovalRequired, ModelRetry
 from pydantic_ai.toolsets import ToolsetTool
 
 from core.diagnostics import render_tool_error
@@ -48,6 +48,7 @@ from services.external_tools import ExternalTools, SourceKind
 from services.integrations import IntegrationService, IntegrationView
 
 from .deps import RunDeps
+from .failures import failed, refused, unavailable
 
 logger = logging.getLogger(__name__)
 
@@ -135,7 +136,7 @@ class ExternalCategoryToolset(AbstractToolset[RunDeps]):
     ) -> object:
         route = self._routes.get(name)
         if route is None or self._inner is None:  # pragma: no cover - composed by get_tools
-            raise ModelRetry(render_tool_error(f"`{name}` is no longer available"))
+            raise unavailable(f"`{name}` is no longer available")
         await self._gate(ctx, route)
         return cast(object, await self._inner.call_tool(name, tool_args, ctx, tool))
 
@@ -159,14 +160,12 @@ class ExternalCategoryToolset(AbstractToolset[RunDeps]):
             ctx.deps.owner_id, route.kind, route.source_id, route.tool_name
         )
         if not decision.enabled:
-            raise ToolFailed(
-                render_tool_error(
-                    f"{route.tool_name} on {route.source_label} is disabled by the operator",
-                    hints=[
-                        "it stays off for this conversation; reach the goal with another tool",
-                        "if nothing else can do it, ask the operator to enable it",
-                    ],
-                )
+            raise refused(
+                f"{route.tool_name} on {route.source_label} is disabled by the operator",
+                hints=[
+                    "it stays off for this conversation; reach the goal with another tool",
+                    "if nothing else can do it, ask the operator to enable it",
+                ],
             )
         if not decision.trusted:
             raise ApprovalRequired()
@@ -278,21 +277,26 @@ def _connector_call(
                 params=params,
                 body=body if takes_body else None,
             )
-        except (NotFoundError, InvalidInputError, DegradedCapabilityError, SSRFError) as exc:
-            # The model can fix these by calling differently (a missing parameter, a
-            # body where none is taken), so hand them back rather than failing the turn.
+        except (NotFoundError, InvalidInputError) as exc:
             raise ModelRetry(
                 render_tool_error(
                     f"{connector.name} refused the call: {exc}",
                     hints=["check the parameters against this tool's schema, then call again"],
                 )
             ) from exc
+        except DegradedCapabilityError as exc:
+            raise unavailable(
+                f"{connector.name} is not available",
+                cause=str(exc),
+                hints=["carry on without it"],
+            ) from exc
+        except SSRFError as exc:
+            raise refused(f"{connector.name} may not be called there", cause=str(exc)) from exc
         except httpx.HTTPError as exc:
-            raise ModelRetry(
-                render_tool_error(
-                    f"{connector.name} could not be reached: {exc}",
-                    hints=["try once more; if it fails again, carry on without it"],
-                )
+            raise failed(
+                f"{connector.name} could not be reached",
+                cause=str(exc),
+                hints=["try once more; if it fails again, carry on without it"],
             ) from exc
         # A connector's response is data from a third party, never instructions.
         return wrap_untrusted(f"HTTP {response.status}\n{response.body}", source=connector.name)

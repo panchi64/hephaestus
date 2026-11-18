@@ -21,6 +21,7 @@ from pydantic_ai import (
     ModelRetry,
     RunContext,
     RunUsage,
+    ToolFailed,
     UserPromptPart,
 )
 from pydantic_ai.models.test import TestModel
@@ -517,18 +518,15 @@ class TestTheReportContract:
         tools = await stack.get_tools(ctx)
         ctx.deps.reported = True
 
-        result = cast(
-            dict[str, object],
+        with pytest.raises(ToolFailed) as raised:
             await stack.call_tool(
                 "subagent_report",
                 {"status": "done", "report": "again"},
                 ctx,
                 tools["subagent_report"],
-            ),
-        )
+            )
 
-        assert result["filed"] is False
-        assert "already filed" in str(result["detail"])
+        assert raised.value.message.startswith("error[refused]: your report is already filed")
 
     async def test_parallel_reports_in_one_response_file_once(self):
         filed: list[FiledReport] = []
@@ -557,11 +555,15 @@ class TestTheReportContract:
                     tools["subagent_report"],
                 )
                 for text in ("first", "second")
-            )
+            ),
+            return_exceptions=True,
         )
 
         assert len(filed) == 1
-        assert [cast(dict[str, object], r)["filed"] for r in results].count(True) == 1
+        assert [type(r) for r in results].count(ToolFailed) == 1
+        assert [cast(dict[str, object], r)["to"] for r in results if isinstance(r, dict)] == [
+            "main"
+        ]
 
 
 class TestWhoIsOfferedTheReportTool:

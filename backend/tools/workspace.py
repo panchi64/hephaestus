@@ -18,8 +18,9 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from pydantic_ai import RunContext
+from pydantic_ai import RunContext, ToolFailed
 
+from core.diagnostics import UNAVAILABLE_CODE, render_tool_error
 from services.home.paths import Place
 from services.home.scratch import ScratchDirs
 from services.home.table import child_worktree_name
@@ -30,15 +31,29 @@ from services.workspace import DELEGATION_SEP, RunWorkspace, resolve_workspace
 
 from .deps import RunDeps
 
-# The words the model gets when there is nowhere to work, in either workspace.
-NO_WORKSPACE = (
-    "Your computer is unavailable right now: no runtime is configured. Files cannot "
-    "be read or written, and nothing will run on the operator's host."
+# Module-level so the prompt corpus (`devkit/prompts.py`) audits their wording.
+NO_WORKSPACE = render_tool_error(
+    "your computer is unavailable right now",
+    cause="no runtime is configured, so files cannot be read or written",
+    hints=[
+        "nothing runs on the operator's host instead",
+        "tell the operator your computer is unavailable",
+    ],
+    code=UNAVAILABLE_CODE,
 )
 
-NO_PROJECT = (
-    "This conversation has no project workspace: its project is missing or its "
-    "folder or git worktree could not be opened. Ask the operator to check the project."
+NO_PROJECT = render_tool_error(
+    "this conversation has no project workspace",
+    cause="its project is missing, or its folder or git worktree could not be opened",
+    hints=["ask the operator to check the project"],
+    code=UNAVAILABLE_CODE,
+)
+
+NOT_IN_VM = render_tool_error(
+    "this command was not run: your computer is unavailable right now",
+    cause="commands run only in your computer, never on the operator's host",
+    hints=["tell the operator your computer is unavailable"],
+    code=UNAVAILABLE_CODE,
 )
 
 
@@ -100,6 +115,11 @@ async def _delegate_worktree_name(deps: RunDeps) -> str | None:
     return child_worktree_name(slug, record.handle or record.spec_name)
 
 
-def unavailable(deps: RunDeps) -> str:
-    """The right "no workspace" sentence for the place the run works in."""
-    return NO_PROJECT if deps.project_id is not None else NO_WORKSPACE
+def no_workspace(deps: RunDeps) -> ToolFailed:
+    """The failure for a run with nowhere to work, worded for the place it works in."""
+    return ToolFailed(NO_PROJECT if deps.project_id is not None else NO_WORKSPACE)
+
+
+def not_in_vm() -> ToolFailed:
+    """The failure for a command that would run anywhere but the conversation's VM."""
+    return ToolFailed(NOT_IN_VM)

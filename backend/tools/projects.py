@@ -16,8 +16,9 @@ the operator switches away mid-turn.
 
 from __future__ import annotations
 
-from pydantic_ai import FunctionToolset, RunContext
+from pydantic_ai import FunctionToolset, ModelRetry, RunContext
 
+from core.diagnostics import render_tool_error
 from services.home.git_watch import NestedRepoGuard
 from services.home.paths import Place, parse
 from services.projects import ProjectStore
@@ -27,8 +28,9 @@ from services.projects.repo import WorktreeError
 from services.projects.worktree import WorktreeBusyError
 from services.worktree_switch import WorktreeSwitch
 from tools.deps import PromptContextRequest, RunDeps
+from tools.failures import failed, refused, unavailable
 from tools.home import checkpoint, resolve_run_home
-from tools.workspace import run_workspace, unavailable
+from tools.workspace import no_workspace, run_workspace
 
 _PREAMBLE = (
     "The operator's projects, the folders they work in. A project not mounted in your home "
@@ -90,21 +92,23 @@ def project_toolset() -> FunctionToolset[RunDeps]:
         if deps.worktree:
             return "This conversation already works in a worktree."
         if deps.project_id is None or deps.conversation_id is None:
-            return "This conversation is not filed under a project, so there is nothing to open."
+            raise unavailable(
+                "this conversation is not filed under a project, so there is nothing to open"
+            )
         if deps.workspace_key != deps.conversation_id:
-            return "A delegated agent works in its parent's workspace and cannot move it."
+            raise refused("a delegated agent works in its parent's workspace and cannot move it")
         switch = deps.caps.get_optional(WorktreeSwitch)
         if switch is None or not await switch.open(deps.conversation_id):
-            return "Worktrees are unavailable in this deployment."
+            raise unavailable("worktrees are unavailable in this deployment")
         deps.worktree = True
         deps.workspace = None
         deps.home = None
         try:
             workspace = await run_workspace(ctx)
         except WorktreeBusyError as exc:
-            return f"Recorded the worktree, but it is busy: {exc}"
+            raise failed("the worktree is recorded, but it is busy", cause=str(exc)) from exc
         if workspace is None:
-            return unavailable(deps)
+            raise no_workspace(deps)
         where = workspace.display("").rstrip("/")
         return (
             f"Opened a worktree on branch `{workspace.branch}` at {where}. Relative paths in "
@@ -139,21 +143,31 @@ def project_toolset() -> FunctionToolset[RunDeps]:
         mount = home.mount(home.default) if home is not None else None
         if mount is None or mount.project_id is None or mount.place.kind != "projects":
             if ctx.deps.worktree:
-                return "You work in a worktree: commit there with `git` in the shell."
-            return "This conversation works in no project folder, so there is nothing to commit."
+                raise refused(
+                    "you work in a worktree, so this tool does not commit there",
+                    hints=["commit with `git` in the shell"],
+                )
+            raise unavailable(
+                "this conversation works in no project folder, so there is nothing to commit"
+            )
         if not mount.writable:
-            return f"{mount.place.path} is read-only to you, so you can't commit there."
+            raise refused(f"{mount.place.path} is read-only to you, so you cannot commit there")
         rels: list[str] = []
         for path in paths or []:
             located = home.locate(path) if home is not None else None
             if located is None or located[0] is not mount:
-                return f"{path} is not in {mount.place.path}."
+                raise ModelRetry(
+                    render_tool_error(
+                        f"{path} is not in {mount.place.path}",
+                        hints=["pass paths inside the project folder"],
+                    )
+                )
             rels.append(located[1] or ".")
         await checkpoint(ctx.deps, [mount])
         try:
             done = await commit_checkout(mount.root, message, paths=rels, branch=branch)
         except WorktreeError as exc:
-            return f"Nothing was committed: {exc}"
+            raise failed("nothing was committed", cause=str(exc)) from exc
         if done is None:
             return "Nothing was committed: there are no changes to stage."
         return f"Committed on `{done.branch}`:\n{done.stat}"
@@ -177,7 +191,12 @@ def project_toolset() -> FunctionToolset[RunDeps]:
         home = await resolve_run_home(ctx.deps)
         located = home.locate(path) if home is not None else None
         if guard is None or located is None or located[0].project_id is None:
-            return f"{path} is not inside one of this conversation's project folders."
+            raise ModelRetry(
+                render_tool_error(
+                    f"{path} is not inside one of this conversation's project folders",
+                    hints=["pass a path under `~/projects/<name>`"],
+                )
+            )
         mount, rel = located
         nested = mount.root / rel
         restored = [
@@ -205,12 +224,14 @@ def project_toolset() -> FunctionToolset[RunDeps]:
         home = await resolve_run_home(ctx.deps)
         mount = home.mount(parse(home.default.path).place) if home is not None else None
         if mount is None or mount.project_id is None:
-            return "This conversation works in no project, so there is nowhere to put a hook."
+            raise unavailable(
+                "this conversation works in no project, so there is nowhere to put a hook"
+            )
         git_dir = mount.git_dir or mount.root / ".git"
         try:
             target = write_hook(git_dir, hook, script)
         except (HookError, OSError) as exc:
-            return f"The hook was not installed: {exc}"
+            raise failed("the hook was not installed", cause=str(exc)) from exc
         return f"Installed the {hook} hook at {target}."
 
     return toolset

@@ -10,6 +10,7 @@ from services.plugins import PluginStore
 
 from .deps import RunDeps
 from .emit import RunEventEmitted
+from .failures import unavailable
 
 
 def add_window_tools(toolset: FunctionToolset[RunDeps]) -> None:
@@ -27,7 +28,7 @@ def add_window_tools(toolset: FunctionToolset[RunDeps]) -> None:
         """
         store = ctx.deps.caps.get_optional(PluginStore)
         if store is None or ctx.deps.conversation_id is None:
-            return {"ok": False, "error": "Plugin windows cannot be opened from here."}
+            raise unavailable("plugin windows cannot be opened from here")
         view = await store.get_by_name(ctx.deps.owner_id, name.strip().lower())
         if view is None or view.active is None or not view.published:
             raise ModelRetry(
@@ -58,4 +59,4 @@ def add_window_tools(toolset: FunctionToolset[RunDeps]) -> None:
                 )
             )
         )
-        return {"ok": True, "opened": f"{view.name}/{chosen.id}"}
+        return {"opened": f"{view.name}/{chosen.id}"}

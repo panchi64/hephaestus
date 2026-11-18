@@ -79,3 +79,6 @@ class ToolFailed(Body):
     #: The failure is a fault in the platform rather than the call or the environment,
     #: so the operator's card marks it. Additive to v1.
     platform: bool = False
+    #: The call was not run because the operator or the permission level said no; ``error``
+    #: is what the model was told. Additive to v1.
+    denied: bool = False

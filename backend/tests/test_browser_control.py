@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import cast, override
 
 import pytest
-from pydantic_ai import BinaryContent, ToolReturn
+from pydantic_ai import BinaryContent, ToolFailed, ToolReturn
 from pydantic_ai_harness.playwright import PlaywrightBrowserSession, PlaywrightBrowserToolset
 from pydantic_ai_harness.playwright import _toolset as harness_toolset
 
@@ -480,15 +480,15 @@ async def test_the_catalog_matches_the_harness_toolset():
 
 async def test_the_tools_degrade_when_there_is_no_session_manager():
     toolset = _browse()
-    refusal = await toolset.bind("navigate", _ctx(ServiceContainer(), "c1"))
-    assert isinstance(refusal, str) and "not available" in refusal
+    with pytest.raises(ToolFailed, match=r"error\[unavailable\]: the browser is unavailable"):
+        _ = await toolset.bind("navigate", _ctx(ServiceContainer(), "c1"))
 
 
 async def test_the_tools_degrade_when_no_browser_can_be_attached():
     caps = ServiceContainer()
     caps.add(_manager(_FakeHost(cdp_url=None)))
-    refusal = await _browse().bind("navigate", _ctx(caps, "c1"))
-    assert isinstance(refusal, str) and "not available" in refusal
+    with pytest.raises(ToolFailed, match=r"error\[unavailable\]: the browser is unavailable"):
+        _ = await _browse().bind("navigate", _ctx(caps, "c1"))
 
 
 class _RecordingToolset[D](PlaywrightBrowserToolset[D]):
@@ -669,14 +669,18 @@ async def test_only_navigate_may_reopen_after_a_close(attached: list[_FakeSessio
     _context(live).pages.clear()
     toolset = _browse()
 
-    refusal = await toolset.bind("click", _ctx(caps, "c1"))
+    with pytest.raises(ToolFailed) as refusal:
+        _ = await toolset.bind("click", _ctx(caps, "c1"))
 
-    assert isinstance(refusal, str)
-    assert "ended this conversation's browser" in refusal
-    assert "not available" not in refusal  # ...the *other* degrade, which would be wrong
+    # The operator's own act, so a refusal rather than something missing.
+    assert refusal.value.message.startswith(
+        "error[refused]: the operator ended this conversation's browser"
+    )
+    assert "unavailable" not in refusal.value.message  # ...the *other* degrade
+    assert "\n  help: if the work still needs a browser" in refusal.value.message
     assert attached == []
 
-    assert not isinstance(await toolset.bind("navigate", _ctx(caps, "c1")), str)
+    _ = await toolset.bind("navigate", _ctx(caps, "c1"))
 
 
 # --- what the model is told about the browser -------------------------------------------

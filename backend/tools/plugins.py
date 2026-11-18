@@ -14,7 +14,7 @@ the agent wrote, and a secret is the operator's authority at its host.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import cast, override
 
@@ -26,31 +26,68 @@ from pydantic_ai.toolsets import ToolsetTool, WrapperToolset
 from pydantic_core import SchemaValidator, core_schema
 
 from core.diagnostics import render_rejection, render_tool_error
+from core.untrusted import wrap_untrusted
 from services.egress import EgressPolicy
 from services.exits import REACH_METADATA_KEY
 from services.plugins import (
+    PluginError,
     PluginManifest,
     PluginRuntime,
     PluginSecretStore,
     PluginStore,
     PluginTool,
     PluginValidationError,
+    SecretValue,
     argument_problem,
     plugin_secrets,
-    run_plugin_tool,
 )
 from services.plugins.drafts import PluginDrafts
 from services.revisions import Bundle
+from services.vm import VMError
 
 from .deps import RunDeps
 from .describe import registered_tools
+from .failures import failed, unavailable
 from .plugin_windows import add_window_tools
 
 #: Raised for approval only when a test would send the operator's secrets.
 GATED_TOOLS: frozenset[str] = frozenset({"plugins_test"})
 
-_UNAVAILABLE = "Plugins cannot be tested in this deployment."
 _ANY_ARGS = SchemaValidator(core_schema.any_schema())
+
+
+async def run_plugin_tool(
+    runtime: PluginRuntime,
+    manifest: PluginManifest,
+    files: Bundle,
+    tool: PluginTool,
+    args: Mapping[str, object],
+    hosts: Iterable[str],
+    secrets: Mapping[str, SecretValue],
+) -> dict[str, object]:
+    """Runs one plugin tool in its VM: the untrusted `result` (plus `log` when it wrote
+    one) on success; a failure carrying the untrusted error and log otherwise."""
+    if not runtime.available:
+        raise unavailable(
+            "plugins run in a VM, which is not running right now",
+            hints=["carry on without this plugin, and tell the operator if the task needs it"],
+        )
+    try:
+        result = await runtime.call(manifest, files, tool, args, hosts=hosts, secret_values=secrets)
+    except (PluginError, VMError) as exc:
+        raise failed(f"{manifest.name}.{tool.name} did not run", cause=str(exc)) from exc
+    source = f"plugin {manifest.name}"
+    log = wrap_untrusted(result.log, source=source) if result.log.strip() else None
+    if not result.ok:
+        cause = wrap_untrusted(result.output, source=source)
+        raise failed(
+            f"{manifest.name}.{tool.name} failed",
+            cause=cause if log is None else f"{cause}\n{log}",
+        )
+    reply: dict[str, object] = {"result": wrap_untrusted(result.output, source=source)}
+    if log is not None:
+        reply["log"] = log
+    return reply
 
 
 def plugins_toolset() -> AbstractToolset[RunDeps]:
@@ -61,8 +98,8 @@ def plugins_toolset() -> AbstractToolset[RunDeps]:
         ctx: RunContext[RunDeps], name: str, tool: str, args: dict[str, object] | None = None
     ) -> dict[str, object]:
         """Runs one of a plugin's tools, from its draft in `~/drafts/plugins/<name>` when
-        there is one, else from the published version, and returns its `result` or `error`
-        and any `log` output.
+        there is one, else from the published version, and returns its `result` and any
+        `log` output. A tool that errors fails the call, with its error and log.
 
         Use it to check a draft before telling the operator it works. The run reaches
         only the hosts the plugin declares that this conversation may also reach, so a
@@ -80,7 +117,7 @@ def plugins_toolset() -> AbstractToolset[RunDeps]:
         runtime = deps.caps.get_optional(PluginRuntime)
         secret_store = deps.caps.get_optional(PluginSecretStore)
         if store is None or runtime is None or secret_store is None:
-            return {"ok": False, "error": _UNAVAILABLE}
+            raise unavailable("plugins cannot be tested in this deployment")
         clean = name.strip().lower()
         view = await store.get_by_name(deps.owner_id, clean)
         drafts = deps.caps.get_optional(PluginDrafts)
@@ -184,7 +221,7 @@ class PluginsToolset(WrapperToolset[RunDeps]):
         store = ctx.deps.caps.get_optional(PluginStore)
         runtime = ctx.deps.caps.get_optional(PluginRuntime)
         if store is None or runtime is None:
-            raise ModelRetry(render_tool_error(f"`{name}` is no longer available"))
+            raise unavailable(f"`{name}` is no longer available")
         problem = argument_problem(route.tool, tool_args)
         if problem is not None:
             raise ModelRetry(
@@ -196,7 +233,7 @@ class PluginsToolset(WrapperToolset[RunDeps]):
             )
         secret_store = ctx.deps.caps.get_optional(PluginSecretStore)
         if secret_store is None:
-            raise ModelRetry(render_tool_error(f"`{name}` is no longer available"))
+            raise unavailable(f"`{name}` is no longer available")
         secrets = await plugin_secrets(
             secret_store, ctx.deps.owner_id, route.plugin_id, route.manifest
         )

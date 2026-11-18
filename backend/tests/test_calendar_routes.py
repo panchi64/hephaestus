@@ -6,7 +6,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from pydantic import JsonValue
-from pydantic_ai import ModelMessage, ModelResponse, RunContext, ToolCallPart
+from pydantic_ai import ModelMessage, ModelResponse, RunContext, ToolCallPart, ToolFailed
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
@@ -476,8 +476,9 @@ async def test_a_bad_timestamp_asks_the_model_to_retry():
 
 async def test_the_calendar_tools_degrade_when_the_capability_is_absent():
     deps = _deps("operator")
-    found = await _call(deps, "agenda")
-    assert found == {"error": "The calendar is unavailable."}
+    for name in ("agenda", "save", "delete"):
+        with pytest.raises(ToolFailed, match=r"^error\[unavailable\]: the calendar is unavailable"):
+            _ = await _call(deps, name, **({"event_id": "x"} if name == "delete" else {}))
 
 
 async def test_the_calendar_tools_carry_no_static_approval():

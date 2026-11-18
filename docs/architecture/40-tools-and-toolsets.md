@@ -20,7 +20,7 @@ Safety comes from the boundary, not from judging each act:
 
 A tool in `tools/` validates its arguments (Pydantic AI does this), reaches a capability through `RunContext.deps`, and shapes the result. The work lives in `services/`, where a route reaches the same capability directly.
 
-- **Capabilities degrade, tools report.** A tool reads its capability off `deps.caps`; an absent one returns a plain message the model adapts to (`XC-DEG-*`).
+- **A failed call is never a success.** A tool returns data only when it succeeded, with no `ok` flag or per-verb boolean. Input the model can correct raises `ModelRetry`. A missing capability, a policy refusal or a domain failure raises `ToolFailed` built in `tools/failures.py` (`error[unavailable]`, `error[refused]` or a plain `error:`). An operator or level denial reads `error[denied]:` (`core/diagnostics.py:render_denial`), with the operator's words on their own line.
 - **Tools reach the run, not globals.** `RunDeps` (`tools/deps.py`) carries the `Run`, the owner, the thread's project, worktree and level, and the capability container. A slow tool emits `tool.progress` through `deps.run`.
 
 Each tool's description is its manual: when to use it, its limits, what it refuses. The system prompt keeps principles; the how-to lives on the tool (`tools/describe.py` rewrites harness tools' descriptions, and our own tools carry theirs in their docstrings).

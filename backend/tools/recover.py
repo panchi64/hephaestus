@@ -31,11 +31,13 @@ from pydantic_ai.exceptions import (
     UserError,
 )
 from pydantic_ai.toolsets import ToolsetTool, WrapperToolset
+from pydantic_ai.workspaces import WorkspaceUnavailableError
 
-from core.diagnostics import PLATFORM_CODE, render_tool_error
+from core.diagnostics import PLATFORM_CODE, UNAVAILABLE_CODE, render_tool_error
 from core.exceptions import HephaestusError
 
 from .deps import RunDeps
+from .failures import WorkspaceFailure
 from .spill import spill_large
 
 logger = logging.getLogger(__name__)
@@ -61,13 +63,30 @@ _PASS_THROUGH = (
 )
 
 
+# Module-level so the prompt corpus (`devkit/prompts.py`) audits its wording.
+NO_HOST_FALLBACK = "nothing runs on the operator's host in its place"
+
+
 def describe_failure(name: str, error: Exception) -> str:
     """The model-facing text for an exception a tool did not handle itself.
 
-    A domain error is the environment's (a VM that is down, a service that is degraded)
-    and carries its own hint. Anything else is a fault in the platform, marked as such so
-    the operator sees it and the model does not keep retrying the same call.
+    A workspace that cannot be reached is unavailable. A domain error is the environment's
+    (a VM that is down, a service that is degraded) and carries its own hint. Anything else
+    is a fault in the platform, marked as such so the operator sees it and the model does
+    not keep retrying the same call.
     """
+    if isinstance(error, WorkspaceFailure):
+        return error.failure.message
+    if isinstance(error, WorkspaceUnavailableError):
+        return render_tool_error(
+            f"{name} could not run",
+            cause=str(error),
+            hints=[
+                NO_HOST_FALLBACK,
+                "carry on without it, or tell the operator what is unavailable",
+            ],
+            code=UNAVAILABLE_CODE,
+        )
     if isinstance(error, HephaestusError):
         return render_tool_error(
             f"{name} could not finish: {error}",
@@ -125,7 +144,7 @@ class RecoveringToolset(WrapperToolset[RunDeps]):
                         hints=["split the work into smaller calls, or run it in the background"],
                     )
                 ) from exc
-            if isinstance(exc, HephaestusError):
+            if isinstance(exc, HephaestusError | WorkspaceUnavailableError):
                 logger.warning("tool %s failed: %s", name, exc)
             else:
                 logger.exception("tool %s raised", name)

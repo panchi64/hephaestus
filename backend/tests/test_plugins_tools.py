@@ -9,7 +9,7 @@ from typing import cast
 
 import pytest
 from pydantic_ai import RunContext
-from pydantic_ai.exceptions import ApprovalRequired, ModelRetry
+from pydantic_ai.exceptions import ApprovalRequired, ModelRetry, ToolFailed
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
@@ -67,6 +67,7 @@ class _Runtime:
 
     available: bool = True
     calls: list[_Call] = field(default_factory=list)
+    outcome: CallResult = CallResult(True, '{"sky": "clear"}', "")
 
     async def call(
         self,
@@ -80,7 +81,7 @@ class _Runtime:
         **_: object,
     ) -> CallResult:
         self.calls.append(_Call(tool.name, args, list(hosts), dict(secret_values)))
-        return CallResult(True, '{"sky": "clear"}', "")
+        return self.outcome
 
 
 def _ctx(
@@ -200,7 +201,7 @@ async def test_testing_runs_the_draft_without_asking_when_no_secret_is_sent(
         "test",
         {"name": "weather", "tool": "forecast", "args": {"city": "Oslo"}},
     )
-    assert result["ok"] is True
+    assert set(result) == {"result"}
     assert "clear" in str(result["result"])
     assert runtime.calls[0].args == {"city": "Oslo"}
     # No egress policy here, so nothing beyond the conversation's own reach.
@@ -248,8 +249,41 @@ async def test_a_published_tool_runs_with_its_declared_hosts_and_checked_argumen
         _ = await _call(ctx, "weather_forecast", {"town": "Oslo"})
 
     result = await _call(ctx, "weather_forecast", {"city": "Oslo"})
-    assert result["ok"] is True
+    assert set(result) == {"result"}
     assert runtime.calls[0].hosts == ["api.example.com"]
+
+
+async def test_a_plugins_log_rides_with_its_result_and_both_are_untrusted(
+    store: PluginStore, secrets: PluginSecretStore, tmp_path: Path
+):
+    runtime = _Runtime(outcome=CallResult(True, "fine", "step 1"))
+    args: dict[str, object] = {"name": "weather", "tool": "forecast", "args": {"city": "Oslo"}}
+    result = await _call(_ctx(store, secrets, runtime, drafts=_drafted(tmp_path)), "test", args)
+    assert set(result) == {"result", "log"}
+    assert all("<untrusted" in str(result[key]) for key in result)
+    assert "step 1" in str(result["log"])
+
+
+async def test_a_plugin_that_errors_fails_the_call_with_its_untrusted_error_and_log(
+    store: PluginStore, secrets: PluginSecretStore, tmp_path: Path
+):
+    runtime = _Runtime(outcome=CallResult(False, "ValueError: no luck", "Traceback"))
+    args: dict[str, object] = {"name": "weather", "tool": "forecast", "args": {"city": "Oslo"}}
+    with pytest.raises(ToolFailed) as raised:
+        _ = await _call(_ctx(store, secrets, runtime, drafts=_drafted(tmp_path)), "test", args)
+    message = raised.value.message
+    assert message.startswith("error: weather.forecast failed")
+    assert "ValueError: no luck" in message and "Traceback" in message
+    assert message.count('source="plugin weather"') == 2
+
+
+async def test_testing_while_the_vm_is_down_fails_as_unavailable(
+    store: PluginStore, secrets: PluginSecretStore, tmp_path: Path
+):
+    runtime = _Runtime(available=False)
+    args: dict[str, object] = {"name": "weather", "tool": "forecast", "args": {}}
+    with pytest.raises(ToolFailed, match=r"error\[unavailable\]"):
+        _ = await _call(_ctx(store, secrets, runtime, drafts=_drafted(tmp_path)), "test", args)
 
 
 async def test_no_plugin_tools_are_offered_while_the_vm_is_down(

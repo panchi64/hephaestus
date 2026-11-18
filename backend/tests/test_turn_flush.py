@@ -198,6 +198,9 @@ async def test_a_stop_mid_batch_keeps_what_each_call_did():
     assert isinstance(closing, ModelRequest)
     returns = {p.tool_call_id: p.content for p in closing.parts if isinstance(p, ToolReturnPart)}
     assert returns == {"a": "Wrote a.md.", "b": UNFINISHED_CALL, "c": "exit 1"}
+    # The failed and unfinished calls reload as failed cards, not as successes.
+    outcomes = {p.tool_call_id: p.outcome for p in closing.parts if isinstance(p, ToolReturnPart)}
+    assert outcomes == {"a": "success", "b": "failed", "c": "failed"}
     assert drop_dangling_tool_calls(recorded[0][0]) == recorded[0][0]
 
 

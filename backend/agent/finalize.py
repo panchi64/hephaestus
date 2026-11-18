@@ -23,6 +23,7 @@ from pydantic_ai import (
     ToolReturnPart,
 )
 
+from core.diagnostics import render_denial
 from runs import Run, RunStatus
 from services.conversations import ConversationStore
 
@@ -161,7 +162,7 @@ def _denied_returns(parked: ParkedTurn, reason: str) -> list[ModelMessage]:
             parts=[
                 ToolReturnPart(
                     tool_name=call.tool_name,
-                    content=reason,
+                    content=render_denial(f"this call was not run: {reason}"),
                     tool_call_id=call.tool_call_id,
                     outcome="denied",
                 )

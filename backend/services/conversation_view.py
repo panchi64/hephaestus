@@ -143,6 +143,8 @@ class ToolView:
     parent_tool_call_id: str | None = None
     #: The failure was the platform's own fault (``core/diagnostics.py``).
     platform: bool = False
+    #: The call was refused by the operator or the level; ``error`` is what the model read.
+    denied: bool = False
     #: A file write's unified diff, for the work log.
     diff: str | None = None
 
@@ -161,9 +163,10 @@ def _script_calls(part: ToolReturnPart) -> list[ToolView]:
 
     A script's calls are not ``ToolCallPart``s in the history; the only record is the
     code-mode capability's metadata on the script's result: ``tool_calls`` in start order and
-    ``tool_returns`` for those that returned or were refused (``pydantic_ai_harness.code_mode``).
-    A call with no return raised, and the record keeps no reason, so a reload shows only
-    that it did not complete.
+    ``tool_returns`` for those that returned or were refused (``pydantic_ai_harness.code_mode``),
+    plus a ``failed`` return carrying each failed call's text (``agent/code_mode.py``). A
+    call with no return at all left no reason, so a reload shows only that it did not
+    complete.
     """
     raw_metadata: object = getattr(part, "metadata", None)
     metadata = as_dict(raw_metadata)
@@ -190,10 +193,11 @@ def _script_calls(part: ToolReturnPart) -> list[ToolView]:
         if returned is None:
             view.status = "error"
             view.error = "The call raised before it returned."
-        elif _field(returned, "outcome") in ("denied", "failed"):
+        elif (outcome := _field(returned, "outcome")) in ("denied", "failed"):
             view.status = "error"
             view.error = flatten_content(_field(returned, "content"))
             view.platform = is_platform_failure(view.error)
+            view.denied = outcome == "denied"
         else:
             view.status = "ok"
             view.result = jsonable(_field(returned, "content"))
@@ -767,13 +771,16 @@ def project_tree(
                 continue
             # A tool-return request: stitch results into the open assistant turn.
             for part in message.parts:
-                if isinstance(part, ToolReturnPart) and part.outcome in ERROR_OUTCOMES:
+                if isinstance(part, ToolReturnPart) and (
+                    part.outcome in ERROR_OUTCOMES or part.outcome == "denied"
+                ):
                     tool = by_call.get(part.tool_call_id)
                     if tool is not None:
                         error = part.model_response_str(wrap_if_error=False)
                         tool.status = "error"
                         tool.error = error
                         tool.platform = is_platform_failure(error)
+                        tool.denied = part.outcome == "denied"
                 elif isinstance(part, ToolReturnPart):
                     tool = by_call.get(part.tool_call_id)
                     if tool is not None:

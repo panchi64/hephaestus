@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from pydantic_ai import FunctionToolset, RunContext
+from pydantic_ai import FunctionToolset, ModelRetry, RunContext, ToolFailed
 from pydantic_ai.exceptions import ApprovalRequired
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
@@ -352,8 +352,10 @@ async def test_a_run_with_no_conversation_says_so_rather_than_parking(wired: _Wi
     plans, tasks, _, _ = wired
     ctx, _ = _ctx(plans, tasks, None, "auto")
 
-    assert "not available" in await _call("plan_enter", {"reason": "x"}, ctx)
-    assert "not available" in await _call("plan_submit", {}, ctx)
+    with pytest.raises(ToolFailed, match=r"error\[unavailable\]: plan mode is not available"):
+        _ = await _call("plan_enter", {"reason": "x"}, ctx)
+    with pytest.raises(ToolFailed, match=r"error\[unavailable\]: plan mode is not available"):
+        _ = await _call("plan_submit", {}, ctx)
 
 
 async def test_an_unattended_run_is_not_offered_plan_mode_at_all(wired: _Wired):
@@ -374,8 +376,10 @@ async def test_an_unattended_run_is_not_offered_plan_mode_at_all(wired: _Wired):
     # one: "unreachable" and "hangs until restart" are too far apart to leave to one gate.
     plans, tasks, _, conversation_id = wired
     ctx, _ = _ctx(plans, tasks, conversation_id, "auto", kind="task")
-    assert "unattended" in await _call("plan_enter", {"reason": "x"}, ctx)
-    assert "unattended" in await _call("plan_submit", {}, ctx)
+    with pytest.raises(ToolFailed, match=r"error\[unavailable\].*unattended"):
+        _ = await _call("plan_enter", {"reason": "x"}, ctx)
+    with pytest.raises(ToolFailed, match=r"error\[unavailable\].*unattended"):
+        _ = await _call("plan_submit", {}, ctx)
     # Nothing moved: no plan recorded, and the level is where it was.
     assert await plans.current(OWNER, conversation_id) is None
     assert ctx.deps.permission == "auto"
@@ -396,9 +400,10 @@ async def test_a_plan_that_could_not_be_stored_is_not_put_to_the_operator(
     plans.vault.lock()
 
     before = (await conversations.binding(conversation_id)).permission
-    result = await _submit(ctx)
+    with pytest.raises(ToolFailed, match=r"error\[unavailable\].*could not be stored") as raised:
+        _ = await _submit(ctx)
 
-    assert "could not be stored" in result
+    assert "the vault is locked" in raised.value.message
     # No document, and nothing announced either — the panel is not told to draw a plan
     # that was never written.
     assert not [b for b in _bodies(run) if isinstance(b, PlanUpdated)]
@@ -499,12 +504,12 @@ async def test_a_missing_or_shapeless_plan_file_is_sent_back_to_be_written(
     plans, tasks, _, conversation_id = wired
     ctx, _ = _ctx(plans, tasks, conversation_id, "plan", session=tmp_path)
 
-    missing = await _call("plan_submit", {}, ctx)
+    with pytest.raises(ModelRetry, match="no plan at /home/agent/session/plan.md"):
+        _ = await _call("plan_submit", {}, ctx)
     _ = (tmp_path / "plan.md").write_text("Just some thoughts, no title or steps.\n")
-    shapeless = await _call("plan_submit", {}, ctx)
+    with pytest.raises(ModelRetry, match="## Steps"):
+        _ = await _call("plan_submit", {}, ctx)
 
-    assert "no plan at /home/agent/session/plan.md" in missing
-    assert "## Steps" in shapeless
     assert await plans.current(OWNER, conversation_id) is None
 
 
@@ -539,8 +544,12 @@ def test_the_two_refusals_say_different_things():
     assert "propose again" in revise
     assert "do not abandon" in revise.lower()
 
+    assert revise.startswith("error[denied]:")
+    assert "  operator said: use the existing helper" in revise.splitlines()
+
     deny = refusal_message("deny", "not now")
-    assert "denied" in deny
+    assert deny.startswith("error[denied]:")
+    assert "  operator said: not now" in deny.splitlines()
     assert "propose again" not in deny
     # Both work with nothing written: the operator need not explain themselves.
     assert refusal_message("revise", None)

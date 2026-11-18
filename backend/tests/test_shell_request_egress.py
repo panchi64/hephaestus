@@ -5,11 +5,14 @@ from __future__ import annotations
 from collections.abc import Iterable
 from inspect import isawaitable
 
-from pydantic_ai import RunContext, ToolDefinition
+import pytest
+from pydantic_ai import ModelRetry, RunContext, ToolDefinition
+from pydantic_ai.exceptions import ToolFailed
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 
 from core.container import ServiceContainer
+from core.exceptions import InvalidInputError
 from runs import Run, RunStream
 from services.egress import EgressPolicy
 from tools import RunDeps
@@ -19,11 +22,14 @@ from tools.shell import ShellCategory, request_egress
 class FakeEgressPolicy:
     """Records grants; the seeded entry stands in for the installation-wide list."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, reject: bool = False) -> None:
         self.granted: list[tuple[str, list[str]]] = []
         self.allowed: set[str] = {"pypi.org"}
+        self.reject: bool = reject
 
     async def allow(self, key: str, domains: Iterable[str]) -> frozenset[str]:
+        if self.reject:
+            raise InvalidInputError("not a domain")
         self.granted.append((key, list(domains)))
         self.allowed |= set(domains)
         return frozenset(self.allowed)
@@ -55,11 +61,14 @@ async def test_it_records_and_returns_the_domains():
     assert result["allowed"] == ["example.com", "pypi.org"]
 
 
-async def test_it_degrades_without_a_policy():
-    result = await request_egress(_ctx(None), ["example.com"], "fetch the docs")
+async def test_it_fails_as_unavailable_without_a_policy():
+    with pytest.raises(ToolFailed, match=r"error\[unavailable\].*allowlist"):
+        _ = await request_egress(_ctx(None), ["example.com"], "fetch the docs")
 
-    assert result["ok"] is False
-    assert "allowlist" in str(result["error"])
+
+async def test_a_malformed_domain_is_handed_back_to_fix():
+    with pytest.raises(ModelRetry, match="domain"):
+        _ = await request_egress(_ctx(FakeEgressPolicy(reject=True)), ["not a host"], "x")
 
 
 async def test_it_asks_and_is_withheld_inside_a_delegation():

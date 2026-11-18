@@ -33,7 +33,7 @@ from pydantic_ai import ModelMessage
 from runs import Run
 from runs.events.tools import ToolCompleted, ToolFailed
 
-from .history import TurnStart, close_tool_calls
+from .history import CallOutcome, TurnStart, close_tool_calls
 
 # Persistent stop markers for the cancel/unhandled-error flush paths (mirrors the
 # bound-hit details the registry builds — a plain sentence, not internal jargon — stamped
@@ -125,13 +125,14 @@ class TurnFlush:
         self.done = True
 
 
-def tool_outcomes(run: Run) -> dict[str, object]:
+def tool_outcomes(run: Run) -> dict[str, CallOutcome]:
     """What each direct call of ``run`` returned or failed with, by ``tool_call_id``."""
-    outcomes: dict[str, object] = {}
+    outcomes: dict[str, CallOutcome] = {}
     for event in run.stream.replay():
         body = event.body
         if isinstance(body, ToolCompleted) and body.parent_tool_call_id is None:
-            outcomes[body.tool_call_id] = body.result
+            outcomes[body.tool_call_id] = CallOutcome(body.result)
         elif isinstance(body, ToolFailed) and body.parent_tool_call_id is None:
-            outcomes[body.tool_call_id] = body.error
+            ended = "denied" if body.denied else "failed"
+            outcomes[body.tool_call_id] = CallOutcome(body.error, ended)
     return outcomes

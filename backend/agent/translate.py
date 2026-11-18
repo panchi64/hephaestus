@@ -150,6 +150,7 @@ def on_chassis_event(event: object, run: Run) -> bool:
                     error=event.error,
                     parent_tool_call_id=event.parent_tool_call_id,
                     platform=is_platform_failure(event.error),
+                    denied=event.denied,
                 )
             )
         else:
@@ -332,7 +333,7 @@ def on_tool_event(
             # unknown until this event. A failure is an answer too: the same error three
             # times is a loop, and one of the commonest.
             loop_breaker.observe(part.tool_call_id, part.content)
-        if part.outcome in ERROR_OUTCOMES:
+        if part.outcome in ERROR_OUTCOMES or part.outcome == "denied":
             error = part.model_response_str(wrap_if_error=False)
             _ = run.emit(
                 ToolFailed(
@@ -340,6 +341,7 @@ def on_tool_event(
                     name=part.tool_name,
                     error=error,
                     platform=is_platform_failure(error),
+                    denied=part.outcome == "denied",
                 )
             )
         else:

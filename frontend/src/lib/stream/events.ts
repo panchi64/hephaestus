@@ -249,6 +249,9 @@ export interface ToolFailed extends Base, Nestable {
   error: string;
   /** The failure is the platform's own fault. Absent from older backends. */
   platform?: boolean;
+  /** The operator or the permission level refused the call; `error` is what the model
+   *  was told. Absent from older backends. */
+  denied?: boolean;
 }
 
 // --- Traces ----------------------------------------------------------------

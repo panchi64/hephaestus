@@ -122,6 +122,8 @@ class ToolCallOut(BaseModel):
     parent_tool_call_id: str | None = None
     # Same as `tool.failed`'s: the failure was the platform's own fault.
     platform: bool = False
+    # Same as `tool.failed`'s: the operator or the level refused the call.
+    denied: bool = False
 
 
 class ViewVersionRefOut(BaseModel):
@@ -382,6 +384,7 @@ def message_out(view: MessageView, by_id: dict[str, SnapshotView]) -> MessageOut
                 ],
                 parent_tool_call_id=t.parent_tool_call_id,
                 platform=t.platform,
+                denied=t.denied,
             )
             for t in view.tools
         ],

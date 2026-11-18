@@ -42,9 +42,9 @@ describe("a terminal is built up across the events of one call", () => {
 });
 
 test("a denied terminal stays denied whatever the tool reports next", () => {
-  // A denial arrives as a `tool.completed` carrying the refusal the model was
-  // handed. For a tool whose ordinary result is also a plain string that would be
-  // read as output — repainting a command that never ran as a green OK.
+  // An older backend sent a denial as a `tool.completed` carrying the refusal the
+  // model was handed. For a tool whose ordinary result is also a plain string that
+  // would be read as output — repainting a command that never ran as a green OK.
   const m = turn();
   upsertHost(m, "t1", "shell_run_command", { command: "rm -rf /" });
   upsertHost(m, "t1", "shell_run_command", { phase: "denied" });
