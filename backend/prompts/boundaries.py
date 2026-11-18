@@ -19,7 +19,9 @@ from pydantic import BaseModel, ConfigDict, Field
 REGISTER = Path(__file__).with_name("register")
 
 Kind = Literal["fact", "safety", "preference", "earned"]
-Principle = Literal["decision", "knowledge", "state", "scope", "visibility", "cost"]
+Principle = Literal[
+    "request", "decision", "knowledge", "state", "scope", "method", "visibility", "cost"
+]
 
 #: What can make a sentence a prohibition. Broad on purpose: a principle-phrased limit ("is
 #: cut, not softened", "nothing dark") restricts as much as a "never", and a description

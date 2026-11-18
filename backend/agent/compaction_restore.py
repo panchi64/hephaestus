@@ -90,7 +90,8 @@ def recent_files(messages: Sequence[ModelMessage]) -> list[str]:
                     touched.append(calls[part.tool_call_id])
             elif isinstance(part, UserPromptPart) and isinstance(part.content, str):
                 found: list[str] = _RESTORED_PATH.findall(part.content)
-                touched.extend(_unescape_path(path) for path in found)
+                # A restore lists its files newest first; ``touched`` runs oldest first.
+                touched.extend(_unescape_path(path) for path in reversed(found))
     return list(dict.fromkeys(reversed(touched)))
 
 

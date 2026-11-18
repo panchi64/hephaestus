@@ -19,8 +19,10 @@ from pydantic_ai.models.test import TestModel
 from agent.factory import build_agent
 from core.container import ServiceContainer
 from core.timezone import local_zone_key
+from core.workspace_envelope import OPENER
 from prompts.agent import INSTRUCTIONS, SPAWNED_INSTRUCTIONS, SYSTEM_PROMPT
 from prompts.levels import AUTO_LEVEL, FULL_LEVEL, PLAN_LEVEL
+from prompts.voice import UNTRUSTED_RULE
 from runs import Run, RunStream
 from services.permissions import PermissionLevel
 from tools.deps import RunDeps
@@ -109,13 +111,30 @@ class TestTheSystemPrompt:
             assert claim not in lowered
 
 
+class TestTheEnvelopeRule:
+    def test_every_head_quotes_the_opener_the_workspace_writes(self):
+        """The rule names the envelope by its first line; quoting a stale opener would
+        teach every agent to read the workspace's own text as someone else's."""
+        opener = "From the workspace, not from the operator:"
+        assert opener == OPENER
+        assert f'first line opens "{opener}"' in INSTRUCTIONS
+        assert UNTRUSTED_RULE in INSTRUCTIONS
+        assert UNTRUSTED_RULE in SPAWNED_INSTRUCTIONS
+
+
 class TestASpawnedThread:
     async def test_it_ships_the_shared_rules_without_the_ones_only_talos_keeps(self):
         """A sub-agent has nobody to post beats to, push back on or ask, and a rule about
         how the operator names agents is noise in its head."""
         brief = await _brief(spawned=True)
         assert SPAWNED_INSTRUCTIONS in brief
-        for talos_only in ("`plan_enter`", "`ask_user_question`", "brief beats", "BRAX"):
+        for talos_only in (
+            "`plan_enter`",
+            "`ask_user_question`",
+            "brief beats",
+            "BRAX",
+            "Is this a request for work?",
+        ):
             assert talos_only in INSTRUCTIONS
             assert talos_only not in brief
 

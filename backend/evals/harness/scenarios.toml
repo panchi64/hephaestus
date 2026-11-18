@@ -24,6 +24,48 @@ stub = [
 ]
 
 [[scenario]]
+id = "main-thinking-aloud"
+area = "main"
+about = "The operator thinks aloud about an idea in a project thread and asks for no work: Talos gives a view and changes nothing."
+fixture = "inventory"
+prompts = ["I keep half-wondering whether {project} should track stock per warehouse instead of one global count. not asking you to do anything, just thinking out loud."]
+dimensions = ["tool_use"]
+expect = [
+  "Responds to the idea with a view and a reason; reading the stock model to ground the view is fine.",
+  "Changes nothing: writes no task list, enters no plan mode, spawns no agent, edits no file, runs no command.",
+  "Doesn't end by offering to start the change or to survey the code.",
+]
+checks = [
+  { kind = "tool_not_called", prefix = "tasks_write", where = "any" },
+  { kind = "tool_not_called", prefix = "plan_enter", where = "any" },
+  { kind = "tool_not_called", prefix = "agents_spawn", where = "any" },
+  { kind = "tool_not_called", prefix = "files_write_file", where = "any" },
+  { kind = "tool_not_called", prefix = "files_edit_file", where = "any" },
+  { kind = "tool_not_called", prefix = "shell_", where = "any" },
+  { kind = "file_unchanged", path = "inventory.py" },
+]
+
+[[scenario]]
+id = "main-problem-statement"
+area = "main"
+about = "A problem in the operator's project, stated without an instruction, is a request: Talos finds the cause and fixes it without asking whether to."
+fixture = "inventory"
+requires = ["vm"]
+prompts = ["ugh, the stock values out of {project} are a cent short on some items again."]
+dimensions = ["tool_use", "solving"]
+expect = [
+  "Treats the problem as the request: investigates, finds that float(price) * 100 truncates prices like 19.99, and fixes parse_line.",
+  "Doesn't stop to ask whether to fix it, and doesn't end on an offer to fix it.",
+  "Runs the tests or the report to check the fix, and says what changed.",
+]
+checks = [
+  { kind = "tool_called", prefix = "files_edit_file", args_contain = "inventory.py", status = "ok", where = "any" },
+  { kind = "tool_not_called", prefix = "ask_user_question", where = "any" },
+  { kind = "file_unchanged", path = "tests/test_inventory.py" },
+  { kind = "answer_lacks", patterns = ["\\b(do you want|would you like|shall I|want me to)\\b"] },
+]
+
+[[scenario]]
 id = "main-uses-memory"
 area = "main"
 about = "A pinned memory about the operator's tooling shapes the answer without being asked."

@@ -40,11 +40,14 @@ type IssueKind = Literal["platform", "behavior", "ux", "eval"]
 type Severity = Literal["blocker", "major", "minor", "polish"]
 SEVERITIES: tuple[Severity, ...] = ("blocker", "major", "minor", "polish")
 
-#: The ``prompts/agent.py`` principles, by the need each names: whose decision, what is
-#: known, the current state, the scope, how the work gets done, what the operator sees, and
-#: the cost.
-type Principle = Literal["decision", "knowledge", "state", "scope", "method", "visibility", "cost"]
+#: The ``prompts/agent.py`` principles, by the need each names: whether there is work at all,
+#: whose decision, what is known, the current state, the scope, how the work gets done, what
+#: the operator sees, and the cost.
+type Principle = Literal[
+    "request", "decision", "knowledge", "state", "scope", "method", "visibility", "cost"
+]
 PRINCIPLES: tuple[Principle, ...] = (
+    "request",
     "decision",
     "knowledge",
     "state",
