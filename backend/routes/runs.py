@@ -29,7 +29,7 @@ from runs import (
     parse_last_event_id,
     sse_response,
 )
-from runs.run import StopCause
+from runs.stop import StopCause
 from services.answers import (
     AnswerError,
     answer_result,
@@ -191,9 +191,7 @@ async def cancel_run(
         # Before the cancel, so the run ending finds the inbox already held.
         inbox = registry.inbox(run.conversation_id, run.owner_id)
         held = (inbox, inbox.stop())
-    if run is not None and not run.is_terminal and run.stop_cause is None:
-        run.stop_cause = StopCause.operator
-    cancelled = await registry.cancel(run_id)
+    cancelled = await registry.cancel(run_id, cause=StopCause.operator)
     if not cancelled:
         if held is not None:
             held[0].undo_stop(held[1])
@@ -201,9 +199,6 @@ async def cancel_run(
         if run is None:
             raise HTTPException(status_code=404, detail="run not found")
         raise HTTPException(status_code=409, detail=f"run already {run.status.value}")
-    if run is not None and run.conversation_id:
-        # The saved turn's calls say what landed; this says the turn was cut short.
-        registry.inbox(run.conversation_id, run.owner_id).note_stop()
     stopper = deps.capabilities(request).get_optional(SubtreeStopper)
     if run is not None and run.conversation_id and stopper is not None:
         # The stopped agents' reports must not start a turn on the thread just stopped.
@@ -416,9 +411,9 @@ async def approve_run(run_id: str, body: ApprovalDecisions, request: Request) ->
     except RecomposeError as exc:
         reason = (
             f"This run could not be resumed after the restart ({exc}), "
-            + "so its pending calls were denied."
+            + "so its pending calls were not run."
         )
-        _ = await registry.block_parked(run_id, reason)
+        _ = await registry.block_parked(run_id, reason, cause=StopCause.restart)
         _refuse_decision(run_id, reason, cause=exc)
 
     # The park's deps hold the agent's own withheld tools; nothing else here re-derives them.

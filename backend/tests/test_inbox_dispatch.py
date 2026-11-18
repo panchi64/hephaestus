@@ -19,7 +19,9 @@ from agent.prelude import TurnSetup, record_prompt
 from harness.manifests._subagent_wake import SubagentWake
 from routes.chat.turn import TurnModels
 from routes.deps import OPERATOR_ID, Source, app_state
-from runs import STOP_NOTICE, Run, TurnPayload
+from runs import Run, TurnPayload
+from runs.inbox import StopNote
+from runs.stop import StopCause
 from services.commands.spec import Invocation
 from services.conversations import ConversationStore
 from services.notification_view import NotificationView
@@ -455,4 +457,4 @@ async def test_a_stop_notice_outlives_a_turn_that_failed_before_it_began(
         await settle(app)
 
         assert failures == ["failed"]
-        assert _said(seen, STOP_NOTICE)
+        assert _said(seen, StopNote(StopCause.operator).render())

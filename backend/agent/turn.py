@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import math
 import random
+import re
 from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
@@ -36,7 +37,12 @@ from pydantic_ai import (
     UsageLimits,
     UserPromptPart,
 )
-from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError, UsageLimitExceeded
+from pydantic_ai.exceptions import (
+    ModelAPIError,
+    ModelHTTPError,
+    UnexpectedModelBehavior,
+    UsageLimitExceeded,
+)
 from pydantic_ai.messages import UserContent
 from pydantic_ai.tools import DeferredToolApprovalResult
 
@@ -44,13 +50,14 @@ from core.config import Settings
 from core.container import ServiceContainer
 from core.exceptions import ModelLoadError
 from runs import AnswerRetracted, LimitNotice, QueuedMessage, Run
-from runs.run import StopCause
+from runs.stop import StopCause
 from services.conversations import ConversationBinding, ConversationStore
 from services.home.reads import FileReads
 from services.notifications import NotificationService
 from tools import NO_DISABLED_TOOLS, RunDeps
 from tools.home import reads_key
 from tools.provenance import observe_operator
+from tools.standing_files import watch_standing
 
 from .compaction_context import CompactionContext
 from .factory import TurnAgent
@@ -147,6 +154,9 @@ _JITTER = 0.2
 RETRY_AFTER_CAP_S = 60.0
 
 TURN_LIMIT_DETAIL = "stopped: reached the agent's request limit"
+
+#: The message pydantic-ai's tool manager raises when a tool spends its retries.
+_RETRIES_EXHAUSTED = re.compile(r"Tool '(?P<tool>[^']+)' exceeded max retries count")
 
 
 def _retry_after_s(exc: Exception) -> float | None:
@@ -269,6 +279,8 @@ async def drive_turn(
     deps.reported = reported
     if operator_words is not None:
         observe_operator(deps, operator_words)
+    # The baseline the run's calls are measured from: what the files held before it acted.
+    _ = await watch_standing(deps)
     usage_limits = _request_limits(max_requests)
     # Segments share one no-progress guard and usage accumulator, so a granted tool the
     # model keeps re-calling can't reset the guard by deferring on each hop.
@@ -352,6 +364,7 @@ async def drive_turn(
             _ = run.emit(LimitNotice(limit="time", message=detail))
             run.block(detail)
             run.end_code = "first_token"
+            run.stop_cause = StopCause.time_limit
             return TurnResult(answer=None, messages=_partial_history(), blocked_reason=detail)
         except UsageLimitExceeded:
             _ = run.emit(LimitNotice(limit="turn_limit", message=TURN_LIMIT_DETAIL))
@@ -361,11 +374,24 @@ async def drive_turn(
             return TurnResult(
                 answer=None, messages=_partial_history(), blocked_reason=TURN_LIMIT_DETAIL
             )
+        except UnexpectedModelBehavior as exc:
+            # Only the library's tool-retry ceiling is a bound; anything else it raises
+            # under this type (a content filter, a cut-off tool call) stays an error.
+            exhausted = _RETRIES_EXHAUSTED.match(exc.message)
+            if exhausted is None:
+                raise
+            detail = f"stopped: `{exhausted['tool']}` kept failing past its retry limit"
+            _ = run.emit(LimitNotice(limit="retries", message=detail))
+            run.block(detail)
+            run.end_code = "retries"
+            run.stop_cause = StopCause.error
+            return TurnResult(answer=None, messages=_partial_history(), blocked_reason=detail)
         except LoopDetected as exc:
             _ = run.emit(LimitNotice(limit="loop", message=str(exc)))
             detail = "stopped: repeated an action without making progress"
             run.block(detail)
             run.end_code = "loop"
+            run.stop_cause = StopCause.loop
             return TurnResult(
                 answer=None,
                 messages=_partial_history(),
@@ -411,6 +437,7 @@ async def drive_turn(
                 )
                 run.block(detail)
                 run.end_code = "context_overflow"
+                run.stop_cause = StopCause.context_full
                 return TurnResult(
                     answer=None,
                     messages=_partial_history(),

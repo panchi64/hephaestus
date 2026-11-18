@@ -13,7 +13,8 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from routes.deps import app_state
 from runs import Run
-from runs.run import RunStatus, StopCause
+from runs.run import RunStatus
+from runs.stop import StopCause
 from services.agents import builtin_roster
 from services.registry import ModelRegistry
 from services.subagents import (

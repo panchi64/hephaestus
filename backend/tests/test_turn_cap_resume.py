@@ -15,7 +15,7 @@ from agent.parked_codec import decode_park, encode_park
 from agent.parking import ParkedTurn
 from agent.turn import TURN_LIMIT_DETAIL
 from runs import Run, RunEnded, RunRegistry, RunStatus
-from runs.run import StopCause
+from runs.stop import StopCause
 from services.conversations import ConversationStore
 from tools import RunDeps
 

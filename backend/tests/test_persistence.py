@@ -33,6 +33,7 @@ from core.db import init_db, make_engine
 from core.vault import Vault
 from routes.deps import app_state
 from runs import Run, RunEnded, RunRegistry, RunStatus
+from runs.stop import StopCause
 from services.conversations import ConversationStore
 from services.conversations.projection import project
 from tools import RunDeps
@@ -430,7 +431,7 @@ async def test_cancel_persists_the_partial_turn(tmp_path: Path):
     )
     run = reg.submit(kind="chat", owner_id="operator", orchestrator=orch)
     _ = await started.wait()  # let it commit to the tool call and start hanging inside it
-    assert await reg.cancel(run.id) is True
+    assert await reg.cancel(run.id, cause=StopCause.operator) is True
     await run.wait()
 
     assert run.status is RunStatus.cancelled
@@ -485,9 +486,9 @@ async def test_double_cancel_does_not_duplicate_the_persisted_turn(tmp_path: Pat
 
     # Two cancels back-to-back, no other await between them — the task is still
     # `running` (its CancelledError hasn't landed yet) for the second call.
-    assert await reg.cancel(run.id) is True
+    assert await reg.cancel(run.id, cause=StopCause.operator) is True
     assert run.status is RunStatus.running
-    assert await reg.cancel(run.id) is True
+    assert await reg.cancel(run.id, cause=StopCause.operator) is True
 
     await run.wait()
 
@@ -529,7 +530,7 @@ async def test_cancel_parked_run_persists_the_parked_turn(tmp_path: Path):
     await run.wait()
     assert run.status is RunStatus.awaiting_input
 
-    assert await reg.cancel(run.id) is True
+    assert await reg.cancel(run.id, cause=StopCause.operator) is True
     assert run.status is RunStatus.cancelled
     assert run.stream.closed
 

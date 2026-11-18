@@ -140,8 +140,13 @@ class RecoveringToolset(WrapperToolset[RunDeps]):
             if isinstance(exc, TimeoutError) and deadline.expired():
                 raise ToolFailed(
                     render_tool_error(
-                        f"{name} was stopped after {limit or 0:.0f}s unfinished",
-                        hints=["split the work into smaller calls, or run it in the background"],
+                        f"`{name}` hit the platform's {limit or 0:.0f}s per-call limit "
+                        + "and was stopped",
+                        cause="it may or may not have taken effect",
+                        hints=[
+                            "look before running it again",
+                            "split the work into smaller calls, or run it in the background",
+                        ],
                     )
                 ) from exc
             if isinstance(exc, HephaestusError | WorkspaceUnavailableError):

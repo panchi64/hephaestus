@@ -72,9 +72,9 @@ def drop_dangling_tool_calls(messages: list[ModelMessage]) -> list[ModelMessage]
 
 
 #: What a stopped turn's call that never reported back returns, so the next turn checks
-#: before redoing it.
+#: before redoing it. Field: ``{stopped_by}`` (``runs.stop.describe_stop``).
 UNFINISHED_CALL = render_tool_error(
-    "stopped by the operator before this call reported back",
+    "stopped by {stopped_by} before this call reported back",
     cause="it may or may not have taken effect",
     hints=["look before doing it again"],
 )
@@ -88,14 +88,12 @@ class CallOutcome:
     outcome: Literal["success", "failed", "denied"] = "success"
 
 
-_UNFINISHED = CallOutcome(UNFINISHED_CALL, "failed")
-
-
 def close_tool_calls(
-    messages: list[ModelMessage], outcomes: Mapping[str, CallOutcome]
+    messages: list[ModelMessage], outcomes: Mapping[str, CallOutcome], *, stopped_by: str
 ) -> list[ModelMessage]:
     """Answer the last response's open tool calls from ``outcomes`` (by ``tool_call_id``),
-    as failed with :data:`UNFINISHED_CALL` for any it lacks, for a turn stopped mid-batch.
+    as failed with :data:`UNFINISHED_CALL` for any it lacks, for a turn ``stopped_by`` cut
+    short mid-batch.
 
     The history may end on the response itself, or on the library's interrupted request
     holding only the calls that finished. Either way a call left open would otherwise be
@@ -111,6 +109,7 @@ def close_tool_calls(
         response, answered = messages[-2], messages[-1]
     else:
         return messages
+    unfinished = CallOutcome(UNFINISHED_CALL.format(stopped_by=stopped_by), "failed")
     parts: Sequence[ModelRequestPart] = answered.parts if answered is not None else ()
     done = {p.tool_call_id for p in parts if isinstance(p, ToolReturnPart)}
     returns: list[ModelRequestPart] = [
@@ -122,7 +121,7 @@ def close_tool_calls(
         )
         for call in response.parts
         if isinstance(call, ToolCallPart) and call.tool_call_id not in done
-        for ended in (outcomes.get(call.tool_call_id, _UNFINISHED),)
+        for ended in (outcomes.get(call.tool_call_id, unfinished),)
     ]
     if not returns:
         return messages

@@ -389,7 +389,7 @@ kind = "fact"
 
 [[boundary]]
 id = "B-256"
-text = "error: stopped by the operator before this call reported back cause: it may or may not have taken effect help: look before doing it again"
+text = "error: stopped by {stopped_by} before this call reported back cause: it may or may not have taken effect help: look before doing it again"
 source = "agent.history.UNFINISHED_CALL"
 kind = "fact"
 

@@ -12,7 +12,7 @@ from typing import override
 from models.subagent import SubagentRecord
 from runs import RunRegistry
 from runs.inbox import StopMark
-from runs.run import StopCause
+from runs.stop import StopCause
 from services.subagent_store import LIVE_STATUSES, SubagentStore
 from services.subagents import SubtreeStopper
 
@@ -77,9 +77,7 @@ class SubagentStopper(SubtreeStopper):
                 if run is None and each.status in LIVE_STATUSES:
                     stopped.add(each.id)
                 continue
-            if run.stop_cause is None:
-                run.stop_cause = cause
-            if await self._runs.cancel(run.id):
+            if await self._runs.cancel(run.id, cause=cause):
                 stopped.add(each.id)
         return [each.handle or each.spec_name for each in rows if each.id in stopped]
 

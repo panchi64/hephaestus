@@ -34,7 +34,7 @@ from pydantic_ai.settings import ModelSettings
 
 from core.config import Settings
 from core.container import ServiceContainer
-from runs import STOP_NOTICE, Run
+from runs import Run
 from runs.lanes import is_attended
 from services.chassis_tail import prompt_index
 from services.commands.spec import Invocation
@@ -394,7 +394,7 @@ async def prepare_turn(
     # First in the tail, never ahead of the prompt, so the chassis tail stays a suffix
     # (`services/chassis_tail`). Read, not taken: the engine
     # takes it once the turn is recorded, so a prelude that fails here leaves it for the retry.
-    stop_notice = STOP_NOTICE if run.messages.stop_notice_pending else None
+    stop_notice = run.messages.stop_notice
     if stop_notice is not None:
         setup.stop_notice = stop_notice
         announce_injection(run, "stop", stop_notice, "prompt")

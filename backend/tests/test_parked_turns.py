@@ -30,6 +30,7 @@ from core.exceptions import NotFoundError
 from models.parked_turn import ParkedTurnRecord
 from routes.deps import app_state
 from runs import Endpoint, Event, ParkedJournal, Run, RunRegistry, RunStatus, RunStream
+from runs.stop import StopCause
 from services.agents import builtin_roster
 from services.conversations import ConversationBinding
 from services.registry import ModelRegistry
@@ -222,7 +223,7 @@ async def test_a_missing_model_blocks_the_restored_run_and_denies_its_calls(
             json={"decisions": [{"tool_call_id": call_id, "approved": True}]},
         )
         assert resp.status_code == 409
-        assert "pending calls were denied" in s(json_body(resp)["detail"])
+        assert "pending calls were not run" in s(json_body(resp)["detail"])
         assert restored.status is RunStatus.blocked
         types = [e["type"] for e in await collect_sse_events(client, run_id)]
         assert "tool.completed" not in types
@@ -339,8 +340,8 @@ async def test_cancel_and_block_forget_a_park():
     await blocked.wait()
 
     assert await reg.cancel(cancelled.id)
-    assert await reg.block_parked(blocked.id, "gone")
-    assert not await reg.block_parked(blocked.id, "again")
+    assert await reg.block_parked(blocked.id, "gone", cause=StopCause.restart)
+    assert not await reg.block_parked(blocked.id, "again", cause=StopCause.restart)
     assert sorted(journal.forgotten) == sorted([cancelled.id, blocked.id])
     assert blocked.status is RunStatus.blocked and blocked.stream.closed
 

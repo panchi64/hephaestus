@@ -24,6 +24,7 @@ from harness.manifest import (
 from harness.turns import UnattendedTurns
 from routes.deps import OPERATOR_ID
 from runs import Run, RunKind, RunRegistry
+from runs.stop import StopCause
 from services.agents import AgentCatalog
 from services.approval_grants import ApprovalGrantStore
 from services.conversations import ConversationStore
@@ -111,7 +112,8 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     async def _cancel_runs_of(routine_id: str, by_run: str | None) -> None:
         for run_id in await scheduler.open_run_ids(routine_id):
             if run_id != by_run:
-                _ = await runs.cancel(run_id)
+                # The operator deleted the routine; the run's thread outlives it.
+                _ = await runs.cancel(run_id, cause=StopCause.operator)
 
     routines.before_delete(_cancel_runs_of)
 

@@ -198,7 +198,8 @@ async def test_a_call_past_its_timeout_is_stopped_and_reported() -> None:
     answer, messages, _ = await _drive("boom_stall", call_timeout_s=0.05)
     assert answer == "carried on"
     [result] = _results(messages)
-    assert "boom_stall was stopped after 0s unfinished" in str(result.content)
+    assert "`boom_stall` hit the platform's 0s per-call limit" in str(result.content)
+    assert "may or may not have taken effect" in str(result.content)
 
 
 async def test_a_sub_models_error_inside_a_tool_is_contained() -> None:

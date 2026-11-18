@@ -58,6 +58,7 @@ from core.db import init_db, make_engine
 from core.vault import Vault
 from routes.deps import OPERATOR_ID, app_state
 from runs import Run, RunRegistry, RunStatus, RunStream
+from runs.stop import StopCause
 from services.chassis_tail import operator_content, with_tails
 from services.conversations import ConversationStore
 from tools import RunDeps
@@ -356,7 +357,7 @@ async def test_a_cancel_before_the_first_token_keeps_the_prompt_and_its_marker(t
     run = _submit(reg, store, conv, "never answered", _hanging_model(reached))
     _ = await asyncio.wait_for(reached.wait(), 5)
 
-    assert await reg.cancel(run.id) is True
+    assert await reg.cancel(run.id, cause=StopCause.operator) is True
     await run.wait()
 
     assert run.status is RunStatus.cancelled
@@ -419,7 +420,7 @@ async def test_cancelling_a_parked_run_keeps_the_prompt_and_the_partial_turn(tmp
     await run.wait()
     assert run.status is RunStatus.awaiting_input
 
-    assert await reg.cancel(run.id) is True
+    assert await reg.cancel(run.id, cause=StopCause.operator) is True
 
     assert _requests(store, conv) == ["delete the thing"]
     views = await store.messages_view(conv)

@@ -32,6 +32,7 @@ from pydantic_ai import ModelMessage
 
 from runs import Run
 from runs.events.tools import ToolCompleted, ToolFailed
+from runs.stop import StopCause, cancelled_phrase, describe_stop
 
 from .history import CallOutcome, TurnStart, close_tool_calls
 
@@ -39,7 +40,6 @@ from .history import CallOutcome, TurnStart, close_tool_calls
 # bound-hit details the registry builds — a plain sentence, not internal jargon — stamped
 # via `blocked_reason` so a reload shows the same explanation the live stream did, without
 # touching `run.status`, which the registry itself decides).
-CANCELLED_DETAIL = "cancelled by the operator"
 ERRORED_DETAIL = "an unexpected error stopped this turn"
 
 
@@ -99,28 +99,32 @@ class TurnFlush:
         # `detail` is already the operator-legible message the registry built
         # (`RunTimeout.__str__`, from the bound's configured duration) — reused verbatim
         # so the persisted marker matches the toast the live stream showed.
-        self._write(detail, block=True)
+        self._write(detail, block=True, fallback=StopCause.time_limit)
 
     def _on_cancel(self) -> None:
         # The cancel counterpart of `_on_timeout`. It must *not* call `run.block(...)`:
         # the registry's own `except asyncio.CancelledError` sets the terminal `cancelled`
         # status once the cancellation lands, and blocking here would clobber it.
-        self._write(CANCELLED_DETAIL, block=False)
+        self._write(cancelled_phrase(self.run.stop_cause), block=False, fallback=None)
 
     def flush_error(self) -> None:
         """The unwinding-exception path. Never touches ``run.status`` — for an unhandled
         exception the registry decides the terminal outcome."""
         if self.done:
             return
-        self._write(ERRORED_DETAIL, block=False)
+        self._write(ERRORED_DETAIL, block=False, fallback=StopCause.error)
 
-    def _write(self, detail: str, *, block: bool) -> None:
+    def _write(self, detail: str, *, block: bool, fallback: StopCause | None) -> None:
+        """Record the turn so far; ``fallback`` names who stopped it when the run doesn't."""
         messages = self.messages()
         if not messages:
             return  # nothing to persist yet — a stop this early has no turn to record
         if block:
             self.run.block(detail)
-        closed = close_tool_calls(messages, tool_outcomes(self.run))
+        cause = self.run.stop_cause or fallback
+        closed = close_tool_calls(
+            messages, tool_outcomes(self.run), stopped_by=describe_stop(cause)
+        )
         self.record(closed, detail, self.context())
         self.done = True
 

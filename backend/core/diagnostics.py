@@ -10,6 +10,7 @@ mark it.
 from __future__ import annotations
 
 import difflib
+import re
 from collections.abc import Iterable, Sequence
 
 from core.exceptions import FieldValidationError
@@ -85,6 +86,18 @@ def render_rejection(what: str, exc: FieldValidationError) -> str:
         cause=f"`{exc.field}`: {exc}",
         hints=[f"fix `{exc.field}` and call again"],
     )
+
+
+_URL = re.compile(r"\s*\(?https?://\S+\)?")
+#: A sentence of advice to the developer, from its start to the end of the text.
+_ADVICE = re.compile(r"(?:(?<=[.!?])|^)\s*(?:Consider|See the|For more|Please see)\b.*$", re.DOTALL)
+
+
+def plain_error(text: str) -> str:
+    """An exception's message for a model: without links or the advice a library addresses
+    to the developer, which a model could take as an instruction."""
+    plain = _ADVICE.sub("", _URL.sub("", text.strip())).strip().rstrip(",;:")
+    return " ".join(plain.split()) or "an unexpected error"
 
 
 def is_platform_failure(message: str) -> bool:

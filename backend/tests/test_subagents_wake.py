@@ -35,7 +35,7 @@ from routes.chat import compose_turn
 from routes.deps import app_state
 from runs import QueuedMessage, Run, RunStatus, RunStream
 from runs.events import MessageSource
-from runs.run import StopCause
+from runs.stop import StopCause
 from services.agents import ToolAccess
 from services.subagent_store import SubagentStore
 from services.subagents import FiledReport, ReportStatus, SubagentLauncher

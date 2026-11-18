@@ -22,7 +22,7 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls
 from agent.turn import TURN_LIMIT_DETAIL
 from routes.deps import app_state
 from runs import Run, RunEnded, RunStatus
-from runs.run import StopCause
+from runs.stop import StopCause
 from services.agents import AgentDefinition
 from services.home.backend import Mount
 from services.home.changes import ThreadChanges

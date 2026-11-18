@@ -23,11 +23,12 @@ from pydantic_ai import (
     ToolReturnPart,
 )
 
-from core.diagnostics import render_denial
+from core.diagnostics import UNAVAILABLE_CODE, render_denial, render_tool_error
 from runs import Run, RunStatus
+from runs.stop import StopCause, cancelled_phrase, stopped_phrase
 from services.conversations import ConversationStore
 
-from .flush import CANCELLED_DETAIL, PersistContext
+from .flush import PersistContext
 from .history import (
     TurnStart,
     split_injected_requests,
@@ -117,8 +118,9 @@ def persist_parked_cancel(run: Run, *, store: ConversationStore | None) -> None:
     parked = run.parked_payload
     if not isinstance(parked, ParkedTurn):
         return
-    detail = run.detail if run.status is RunStatus.blocked and run.detail else CANCELLED_DETAIL
-    history = [*parked.message_history, *_denied_returns(parked, detail)]
+    stopped = cancelled_phrase(run.stop_cause)
+    detail = run.detail if run.status is RunStatus.blocked and run.detail else stopped
+    history = [*parked.message_history, *_unrun_returns(parked, run.stop_cause, detail)]
     flush_recorder(run, store)(history, detail, parked_context(parked))
 
 
@@ -132,9 +134,12 @@ def stamp_parked_block(run: Run, *, store: ConversationStore | None) -> None:
         store.stamp_block(parked.conversation_id, parked.prompt_message_id, run.detail)
 
 
-def _denied_returns(parked: ParkedTurn, reason: str) -> list[ModelMessage]:
-    """A request answering every call of the turn's last response that has no return with a
-    denial, so the stored history has no tool call without one."""
+def _unrun_returns(
+    parked: ParkedTurn, cause: StopCause | None, reason: str
+) -> list[ModelMessage]:
+    """A request answering every call of the turn's last response that has no return, so
+    the stored history has no tool call without one: a denial when the operator stopped the
+    turn they were asked about, a failure naming what stopped it otherwise."""
     history = parked.message_history
     last = next(
         (i for i in reversed(range(len(history))) if isinstance(history[i], ModelResponse)), None
@@ -157,14 +162,24 @@ def _denied_returns(parked: ParkedTurn, reason: str) -> list[ModelMessage]:
     ]
     if not calls:
         return []
+    if cause is StopCause.operator:
+        content, outcome = render_denial(f"this call was not run: {reason}"), "denied"
+    else:
+        content = render_tool_error(
+            "this call was not run",
+            cause=f"the turn was {stopped_phrase(cause)} while it waited for approval",
+            hints=["ask for it again if it is still needed"],
+            code=UNAVAILABLE_CODE,
+        )
+        outcome = "failed"
     return [
         ModelRequest(
             parts=[
                 ToolReturnPart(
                     tool_name=call.tool_name,
-                    content=render_denial(f"this call was not run: {reason}"),
+                    content=content,
                     tool_call_id=call.tool_call_id,
-                    outcome="denied",
+                    outcome=outcome,
                 )
                 for call in calls
             ]

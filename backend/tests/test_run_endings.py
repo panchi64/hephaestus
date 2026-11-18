@@ -11,7 +11,7 @@ from email.utils import format_datetime
 from pathlib import Path
 
 import pytest
-from pydantic_ai import FunctionToolset
+from pydantic_ai import FunctionToolset, ModelRetry
 from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
@@ -22,9 +22,10 @@ from agent import build_chat_orchestrator
 from agent.turn import TURN_LIMIT_DETAIL, transient_wait_s
 from core.config import Settings
 from core.worker import WriteBehindWorker
+from harness.manifests._subagent_wake import status_of
 from harness.manifests.notifications import save_failure_reporter
 from runs import LimitNotice, Run, RunEnded, RunError, RunRegistry, RunStatus
-from runs.run import StopCause
+from runs.stop import StopCause
 from services.notifications import NotificationService
 from tools import RunDeps
 
@@ -109,6 +110,80 @@ async def test_the_loop_guard_sets_its_code(monkeypatch: pytest.MonkeyPatch) -> 
 
     assert run.status is RunStatus.blocked
     assert _ended(run).code == "loop"
+    assert run.stop_cause is StopCause.loop
+    # A loop is not a limit the parent can continue past.
+    assert status_of(run) == "failed"
+
+
+async def test_a_tool_that_keeps_failing_ends_the_turn_as_retries() -> None:
+    toolset: FunctionToolset[RunDeps] = FunctionToolset()
+
+    @toolset.tool_plain(metadata={"reach": "read"})
+    def step(n: int) -> str:
+        raise ModelRetry(f"no step {n}")
+
+    attempts = iter(range(100))
+
+    async def stream_fn(
+        _messages: list[ModelMessage], _info: AgentInfo
+    ) -> AsyncIterator[str | DeltaToolCalls]:
+        # Fresh arguments each time, so the loop guard never sees a repeat.
+        n = next(attempts)
+        yield {0: DeltaToolCall(name="work_step", json_args=json.dumps({"n": n}))}
+
+    orchestrator = build_chat_orchestrator(
+        "go", model=FunctionModel(stream_function=stream_fn), categories={"work": toolset}
+    )
+    run = RunRegistry().submit(kind="chat", owner_id="operator", orchestrator=orchestrator)
+    await run.wait()
+
+    assert run.status is RunStatus.blocked
+    assert _ended(run).code == "retries"
+    assert run.stop_cause is StopCause.error
+    assert run.detail == "stopped: `work_step` kept failing past its retry limit"
+
+
+async def test_the_next_turn_hears_who_stopped_this_one() -> None:
+    async def orch(_run: Run) -> None:
+        raise RuntimeError("boom. Consider raising the limit: https://example.com/x")
+
+    reg = RunRegistry()
+    run = reg.submit(kind="chat", owner_id="operator", orchestrator=orch, conversation_id="c1")
+    await run.wait()
+
+    notice = reg.inbox("c1", "operator").stop_notice
+    assert notice is not None and "stopped by an error (boom.)" in notice
+    assert "operator" not in notice and "https" not in notice
+
+
+async def test_a_fold_that_ends_short_leaves_the_next_turn_nothing_to_hear() -> None:
+    async def orch(run: Run) -> None:
+        run.block("There is nothing to fold yet.")
+
+    reg = RunRegistry()
+    run = reg.submit(
+        kind="compaction", owner_id="operator", orchestrator=orch, conversation_id="c1"
+    )
+    await run.wait()
+
+    assert reg.inbox("c1", "operator").stop_notice is None
+
+
+async def test_a_shutdown_is_not_blamed_on_the_operator() -> None:
+    started = asyncio.Event()
+
+    async def orch(_run: Run) -> None:
+        started.set()
+        await asyncio.sleep(5)
+
+    reg = RunRegistry()
+    run = reg.submit(kind="chat", owner_id="operator", orchestrator=orch, conversation_id="c1")
+    _ = await started.wait()
+    await reg.shutdown(timeout_s=1)
+
+    assert run.stop_cause is StopCause.shutdown
+    notice = reg.inbox("c1", "operator").stop_notice
+    assert notice is not None and "the platform shutting down" in notice
 
 
 async def test_the_first_token_bound_sets_its_code(monkeypatch: pytest.MonkeyPatch) -> None:

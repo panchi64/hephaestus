@@ -11,6 +11,7 @@ from typing import Protocol
 from core.exceptions import NotFoundError, UnmergedWorkError
 from models.subagent import SubagentRecord
 from runs import ConversationBusyError, InboxDispatch, RunRegistry
+from runs.stop import StopCause
 from services.conversations import ConversationStore
 from services.egress import EgressPolicy
 from services.home.changes import ThreadChanges
@@ -259,7 +260,7 @@ class ConversationTeardown:
             return
         for row in rows:
             try:
-                _ = await self._registry.cancel(row.run_id)
+                _ = await self._registry.cancel(row.run_id, cause=StopCause.deleted)
                 run = self._registry.get(row.run_id)
                 if run is not None:
                     # Before its thread is deleted: a run finalising into a gone
@@ -271,6 +272,8 @@ class ConversationTeardown:
         for row in rows:
             try:
                 await self._store.delete_conversation(row.child_conversation_id)
+                # Its stopped turn left a notice in the journal for a turn that won't come.
+                self._registry.inbox(row.child_conversation_id, row.owner_id).clear()
             except Exception:  # one stuck child mustn't strand its siblings
                 logger.warning("could not discard sub-agent %s", row.id, exc_info=True)
         try:

@@ -33,7 +33,7 @@ from prompts.voice import CLASSES
 from routes.chat import TurnModels, resolve_choice
 from routes.chat.thread_composer import ThreadComposer
 from runs import RunRegistry, RunStatus
-from runs.run import StopCause
+from runs.stop import StopCause, stopped_phrase
 from services.agent_models import ChoosableModel
 from services.agents import (
     AgentCatalog,
@@ -80,7 +80,7 @@ from services.workspace import DELEGATION_SEP, split_workspace_key
 from tools import InstructionProvider, RunDeps
 
 from ._subagent_stop import SubagentStopper
-from ._subagent_wake import OPERATOR_STOPPED, RESPAWN_HINT, SubagentWake, stopped_phrase
+from ._subagent_wake import OPERATOR_STOPPED, RESPAWN_HINT, SubagentWake
 
 logger = logging.getLogger(__name__)
 

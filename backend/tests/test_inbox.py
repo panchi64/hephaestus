@@ -23,8 +23,10 @@ from core.vault import Vault
 from core.workspace_envelope import CONTEXT_TAG, Envelope, read_envelope
 from harness.manifests._subagent_wake import SubagentWake
 from routes.deps import OPERATOR_ID, app_state
-from runs import STOP_NOTICE, ConversationInbox, QueuedMessage, RunStatus, TurnPayload
+from runs import ConversationInbox, QueuedMessage, RunStatus, TurnPayload
 from runs.events import EventBody, InboxWaiting, MessageInjected, MessageSource
+from runs.inbox import StopNote
+from runs.stop import StopCause
 from services.inbox_journal import SealedInboxJournal
 from services.registry import ModelRegistry
 
@@ -32,6 +34,7 @@ from ._helpers import client_app, register_stub_provider, settle, stub_resolutio
 from ._json import arr, json_body, obj, s
 
 _SOURCES: list[MessageSource] = ["operator", "operator", "subagent", "agent", "system"]
+_BY_OPERATOR = StopNote(StopCause.operator).render()
 
 # -- the inbox on its own -----------------------------------------------------------------
 
@@ -110,7 +113,7 @@ def test_the_stop_holds_the_floor_and_says_so_once():
     inbox, events = _inbox()
     _ = inbox.stop()
     assert inbox.waiting_for_operator
-    assert inbox.take_stop_notice() == STOP_NOTICE
+    assert inbox.take_stop_notice() == _BY_OPERATOR
     assert inbox.take_stop_notice() is None
     inbox.resume()
     assert not inbox.waiting_for_operator
@@ -206,16 +209,31 @@ async def test_the_stop_notice_survives_a_restart(tmp_path: Path):
         await journal.flush()
         [stopped] = await journal.load()
 
-        assert inbox.take_stop_notice() == STOP_NOTICE
+        assert inbox.take_stop_notice() == _BY_OPERATOR
         await journal.flush()
         [told] = await journal.load()
 
-    assert stopped.waiting and stopped.stopped
-    assert told.waiting and not told.stopped
+    assert stopped.waiting and stopped.stop == StopNote(StopCause.operator)
+    assert told.waiting and told.stop is None
 
     fresh = ConversationInbox(OPERATOR_ID, "c1")
-    fresh.restore([], waiting=stopped.waiting, stopped=stopped.stopped)
-    assert fresh.take_stop_notice() == STOP_NOTICE
+    fresh.restore([], waiting=stopped.waiting, stop=stopped.stop)
+    assert fresh.take_stop_notice() == _BY_OPERATOR
+
+
+async def test_a_stop_nobody_held_for_survives_a_restart_with_its_cause(tmp_path: Path):
+    async with _journal(tmp_path) as journal:
+        inbox = ConversationInbox(OPERATOR_ID, "c1", journal=journal)
+        inbox.note_stop(StopCause.shutdown)
+        await journal.flush()
+        [stopped] = await journal.load()
+
+    assert not stopped.waiting and stopped.stop == StopNote(StopCause.shutdown)
+    fresh = ConversationInbox(OPERATOR_ID, "c1")
+    fresh.restore([], waiting=stopped.waiting, stop=stopped.stop)
+    notice = fresh.take_stop_notice()
+    assert notice is not None and "stopped by the platform shutting down" in notice
+    assert "operator" not in notice
 
 
 async def test_a_restored_message_is_journaled_again(tmp_path: Path):
@@ -374,14 +392,14 @@ async def test_after_a_stop_everything_waits_behind_the_operators_next_message(
         texts = seen[0]
         at = texts.index("now")
         assert texts[at] == "now" and texts[at + 2] == "earlier"
-        assert read_envelope(texts[at + 1]) == Envelope(CONTEXT_TAG, "stopped", STOP_NOTICE)
+        assert read_envelope(texts[at + 1]) == Envelope(CONTEXT_TAG, "stopped", _BY_OPERATOR)
         assert "found it" in texts[at + 3]
         assert inbox.messages == () and not inbox.waiting_for_operator
 
         # The notice framed the turn; it is not the operator's words on record.
         detail = json_body(await client.get(f"/conversations/{conversation_id}"))
         users = [s(obj(m)["content"]) for m in arr(detail["messages"]) if obj(m)["role"] == "user"]
-        assert all(STOP_NOTICE not in text for text in users)
+        assert all(_BY_OPERATOR not in text for text in users)
 
 
 async def test_a_failed_run_hands_its_inbox_to_the_next_turn(monkeypatch: pytest.MonkeyPatch):
@@ -427,7 +445,7 @@ async def test_resume_releases_the_inbox_without_a_message(monkeypatch: pytest.M
         assert resumed["waiting_for_operator"] is False
         texts = seen[0]
         stopped = read_envelope(texts[texts.index("queued") + 1])
-        assert stopped == Envelope(CONTEXT_TAG, "stopped", STOP_NOTICE)
+        assert stopped == Envelope(CONTEXT_TAG, "stopped", _BY_OPERATOR)
 
 
 async def test_a_plain_stop_tells_the_next_turn_without_holding(
@@ -446,7 +464,7 @@ async def test_a_plain_stop_tells_the_next_turn_without_holding(
         assert stopped.status_code == 202
         inbox = app_state(app).runs.inbox(conversation_id, OPERATOR_ID)
         assert not inbox.waiting_for_operator
-        assert inbox.take_stop_notice() == STOP_NOTICE
+        assert inbox.take_stop_notice() == _BY_OPERATOR
         assert inbox.take_stop_notice() is None
 
 

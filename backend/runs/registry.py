@@ -17,15 +17,17 @@ from functools import partial
 from typing import Literal
 from uuid import uuid4
 
+from core.diagnostics import plain_error
 from core.tasks import STOP_TIMEOUT_S
 
 from .endpoint_gate import Endpoint, EndpointGate
 from .events import EventBody, LimitNotice, RunEnded, RunError, RunQueued, RunStarted, now_utc
 from .inbox import NO_JOURNAL, ConversationInbox, InboxDispatch, InboxJournal
-from .lanes import LaneGate, LaneLimits
+from .lanes import LaneGate, LaneLimits, is_chat_turn
 from .parked import NO_PARKED_JOURNAL, ParkedJournal
-from .run import Orchestrator, Run, RunStatus, StopCause
+from .run import Orchestrator, Run, RunStatus
 from .scope import current_run
+from .stop import StopCause
 from .stream import RunStream
 
 logger = logging.getLogger(__name__)
@@ -203,6 +205,7 @@ class RunRegistry:
         everything that waits on a run's end hears of it. Its row is dropped."""
         self.register(run)
         self._journalled.add(run.id)
+        run.stop_cause = run.stop_cause or StopCause.restart
         self._block_parked(run, detail)
 
     def set_restore_check(self, kind: str, check: Callable[[Run], Awaitable[str | None]]) -> None:
@@ -214,12 +217,13 @@ class RunRegistry:
         check = self._restore_checks.get(run.kind)
         return None if check is None else await check(run)
 
-    async def block_parked(self, run_id: str, detail: str) -> bool:
+    async def block_parked(self, run_id: str, detail: str, *, cause: StopCause) -> bool:
         """End a parked run ``blocked``: its turn is kept as a stopped one, nothing it
         awaited runs, and the terminal hooks fire as they do for any ending."""
         run = self._runs.get(run_id)
         if run is None or run.status is not RunStatus.awaiting_input:
             return False
+        run.stop_cause = run.stop_cause or cause
         self._block_parked(run, detail)
         return True
 
@@ -393,8 +397,8 @@ class RunRegistry:
         )
         return run
 
-    async def cancel(self, run_id: str) -> bool:
-        """Request cancellation.
+    async def cancel(self, run_id: str, *, cause: StopCause | None = None) -> bool:
+        """Request cancellation, by ``cause`` unless the run already names who stopped it.
 
         Armed twice: ``run.cancel_requested`` is a flag the orchestrator checks at its
         next step boundary (``agent/turn.py``), and ``task.cancel()`` is the immediate
@@ -407,6 +411,9 @@ class RunRegistry:
         run = self._runs.get(run_id)
         if run is None or run.is_terminal:
             return False
+        if run.stop_cause is None:
+            # Before the flush, which words the turn's unfinished calls by it.
+            run.stop_cause = cause
         if run.status is RunStatus.awaiting_input:
             # Parked: no task to interrupt, but its persistence is otherwise recorded only
             # on resume, so flush first (`_flush_park_cancel`) or the prompt and completed
@@ -449,7 +456,7 @@ class RunRegistry:
         self._closing = True
         live = [run for run in self._runs.values() if not run.is_terminal and not run.is_parked]
         for run in live:
-            _ = await self.cancel(run.id)
+            _ = await self.cancel(run.id, cause=StopCause.shutdown)
         unwinding = [
             run.task
             for run in self._runs.values()
@@ -468,7 +475,7 @@ class RunRegistry:
         for run in list(self._runs.values()):
             if run.status is RunStatus.awaiting_input and not self._journal_park(run):
                 self._forget_park(run.id)
-                _ = await self.cancel(run.id)
+                _ = await self.cancel(run.id, cause=StopCause.shutdown)
         # Afterwork writes through the same stores, so it stops while they are still live.
         afterwork = [task for run in self._runs.values() for task in run.afterwork]
         for task in afterwork:
@@ -577,6 +584,7 @@ class RunRegistry:
             logger.warning("run %s failed", run.id, exc_info=True)
             run.status = RunStatus.error
             run.error = str(exc)
+            run.stop_cause = run.stop_cause or StopCause.error
             self._emit_metrics(run)
             self._emit(run, RunError(message=str(exc), kind=type(exc).__name__))
         finally:
@@ -685,12 +693,27 @@ class RunRegistry:
         """Invoke ``on_terminal`` once, synchronously, before the stream closes so it reads an
         accurate ``run.stream.watcher_count`` (see that property). Exceptions are logged
         and swallowed: they must not affect the already-decided outcome."""
+        self._note_stop(run)
         if self._on_terminal is None:
             return
         try:
             self._on_terminal(run)
         except Exception:
             logger.exception("runs: on_terminal hook failed for run %s", run.id)
+
+    def _note_stop(self, run: Run) -> None:
+        """Tell the thread's next turn that this one was cut short, and by whom. A deleted
+        thread has no next turn, and looking up its inbox would bring one back."""
+        stopped = run.status in (RunStatus.cancelled, RunStatus.blocked, RunStatus.error)
+        if not stopped or run.conversation_id is None or run.stop_cause is StopCause.deleted:
+            return
+        if not is_chat_turn(run.kind):
+            # A fold is no turn of the model's, so its ending has nothing to tell the next.
+            return
+        detail = plain_error(run.error) if run.status is RunStatus.error and run.error else None
+        if run.status is RunStatus.blocked and run.detail:
+            detail = run.detail.removeprefix("stopped: ")
+        self.inbox(run.conversation_id, run.owner_id).note_stop(run.stop_cause, detail)
 
     def _evict_old(self) -> None:
         """Bound memory: drop the oldest terminal runs past the retention cap. A run with
