@@ -19,13 +19,13 @@ from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.workspaces import WorkspaceUnavailableError
 from pydantic_ai_harness import Skills
 
-from services.home.paths import SKILLS, Place
+from services.home.paths import PROJECT_SKILL_DIRS, SKILLS, Place
 from services.library import LibraryFolders
 from services.projects.store import ProjectStore
+from services.projects.worktree import WorktreeBusyError
 from tools.deps import RunDeps
-
-#: Where a project keeps its skills, inside the project.
-PROJECT_SKILL_DIRS = (".claude/skills", ".agents/skills")
+from tools.home import resolve_run_home
+from tools.standing_files import set_aside_skills
 
 
 async def skill_directories(deps: RunDeps) -> list[str]:
@@ -40,6 +40,18 @@ async def skill_directories(deps: RunDeps) -> list[str]:
     return directories
 
 
+async def _set_aside(deps: RunDeps) -> list[str]:
+    """Project skills whose `SKILL.md` a command left, offered again once an approved write
+    or the operator replaces it (``tools/standing_files.py``)."""
+    if not deps.project_id or deps.worktree:
+        return []
+    try:
+        home = await resolve_run_home(deps)
+    except WorktreeBusyError:
+        return []
+    return await set_aside_skills(deps, home) if home is not None else []
+
+
 @dataclass
 class HomeSkills(AbstractCapability[RunDeps]):
     """Offers each skill in the run's skill folders, loaded with ``load_capability``."""
@@ -50,7 +62,11 @@ class HomeSkills(AbstractCapability[RunDeps]):
         if not directories:
             return self
         skills = Skills[RunDeps](
-            directories, missing_directories="skip", duplicate_names="keep_first"
+            directories,
+            exclude=await _set_aside(ctx.deps),
+            missing_directories="skip",
+            duplicate_names="keep_first",
+            unknown_names="skip",
         )
         try:
             return await skills.for_run(ctx)

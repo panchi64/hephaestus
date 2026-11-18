@@ -78,6 +78,7 @@ from .home_workspace import home_workspace
 from .limits import READ_PAGE_CHARS
 from .run_home import home_of
 from .spill import UNTRUSTED_SUFFIX, is_untrusted_spill
+from .standing_files import left_unapproved, note_approved_write, write_reason
 from .workspace import no_workspace
 
 #: The tools this category offers, by their bare names.
@@ -173,11 +174,22 @@ class _HomeFiles(WrapperToolset[RunDeps]):
                 # result reaches the model fenced, as a read of that file would.
                 return wrap_untrusted(str(result), source="saved tool output")
             return result
+        standing = await _standing(home, name, tool_args)
         if name in WRITE_TOOLS and isinstance(path, str):
-            if await _clear_write(ctx, home, path):
+            if await _clear_write(ctx, home, path, also=standing):
                 # The lease is on the run's memo, which the workspace reads its home from.
                 home = await resolve_run_home(ctx.deps) or home
+                standing = standing or await _standing(home, name, tool_args)
         located = home.locate(path) if isinstance(path, str) else None
+        if standing is not None and not ctx.tool_call_approved:
+            raise ApprovalRequired(
+                metadata={NO_GRANT_KEY: f"{standing}, so each change is approved on its own"}
+            )
+        unapproved_before = (
+            await left_unapproved(ctx.deps, located[0].root / located[1])
+            if standing is not None and located is not None
+            else False
+        )
         reads = ctx.deps.caps.get_optional(FileReads)
         where = (located[0].root, located[1]) if located is not None and located[1] else None
         if reads is not None and where is not None and name in WRITE_TOOLS:
@@ -205,6 +217,12 @@ class _HomeFiles(WrapperToolset[RunDeps]):
             await _record_seen(reads, reads_key(ctx.deps), *where, path, result)
         if log is not None and located is not None:
             await log.after(located[0], [located[1]])
+        if standing is not None and located is not None:
+            await note_approved_write(
+                ctx.deps,
+                located[0].root / located[1],
+                kept_unapproved=unapproved_before and name == "edit_file",
+            )
         diff = (
             _diff(path, before, await _content(home, path))
             if diffed and isinstance(path, str)
@@ -427,9 +445,21 @@ def _spelled(text: str, *, cwd: str) -> str:
     return absolute(text, cwd=cwd)
 
 
-async def _clear_write(ctx: RunContext[RunDeps], home: RunHome, path: str) -> bool:
+async def _standing(home: RunHome, name: str, tool_args: Mapping[str, object]) -> str | None:
+    """Why this write changes standing instructions (``tools/standing_files.py``), if it does."""
+    path = tool_args.get("path")
+    located = home.locate(path) if name in WRITE_TOOLS and isinstance(path, str) else None
+    if located is None or not located[1]:
+        return None
+    return await write_reason(home, located[0].root, located[1], name, tool_args)
+
+
+async def _clear_write(
+    ctx: RunContext[RunDeps], home: RunHome, path: str, *, also: str | None = None
+) -> bool:
     """Ask before a write into a place the thread may only read; lease it once approved.
-    Returns whether a lease was taken."""
+    ``also`` is why the write changes standing instructions, for the same card. Returns
+    whether a lease was taken."""
     place = home.place_of(path) or await unmounted_project(ctx.deps, home, path)
     if place is None or home.writable(place):
         return False
@@ -437,10 +467,14 @@ async def _clear_write(ctx: RunContext[RunDeps], home: RunHome, path: str) -> bo
         raise _delegate_read_only(place.path)
     if not ctx.tool_call_approved:
         # The lease is the standing approval, for this place alone; a grant on the tool
-        # would cover writes to every other place too.
-        raise ApprovalRequired(
-            metadata={NO_GRANT_KEY: f"writing to {place.path} is approved for that place alone"}
-        )
+        # would cover writes to every other place too. One approval answers both asks, so
+        # the card says when this write also changes standing instructions.
+        metadata: dict[str, object] = {
+            NO_GRANT_KEY: f"writing to {place.path} is approved for that place alone"
+        }
+        if also is not None:
+            metadata["explanation"] = f"This write also matters because {also}."
+        raise ApprovalRequired(metadata=metadata)
     try:
         _ = await lease(ctx.deps, home, place)
     except WorktreeBusyError as exc:

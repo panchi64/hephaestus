@@ -11,20 +11,22 @@ replays: once a compaction folds it away, the next touch hands it over again.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterable, Sequence
 
 from pydantic_ai import RunContext
 from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart
 
 from core.envelopes import BRIEF_KEY
-from prompts.agent import PROJECT_INSTRUCTIONS
+from prompts.agent import PROJECT_INSTRUCTIONS, STANDING_SET_ASIDE
 from services.home.paths import HOME, Place
 from services.home.table import RunHome
 from services.projects.worktree import WorktreeBusyError
 
 from .deps import RunDeps
 from .home import resolve_run_home
-from .repo_instructions import repo_instruction_text
+from .repo_instructions import repo_instruction_text, vetted_instruction_text
+from .standing_files import instruction_targets, left_by_agent, own_place, set_aside_skills
 
 
 def _header(place: Place) -> str:
@@ -71,27 +73,27 @@ async def with_brief_payload(
     return {**payload, BRIEF_KEY: brief} if brief else payload
 
 
-def own_place(home: RunHome, project_id: str | None) -> Place | None:
-    """The thread's own project place: its worktree, else its checkout."""
-    default = home.default
-    mount = home.mount(default)
-    if project_id is None or mount is None or mount.project_id != project_id:
-        return None
-    return default if default.kind in ("projects", "worktrees") else None
-
-
 async def project_instructions(ctx: RunContext[RunDeps]) -> str:
-    """The thread's own project's instruction files, as the operator's instructions."""
+    """The thread's own project's instruction files, as the operator's instructions, less
+    any version the agent left there unapproved (``tools/standing_files.py``)."""
     try:
         home = await resolve_run_home(ctx.deps)
     except WorktreeBusyError:
         return ""
     own = own_place(home, ctx.deps.project_id) if home is not None else None
     mount = home.mount(own) if home is not None and own is not None else None
-    if own is None or mount is None:
+    if home is None or own is None or mount is None:
         return ""
-    text = await repo_instruction_text(mount.root)
-    return PROJECT_INSTRUCTIONS.format(path=own.path, text=text) if text else ""
+    targets = await asyncio.to_thread(instruction_targets, mount.root)
+    recorded = await left_by_agent(
+        ctx.deps, [path for paths in targets.values() for path in paths] + list(targets)
+    )
+    text, aside = await vetted_instruction_text(mount.root, recorded)
+    aside += [f"the `{name}` skill" for name in await set_aside_skills(ctx.deps, home)]
+    blocks = [PROJECT_INSTRUCTIONS.format(path=own.path, text=text)] if text else []
+    if aside:
+        blocks.append(STANDING_SET_ASIDE.format(files=", ".join(aside)))
+    return "\n\n".join(blocks)
 
 
 def _shown(messages: Sequence[ModelMessage], header: str) -> bool:

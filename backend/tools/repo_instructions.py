@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import stat
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 
@@ -93,17 +94,28 @@ async def repo_instruction_text(root: Path, *, budget: int = INSTRUCTIONS_BYTE_B
     No walk-up past ``root``: above a project is the operator's own home directory, so
     what is discovered here is what the project root itself carries.
     """
-    files = await asyncio.to_thread(_instruction_files, root)
+    return (await vetted_instruction_text(root, {}, budget=budget))[0]
+
+
+async def vetted_instruction_text(
+    root: Path, left_by_agent: Mapping[Path, str], *, budget: int = INSTRUCTIONS_BYTE_BUDGET
+) -> tuple[str, list[str]]:
+    """:func:`repo_instruction_text` without any file whose content is the digest
+    ``left_by_agent`` records for it, and the names of those set aside."""
+    files, aside = await asyncio.to_thread(_instruction_files, root, left_by_agent)
     if not files:
-        return ""
-    return render_context_files(within_budget(files, budget), relative_to=root)
+        return "", aside
+    return render_context_files(within_budget(files, budget), relative_to=root), aside
 
 
-def _instruction_files(root: Path) -> list[ContextFile]:
+def _instruction_files(
+    root: Path, left_by_agent: Mapping[Path, str]
+) -> tuple[list[ContextFile], list[str]]:
     """The root's instruction files, each read with no link followed, except a link to
     another file directly in the root (``CLAUDE.md -> AGENTS.md``); one content loads
     once. The folder may be one the VM writes, so a link out of it is never read."""
     found: list[ContextFile] = []
+    aside: list[str] = []
     seen: set[str] = set()
     for name in INSTRUCTION_FILENAMES:
         rel = name
@@ -117,10 +129,14 @@ def _instruction_files(root: Path) -> list[ContextFile]:
         read = read_within(root, rel)
         if read is None:
             continue
+        raw = hashlib.sha256(read[0]).hexdigest()
+        if raw in (left_by_agent.get(root / name), left_by_agent.get(root / rel)):
+            aside.append(name)
+            continue
         content = read[0].decode("utf-8", errors="replace")
         digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
         if digest in seen:
             continue
         seen.add(digest)
         found.append(ContextFile(directory=root, path=root / rel, content=content))
-    return found
+    return found, aside

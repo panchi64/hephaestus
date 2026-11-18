@@ -7,6 +7,10 @@ Memory is files the agent reads and writes at ``~/memory`` with its file and she
 
 from __future__ import annotations
 
+import asyncio
+from dataclasses import replace
+from pathlib import Path
+
 from cryptography.exceptions import InvalidTag
 from pydantic_ai import RunContext
 
@@ -18,13 +22,16 @@ from prompts.memory import (
     MEMORY_OTHERS,
     MEMORY_PINNED,
     MEMORY_PINNED_LIMIT,
+    MEMORY_PINS_SET_ASIDE,
     MEMORY_RECALLED,
     MEMORY_RECALLED_LIMIT,
     MEMORY_RECALLED_SIMILARITY,
 )
+from services.home.within import read_within
 from services.memory import MemoryCatalog, MemoryStore
 
 from .deps import PromptContextRequest, RunDeps
+from .standing_files import left_by_agent, set_aside
 
 
 def memory_catalog_block(catalog: MemoryCatalog) -> str:
@@ -57,7 +64,39 @@ async def memory_catalog_instructions(ctx: RunContext[RunDeps]) -> str:
         catalog = await store.catalog(ctx.deps.owner_id, limit=MEMORY_PINNED_LIMIT)
     except VaultLocked, InvalidTag:
         return ""
-    return memory_catalog_block(catalog)
+    kept, aside = await without_unapproved_pins(ctx.deps, store.folder.root, catalog)
+    block = memory_catalog_block(kept)
+    if aside:
+        block += MEMORY_PINS_SET_ASIDE.format(files=", ".join(sorted(aside)))
+    return block
+
+
+async def without_unapproved_pins(
+    deps: RunDeps, root: Path, catalog: MemoryCatalog
+) -> tuple[MemoryCatalog, set[str]]:
+    """``catalog`` with each pinned memory the agent left unapproved counted among the rest,
+    and those memories' files: a pin reaches every conversation, so it takes an approved
+    write (``tools/standing_files.py``)."""
+    hosts = {memory_id: root / memory_id for memory_id, _ in catalog.pinned}
+    recorded = await left_by_agent(deps, hosts.values())
+    if not recorded:
+        return catalog, set()
+    contents = await asyncio.to_thread(
+        lambda: {memory_id: read_within(root, memory_id) for memory_id in hosts}
+    )
+    left = {
+        memory_id
+        for memory_id, host in hosts.items()
+        if (found := contents[memory_id]) is not None and set_aside(recorded, [host], found[0])
+    }
+    if not left:
+        return catalog, set()
+    kept = replace(
+        catalog,
+        pinned=[entry for entry in catalog.pinned if entry[0] not in left],
+        others=catalog.others + len(left),
+    )
+    return kept, left
 
 
 async def memory_recall_context(request: PromptContextRequest) -> str:

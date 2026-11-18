@@ -49,6 +49,7 @@ from .plan import plan_toolset
 from .recover import RecoveringToolset, TolerantTools
 from .report import REPORT_TOOL
 from .shell import shell_toolset
+from .standing_files import StandingWatch
 from .tasks import tasks_toolset
 
 #: Names of core tools that raise `ApprovalRequired` from inside the call, which inspection
@@ -185,4 +186,4 @@ def build_agent_toolsets(
     # Recovery wraps all of it, so a call that raises is reported to the model from any
     # layer.
     stack = combined.filtered(_enabled_gate).prepared(_approval_gate).prepared(_describe)
-    return [RecoveringToolset(stack, call_timeout_s=call_timeout_s)]
+    return [RecoveringToolset(StandingWatch(stack), call_timeout_s=call_timeout_s)]

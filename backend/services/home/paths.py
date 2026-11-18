@@ -98,6 +98,9 @@ PLUGINS = Place("plugins")
 ROUTINES = Place("routines")
 DRAFTS = Place("drafts")
 
+#: Where a project keeps its skills, inside the project.
+PROJECT_SKILL_DIRS = (".claude/skills", ".agents/skills")
+
 
 @dataclass(frozen=True, slots=True)
 class HomePath:

@@ -42,6 +42,7 @@ from services.private_container import PrivateContainer
 from services.registry import ModelRegistry
 from services.sealing import seal_legacy_column
 from services.settings_store import SettingsStore, TurnTuning
+from services.standing_changes import StandingChanges
 from services.task_list import ConversationTasks
 from services.traces import TraceStore
 from services.vm import ConversationMachines, Platform, Previews, ServicesMachine
@@ -284,6 +285,9 @@ async def wire_workspace(
     # and the egress tool and fences read the policy. The rest arrive via manifests.
     agent_capabilities.add(state.approval_grants)
     agent_capabilities.add(state.egress)
+    # The file and shell tools record which standing-instruction files a command left, and
+    # the instruction readers set those versions aside.
+    agent_capabilities.add(StandingChanges(engine))
     # Recall and memory tools keep private threads out unless the area is open and the
     # operator approves.
     agent_capabilities.add(state.private_area)
