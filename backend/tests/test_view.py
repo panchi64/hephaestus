@@ -292,7 +292,6 @@ async def test_show_live_failure_feeds_back_without_event():
 
 
 async def test_show_live_without_a_workspace_reports_that_failure_alone():
-    """A missing workspace is reported as its own diagnostic, not nested inside another."""
     carried = unavailable("your computer is unavailable right now")
     manager = FakeManager(raises=WorkspaceFailure(carried))
     agent, run, deps = _run(_call_then_finish({"serve": ["x"], "port": 8000}), manager=manager)

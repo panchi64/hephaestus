@@ -131,7 +131,6 @@ class TestSearch:
             ("cpi release", 10, "day"),
             ("cpi release", 20, "day"),
         ]
-        # The identical request is still a repeat.
         repeat = await _call("search", ctx, query="cpi release", time_range="day")
         assert repeat == ALREADY_SEARCHED
 

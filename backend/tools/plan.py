@@ -69,9 +69,8 @@ NO_THREAD = (
 )
 
 #: Why a turn that tries to plan in a run nobody is watching fails instead of stranding
-#: itself. ``services/tool_policy.ATTENDED_ONLY_TOOLS`` withholds both tools from those
-#: runs, so this is unreachable; a hung run is too costly to leave to one gate, and
-#: ``plan_enter`` would also take away every tool the run could have finished with.
+#: itself. ``services/tool_policy.ATTENDED_ONLY_TOOLS`` already withholds both tools there;
+#: a hung run, with ``plan_enter`` having removed its other tools, is too costly for one gate.
 NO_OPERATOR = "no operator is available to approve a plan in this run, which is running unattended"
 
 #: A submission is read from the session folder; without one there is nothing the panel

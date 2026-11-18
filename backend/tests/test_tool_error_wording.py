@@ -13,10 +13,6 @@ from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parent.parent
 _RAISES = {"ModelRetry", "ToolFailed"}
-_FAILURE_KEYS = {"ok", "error"}
-
-#: Modules still returning failures as values. Must be empty once the migration is done.
-UNMIGRATED = frozenset[str]()
 
 #: Returns failure text for the toolset wrapper to raise, not a tool's result.
 _NOT_TOOLS = frozenset({"tools/recover.py"})
@@ -102,9 +98,4 @@ def test_no_tool_failure_is_only_the_exception_text() -> None:
 
 
 def test_no_tool_returns_a_failure_as_its_result() -> None:
-    found = _returned_failures()
-    assert {name: found[name] for name in found if name not in UNMIGRATED} == {}
-
-
-def test_the_unmigrated_list_names_only_modules_that_still_offend() -> None:
-    assert UNMIGRATED - set(_returned_failures()) == set()
+    assert _returned_failures() == {}
