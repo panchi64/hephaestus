@@ -27,6 +27,7 @@ from agent import stream_agent_run
 from agent.factory import NO_DORMANT, build_agent
 from agent.prefix_watch import compare_prefix, digest_request, watch_prefix_enabled
 from core.container import ServiceContainer
+from core.parts import TurnContext, turn_context
 from runs import PrefixDigest, PrefixLedger, Run, RunStream
 from tools import RunDeps, core_categories
 
@@ -84,6 +85,22 @@ def test_the_content_itself_still_counts():
     two = ModelRequest(parts=[UserPromptPart("hello there")])
 
     assert digest_request(None, [], [one]).messages != digest_request(None, [], [two]).messages
+
+
+def test_a_typed_parts_frame_counts_but_its_stamps_do_not():
+    """A typed part sends its note, tag and attributes beside its content, so a part
+    with the same text under another topic is another request; the time and id it was
+    stamped with never reach the wire."""
+    tasks = turn_context("tasks", "two open")
+    again = turn_context("tasks", "two open")
+    other = turn_context("plan", "two open")
+
+    def seen(part: TurnContext) -> tuple[str, ...]:
+        return digest_request(None, [], [ModelRequest(parts=[part])]).messages
+
+    assert tasks.record_id != again.record_id
+    assert seen(tasks) == seen(again)
+    assert seen(tasks) != seen(other)
 
 
 def test_an_image_is_fingerprinted_from_its_bytes():

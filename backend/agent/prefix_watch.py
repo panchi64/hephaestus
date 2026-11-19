@@ -37,7 +37,13 @@ from typing import cast, override
 
 from pydantic_ai import InstructionBaselinePart, InstructionPart, RunContext
 from pydantic_ai.capabilities import AbstractCapability
-from pydantic_ai.messages import CompactionPart, InstructionDigest, ModelMessage
+from pydantic_ai.messages import (
+    CapabilityPart,
+    CompactionPart,
+    InstructionDigest,
+    ModelMessage,
+    UnknownCapabilityPart,
+)
 from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.tools import ToolDefinition
 
@@ -138,6 +144,17 @@ def _message_digest(message: ModelMessage) -> str:
             digest.update(_FIELD)
             _absorb(digest, name)
             _absorb(digest, value)
+        if isinstance(part, CapabilityPart):
+            # What a typed part sends beyond its content: the note and tag it stored when it
+            # was made, its attributes, and who wrote it, which the note names.
+            digest.update(_FIELD)
+            _absorb(digest, part.rendering)
+            _absorb(digest, part.source)
+            # A kind this process doesn't know keeps its typed fields in ``data``.
+            fields = part.data or {} if isinstance(part, UnknownCapabilityPart) else None
+            for name in part.rendering.attributes:
+                value = fields.get(name) if fields is not None else getattr(part, name, None)
+                _absorb(digest, value)
     return digest.hexdigest()
 
 
