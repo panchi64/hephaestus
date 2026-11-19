@@ -42,7 +42,7 @@ from pydantic_ai import (
 from pydantic_ai.exceptions import ApprovalRequired, ModelRetry
 from pydantic_ai.workspaces import Workspace, WorkspaceUnavailableError
 from pydantic_ai_harness import FileSystem
-from pydantic_ai_harness.filesystem import FileSystemToolset
+from pydantic_ai_harness.file_system import FileSystemToolset
 
 from core.config import get_settings
 from core.diagnostics import render_tool_error

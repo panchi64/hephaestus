@@ -1,6 +1,6 @@
 """``ask_user_question``: the harness's multiple-choice question, deferred to the operator.
 
-The call parks the turn (``answerer=None`` raises ``CallDeferred``), the operator answers
+The call parks the turn (the harness tool always raises ``CallDeferred``), the operator answers
 on the card, and the approve route hands the run the result keyed by each question's
 ``header`` (``services/answers.py``).
 """
@@ -11,7 +11,7 @@ from typing import Annotated
 
 from pydantic import AfterValidator, Field
 from pydantic_ai import FunctionToolset, RunContext
-from pydantic_ai_harness.ask_user import AskUserToolset, Question
+from pydantic_ai_harness.ask_user import AskUserResult, AskUserToolset, Question
 
 from runs.lanes import is_attended
 
@@ -38,12 +38,10 @@ NO_OPERATOR = "no operator is available to answer in this run, which is running 
 def ask_toolset() -> FunctionToolset[RunDeps]:
     """The ``ask`` category; its one tool is offered as ``ask_user_question``."""
     toolset: FunctionToolset[RunDeps] = FunctionToolset()
-    harness = AskUserToolset[RunDeps](answerer=None)
+    harness = AskUserToolset[RunDeps]()
 
     @toolset.tool(name="user_question")
-    async def user_question(
-        ctx: RunContext[RunDeps], questions: Questions
-    ) -> dict[str, list[str]] | str:
+    async def user_question(ctx: RunContext[RunDeps], questions: Questions) -> AskUserResult:
         """Asks the operator one to four multiple-choice questions and pauses until they
         answer.
 

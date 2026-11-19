@@ -7,7 +7,7 @@ import inspect
 from typing import cast
 
 import pydantic_ai_harness._output as harness_output
-import pydantic_ai_harness.filesystem._toolset as harness_files
+import pydantic_ai_harness.file_system._toolset as harness_files
 import pydantic_ai_harness.playwright._toolset as harness_browser
 import pydantic_ai_harness.shell._toolset as harness_shell
 import pytest

@@ -100,8 +100,9 @@ UNCAUGHT_NOTE = (
     "were not returned; catch a tool's failure with try/except to keep them"
 )
 
-#: Prefixes the run-time error the library reports for a script that raised.
-_RUNTIME_PREFIX = "Runtime error:\n"
+#: How the library marks what a script printed before it failed, ahead of the error.
+_PRINTED_OPEN = "[stdout before error]\n"
+_PRINTED_CLOSE = "\n[/stdout before error]"
 
 #: Where a script's answer came from when a call it made handed it fenced text.
 _BUILT_FROM_UNTRUSTED = "run_code, from tool results that were untrusted"
@@ -133,6 +134,7 @@ class _NestedFailure:
     #: Raised as ``ToolFailed`` or denied: different arguments would not fix it.
     terminal: bool
     denied: bool = False
+    exception: Exception | None = None
 
 
 @dataclass(slots=True)
@@ -179,18 +181,37 @@ def call_directly_message(tool: str, *, refused: bool = False) -> str:
     return render_denial(what, hints=hints)
 
 
-def _uncaught_failure(retry: ModelRetry, record: _ScriptRecord) -> ToolFailed | ModelRetry | None:
+def _escaped(raised: ModelRetry | ToolFailed, record: _ScriptRecord) -> _NestedFailure | None:
+    """The nested failure a script let escape, if that is what ended it.
+
+    The library fails ``run_code`` with its own ``ToolFailed`` caused by the very exception
+    a nested ``ToolFailed`` was. Anything else (a retry, a denial) comes back as a retry
+    caused by Monty's error, which keeps only the message, so the latest failure with
+    those words is taken: an earlier one the script caught can read the same."""
+    cause = raised.__cause__
+    if isinstance(raised, ToolFailed):
+        return next((f for f in record.failures.values() if f.exception is cause), None)
+    if not isinstance(cause, MontyRuntimeError):
+        return None
+    shown = cause.display(format="msg")
+    return next((f for f in reversed(record.failures.values()) if f.raised == shown), None)
+
+
+def _printed(message: str) -> str:
+    """What the script printed before it failed, from the library's error text."""
+    _, opened, rest = message.partition(_PRINTED_OPEN)
+    return rest.partition(_PRINTED_CLOSE)[0].strip("\n") if opened else ""
+
+
+def _uncaught_failure(
+    raised: ModelRetry | ToolFailed, record: _ScriptRecord
+) -> ToolFailed | ModelRetry | None:
     """``run_code``'s failure for a script a nested call's failure ended, else None.
 
     A terminal one fails ``run_code`` outright. One the model can fix by changing an
-    argument stays a retry, but names the call and the calls that already ran, which a
-    bare traceback leaves out and a retry would run again."""
-    error = retry.__cause__
-    if not isinstance(error, MontyRuntimeError):
-        return None
-    shown = error.display(format="msg")
-    # The latest with these words: an earlier one the script caught can read the same.
-    failure = next((f for f in reversed(record.failures.values()) if f.raised == shown), None)
+    argument stays a retry. Either names the call and the calls that already ran, which
+    the library's text leaves out and a retry would run again."""
+    failure = _escaped(raised, record)
     if failure is None:
         return None
     ended = "was denied" if failure.denied else "failed"
@@ -201,9 +222,7 @@ def _uncaught_failure(retry: ModelRetry, record: _ScriptRecord) -> ToolFailed | 
     ]
     if record.finished:
         lines.append(f"  note: calls that finished before it: {', '.join(record.finished)}")
-    body = retry.message.removeprefix(_RUNTIME_PREFIX)
-    printed = body[: max(body.find(error.display()), 0)].rstrip("\n")
-    if printed:
+    if printed := _printed(raised.message):
         lines.append(printed)
     if not failure.terminal:
         lines.append("  help: the calls that finished have already run; don't repeat them")
@@ -260,7 +279,7 @@ class _NarratedCodeModeToolset(CodeModeToolset[RunDeps]):
     @staticmethod
     @override
     def _build_description(
-        callable_defs: dict[str, ToolDefinition], *, has_os: bool, has_mount: bool
+        callable_defs: dict[str, ToolDefinition], *, has_os: bool, has_mount: bool, has_clock: bool
     ) -> str:
         """The library's description, with each function as a bare signature.
 
@@ -280,7 +299,9 @@ class _NarratedCodeModeToolset(CodeModeToolset[RunDeps]):
             )
             for name, tool_def in callable_defs.items()
         }
-        base = CodeModeToolset._build_description(compact, has_os=has_os, has_mount=has_mount)
+        base = CodeModeToolset._build_description(
+            compact, has_os=has_os, has_mount=has_mount, has_clock=has_clock
+        )
         return base + _CATALOG_NOTE if compact else base
 
     @override
@@ -309,11 +330,11 @@ class _NarratedCodeModeToolset(CodeModeToolset[RunDeps]):
         try:
             result = cast(object, await super().call_tool(name, tool_args, ctx, tool))
             delivered = True
-        except ModelRetry as retry:
-            failure = _uncaught_failure(retry, record)
+        except (ModelRetry, ToolFailed) as raised:
+            failure = _uncaught_failure(raised, record)
             if failure is None:
                 raise
-            raise failure from retry
+            raise failure from raised
         finally:
             if isinstance(capability, CodeModeCapability):
                 capability.close_script(script)
@@ -574,6 +595,7 @@ class CodeModeCapability(CodeMode[RunDeps]):
                 raised=shown or (error if raised is None else str(raised)),
                 terminal=denied or isinstance(raised, ToolFailed),
                 denied=denied,
+                exception=raised,
             )
         _ = await ctx.emit(
             NestedToolFinished(
@@ -595,7 +617,7 @@ def code_mode_capability(limits: CodeModeLimits | None = None) -> CodeModeCapabi
         tools=clears_unasked,
         max_tool_calls=limits.max_tool_calls,
         resource_limits={
-            "max_duration_secs": limits.max_duration_s,
+            "max_duration_seconds": limits.max_duration_s,
             "max_memory": limits.max_memory_bytes,
         },
     )

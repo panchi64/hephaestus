@@ -107,3 +107,6 @@ addopts = "-n auto"
 # A test that waits on something that never comes fails by name instead of hanging the
 # run. The whole suite takes under a minute; no single test comes near this.
 timeout = 30
+# A renamed harness name keeps working behind a shim until it is removed; fail on the
+# rename instead.
+filterwarnings = ["error::pydantic_ai_harness.HarnessDeprecationWarning"]
