@@ -71,6 +71,7 @@ from prompts.browse import BROWSER_ADDENDUM
 from runs import BrowserOpened
 from services.browser import BrowserSessionManager
 
+from .browse_output import shaped_result
 from .deps import RunDeps
 from .emit import RunEventEmitted
 from .provenance import require_seen
@@ -175,7 +176,7 @@ class BrowserToolset(ReboundToolset):
         url = tool_args.get("url")
         if name == "navigate" and isinstance(url, str):
             await require_seen(ctx, url)
-        result = await super().call_tool(name, tool_args, ctx, tool)
+        result = shaped_result(name, await super().call_tool(name, tool_args, ctx, tool))
         if name != "screenshot" or ctx.tool_call_id is None:
             return result
         return with_screenshot_handle(result, ctx.tool_call_id)

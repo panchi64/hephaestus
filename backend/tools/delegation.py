@@ -30,6 +30,7 @@ from services.agents import (
     normalize_agent_name,
 )
 from services.registry import ModelRegistry
+from services.subagent_store import LIVE_STATUSES
 from services.subagents import (
     ROOT_HANDLE,
     SubagentParent,
@@ -38,6 +39,7 @@ from services.subagents import (
 )
 from services.subagents.callsigns import class_display
 from services.subagents.models import UnpickableModelError, is_pinned, offered, pick
+from services.subagents.report import report_envelope
 from tools.child_worktrees import discard_child, merge_child, worktree_paths
 from tools.deps import RunDeps
 from tools.describe import registered_tools
@@ -293,30 +295,54 @@ class ProjectRoster(WrapperToolset[RunDeps]):
 
 
 def _paged(out: dict[str, object], start: int) -> dict[str, object]:
-    """One page of the report, sized to stay under the tool-output spill so the whole of
-    it reaches the model; ``next_start`` is there while more remains."""
-    report = out.get("report")
+    """One page of the report (or of a running agent's latest answer), sized to stay under
+    the tool-output spill so the whole of it reaches the model; ``next_start`` is there
+    while more remains."""
+    key = "report" if "report" in out else "partial_answer"
+    report = out.get(key)
     page = get_settings().tool_output_spill_chars // 2
     if not isinstance(report, str) or (start <= 0 and len(report) <= page):
         return out
     start = max(start, 0)
-    paged = {**out, "report": report[start : start + page], "report_length": len(report)}
-    if start + page < len(report):
-        paged["next_start"] = start + page
+    end = _page_end(report, start, page)
+    paged = {**out, key: report[start:end], "report_length": len(report)}
+    if end < len(report):
+        paged["next_start"] = end
     return paged
 
 
+def _page_end(report: str, start: int, page: int) -> int:
+    """Where a page of ``report`` from ``start`` ends: at a line break outside any untrusted
+    fence the report quotes, so no page opens inside one; a hard cut when there is none."""
+    end = start + page
+    if end >= len(report):
+        return len(report)
+    cut = report.rfind("\n", start, end)
+    while cut > start:
+        head = report[:cut]
+        if head.count('<untrusted id="') <= head.count('</untrusted id="'):
+            return cut + 1
+        cut = report.rfind("\n", start, head.rfind('<untrusted id="'))
+    return end
+
+
 def _read_out(view: SubagentView) -> dict[str, object]:
-    return {
+    """One agent's row. A finished agent's report comes in the envelope a delivered report
+    does; a running agent's latest answer is labelled as unfinished, not as its report."""
+    out: dict[str, object] = {
         "name": view.handle,
         "callsign": view.callsign,
         "class": class_display(view.agent_class),
         "agent_name": view.name,
         "model": view.model_label,
         "status": view.status,
-        "report": view.summary,
-        "error": view.error,
     }
+    if view.status in LIVE_STATUSES:
+        out["partial_answer"] = view.summary
+    else:
+        out["report"] = report_envelope(view.summary) if view.summary else None
+    out["error"] = view.error
+    return out
 
 
 async def _requested_model(

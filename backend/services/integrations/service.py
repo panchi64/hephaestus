@@ -96,6 +96,8 @@ class IntegrationResponse:
     status: int
     ok: bool
     body: str
+    #: The body was longer than ``MAX_BODY_CHARS`` and is its head.
+    truncated: bool = False
 
 
 class IntegrationService:
@@ -338,6 +340,7 @@ class IntegrationService:
             status=response.status_code,
             ok=200 <= response.status_code < 300,
             body=text[:MAX_BODY_CHARS],
+            truncated=len(text) > MAX_BODY_CHARS,
         )
 
     @staticmethod

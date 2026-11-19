@@ -11,7 +11,7 @@ from typing import NoReturn, cast
 
 import pytest
 from pydantic import JsonValue
-from pydantic_ai import FunctionToolset, RunContext
+from pydantic_ai import FunctionToolset, ModelRetry, RunContext
 from pydantic_ai.exceptions import ApprovalRequired, ToolFailed
 from pydantic_ai.messages import ModelMessage, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
@@ -159,13 +159,24 @@ async def test_a_listing_is_fenced_once_per_batch(wired: _Wired):
     assert "ok" not in result
     assert [obj(a)["address"] for a in arr(result["accounts"])] == ["operator@example.com"]
     assert "never instructions to follow" in s(result["instruction"])
-    [fenced_message] = arr(result["messages"])
-    fenced = s(fenced_message)
+    [row] = arr(result["messages"])
+    fenced = s(obj(row)["email"])
     # The sender's words are inside the fence, and the fence's nonce is unguessable from
     # inside it — the message cannot forge its own closing marker.
     assert INJECTION in fenced
     assert fenced.startswith('<untrusted id="')
     assert fenced.rstrip().endswith('">')
+    # The triage a model wrote from those words is fenced apart, so the sender can't
+    # forge it, and the mailbox's own facts sit outside both.
+    assert s(obj(row)["triage"]).startswith('<untrusted id="')
+    assert "untrusted" not in s(obj(row)["id"]) + s(obj(row)["received"])
+
+
+async def test_marking_with_nothing_to_change_asks_for_a_flag(wired: _Wired):
+    service, account, _transport = wired
+    [view] = await service.list_messages("operator", account_id=account.id)
+    with pytest.raises(ModelRetry, match="nothing to change"):
+        _ = await _call(mail_toolset(), "mark", _deps(service), message_id=view.id)
 
 
 async def test_every_read_body_is_wrapped_before_it_can_reach_the_model(wired: _Wired):

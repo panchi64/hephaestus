@@ -72,8 +72,10 @@ from services.permissions import asks, withheld
 from tools import RunDeps
 from tools.code_mode_marks import RUN_CODE, script_call_of
 from tools.describe import NARRATION_ARG, NARRATION_PROPERTY, add_property, drop_properties
+from tools.failures import invalid_arguments
+from tools.fenced import fenced_result
 from tools.recover import describe_failure
-from tools.spill import spill_large
+from tools.spill import holds_untrusted, spill_large
 
 from .emit import NestedToolFinished, NestedToolStarted
 from .gating import settle_deferred
@@ -101,6 +103,25 @@ UNCAUGHT_NOTE = (
 #: Prefixes the run-time error the library reports for a script that raised.
 _RUNTIME_PREFIX = "Runtime error:\n"
 
+#: Where a script's answer came from when a call it made handed it fenced text.
+_BUILT_FROM_UNTRUSTED = "run_code, from tool results that were untrusted"
+
+#: What a script that returned and printed nothing reads as.
+NOTHING_RETURNED = (
+    "The script finished, printing nothing and returning nothing or an empty object."
+)
+
+
+def _said_something(result: object) -> object:
+    """``result``, unless the script left nothing, which the harness returns as ``{}``: a
+    model reads an empty object as tools that found nothing."""
+    if not isinstance(result, ToolReturn):
+        return result
+    returned = cast(ToolReturn[object], result)
+    if returned.return_value != {}:
+        return returned
+    return replace(returned, return_value=NOTHING_RETURNED)
+
 
 @dataclass(frozen=True, slots=True)
 class _NestedFailure:
@@ -120,6 +141,8 @@ class _ScriptRecord:
 
     finished: list[str] = field(default_factory=list[str])
     failures: dict[str, _NestedFailure] = field(default_factory=dict[str, _NestedFailure])
+    #: A call handed the script fenced text, which a script can slice out of its fence.
+    untrusted: bool = False
 
 
 # The harness warns that folded tools have no return schema (`-> Any`); true of most of this
@@ -156,13 +179,18 @@ def call_directly_message(tool: str, *, refused: bool = False) -> str:
     return render_denial(what, hints=hints)
 
 
-def _uncaught_failure(retry: ModelRetry, record: _ScriptRecord) -> ToolFailed | None:
-    """``run_code``'s failure for a script a nested call's terminal failure ended, else None."""
+def _uncaught_failure(retry: ModelRetry, record: _ScriptRecord) -> ToolFailed | ModelRetry | None:
+    """``run_code``'s failure for a script a nested call's failure ended, else None.
+
+    A terminal one fails ``run_code`` outright. One the model can fix by changing an
+    argument stays a retry, but names the call and the calls that already ran, which a
+    bare traceback leaves out and a retry would run again."""
     error = retry.__cause__
     if not isinstance(error, MontyRuntimeError):
         return None
     shown = error.display(format="msg")
-    failure = next((f for f in record.failures.values() if f.terminal and f.raised == shown), None)
+    # The latest with these words: an earlier one the script caught can read the same.
+    failure = next((f for f in reversed(record.failures.values()) if f.raised == shown), None)
     if failure is None:
         return None
     ended = "was denied" if failure.denied else "failed"
@@ -177,6 +205,9 @@ def _uncaught_failure(retry: ModelRetry, record: _ScriptRecord) -> ToolFailed | 
     printed = body[: max(body.find(error.display()), 0)].rstrip("\n")
     if printed:
         lines.append(printed)
+    if not failure.terminal:
+        lines.append("  help: the calls that finished have already run; don't repeat them")
+        return ModelRetry("\n".join(lines))
     return ToolFailed("\n".join(lines))
 
 
@@ -288,6 +319,11 @@ class _NarratedCodeModeToolset(CodeModeToolset[RunDeps]):
                 capability.close_script(script)
             ctx.deps.web_dedupe.settle_script(script, delivered=delivered)
         _record_failures(result, record)
+        result = _said_something(result)
+        if record.untrusted:
+            # The script may have sliced a fenced result out of its fence, so its whole
+            # answer is fenced again; the metadata the work log reads stays as it was.
+            result = fenced_result(result, _BUILT_FROM_UNTRUSTED)
         return await spill_large(ctx, name, result)
 
     @override
@@ -393,15 +429,15 @@ class CodeModeCapability(CodeMode[RunDeps]):
         args: RawToolArgs,
         error: Exception,
     ) -> ValidatedToolArgs:
+        # Every call's validation passes through this capability, which is always on, so it
+        # words a schema mismatch for every tool, not only a script's.
+        worded = (
+            error if isinstance(error, ToolFailed) else invalid_arguments(call.tool_name, error)
+        )
         parent = script_call_of(ctx)
         if parent is not None:
-            text = (
-                error.message
-                if isinstance(error, ModelRetry | ToolFailed)
-                else render_tool_error(f"the arguments to {call.tool_name} are invalid: {error}")
-            )
-            await self._finished(ctx, parent, call, error=text, raised=error)
-        raise error
+            await self._finished(ctx, parent, call, error=worded.message, raised=worded)
+        raise worded
 
     @override
     async def before_tool_execute(
@@ -525,6 +561,7 @@ class CodeModeCapability(CodeMode[RunDeps]):
         record = self._scripts.get(parent)
         if record is not None and error is None:
             record.finished.append(call.tool_name)
+            record.untrusted = record.untrusted or holds_untrusted(content)
         elif record is not None and error is not None:
             # A denial reaches the script as the library's own RuntimeError, worded thus.
             shown = f"Tool {call.tool_name!r} call denied: {error}" if denied else None

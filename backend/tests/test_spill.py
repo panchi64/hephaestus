@@ -258,7 +258,7 @@ async def test_a_string_result_is_one_leaf_saved_whole_and_previewed(tmp_path: P
     messages, workspace = await _run_tool(tmp_path, "x_big")
     text = str(_content(messages, "x_big"))
     [saved] = _saved(workspace)
-    assert re.fullmatch(r"call_1-[0-9a-f]{8}\.txt", saved.name)
+    assert re.fullmatch(r"x_big--call_1-[0-9a-f]{8}\.txt", saved.name)
     assert saved.read_text() == BIG
     assert f"/home/agent/session/tool-output/{saved.name}" in text
     assert "line 0000" in text and "line 0399" in text and "line 0200" not in text
@@ -301,7 +301,7 @@ async def test_any_page_of_an_untrusted_spill_comes_back_fenced_and_bounded(
     tmp_path: Path, args: dict[str, object]
 ):
     page = await _read_back(tmp_path, "x_page", read_args=args)
-    assert _one_fence(page) and "saved tool output" in page
+    assert _one_fence(page) and 'source="saved output of x_page"' in page
     assert len(page) <= READ_PAGE_CHARS + 1000
 
 

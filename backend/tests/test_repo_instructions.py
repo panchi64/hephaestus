@@ -10,6 +10,7 @@ keep the ones about the monorepo.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from pydantic_ai import RunContext
@@ -32,6 +33,10 @@ from tools.repo_instructions import (
 )
 
 API = Place("projects", "api")
+
+
+def _unnonced(text: object) -> str:
+    return re.sub(r'id="[0-9a-f]+"', 'id=""', str(text))
 
 
 def _file(name: str, content: str) -> ContextFile:
@@ -165,7 +170,8 @@ async def test_a_brief_still_in_the_history_is_not_handed_over_again(tmp_path: P
     # fold has taken it out of the history, the next touch hands it over again.
     assert await with_brief_payload(_ctx(replayed), home, [API], {"ok": True}) == {"ok": True}
     again = await with_brief_payload(_ctx(), home, [API], {"ok": True})
-    assert again[BRIEF_KEY] == brief
+    # Each fence has its own id; the brief is otherwise the same.
+    assert _unnonced(again[BRIEF_KEY]) == _unnonced(brief)
 
 
 # --- the thread's own project: the operator's instructions ----------------------------

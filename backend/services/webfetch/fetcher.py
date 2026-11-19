@@ -29,7 +29,7 @@ from core.citations import Citation
 from core.exceptions import WebFetchError
 from core.ssrf import assert_public_url
 from core.text import tokens_to_chars, truncate_on_boundary
-from core.untrusted import wrap_untrusted
+from core.untrusted import new_nonce, unfence, untrusted_fence, untrusted_preamble
 
 from .distill import WebDistiller
 from .extract import extract
@@ -136,7 +136,8 @@ def _is_challenge_url(url: str) -> bool:
 
 @dataclass(frozen=True)
 class FetchedPage:
-    """A fetched page's main content as Markdown, untrusted-wrapped."""
+    """A fetched page's main content as Markdown, and its title, each untrusted-wrapped:
+    the page wrote both."""
 
     url: str
     title: str | None
@@ -151,7 +152,8 @@ class FetchedPage:
         search having listed it. A URL a search already surfaced is emitted a second time
         here, and the consumer's fold keeps this, the stronger sighting.
         """
-        return [Citation(url=self.url, title=self.title, engagement="read")]
+        title = unfence(self.title) if self.title else None
+        return [Citation(url=self.url, title=title, engagement="read")]
 
 
 class BrowserFetcher:
@@ -243,6 +245,13 @@ class BrowserFetcher:
         When ``goal`` is stated (and there's no explicit ``offset`` — an offset means the
         model wants raw paging) and the body is over the cap, the distiller reduces it to the
         goal-relevant content instead; a failed/absent distillation falls back to truncation."""
+        # One preamble for the page: the title is a bare fence sharing the content's nonce.
+        nonce = new_nonce()
+        title = untrusted_fence(title, nonce, source=final_url) if title else None
+
+        def fenced(text: str) -> str:
+            return f"{untrusted_preamble(nonce)}\n{untrusted_fence(text, nonce, source=final_url)}"
+
         total = len(body)
         if offset > 0 and offset >= total:
             raise WebFetchError(
@@ -255,7 +264,7 @@ class BrowserFetcher:
                 # The model's goal steers the distillation; only addresses on the page stay.
                 digest = keep_page_links(digest, body, final_url, mark="about:blank")
                 digest = truncate_on_boundary(digest, cap_chars)
-                content = wrap_untrusted(digest, source=final_url)
+                content = fenced(digest)
                 # The goal isn't repeated: the model wrote it, and a fetched page's text is
                 # where seen addresses come from.
                 content += (
@@ -266,7 +275,7 @@ class BrowserFetcher:
                 return FetchedPage(url=final_url, title=title, content=content)
         capped = truncate_on_boundary(body[offset:], cap_chars)
         end = offset + len(capped)
-        content = wrap_untrusted(capped, source=final_url)
+        content = fenced(capped)
         if end < total:
             content += (
                 f"\n[Fetched content truncated: showing characters {offset}-{end} of {total}. "

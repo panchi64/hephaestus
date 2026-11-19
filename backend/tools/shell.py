@@ -53,6 +53,7 @@ from .deps import RunDeps
 from .failures import unavailable
 from .home import checkpoint, reads_key, resolve_run_home
 from .limits import SHELL_MAX_OUTPUT_CHARS, SHELL_TIMEOUT_S
+from .shell_output import UNKNOWN_COMMAND, framed_output, with_notes
 from .workspace import not_in_vm
 
 #: A background command's log is emptied past this, so one that logs without end cannot
@@ -115,9 +116,16 @@ class ShellCategory(ShellToolset[RunDeps]):
             await _checkpoint_home(ctx.deps)
         watch = await _watch(ctx.deps, name) if in_vm(ctx) else None
         result = cast(object, await super().call_tool(name, tool_args, ctx, tool))
+        if isinstance(result, str) and result.startswith(UNKNOWN_COMMAND):
+            raise ModelRetry(
+                render_tool_error(
+                    f"no background command has the ID {tool_args.get('command_id')!r}",
+                    hints=["pass the ID `start_command` returned"],
+                )
+            )
         notes = [*await _quarantine_notes(ctx.deps), *_egress_notes(ctx.deps)]
-        if notes and isinstance(result, str):
-            result = "\n\n".join((result, *notes))
+        if isinstance(result, str):
+            result = with_notes(framed_output(name, result), notes)
         diff = await _changed(ctx.deps, name, watch) if watch is not None else None
         if diff is not None:
             # Metadata rides the stored tool part to the work log and never reaches the model.

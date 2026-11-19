@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import posixpath
 import re
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
@@ -36,6 +37,7 @@ from services.workspace import sandbox_workspace
 
 from .code_mode_marks import RUN_CODE, script_call_of
 from .deps import RunDeps
+from .shell_output import TRUNCATED
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +82,8 @@ _MARKUP = re.compile(
     )
 )
 _UNSAFE_NAME = re.compile(r"[^A-Za-z0-9_.-]")
+#: Between the tool's name and the call's id in a saved file's name.
+_STEM_SEPARATOR = "--"
 
 
 def _category(name: str) -> str:
@@ -98,6 +102,13 @@ def _is_fenced(text: str) -> bool:
         or _FENCE_CLOSE in text
         or _PREAMBLE.search(text) is not None
     )
+
+
+def holds_untrusted(value: object) -> bool:
+    """Whether any text in ``value`` carries an untrusted fence or its preamble."""
+    leaves: list[str] = []
+    _ = _scan(value, leaves)
+    return any(_is_fenced(leaf) for leaf in leaves)
 
 
 def _attr(value: object, name: str) -> object:
@@ -197,10 +208,12 @@ def _size(value: object, leaves: Sequence[str]) -> int:
         return len(_json(value))
 
 
-def _preview(text: str, *, budget: int, untrusted: bool, note: str) -> str:
+def _preview(text: str, *, budget: int, source: str | None, note: str) -> str:
+    """The head and tail of ``text`` with ``note`` after it, fenced as from ``source`` when
+    it came from outside."""
     shown = elide_middle(text, budget)
-    if untrusted:
-        shown = wrap_untrusted(shown)
+    if source is not None:
+        shown = wrap_untrusted(shown, source=source)
     preview = f"{shown}\n{note}"
     assert len(preview) <= budget + _PREVIEW_OVERHEAD
     return preview
@@ -232,24 +245,39 @@ async def _save(deps: RunDeps, relpath: str, text: str) -> bool:
 
 
 async def _spilled(
-    ctx: RunContext[RunDeps], text: str, *, budget: int, untrusted: bool, stem: str, save: bool
+    ctx: RunContext[RunDeps],
+    text: str,
+    *,
+    budget: int,
+    source: str | None,
+    stem: str,
+    save: bool,
 ) -> str:
     """The preview standing in for ``text``, which is saved first when ``save`` and the agent
-    can read the file back. Untrusted text is saved without its fence, in a file marked for it."""
+    can read the file back. Untrusted text (``source`` set) is saved without its fence, in a
+    file marked for it."""
     if not save:
-        return _preview(text, budget=budget, untrusted=untrusted, note=_NOT_SAVED_NOTE)
+        return _preview(text, budget=budget, source=source, note=_NOT_SAVED_NOTE)
     if not _can_read_back(ctx.deps):
-        return _preview(text, budget=budget, untrusted=untrusted, note="[The middle was left out.]")
-    suffix = UNTRUSTED_SUFFIX if untrusted else ".txt"
+        return _preview(text, budget=budget, source=source, note="[The middle was left out.]")
+    suffix = UNTRUSTED_SUFFIX if source is not None else ".txt"
     relpath = f"{SPILL_DIR}/{stem}-{uuid.uuid4().hex[:8]}{suffix}"
     if await _save(ctx.deps, relpath, text):
+        # A shell keeps only the tail of a long output, so the file holds that much.
+        what = "What was kept of the output" if TRUNCATED.match(text) else "The full text"
         note = (
-            f"[The full text, {len(text):,} characters, is saved at "
+            f"[{what}, {len(text):,} characters, is saved at "
             + f"{SESSION.path}/{relpath}; read it in pieces with {READ_BACK_TOOL}.]"
         )
     else:
         note = "[The middle was left out, and the full text could not be saved.]"
-    return _preview(text, budget=budget, untrusted=untrusted, note=note)
+    return _preview(text, budget=budget, source=source, note=note)
+
+
+def spill_source(rel: str) -> str:
+    """The fence source of a saved untrusted output read back, from the tool its name holds."""
+    tool = posixpath.basename(rel).split(_STEM_SEPARATOR, 1)[0]
+    return f"saved output of {tool}" if tool else "saved tool output"
 
 
 def _tool_return(result: object) -> ToolReturn[object] | None:
@@ -300,7 +328,9 @@ async def _spill(ctx: RunContext[RunDeps], name: str, result: object) -> object:
     if size <= limit:
         return result
     budget = min(_PREVIEW_CHARS, limit)
-    stem = _UNSAFE_NAME.sub("_", ctx.tool_call_id or "")[:_STEM_CHARS] or "call"
+    stem = _UNSAFE_NAME.sub("_", f"{name}{_STEM_SEPARATOR}{ctx.tool_call_id or 'call'}")
+    stem = stem[:_STEM_CHARS]
+    source = f"saved output of {name}"
 
     swaps: dict[int, str] = {}
     rebuildable = _rebuildable(value)
@@ -312,7 +342,12 @@ async def _spill(ctx: RunContext[RunDeps], name: str, result: object) -> object:
         untrusted = _is_fenced(leaf)
         text = _MARKUP.sub("", leaf) if untrusted else leaf
         swaps[index] = await _spilled(
-            ctx, text, budget=budget, untrusted=untrusted, stem=stem, save=save
+            ctx,
+            text,
+            budget=budget,
+            source=source if untrusted else None,
+            stem=stem,
+            save=save,
         )
         size -= len(leaf) - len(swaps[index])
     if swaps:
@@ -329,7 +364,9 @@ async def _spill(ctx: RunContext[RunDeps], name: str, result: object) -> object:
         return result
     text = _json(value, indent=2)
     untrusted = any(_is_fenced(leaf) for leaf in leaves) or "<untrusted" in text
-    whole = await _spilled(ctx, text, budget=budget, untrusted=untrusted, stem=stem, save=save)
+    whole = await _spilled(
+        ctx, text, budget=budget, source=source if untrusted else None, stem=stem, save=save
+    )
     return replace(wrapped, return_value=whole) if wrapped is not None else whole
 
 

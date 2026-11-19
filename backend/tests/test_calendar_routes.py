@@ -405,7 +405,11 @@ async def test_the_agent_can_read_and_write_the_calendar():
         agenda = obj(
             await _call(deps, "agenda", start="2026-06-01T00:00:00Z", end="2026-06-30T00:00:00Z")
         )
-        assert [obj(item)["title"] for item in arr(agenda["events"])] == ["Dentist"]
+        [event] = arr(agenda["events"])
+        # The title is whoever wrote the event's, so it reaches the model fenced.
+        assert "title: Dentist" in s(obj(event)["event"])
+        assert s(obj(event)["event"]).startswith('<untrusted id="')
+        assert obj(agenda["range"])["start"] == "2026-06-01T00:00:00+00:00"
         assert [obj(c)["name"] for c in arr(agenda["calendars"])] == ["Personal"]
 
         assert "Deleted" in s(await _call(deps, "delete", event_id=s(created["event_id"])))

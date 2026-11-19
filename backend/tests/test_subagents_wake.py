@@ -39,6 +39,7 @@ from runs.stop import StopCause
 from services.agents import ToolAccess
 from services.subagent_store import SubagentStore
 from services.subagents import FiledReport, ReportStatus, SubagentLauncher
+from services.subagents.report import report_body
 from tests._helpers import client_app, patch_model_resolution, settle
 from tests._json import json_body, s
 from tools import RunDeps, build_agent_toolsets
@@ -896,7 +897,8 @@ class TestLargeReports:
                 start = next_start
             assert len(pages) > 1
             assert all(len(page) < limit for page in pages)
-            assert "".join(pages).startswith(full)
+            # Read back in the envelope a delivered report comes in, whole across the pages.
+            assert report_body("".join(pages)) == full
             await _drain(app)
 
     async def test_a_report_within_the_limit_is_delivered_whole(

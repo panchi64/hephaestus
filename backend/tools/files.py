@@ -59,11 +59,13 @@ from services.permissions import permission_level
 from services.plan_file import PLAN_PATH
 from services.projects.worktree import WorktreeBusyError
 from services.revisions import unified_patch
+from services.sandbox.staging import STAGE_DIR
 
 from .briefing import with_brief
 from .deps import RunDeps
 from .describe import registered_tools
 from .failures import refused
+from .fenced import fenced_result
 from .harness_events import attributable
 from .home import (
     change_log,
@@ -77,7 +79,7 @@ from .home import (
 from .home_workspace import home_workspace
 from .limits import READ_PAGE_CHARS
 from .run_home import home_of
-from .spill import UNTRUSTED_SUFFIX, is_untrusted_spill
+from .spill import UNTRUSTED_SUFFIX, is_untrusted_spill, spill_source
 from .standing_files import left_unapproved, note_approved_write, write_reason
 from .workspace import no_workspace
 
@@ -86,6 +88,9 @@ FILE_TOOLS = ("read_file", "write_file", "edit_file", "grep", "list_files")
 
 #: The tools that change a file, by their bare names.
 WRITE_TOOLS = frozenset({"write_file", "edit_file"})
+
+#: How the harness's read and info tools report a path that isn't there.
+_NOT_FOUND = "Path not found: "
 
 #: The same, namespaced: the conditionally gated names this category contributes.
 GATED_TOOLS = frozenset(f"files_{name}" for name in WRITE_TOOLS)
@@ -213,6 +218,14 @@ class _HomeFiles(WrapperToolset[RunDeps]):
                 await home.backend.make_dir(parent)
         inward = replace(attributable(ctx, f"files_{name}"), workspace=Workspace(home.backend))
         result = cast(object, await super().call_tool(name, tool_args, inward, tool))
+        if isinstance(result, str) and result.startswith(_NOT_FOUND):
+            # The harness returns a missing path as a successful result.
+            raise ModelRetry(
+                render_tool_error(
+                    f"no such file: {path}",
+                    hints=["list its folder to see what is there"],
+                )
+            )
         if reads is not None and where is not None and isinstance(path, str):
             await _record_seen(reads, reads_key(ctx.deps), *where, path, result)
         if log is not None and located is not None:
@@ -237,8 +250,11 @@ class _HomeFiles(WrapperToolset[RunDeps]):
         if located is None:
             return result
         mount, rel = located
-        if name == "read_file" and _is_fenced(mount, rel):
-            return wrap_untrusted(str(result), source="saved tool output")
+        source = _fence_source(mount, rel) if name == "read_file" else None
+        if source is not None:
+            # An attached image or PDF reads back as a header and its content: the content
+            # passes through as itself, the text around it is fenced.
+            return fenced_result(result, source)
         return await with_brief(ctx, home, [mount.place], result)
 
     async def _search(
@@ -299,13 +315,21 @@ async def read_again(deps: RunDeps, path: str, *, max_chars: int) -> FileRead | 
     if not isinstance(result, str) or not _TEXT_READ.match(result):
         return None
     mount, rel = located
-    text = wrap_untrusted(result, source="saved tool output") if _is_fenced(mount, rel) else result
+    source = _fence_source(mount, rel)
+    text = wrap_untrusted(result, source=source) if source is not None else result
     return FileRead(path=path, host=str(mount.root / rel), text=text)
 
 
-def _is_fenced(mount: Mount, rel: str) -> bool:
-    """Whether a read of this file reaches the model fenced: a saved untrusted tool output."""
-    return mount.place == SESSION and is_untrusted_spill(rel)
+def _fence_source(mount: Mount, rel: str) -> str | None:
+    """Where a file a read reaches the model fenced came from, or None for one it reads as
+    is: a saved untrusted tool output, or a file someone attached to the conversation."""
+    if mount.place != SESSION:
+        return None
+    if is_untrusted_spill(rel):
+        return spill_source(rel)
+    if rel.split("/", 1)[0] == STAGE_DIR:
+        return f"the attached file {posixpath.basename(rel)}"
+    return None
 
 
 async def _unseen(reads: FileReads, key: str, root: Path, rel: str, path: str) -> str | None:

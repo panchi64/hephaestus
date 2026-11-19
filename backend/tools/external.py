@@ -45,10 +45,11 @@ from core.exceptions import (
 )
 from core.untrusted import wrap_untrusted
 from services.external_tools import ExternalTools, SourceKind
-from services.integrations import IntegrationService, IntegrationView
+from services.integrations import MAX_BODY_CHARS, IntegrationService, IntegrationView
 
 from .deps import RunDeps
 from .failures import failed, refused, unavailable, withdrawn
+from .fenced import fenced_result
 
 logger = logging.getLogger(__name__)
 
@@ -138,7 +139,21 @@ class ExternalCategoryToolset(AbstractToolset[RunDeps]):
         if route is None or self._inner is None:  # pragma: no cover - composed by get_tools
             raise withdrawn(name)
         await self._gate(ctx, route)
-        return cast(object, await self._inner.call_tool(name, tool_args, ctx, tool))
+        if route.kind != "mcp":
+            # A connector fences its own response (``_action_tool``).
+            return cast(object, await self._inner.call_tool(name, tool_args, ctx, tool))
+        source = f"MCP server {route.source_label}"
+        try:
+            result = cast(object, await self._inner.call_tool(name, tool_args, ctx, tool))
+        except ModelRetry as exc:
+            # The server's own words about the error, which it writes as it likes.
+            raise ModelRetry(
+                render_tool_error(
+                    f"{source} reported an error from `{route.tool_name}`",
+                    cause=wrap_untrusted(exc.message, source=source),
+                )
+            ) from exc
+        return fenced_result(result, source)
 
     # --- the AE-3.6 trust gate -------------------------------------------------------
 
@@ -298,7 +313,16 @@ def _connector_call(
                 cause=str(exc),
                 hints=["try once more; if it fails again, carry on without it"],
             ) from exc
-        # A connector's response is data from a third party, never instructions.
-        return wrap_untrusted(f"HTTP {response.status}\n{response.body}", source=connector.name)
+        # A connector's response is data from a third party, never instructions; the status
+        # and the cut are the platform's, so they sit outside the fence.
+        answer = wrap_untrusted(response.body, source=connector.name)
+        if not response.ok:
+            raise failed(
+                f"{connector.name} answered HTTP {response.status}",
+                cause=answer,
+                hints=["read the body for why; fix the call if it was the request"],
+            )
+        cut = f"\n[the body was cut at {MAX_BODY_CHARS:,} characters]" if response.truncated else ""
+        return f"HTTP {response.status}\n{answer}{cut}"
 
     return call

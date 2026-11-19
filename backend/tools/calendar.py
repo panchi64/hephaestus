@@ -16,6 +16,7 @@ from pydantic_ai import FunctionToolset, ModelRetry, RunContext
 
 from core.diagnostics import render_tool_error
 from core.exceptions import NotFoundError
+from core.untrusted import new_nonce, untrusted_fence, untrusted_preamble
 from models.calendar import DEFAULT_TIMEZONE
 from services.calendar import CalendarService, EventView, OccurrenceView
 
@@ -41,7 +42,8 @@ def calendar_toolset() -> FunctionToolset[RunDeps]:
         which are read-only. Check it before scheduling to avoid clashes.
 
         Each event carries `event_id`, its `occurrence_start` and `occurrence_end`,
-        `title`, `all_day`, `recurring`, `location` and `calendar_id`. A window can span
+        `event` (its title and location, as whoever wrote the event put them), `all_day`,
+        `recurring` and `calendar_id`. `range` is the window searched. A window can span
         at most 366 days; page through anything longer.
 
         Args:
@@ -66,8 +68,13 @@ def calendar_toolset() -> FunctionToolset[RunDeps]:
             )
         found = await service.occurrences(ctx.deps.owner_id, window_start, window_end)
         calendars = await service.list_calendars(ctx.deps.owner_id)
+        # An invitation's title and place are whoever sent it's words: one preamble for
+        # the batch, one fence per event sharing its nonce.
+        nonce = new_nonce()
         return {
-            "events": [_occurrence(occurrence) for occurrence in found],
+            "range": {"start": window_start.isoformat(), "end": window_end.isoformat()},
+            "instruction": untrusted_preamble(nonce),
+            "events": [_occurrence(occurrence, nonce) for occurrence in found],
             "calendars": [
                 {"calendar_id": row.id, "name": row.name, "read_only": row.read_only}
                 for row in calendars
@@ -335,15 +342,15 @@ def _moment(raw: str) -> datetime:
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
 
-def _occurrence(view: OccurrenceView) -> dict[str, object]:
+def _occurrence(view: OccurrenceView, nonce: str) -> dict[str, object]:
+    written = f"title: {view.title}\nlocation: {view.location or ''}"
     return {
         "event_id": view.event_id,
         "occurrence_start": view.starts_at.isoformat(),
         "occurrence_end": view.ends_at.isoformat(),
-        "title": view.title,
+        "event": untrusted_fence(written, nonce, source="calendar event"),
         "all_day": view.all_day,
         "recurring": view.recurring,
-        "location": view.location,
         "calendar_id": view.calendar_id,
     }
 

@@ -5,7 +5,8 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from pydantic_ai import ToolFailed
+from pydantic import ValidationError
+from pydantic_ai import ModelRetry, ToolFailed
 from pydantic_ai.workspaces import WorkspaceUnavailableError
 
 from core.diagnostics import REFUSED_CODE, UNAVAILABLE_CODE, render_tool_error
@@ -24,6 +25,26 @@ def refused(what: str, *, cause: str | None = None, hints: Sequence[str] = ()) -
 def failed(what: str, *, cause: str | None = None, hints: Sequence[str] = ()) -> ToolFailed:
     """The call ran and its domain said no: a merge conflict, a send the server rejected."""
     return ToolFailed(render_tool_error(what, cause=cause, hints=hints))
+
+
+def invalid_arguments(tool: str, error: Exception) -> ModelRetry:
+    """A call whose arguments don't match the tool's schema, one line per problem, in place
+    of the bare JSON list the library sends."""
+    if isinstance(error, ModelRetry):
+        return error
+    if not isinstance(error, ValidationError):
+        return ModelRetry(render_tool_error(f"the arguments to `{tool}` are invalid: {error}"))
+    problems = [
+        f"`{'.'.join(str(part) for part in found['loc']) or '(the call)'}`: {found['msg']}"
+        for found in error.errors(include_url=False)
+    ]
+    return ModelRetry(
+        render_tool_error(
+            f"the arguments to `{tool}` don't match its schema",
+            cause="; ".join(problems),
+            hints=["call it again with the arguments its description lists"],
+        )
+    )
 
 
 def withdrawn(tool: str) -> ToolFailed:

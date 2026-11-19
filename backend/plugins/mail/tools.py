@@ -48,49 +48,64 @@ _BODY_MAX_CHARS = 12_000
 _LIST_MAX = 50
 
 
-def _summarize(view: MessageView) -> str:
-    """One listing row, as text the model reads. Everything here came from the sender, so
-    the caller fences the whole batch."""
+#: Where the triage fields come from: a model read the sender's text and wrote them.
+_TRIAGE_SOURCE = "platform triage, written by a model from this email"
+
+
+def _summarize(view: MessageView, nonce: str) -> dict[str, object]:
+    """One listing row. The sender's words and the triage written from them are each
+    fenced with the batch's ``nonce``; the id, time and read state are the mailbox's own."""
     flags = [] if view.seen else ["unread"]
     if view.flagged:
         flags.append("flagged")
-    parts = [
-        f"id: {view.id}",
-        f"from: {view.from_name or ''} <{view.from_address}>".strip(),
-        f"subject: {view.subject}",
-        f"received: {view.received_at.isoformat()}",
-        f"urgency: {view.urgency}",
-    ]
+    sender = "\n".join(
+        [
+            f"from: {view.from_name or ''} <{view.from_address}>".strip(),
+            f"subject: {view.subject}",
+            f"preview: {view.snippet}",
+        ]
+    )
+    triage = [f"urgency: {view.urgency}"]
     if view.tags:
-        parts.append(f"tags: {', '.join(view.tags)}")
-    if flags:
-        parts.append(f"state: {', '.join(flags)}")
+        triage.append(f"tags: {', '.join(view.tags)}")
     if view.summary:
-        parts.append(f"summary: {view.summary}")
-    parts.append(f"preview: {view.snippet}")
-    return "\n".join(parts)
+        triage.append(f"summary: {view.summary}")
+    row: dict[str, object] = {"id": view.id, "received": view.received_at.isoformat()}
+    if flags:
+        row["state"] = ", ".join(flags)
+    row["email"] = untrusted_fence(sender, nonce, source="email")
+    row["triage"] = untrusted_fence("\n".join(triage), nonce, source=_TRIAGE_SOURCE)
+    return row
 
 
-def _detail_text(detail: MessageDetail) -> str:
+def _detail(detail: MessageDetail) -> dict[str, object]:
     """A read message, body included — the sender's own prose, not the history they
-    quoted under it (`EMAIL-4`), which keeps a long thread from flooding the context."""
+    quoted under it (`EMAIL-4`), which keeps a long thread from flooding the context. What
+    the platform says about the body sits outside the fence, where the sender can't
+    write."""
     view = detail.message
     body = detail.reply_text or detail.body
     lines = [
         f"from: {view.from_name or ''} <{view.from_address}>".strip(),
         f"to: {', '.join(view.to)}",
         f"subject: {view.subject}",
-        f"received: {view.received_at.isoformat()}",
         "",
         body[:_BODY_MAX_CHARS],
     ]
-    if len(body) > _BODY_MAX_CHARS:
-        lines.append(f"[… body truncated at {_BODY_MAX_CHARS:,} characters]")
     if detail.signature:
         lines += ["", f"signature: {detail.signature}"]
+    shown: dict[str, object] = {
+        "received": view.received_at.isoformat(),
+        "message": wrap_untrusted("\n".join(lines), source="email"),
+    }
+    notes: list[str] = []
+    if len(body) > _BODY_MAX_CHARS:
+        notes.append(f"the body was cut at {_BODY_MAX_CHARS:,} characters")
     if detail.quoted_text:
-        lines += ["", "[this message quoted earlier correspondence, omitted here]"]
-    return "\n".join(lines)
+        notes.append("the message quoted earlier correspondence, which is left out here")
+    if notes:
+        shown["notes"] = notes
+    return shown
 
 
 async def _save_draft(
@@ -194,9 +209,7 @@ def mail_toolset() -> FunctionToolset[RunDeps]:
             "accounts": accounts,
             "count": len(messages),
             "instruction": untrusted_preamble(nonce),
-            "messages": [
-                untrusted_fence(_summarize(view), nonce, source="email") for view in messages
-            ],
+            "messages": [_summarize(view, nonce) for view in messages],
         }
 
     @toolset.tool
@@ -218,7 +231,7 @@ def mail_toolset() -> FunctionToolset[RunDeps]:
             raise _no_such_message(exc) from exc
         except MailError as exc:
             raise failed("the message could not be read", cause=str(exc)) from exc
-        return {"message": wrap_untrusted(_detail_text(detail), source="email")}
+        return _detail(detail)
 
     @toolset.tool
     async def send(
@@ -308,6 +321,10 @@ def mail_toolset() -> FunctionToolset[RunDeps]:
             seen: True for read, False for unread.
             flagged: True to flag, False to clear the flag.
         """
+        if seen is None and flagged is None:
+            raise ModelRetry(
+                render_tool_error("nothing to change", hints=["pass `seen`, `flagged` or both"])
+            )
         service = _service(ctx)
         try:
             await service.set_flags(ctx.deps.owner_id, message_id, seen=seen, flagged=flagged)

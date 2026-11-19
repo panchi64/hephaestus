@@ -49,7 +49,16 @@ def routines_toolset() -> AbstractToolset[RunDeps]:
             raise refused(f"{routine.title!r} is a draft; the operator has not approved it")
         if not routine.enabled:
             raise refused(f"{routine.title!r} is switched off")
-        _ = await scheduler.fire_now(routine.id)
-        return {"started": routine.title}
+        run_id = await scheduler.fire_now(routine.id)
+        if run_id is None:
+            # Switched off or deleted since it was read above.
+            raise refused(
+                f"{routine.title!r} was switched off or removed meanwhile, so it stayed idle"
+            )
+        return {
+            "started": routine.title,
+            "run_id": run_id,
+            "result": "it runs in its own thread and reaches the operator as a notification",
+        }
 
     return toolset

@@ -390,7 +390,10 @@ async def test_running_an_approved_routine_fires_it(store: RoutineStore):
     routine = await store.create(OWNER, _values(), approved=True)
     scheduler = _Scheduler()
     result = await _call(_ctx(store, scheduler), "run_now", {"routine_id": routine.id})
-    assert result == {"started": routine.title} and scheduler.fired == [routine.id]
+    assert scheduler.fired == [routine.id]
+    assert isinstance(result, dict)
+    # The run can be followed up: its id comes back with what started.
+    assert result["started"] == routine.title and result["run_id"] == "run-row"
 
 
 def _routine_body(**more: object) -> dict[str, object]:
