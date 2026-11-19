@@ -10,7 +10,6 @@ import pytest
 from fastapi import FastAPI
 from sqlmodel import Session
 
-from core.workspace_envelope import PLUGIN_MESSAGE_TAG, read_envelope
 from models.plugin import PluginStorageEntry
 from routes import deps, plugin_bridge
 from routes.chat.schemas import ChatCreate, ChatCreated
@@ -135,11 +134,15 @@ async def test_a_closed_window_cannot_call():
 
 @pytest.fixture
 def sent(monkeypatch: pytest.MonkeyPatch) -> list[ChatCreate]:
-    """Every chat a window posted, without starting a run."""
+    """Every chat a window posted, without starting a run. Each is checked to be sent as
+    the window's plugin: it reaches the agent as the plugin's, never as the operator's."""
     posted: list[ChatCreate] = []
 
-    async def fake_send(app: FastAPI, body: ChatCreate) -> ChatCreated:
+    async def fake_send(
+        app: FastAPI, body: ChatCreate, *, plugin: str | None = None
+    ) -> ChatCreated:
         del app
+        assert plugin == "board"
         posted.append(body)
         return ChatCreated(run_id="run-1", conversation_id=body.conversation_id or "conv-new")
 
@@ -162,22 +165,14 @@ async def test_posting_to_chat_waits_for_the_operator_and_always_allow_sticks(
         headers = {"X-Plugin-Window": board}
         done = json_body(await client.post(confirmation, json={"always": True}, headers=headers))
         assert (done["outcome"], done["result"]) == ("done", {"conversation_id": "conv-new"})
-        assert [_posted(body.prompt) for body in sent] == ["I won!"]
+        assert [body.prompt for body in sent] == ["I won!"]
 
         again = await client.post(confirmation, json={"always": False}, headers=headers)
         assert again.status_code == 404
 
         direct = json_body(await _bridge(client, board, "chat.post", {"prompt": "Again"}))
         assert direct["outcome"] == "done"
-        assert [_posted(body.prompt) for body in sent] == ["I won!", "Again"]
-
-
-def _posted(prompt: str) -> str:
-    """What a post asked, which reaches the agent as the plugin's, never as the operator's."""
-    found = read_envelope(prompt)
-    assert found is not None and found.tag == PLUGIN_MESSAGE_TAG
-    assert "the plugin board posted this" in prompt
-    return found.body
+        assert [body.prompt for body in sent] == ["I won!", "Again"]
 
 
 async def test_an_api_token_cannot_answer_for_the_operator(sent: list[ChatCreate]):

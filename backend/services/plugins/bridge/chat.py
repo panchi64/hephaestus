@@ -9,7 +9,6 @@ from __future__ import annotations
 from pydantic import JsonValue
 
 from core.exceptions import NotFoundError
-from core.workspace_envelope import PLUGIN_MESSAGE_TAG, envelope
 from services.conversations import ConversationStore
 from services.private_area import PrivateArea
 
@@ -71,13 +70,9 @@ async def _asks(call: BridgeCall) -> Confirmation:
 
 async def _post(call: BridgeCall) -> JsonValue:
     # The agent reads it as the plugin's request, which the operator let it make, never as
-    # words the operator typed: "always allow" means nobody may have read this one.
-    posted = envelope(
-        PLUGIN_MESSAGE_TAG,
-        f"the plugin {call.window.plugin} posted this, and the operator allowed it to.",
-        _prompt(call),
-    )
-    conversation_id = await call.send_chat(posted, await _target(call))
+    # words the operator typed: "always allow" means nobody may have read this one. The
+    # sender (`BridgeCall.send_chat`) files it as the plugin's.
+    conversation_id = await call.send_chat(_prompt(call), await _target(call))
     return {"conversation_id": conversation_id}
 
 

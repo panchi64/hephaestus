@@ -31,6 +31,7 @@ from pydantic_ai import (
     UserPromptPart,
 )
 from pydantic_ai.messages import (
+    CapabilityPart,
     ModelRequestPart,
     NativeToolSearchReturnPart,
     ToolAvailabilityDeltaPart,
@@ -38,6 +39,7 @@ from pydantic_ai.messages import (
 )
 
 from core.diagnostics import render_tool_error
+from core.parts import REREAD_CONTEXT, is_message
 from services.chassis_tail import merge_requests, parts_from, with_tail
 
 #: Parts Pydantic AI adds to an outgoing request after the capability hooks have read it:
@@ -130,16 +132,24 @@ def close_tool_calls(
     return [*messages[:-1], replace(answered, parts=[*answered.parts, *returns])]
 
 
-def with_tail_context(messages: list[ModelMessage], texts: list[str]) -> list[ModelMessage]:
-    """Replace the trailing user request's per-turn context with ``texts`` — the *model's
+def with_turn_context(
+    messages: list[ModelMessage], context: Sequence[CapabilityPart]
+) -> list[ModelMessage]:
+    """Replace the trailing request's per-turn context with ``context`` — the *model's
     view only*, for a regenerate, whose stored prompt still carries the context it was
     first sent with. The swap never reaches the durable history.
 
+    Per-turn context is what a turn reads afresh (``core.parts.REREAD_CONTEXT``), or, in a
+    request stored before typed context, the chassis tail of its prompt
+    (``services/chassis_tail``). The attachment and ``@`` listings and what started the
+    turn (``core.parts.TurnOrigin``) are facts of that turn and stay.
+
     The request is always a copy: the library records its parts on it as it sends, and
     the store's in-memory tree must not pick them up."""
-    if not messages or not isinstance(messages[-1], ModelRequest):
+    if not messages or not isinstance(last := messages[-1], ModelRequest):
         return messages
-    return [*messages[:-1], replace(with_tail(messages[-1], texts))]
+    kept = [p for p in with_tail(last, []).parts if not isinstance(p, REREAD_CONTEXT)]
+    return [*messages[:-1], replace(last, parts=[*kept, *context])]
 
 
 def merge_consecutive_requests(messages: list[ModelMessage]) -> list[ModelMessage]:
@@ -240,8 +250,8 @@ def split_recorded_opening(
     store already holds from the moment the turn began: that prompt as sent, to write back
     over the stored one, and the messages to record after it.
 
-    The sent prompt can differ from the stored one: a regenerate swaps its tail
-    (:func:`with_tail_context`), and the library records parts on it as it sends
+    The sent prompt can differ from the stored one: a regenerate swaps its context
+    (:func:`with_turn_context`), and the library records parts on it as it sends
     (:data:`RECORDED_ON_SEND`; without them the next turn finds no instruction baseline
     and rewrites the cached head). Steering queued before the model's first request
     (`drive_turn`'s ``_inject_queued``) also lands on it; from the first steering message
@@ -252,18 +262,17 @@ def split_recorded_opening(
     opening, rest = turn[0], turn[1:]
     if not isinstance(opening, ModelRequest):
         return None, rest
-    prompt_at = next(
-        (i for i, p in enumerate(opening.parts) if isinstance(p, UserPromptPart)), None
-    )
+    # What the turn opens on: the operator's words, or the part a woken turn opens on.
+    prompt_at = next((i for i, p in enumerate(opening.parts) if is_message(p)), None)
     if prompt_at is None:
         return None, rest
     sent = parts_from(opening, prompt_at)
     after: list[ModelRequestPart] = [
-        p for p in sent.parts[1:] if isinstance(p, (UserPromptPart, *RECORDED_ON_SEND))
+        p
+        for p in sent.parts[1:]
+        if isinstance(p, (UserPromptPart, CapabilityPart, *RECORDED_ON_SEND))
     ]
-    steering_at = next(
-        (i for i, p in enumerate(after) if isinstance(p, UserPromptPart)), len(after)
-    )
+    steering_at = next((i for i, p in enumerate(after) if is_message(p)), len(after))
     prompt = replace(sent, parts=[sent.parts[0], *after[:steering_at]])
     return prompt, [*_in_sent_order(after[steering_at:]), *rest]
 
@@ -281,7 +290,7 @@ def split_injected_requests(messages: list[ModelMessage]) -> list[ModelMessage]:
         if not isinstance(message, ModelRequest):
             out.append(message)
             continue
-        has_user = any(isinstance(p, UserPromptPart) for p in message.parts)
+        has_user = any(is_message(p) for p in message.parts)
         has_return = any(isinstance(p, ToolReturnPart) for p in message.parts)
         if not has_user or not has_return:
             out.append(message)
@@ -292,11 +301,12 @@ def split_injected_requests(messages: list[ModelMessage]) -> list[ModelMessage]:
 
 
 def _in_sent_order(parts: Sequence[ModelRequestPart]) -> list[ModelRequest]:
-    """``parts`` as requests that merge back to them: user parts alone, other runs together."""
+    """``parts`` as requests that merge back to them: each message alone, other runs
+    together."""
     out: list[ModelRequest] = []
     pending: list[ModelRequestPart] = []
     for part in parts:
-        if not isinstance(part, UserPromptPart):
+        if not is_message(part):
             pending.append(part)
             continue
         if pending:

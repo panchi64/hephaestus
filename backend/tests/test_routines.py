@@ -24,7 +24,9 @@ from agent.compaction_carry import operator_messages
 from core.container import ServiceContainer
 from core.db import init_db, make_engine
 from core.exceptions import InvalidInputError, RoutineValidationError, StaleDraftError
+from core.parts import TurnOrigin
 from core.vault import Vault
+from plugins.routines.executor import PREVIOUS_RUN_TOPIC, ROUTINE_TOPIC
 from plugins.routines.scheduler import ScheduledTaskView, SchedulerService, TaskRunResult
 from plugins.routines.services import (
     RoutineStore,
@@ -461,8 +463,10 @@ async def test_every_run_gets_a_fresh_thread_told_how_the_last_ended(
         history = await store.history(s(second["conversationId"]))
         request = next(m for m in history if isinstance(m, ModelRequest))
         sent = next(p for p in request.parts if isinstance(p, UserPromptPart))
-        assert isinstance(sent.content, str)
-        assert "How the previous run ended" in sent.content
+        assert sent.content == "Summarize my inbox."
+        context = {p.topic: p.content for p in request.parts if isinstance(p, TurnOrigin)}
+        assert "How the previous run ended" in context[PREVIOUS_RUN_TOPIC]
+        assert "started this turn on its schedule" in context[ROUTINE_TOPIC]
         carried, _dropped = operator_messages(history)
         assert [message.text for message in carried] == ["Summarize my inbox."]
         assert prompt.parts is not None

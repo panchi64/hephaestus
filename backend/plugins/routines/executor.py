@@ -10,14 +10,15 @@ import asyncio
 import logging
 from uuid import uuid4
 
+from core import parts
 from core.exceptions import NotFoundError
+from core.parts import TurnOrigin
 from core.serde import as_utc
 from core.untrusted import wrap_untrusted
 from harness.turns import UnattendedTurns
 from runs import Run, RunRegistry, RunStatus
 from services.approval_grants import ONCE_ONLY_TOOLS, ApprovalGrantStore
 from services.conversations import ConversationStore
-from services.notices import context_envelope
 from services.notifications import NotificationService
 
 from .models import TaskOutcome, TaskOutput
@@ -31,9 +32,10 @@ _TASK_SUMMARY_MAX_CHARS = 280
 
 #: The kind a routine's run is submitted under (``runs/lanes.py``).
 TASK_KIND = "task"
-#: The context kind of how the routine's previous run ended, appended to its prompt.
-PREVIOUS_RUN_KIND = "previous-run"
-ROUTINE_KIND = "routine"
+#: The topics of the context a routine's turn opens with: what started it, and how its
+#: previous run ended.
+ROUTINE_TOPIC = "routine"
+PREVIOUS_RUN_TOPIC = "previous-run"
 
 
 def _routine_turn(view: ScheduledTaskView) -> str:
@@ -160,27 +162,27 @@ class RoutineFires:
         await self._routines.attach_thread(view.id, conversation_id)
         return conversation_id
 
-    async def _with_last_run(self, view: ScheduledTaskView) -> str:
-        """The routine's prompt, what kind of turn this is, and how its previous run ended,
-        so runs continue across threads."""
-        started = context_envelope(ROUTINE_KIND, _routine_turn(view))
+    async def _context(self, view: ScheduledTaskView) -> list[TurnOrigin]:
+        """What kind of turn this is, and how the routine's previous run ended, so runs
+        continue across threads."""
+        started = parts.turn_origin(ROUTINE_TOPIC, _routine_turn(view))
         try:
             recent = await self._routines.runs(view.owner_id, view.id, limit=10)
         except NotFoundError:  # deleted since it fired
-            return f"{view.prompt}\n\n{started}"
+            return [started]
         previous = next(
             (run for run in recent if run.finished_at is not None and run.summary), None
         )
         if previous is None:
-            return f"{view.prompt}\n\n{started}"
+            return [started]
         assert previous.finished_at is not None and previous.summary
         stamp = as_utc(previous.finished_at).strftime("%Y-%m-%d %H:%M UTC")
         last = wrap_untrusted(previous.summary, source="the routine's previous run")
-        ended = context_envelope(
-            PREVIOUS_RUN_KIND,
+        ended = parts.turn_origin(
+            PREVIOUS_RUN_TOPIC,
             f"How the previous run ended ({stamp}, {previous.outcome}):\n{last}",
         )
-        return f"{view.prompt}\n\n{started}\n\n{ended}"
+        return [started, ended]
 
     async def _notify_outcome(
         self, view: ScheduledTaskView, conversation_id: str | None, summary: str | None
@@ -207,7 +209,7 @@ class RoutineFires:
         disabled = await composer.disabled(
             view.owner_id, kind=TASK_KIND, vision=models.vision, applied=applied, depth=0
         )
-        prompt = await self._with_last_run(view)
+        context = await self._context(view)
         waiter: asyncio.Future[Run] = asyncio.get_running_loop().create_future()
         run_id = uuid4().hex
         # Linked first so a restored run always finds its row and a failed link starts nothing.
@@ -218,7 +220,8 @@ class RoutineFires:
         try:
             created = await self._turns.submit(
                 run_id=run_id,
-                prompt=prompt,
+                prompt=view.prompt,
+                context=context,
                 conversation_id=conversation_id,
                 models=models,
                 instruction_providers=thread.instruction_providers,
@@ -227,8 +230,6 @@ class RoutineFires:
                 owner_id=view.owner_id,
                 kind=TASK_KIND,
                 max_requests=applied.agent.max_requests,
-                # The previous run's answer rides in the prompt; only the routine is theirs.
-                operator_prompt=view.prompt,
             )
         except Exception:
             if view.task_run_id is not None:

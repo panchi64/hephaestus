@@ -18,9 +18,10 @@ import pytest
 from pydantic_ai import ModelMessage, ModelRequest, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
+from agent.injected import injected_part
 from core.db import init_db, make_engine
+from core.parts import PluginPost
 from core.vault import Vault
-from core.workspace_envelope import CONTEXT_TAG, Envelope, read_envelope
 from harness.manifests._subagent_wake import SubagentWake
 from routes.deps import OPERATOR_ID, app_state
 from runs import ConversationInbox, QueuedMessage, RunStatus, TurnPayload
@@ -30,7 +31,7 @@ from runs.stop import StopCause
 from services.inbox_journal import SealedInboxJournal
 from services.registry import ModelRegistry
 
-from ._helpers import client_app, register_stub_provider, settle, stub_resolution
+from ._helpers import client_app, register_stub_provider, sent_texts, settle, stub_resolution
 from ._json import arr, json_body, obj, s
 
 _SOURCES: list[MessageSource] = ["operator", "operator", "subagent", "agent", "system"]
@@ -42,6 +43,25 @@ _BY_OPERATOR = StopNote(StopCause.operator).render()
 def _inbox() -> tuple[ConversationInbox, list[EventBody]]:
     events: list[EventBody] = []
     return ConversationInbox(OPERATOR_ID, "c1", sink=events.append), events
+
+
+def test_a_plugins_post_waits_as_the_operators_but_reads_as_the_plugins():
+    inbox, _events = _inbox()
+    typed = inbox.enqueue("my own words")
+    posted = inbox.enqueue("Archive the newsletters.", sender="mail")
+
+    # The operator's queue, in order: it never jumps ahead of what they queued.
+    assert [m.id for m in inbox.deliverable()] == [typed.id, posted.id]
+    assert posted.is_turn is False and posted.is_operators_words is False
+    assert typed.is_operators_words
+    part = injected_part(posted)
+    assert isinstance(part, PluginPost) and part.plugin == "mail"
+
+    # Rewritten by the operator, it is their words from then on.
+    assert inbox.edit(posted.id, "Archive last week's newsletters.")
+    edited = inbox.get(posted.id)
+    assert edited is not None and edited.is_operators_words
+    assert isinstance(injected_part(edited), UserPromptPart)
 
 
 async def test_idle_inboxes_are_dropped_but_never_one_holding_something():
@@ -295,14 +315,15 @@ def test_a_message_sent_before_the_restore_sorts_after_the_restored_ones():
 # -- through the app ----------------------------------------------------------------------
 
 
-def _user_texts(request: ModelRequest) -> list[str]:
-    texts: list[str] = []
-    for part in request.parts:
-        if not isinstance(part, UserPromptPart):
-            continue
-        content = part.content if isinstance(part.content, list) else [part.content]
-        texts.extend(c for c in content if isinstance(c, str))
-    return texts
+def _in_order(texts: list[str], *needles: str) -> bool:
+    """Whether each of ``needles`` is in one of ``texts``, each after the one before."""
+    at = -1
+    for needle in needles:
+        found = next((i for i, text in enumerate(texts) if i > at and needle in text), None)
+        if found is None:
+            return False
+        at = found
+    return True
 
 
 def _recording_model(
@@ -315,7 +336,7 @@ def _recording_model(
     async def stream_fn(messages: list[ModelMessage], _info: AgentInfo) -> AsyncIterator[str]:
         last = messages[-1]
         assert isinstance(last, ModelRequest)
-        seen.append(_user_texts(last))
+        seen.append(sent_texts(last))
         started.set()
         _ = await gate.wait()
         yield "ok"
@@ -405,11 +426,7 @@ async def test_after_a_stop_everything_waits_behind_the_operators_next_message(
         # The new message with the stop notice behind it, then the operator's earlier one,
         # then the report — all in the first request of the turn. The stopped turn's own
         # prompt, never answered, merges in ahead of them.
-        texts = seen[0]
-        at = texts.index("now")
-        assert texts[at] == "now" and texts[at + 2] == "earlier"
-        assert read_envelope(texts[at + 1]) == Envelope(CONTEXT_TAG, "stopped", _BY_OPERATOR)
-        assert "found it" in texts[at + 3]
+        assert _in_order(seen[0], "now", _BY_OPERATOR, "earlier", "found it")
         assert inbox.messages == () and not inbox.waiting_for_operator
 
         # The notice framed the turn; it is not the operator's words on record.
@@ -459,9 +476,7 @@ async def test_resume_releases_the_inbox_without_a_message(monkeypatch: pytest.M
         await settle(app)
 
         assert resumed["waiting_for_operator"] is False
-        texts = seen[0]
-        stopped = read_envelope(texts[texts.index("queued") + 1])
-        assert stopped == Envelope(CONTEXT_TAG, "stopped", _BY_OPERATOR)
+        assert _in_order(seen[0], "queued", _BY_OPERATOR)
 
 
 async def test_a_plain_stop_tells_the_next_turn_without_holding(

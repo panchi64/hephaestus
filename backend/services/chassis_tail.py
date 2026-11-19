@@ -1,10 +1,11 @@
-"""The chassis tail: items the chassis appends to the operator's own prompt content.
+"""The chassis tail: items the platform appended to the operator's own prompt content, in
+requests stored before per-turn context became parts of its own (``core.parts``).
 
-The stop notice, the task list, document state and a command's expansion persist as
+The stop notice, the task list, document state and a command's expansion persisted as
 sent, so the replayed history is the prefix the provider cached. Every reader of the
 operator's words slices them off. The record lives in the request's metadata as
 ``[part_index, count]`` pairs, and every merge or slice of a request goes through here so
-the indexes keep pointing at the right part.
+the indexes keep pointing at the right part. Nothing writes a tail any more.
 """
 
 from __future__ import annotations
@@ -15,18 +16,11 @@ from dataclasses import replace
 from pydantic_ai import ModelRequest, UserPromptPart
 from pydantic_ai.messages import ModelMessage, UserContent
 
+from core.parts import is_message
 from services.shapes import as_dict, as_int, as_list
 
 #: Request-metadata key holding the ``[part_index, count]`` pairs.
 CHASSIS_TAIL_KEY = "chassis_tail"
-
-
-def tail_stamp(parts: Sequence[object], count: int) -> dict[str, object]:
-    """The metadata marking the last ``count`` items of the first user part as chassis."""
-    index = next((i for i, p in enumerate(parts) if isinstance(p, UserPromptPart)), None)
-    if index is None or count <= 0:
-        return {}
-    return {CHASSIS_TAIL_KEY: [[index, count]]}
 
 
 def chassis_tails(message: ModelRequest) -> dict[int, int]:
@@ -94,13 +88,17 @@ def parts_from(message: ModelRequest, start: int) -> ModelRequest:
 
 
 def prompt_index(message: ModelRequest) -> int | None:
-    """Where the operator's prompt sits in a trailing request: the user part carrying a
-    tail, else the last one. A merged request opens on a compaction checkpoint, and the
-    prompt is what the merge appended."""
+    """Where a trailing request's prompt sits: the user part carrying a tail, else the last
+    message of its own (the operator's words, or the report or post a turn the platform
+    opened starts on). A merged request opens on a compaction checkpoint, and the prompt
+    is what the merge appended."""
+    parts = message.parts
     tails = chassis_tails(message)
-    users = [i for i, p in enumerate(message.parts) if isinstance(p, UserPromptPart)]
-    tailed = [i for i in users if i in tails]
-    return tailed[-1] if tailed else (users[-1] if users else None)
+    tailed = [i for i, p in enumerate(parts) if i in tails and isinstance(p, UserPromptPart)]
+    if tailed:
+        return tailed[-1]
+    leads = [i for i, p in enumerate(parts) if is_message(p)]
+    return leads[-1] if leads else None
 
 
 def with_tail(message: ModelRequest, texts: Sequence[str]) -> ModelRequest:

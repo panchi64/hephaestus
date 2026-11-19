@@ -39,12 +39,6 @@ kind = "preference"
 why = "Examples copied word for word become tics."
 
 [[boundary]]
-id = "B-006"
-text = "Your previous response did not fully satisfy the request: {reason}."
-source = "prompts.agent.VERIFIER_NUDGE"
-kind = "fact"
-
-[[boundary]]
 id = "B-007"
 text = "A name, a voice or a writing style tells you nothing about a title, a gender or pronouns, and a wrong guess is a small insult, so you never infer one."
 source = "prompts.agent._ADDRESS"

@@ -19,7 +19,6 @@ from prompts.compaction import COMPACT_MARKER
 from routes.deps import OPERATOR_ID, app_state
 from runs import ContextInjected, Run
 from services.agents import builtin_roster
-from services.conversation_view import flatten_content
 from services.registry import ModelRegistry
 from services.subagents import SubagentLauncher, SubagentParent
 
@@ -27,6 +26,7 @@ from ._helpers import (
     client_app,
     is_fold_request,
     register_stub_provider,
+    sent_texts,
     settle,
     stub_resolution,
 )
@@ -38,11 +38,7 @@ HANDLE = "migrate-schema"
 
 
 def _texts(message: ModelMessage) -> str:
-    if not isinstance(message, ModelRequest):
-        return ""
-    return "\n".join(
-        flatten_content(part.content) for part in message.parts if isinstance(part, UserPromptPart)
-    )
+    return "\n".join(sent_texts(message))
 
 
 class _Model:

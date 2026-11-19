@@ -9,13 +9,14 @@
  */
 
 import type { RunEvent } from "~/lib/stream";
-import type { InboxDTO, InboxMessageDTO } from "./data/wire";
+import type { InboxDTO, InboxMessageDTO, InboxSourceDTO } from "./data/wire";
 
 export interface InboxItem {
   id: string;
   text: string;
-  source: "operator" | "subagent" | "agent" | "system";
-  /** The agent or sub-agent it came from, when it has one. */
+  source: InboxSourceDTO;
+  /** The agent or sub-agent it came from, or for the operator's own the plugin that
+   *  posted it on their behalf. */
   sender: string | null;
   held: boolean;
   /** Opens a turn of its own after the current one instead of joining it. */

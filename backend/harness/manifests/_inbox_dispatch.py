@@ -25,8 +25,9 @@ from contextlib import suppress
 from dataclasses import replace
 
 from fastapi import FastAPI, HTTPException
+from pydantic_ai.messages import CapabilityPart
 
-from agent.injected import injected_text
+from agent.injected import injected_part
 from agent.recompose import ParkedFacts, Recomposed, register_recompose
 from core.tasks import wait_all
 from harness.manifest import HarnessContext
@@ -367,10 +368,12 @@ class InboxDispatcher:
             applied=applied,
             depth=row.depth if row is not None else 0,
         )
+        opening = injected_part(lead)
         created = await self._turns.submit(
-            # The envelope a delivery injected into a running turn arrives in, so the model
+            # The part a delivery injected into a running turn arrives as, so the model
             # cannot tell which road it took, nor read it as the operator.
-            prompt=injected_text(lead),
+            prompt=lead.text,
+            prompt_part=opening if isinstance(opening, CapabilityPart) else None,
             # A report or a notice: an address in it was never seen by the operator.
             operator_prompt=False,
             conversation_id=conversation_id,

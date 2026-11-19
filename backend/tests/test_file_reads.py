@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 from pydantic_ai import FunctionToolset, RunContext
-from pydantic_ai.messages import ModelMessage, UserPromptPart
+from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
 from agent.engine import build_chat_orchestrator
@@ -19,6 +19,7 @@ from services.vm.guest_writes import GuestWrites
 from services.vm.spec import Bind
 from tools import RunDeps
 
+from ._helpers import sent_texts
 from .vm_support import watched
 
 
@@ -101,9 +102,7 @@ async def test_the_next_request_of_a_turn_carries_the_notice(tmp_path: Path):
         if len(messages) == 1:
             yield {0: DeltaToolCall(name="poke_operator_edits", json_args="{}")}
             return
-        seen_texts.extend(
-            str(part.content) for part in messages[-1].parts if isinstance(part, UserPromptPart)
-        )
+        seen_texts.append("".join(sent_texts(messages[-1])))
         yield "done"
 
     caps = ServiceContainer()
@@ -117,7 +116,7 @@ async def test_the_next_request_of_a_turn_carries_the_notice(tmp_path: Path):
     run = RunRegistry().submit(kind="chat", owner_id="operator", orchestrator=orch)
     await run.wait()
 
-    assert any('kind="files-changed"' in t and "+from the operator" in t for t in seen_texts)
+    assert any('topic="files-changed"' in t and "+from the operator" in t for t in seen_texts)
 
 
 async def test_a_file_swapped_for_a_link_out_is_named_without_its_target(tmp_path: Path):

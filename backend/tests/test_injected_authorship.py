@@ -16,8 +16,9 @@ from prompts.compaction import COMPACT_OPERATOR_SECTION
 from runs import ConversationInbox, MessageQueued
 from runs.events import EventBody
 from services.conversations.projection import project
-from services.notices import context_envelope
 from tools.deps import PromptContextRequest
+
+from .legacy_history import context_envelope
 
 _POSTED = envelope(
     PLUGIN_MESSAGE_TAG,

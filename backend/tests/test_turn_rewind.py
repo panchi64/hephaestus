@@ -17,12 +17,14 @@ from pydantic_ai import (
     ToolReturnPart,
     UserPromptPart,
 )
+from pydantic_ai.messages import CapabilityPart
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session
 
 from core.container import ServiceContainer
 from core.db import init_db, make_engine
 from core.exceptions import StaleRewindError
+from core.parts import plugin_post, subagent_report, turn_context
 from core.vault import Vault
 from routes.deps import app_state
 from runs import Run
@@ -402,6 +404,29 @@ async def test_the_turn_prompts_run_from_the_named_turn_to_the_leaf(tmp_path: Pa
     assert await store.turn_prompt_ids(conv, prompts[1]) == prompts[1:]
     assert await store.turn_prompt_ids(conv, ids[3]) == prompts[1:]
     assert await store.turn_prompt_ids(conv, "missing") is None
+
+
+@pytest.mark.parametrize(
+    "opening",
+    [subagent_report("fixer", "`fixer`: done."), plugin_post("board", "I won!")],
+    ids=["a sub-agent's report", "a plugin's post"],
+)
+async def test_a_turn_the_platform_opened_is_a_turn_of_its_own(
+    tmp_path: Path, opening: CapabilityPart
+):
+    store, _ = await fresh_store(tmp_path)
+    conv = await store.create_conversation(OWNER)
+    first = store.record(
+        conv, [ModelRequest(parts=[UserPromptPart("go")]), ModelResponse(parts=[TextPart("ok")])]
+    )
+    woken = store.record(
+        conv,
+        [ModelRequest(parts=[opening, turn_context("tasks", "- [ ] x")]), ModelResponse([])],
+    )
+
+    # Put back on the woken turn reverts that turn, never the operator's before it.
+    assert await store.turn_prompt_ids(conv, woken[1]) == [woken[0]]
+    assert await store.turn_prompt_ids(conv, first[1]) == [first[0], woken[0]]
 
 
 async def test_a_mid_run_aside_belongs_to_the_turn_it_interrupted(tmp_path: Path):

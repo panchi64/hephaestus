@@ -65,8 +65,8 @@ def observe_results(store: UrlProvenance, key: str, messages: Sequence[ModelMess
 
 def observe_operator(deps: RunDeps, words: str | Sequence[object]) -> None:
     """Record the addresses in a message the operator wrote. A spawned agent's opening
-    prompt is its parent's brief, not the operator's, so it records nothing; nor does a
-    workspace envelope, such as a plugin's post that nobody may have read."""
+    prompt is its parent's brief, not the operator's, so it records nothing; nor does text
+    in a workspace envelope, as a plugin's post was queued before it had a sender."""
     store = deps.caps.get_optional(UrlProvenance)
     if store is None or deps.reports_to_parent:
         return

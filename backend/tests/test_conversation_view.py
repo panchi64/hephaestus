@@ -26,7 +26,8 @@ from core.diagnostics import render_denial, render_revision
 from core.envelopes import ContentPart
 from core.untrusted import wrap_untrusted
 from services.conversation_view import MAX_TOOL_IMAGE_BYTES, project_tree, tool_images
-from services.notices import notice_envelope
+
+from .legacy_history import notice_envelope
 
 PNG = BinaryContent(data=b"\x89PNG-pretend", media_type="image/png")
 

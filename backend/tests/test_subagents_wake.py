@@ -27,8 +27,9 @@ from pydantic_ai import (
 from pydantic_ai.models.test import TestModel
 
 from agent import turn as turn_module
-from agent.injected import injected_text
+from agent.injected import injected_part
 from core.container import ServiceContainer
+from core.parts import AgentMessage, SubagentReport, agent_message, subagent_report
 from harness.manifests._inbox_dispatch import GRACE_REQUESTS, InboxDispatcher
 from harness.manifests._subagent_wake import SubagentWake, report_text
 from routes.chat import compose_turn
@@ -107,13 +108,15 @@ async def _settled(app: FastAPI) -> None:
 
 class TestItNeverInterrupts:
     def test_a_report_is_framed_as_a_report_and_not_as_the_operator(self):
-        text = injected_text(_queued("I found it in parser.py"))
+        part = injected_part(_queued("`parser`: done.\nI found it in parser.py"))
 
-        assert "I found it in parser.py" in text
-        assert "not from the operator" in text
+        assert isinstance(part, SubagentReport)
+        assert part.handle == "parser" and "I found it in parser.py" in part.content
+        assert part.source.authority == "none"
 
     def test_the_operators_own_words_are_handed_over_untouched(self):
-        assert injected_text(_queued("wait, stop", source="operator")) == "wait, stop"
+        part = injected_part(_queued("wait, stop", source="operator"))
+        assert isinstance(part, UserPromptPart) and part.content == "wait, stop"
 
     async def test_a_report_lands_on_the_next_request_not_the_current_stream(
         self, monkeypatch: pytest.MonkeyPatch
@@ -136,13 +139,14 @@ class TestItNeverInterrupts:
         """Every `drain_messages()` call site frames its text; counted, as the site hit varies."""
         source = (Path(turn_module.__file__)).read_text()
 
-        assert source.count("drain_messages()") == source.count("injected_text(")
+        assert source.count("drain_messages()") == source.count("injected_part(")
         assert "UserPromptPart(m.text)" not in source
         assert "UserPromptPart(message.text)" not in source
 
 
 class TestHowTheOperatorReadsIt:
-    """The envelope is written for the model and must read back to the operator as a sub-agent's."""
+    """A report or message is framed for the model and must read back to the operator as a
+    sub-agent's, typed or stored as an envelope."""
 
     def test_a_report_turn_is_not_shown_as_the_operator_speaking(self):
         from services.conversation_view import MessageView, project_tree
@@ -167,7 +171,8 @@ class TestHowTheOperatorReadsIt:
 
     def test_a_message_from_another_agent_is_shown_with_its_sender(self):
         from services.conversation_view import project_tree
-        from services.subagents.report import message_envelope
+
+        from .legacy_history import message_envelope
 
         views = project_tree(
             [
@@ -182,6 +187,25 @@ class TestHowTheOperatorReadsIt:
         assert [v.role for v in views] == ["subagent"]
         assert views[0].author == "lexer"
         assert views[0].content == "only the parser"
+
+    def test_a_report_part_is_shown_as_the_sub_agents(self):
+        from services.conversation_view import project_tree
+
+        text = report_text("done", "fixer", "worker", "fixed", None, None, callsign="BRAX")
+        views = project_tree([("n1", ModelRequest(parts=[subagent_report("fixer", text)]))])
+
+        assert [v.role for v in views] == ["subagent"]
+        assert (views[0].reporter, views[0].author) == ("fixer", None)
+        assert "fixed" in views[0].content
+
+    def test_a_message_part_is_shown_with_its_sender(self):
+        from services.conversation_view import project_tree
+
+        part = agent_message("lexer", "only the parser")
+        assert isinstance(part, AgentMessage)
+        views = project_tree([("n1", ModelRequest(parts=[part]))])
+        assert [v.role for v in views] == ["subagent"]
+        assert (views[0].author, views[0].content) == ("lexer", "only the parser")
 
     def test_the_operators_own_words_are_still_theirs(self):
         from services.conversation_view import project_tree
@@ -225,8 +249,11 @@ class TestDelivery:
             _ = await _wake(app).deliver("operator", s(body["conversation_id"]), "a report")
 
             assert [c["kind"] for c in composed] == ["wake"]
-            assert "a report" in _prompt(composed[0])
-            assert "not from the operator" in _prompt(composed[0])
+            assert _prompt(composed[0]) == "a report"
+            # It opens on the report, never on the operator's words.
+            opening = composed[0]["prompt_part"]
+            assert isinstance(opening, SubagentReport) and opening.content == "a report"
+            assert composed[0]["operator_prompt"] is False
             await _drain(app)
 
     async def test_a_wake_turn_does_not_take_the_interactive_lane(self):

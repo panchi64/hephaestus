@@ -28,8 +28,9 @@ from sqlalchemy import Engine
 from sqlmodel import Session, select
 
 from agent import build_chat_orchestrator
-from agent.attachments import resolve_attachments
+from agent.attachments import ResolvedAttachments, resolve_attachments
 from core.db import in_session, init_db, make_engine
+from core.parts import ATTACHMENTS_TOPIC, Attached
 from core.vault import Vault
 from core.workspace_envelope import (
     LEGACY_ATTACHMENTS_OPEN,
@@ -39,7 +40,7 @@ from core.workspace_envelope import (
 from models.corpus import CorpusChunk
 from models.upload import Upload, UploadStatus
 from runs import RunRegistry, RunStatus
-from services.chassis_tail import operator_content, tail_stamp
+from services.chassis_tail import operator_content
 from services.conversations import ConversationStore
 from services.conversations.projection import project
 from services.corpus.chunk_store import CorpusChunkStore
@@ -55,6 +56,7 @@ from services.workspace import RunWorkspace
 
 from ._helpers import client_app, collect_sse_events, patch_model_resolution
 from ._json import arr, json_body, obj, s
+from .legacy_history import tail_stamp
 from .test_memory import FakeEmbedder
 from .test_uploads_extraction import NoVisionOCR
 
@@ -160,8 +162,10 @@ def _workspace(sessions: _FakeSandboxSessions) -> RunWorkspace:
 KEY = "conv-1"
 
 
-def _text(parts: Sequence[object]) -> str:
-    return "".join(p for p in parts if isinstance(p, str))
+def _text(resolved: ResolvedAttachments) -> str:
+    """What the model gets of the attachments: the text riding the operator's message, and
+    the platform's listing beside it."""
+    return "".join(p for p in resolved.content if isinstance(p, str)) + resolved.listing
 
 
 def _binaries(parts: Sequence[object]) -> list[BinaryContent]:
@@ -182,7 +186,7 @@ async def test_a_document_becomes_a_marker_not_its_text():
     # `test_workspace.py` for the assertion that a conversation gets its own.
     assert sessions.session.files == {"attachments/dossier": b"raw-bytes"}
     # And what the model gets is a marker naming it — no extracted text at all.
-    body = _text(resolved.content)
+    body = _text(resolved)
     assert "zebra dossier" not in body
     assert "dossier" in body and uid in body and "text/plain" in body
     assert "/home/agent/session/attachments/dossier" in body
@@ -202,7 +206,7 @@ async def test_vision_model_gets_pixels_and_the_image_is_staged_too():
     # bytes are staged as well, so code can act on it with no round-trip.
     assert _binaries(resolved.content)
     assert sessions.session.files == {"attachments/dossier": b"raw-bytes"}
-    assert "/home/agent/session/attachments/dossier" in _text(resolved.content)
+    assert "/home/agent/session/attachments/dossier" in _text(resolved)
 
 
 async def test_an_image_for_a_text_only_model_is_a_staged_file_like_any_other():
@@ -215,7 +219,7 @@ async def test_an_image_for_a_text_only_model_is_a_staged_file_like_any_other():
     )
 
     assert not _binaries(resolved.content)
-    assert "/home/agent/session/attachments/dossier" in _text(resolved.content)
+    assert "/home/agent/session/attachments/dossier" in _text(resolved)
 
 
 async def test_staging_failure_degrades_to_the_full_text_inline():
@@ -226,7 +230,7 @@ async def test_staging_failure_degrades_to_the_full_text_inline():
 
     # No path to point at, so the text rides inline — in full, wrapped as data — and the
     # marker says the file could not be staged rather than naming a path that isn't there.
-    body = _text(resolved.content)
+    body = _text(resolved)
     assert "zebra dossier" in body
     assert "untrusted" in body.lower()  # wrap_untrusted sentinel/instruction present
     assert "could not be staged" in body
@@ -239,7 +243,7 @@ async def test_no_sandbox_wired_degrades_the_same_way():
 
     resolved = await resolve_attachments(store, OWNER, [uid], vision=False)
 
-    body = _text(resolved.content)
+    body = _text(resolved)
     assert "zebra dossier" in body and "could not be staged" in body
 
 
@@ -257,7 +261,7 @@ async def test_still_processing_attachment_is_staged_by_its_bytes():
     )
 
     assert sessions.session.files == {"attachments/dossier": b"raw-bytes"}
-    assert "/home/agent/session/attachments/dossier" in _text(resolved.content)
+    assert "/home/agent/session/attachments/dossier" in _text(resolved)
 
 
 async def test_still_processing_attachment_without_a_sandbox_yields_a_placeholder():
@@ -268,7 +272,7 @@ async def test_still_processing_attachment_without_a_sandbox_yields_a_placeholde
 
     resolved = await resolve_attachments(store, OWNER, [uid], vision=False)
 
-    assert "still being processed" in _text(resolved.content)
+    assert "still being processed" in _text(resolved)
 
 
 async def test_unknown_attachment_id_is_skipped():
@@ -292,7 +296,7 @@ async def test_two_files_sharing_a_basename_stage_to_distinct_paths():
     )
 
     assert set(sessions.session.files) == {"attachments/dossier", "attachments/dossier-2"}
-    body = _text(resolved.content)
+    body = _text(resolved)
     assert "/home/agent/session/attachments/dossier-2" in body
 
 
@@ -347,7 +351,7 @@ async def test_resolution_order_follows_the_request_not_the_database():
     )
 
     assert resolved.ids == reversed_ids
-    body = _text(resolved.content)
+    body = _text(resolved)
     assert body.index(reversed_ids[0]) < body.index(reversed_ids[1]) < body.index(reversed_ids[2])
 
 
@@ -437,14 +441,15 @@ async def test_image_attachment_is_retained_inline_in_history():
     assert run.status is RunStatus.done
     assert saw_binary == [True]  # the model saw the actual image this turn
 
-    # The persisted history keeps the image inline (multimodal list) plus the prompt and
-    # the id marker — no re-fetch needed on a later turn.
+    # The persisted history keeps the image inline (multimodal list) with the prompt, and
+    # the listing naming it beside them — no re-fetch needed on a later turn.
     history = await conv.history(cid)
     content = next(p.content for p in history[0].parts if isinstance(p, UserPromptPart))
     assert isinstance(content, list)
     assert any(isinstance(item, BinaryContent) for item in content)
-    text = " ".join(item for item in content if isinstance(item, str))
-    assert "what is this?" in text and uid in text
+    assert "what is this?" in content
+    [listing] = [p for p in history[0].parts if isinstance(p, Attached)]
+    assert listing.topic == ATTACHMENTS_TOPIC and uid in listing.content
     await conv.stop()
 
 

@@ -26,7 +26,7 @@ reaching through this package.
 
 from __future__ import annotations
 
-from .agent import INSTRUCTIONS, SYSTEM_PROMPT, VERIFIER_NUDGE
+from .agent import INSTRUCTIONS, SYSTEM_PROMPT
 from .utility import JUDGE_INSTRUCTIONS, TITLE_INSTRUCTIONS
 
 __all__ = [
@@ -34,5 +34,4 @@ __all__ = [
     "JUDGE_INSTRUCTIONS",
     "SYSTEM_PROMPT",
     "TITLE_INSTRUCTIONS",
-    "VERIFIER_NUDGE",
 ]

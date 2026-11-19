@@ -30,6 +30,7 @@ from agent import ParkedTurn, build_chat_orchestrator, build_resume_orchestrator
 from agent.meta import Verdict
 from core.config import Settings
 from core.db import init_db, make_engine
+from core.parts import ReplyCheck
 from core.vault import Vault
 from routes.deps import app_state
 from runs import Run, RunEnded, RunRegistry, RunStatus
@@ -715,9 +716,12 @@ async def test_verifier_correction_persists_clean_history(
 
     history = await store.history(conv)
     assert [m.kind for m in history] == ["request", "response"]  # not the 4-msg transcript
-    texts = [project(m)[1] for m in history]
-    assert not any("did not fully satisfy" in t for t in texts)  # nudge didn't leak
+    assert not _holds_a_check(history)  # the nudge didn't leak
     await store.stop()
+
+
+def _holds_a_check(history: list[ModelMessage]) -> bool:
+    return any(isinstance(part, ReplyCheck) for message in history for part in message.parts)
 
 
 def _danger_categories() -> dict[str, FunctionToolset[RunDeps]]:
@@ -751,7 +755,7 @@ async def test_verify_park_persists_once_on_resume(tmp_path: Path, monkeypatch: 
             if isinstance(part, UserPromptPart | TextPart | SystemPromptPart | ThinkingPart)
             and isinstance(part.content, str)
         )
-        return "did not fully satisfy" in text
+        return "fell short" in text
 
     def _tool_already_ran(messages: list[ModelMessage]) -> bool:
         return any(
@@ -809,7 +813,7 @@ async def test_verify_park_persists_once_on_resume(tmp_path: Path, monkeypatch: 
     texts = [project(m)[1] for m in history]
     assert any("all done" in t for t in texts)
     assert not any("first answer" in t for t in texts)
-    assert not any("did not fully satisfy" in t for t in texts)
+    assert not _holds_a_check(history)
     assert texts.count("do the thing") == 1  # the prompt is not recorded a second time
     await store.stop()
 

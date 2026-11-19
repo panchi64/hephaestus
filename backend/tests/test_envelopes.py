@@ -19,8 +19,10 @@ from core.workspace_envelope import (
     read_envelope,
 )
 from prompts.compaction import COMPACT_CLOSE, COMPACT_INSTRUCTIONS, COMPACT_PREAMBLE
-from services.notices import context_envelope, notice_body, notice_envelope
-from services.subagents.report import message_envelope, report_envelope
+from services.notices import notice_body
+from services.subagents.report import report_envelope
+
+from .legacy_history import context_envelope, message_envelope, notice_envelope
 
 CONTEXT_FILE = '<context-file path="CLAUDE.md">\nUse uv.\n</context-file>'
 HEADER = "How to work in ~/proj, from its own instruction files:"

@@ -31,14 +31,11 @@ from pydantic_ai.messages import UserContent
 
 from core.untrusted import wrap_untrusted
 from models.upload import UploadStatus
-from services.notices import context_envelope
 from services.sandbox import stage_attachment
 from services.uploads import UploadStore, UploadView
 from services.workspace import RunWorkspace
 
 logger = logging.getLogger(__name__)
-
-ATTACHMENTS_KIND = "attachments"
 
 # Only true images get handed to a vision model as pixels; every other file is read from
 # the sandbox by the agent itself, which is both cheaper and better than any amount of
@@ -52,8 +49,12 @@ class ResolvedAttachments:
     the uploads that actually resolved (foreign/deleted ids dropped), so only real
     attachments get stamped as chips."""
 
+    #: What rides the operator's message: an image for a vision model, a file's text when
+    #: it could not be staged.
     content: list[UserContent]
     ids: list[str]
+    #: The platform's listing of where each file is, "" for none.
+    listing: str = ""
 
 
 @dataclass(frozen=True)
@@ -123,10 +124,8 @@ async def resolve_attachments(
         elif path is None:
             # Not staged: the file's own content has to ride inline or the model has nothing.
             content.append(_inline_fallback(view))
-    marker = _marker(staged, workspace)
-    if marker:
-        content.append(marker)
-    return ResolvedAttachments(content=content, ids=resolved_ids)
+    listing = _listing(staged, workspace)
+    return ResolvedAttachments(content=content, ids=resolved_ids, listing=listing)
 
 
 def _stage(
@@ -167,12 +166,11 @@ def _inline_fallback(view: UploadView) -> str:
     )
 
 
-def _marker(staged: list[_Staged], workspace: RunWorkspace | None) -> str:
-    """The trusted block closing the attachment set — one line per file (name, id, mime,
-    size, and where it lives) plus how to act on it.
+def _listing(staged: list[_Staged], workspace: RunWorkspace | None) -> str:
+    """One line per file (name, id, mime, size, and where it lives) plus how to act on it.
 
-    Kept *outside* the untrusted wrapper: it is the chassis talking to the model about
-    where the operator's files are, not file content."""
+    Not fenced as untrusted: it is the platform telling the model where the operator's files
+    are, not file content."""
     if not staged:
         return ""
     lines = [_line(item) for item in staged]
@@ -187,9 +185,7 @@ def _marker(staged: list[_Staged], workspace: RunWorkspace | None) -> str:
         f"rather than reading it whole.{where} To search a long document's text by "
         "meaning instead of reading it, use platform_search with `files` set to its id."
     )
-    return context_envelope(
-        ATTACHMENTS_KIND, f"Files the operator attached to this message:\n{body}\n\n{guidance}"
-    )
+    return f"Files the operator attached to this message:\n{body}\n\n{guidance}"
 
 
 def _line(item: _Staged) -> str:

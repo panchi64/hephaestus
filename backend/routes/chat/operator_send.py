@@ -11,7 +11,7 @@ from __future__ import annotations
 from fastapi import FastAPI, Request
 
 from routes.chat.schemas import ChatCreate, ChatCreated, ChatQueued
-from routes.chat.send import create_chat
+from routes.chat.send import send_chat
 from routes.runs import ApprovalDecisions, ApprovalOutcome, approve_run
 
 
@@ -32,9 +32,12 @@ def operator_request(app: FastAPI, path: str) -> Request:
     )
 
 
-async def send_operator_message(app: FastAPI, body: ChatCreate) -> ChatCreated | ChatQueued:
-    """Start a turn, or queue one behind the thread's running turn."""
-    return await create_chat(body, operator_request(app, "/chat"))
+async def send_operator_message(
+    app: FastAPI, body: ChatCreate, *, plugin: str | None = None
+) -> ChatCreated | ChatQueued:
+    """Start a turn, or queue one behind the thread's running turn. ``plugin`` names the
+    plugin window that posted it, for a post the operator allowed rather than typed."""
+    return await send_chat(body, operator_request(app, "/chat"), plugin=plugin)
 
 
 async def answer_approval(

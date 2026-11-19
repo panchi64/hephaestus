@@ -140,6 +140,34 @@ def register_stub_provider(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(providers, "_PROVIDERS", registry)
 
 
+def sent_texts(request: ModelMessage) -> list[str]:
+    """The text ``request`` carries on the user channel, stored or as a model received it:
+    the operator's words, and each typed part's body, whether still a part or rendered
+    (as ``TextContent``)."""
+    from pydantic_ai import ModelRequest, UserPromptPart
+    from pydantic_ai.messages import CapabilityPart, TextContent
+
+    if not isinstance(request, ModelRequest):
+        return []
+    texts: list[str] = []
+    for part in request.parts:
+        if isinstance(part, CapabilityPart):
+            content = part.model_content()
+        elif isinstance(part, UserPromptPart):
+            content = part.content
+        else:
+            continue
+        items: Sequence[object] = (
+            [content] if isinstance(content, str) else content if isinstance(content, list) else []
+        )
+        for item in items:
+            if isinstance(item, str):
+                texts.append(item)
+            elif isinstance(item, TextContent):
+                texts.append(item.content)
+    return texts
+
+
 def is_fold_request(messages: Sequence[ModelMessage]) -> bool:
     """Whether a model request is a compaction summary — the turn's replay with the
     compaction instructions appended as the last user message."""

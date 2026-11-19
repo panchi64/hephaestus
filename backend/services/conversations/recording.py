@@ -7,9 +7,11 @@ from __future__ import annotations
 from dataclasses import replace
 
 from pydantic_ai import ModelMessage, ModelRequest, ModelResponse, UserPromptPart
+from pydantic_ai.messages import CapabilityPart
 
+from core.parts import OPENING_CONTEXT, REREAD_CONTEXT
 from runs.timings import ResponseTiming
-from services.chassis_tail import chassis_tails, prompt_index, tail_stamp, with_tails
+from services.chassis_tail import chassis_tails, prompt_index, with_tails
 from services.commands.spec import Invocation
 from services.conversation_view import COMMAND_KEY, FILE_REFS_KEY
 
@@ -27,7 +29,6 @@ class RecordingMixin(StoreCore):
         attachment_ids: list[str] | None = None,
         file_refs: list[str] | None = None,
         command: Invocation | None = None,
-        chassis_tail: int = 0,
         blocked_reason: str | None = None,
         timings: list[ResponseTiming] | None = None,
         prompt_id: str | None = None,
@@ -45,10 +46,9 @@ class RecordingMixin(StoreCore):
         is stamped as the request, and a ``blocked_reason`` with no response to carry it
         lands on the prompt node.
 
-        ``attachment_ids``/``file_refs``/``command``/``chassis_tail`` belong to the turn's
-        first user request, which is stored exactly as sent. The ids are stamped on its node
-        and row (chips); ``chassis_tail`` counts the trailing items the chassis added, so
-        readers can tell them from the operator's words (``services.chassis_tail``).
+        ``attachment_ids``/``file_refs``/``command`` belong to the turn's first user
+        request, which is stored exactly as sent. The ids are stamped on its node and row
+        (chips).
 
         ``blocked_reason``, when the turn ended blocked (a usage, loop, context or time
         bound), stamps the first response, the node ``project_tree`` keys the view by, so a
@@ -92,7 +92,6 @@ class RecordingMixin(StoreCore):
                 # its expansion, so a regenerate re-expands the current template.
                 stamp = {
                     **({FILE_REFS_KEY: list(file_refs)} if file_refs else {}),
-                    **tail_stamp(node.message.parts, chassis_tail),
                     **(
                         {COMMAND_KEY: {"name": command.name, "argument": command.argument}}
                         if command is not None
@@ -157,7 +156,6 @@ class RecordingMixin(StoreCore):
         attachment_ids: list[str] | None = None,
         file_refs: list[str] | None = None,
         command: Invocation | None = None,
-        chassis_tail: int = 0,
     ) -> str:
         """Write the operator's prompt down **as the turn begins**, returning its node id.
 
@@ -170,7 +168,6 @@ class RecordingMixin(StoreCore):
             attachment_ids=attachment_ids,
             file_refs=file_refs,
             command=command,
-            chassis_tail=chassis_tail,
         )[0]
 
     async def leaf_id(self, conversation_id: str) -> str | None:
@@ -180,11 +177,12 @@ class RecordingMixin(StoreCore):
     def amend_request(self, conversation_id: str, node_id: str, sent: ModelRequest) -> None:
         """Bring a recorded prompt up to ``sent``, the prompt as it went out, durably.
 
-        ``sent`` opens on the prompt part. Where its content differs (a regenerate swapped
-        the tail), its content and tail record replace the stored ones; the parts after it
-        are appended, skipping any already held (a resumed turn amends the same prompt
-        again). The stored stamps stay. A no-op for an unknown node, a response, or a
-        request without a user part."""
+        ``sent`` opens on the prompt part: the operator's, or the message a woken turn opened
+        on. Where what it carries differs (a regenerate swapped the context, or in a request
+        stored before typed context, the tail), the sent context replaces the stored one;
+        the parts after it are appended, skipping any already held (a resumed turn amends
+        the same prompt again). The stored stamps stay. A no-op for an unknown node, a
+        response, or a request without the prompt."""
         tree = self._cache.get(conversation_id)
         if tree is None:
             tree = self.hydrate_blocking(conversation_id)
@@ -192,18 +190,48 @@ class RecordingMixin(StoreCore):
         if node is None or not isinstance(node.message, ModelRequest) or not sent.parts:
             return
         stored = node.message
-        at = prompt_index(stored)
-        if at is None:
-            return
-        prompt, later, old = sent.parts[0], sent.parts[1:], stored.parts[at]
-        if not isinstance(prompt, UserPromptPart) or not isinstance(old, UserPromptPart):
-            return
+        prompt, later = sent.parts[0], sent.parts[1:]
         held = list(stored.parts)
         tails = chassis_tails(stored)
-        if prompt.content != old.content:
-            # The library's own prompt carries no tail record; only a swapped one does.
-            held[at] = replace(old, content=prompt.content)
-            tails[at] = chassis_tails(sent).get(0, 0)
+        if isinstance(prompt, CapabilityPart):
+            # A turn opened by a delivered message: the same part, by its record id.
+            at = next(
+                (
+                    i
+                    for i, p in enumerate(stored.parts)
+                    if isinstance(p, CapabilityPart) and p.record_id == prompt.record_id
+                ),
+                None,
+            )
+            if at is None:
+                return
+        else:
+            at = prompt_index(stored)
+            if at is None:
+                return
+            old = stored.parts[at]
+            if not isinstance(prompt, UserPromptPart) or not isinstance(old, UserPromptPart):
+                return
+            if prompt.content != old.content:
+                # The library's own prompt carries no tail record; only a swapped one does.
+                held[at] = replace(old, content=prompt.content)
+                tails[at] = chassis_tails(sent).get(0, 0)
+        reread = [p for p in later if isinstance(p, REREAD_CONTEXT)]
+        if reread != [p for p in held[at + 1 :] if isinstance(p, REREAD_CONTEXT)]:
+            # A regenerate sent fresh context in place of the stored one: the stored
+            # context becomes what was sent, in its order, so the next turn replays those
+            # bytes. The listings and what started the turn are its facts: one the sender
+            # did not carry is kept.
+            context = [p for p in later if isinstance(p, OPENING_CONTEXT)]
+            facts = [
+                p
+                for p in held[at + 1 :]
+                if isinstance(p, OPENING_CONTEXT)
+                and not isinstance(p, REREAD_CONTEXT)
+                and p not in context
+            ]
+            rest = [p for p in held[at + 1 :] if not isinstance(p, OPENING_CONTEXT)]
+            held = [*held[: at + 1], *facts, *context, *rest]
         held += [part for part in later if part not in held]
         amended = with_tails(replace(stored, parts=held), tails)
         if amended == stored:

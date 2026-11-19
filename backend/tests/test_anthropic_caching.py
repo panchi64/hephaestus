@@ -24,6 +24,7 @@ from pydantic_ai import (
     ModelSettingsDeltaPart,
     RequestUsage,
     RunContext,
+    SystemPromptPart,
     TextPart,
     UserPromptPart,
 )
@@ -47,14 +48,13 @@ from services import llm
 from services.conversations import ConversationStore, conversation_totals, last_request_usage
 from services.conversations.usage import response_cost
 from services.endpoint_spec import EndpointSpec
-from services.notices import context_envelope
 from services.providers import get_provider, one_shot_settings, run_settings
 from services.reasoning import parse_effort
 from services.registry import ModelRegistry
 from tools import RunDeps
 from tools.deps import PromptContextRequest
 
-from ._helpers import client_app, register_stub_provider, settle, stub_resolution
+from ._helpers import client_app, register_stub_provider, sent_texts, settle, stub_resolution
 from ._json import json_body, s
 
 CACHE_KEYS = ("anthropic_cache", "anthropic_cache_instructions", "anthropic_cache_tool_definitions")
@@ -301,8 +301,10 @@ class TestReplayMatchesWhatWasSent:
         await store.stop()
 
         (first, first_info), (second, second_info) = sent
-        tail = context_envelope("tasks", "<tasks>turn 1</tasks>")
-        assert _prompt(second[0]) == _prompt(first[-1]) == ["first", tail]
+        # Every part the model was shown, the context's note and frame included.
+        assert _as_sent(second[0]) == _as_sent(first[-1])
+        assert _prompt(first[-1]) == "first"
+        assert "<tasks>turn 1</tasks>" in sent_texts(first[-1])
         assert second_info.instructions == first_info.instructions
         # The change still reaches the model, after the history rather than in the head.
         assert "memories: a, b" in str(second[-1])
@@ -442,6 +444,16 @@ class TestThreadEffort:
 def _prompt(message: ModelMessage) -> object:
     assert isinstance(message, ModelRequest)
     return next(p.content for p in message.parts if isinstance(p, UserPromptPart))
+
+
+def _as_sent(message: ModelMessage) -> list[tuple[str, object]]:
+    """The request's system and user parts as the model read them, without timestamps."""
+    assert isinstance(message, ModelRequest)
+    return [
+        (type(p).__name__, p.content)
+        for p in message.parts
+        if isinstance(p, SystemPromptPart | UserPromptPart)
+    ]
 
 
 def _deps(kind: str) -> RunDeps:

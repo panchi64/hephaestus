@@ -9,6 +9,7 @@ import type { ActionTone } from "~/ui";
 import type {
   ContentPartWire,
   ContextWindow,
+  MessageSource,
   RunMetrics,
   SummarySection,
   ViewPreviewKind,
@@ -275,7 +276,7 @@ export interface ChatQueuedDTO {
 
 export type ChatSendDTO = ChatCreatedDTO | ChatQueuedDTO;
 
-export type InboxSourceDTO = "operator" | "subagent" | "agent" | "system";
+export type InboxSourceDTO = MessageSource;
 
 export interface InboxMessageDTO {
   id: string;

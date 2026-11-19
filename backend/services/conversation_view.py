@@ -27,6 +27,7 @@ from pydantic_ai import (
 )
 from pydantic_ai.messages import (
     ERROR_OUTCOMES,
+    CapabilityPart,
     ModelMessage,
     ModelRequestPart,
     ModelResponsePart,
@@ -35,10 +36,18 @@ from pydantic_ai.messages import (
 from core.compaction_sections import SummarySection, summary_sections
 from core.diagnostics import is_platform_failure, is_revision
 from core.envelopes import ContentPart, result_parts, split_envelopes
+from core.parts import (
+    OPENING_CONTEXT,
+    AgentMessage,
+    Notice,
+    PluginPost,
+    SubagentReport,
+    is_message,
+)
 from core.serde import jsonable
 from core.text import chars_to_tokens
 from core.untrusted import strip_envelope_note
-from core.workspace_envelope import Envelope, shown_text, split_context
+from core.workspace_envelope import shown_text, split_context
 from services.answers import (
     ASK_USER_TOOL,
     LEGACY_ASK_USER_TOOL,
@@ -423,6 +432,8 @@ def _part_chars(part: ModelRequestPart | ModelResponsePart) -> tuple[int, int]:
     ``content``, so it is read separately."""
     if isinstance(part, ToolCallPart):
         return 0, len(_content_text(part.args))
+    if isinstance(part, CapabilityPart):
+        return len(_content_text(part.model_content())) + _frame_chars(part), 0
     content: object = getattr(part, "content", None)
     if isinstance(content, str):
         return len(content), 0
@@ -432,6 +443,23 @@ def _part_chars(part: ModelRequestPart | ModelResponsePart) -> tuple[int, int]:
         if len(strings) == len(items):
             return sum(len(item) for item in strings), 0
     return 0, len(_content_text(content))
+
+
+def _frame_chars(part: CapabilityPart) -> int:
+    """What a typed part adds around its content on the wire: its note (which also names
+    who wrote it), and the tag it is framed in, opened with its attributes and closed."""
+    rendering = part.rendering
+    tag = rendering.tag or part.kind.rpartition(".")[2]
+    attributes = sum(
+        len(name) + len(str(getattr(part, name, ""))) + 4 for name in rendering.attributes
+    )
+    # The note names the frame twice, attributes and all, and adds who wrote it.
+    note = len(rendering.note or "") + 2 * (len(tag) + attributes) + _AUTHOR_LINE_CHARS
+    return note + 2 * len(tag) + attributes + 5
+
+
+#: Roughly what the framework adds to a note naming who wrote the part.
+_AUTHOR_LINE_CHARS = 80
 
 
 def message_class_chars(messages: Sequence[ModelMessage]) -> dict[str, ContentChars]:
@@ -581,14 +609,54 @@ def compaction_restored(message: object) -> list[str]:
     return [item for item in items if isinstance(item, str) and item] if items else []
 
 
-def _fenced_parts(context: list[Envelope]) -> list[ContentPart]:
-    """The vouched fences inside ``context``, which render; its framing does not."""
+def _fenced_parts(context: Sequence[str]) -> list[ContentPart]:
+    """The vouched fences inside the bodies of a request's ``context``, which render; the
+    context itself does not."""
     return [
         part
-        for found in context
-        for part in split_envelopes(found.body, vouched_only=True)
+        for body in context
+        for part in split_envelopes(body, vouched_only=True)
         if part.kind != "text"
     ]
+
+
+def _delivered_view(node_id: str, lead: CapabilityPart) -> MessageView:
+    """The turn a message the platform delivered opens: a notice, a sub-agent's report,
+    another agent's message, a plugin's post."""
+    if isinstance(lead, SubagentReport):
+        return MessageView(
+            role="subagent",
+            reporter=lead.handle,
+            content=report_prose(lead.content),
+            timestamp=lead.timestamp,
+            id=node_id,
+        )
+    if isinstance(lead, AgentMessage):
+        return MessageView(
+            role="subagent",
+            author=lead.sender,
+            content=lead.content,
+            timestamp=lead.timestamp,
+            id=node_id,
+        )
+    if isinstance(lead, PluginPost):
+        return MessageView(role="user", content=lead.content, timestamp=lead.timestamp, id=node_id)
+    if isinstance(lead, Notice):
+        return MessageView(
+            role="notice",
+            notice=lead.topic,
+            content=lead.content,
+            timestamp=lead.timestamp,
+            id=node_id,
+        )
+    # A kind this projection doesn't know (or that a later version wrote) still shows.
+    return MessageView(
+        role="notice",
+        notice=lead.kind.rpartition(".")[2],
+        content=flatten_content(lead.model_content()),
+        timestamp=lead.timestamp,
+        id=node_id,
+    )
 
 
 def stamped_file_refs(message: object) -> list[str]:
@@ -696,6 +764,11 @@ def project_tree(
         if isinstance(message, ModelRequest):
             user_parts = [p for p in message.parts if isinstance(p, UserPromptPart)]
             returns = [p for p in message.parts if isinstance(p, ToolReturnPart)]
+            lead = next((p for p in message.parts if is_message(p)), None)
+            if isinstance(lead, CapabilityPart) and not returns:
+                assistant = None
+                views.append(_delivered_view(node_id, lead))
+                continue
             # A request with tool returns is the agent's own round-trip even when it also
             # has a user part (a screenshot's pixels are appended as user content). Reading
             # it as an operator turn would close the assistant turn mid-work and skip the
@@ -746,7 +819,14 @@ def project_tree(
                 if report is None:
                     split = [
                         *split_envelopes(content, vouched_only=True),
-                        *_fenced_parts(context),
+                        *_fenced_parts([found.body for found in context]),
+                        *_fenced_parts(
+                            [
+                                p.content
+                                for p in message.parts
+                                if isinstance(p, OPENING_CONTEXT)
+                            ]
+                        ),
                     ]
                     if any(piece.kind != "text" for piece in split):
                         content = "\n\n".join(p.text for p in split if p.kind == "text")

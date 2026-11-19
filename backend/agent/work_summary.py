@@ -46,9 +46,11 @@ from pydantic_ai import (
     ToolCallPart,
     UserPromptPart,
 )
+from pydantic_ai.messages import CapabilityPart
 from pydantic_ai.models import Model
 from pydantic_ai.settings import ModelSettings
 
+from core.parts import AgentMessage, Notice, PluginPost, SubagentReport
 from core.text import strip_think_blocks, truncate_on_boundary
 from core.untrusted import new_nonce, untrusted_fence, untrusted_preamble
 from core.workspace_envelope import (
@@ -97,6 +99,14 @@ _RELAYED_LABELS = {
     SUMMARY_TAG: "EARLIER SUMMARY",
     PLUGIN_MESSAGE_TAG: "PLUGIN REQUEST",
 }
+#: The same, for the typed parts that replaced those envelopes; per-turn context is left
+#: out, as the envelope reader leaves it out of the operator's words.
+_RELAYED_KINDS: dict[type[CapabilityPart], str] = {
+    SubagentReport: "SUB-AGENT REPORT",
+    AgentMessage: "AGENT MESSAGE",
+    Notice: "WORKSPACE NOTICE",
+    PluginPost: "PLUGIN REQUEST",
+}
 
 
 def _call_line(part: ToolCallPart) -> str:
@@ -123,7 +133,12 @@ def _turn_lines(message: ModelMessage) -> tuple[list[str], list[str]]:
     untrusted: list[str] = []
     if isinstance(message, ModelRequest):
         for part in message.parts:
-            if isinstance(part, UserPromptPart):
+            if isinstance(part, CapabilityPart):
+                label = _RELAYED_KINDS.get(type(part))
+                text = flatten_content(part.model_content()).strip()
+                if label is not None and text:
+                    untrusted.append(f"{label}: {text}")
+            elif isinstance(part, UserPromptPart):
                 text = flatten_content(operator_content(message, part)).strip()
                 if not text:
                     continue

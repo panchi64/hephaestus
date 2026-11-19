@@ -18,8 +18,8 @@ from core.exceptions import InvalidInputError
 
 from ..windows import WindowSession
 
-#: Starts a turn with ``prompt`` in ``conversation_id`` (a new chat when None) and returns
-#: the conversation it went to.
+#: Sends ``prompt`` to ``conversation_id`` (a new chat when None) as the window's plugin's
+#: post, never as the operator's words, and returns the conversation it went to.
 type SendChat = Callable[[str, str | None], Awaitable[str]]
 
 

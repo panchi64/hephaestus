@@ -50,10 +50,12 @@ from enum import Enum, auto
 from typing import Protocol
 
 from pydantic_ai import ModelMessage, ModelRequest, TextPart, ToolCallPart, UserPromptPart
+from pydantic_ai.messages import CapabilityPart
 from pydantic_ai.models import Model
 from pydantic_ai.settings import ModelSettings
 
 from core.config import Settings
+from core.parts import is_message
 from core.periodic import PeriodicTask
 from core.text import chars_to_tokens, strip_think_blocks
 from core.vault import Vault
@@ -87,15 +89,18 @@ class _Outcome(Enum):
 def conversation_tokens(history: list[ModelMessage]) -> int:
     """Estimated tokens of the operator's words, the agent's answers and its tool calls.
 
-    Tool returns, reasoning and the chassis tail don't count: one tool returning a large
-    file doesn't make a chat long. Attachments count as their text, which is all the
-    summarizer sees of them."""
+    Tool returns, reasoning and the context the platform attaches to a turn don't count:
+    one tool returning a large file doesn't make a chat long. Attachments count as their
+    text, which is all the summarizer sees of them, and so do the messages it delivers
+    (a sub-agent's report)."""
     prose = 0
     structured = 0
     for message in history:
         for part in message.parts:
             if isinstance(message, ModelRequest) and isinstance(part, UserPromptPart):
                 prose += len(flatten_content(operator_content(message, part)))
+            elif isinstance(part, CapabilityPart) and is_message(part):
+                prose += len(flatten_content(part.model_content()))
             elif isinstance(part, TextPart):
                 prose += len(strip_think_blocks(part.content))
             elif isinstance(part, ToolCallPart):

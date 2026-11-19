@@ -13,6 +13,7 @@ export {
   type ContextWindow,
   type FoldPoint,
   type LastRequestUsage,
+  type MessageSource,
   type PlanStatus,
   type PlanUpdated,
   type PluginWindowOpened,

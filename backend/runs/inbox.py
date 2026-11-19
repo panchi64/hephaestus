@@ -92,7 +92,8 @@ class QueuedMessage:
     text: str
     queued_at: datetime
     source: MessageSource = "operator"
-    #: For a message from another agent in the delegation tree, that agent's handle.
+    #: For a message from another agent in the delegation tree, that agent's handle; for an
+    #: ``operator`` message, the plugin window that posted it on their behalf, if one did.
     sender: str | None = None
     #: Held back from the drain while the operator has this message open in an editor.
     held: bool = False
@@ -101,6 +102,11 @@ class QueuedMessage:
     notice: str | None = None
     #: Arrival order across the whole inbox; ties within a source rank break on it.
     seq: int = 0
+
+    @property
+    def is_operators_words(self) -> bool:
+        """Whether the operator wrote it, as opposed to a plugin posting on their behalf."""
+        return self.source == "operator" and self.sender is None
 
     @property
     def is_turn(self) -> bool:
@@ -326,11 +332,12 @@ class ConversationInbox:
         return message
 
     def edit(self, message_id: str, text: str) -> bool:
-        """Rewrite a queued message's text, keeping its id and place. False when unknown."""
+        """Rewrite a queued message's text, keeping its id and place. False when unknown.
+        A plugin's post the operator rewrites is their words from then on."""
         message = self.get(message_id)
         if message is None:
             return False
-        self._replace(replace(message, text=text))
+        self._replace(replace(message, text=text, sender=None))
         self.sink(MessageEdited(message_id=message_id, text=text))
         return True
 

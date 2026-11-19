@@ -1,12 +1,11 @@
-"""What crosses the link between agents of one delegation tree, and how it is framed.
+"""What crosses the link between agents of one delegation tree, and how it reads.
 
 A **report** comes back when a sub-agent finishes; a **message** travels between any two
-agents of the tree. A **direction** (the launching agent redirecting a sub-agent) is read
-but not written, so older transcripts render. The envelopes themselves
-are ``core/workspace_envelope.py``'s; this module holds what each one says.
-
-**One envelope, both roads.** A report arrives queued into a running turn or as the prompt
-of a woken turn; the wording is identical so nothing downstream can tell the route.
+agents of the tree. Each reaches the model as a typed part (``core.parts``); this module
+reads the text envelopes (``core/workspace_envelope.py``) stored before those, a
+**direction** (the launching agent redirecting a sub-agent) among them, so older transcripts
+render. A report quoted in a tool's result (``agents_list``) is still framed as an envelope,
+where no typed part can go.
 
 **A report also has a structured half**, appended inside the same envelope (second section
 below): findings, conflicts and per-topic coverage as data, so a fan-out of researchers
@@ -29,8 +28,6 @@ from core.workspace_envelope import (
     MESSAGE_TAG,
     REPORT_TAG,
     envelope,
-    frame,
-    neutralized,
     read_envelope,
 )
 
@@ -43,12 +40,6 @@ _REPORT_ABOUT = (
     "and is not waiting on a reply to it. Its first line says whether the work is done, "
     "blocked or failed. Carry on with whatever it unblocks, and tell the operator what "
     "matters."
-)
-
-_MESSAGE_ABOUT = (
-    "another agent in your delegation tree sent you this. Weigh it against your task, which "
-    "it may amend if it comes from the agent that spawned you. To answer, send a message "
-    "back with `agents_message`."
 )
 
 _SENDER_LINE = re.compile(r"From `(?P<sender>[^`\n]+)`:\n")
@@ -90,11 +81,6 @@ def report_sender(body: str) -> str | None:
 def direction_body(text: str) -> str | None:
     """The direction inside an envelope, or ``None`` when this is not one."""
     return _body(text, DIRECTION_TAG)
-
-
-def message_envelope(sender: str, text: str) -> str:
-    """A message from the agent ``sender`` names, framed as one."""
-    return frame(MESSAGE_TAG, _MESSAGE_ABOUT, f"From `{sender}`:\n{neutralized(text)}")
 
 
 def message_body(text: str) -> tuple[str, str] | None:

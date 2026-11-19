@@ -556,10 +556,3 @@ data until the operator edits the file or approves a change you make with \
 # both need the operator's own clock. The time of day is deliberately absent: it would
 # change the prompt every turn. Fields: ``{date}`` and ``{zone}``.
 CURRENT_DATE = "The current date is {date} ({zone})."
-
-
-# Sent once when the deliverable judge rules a turn fell short. ``{reason}`` is the judge's.
-VERIFIER_NUDGE = (
-    "Your previous response did not fully satisfy the request: {reason}. "
-    + "Correct it and complete what was asked."
-)

@@ -25,14 +25,12 @@ import stat
 from pathlib import Path
 
 from services.home.within import stat_within
-from services.notices import context_envelope
 from services.workspace import RunWorkspace
 
 #: How many references one turn may carry. Not a context bound — each is a path, not a
 #: file — but a message naming two hundred files is asking the model to do something no
 #: single turn can do, and the cap makes that visible instead of quietly expensive.
 MAX_FILE_REFS = 40
-FILE_REFS_KIND = "file-refs"
 
 
 def resolve_file_refs(paths: list[str], workspace: RunWorkspace | None) -> tuple[list[str], str]:
@@ -77,8 +75,3 @@ def _listing(paths: list[str], workspace: RunWorkspace) -> str:
         return ""
     lines = "\n".join(f"- {workspace.display(path)}" for path in paths)
     return f"Files the operator referenced with @:\n{lines}\n\n" + _GUIDANCE
-
-
-def file_refs_marker(listing: str) -> str:
-    """``listing`` framed as the context item that rides the operator's prompt."""
-    return context_envelope(FILE_REFS_KIND, listing)

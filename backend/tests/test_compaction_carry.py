@@ -20,7 +20,8 @@ from prompts.compaction import (
     COMPACT_OPERATOR_SECTION,
     COMPACT_PREAMBLE,
 )
-from services.notices import notice_envelope
+
+from .legacy_history import notice_envelope
 
 
 def _asked(text: str) -> list[ModelMessage]:

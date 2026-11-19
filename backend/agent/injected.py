@@ -5,41 +5,44 @@ mid-turn message is — queued in the inbox, handed over at the next model-reque
 That road is the right one and was chosen deliberately: the injection point amends the
 *next, not-yet-sent* request, so nothing queued can interrupt a model that is mid-stream.
 
-What it cannot do is let the two arrive looking the same. Pydantic AI has one shape for a
-message from outside the model — ``UserPromptPart`` — so a report rides in as one, and
-without a marker the transcript would claim the operator typed it, the model would answer
-as though they had, and every later turn would replay it that way. So the text is wrapped,
-once, here.
-
-A direction travelling the other way — the launching agent redirecting a sub-agent that is
-still working — has the mirror of that problem and takes the mirror of this road: same
-queue, same boundary, a different envelope. Which one a message gets is decided by its
-``source``, never by looking at its text.
-
-The envelopes themselves are ``core/workspace_envelope.py``, not here: the transcript
-reads them back on the way out and sits below this layer, so one home for the markers is
-the only way their writers and their readers cannot drift.
+What it cannot do is let the two arrive looking the same, or the transcript would claim the
+operator typed a report, the model would answer as though they had, and every later turn
+would replay it that way. So each message becomes the part for who sent it, decided by its
+``source``, never by looking at its text (``core/parts.py``).
 """
 
 from __future__ import annotations
 
+from pydantic_ai import UserPromptPart
+from pydantic_ai.messages import ModelRequestPart
+
+from core import parts
 from runs import QueuedMessage
-from services.notices import notice_envelope
-from services.subagents.report import message_envelope, report_envelope
+from runs.events.messages import MessageSource
+from services.subagents.report import report_sender
 
 
-def injected_text(message: QueuedMessage) -> str:
-    """One queued message as the model should read it.
+def framed(
+    text: str, source: MessageSource, *, sender: str | None = None, notice: str | None = None
+) -> ModelRequestPart:
+    """``text`` as the part for who sent it.
 
     The operator's own words are handed over untouched: they are what a user message is,
-    and wrapping them would put framing between the operator and the model that neither
-    asked for. Everything else is framed as who sent it: a sub-agent, another agent of the
-    tree, or the chassis itself.
+    and framing them would put the platform between the operator and the model. A plugin's
+    post travels as the operator's (``sender`` names the plugin) and reaches the model as
+    the plugin's words.
     """
-    if message.source == "subagent":
-        return report_envelope(message.text)
-    if message.source == "agent":
-        return message_envelope(message.sender or "an agent", message.text)
-    if message.source == "system":
-        return notice_envelope(message.notice or "notice", message.text)
-    return message.text
+    match source:
+        case "operator":
+            return UserPromptPart(text) if sender is None else parts.plugin_post(sender, text)
+        case "subagent":
+            return parts.subagent_report(report_sender(text) or "sub-agent", text)
+        case "agent":
+            return parts.agent_message(sender or "an agent", text)
+        case "system":
+            return parts.notice(notice or "notice", text)
+
+
+def injected_part(message: QueuedMessage) -> ModelRequestPart:
+    """One queued message as the model should read it."""
+    return framed(message.text, message.source, sender=message.sender, notice=message.notice)

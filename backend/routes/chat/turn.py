@@ -12,6 +12,7 @@ from typing import NamedTuple
 
 from fastapi import HTTPException
 from pydantic_ai import AbstractToolset
+from pydantic_ai.messages import CapabilityPart
 from pydantic_ai.models import Model
 from pydantic_ai.settings import ModelSettings, ThinkingEffort
 
@@ -159,8 +160,8 @@ def compose_turn(
     owner_id: str = OPERATOR_ID,
     attachment_ids: list[str] | None = None,
     file_refs: list[str] | None = None,
-    # A slash command's expansion, resolved by the caller; rides the prompt tail as
-    # chassis text, so the transcript shows the `/name` typed.
+    # A slash command's expansion, resolved by the caller; rides the opening request as
+    # its own part, so the transcript shows the `/name` typed.
     turn_context: str = "",
     # The invocation, which is recorded, so a regenerate resolves `/reviewer` afresh rather
     # than replaying an old block.
@@ -176,6 +177,8 @@ def compose_turn(
     ledger_prompt_message_id: str | None = None,
     takes_messages: bool = True,
     operator_prompt: bool | str = True,
+    prompt_part: CapabilityPart | None = None,
+    context: Sequence[CapabilityPart] = (),
 ) -> ChatCreated:
     """Build the chat orchestrator from pre-resolved parts and submit the Run.
 
@@ -231,6 +234,8 @@ def compose_turn(
         max_requests=max_requests,
         ledger_prompt_message_id=ledger_prompt_message_id,
         operator_prompt=operator_prompt,
+        prompt_part=prompt_part,
+        context=context,
     )
     try:
         run = registry.submit(

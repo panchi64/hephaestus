@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from pydantic_ai.messages import CapabilityPart
+
 from agent.summarize import resolve_auto_compact_policy
 from harness.manifest import DormantCategory, HarnessContext
 from routes.chat import TurnModels, compose_turn
@@ -72,6 +74,8 @@ class UnattendedTurns:
         ledger_prompt_message_id: str | None = None,
         takes_messages: bool = True,
         operator_prompt: bool | str = True,
+        prompt_part: CapabilityPart | None = None,
+        context: Sequence[CapabilityPart] = (),
     ) -> ChatCreated:
         return compose_turn(
             run_id=run_id,
@@ -97,4 +101,6 @@ class UnattendedTurns:
             ledger_prompt_message_id=ledger_prompt_message_id,
             takes_messages=takes_messages,
             operator_prompt=operator_prompt,
+            prompt_part=prompt_part,
+            context=context,
         )

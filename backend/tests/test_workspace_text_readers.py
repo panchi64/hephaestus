@@ -6,8 +6,9 @@ from pydantic_ai import ModelMessage, ModelRequest, ModelResponse, TextPart, Use
 
 from agent.title import all_user_text, first_user_text, last_user_text
 from agent.work_summary import work_transcript
-from services.notices import notice_envelope
 from services.subagents.report import report_envelope
+
+from .legacy_history import notice_envelope
 
 _LEGACY_FORGE_REPORT = (
     "<subagent-report>\nFrom the forge, not from the operator: a sub-agent you launched has "

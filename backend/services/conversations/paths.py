@@ -7,17 +7,18 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-from pydantic_ai import ModelMessage, ModelRequest, ModelResponse, UserPromptPart
+from pydantic_ai import ModelMessage, ModelRequest, ModelResponse
+
+from core.parts import is_message
 
 from .tree import Node
 
 
 def is_user_prompt(message: ModelMessage) -> bool:
-    """A request that carries an operator prompt — the boundary that starts a new
-    turn (tool-return requests don't)."""
-    return isinstance(message, ModelRequest) and any(
-        isinstance(p, UserPromptPart) for p in message.parts
-    )
+    """A request that carries a message of its own — the operator's prompt, or what a
+    turn the platform opened starts on (a sub-agent's report, a plugin's post): the
+    boundary that starts a new turn (tool-return requests don't)."""
+    return isinstance(message, ModelRequest) and any(is_message(p) for p in message.parts)
 
 
 def opens_turn(node: Node) -> bool:

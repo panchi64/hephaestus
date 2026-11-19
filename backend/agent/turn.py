@@ -35,7 +35,6 @@ from pydantic_ai import (
     ModelResponse,
     RunUsage,
     UsageLimits,
-    UserPromptPart,
 )
 from pydantic_ai.exceptions import (
     ModelAPIError,
@@ -65,7 +64,7 @@ from .factory import TurnAgent
 from .folding import compact_and_retry
 from .gating import settle_deferred
 from .history import TurnStart
-from .injected import injected_text
+from .injected import injected_part
 from .meta import FirstTokenTimeout, LoopBreaker, LoopDetected
 from .metrics import turn_metrics
 from .model_errors import (
@@ -212,9 +211,10 @@ def _resume_point(messages: list[ModelMessage]) -> list[ModelMessage] | None:
 
 
 def _observe_queued(deps: RunDeps, queued: Sequence[QueuedMessage]) -> None:
-    """The operator's own steering messages; reports and notices are not theirs."""
+    """The operator's own steering messages; reports, notices and plugins' posts are not
+    theirs."""
     for message in queued:
-        if message.source == "operator":
+        if message.is_operators_words:
             observe_operator(deps, message.text)
 
 
@@ -308,23 +308,20 @@ async def drive_turn(
         return list(agent_run.ctx.state.message_history) if agent_run is not None else []
 
     async def _inject_queued(node: ModelRequestNode[RunDeps, object]) -> None:
-        # Mid-run steering: amend the not-yet-sent request with operator messages queued
-        # since the last one. The node is yielded before streaming, so no in-flight stream
-        # is touched; a request mixing tool returns with these user parts is split on persist
+        # Mid-run steering: amend the not-yet-sent request with the messages queued since
+        # the last one. The node is yielded before streaming, so no in-flight stream is
+        # touched; a request mixing tool returns with these messages is split on persist
         # (`split_injected_requests`) and replays wire-identically, as the library re-merges
         # consecutive requests.
         #
         # Rebinds `parts` to a new list: on a regenerate the request reuses the parts list
         # the store shares by reference, so appending would graft the steering text into the
-        # operator's original bubble. Same invariant as `with_tail_context`.
+        # operator's original bubble. Same invariant as `with_turn_context`.
         await _queue_outside_edits(deps, run)
         queued = run.drain_messages()
         _observe_queued(deps, queued)
         if queued:
-            node.request.parts = [
-                *node.request.parts,
-                *(UserPromptPart(injected_text(message)) for message in queued),
-            ]
+            node.request.parts = [*node.request.parts, *(injected_part(m) for m in queued)]
 
     if partial_history_ref is not None:
         # Lets an external timeout flush the partial state at any point, even before the
@@ -505,14 +502,14 @@ async def drive_turn(
             # guard, timeouts) with it as the next user request(s); `prompt=None` plus a
             # history ending in a user request is the regenerate shape.
             #
-            # Through `injected_text` like the boundary above: most sub-agent reports land
+            # Through `injected_part` like the boundary above: most sub-agent reports land
             # here, and a bare report would credit the operator with words they never read
             # in the history every later turn replays.
             pending = run.drain_messages()
             _observe_queued(deps, pending)
             if pending:
                 message_history = messages + [
-                    ModelRequest(parts=[UserPromptPart(injected_text(m))]) for m in pending
+                    ModelRequest(parts=[injected_part(m)]) for m in pending
                 ]
                 prompt = None
                 deferred_results = None
