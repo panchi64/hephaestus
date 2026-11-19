@@ -787,6 +787,7 @@ class TestTheReportTurnAfterALimit:
             _hold_report_turn(monkeypatch, app, opens=False)
             runs = app_state(app).runs
             woken = _ended(conversation_id)
+
             def active_run_for(cid: str, _owner: str) -> Run | None:
                 return woken if cid == conversation_id else None
 
@@ -916,4 +917,21 @@ class TestLargeReports:
             prompt = _prompt(composed[0])
             assert "short and complete" in prompt
             assert "read the full report" not in prompt
+            await _drain(app)
+
+    async def test_a_blocked_agents_question_reads_back_as_its_report(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        async with client_app() as (_client, app):
+            patch_model_resolution(monkeypatch, output_text="ok")
+            _, conversation_id = await _spawned(app)
+            _ = _woken(monkeypatch)
+            run = _ended(conversation_id)
+
+            _wake(app).file(run.id, FiledReport(status="blocked", text="Which schema wins?"))
+            await _wake(app).settled(run, False)
+
+            out = await _tool(app, "list")()
+            assert "partial_answer" not in out
+            assert report_body(str(out["report"])) == "Which schema wins?"
             await _drain(app)

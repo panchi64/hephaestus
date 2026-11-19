@@ -904,4 +904,10 @@ id = "B-753"
 text = "Path not found:"
 source = "tools.files._NOT_FOUND"
 kind = "fact"
-why = "The harness's own wording for a missing path, matched to turn it into a retry; the model never reads this constant."
+why = "The harness's own wording for a missing path, matched to turn it into a failed call; the model never reads this constant."
+
+[[boundary]]
+id = "B-755"
+text = "no such file: {path}"
+source = "tools.files.call_tool"
+kind = "fact"

@@ -76,7 +76,6 @@ from tools import (
     PromptContextProvider,
     RunDeps,
 )
-from tools.standing_files import end_standing_watch
 
 from .code_mode import code_mode_limits
 from .compaction_context import build_compaction_context
@@ -636,7 +635,6 @@ def build_chat_orchestrator(
             raise
         finally:
             await reap_title(setup.title_namer)
-            await end_standing_watch(run.id, capabilities)
 
     return orchestrate
 
@@ -734,7 +732,5 @@ def build_resume_orchestrator(
             flush.flush_error()
             flush.disarm()
             raise
-        finally:
-            await end_standing_watch(run.id, capabilities)
 
     return orchestrate

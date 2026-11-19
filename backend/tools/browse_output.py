@@ -30,7 +30,7 @@ _URL_LINE = re.compile(r"\AURL: [^\n]*\n")
 _PAGE_VALUE_TOOLS = frozenset({"get_text", "execute_js"})
 
 #: How the harness reports an action that failed on the page.
-_ACTION_FAILED = re.compile(r"\AError: \w+ (?:timed out|failed|loaded no page|reached a) ")
+_ACTION_FAILED = re.compile(r"\AError: \w+ (?:timed out |failed: |loaded no page |reached a )")
 
 
 def shaped_result(tool: str, result: object) -> object:

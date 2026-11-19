@@ -169,6 +169,8 @@ class StopMark:
 
     waiting: bool
     stop: StopNote | None
+    #: The note this Stop put in place, if there was none; only that one is taken back.
+    placed: StopNote | None = None
 
 
 @dataclass
@@ -186,6 +188,8 @@ class ConversationInbox:
     _waiting: bool = False
     #: The stop the next turn opens by telling about (:data:`STOP_NOTICE`), if any.
     _stop: StopNote | None = None
+    #: The note a :meth:`stop` placed and may still take back.
+    _provisional: StopNote | None = None
 
     # -- reading ------------------------------------------------------------------------
 
@@ -364,21 +368,30 @@ class ConversationInbox:
     def stop(self) -> StopMark:
         """The operator stopped the turn: hold every delivery behind their next action, and
         tell the model about the stop when they take it. The mark undoes it."""
-        mark = StopMark(self._waiting, self._stop)
-        self._apply(waiting=True, stop=self._stop or StopNote(StopCause.operator))
+        placed = None if self._stop is not None else StopNote(StopCause.operator)
+        mark = StopMark(self._waiting, self._stop, placed)
+        self._apply(waiting=True, stop=self._stop or placed)
+        self._provisional = placed
         return mark
 
     def note_stop(self, cause: StopCause | None, detail: str | None = None) -> None:
         """Tell the turn that follows a stopped one who or what stopped it, without
         holding deliveries. A notice still pending stays: a turn that ended before taking
-        it never reached the history, so the stop it tells of is the one the model saw."""
-        if self._stop is None:
+        it never reached the history, so the stop it tells of is the one the model saw.
+        A Stop's own note, which it may take back, gives way to the real one."""
+        if self._stop is None or self._stop is self._provisional:
+            self._provisional = None
             self._apply(waiting=self._waiting, stop=StopNote(cause, detail))
 
     def undo_stop(self, mark: StopMark) -> None:
         """Put the stop state back as it was before the :meth:`stop` that returned ``mark``,
-        for a Stop that turned out to have nothing to stop."""
-        self._apply(waiting=mark.waiting, stop=mark.stop)
+        for a Stop that turned out to have nothing to stop. A note a run's real ending left
+        meanwhile stays."""
+        taken_back = mark.placed is not None and self._stop is mark.placed
+        stop = mark.stop if taken_back else self._stop
+        if self._provisional is mark.placed:
+            self._provisional = None
+        self._apply(waiting=mark.waiting, stop=stop)
 
     def clear(self) -> None:
         """Drop everything, for a thread that no longer exists. Emits no events."""
@@ -393,12 +406,17 @@ class ConversationInbox:
 
     def take_stop_notice(self) -> str | None:
         """:data:`STOP_NOTICE` once after a stop, for the turn that follows it."""
-        if self._stop is None:
+        stop = self.take_stop()
+        return stop.render() if stop is not None else None
+
+    def take_stop(self) -> StopNote | None:
+        """The stop not yet told, taken; :meth:`note_stop` puts it back."""
+        stop = self._stop
+        if stop is None:
             return None
-        notice = self._stop.render()
         self._stop = None
         self._journal_state()
-        return notice
+        return stop
 
     # -- internals ----------------------------------------------------------------------
 

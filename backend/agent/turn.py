@@ -279,8 +279,8 @@ async def drive_turn(
     deps.reported = reported
     if operator_words is not None:
         observe_operator(deps, operator_words)
-    # The baseline the run's calls are measured from: what the files held before it acted.
-    _ = await watch_standing(deps)
+    # Catches what a process an earlier turn left running has changed since.
+    _ = await watch_standing(deps, in_call=False)
     usage_limits = _request_limits(max_requests)
     # Segments share one no-progress guard and usage accumulator, so a granted tool the
     # model keeps re-calling can't reset the guard by deferring on each hop.

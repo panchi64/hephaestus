@@ -4,7 +4,8 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 from sqlalchemy import Engine, delete
@@ -19,22 +20,36 @@ from models.standing_change import StandingChange
 type Signature = tuple[int, int, int, int] | None
 
 
+#: Workspaces whose last look is remembered.
+_WORKSPACES_KEPT = 512
+
+
 def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class _Look:
+    signatures: dict[Path, Signature]
+    #: The workspace's machine was running when this look was taken.
+    machine_up: bool
 
 
 class StandingChanges:
     """Records what the agent left in standing-instruction files without an approval, and
     forgets it once an approved write replaces it."""
 
-    def __init__(self, engine: Engine) -> None:
+    def __init__(self, engine: Engine, *, machine_up: Callable[[str], bool] | None = None) -> None:
+        """``machine_up`` says whether a workspace's machine may be running; without one
+        (no VM), nothing of the agent's runs between its calls."""
         self._engine: Engine = engine
+        self._machine_up: Callable[[str], bool] = machine_up or (lambda _key: False)
         # The digest of the last approved write to each file. In memory: it only has to
         # outlive the call that made the write, so the run's next look doesn't record it.
         self._approved: dict[Path, str] = {}
-        self._seen: dict[str, dict[Path, Signature]] = {}
-        # Each live run's last look, to take once more when its turn ends.
-        self._last_looks: dict[str, Callable[[], Awaitable[object]]] = {}
+        # The last look at each workspace's files, oldest first; kept across turns, so a
+        # process a turn left running is still caught by the next one.
+        self._seen: dict[str, _Look] = {}
 
     async def mark(self, host: Path, data: bytes) -> None:
         """``host`` now holds ``data``, which the agent left there unapproved."""
@@ -76,26 +91,29 @@ class StandingChanges:
 
         return await in_session(self._engine, work)
 
-    def look(self, run_id: str, now: Mapping[Path, Signature]) -> list[Path] | None:
-        """The files whose signature changed since ``run_id`` last looked, or None on its
-        first look, which is the baseline: what was there when the run began is not its."""
-        before = self._seen.get(run_id)
-        self._seen[run_id] = dict(now)
-        if before is None:
-            return None
-        return [path for path in {*before, *now} if before.get(path) != now.get(path)]
+    def look(
+        self, workspace: str, now: Mapping[Path, Signature], *, agent_could_write: bool
+    ) -> list[Path]:
+        """The files that changed since the last look at ``workspace``'s files while
+        something of the agent's could have written them; anything else that changed is
+        the operator's, and becomes the baseline unrecorded.
 
-    def keep_last_look(self, run_id: str, look: Callable[[], Awaitable[object]]) -> None:
-        """What :meth:`end` runs for ``run_id``: a look with the run's own view of its home."""
-        self._last_looks[run_id] = look
+        ``agent_could_write`` covers the time since this look's predecessor up to now; the
+        machine running at that earlier look also counts, since what it ran kept going."""
+        before = self._seen.pop(workspace, None)
+        self._seen[workspace] = _Look(dict(now), machine_up=self._machine_up(workspace))
+        if len(self._seen) > _WORKSPACES_KEPT:
+            # The oldest workspace's next look becomes a fresh baseline.
+            del self._seen[next(iter(self._seen))]
+        if before is None or not (agent_could_write or before.machine_up):
+            return []
+        mine = before.signatures
+        return [path for path in {*mine, *now} if mine.get(path) != now.get(path)]
 
-    async def end(self, run_id: str) -> None:
-        """The turn ended: look once more, for what a background command changed after its
-        last call, and forget the run."""
-        look = self._last_looks.pop(run_id, None)
-        if look is not None:
-            _ = await look()
-        _ = self._seen.pop(run_id, None)
+    def machine_up(self, workspace: str) -> bool:
+        """Whether ``workspace``'s machine is running, so a process the agent left there
+        may still be writing."""
+        return self._machine_up(workspace)
 
     async def _clear(self, hosts: Iterable[Path]) -> None:
         paths = [str(host) for host in hosts]

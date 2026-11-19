@@ -19,6 +19,7 @@ from uuid import uuid4
 
 from core.diagnostics import plain_error
 from core.tasks import STOP_TIMEOUT_S
+from core.untrusted import wrap_untrusted
 
 from .endpoint_gate import Endpoint, EndpointGate
 from .events import EventBody, LimitNotice, RunEnded, RunError, RunQueued, RunStarted, now_utc
@@ -710,7 +711,10 @@ class RunRegistry:
         if not is_chat_turn(run.kind):
             # A fold is no turn of the model's, so its ending has nothing to tell the next.
             return
-        detail = plain_error(run.error) if run.status is RunStatus.error and run.error else None
+        detail = None
+        if run.status is RunStatus.error and run.error:
+            # An error's text can quote what a server or a page sent.
+            detail = wrap_untrusted(plain_error(run.error), source="the error that ended it")
         if run.status is RunStatus.blocked and run.detail:
             detail = run.detail.removeprefix("stopped: ")
         self.inbox(run.conversation_id, run.owner_id).note_stop(run.stop_cause, detail)

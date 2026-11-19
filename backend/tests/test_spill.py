@@ -33,6 +33,7 @@ from tools import RunDeps
 from tools.code_mode_marks import RUN_CODE
 from tools.files import files_toolset
 from tools.limits import READ_PAGE_CHARS
+from tools.spill import spill_source
 
 LIMIT = 1000
 BIG = "".join(f"line {i:04d}\n" for i in range(400))
@@ -590,3 +591,14 @@ async def test_files_read_file_reads_the_spilled_path_on_a_project_thread(tmp_pa
     caps.add(WriteLeases(engine, ttl_s=3600))
     caps.add(ThreadChanges(engine, vault))
     assert "line 0399" in await _read_back(tmp_path / "ws", caps=caps, project_id=created.id)
+
+
+@pytest.mark.parametrize(
+    ("name", "source"),
+    [
+        ("web_fetch--toolu_01.untrusted.txt", "saved output of web_fetch"),
+        ("toolu_01AB-1a2b3c4d.untrusted.txt", "saved tool output"),
+    ],
+)
+def test_a_saved_output_is_attributed_only_to_a_tool_its_name_holds(name: str, source: str):
+    assert spill_source(f"tool-output/{name}") == source

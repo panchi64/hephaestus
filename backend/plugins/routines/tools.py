@@ -14,6 +14,7 @@ from core.exceptions import NotFoundError
 from tools.deps import RunDeps
 from tools.failures import refused, unavailable
 
+from .models import TaskOutput
 from .scheduler import SchedulerService
 from .services import RoutineStore
 
@@ -55,10 +56,15 @@ def routines_toolset() -> AbstractToolset[RunDeps]:
             raise refused(
                 f"{routine.title!r} was switched off or removed meanwhile, so it stayed idle"
             )
+        lands = (
+            "reaches the operator as a notification"
+            if routine.output == TaskOutput.NOTIFICATION
+            else "waits there for the operator to read"
+        )
         return {
             "started": routine.title,
             "run_id": run_id,
-            "result": "it runs in its own thread and reaches the operator as a notification",
+            "result": f"it runs in its own thread, and its answer {lands}",
         }
 
     return toolset

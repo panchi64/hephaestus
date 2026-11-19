@@ -291,8 +291,9 @@ async def _spilled(
 
 def spill_source(rel: str) -> str:
     """The fence source of a saved untrusted output read back, from the tool its name holds."""
-    tool = posixpath.basename(rel).split(_STEM_SEPARATOR, 1)[0]
-    return f"saved output of {tool}" if tool else "saved tool output"
+    # A name saved by call id alone carries no tool.
+    tool, named, _ = posixpath.basename(rel).partition(_STEM_SEPARATOR)
+    return f"saved output of {tool}" if named and tool else "saved tool output"
 
 
 def _tool_return(result: object) -> ToolReturn[object] | None:

@@ -31,7 +31,6 @@ from services.agents import (
     normalize_agent_name,
 )
 from services.registry import ModelRegistry
-from services.subagent_store import LIVE_STATUSES
 from services.subagents import (
     ROOT_HANDLE,
     SubagentParent,
@@ -256,8 +255,7 @@ async def _models_sentence(ctx: RunContext[RunDeps]) -> str:
     if not offers:
         return _NO_MODELS
     listed = "; ".join(
-        f"`{offer.id}`" + (f" ({offer.entry.note})" if offer.entry.note else "")
-        for offer in offers
+        f"`{offer.id}`" + (f" ({offer.entry.note})" if offer.entry.note else "") for offer in offers
     )
     return f"It picks from: {listed}."
 
@@ -328,8 +326,8 @@ def _page_end(report: str, start: int, page: int) -> int:
 
 
 def _read_out(view: SubagentView) -> dict[str, object]:
-    """One agent's row. A finished agent's report comes in the envelope a delivered report
-    does; a running agent's latest answer is labelled as unfinished, not as its report."""
+    """One agent's row. What an agent handed back comes in the envelope a delivered report
+    does, whatever its status; an answer it has not handed back is labelled unfinished."""
     out: dict[str, object] = {
         "name": view.handle,
         "callsign": view.callsign,
@@ -338,10 +336,10 @@ def _read_out(view: SubagentView) -> dict[str, object]:
         "model": view.model_label,
         "status": view.status,
     }
-    if view.status in LIVE_STATUSES:
-        out["partial_answer"] = neutralized_tags(view.summary) if view.summary else None
-    else:
-        out["report"] = report_envelope(view.summary) if view.summary else None
+    if view.summary:
+        out["report"] = report_envelope(view.summary)
+    elif view.latest_answer:
+        out["partial_answer"] = neutralized_tags(view.latest_answer)
     out["error"] = view.error
     return out
 

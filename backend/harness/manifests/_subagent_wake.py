@@ -237,7 +237,8 @@ class SubagentWake:
         reason = run.detail or (outcome.cause.value if outcome.cause else "a limit")
         # The grace note says how the turn ended and what to do now; the generic stop
         # notice would add "check what they did before redoing them" to "don't continue".
-        _ = self._runs.inbox(conversation_id, row.owner_id).take_stop_notice()
+        inbox = self._runs.inbox(conversation_id, row.owner_id)
+        stop = inbox.take_stop()
         # Not queued: a wake that took the inbox first would open on it as an ordinary turn.
         note = QueuedMessage(
             id=uuid4().hex,
@@ -250,6 +251,9 @@ class SubagentWake:
         if await self._dispatcher.open_report_turn(row.owner_id, conversation_id, note):
             return True
         _ = self._graced.pop(conversation_id, None)
+        if stop is not None:
+            # The agent's next turn, whenever it comes, is the first to hear of the stop.
+            inbox.note_stop(stop.cause, stop.detail)
         return False
 
     async def _outcome(self, run: Run, conversation_id: str) -> _Outcome:

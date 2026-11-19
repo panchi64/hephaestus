@@ -121,8 +121,10 @@ class SubagentView:
     #: The thread that spawned it, and how far below the tree's root it runs.
     parent_conversation_id: str = ""
     depth: int = 1
-    #: Its report, once it has one; its most recent answer while it is still working.
+    #: What it handed back: its filed report, or what its run ended with.
     summary: str | None = None
+    #: Its most recent answer while it has handed nothing back yet; not a report.
+    latest_answer: str | None = None
     error: str | None = None
     #: How full its own context window is. Null while unknown.
     context_used: int | None = None

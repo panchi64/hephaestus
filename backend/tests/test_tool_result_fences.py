@@ -11,7 +11,10 @@ import pydantic_ai_harness.file_system._toolset as harness_files
 import pydantic_ai_harness.playwright._toolset as harness_browser
 import pydantic_ai_harness.shell._toolset as harness_shell
 import pytest
+from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from pydantic_ai import BinaryContent, ModelRetry, ToolFailed, ToolReturn
+from pydantic_ai_harness.playwright import EgressPolicy
 
 from tools.browse_output import shaped_result
 from tools.fenced import fenced_result
@@ -107,9 +110,7 @@ def test_a_navigation_with_a_screenshot_keeps_its_image():
         ("tabs", "Error: no tab 4. 2 open; list them with tabs.", ModelRetry),
     ],
 )
-def test_a_browser_error_string_is_a_failed_call(
-    tool: str, text: str, raised: type[Exception]
-):
+def test_a_browser_error_string_is_a_failed_call(tool: str, text: str, raised: type[Exception]):
     with pytest.raises(raised):
         _ = shaped_result(tool, text)
 
@@ -136,5 +137,27 @@ def test_the_harness_strings_rewritten_here_are_still_the_harnesss():
     assert "[Command timed out after" in shell and "[status: " in shell and "[stopped]" in shell
     assert "output truncated, showing last" in inspect.getsource(harness_output)
     assert "Path not found: " in inspect.getsource(harness_files)
-    browser = inspect.getsource(harness_browser)
-    assert "f'JS error: " in browser and "f'Error: {action} failed: " in browser
+    assert "f'JS error: " in inspect.getsource(harness_browser)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        PlaywrightTimeoutError("Timeout 5ms exceeded."),
+        PlaywrightError("Target page, context or browser has been closed"),
+        PlaywrightError("net::ERR_NAME_NOT_RESOLVED at https://x.invalid/"),
+    ],
+)
+@pytest.mark.parametrize("tool", ["navigate", "click", "get_text", "execute_js"])
+def test_every_failure_the_browser_reports_is_a_failed_call(tool: str, error: PlaywrightError):
+    """Run through the harness's own wording, so a rewording fails here, not in a chat."""
+    probe = _BrowserErrors(session=harness_browser.PlaywrightBrowserSession(policy=EgressPolicy()))
+    with pytest.raises(ToolFailed, match="failed on the page"):
+        _ = shaped_result(tool, probe.reported(tool, error))
+
+
+class _BrowserErrors(harness_browser.PlaywrightBrowserToolset[None]):
+    """The harness's toolset, asked only how it words a Playwright error."""
+
+    def reported(self, tool: str, error: PlaywrightError) -> str:
+        return self._playwright_error(tool, error, 5)

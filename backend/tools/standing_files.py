@@ -4,8 +4,8 @@ A project's `CLAUDE.md`/`AGENTS.md` (and the file in its root either links to), 
 skills' `SKILL.md` and the pinned memories are read into the instructions, so the agent
 could rewrite its own orders. A file-tool write to one asks the operator, and no grant
 covers it. Everything else that can change one (a command, a background job, git, a merge,
-a link) is caught by looking at the files around every tool call and once more when the
-run ends: what changed without an approved write is recorded
+a link) is caught by looking at the files around every tool call: what changed during a
+call, or while the conversation's machine ran, without an approved write is recorded
 (``services/standing_changes.py``), and the readers set that version aside as data until an
 approved write or the operator's own edit replaces it.
 """
@@ -22,7 +22,6 @@ from typing import Literal, cast, override
 
 from pydantic_ai import RunContext, ToolReturn, ToolsetTool, WrapperToolset
 
-from core.container import ServiceContainer
 from prompts.agent import STANDING_CHANGED
 from services.home.paths import MEMORY, PROJECT_SKILL_DIRS, SKILLS, Place
 from services.home.table import RunHome
@@ -250,9 +249,13 @@ def _look(home: RunHome) -> tuple[_Watched, dict[Path, Signature]]:
     return watched, {path: _signature(path) for path in watched.paths}
 
 
-async def watch_standing(deps: RunDeps) -> list[str]:
-    """Record every standing file changed since this run last looked without an approved
-    write; returns the home paths of those that now carry instructions set aside."""
+async def watch_standing(deps: RunDeps, *, in_call: bool) -> list[str]:
+    """Record every standing file the agent may have changed since the workspace was last
+    looked at, without an approved write; returns the home paths of those that now carry
+    instructions set aside.
+
+    The agent may have written a change made during one of its calls (``in_call``) or
+    while its machine ran; any other change is the operator's."""
     changes = deps.caps.get_optional(StandingChanges)
     if changes is None:
         return []
@@ -263,10 +266,9 @@ async def watch_standing(deps: RunDeps) -> list[str]:
     if home is None:
         return []
     watched, now = await asyncio.to_thread(_look, home)
-    changed = changes.look(deps.run.id, now)
-    changes.keep_last_look(deps.run.id, lambda: watch_standing(deps))
+    changed = changes.look(deps.workspace_key, now, agent_could_write=in_call)
     noted: list[str] = []
-    for host in changed or []:
+    for host in changed:
         data = await asyncio.to_thread(_read, host)
         if data is None:
             await changes.forget_files([host])
@@ -280,17 +282,10 @@ async def watch_standing(deps: RunDeps) -> list[str]:
     return sorted(noted)
 
 
-async def end_standing_watch(run_id: str, caps: ServiceContainer) -> None:
-    """The turn's last look, for what a background command changed after its last call."""
-    changes = caps.get_optional(StandingChanges)
-    if changes is not None:
-        await changes.end(run_id)
-
-
 @dataclass
 class StandingWatch(WrapperToolset[RunDeps]):
-    """Looks at the standing files before and after every call, and tells the model when
-    a call left one that later requests will read as data."""
+    """Looks at the standing files around every call, and tells the model when one now
+    holds a version that later requests will read as data."""
 
     @override
     async def call_tool(
@@ -300,9 +295,14 @@ class StandingWatch(WrapperToolset[RunDeps]):
         ctx: RunContext[RunDeps],
         tool: ToolsetTool[RunDeps],
     ) -> object:
-        before = await watch_standing(ctx.deps)
+        changes = ctx.deps.caps.get_optional(StandingChanges)
+        before: list[str] = []
+        if changes is not None and not changes.machine_up(ctx.deps.workspace_key):
+            # With the machine down, what changed since the last call is the operator's;
+            # with it up, the look after the call counts the same change as the agent's.
+            before = await watch_standing(ctx.deps, in_call=False)
         result = cast(object, await self.wrapped.call_tool(name, tool_args, ctx, tool))
-        noted = sorted({*before, *await watch_standing(ctx.deps)})
+        noted = sorted({*before, *await watch_standing(ctx.deps, in_call=True)})
         if not noted:
             return result
         return _with_note(result, STANDING_CHANGED.format(files=", ".join(noted)))

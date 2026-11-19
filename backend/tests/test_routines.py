@@ -396,6 +396,18 @@ async def test_running_an_approved_routine_fires_it(store: RoutineStore):
     assert result["started"] == routine.title and result["run_id"] == "run-row"
 
 
+@pytest.mark.parametrize(
+    ("output", "lands"),
+    [("notification", "as a notification"), ("chat", "waits there for the operator")],
+)
+async def test_running_a_routine_says_where_its_answer_lands(
+    store: RoutineStore, output: str, lands: str
+):
+    routine = await store.create(OWNER, _values(output=output), approved=True)
+    result = await _call(_ctx(store, _Scheduler()), "run_now", {"routine_id": routine.id})
+    assert isinstance(result, dict) and lands in str(result["result"])
+
+
 def _routine_body(**more: object) -> dict[str, object]:
     return {
         "kind": "agent",

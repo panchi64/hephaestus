@@ -444,17 +444,18 @@ async def test_a_symlink_out_of_the_workspace_is_refused(tmp_path: Path):
     assert "host side" not in str(caught.value)
 
 
-async def test_a_correctable_failure_comes_back_as_a_retry_not_a_dead_run(tmp_path: Path):
-    """What the model can fix (a missing file, a failed edit) comes back as `ModelRetry`,
-    so the turn continues and the agent tries something else. The harness returns a
-    missing file as a plain result, which would read as a successful read.
+async def test_a_missing_file_fails_the_call_without_spending_retries(tmp_path: Path):
+    """A lookup that misses is an answer, not a mistake, so it spends no retries: a model
+    checking a few likely names in a row must not end its turn. A failed edit is a
+    mistake, and comes back as a retry. The harness returns a missing file as a plain
+    result, which would read as a successful read.
 
     Also pinned: the message names the path in the home, never an absolute host path.
     """
     manager = ScratchDirs(tmp_path)
     (manager.path("conv-1")).mkdir(exist_ok=True)
 
-    with pytest.raises(ModelRetry) as missing:
+    with pytest.raises(ToolFailed) as missing:
         _ = await _call("read_file", {"path": "nope.txt"}, manager=manager)
     assert "error: no such file: /home/agent/session/nope.txt" in missing.value.message
     assert str(tmp_path) not in missing.value.message

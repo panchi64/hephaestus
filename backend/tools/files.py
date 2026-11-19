@@ -64,7 +64,7 @@ from services.sandbox.staging import STAGE_DIR
 from .briefing import with_brief
 from .deps import RunDeps
 from .describe import registered_tools
-from .failures import refused
+from .failures import failed, refused
 from .fenced import fenced_result
 from .harness_events import attributable
 from .home import (
@@ -219,13 +219,9 @@ class _HomeFiles(WrapperToolset[RunDeps]):
         inward = replace(attributable(ctx, f"files_{name}"), workspace=Workspace(home.backend))
         result = cast(object, await super().call_tool(name, tool_args, inward, tool))
         if isinstance(result, str) and result.startswith(_NOT_FOUND):
-            # The harness returns a missing path as a successful result.
-            raise ModelRetry(
-                render_tool_error(
-                    f"no such file: {path}",
-                    hints=["list its folder to see what is there"],
-                )
-            )
+            # The harness returns a missing path as a successful result. A miss is an
+            # answer, so it fails the call without spending a retry.
+            raise failed(f"no such file: {path}", hints=["list its folder to see what is there"])
         if reads is not None and where is not None and isinstance(path, str):
             await _record_seen(reads, reads_key(ctx.deps), *where, path, result)
         if log is not None and located is not None:

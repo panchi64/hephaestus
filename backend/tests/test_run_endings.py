@@ -152,8 +152,10 @@ async def test_the_next_turn_hears_who_stopped_this_one() -> None:
     await run.wait()
 
     notice = reg.inbox("c1", "operator").stop_notice
-    assert notice is not None and "stopped by an error (boom.)" in notice
-    assert "operator" not in notice and "https" not in notice
+    assert notice is not None and "stopped by an error (" in notice
+    # The error's words can quote a server or a page, so they arrive fenced.
+    assert '<untrusted id="' in notice and notice.index('<untrusted id="') < notice.index("boom.")
+    assert "https" not in notice
 
 
 async def test_a_fold_that_ends_short_leaves_the_next_turn_nothing_to_hear() -> None:

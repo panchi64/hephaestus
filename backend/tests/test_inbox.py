@@ -120,6 +120,22 @@ def test_the_stop_holds_the_floor_and_says_so_once():
     assert [e.waiting for e in events if isinstance(e, InboxWaiting)] == [True, False]
 
 
+def test_a_stop_taken_back_keeps_the_note_a_run_ended_with_meanwhile():
+    inbox, _ = _inbox()
+    mark = inbox.stop()
+    inbox.note_stop(StopCause.operator, "the operator's own words")
+    inbox.undo_stop(mark)
+    assert not inbox.waiting_for_operator
+    told = StopNote(StopCause.operator, "the operator's own words").render()
+    assert inbox.take_stop_notice() == told
+
+
+def test_a_stop_taken_back_with_nothing_meanwhile_leaves_no_note():
+    inbox, _ = _inbox()
+    inbox.undo_stop(inbox.stop())
+    assert inbox.take_stop_notice() is None
+
+
 def test_every_message_is_delivered_once_or_withdrawn():
     """Random interleavings of everything that can happen to an inbox: nothing is lost and
     nothing is delivered twice."""

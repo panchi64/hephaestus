@@ -287,7 +287,16 @@ async def wire_workspace(
     agent_capabilities.add(state.egress)
     # The file and shell tools record which standing-instruction files a command left, and
     # the instruction readers set those versions aside.
-    agent_capabilities.add(StandingChanges(engine))
+    agent_capabilities.add(
+        StandingChanges(
+            engine,
+            machine_up=(
+                (lambda key: machines.running(key) or machines.may_still_run(key))
+                if machines is not None
+                else None
+            ),
+        )
+    )
     # Recall and memory tools keep private threads out unless the area is open and the
     # operator approves.
     agent_capabilities.add(state.private_area)

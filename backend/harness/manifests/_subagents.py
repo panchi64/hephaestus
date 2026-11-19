@@ -620,8 +620,7 @@ class ConversationSubagents(SubagentLauncher):
         position = await self._position(owner_id, conversation_id)
         view = self._live_view(await self._resolve(owner_id, position.root, handle))
         if view.summary is None and view.status in {"running", "blocked"}:
-            # Its latest answer: a current best for a parent checking in, not a report.
-            view = replace(view, summary=await self._latest_answer(view.conversation_id))
+            view = replace(view, latest_answer=await self._latest_answer(view.conversation_id))
         return view
 
     @override
