@@ -77,7 +77,21 @@ Tool output past the spill threshold is saved under `~/session/tool-output/` and
 | `~/projects/<slug>` | each project the operator registered: their own folder, mounted live | writable for the thread's own project |
 | `~/worktrees/<name>` | a worktree the agent opened | writable |
 
-A mount is the operator's folder itself, never a copy (`staged=False`, pinned by a test), so a file the agent writes is in their editor as it lands, and an edit they make reaches the guest's file watchers. The file tools act on the same host folders without the VM.
+A mount is the operator's folder itself, never a copy (`staged=False`, pinned by a test), so a file the agent writes is in their editor as it lands, and an edit they make is in the guest's files as it lands. Guest inotify sees host edits only partly (virtio-fs reports them as creates and deletes when the guest revalidates, and not always), so a watcher in the guest that polls is the reliable one. The file tools act on the same host folders without the VM.
+
+**Who wrote a file.** Every conversation machine runs `vm/write_watch.py` as root from boot to delete. It uses fanotify, which in the guest reports a content write only when a guest process makes it, plus inotify for renames (paired moves, which only a guest rename produces). Its reports feed one host-side log, `services/vm/guest_writes.py`, numbered across every machine and kept by host path and by inode, which guest and host share, so a write through a hard link names the file.
+
+A reader takes the log's number before it reads the files and settles the log (a barrier through each running machine's watch) after. The window between an earlier read's first number and a later read's second decides:
+- a file edited in place with a report in the window was changed by something the agent started, and one without a report by the operator;
+- a name that now points at another file, or at none, is unknown while a machine mounting it ran, because a link, a symlink, a new folder or a delete is reported from neither side. An editor's atomic save on the host is unknown too while the machine runs;
+- a window the watch can't vouch for (not yet ready, lost track, a failed barrier, processes that wouldn't stop, a machine that outlived its delete, or older than the log keeps) is unknown.
+
+Three readers ask it:
+- standing instruction files (`tools/standing_files.py`), where unknown counts as the agent's, and a change made while one of the agent's host-side tools ran is the agent's;
+- the files-changed notice (`services/home/reads.py`), which names who changed each file;
+- a command's diff (`tools/shell.py`), which leaves out the operator's edits.
+
+Before a machine is deleted, every process of the agent's is killed until none is left, and a last barrier is taken, so nothing it ran writes unreported. Its window closes only once the delete is confirmed.
 
 **The Private area** has its own encrypted volume under the vault's `private` subkey (`services/private_container.py`). It holds private threads' session folders, is mounted only while the area is open, and only a private thread's machine mounts it; closing the area, locking the vault or stopping releases those machines first.
 

@@ -54,6 +54,7 @@ from runs.stop import StopCause
 from services.conversations import ConversationBinding, ConversationStore
 from services.home.reads import FileReads
 from services.notifications import NotificationService
+from services.vm.guest_writes import GuestWrites
 from tools import NO_DISABLED_TOOLS, RunDeps
 from tools.home import reads_key
 from tools.provenance import observe_operator
@@ -220,9 +221,10 @@ def _observe_queued(deps: RunDeps, queued: Sequence[QueuedMessage]) -> None:
 async def _queue_outside_edits(deps: RunDeps, run: Run) -> None:
     """Queue a notice of the files the agent read that someone else changed since."""
     reads = deps.caps.get_optional(FileReads)
+    writes = deps.caps.get_optional(GuestWrites)
     if reads is None:
         return
-    notice = await reads.outside_changes_notice(reads_key(deps))
+    notice = await reads.outside_changes_notice(reads_key(deps), writes)
     if notice is not None:
         _ = run.messages.enqueue(notice, source="system", notice="files-changed")
 
@@ -280,7 +282,7 @@ async def drive_turn(
     if operator_words is not None:
         observe_operator(deps, operator_words)
     # Catches what a process an earlier turn left running has changed since.
-    _ = await watch_standing(deps, in_call=False)
+    _ = await watch_standing(deps)
     usage_limits = _request_limits(max_requests)
     # Segments share one no-progress guard and usage accumulator, so a granted tool the
     # model keeps re-calling can't reset the guard by deferring on each hop.

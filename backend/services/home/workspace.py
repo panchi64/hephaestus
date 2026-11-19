@@ -23,7 +23,8 @@ from pydantic_ai.workspaces import (
 from services.projects.repo import admin_dir
 from services.vm.egress import EgressRules
 from services.vm.errors import MachineUnavailableError
-from services.vm.machines import Bind, ConversationMachines, MachineSpec
+from services.vm.machines import ConversationMachines
+from services.vm.spec import Bind, MachineSpec
 
 from .backend import HISTORY, HomeBackend, Mount
 from .paths import SESSION, SKILLS

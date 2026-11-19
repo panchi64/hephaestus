@@ -37,6 +37,8 @@ chmod 0440 /etc/sudoers.d/agent
 visudo -cf /etc/sudoers.d/agent
 # Chromium serves CDP on loopback only, so the services machine relays it outward.
 install -m 0644 /out/portfwd.py /opt/hephaestus/portfwd.py
+# Reports which shared files guest processes write; runs as root, which the agent is not.
+install -o root -g root -m 0644 /out/write_watch.py /opt/hephaestus/write_watch.py
 # Chromium trusts its own NSS store, not the system one.
 if [ -n "$ca" ]; then
     nssdb=/home/browser/.pki/nssdb

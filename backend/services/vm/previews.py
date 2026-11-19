@@ -19,9 +19,10 @@ from core import net
 from .egress import EgressRules
 from .errors import VMError
 from .guest import GUEST_USER
-from .machines import ConversationMachines, MachineSpec
+from .machines import ConversationMachines
 from .preview import BASE_PLACEHOLDER, PreviewHandle, preview_path
 from .preview_tokens import PreviewTokens
+from .spec import MachineSpec
 
 #: The relay's port in the machine, which is the one published.
 _RELAY_PORT = 47100

@@ -45,7 +45,7 @@ from services.settings_store import SettingsStore, TurnTuning
 from services.standing_changes import StandingChanges
 from services.task_list import ConversationTasks
 from services.traces import TraceStore
-from services.vm import ConversationMachines, Platform, Previews, ServicesMachine
+from services.vm import ConversationMachines, GuestWrites, Platform, Previews, ServicesMachine
 from services.vm.egress import EgressGate, UploadGrants
 from services.vm.target import machine_prefix
 from services.work_summaries import WorkSummaryService
@@ -213,6 +213,10 @@ async def wire_workspace(
     )
     # Registered before the machines, so it stops after them: no machine outlives its gate.
     lifecycle.on_stop("egress-gate", gate.stop)
+    # What each conversation machine's own processes write, so the operator's edits to the
+    # same folders are told apart from the agent's. Without machines it reports nothing.
+    writes = GuestWrites()
+    agent_capabilities.add(writes)
     machines = (
         ConversationMachines(
             platform,
@@ -223,6 +227,7 @@ async def wire_workspace(
             reap_interval_s=settings.sandbox_session_reap_interval_s,
             max_machines=settings.sandbox_max_sessions,
             gate=gate,
+            writes=writes,
         )
         if settings.sandbox_enabled and settings.vm_enabled
         else None
@@ -287,16 +292,7 @@ async def wire_workspace(
     agent_capabilities.add(state.egress)
     # The file and shell tools record which standing-instruction files a command left, and
     # the instruction readers set those versions aside.
-    agent_capabilities.add(
-        StandingChanges(
-            engine,
-            machine_up=(
-                (lambda key: machines.running(key) or machines.may_still_run(key))
-                if machines is not None
-                else None
-            ),
-        )
-    )
+    agent_capabilities.add(StandingChanges(engine, writes))
     # Recall and memory tools keep private threads out unless the area is open and the
     # operator approves.
     agent_capabilities.add(state.private_area)

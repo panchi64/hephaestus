@@ -21,7 +21,7 @@ from services.home.paths import SESSION, Place
 from services.home.table import RunHome
 from services.home.workspace import machine_spec
 from services.projects.repo import common_dir
-from services.vm import ConversationMachines, GuestImage, Platform
+from services.vm import ConversationMachines, GuestImage, GuestWrites, Platform
 
 _IMAGES = os.environ.get("HEPHAESTUS_VM_LIVE_IMAGES")
 _IMAGE = GuestImage(Path(_IMAGES)).path if _IMAGES else None
@@ -134,14 +134,85 @@ async def test_git_reads_in_every_kind_of_repository(
     assert "init" in _ok(await _sh(machines, home, place, "git log --oneline -1"))
 
 
-async def test_git_does_not_write_a_worktree_the_platform_commits(
+async def test_a_worktree_commits_but_cannot_touch_what_host_git_runs(
     machines: ConversationMachines, tmp_path: Path
 ):
     home = _home(tmp_path)
     commit = "echo b >> a.txt && git -c user.name=t -c user.email=t@t commit -qam t"
-    result = await _sh(machines, home, WORKTREE, commit)
-    assert result.exit_code != 0
-    assert "Read-only file system" in result.stderr
+    _ = _ok(await _sh(machines, home, WORKTREE, commit))
+    mount = home.mount(WORKTREE)
+    assert mount is not None and mount.git_dir is not None
+    # The backend's own git reads these during a snapshot or merge.
+    for planted in (
+        "git config core.fsmonitor 'touch /tmp/pwned'",
+        f"touch {mount.git_dir}/hooks/post-merge",
+        f"touch {mount.git_dir}/info/attributes",
+    ):
+        result = await _sh(machines, home, WORKTREE, planted)
+        assert result.exit_code != 0, planted
+        assert "Read-only file system" in result.stderr, planted
+
+
+async def test_the_write_watch_tells_the_machines_writes_from_the_operators(tmp_path: Path):
+    """What a process in the machine writes is reported; the operator's edits are not, and
+    the agent can neither stop the watch nor answer its barriers."""
+    assert _IMAGE is not None
+    platform = Platform(GuestImage(_IMAGE.parent.parent, override=_IMAGE))
+    await platform.start()
+    assert await platform.wait_ready(60.0), platform.failure
+    writes = GuestWrites()
+    pool = ConversationMachines(
+        platform,
+        prefix="heph-live-watch",
+        cpus=1,
+        memory_mb=1024,
+        idle_ttl_s=600.0,
+        reap_interval_s=600.0,
+        max_machines=1,
+        writes=writes,
+    )
+    home = _home(tmp_path)
+    mount = home.mount(SESSION)
+    assert mount is not None
+    root = mount.root
+    def wrote(name: str, since: int, until: int) -> bool | None:
+        inode = (root / name).stat().st_ino
+        return writes.wrote(root / name, since, until, inode=inode, replaced=False)
+
+    try:
+        _ = _ok(await _sh(pool, home, SESSION, "echo hi > mine.txt && ln mine.txt alias"))
+        start = await writes.settle()
+        made = "echo more >> alias && printf x > .t && mv .t moved"
+        _ = _ok(await _sh(pool, home, SESSION, made))
+        _ = (root / "theirs.txt").write_text("the operator's\n")
+        end = await writes.settle()
+
+        # The guest's inode is the host's, so a write through the link names the file.
+        assert wrote("mine.txt", start, end) is True
+        assert wrote("moved", start, end) is True
+        assert wrote("theirs.txt", start, end) is False
+
+        forged = await _sh(pool, home, SESSION, ": > /run/hephaestus/watch/b-999")
+        assert forged.exit_code != 0
+        stopped = await _sh(pool, home, SESSION, "pkill -KILL -u root")
+        assert stopped.exit_code != 0
+        _ = _ok(await _sh(pool, home, SESSION, "echo again >> mine.txt"))
+        assert wrote("mine.txt", end, await writes.settle()) is True
+    finally:
+        await pool.release_all()
+
+
+async def test_a_write_reaches_the_host_before_the_command_returns(
+    machines: ConversationMachines, tmp_path: Path
+):
+    """The write log is ordered against host reads only if the share caches no writes: a
+    write the watch reported must already show on the host."""
+    home = _home(tmp_path)
+    mount = home.mount(SESSION)
+    assert mount is not None
+    held = "exec 3>held.txt; printf 'abcdef' >&3; sleep 3 >/dev/null 2>&1 &"
+    _ = _ok(await _sh(machines, home, SESSION, held))
+    assert (mount.root / "held.txt").stat().st_size == 6
 
 
 async def test_the_agent_has_no_root(machines: ConversationMachines, tmp_path: Path):

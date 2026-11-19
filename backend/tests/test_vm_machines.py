@@ -22,12 +22,19 @@ from services.home.paths import SESSION, Place
 from services.home.table import RunHome
 from services.home.workspace import machine_spec
 from services.offline import OfflineModeService
-from services.vm import ConversationMachines, GuestImage, MachineUnavailableError, Platform
+from services.vm import (
+    ConversationMachines,
+    GuestImage,
+    GuestWrites,
+    MachineUnavailableError,
+    Platform,
+)
 from services.vm import machines as machines_module
 from services.vm.egress import EgressGate, UploadGrants
 from services.vm.guest import AS_AGENT, AgentBackend, GuestOwner, account_setup
-from services.vm.machines import Bind, MachineSpec, mount_specs
+from services.vm.machines import mount_specs
 from services.vm.services import public_cidrs
+from services.vm.spec import Bind, MachineSpec
 from tools import RunDeps
 from tools.home_workspace import allowed_hosts
 
@@ -67,6 +74,72 @@ async def _pool(
         max_machines=max_machines,
     )
     return pool, fake
+
+
+class TestTheWriteWatch:
+    """Each machine runs the write watch from boot to delete (``services/vm/guest_writes``)."""
+
+    async def _watched_pool(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> tuple[ConversationMachines, FakeSmol, GuestWrites]:
+        fake = install_fake_smol(monkeypatch)
+        writes = GuestWrites()
+        pool = ConversationMachines(
+            await ready_platform(tmp_path),
+            prefix="heph-test",
+            cpus=1,
+            memory_mb=256,
+            idle_ttl_s=3600.0,
+            reap_interval_s=3600.0,
+            max_machines=4,
+            writes=writes,
+        )
+        return pool, fake, writes
+
+    async def test_the_watch_runs_as_root_before_any_command(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        pool, fake, _ = await self._watched_pool(tmp_path, monkeypatch)
+        async with pool.use("conv-1", SPEC_A, working_dir="/home/agent/session"):
+            machine = fake.machines[0]
+            # Watching before the machine is handed out, so no command of the agent's
+            # runs unwatched.
+            assert machine.streamed == [
+                ["python3", "/opt/hephaestus/write_watch.py", "/home/agent/session"]
+            ]
+            watching = machine.options[-1]
+            assert watching is not None and watching.user == "0"
+        await pool.release_all()
+
+    async def test_the_agents_processes_stop_before_the_last_report_and_the_delete(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        pool, fake, writes = await self._watched_pool(tmp_path, monkeypatch)
+        await _touch_use(pool, "conv-1")
+        await pool.release("conv-1")
+
+        machine = fake.machines[0]
+        kill = next(i for i, c in enumerate(machine.commands) if "pkill -KILL -u agent" in c[-1])
+        barrier = next(
+            i for i, c in enumerate(machine.commands) if "/run/hephaestus/watch/b-" in c[-1]
+        )
+        assert kill < barrier and machine.deleted
+        start = await writes.settle()
+        after = await writes.settle()
+        assert writes.wrote(Path("/host/a/f"), start, after, inode=0, replaced=True) is False
+
+    async def test_a_machine_that_outlived_its_delete_makes_its_folders_unknown(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        pool, fake, writes = await self._watched_pool(tmp_path, monkeypatch)
+        await _touch_use(pool, "conv-1")
+        fake.machines[0].delete_error = smol.SmolError("INTERNAL", "busy")
+
+        await pool.release("conv-1")
+
+        start = await writes.settle()
+        after = await writes.settle()
+        assert writes.wrote(Path("/host/a/f"), start, after, inode=0, replaced=False) is None
 
 
 async def _touch_use(pool: ConversationMachines, key: str, spec: MachineSpec = SPEC_A) -> None:

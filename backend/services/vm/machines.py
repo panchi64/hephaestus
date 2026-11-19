@@ -31,7 +31,9 @@ from .allowlist import set_allowlist
 from .egress import EgressGate, EgressRules
 from .errors import MachineUnavailableError
 from .guest import GUEST_ENV, AgentBackend, GuestOwner, account_setup
+from .guest_writes import GuestWrites
 from .platform import Platform
+from .spec import MachineSpec
 from .target import LOCAL
 
 logger = logging.getLogger(__name__)
@@ -42,32 +44,6 @@ _SAFE = re.compile(r"[^a-z0-9-]")
 #: is told to retry rather than held behind the key's lock.
 _RESTART_WAIT_S = 60.0
 _SETUP_TIMEOUT_S = 30.0
-
-
-@dataclass(frozen=True, slots=True)
-class Bind:
-    """A host folder at ``target`` in the machine."""
-
-    source: str
-    target: str
-    read_only: bool
-
-
-@dataclass(frozen=True, slots=True)
-class MachineSpec:
-    """What a machine mounts and reaches; a change of anything but the hosts restarts it."""
-
-    binds: tuple[Bind, ...]
-    #: The hosts it may reach, or None for no network.
-    allow_hosts: tuple[str, ...] | None
-
-    def same_but_hosts(self, other: MachineSpec) -> bool:
-        """Whether only the allowlist differs, which a running machine can take live."""
-        return (
-            self.binds == other.binds
-            and self.allow_hosts is not None
-            and other.allow_hosts is not None
-        )
 
 
 def mount_specs(spec: MachineSpec) -> list[smol.MountSpec]:
@@ -112,10 +88,12 @@ class ConversationMachines:
         max_machines: int,
         owner: GuestOwner | None = None,
         gate: EgressGate | None = None,
+        writes: GuestWrites | None = None,
     ) -> None:
         self._platform: Platform = platform
         self._owner: GuestOwner = owner or GuestOwner.of_this_process()
         self._gate: EgressGate | None = gate
+        self._writes: GuestWrites | None = writes
         self._prefix: str = prefix
         self._cpus: int = cpus
         self._memory_mb: int = memory_mb
@@ -277,12 +255,18 @@ class ConversationMachines:
         return key in self._undeleted
 
     async def _end(self, key: str, slot: _Slot) -> None:
+        if self._writes is not None:
+            await self._writes.ending(key)
         try:
             _ = await slot.machine.delete()
             self._undeleted.discard(key)
+            deleted = True
         except smol.SmolError:
             self._undeleted.add(key)
+            deleted = False
             logger.warning("vm: could not delete the machine for %s", key, exc_info=True)
+        if self._writes is not None:
+            self._writes.ended(key, deleted=deleted)
         if self._gate is not None:
             await self._gate.close(key)
         for hook in self._end_hooks:
@@ -355,4 +339,7 @@ class ConversationMachines:
             if self._gate is not None:
                 await self._gate.close(key)
             raise MachineUnavailableError(f"the VM's agent account could not be made: {failure}")
+        if self._writes is not None:
+            # Before any command of the agent's runs, so none of its writes go unseen.
+            await self._writes.watch(key, machine, spec.binds)
         return machine

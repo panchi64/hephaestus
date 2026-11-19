@@ -16,7 +16,9 @@ import asyncio
 import os
 import stat
 from collections.abc import Iterable, Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import Literal, cast, override
 
@@ -45,6 +47,9 @@ _REASONS: dict[StandingKind, str] = {
 
 _SKILL_FILE = "SKILL.md"
 _NAMES = frozenset(name.casefold() for name in INSTRUCTION_FILENAMES)
+
+#: Tools whose writes happen inside the machine, where its own watch reports them.
+_MACHINE_TOOLS = "shell_"
 
 
 def own_place(home: RunHome, project_id: str | None) -> Place | None:
@@ -249,13 +254,14 @@ def _look(home: RunHome) -> tuple[_Watched, dict[Path, Signature]]:
     return watched, {path: _signature(path) for path in watched.paths}
 
 
-async def watch_standing(deps: RunDeps, *, in_call: bool) -> list[str]:
+async def watch_standing(deps: RunDeps) -> list[str]:
     """Record every standing file the agent may have changed since the workspace was last
     looked at, without an approved write; returns the home paths of those that now carry
     instructions set aside.
 
-    The agent may have written a change made during one of its calls (``in_call``) or
-    while its machine ran; any other change is the operator's."""
+    A change is the agent's when its machine reports writing it, or when one of its tools
+    that writes from the host ran since the last look (``StandingChanges.look``); any
+    other change is the operator's."""
     changes = deps.caps.get_optional(StandingChanges)
     if changes is None:
         return []
@@ -265,8 +271,7 @@ async def watch_standing(deps: RunDeps, *, in_call: bool) -> list[str]:
         return []
     if home is None:
         return []
-    watched, now = await asyncio.to_thread(_look, home)
-    changed = changes.look(deps.workspace_key, now, agent_could_write=in_call)
+    watched, changed = await changes.look(deps.workspace_key, partial(_look, home))
     noted: list[str] = []
     for host in changed:
         data = await asyncio.to_thread(_read, host)
@@ -295,14 +300,17 @@ class StandingWatch(WrapperToolset[RunDeps]):
         ctx: RunContext[RunDeps],
         tool: ToolsetTool[RunDeps],
     ) -> object:
+        # What changed since the last call is attributed before this one can add to it.
+        before = await watch_standing(ctx.deps)
         changes = ctx.deps.caps.get_optional(StandingChanges)
-        before: list[str] = []
-        if changes is not None and not changes.machine_up(ctx.deps.workspace_key):
-            # With the machine down, what changed since the last call is the operator's;
-            # with it up, the look after the call counts the same change as the agent's.
-            before = await watch_standing(ctx.deps, in_call=False)
-        result = cast(object, await self.wrapped.call_tool(name, tool_args, ctx, tool))
-        noted = sorted({*before, *await watch_standing(ctx.deps, in_call=True)})
+        running = (
+            changes.host_call(ctx.deps.workspace_key)
+            if changes is not None and not name.startswith(_MACHINE_TOOLS)
+            else nullcontext()
+        )
+        async with running:
+            result = cast(object, await self.wrapped.call_tool(name, tool_args, ctx, tool))
+        noted = sorted({*before, *await watch_standing(ctx.deps)})
         if not noted:
             return result
         return _with_note(result, STANDING_CHANGED.format(files=", ".join(noted)))

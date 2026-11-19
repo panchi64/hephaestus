@@ -15,7 +15,10 @@ data to one, leaves the box. A grant applies to the running VM.
 
 from __future__ import annotations
 
+import asyncio
+import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import cast, override
 
 from pydantic_ai import (
@@ -36,9 +39,9 @@ from services.egress import EgressPolicy, normalise_domain
 from services.home.backend import Mount
 from services.home.checkpoints import Checkpoints
 from services.home.command_changes import (
+    Baseline,
     CommandBaselines,
     PlacedChange,
-    Trees,
     changes_since,
     render,
     snapshot,
@@ -48,6 +51,7 @@ from services.home.reads import FileReads, content_hash
 from services.home.workspace import HomeWorkspace
 from services.projects.worktree import WorktreeBusyError
 from services.vm.egress import EgressGate, UploadGrants
+from services.vm.guest_writes import GuestWrites
 
 from .deps import RunDeps
 from .failures import unavailable
@@ -190,7 +194,7 @@ class _Watch:
     store: Checkpoints
     mounts: tuple[Mount, ...]
     #: The snapshot this call's changes are read from; None to only start a baseline.
-    before: Trees | None
+    before: Baseline | None
 
 
 async def _watch(deps: RunDeps, name: str) -> _Watch | None:
@@ -209,38 +213,80 @@ async def _watch(deps: RunDeps, name: str) -> _Watch | None:
     mounts = tuple(home.mounts)
     baseline = baselines.get(deps.workspace_key)
     if name == "run_command":
-        return _Watch(store, mounts, await snapshot(store, mounts))
+        return _Watch(store, mounts, await _baseline(deps, store, mounts))
     if name == "start_command":
         if baseline is None:
-            baselines.set(deps.workspace_key, await snapshot(store, mounts))
+            baselines.set(deps.workspace_key, await _baseline(deps, store, mounts))
         return None
     return _Watch(store, mounts, baseline) if baseline is not None else None
 
 
+async def _baseline(deps: RunDeps, store: Checkpoints, mounts: tuple[Mount, ...]) -> Baseline:
+    writes = deps.caps.get_optional(GuestWrites)
+    # The number first: a machine write that lands during the snapshot counts as after it.
+    seq = writes.seq() if writes is not None else 0
+    return Baseline(await snapshot(store, mounts), seq)
+
+
 async def _changed(deps: RunDeps, name: str, watch: _Watch) -> str | None:
-    """The patch of what the call's command changed, leaving out files the agent's file
-    tools wrote meanwhile; each file it shows must be read again before an edit."""
+    """The patch of what the call's command changed: what a process in a machine wrote,
+    not what the operator or the agent's file tools changed meanwhile. Each file it shows
+    must be read again before an edit; the operator's changes reach the agent as a notice
+    of their own (``FileReads.outside_changes_notice``)."""
     if watch.before is None:
         return None
-    changes, after = await changes_since(watch.store, watch.mounts, watch.before)
+    writes = deps.caps.get_optional(GuestWrites)
+    # Taken before the snapshot: a write landing during it falls in the next window too.
+    start = writes.seq() if writes is not None else 0
+    changes, after = await changes_since(watch.store, watch.mounts, watch.before.trees)
     baselines = deps.caps.get_optional(CommandBaselines)
     if baselines is not None and (name != "run_command" or baselines.get(deps.workspace_key)):
         # A background command's changes made during this call are shown with it.
-        baselines.set(deps.workspace_key, after)
+        baselines.set(deps.workspace_key, Baseline(after, start))
     reads = deps.caps.get_optional(FileReads)
     key = reads_key(deps)
+    by_machine: dict[Path, bool | None] = {}
+    if writes is not None and changes:
+        # Settled after the snapshot, so every machine write the snapshot saw is in the log.
+        settled = await writes.settle()
+        inodes = await asyncio.to_thread(_inodes, [c.host for c in changes])
+        by_machine = {
+            c.host: writes.wrote(
+                c.host,
+                watch.before.seq,
+                settled,
+                inode=inodes[c.host],
+                # Made, deleted, or a link on either side: a re-pointed name.
+                replaced=c.change.before is None or c.change.after is None,
+            )
+            for c in changes
+        }
+
+    def a_commands(placed: PlacedChange) -> bool:
+        return by_machine.get(placed.host) is not False
 
     def written_by_a_file_tool(placed: PlacedChange) -> bool:
         seen = reads.last(key, placed.host) if reads is not None else None
         after_bytes = placed.change.after
-        return seen is not None and after_bytes is not None and seen.hash == content_hash(
-            after_bytes
+        return (
+            seen is not None and after_bytes is not None and seen.hash == content_hash(after_bytes)
         )
 
-    shown = [c for c in changes if not written_by_a_file_tool(c)]
+    shown = [c for c in changes if a_commands(c) and not written_by_a_file_tool(c)]
     if reads is not None:
         reads.changed_by_agent(key, (c.host for c in shown))
     return render(shown)
+
+
+def _inodes(hosts: list[Path]) -> dict[Path, int]:
+    """Each file's inode, 0 for one that is gone."""
+    found: dict[Path, int] = {}
+    for host in hosts:
+        try:
+            found[host] = os.stat(host).st_ino
+        except OSError:
+            found[host] = 0
+    return found
 
 
 async def _checkpoint_home(deps: RunDeps) -> None:

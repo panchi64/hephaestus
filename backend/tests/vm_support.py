@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from pathlib import Path
 from typing import final, override
 
 import pytest
 import smol
 
+from services.vm.guest_writes import Guest, GuestWrites
 from services.vm.image import GuestImage
 from services.vm.platform import Platform
+from services.vm.spec import Bind
 
 
 @final
@@ -25,6 +30,9 @@ class FakeMachine(smol.AsyncMachine):
         self.exit_code: int = 0
         self.written: dict[str, str | bytes] = {}
         self.published: list[int] = []
+        self.delete_error: smol.SmolError | None = None
+        self.streamed: list[list[str]] = []
+        self._watch_lines: asyncio.Queue[str] = asyncio.Queue()
 
     @property
     @override
@@ -42,7 +50,20 @@ class FakeMachine(smol.AsyncMachine):
     ) -> smol.ExecResult:
         self.commands.append(command)
         self.options.append(opts)
+        if command[-1].startswith(": > /run/hephaestus/watch/b-"):
+            number = int(command[-1].rsplit("b-", 1)[1])
+            self._watch_lines.put_nowait(json.dumps({"barrier": number, "open": []}))
         return smol.ExecResult(exit_code=self.exit_code, stdout="", stderr="")
+
+    @override
+    async def exec_stream(
+        self, command: list[str], opts: smol.ExecOptions | None = None
+    ) -> AsyncIterator[dict[str, object]]:
+        """The write watch: ready at once, then each barrier answered in order."""
+        self.streamed.append(command)
+        yield {"kind": "stdout", "data": json.dumps({"ready": True}) + "\n"}
+        while True:
+            yield {"kind": "stdout", "data": await self._watch_lines.get() + "\n"}
 
     @override
     async def write_file(self, path: str, data: bytes | str, mode: int | None = None) -> None:
@@ -63,6 +84,8 @@ class FakeMachine(smol.AsyncMachine):
     async def delete(
         self, include_usage: bool = False, drain_secs: float | None = None
     ) -> smol.MachineUsageReport | None:
+        if self.delete_error is not None:
+            raise self.delete_error
         self.deleted = True
         return None
 
@@ -115,6 +138,71 @@ def install_fake_smol(monkeypatch: pytest.MonkeyPatch) -> FakeSmol:
     monkeypatch.setattr(smol.AsyncMachine, "list", fake.list)
     monkeypatch.setattr(smol, "local_availability", lambda: (True, "", ""))
     return fake
+
+
+@final
+class FakeGuest(Guest):
+    """A machine's write watch, scripted: :meth:`wrote` reports a write the way the guest
+    watch would, and a barrier is answered after everything reported before it."""
+
+    def __init__(self, *, starts: bool = True, ends: bool = False) -> None:
+        self._out: asyncio.Queue[str] = asyncio.Queue()
+        #: False for a machine whose watch never reports ready (an image without it).
+        self.starts: bool = starts
+        #: True for a watch that exits at once (fanotify unavailable, say).
+        self.ends: bool = ends
+        self.barrier_ok: bool = True
+        #: False for agent processes that keep coming back.
+        self.kill_ok: bool = True
+        self.killed: list[list[str]] = []
+        #: Runs before a barrier is answered, as a write racing it would.
+        self.before_barrier: list[Callable[[], Awaitable[None]]] = []
+
+    def wrote(self, guest_path: str, inode: int = 0) -> None:
+        self.emit(json.dumps({"w": guest_path, "ino": inode}) + "\n")
+
+    def lose_track(self) -> None:
+        self.emit(json.dumps({"lost": "the write queue overflowed"}) + "\n")
+
+    def emit(self, piece: str) -> None:
+        """Put raw output on the stream, as the guest's pipe hands it over: a piece may
+        hold part of a line, or several."""
+        self._out.put_nowait(piece)
+
+    @override
+    async def exec(
+        self, command: list[str], opts: smol.ExecOptions | None = None
+    ) -> smol.ExecResult:
+        script = command[-1]
+        if script.startswith(": > /run/hephaestus/watch/b-") and self.barrier_ok:
+            for hook in self.before_barrier:
+                await hook()
+            number = int(script.rsplit("b-", 1)[1])
+            self.emit(json.dumps({"barrier": number, "open": []}) + "\n")
+        elif "pkill" in script:
+            self.killed.append(command)
+            return smol.ExecResult(exit_code=0 if self.kill_ok else 1, stdout="", stderr="")
+        return smol.ExecResult(exit_code=0, stdout="", stderr="")
+
+    @override
+    async def exec_stream(
+        self, command: list[str], opts: smol.ExecOptions | None = None
+    ) -> AsyncIterator[dict[str, object]]:
+        if self.ends:
+            return
+        if self.starts:
+            yield {"kind": "stdout", "data": json.dumps({"ready": True}) + "\n"}
+        while True:
+            yield {"kind": "stdout", "data": await self._out.get()}
+
+
+async def watched(
+    writes: GuestWrites, key: str, binds: Iterable[Bind], guest: FakeGuest | None = None
+) -> FakeGuest:
+    """``guest`` (a new one by default) running as ``key``'s machine, its watch ready."""
+    guest = guest or FakeGuest()
+    await writes.watch(key, guest, binds)
+    return guest
 
 
 async def ready_platform(tmp_path: Path) -> Platform:

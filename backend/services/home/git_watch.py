@@ -27,7 +27,8 @@ from watchfiles import Change, awatch
 
 from core.tasks import STOP_TIMEOUT_S, cancel_and_wait
 from services.projects.own_git import OWN_GITS
-from services.vm.machines import ConversationMachines, MachineSpec
+from services.vm.machines import ConversationMachines
+from services.vm.spec import MachineSpec
 
 from .paths import HOME
 from .within import (

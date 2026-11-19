@@ -24,10 +24,14 @@ from services.home.paths import SESSION
 from services.home.reads import FileReads, content_hash
 from services.home.table import RunHome
 from services.vm.egress import EgressGate, Stopped, UploadGrants
+from services.vm.guest_writes import GuestWrites
+from services.vm.spec import Bind
 from tools import RunDeps
 from tools import shell as shell_module
 from tools.shell import ShellCategory
 from tools.workspace import NOT_IN_VM
+
+from .vm_support import watched
 
 
 def _deps(caps: ServiceContainer | None = None) -> RunDeps:
@@ -57,6 +61,7 @@ async def _call(
 @pytest.fixture
 def vm(monkeypatch: pytest.MonkeyPatch) -> None:
     """Let a local workspace stand in for the conversation's VM."""
+
     def anywhere(_ctx: RunContext[RunDeps]) -> bool:
         return True
 
@@ -111,6 +116,45 @@ async def test_a_commands_file_changes_ride_its_result_as_one_patch(tmp_path: Pa
     assert "diff --git a/session/keep.txt b/session/keep.txt" in diff and "+two" in diff
     assert "+++ /dev/null" in diff and "-bye" in diff
     assert "--- /dev/null" in diff and "+hi" in diff
+
+
+@pytest.mark.usefixtures("vm")
+async def test_the_operators_edit_during_a_command_is_not_the_commands(tmp_path: Path):
+    deps, folder, reads = _watched(tmp_path)
+    writes = GuestWrites()
+    deps.caps.add(writes)
+    guest = await watched(writes, "k", (Bind(str(folder), "/home/agent/session", False),))
+    _ = (folder / "theirs.txt").write_text("one\n")
+    reads.saw(
+        "conv-1",
+        folder,
+        "theirs.txt",
+        "/home/agent/session/theirs.txt",
+        content_hash(b"one\n"),
+        seq=writes.seq(),
+    )
+
+    async def meanwhile() -> None:
+        await asyncio.sleep(0.2)
+        _ = (folder / "theirs.txt").write_text("the operator's\n")
+        # What the machine's watch reports for the command's own write.
+        guest.wrote("/home/agent/session/mine.txt")
+
+    side = asyncio.create_task(meanwhile())
+    out = await _call(
+        ShellCategory(),
+        _ctx(deps, folder),
+        "run_command",
+        {"command": "sleep 0.5 && echo hi > mine.txt"},
+    )
+    await side
+
+    assert isinstance(out, ToolReturn)
+    diff = cast(dict[str, str], out.metadata)[FILE_DIFF_KEY]
+    assert "mine.txt" in diff and "theirs.txt" not in diff
+    notice = await reads.outside_changes_notice("conv-1", writes)
+    assert notice is not None and notice.startswith("The operator changed")
+    assert "theirs.txt" in notice
 
 
 @pytest.mark.usefixtures("vm")

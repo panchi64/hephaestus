@@ -22,7 +22,7 @@ from services.home.git_watch import (
 )
 from services.projects.own_git import OWN_GITS, OwnGits
 from services.projects.repo import common_dir, run_git
-from services.vm.machines import Bind, MachineSpec
+from services.vm.spec import Bind, MachineSpec
 
 ROOT = Path("/host/app")
 

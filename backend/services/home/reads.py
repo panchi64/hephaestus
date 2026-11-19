@@ -24,6 +24,7 @@ from enum import Enum
 from pathlib import Path
 
 from services.revisions import unified_patch
+from services.vm.guest_writes import GuestWrites
 
 from .within import read_within
 
@@ -35,6 +36,22 @@ _MAX_KEPT_BYTES = 256_000
 #: The most of one file's diff, and of all of them, a notice carries.
 _NOTICE_FILE_CHARS = 4_000
 _NOTICE_CHARS = 12_000
+
+#: Each group's heading, by whether a process in a machine wrote it (None: can't tell).
+_CHANGED_BY: dict[bool | None, str] = {
+    False: (
+        "The operator changed files you read since you last saw them. Work from these "
+        + "versions."
+    ),
+    True: (
+        "Processes you started on the machine changed files you read since you last saw "
+        + "them. Work from these versions."
+    ),
+    None: (
+        "Files you read were changed since you last saw them, by the operator or by a "
+        + "process you started. Work from these versions."
+    ),
+}
 
 
 def content_hash(data: bytes) -> str:
@@ -55,6 +72,11 @@ class Seen:
     size: int
     #: Changed since in a way the agent hasn't seen; it reads it again before editing.
     stale: bool = False
+    #: The file it was, so a name pointed at another file is told from an edit.
+    inode: int = 0
+    #: The machines' write log number taken before it was read
+    #: (``services/vm/guest_writes.py``).
+    seq: int = 0
 
 
 class FileReads:
@@ -63,17 +85,20 @@ class FileReads:
     def __init__(self) -> None:
         self._by_key: OrderedDict[str, OrderedDict[Path, Seen]] = OrderedDict()
 
-    def saw(self, key: str, root: Path, rel: str, path: str, reported: str) -> None:
+    def saw(
+        self, key: str, root: Path, rel: str, path: str, reported: str, *, seq: int = 0
+    ) -> None:
         """Record that the agent now knows ``rel`` under ``root`` (``path`` in its home) as
-        the version whose hash a tool ``reported``. Left unrecorded when the file there
-        now is another, or is reached through a link, so it is read again."""
+        the version whose hash a tool ``reported``, as of write log number ``seq``. Left
+        unrecorded when the file there now is another, or is reached through a link, so
+        it is read again."""
         found = read_within(root, rel)
         if found is None or content_hash(found[0]) != reported:
             return
         data = found[0]
         files = self._files(key)
         host = root / rel
-        files[host] = self._seen(path, root, rel, data, found[1])
+        files[host] = self._seen(path, root, rel, data, found[1], seq)
         files.move_to_end(host)
         while len(files) > _MAX_FILES:
             _ = files.popitem(last=False)
@@ -92,55 +117,73 @@ class FileReads:
             if seen is not None:
                 files[host] = _stale(seen)
 
-    async def outside_changes_notice(self, key: str) -> str | None:
-        """A notice of the files the agent read that someone else changed since, each with
-        its diff, or None for none.
+    async def outside_changes_notice(
+        self, key: str, writes: GuestWrites | None = None
+    ) -> str | None:
+        """A notice of the files the agent read that changed since without it, each with its
+        diff, grouped by who changed it, or None for none.
 
+        A file a machine's process wrote is the agent's own background work; one no
+        machine wrote is the operator's; one ``writes`` can't vouch for (or every one,
+        without ``writes``) is named as either.
         Each is recorded afresh so it is reported once. One whose whole diff the notice
         shows may then be edited; any other must be read again first.
         """
         files = self._by_key.get(key)
         if not files:
             return None
-        lines: list[str] = []
-        budget = _NOTICE_CHARS
+        # Taken before the reads: a write landing during them falls in the next window too.
+        start = writes.seq() if writes is not None else 0
+        found: list[tuple[Path, Seen, _Now | tuple[bytes, os.stat_result]]] = []
         for host, seen in list(files.items()):
             if seen.stale:
                 continue
             now = await asyncio.to_thread(_current, seen)
-            if now is _Now.UNCHANGED:
-                continue
+            if now is not _Now.UNCHANGED:
+                found.append((host, seen, now))
+        if not found:
+            return None
+        # Read after the files, so every write a machine made before they were read is in.
+        settled = await writes.settle() if writes is not None else 0
+        # The operator's changes lead.
+        groups: dict[bool | None, list[str]] = {False: [], True: [], None: []}
+        budget = _NOTICE_CHARS
+        for host, seen, now in found:
+            inode = now[1].st_ino if isinstance(now, tuple) else 0
+            by_machine = (
+                writes.wrote(host, seen.seq, settled, inode=inode, replaced=inode != seen.inode)
+                if writes is not None
+                else None
+            )
+            line: str | None
             if now is _Now.GONE:
                 del files[host]
-                lines.append(f"{seen.path} was deleted.")
-                continue
-            if now is _Now.UNREADABLE:
+                line = f"{seen.path} was deleted."
+            elif isinstance(now, _Now):
                 files[host] = _stale(seen)
-                lines.append(f"{seen.path} changed; read it again before editing it.")
-                continue
-            data, info = now
-            fresh = self._seen(seen.path, seen.root, seen.rel, data, info)
-            if fresh.hash == seen.hash:
-                files[host] = fresh
-                continue
-            patch = unified_patch(seen.path, seen.text, data) if seen.text is not None else None
-            shown = patch is not None and len(patch) <= min(budget, _NOTICE_FILE_CHARS)
-            files[host] = fresh if shown else _stale(fresh)
-            if shown and patch is not None:
-                budget -= len(patch)
-                lines.append(f"{seen.path}:\n```diff\n{patch.rstrip()}\n```")
+                line = f"{seen.path} changed; read it again before editing it."
             else:
-                lines.append(f"{seen.path} changed; read it again before editing it.")
-        if not lines:
-            return None
-        lead = (
-            "Files you read were changed by someone else (the operator, or a process running "
-            + "beside you) since you last saw them. Work from these versions."
-        )
-        return "\n\n".join((lead, *lines))
+                data, info = now
+                fresh = self._seen(seen.path, seen.root, seen.rel, data, info, start)
+                if fresh.hash == seen.hash:
+                    files[host] = fresh
+                    continue
+                patch = unified_patch(seen.path, seen.text, data) if seen.text else None
+                shown = patch is not None and len(patch) <= min(budget, _NOTICE_FILE_CHARS)
+                files[host] = fresh if shown else _stale(fresh)
+                if shown and patch is not None:
+                    budget -= len(patch)
+                    line = f"{seen.path}:\n```diff\n{patch.rstrip()}\n```"
+                else:
+                    line = f"{seen.path} changed; read it again before editing it."
+            groups[by_machine].append(line)
+        sections = [
+            "\n\n".join((_CHANGED_BY[who], *lines)) for who, lines in groups.items() if lines
+        ]
+        return "\n\n".join(sections) if sections else None
 
     @staticmethod
-    def _seen(path: str, root: Path, rel: str, data: bytes, info: os.stat_result) -> Seen:
+    def _seen(path: str, root: Path, rel: str, data: bytes, info: os.stat_result, seq: int) -> Seen:
         return Seen(
             path=path,
             root=root,
@@ -149,6 +192,8 @@ class FileReads:
             text=data if len(data) <= _MAX_KEPT_BYTES else None,
             mtime_ns=info.st_mtime_ns,
             size=info.st_size,
+            inode=info.st_ino,
+            seq=seq,
         )
 
     def _files(self, key: str) -> OrderedDict[Path, Seen]:

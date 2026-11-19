@@ -30,7 +30,7 @@ from services.artifacts import ArtifactStore
 from services.home.scratch import ScratchDirs
 from services.vm import PreviewHandle, Previews, VMError
 from services.vm.egress import EgressRules
-from services.vm.machines import MachineSpec
+from services.vm.spec import MachineSpec
 from services.workspace_history import (
     SnapshotView,
     WorkspaceHistoryStore,

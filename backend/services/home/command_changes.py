@@ -45,20 +45,29 @@ class PlacedChange:
     change: FileChange
 
 
+@dataclass(frozen=True, slots=True)
+class Baseline:
+    """The writable places as they were, and the machines' write log number then
+    (``services/vm/guest_writes.py``)."""
+
+    trees: Trees
+    seq: int
+
+
 @dataclass
 class CommandBaselines:
     """Each workspace's snapshot from before its background commands' unread changes."""
 
-    _trees: dict[str, Trees] = field(default_factory=dict[str, Trees])
+    _baselines: dict[str, Baseline] = field(default_factory=dict[str, Baseline])
 
-    def get(self, key: str) -> Trees | None:
-        return self._trees.get(key)
+    def get(self, key: str) -> Baseline | None:
+        return self._baselines.get(key)
 
-    def set(self, key: str, trees: Trees) -> None:
-        self._trees[key] = trees
+    def set(self, key: str, baseline: Baseline) -> None:
+        self._baselines[key] = baseline
 
     def drop(self, key: str) -> None:
-        _ = self._trees.pop(key, None)
+        _ = self._baselines.pop(key, None)
 
 
 def store_key(store: Checkpoints, mount: Mount) -> str:

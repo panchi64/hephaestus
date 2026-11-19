@@ -15,7 +15,11 @@ from core.container import ServiceContainer
 from runs import RunRegistry
 from services.home.reads import FileReads, content_hash
 from services.home.within import read_within
+from services.vm.guest_writes import GuestWrites
+from services.vm.spec import Bind
 from tools import RunDeps
+
+from .vm_support import watched
 
 
 def _seen(tmp_path: Path, text: str) -> tuple[FileReads, Path]:
@@ -169,3 +173,36 @@ async def test_a_file_the_agents_command_changed_raises_no_notice(tmp_path: Path
     _touch_later(target, "two\n")
 
     assert await reads.outside_changes_notice("c") is None
+
+
+async def test_the_notice_says_who_changed_each_file(tmp_path: Path):
+    writes = GuestWrites()
+    guest = await watched(writes, "k", (Bind(str(tmp_path), "/home/agent/session", False),))
+    reads = FileReads()
+    for name in ("theirs.txt", "mine.txt"):
+        _ = (tmp_path / name).write_text("one\n")
+        reads.saw(
+            "c",
+            tmp_path,
+            name,
+            f"/home/agent/session/{name}",
+            content_hash(b"one\n"),
+            seq=writes.seq(),
+        )
+
+    _touch_later(tmp_path / "theirs.txt", "the operator's\n")
+    _touch_later(tmp_path / "mine.txt", "a background job's\n")
+    guest.wrote("/home/agent/session/mine.txt")
+    notice = await reads.outside_changes_notice("c", writes)
+
+    assert notice is not None
+    operator, _, processes = notice.partition("Processes you started")
+    assert operator.startswith("The operator changed") and "theirs.txt" in operator
+    assert "mine.txt" in processes and "theirs.txt" not in processes
+
+
+async def test_without_the_write_log_the_notice_names_either(tmp_path: Path):
+    reads, target = _seen(tmp_path, "one\n")
+    _touch_later(target, "two\n")
+    notice = await reads.outside_changes_notice("c")
+    assert notice is not None and "by the operator or by a process you started" in notice

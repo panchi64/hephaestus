@@ -3,8 +3,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import AsyncGenerator, Callable, Iterable, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -14,6 +16,7 @@ from sqlmodel import Session, col, select
 from core.db import in_session, upsert
 from models._fields import utcnow
 from models.standing_change import StandingChange
+from services.vm.guest_writes import GuestWrites
 
 #: What a file looked like to ``os.stat``: inode, size and modification time, or None when
 #: it was not there. A changed signature is a changed file, through any name or link.
@@ -28,28 +31,35 @@ def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _inode(signature: Signature) -> int:
+    return signature[0] if signature is not None else 0
+
+
 @dataclass(frozen=True, slots=True)
 class _Look:
     signatures: dict[Path, Signature]
-    #: The workspace's machine was running when this look was taken.
-    machine_up: bool
+    #: The machines' write log number taken just before this look's read.
+    seq: int
 
 
 class StandingChanges:
     """Records what the agent left in standing-instruction files without an approval, and
     forgets it once an approved write replaces it."""
 
-    def __init__(self, engine: Engine, *, machine_up: Callable[[str], bool] | None = None) -> None:
-        """``machine_up`` says whether a workspace's machine may be running; without one
-        (no VM), nothing of the agent's runs between its calls."""
+    def __init__(self, engine: Engine, writes: GuestWrites) -> None:
         self._engine: Engine = engine
-        self._machine_up: Callable[[str], bool] = machine_up or (lambda _key: False)
+        self._writes: GuestWrites = writes
         # The digest of the last approved write to each file. In memory: it only has to
         # outlive the call that made the write, so the run's next look doesn't record it.
         self._approved: dict[Path, str] = {}
         # The last look at each workspace's files, oldest first; kept across turns, so a
         # process a turn left running is still caught by the next one.
         self._seen: dict[str, _Look] = {}
+        self._locks: dict[str, asyncio.Lock] = {}
+        #: Host-side tool calls running in each workspace, and the workspaces where one
+        #: ended since the last look.
+        self._host_calls: dict[str, int] = {}
+        self._host_called: set[str] = set()
 
     async def mark(self, host: Path, data: bytes) -> None:
         """``host`` now holds ``data``, which the agent left there unapproved."""
@@ -91,29 +101,73 @@ class StandingChanges:
 
         return await in_session(self._engine, work)
 
-    def look(
-        self, workspace: str, now: Mapping[Path, Signature], *, agent_could_write: bool
-    ) -> list[Path]:
-        """The files that changed since the last look at ``workspace``'s files while
-        something of the agent's could have written them; anything else that changed is
-        the operator's, and becomes the baseline unrecorded.
+    @asynccontextmanager
+    async def host_call(self, workspace: str) -> AsyncGenerator[None]:
+        """One of the agent's tools that writes from the host, not its machine, runs in
+        ``workspace``: whatever changes while it runs may be its."""
+        self._host_calls[workspace] = self._host_calls.get(workspace, 0) + 1
+        try:
+            yield
+        finally:
+            self._host_calls[workspace] -= 1
+            if not self._host_calls[workspace]:
+                del self._host_calls[workspace]
+            # Until a look starts after this, whatever that look finds changed may be its.
+            self._host_called.add(workspace)
 
-        ``agent_could_write`` covers the time since this look's predecessor up to now; the
-        machine running at that earlier look also counts, since what it ran kept going."""
-        before = self._seen.pop(workspace, None)
-        self._seen[workspace] = _Look(dict(now), machine_up=self._machine_up(workspace))
-        if len(self._seen) > _WORKSPACES_KEPT:
-            # The oldest workspace's next look becomes a fresh baseline.
-            del self._seen[next(iter(self._seen))]
-        if before is None or not (agent_could_write or before.machine_up):
-            return []
-        mine = before.signatures
-        return [path for path in {*mine, *now} if mine.get(path) != now.get(path)]
+    async def look[T](
+        self, workspace: str, read: Callable[[], tuple[T, Mapping[Path, Signature]]]
+    ) -> tuple[T, list[Path]]:
+        """Read ``workspace``'s standing files with ``read`` (in a worker thread) and
+        return what it found beside the files that changed since the last look and that
+        the agent wrote; what the operator changed becomes the baseline unrecorded.
 
-    def machine_up(self, workspace: str) -> bool:
-        """Whether ``workspace``'s machine is running, so a process the agent left there
-        may still be writing."""
-        return self._machine_up(workspace)
+        The agent wrote a change when its machine reports the write, or when one of its
+        :meth:`host_call` tools ran at any time between the two looks. A change the
+        machines' watch can't vouch for counts as the agent's.
+
+        Looks at one workspace take turns, each from its read to its baseline, so no two
+        compare against the same baseline or leave an older one behind."""
+        async with self._locks.setdefault(workspace, asyncio.Lock()):
+            writes = self._writes
+            host_call = workspace in self._host_calls or workspace in self._host_called
+            self._host_called.discard(workspace)
+            # Taken before the read: a write landing during it falls in the next window too.
+            start = writes.seq()
+            found, now = await asyncio.to_thread(read)
+            before = self._seen.pop(workspace, None)
+            self._seen[workspace] = _Look(dict(now), start)
+            self._forget_oldest()
+            if before is None:
+                return found, []
+            mine = before.signatures
+            changed = [path for path in {*mine, *now} if mine.get(path) != now.get(path)]
+            if not changed or host_call:
+                return found, changed
+            # Settled after the read, so every machine write the read saw is in the log.
+            settled = await writes.settle()
+            return found, [
+                path
+                for path in changed
+                if writes.wrote(
+                    path,
+                    before.seq,
+                    settled,
+                    inode=_inode(now.get(path)),
+                    replaced=_inode(mine.get(path)) != _inode(now.get(path)),
+                )
+                is not False
+            ]
+
+    def _forget_oldest(self) -> None:
+        """Past the limit, the oldest workspace's next look becomes a fresh baseline."""
+        while len(self._seen) > _WORKSPACES_KEPT:
+            oldest = next(iter(self._seen))
+            del self._seen[oldest]
+            self._host_called.discard(oldest)
+            lock = self._locks.get(oldest)
+            if lock is not None and not lock.locked():
+                del self._locks[oldest]
 
     async def _clear(self, hosts: Iterable[Path]) -> None:
         paths = [str(host) for host in hosts]

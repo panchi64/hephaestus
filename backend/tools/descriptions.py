@@ -23,8 +23,9 @@ TOOL_TEXT: Mapping[str, str] = {
 Runs a shell command in your computer, a Linux VM, and returns its output and exit code.
 
 Your projects and worktrees are mounted live: a file you change here is the operator's \
-file, and they see it in their editor as it lands. Their edits reach you the same way, \
-and file watchers (dev servers, test runners) see them. These folders are \
+file, and they see it in their editor as it lands. Their edits reach the files here as \
+they land, though a file watcher in the VM (a dev server, a test runner) can miss them; \
+one that polls sees them. These folders are \
 case-insensitive, like the operator's Mac: `Readme.md` and `README.md` are one file. \
 The working directory carries over between the commands of a turn, so `cd` into a \
 project once. Environment variables and shell state do not; set them in the same \

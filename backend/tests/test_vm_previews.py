@@ -9,8 +9,8 @@ import pytest
 from core import net
 from services.vm import ConversationMachines
 from services.vm.guest import GUEST_USER
-from services.vm.machines import Bind, MachineSpec
 from services.vm.previews import Previews
+from services.vm.spec import Bind, MachineSpec
 
 from .vm_support import FakeSmol, install_fake_smol, ready_platform
 

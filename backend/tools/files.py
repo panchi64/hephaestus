@@ -60,6 +60,7 @@ from services.plan_file import PLAN_PATH
 from services.projects.worktree import WorktreeBusyError
 from services.revisions import unified_patch
 from services.sandbox.staging import STAGE_DIR
+from services.vm.guest_writes import GuestWrites
 
 from .briefing import with_brief
 from .deps import RunDeps
@@ -217,13 +218,16 @@ class _HomeFiles(WrapperToolset[RunDeps]):
             with suppress(OSError, ValueError):
                 await home.backend.make_dir(parent)
         inward = replace(attributable(ctx, f"files_{name}"), workspace=Workspace(home.backend))
+        writes = ctx.deps.caps.get_optional(GuestWrites)
+        # Taken before the read: a machine's write landing during it counts as after it.
+        seq = writes.seq() if writes is not None else 0
         result = cast(object, await super().call_tool(name, tool_args, inward, tool))
         if isinstance(result, str) and result.startswith(_NOT_FOUND):
             # The harness returns a missing path as a successful result. A miss is an
             # answer, so it fails the call without spending a retry.
             raise failed(f"no such file: {path}", hints=["list its folder to see what is there"])
         if reads is not None and where is not None and isinstance(path, str):
-            await _record_seen(reads, reads_key(ctx.deps), *where, path, result)
+            await _record_seen(reads, reads_key(ctx.deps), *where, path, result, seq)
         if log is not None and located is not None:
             await log.after(located[0], [located[1]])
         if standing is not None and located is not None:
@@ -350,9 +354,10 @@ async def _unseen(reads: FileReads, key: str, root: Path, rel: str, path: str) -
 
 
 async def _record_seen(
-    reads: FileReads, key: str, root: Path, rel: str, path: str, result: object
+    reads: FileReads, key: str, root: Path, rel: str, path: str, result: object, seq: int
 ) -> None:
-    """Record the version a successful read, write or edit left the agent knowing."""
+    """Record the version a successful read, write or edit left the agent knowing, as of
+    the machines' write log number ``seq``."""
     first = result
     if isinstance(result, list):
         parts = cast(list[object], result)
@@ -361,7 +366,7 @@ async def _record_seen(
         return
     found = _REPORTED_HASH.search(first.split("\n", 1)[0])
     if found is not None:
-        await asyncio.to_thread(reads.saw, key, root, rel, path, found.group(1))
+        await asyncio.to_thread(reads.saw, key, root, rel, path, found.group(1), seq=seq)
 
 
 async def _in_home_terms(

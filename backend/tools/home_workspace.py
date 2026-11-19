@@ -22,7 +22,8 @@ from services.library import LibraryFolders
 from services.offline import OfflineModeService
 from services.projects.worktree import WorktreeBusyError
 from services.vm.egress import EgressRules
-from services.vm.machines import ConversationMachines, MachineSpec
+from services.vm.machines import ConversationMachines
+from services.vm.spec import MachineSpec
 
 from .deps import RunDeps
 from .failures import WorkspaceFailure
