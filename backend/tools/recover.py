@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import cast, override
 
 from pydantic import JsonValue
@@ -37,7 +37,7 @@ from core.diagnostics import PLATFORM_CODE, UNAVAILABLE_CODE, render_tool_error
 from core.exceptions import HephaestusError
 
 from .deps import RunDeps
-from .failures import WorkspaceFailure
+from .failures import WorkspaceFailure, withdrawn
 from .spill import spill_large
 
 logger = logging.getLogger(__name__)
@@ -160,12 +160,40 @@ class RecoveringToolset(WrapperToolset[RunDeps]):
 @dataclass
 class TolerantTools(WrapperToolset[RunDeps]):
     """One category whose tool listing may fail (an MCP server that went down) without
-    ending the run: it offers no tools for that step instead."""
+    ending the run. The turn keeps the tools it was last offered, and a call to one fails as
+    withdrawn: a tool missing from the list would read to the model as a name it got wrong.
+
+    The state is per instance because the stack is built for each turn (``agent/engine.py``
+    ``turn_agent``)."""
+
+    #: The prefix the model sees this category's tools under.
+    category: str = ""
+    _offered: dict[str, ToolsetTool[RunDeps]] = field(
+        default_factory=dict[str, ToolsetTool[RunDeps]], init=False
+    )
+    _gone: bool = field(default=False, init=False)
 
     @override
     async def get_tools(self, ctx: RunContext[RunDeps]) -> dict[str, ToolsetTool[RunDeps]]:
         try:
-            return await self.wrapped.get_tools(ctx)
+            tools = await self.wrapped.get_tools(ctx)
         except Exception:
             logger.warning("toolset %s could not list its tools", self.wrapped.id, exc_info=True)
-            return {}
+            self._gone = True
+            return self._offered
+        self._gone = False
+        self._offered = tools
+        return tools
+
+    @override
+    async def call_tool(
+        self,
+        name: str,
+        tool_args: dict[str, object],
+        ctx: RunContext[RunDeps],
+        tool: ToolsetTool[RunDeps],
+    ) -> object:
+        if self._gone:
+            # Below the namespacing, so the name the model called is rebuilt.
+            raise withdrawn(f"{self.category}_{name}" if self.category else name)
+        return cast(object, await self.wrapped.call_tool(name, tool_args, ctx, tool))

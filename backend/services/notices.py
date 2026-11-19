@@ -10,7 +10,9 @@ from __future__ import annotations
 from core.workspace_envelope import CONTEXT_TAG, NOTICE_TAG, envelope, read_envelope
 
 _NOTICE_ABOUT = "they have not seen this and are not waiting on a reply to it."
-_CONTEXT_ABOUT = "state attached to the operator's message; they did not write it."
+# Worded for any turn: the message it rides may be the operator's, a parent agent's brief,
+# a report or a routine's prompt.
+_CONTEXT_ABOUT = "state attached to this turn's message; whoever sent the message did not write it."
 
 
 def notice_envelope(kind: str, text: str, *, about: str | None = None) -> str:

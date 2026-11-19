@@ -1,6 +1,7 @@
 import { createSignal, Show, type JSX } from "solid-js";
 import { Modal } from "./Modal";
 import { Button } from "./Button";
+import { ExpandableText } from "./ExpandableText";
 import { Input } from "./Input";
 import { Stack } from "../primitives/Stack";
 import { Text } from "../primitives/Text";
@@ -20,6 +21,9 @@ export interface ConfirmOptions {
   requireText?: string;
   /** Rendered under the detail line, for a body the plain sentence cannot carry. */
   content?: () => JSX.Element;
+  /** Text the operator is asked about in full, such as a message a plugin would send,
+   *  shown under the detail and expandable when long. */
+  quote?: string;
 }
 
 export type ConfirmChoice = "confirm" | "alternate" | "cancel";
@@ -110,6 +114,9 @@ export function ConfirmHost(): JSX.Element {
         <Text tone="dim">
           {current()?.detail ?? "This action cannot be undone."}
         </Text>
+        <Show when={current()?.quote}>
+          {(quote) => <ExpandableText text={quote()} limit={600} />}
+        </Show>
         {current()?.content?.()}
         <Show when={current()?.requireText}>
           {(word) => (

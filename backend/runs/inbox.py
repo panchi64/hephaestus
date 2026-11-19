@@ -29,6 +29,8 @@ from datetime import datetime
 from typing import Protocol, override
 from uuid import uuid4
 
+from core.workspace_envelope import shown_text
+
 from .events import (
     EventBody,
     InboxWaiting,
@@ -308,7 +310,9 @@ class ConversationInbox:
         self.sink(
             MessageQueued(
                 message_id=message.id,
-                text=text,
+                # The queue row and the live bubble show a plugin's post as it reads after
+                # a reload, without the label the model gets.
+                text=shown_text(text),
                 source=source,
                 sender=sender,
                 turn=message.is_turn,

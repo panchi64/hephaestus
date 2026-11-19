@@ -31,7 +31,8 @@ it is for passing on something another agent needs from you before you finish. A
 you need answered travels as a `blocked` report instead, even when your brief says to ask, \
 because only a report wakes your parent with the question and wakes you with its answer; \
 a message leaves you waiting on a reply nobody was told to give. Messages from other \
-agents arrive marked as such.
+agents arrive marked as such, each under its sender's handle; the one from the agent that \
+spawned you carries the handle `agents_list` gives your parent.
 
 The operator can see what you do and is asked to approve anything that reaches past what \
 you were allowed. An act that needs their permission is attempted, so that they can decide \

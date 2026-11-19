@@ -33,6 +33,20 @@ _TASK_SUMMARY_MAX_CHARS = 280
 TASK_KIND = "task"
 #: The context kind of how the routine's previous run ended, appended to its prompt.
 PREVIOUS_RUN_KIND = "previous-run"
+ROUTINE_KIND = "routine"
+
+
+def _routine_turn(view: ScheduledTaskView) -> str:
+    """What the model is told about the turn a routine starts: who is there to read it."""
+    lands = (
+        "opens the notification the operator receives"
+        if view.output == TaskOutput.NOTIFICATION.value
+        else "waits in this thread for the operator to read"
+    )
+    return (
+        f"The operator's routine {view.title!r} started this turn on its schedule. Nobody "
+        + f"is watching it live, and your final answer {lands}."
+    )
 
 # `TaskRun.outcome` by the Run status it settled at.
 _TASK_OUTCOME_BY_RUN_STATUS = {
@@ -147,16 +161,18 @@ class RoutineFires:
         return conversation_id
 
     async def _with_last_run(self, view: ScheduledTaskView) -> str:
-        """The routine's prompt plus how its previous run ended, so runs continue across threads."""
+        """The routine's prompt, what kind of turn this is, and how its previous run ended,
+        so runs continue across threads."""
+        started = context_envelope(ROUTINE_KIND, _routine_turn(view))
         try:
             recent = await self._routines.runs(view.owner_id, view.id, limit=10)
         except NotFoundError:  # deleted since it fired
-            return view.prompt
+            return f"{view.prompt}\n\n{started}"
         previous = next(
             (run for run in recent if run.finished_at is not None and run.summary), None
         )
         if previous is None:
-            return view.prompt
+            return f"{view.prompt}\n\n{started}"
         assert previous.finished_at is not None and previous.summary
         stamp = as_utc(previous.finished_at).strftime("%Y-%m-%d %H:%M UTC")
         last = wrap_untrusted(previous.summary, source="the routine's previous run")
@@ -164,7 +180,7 @@ class RoutineFires:
             PREVIOUS_RUN_KIND,
             f"How the previous run ended ({stamp}, {previous.outcome}):\n{last}",
         )
-        return f"{view.prompt}\n\n{ended}"
+        return f"{view.prompt}\n\n{started}\n\n{ended}"
 
     async def _notify_outcome(
         self, view: ScheduledTaskView, conversation_id: str | None, summary: str | None

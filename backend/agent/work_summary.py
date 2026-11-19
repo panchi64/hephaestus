@@ -54,6 +54,7 @@ from core.untrusted import new_nonce, untrusted_fence, untrusted_preamble
 from core.workspace_envelope import (
     MESSAGE_TAG,
     NOTICE_TAG,
+    PLUGIN_MESSAGE_TAG,
     REPORT_TAG,
     SUMMARY_TAG,
     read_envelope,
@@ -94,6 +95,7 @@ _RELAYED_LABELS = {
     MESSAGE_TAG: "AGENT MESSAGE",
     NOTICE_TAG: "WORKSPACE NOTICE",
     SUMMARY_TAG: "EARLIER SUMMARY",
+    PLUGIN_MESSAGE_TAG: "PLUGIN REQUEST",
 }
 
 

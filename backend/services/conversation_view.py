@@ -38,7 +38,7 @@ from core.envelopes import ContentPart, result_parts, split_envelopes
 from core.serde import jsonable
 from core.text import chars_to_tokens
 from core.untrusted import strip_envelope_note
-from core.workspace_envelope import Envelope, split_context
+from core.workspace_envelope import Envelope, shown_text, split_context
 from services.answers import (
     ASK_USER_TOOL,
     LEGACY_ASK_USER_TOOL,
@@ -740,7 +740,7 @@ def project_tree(
                     continue
                 body = report if report is not None else direction
                 content, context = split_context(
-                    text if body is None else strip_envelope_note(body)
+                    shown_text(text) if body is None else strip_envelope_note(body)
                 )
                 parts: list[ContentPart] | None = None
                 if report is None:

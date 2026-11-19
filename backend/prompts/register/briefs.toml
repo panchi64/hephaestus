@@ -340,7 +340,7 @@ kind = "fact"
 
 [[boundary]]
 id = "B-564"
-text = "state attached to the operator's message; they did not write it."
+text = "state attached to this turn's message; whoever sent the message did not write it."
 source = "services.notices._CONTEXT_ABOUT"
 kind = "fact"
 

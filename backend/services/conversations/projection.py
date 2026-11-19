@@ -5,7 +5,7 @@ from __future__ import annotations
 from pydantic import TypeAdapter
 from pydantic_ai import ModelMessage, UserPromptPart
 
-from core.workspace_envelope import without_context
+from core.workspace_envelope import shown_text, without_context
 from services.chassis_tail import part_content
 from services.shapes import as_list
 
@@ -19,7 +19,7 @@ def _part_text(content: object, *, typed: bool) -> str:
     content is ``[prompt, BinaryContent | str, …]``), ignoring binary parts. ``typed``
     content is the operator's, with the workspace's markers taken back off."""
     if isinstance(content, str):
-        return without_context(content) if typed else content
+        return without_context(shown_text(content)) if typed else content
     items = as_list(content)
     if items is not None and not isinstance(content, tuple):
         texts = (item for item in items if isinstance(item, str))

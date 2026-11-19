@@ -38,6 +38,7 @@ MESSAGE_TAG = "agent-message"
 RESTORED_FILE_TAG = "restored-file"
 RESTORED_PLAN_TAG = "restored-plan"
 RUNNING_AGENTS_TAG = "running-agents"
+PLUGIN_MESSAGE_TAG = "plugin-message"
 
 #: Every tag the workspace frames text in, so every tag a body must not carry. Not the
 #: findings tags: a child writes that block itself, and ``report_structure`` reads it back.
@@ -52,6 +53,7 @@ ENVELOPE_TAGS = (
     RESTORED_FILE_TAG,
     RESTORED_PLAN_TAG,
     RUNNING_AGENTS_TAG,
+    PLUGIN_MESSAGE_TAG,
 )
 
 _KIND = r"[a-z][a-z0-9-]*"
@@ -136,6 +138,13 @@ def read_envelope(text: str) -> Envelope | None:
     if current is not None and current["tag"] in ENVELOPE_TAGS:
         return Envelope(current["tag"], current["kind"], (current["body"] or "").strip())
     return _read_legacy(stripped)
+
+
+def shown_text(text: str) -> str:
+    """``text`` as a person reads it: a plugin's post is what the plugin sent, without the
+    workspace's label; anything else is unchanged."""
+    posted = read_envelope(text)
+    return posted.body if posted is not None and posted.tag == PLUGIN_MESSAGE_TAG else text
 
 
 # The body stops short of another opening tag, so a tag the operator typed without a close

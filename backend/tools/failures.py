@@ -51,7 +51,9 @@ def withdrawn(tool: str) -> ToolFailed:
     """A tool offered at the start of the turn whose backing has since gone."""
     return unavailable(
         f"`{tool}` is no longer available",
-        hints=["it was switched off or removed during this turn; carry on without it"],
+        hints=[
+            "it was switched off, removed or went offline during this turn; carry on without it"
+        ],
     )
 
 

@@ -344,8 +344,10 @@ class TestToolResultsAreData:
         assert "</conversation-summary>" not in summary
         assert "<system-notice" not in summary and "</system-notice>" not in summary
         assert "‹/conversation-summary>" in summary
-        # The summary's own structure is not envelope markup and stays as written.
-        assert '<operator-message at="2026-11-01T10:00">' in summary
+        # Only the carry writes operator messages, so one the model wrote can't pass for
+        # the operator's words at the next fold.
+        assert '<operator-message at="2026-11-01T10:00">' not in summary
+        assert '‹operator-message at="2026-11-01T10:00">' in summary
         assert summary.startswith("## Goal\nship it")
 
 

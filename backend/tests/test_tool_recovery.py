@@ -225,6 +225,51 @@ async def test_a_category_that_cannot_list_its_tools_does_not_end_the_run() -> N
     assert answer == "carried on"
 
 
+class _GoesDown(FunctionToolset[RunDeps]):
+    """A category whose server answers its first listing and then goes away."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.listed: int = 0
+
+        @self.tool_plain(metadata={"reach": "read"})
+        def step() -> str:
+            return "stepped"
+
+    @override
+    async def get_tools(self, ctx: RunContext[RunDeps]) -> dict[str, ToolsetTool[RunDeps]]:
+        self.listed += 1
+        if self.listed > 1:
+            raise ConnectionError("the MCP server is gone")
+        return await super().get_tools(ctx)
+
+
+async def test_a_tool_whose_server_went_away_mid_run_fails_as_withdrawn() -> None:
+    async def stream_fn(
+        messages: list[ModelMessage], _info: AgentInfo
+    ) -> AsyncIterator[str | DeltaToolCalls]:
+        done = len(_results(messages))
+        if done == 0:
+            yield {0: DeltaToolCall(name="boom_explode", json_args="{}")}
+        elif done == 1:
+            yield {0: DeltaToolCall(name="flaky_step", json_args="{}")}
+        else:
+            yield "carried on"
+
+    agent = Agent(
+        FunctionModel(stream_function=stream_fn),
+        deps_type=RunDeps,
+        toolsets=build_agent_toolsets({"boom": _boom_toolset(), "flaky": _GoesDown()}),
+        output_type=[str, DeferredToolRequests],
+    )
+    run = Run(id="r1", kind="chat", owner_id=OWNER, stream=RunStream())
+    async with agent.iter("go", deps=RunDeps(run=run, owner_id=OWNER, permission="full")) as it:
+        await stream_agent_run(it, run)
+    [_, withdrawn] = [part for part in _results(it.ctx.state.message_history)]
+    # Named as gone, not answered with "Unknown tool name", which reads as a typo.
+    assert "error[unavailable]: `flaky_step` is no longer available" in str(withdrawn.content)
+
+
 async def test_a_retry_request_still_goes_back_as_a_retry() -> None:
     _, messages, _ = await _drive("boom_picky")
     assert any(part.outcome == "retried" for part in _results(messages))

@@ -31,6 +31,7 @@ from core.compaction_sections import (
     escape_headings,
     insert_section,
     is_checkpoint,
+    replace_section,
     section_body,
     section_key,
     strip_preamble,
@@ -118,17 +119,23 @@ def operator_messages(messages: list[ModelMessage]) -> tuple[list[OperatorMessag
 
 
 def merge_operator_messages(
-    summary: str, messages: list[ModelMessage], *, budget_tokens: int
+    summary: str,
+    messages: list[ModelMessage],
+    *,
+    budget_tokens: int,
+    from_operator: bool = True,
 ) -> str:
     """The summary with its Operator messages section filled from ``messages``, newest
     first within ``budget_tokens``.
 
     Replaces a section the model wrote despite being told not to, and otherwise inserts it
-    at its roster position. A newest message that alone exceeds the budget keeps its head
-    and tail around a cut marker."""
-    found, dropped = operator_messages(messages)
+    at its roster position; with nothing to carry, or a thread whose user messages aren't
+    the operator's (``from_operator`` false, a spawned agent's), a section the model wrote
+    is emptied. A newest message that alone exceeds the budget keeps its head and tail
+    around a cut marker."""
+    found, dropped = operator_messages(messages) if from_operator else ([], False)
     if not found:
-        return summary
+        return replace_section(summary, COMPACT_OPERATOR_SECTION, "")
     kept = _within_budget(found, budget_tokens)
     dropped = dropped or len(kept) < len(found)
     blocks = [_render(message) for message in kept]

@@ -563,6 +563,9 @@ class CodeModeCapability(CodeMode[RunDeps]):
             record.finished.append(call.tool_name)
             record.untrusted = record.untrusted or holds_untrusted(content)
         elif record is not None and error is not None:
+            # A failure can carry fenced text too (an MCP server's error, a page's), which
+            # the script can catch and return.
+            record.untrusted = record.untrusted or holds_untrusted(error)
             # A denial reaches the script as the library's own RuntimeError, worded thus.
             shown = f"Tool {call.tool_name!r} call denied: {error}" if denied else None
             record.failures[call.tool_call_id] = _NestedFailure(

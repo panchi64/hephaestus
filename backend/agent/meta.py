@@ -24,6 +24,7 @@ from pydantic_ai.models import Model
 from pydantic_ai.output import OutputSpec
 from pydantic_ai.settings import ModelSettings
 
+from core.untrusted import wrap_untrusted
 from prompts.utility import JUDGE_INSTRUCTIONS
 
 
@@ -173,8 +174,10 @@ def make_utility_judge(model: Model, *, model_settings: ModelSettings | None = N
         agent = make_utility_agent(
             model, name="judge", output_type=Verdict, instructions=JUDGE_INSTRUCTIONS
         )
+        # The answer can quote pages and files the agent read, so the judge reads it fenced.
         result = await agent.run(
-            f"Request:\n{request}\n\nResponse:\n{answer}", model_settings=model_settings
+            f"Request:\n{request}\n\nResponse:\n{wrap_untrusted(answer, source='the answer')}",
+            model_settings=model_settings,
         )
         return result.output
 

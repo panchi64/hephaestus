@@ -53,7 +53,9 @@ def shaped_result(tool: str, result: object) -> object:
 
 
 def _fenced(tool: str, text: str) -> str:
-    head = _URL_LINE.match(text)
+    # Only a navigation opens with the harness's own URL line; any other result's first
+    # line is the page's, however it reads.
+    head = _URL_LINE.match(text) if tool == "navigate" else None
     if head is None:
         return wrap_untrusted(text, source=f"the page, through browse_{tool}")
     rest = text[head.end() :]

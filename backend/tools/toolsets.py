@@ -160,9 +160,9 @@ def build_agent_toolsets(
     cats = dict(categories) if categories is not None else core_categories()
     deferred = frozenset(dormant)
     prefixed = [
-        TolerantTools(toolset).prefixed(name).defer_loading()
+        TolerantTools(toolset, category=name).prefixed(name).defer_loading()
         if name in deferred
-        else TolerantTools(toolset).prefixed(name)
+        else TolerantTools(toolset, category=name).prefixed(name)
         for name, toolset in cats.items()
     ]
     combined = CombinedToolset(prefixed)

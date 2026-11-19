@@ -34,7 +34,7 @@ from pydantic_ai.settings import ModelSettings
 
 from core.text import strip_think_blocks
 from core.untrusted import wrap_untrusted
-from core.workspace_envelope import read_envelope, without_context
+from core.workspace_envelope import read_envelope, shown_text, without_context
 from prompts.utility import TITLE_INSTRUCTIONS
 from services.chassis_tail import part_content
 from services.reasoning import background_settings
@@ -83,7 +83,8 @@ def _part_text(message: ModelMessage, part_names: frozenset[str]) -> str:
             chunks.append(content)
         elif isinstance(content, list | tuple):
             chunks.extend(item for item in cast(Sequence[object], content) if isinstance(item, str))
-    typed = (without_context(chunk) for chunk in chunks if read_envelope(chunk) is None)
+    shown = (shown_text(chunk) for chunk in chunks)
+    typed = (without_context(chunk) for chunk in shown if read_envelope(chunk) is None)
     return " ".join(chunk for chunk in typed if chunk).strip()
 
 

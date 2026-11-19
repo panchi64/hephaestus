@@ -10,6 +10,7 @@ import pytest
 from fastapi import FastAPI
 from sqlmodel import Session
 
+from core.workspace_envelope import PLUGIN_MESSAGE_TAG, read_envelope
 from models.plugin import PluginStorageEntry
 from routes import deps, plugin_bridge
 from routes.chat.schemas import ChatCreate, ChatCreated
@@ -161,14 +162,22 @@ async def test_posting_to_chat_waits_for_the_operator_and_always_allow_sticks(
         headers = {"X-Plugin-Window": board}
         done = json_body(await client.post(confirmation, json={"always": True}, headers=headers))
         assert (done["outcome"], done["result"]) == ("done", {"conversation_id": "conv-new"})
-        assert [body.prompt for body in sent] == ["I won!"]
+        assert [_posted(body.prompt) for body in sent] == ["I won!"]
 
         again = await client.post(confirmation, json={"always": False}, headers=headers)
         assert again.status_code == 404
 
         direct = json_body(await _bridge(client, board, "chat.post", {"prompt": "Again"}))
         assert direct["outcome"] == "done"
-        assert [body.prompt for body in sent] == ["I won!", "Again"]
+        assert [_posted(body.prompt) for body in sent] == ["I won!", "Again"]
+
+
+def _posted(prompt: str) -> str:
+    """What a post asked, which reaches the agent as the plugin's, never as the operator's."""
+    found = read_envelope(prompt)
+    assert found is not None and found.tag == PLUGIN_MESSAGE_TAG
+    assert "the plugin board posted this" in prompt
+    return found.body
 
 
 async def test_an_api_token_cannot_answer_for_the_operator(sent: list[ChatCreate]):

@@ -49,8 +49,9 @@ from typing import Literal
 from pydantic_ai import ModelMessage, ModelRequest, UserPromptPart
 
 from core.config import Settings, get_settings
+from core.untrusted import neutralize_tags
 from core.workspace_envelope import neutralized_tags
-from prompts.compaction import COMPACT_CLOSE, COMPACT_PREAMBLE
+from prompts.compaction import COMPACT_CLOSE, COMPACT_OPERATOR_TAG, COMPACT_PREAMBLE
 from runs.events import CompactionReason
 from runs.overhead import TurnOverhead
 from services.conversation_view import estimate_footprint, estimate_tokens
@@ -400,7 +401,13 @@ async def summarize_history(
         if operator_budget_tokens is not None
         else get_settings().compaction_operator_messages_tokens
     )
-    summary = merge_operator_messages(summary, messages, budget_tokens=budget)
+    # Only the carry below writes this section's tags: one the model wrote can't pass for
+    # the operator's words at the next fold.
+    summary = neutralize_tags(summary, (COMPACT_OPERATOR_TAG,))
+    # A spawned agent's opening message is its parent's brief, not the operator's words.
+    summary = merge_operator_messages(
+        summary, messages, budget_tokens=budget, from_operator=not deps.reports_to_parent
+    )
     # Fenced on the way out, because this text is stored as a user-shaped checkpoint the
     # main model replays as its own memory: the one section that repeats what a page or a
     # document said must stay marked as data, and nothing in it may close the checkpoint.
