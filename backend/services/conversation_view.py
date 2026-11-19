@@ -43,6 +43,7 @@ from core.parts import (
     PluginPost,
     SubagentReport,
     is_message,
+    summary_of,
 )
 from core.serde import jsonable
 from core.text import chars_to_tokens
@@ -696,12 +697,16 @@ def stamped_command(message: object) -> Invocation | None:
     return Invocation(name=name, argument=argument if isinstance(argument, str) else "")
 
 
-def _summary_part(message: ModelMessage) -> UserPromptPart | None:
-    """A checkpoint's summary part, the one the divider renders.
+def _summary_text(message: ModelMessage) -> tuple[str, datetime | None]:
+    """A checkpoint's summary, the text the divider renders, and when it was written.
 
     Found by type: a leading ``ToolAvailabilityDeltaPart`` carries revealed tool groups
-    forward, so the summary is not reliably ``parts[0]``."""
-    return next((part for part in message.parts if isinstance(part, UserPromptPart)), None)
+    forward, so the summary is not reliably ``parts[0]``. A checkpoint stored before the
+    summary was a part of its own holds it as its first user part, preamble and all."""
+    if (summary := summary_of(message)) is not None:
+        return summary.content or "", message.timestamp
+    part = next((part for part in message.parts if isinstance(part, UserPromptPart)), None)
+    return (flatten_content(part.content), part.timestamp) if part else ("", None)
 
 
 def project_tree(
@@ -742,14 +747,13 @@ def project_tree(
     for node_id, message in nodes:
         if node_id in compacted_ids:
             assistant = None
-            summary_part = _summary_part(message)
-            summary_text = flatten_content(summary_part.content) if summary_part else ""
+            summary_text, written = _summary_text(message)
             views.append(
                 MessageView(
                     role="compaction",
                     content=summary_text,
                     sections=summary_sections(summary_text),
-                    timestamp=None if summary_part is None else summary_part.timestamp,
+                    timestamp=written,
                     id=node_id,
                     messages_compacted=len(since_checkpoint),
                     tokens_before=estimate_tokens(since_checkpoint),

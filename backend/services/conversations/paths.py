@@ -7,25 +7,48 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-from pydantic_ai import ModelMessage, ModelRequest, ModelResponse
+from pydantic_ai import ModelMessage, ModelRequest, ModelResponse, UserPromptPart
 
-from core.parts import is_message
+from core.compaction_sections import is_checkpoint
+from core.parts import is_message, summary_of
+from services.conversation_view import flatten_content
 
 from .tree import Node
+
+
+def is_checkpoint_message(message: ModelMessage) -> bool:
+    """A compaction checkpoint: a request carrying a fold's summary, as a part of its own
+    or, stored before that, as the text of its first user part."""
+    if not isinstance(message, ModelRequest):
+        return False
+    if summary_of(message) is not None:
+        return True
+    first = next((p for p in message.parts if isinstance(p, UserPromptPart)), None)
+    return first is not None and is_checkpoint(flatten_content(first.content))
 
 
 def is_user_prompt(message: ModelMessage) -> bool:
     """A request that carries a message of its own — the operator's prompt, or what a
     turn the platform opened starts on (a sub-agent's report, a plugin's post): the
-    boundary that starts a new turn (tool-return requests don't)."""
-    return isinstance(message, ModelRequest) and any(is_message(p) for p in message.parts)
+    boundary that starts a new turn. Tool-return requests and checkpoints don't."""
+    return (
+        isinstance(message, ModelRequest)
+        and not is_checkpoint_message(message)
+        and any(is_message(p) for p in message.parts)
+    )
 
 
 def opens_turn(node: Node) -> bool:
     """Whether this node could open an operator turn: a user prompt that is not a
-    compaction checkpoint. A checkpoint is also a ``ModelRequest`` with a user part, so the
-    two differ only by the flag."""
+    compaction checkpoint. The node's flag is the record of record; the message says so
+    too (:func:`is_checkpoint_message`)."""
     return is_user_prompt(node.message) and not node.compacted
+
+
+def bounds_turn(node: Node) -> bool:
+    """Whether a turn's tail stops before this node: another turn opens, or a fold sits
+    between them."""
+    return node.compacted or is_user_prompt(node.message)
 
 
 def awaiting_answer(path: list[Node]) -> bool:

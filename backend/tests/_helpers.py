@@ -170,18 +170,18 @@ def sent_texts(request: ModelMessage) -> list[str]:
 
 def is_fold_request(messages: Sequence[ModelMessage]) -> bool:
     """Whether a model request is a compaction summary — the turn's replay with the
-    compaction instructions appended as the last user message."""
-    from pydantic_ai import ModelRequest, UserPromptPart
+    compaction instructions appended as the last request, in the platform's voice: a
+    system part, or a ``<system>`` block where the model's profile has no other way."""
+    from pydantic_ai import ModelRequest, SystemPromptPart
 
     from prompts.compaction import COMPACT_INSTRUCTIONS
 
     last = messages[-1] if messages else None
-    return isinstance(last, ModelRequest) and any(
-        isinstance(part, UserPromptPart)
-        and isinstance(part.content, str)
-        and part.content.startswith(COMPACT_INSTRUCTIONS)
-        for part in last.parts
-    )
+    if not isinstance(last, ModelRequest):
+        return False
+    opening = COMPACT_INSTRUCTIONS.split("\n", 1)[0]
+    system = [p.content for p in last.parts if isinstance(p, SystemPromptPart)]
+    return any(opening in text for text in [*system, *sent_texts(last)])
 
 
 def briefing_of(summary: object) -> str:

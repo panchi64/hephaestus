@@ -38,6 +38,7 @@ from core.compaction_sections import (
     unescape_headings,
     without_fenced,
 )
+from core.parts import summary_of
 from core.text import CHARS_PER_TOKEN_PROSE, chars_to_tokens
 from core.untrusted import neutralize_tags
 from core.workspace_envelope import NOTE_TAG, read_envelope, without_context
@@ -99,6 +100,11 @@ def operator_messages(messages: list[ModelMessage]) -> tuple[list[OperatorMessag
             continue
         if any(isinstance(part, ToolReturnPart) for part in message.parts):
             continue
+        if (summary := summary_of(message)) is not None:
+            body = section_body(without_fenced(summary.content or ""), COMPACT_OPERATOR_SECTION)
+            if body:
+                out.extend(_parse_messages(body))
+                dropped = dropped or _DROPPED_NOTE in body
         for part in message.parts:
             if not isinstance(part, UserPromptPart):
                 continue
@@ -212,6 +218,10 @@ def _checkpoint_texts(messages: list[ModelMessage]) -> list[str]:
     for message in messages:
         if not isinstance(message, ModelRequest):
             continue
+        if (summary := summary_of(message)) is not None:
+            texts.append(without_fenced(summary.content or ""))
+            continue
+        # A checkpoint stored before its summary was a part of its own.
         for part in message.parts:
             if isinstance(part, UserPromptPart):
                 text = flatten_content(part.content).strip()

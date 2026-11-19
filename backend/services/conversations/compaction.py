@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from pydantic_ai import ModelRequest, ToolAvailabilityDeltaPart, UserPromptPart
+from pydantic_ai import ModelRequest, ToolAvailabilityDeltaPart
 from pydantic_ai.messages import ModelRequestPart
 
-from runs.events import CompactionReason
+from core.parts import Restored
+from core.parts import summary as summary_part
+from runs.events import CompactionReason, now_utc
 from services.conversation_view import COMPACTION_REASON_KEY, COMPACTION_RESTORED_KEY
 
 from .core import StoreCore
@@ -89,7 +91,7 @@ class CompactionMixin(StoreCore):
         expected_leaf_id: str,
         reason: CompactionReason,
         revealed_tools: Sequence[str] = (),
-        restored: UserPromptPart | None = None,
+        restored: Sequence[Restored] = (),
         restored_names: Sequence[str] = (),
     ) -> str | None:
         """Append a compaction checkpoint at the tip and queue its durable write, returning
@@ -104,8 +106,10 @@ class CompactionMixin(StoreCore):
         here", carrying no content and reaching the model as nothing but the reveal — and
         so persist with the summary rather than living only in the turn that folded.
 
-        ``restored`` is the files and plan the fold re-read, as one user part after the
-        summary; ``restored_names`` lists them on the metadata for the divider.
+        ``summary`` is the briefing, stored as the request-side summary the framework
+        frames as one (``core.parts.summary``). ``restored`` is the files, plan and running
+        agents the fold re-read, each a part after it; ``restored_names`` lists them on the
+        metadata for the divider.
 
         ``reason`` is stored on the checkpoint's own ``ModelRequest.metadata``, which is
         the one place a fact about the message can ride without a schema column: the
@@ -126,20 +130,19 @@ class CompactionMixin(StoreCore):
         tree = self._cache.get(conversation_id)
         if tree is None or tree.active_leaf_id != expected_leaf_id:
             return None
-        # The delta leads, so the checkpoint's user parts are the message's tail: a
-        # checkpoint hoisted in front of a turn is merged into it, and the boundary the
-        # engine records there counts the turn's own parts from the end. The summary comes
-        # first among them, the part the divider and the recognizers read.
+        # The delta leads, then the summary and what was restored: a checkpoint hoisted in
+        # front of a turn is merged into it, and the boundary the engine records there
+        # counts the checkpoint's parts from the front.
         parts: list[ModelRequestPart] = []
         if revealed_tools:
             parts.append(ToolAvailabilityDeltaPart(tools_added=list(revealed_tools)))
-        parts.append(UserPromptPart(content=summary))
-        if restored is not None:
-            parts.append(restored)
+        parts.append(summary_part(summary))
+        parts.extend(restored)
         metadata: dict[str, object] = {COMPACTION_REASON_KEY: reason}
         if restored_names:
             metadata[COMPACTION_RESTORED_KEY] = list(restored_names)
-        message = ModelRequest(parts=parts, metadata=metadata)
+        # Stamped when written: the divider shows it, and a summary part carries no time.
+        message = ModelRequest(parts=parts, metadata=metadata, timestamp=now_utc())
         node = tree.append_chain([message])[0]
         node.compacted = True
         node.compacted_through = through_id

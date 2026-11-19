@@ -23,6 +23,8 @@ from core.db import init_db, make_engine
 from core.parts import PluginPost
 from core.vault import Vault
 from harness.manifests._subagent_wake import SubagentWake
+from routes.chat.operator_send import send_operator_message
+from routes.chat.schemas import ChatCreate, ChatQueued
 from routes.deps import OPERATOR_ID, app_state
 from runs import ConversationInbox, QueuedMessage, RunStatus, TurnPayload
 from runs.events import EventBody, InboxWaiting, MessageInjected, MessageSource
@@ -62,6 +64,37 @@ def test_a_plugins_post_waits_as_the_operators_but_reads_as_the_plugins():
     edited = inbox.get(posted.id)
     assert edited is not None and edited.is_operators_words
     assert isinstance(injected_part(edited), UserPromptPart)
+
+
+async def test_a_plugins_post_waits_behind_a_stop_and_never_lifts_it(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    seen: list[list[str]] = []
+    gate = asyncio.Event()
+    gate.set()
+    _ = _recording_model(monkeypatch, seen, gate)
+    async with client_app() as (client, app):
+        first = json_body(await client.post("/chat", json={"prompt": "hello"}))
+        conversation_id = s(first["conversation_id"])
+        await settle(app)
+        inbox = app_state(app).runs.inbox(conversation_id, OPERATOR_ID)
+        _ = inbox.stop()
+
+        posted = await send_operator_message(
+            app, ChatCreate(prompt="Archive it.", conversation_id=conversation_id), plugin="mail"
+        )
+
+        # Queued, not run: the Stop holds until the operator acts.
+        assert isinstance(posted, ChatQueued)
+        assert inbox.waiting_for_operator
+        [held] = inbox.messages
+        assert held.sender == "mail" and not held.is_operators_words
+        # The operator's own word lifts it.
+        _ = await send_operator_message(
+            app, ChatCreate(prompt="go on", conversation_id=conversation_id)
+        )
+        assert not inbox.waiting_for_operator
+        await settle(app)
 
 
 async def test_idle_inboxes_are_dropped_but_never_one_holding_something():

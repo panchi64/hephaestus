@@ -30,14 +30,15 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from core.workspace_envelope import LEGACY_COMPACT_MARKER, LEGACY_COMPACT_PREAMBLES
+from core.workspace_envelope import (
+    LEGACY_COMPACT_CLOSE,
+    LEGACY_COMPACT_MARKERS,
+    LEGACY_COMPACT_PREAMBLES,
+)
 from prompts.compaction import (
     COMPACT_ANCHORS_SECTION,
-    COMPACT_CLOSE,
-    COMPACT_MARKER,
     COMPACT_OPERATOR_SECTION,
     COMPACT_OPERATOR_TAG,
-    COMPACT_PREAMBLE,
     COMPACT_SECTIONS,
     COMPACT_TOOLS_SECTION,
 )
@@ -165,8 +166,8 @@ def without_fenced(text: str) -> str:
     """``text`` with everything between (and including) the untrusted-content markers
     dropped, an unclosed fence taking the rest of the text with it.
 
-    A checkpoint is replayed as a user-shaped message — the most authoritative voice in the
-    history — and its fenced section is the one part that repeats what a web page said. The
+    A checkpoint is replayed as the summary of what came before, and its fenced section is
+    the one part that repeats what a web page said. The
     carry-forward copies lines **verbatim** into the next checkpoint, outside any fence, so
     it must never be able to read a line out of one. Erring long is deliberate: dropping a
     genuine anchor costs a paraphrase, promoting a fetched instruction costs the fence."""
@@ -256,18 +257,19 @@ def _readable_messages(body: str) -> str:
 
 
 def is_checkpoint(text: str) -> bool:
-    """Whether ``text`` is a stored compaction summary, in the tagged or the legacy form."""
-    return text.lstrip().startswith((COMPACT_MARKER, LEGACY_COMPACT_MARKER))
+    """Whether ``text`` is a compaction summary stored as text, before the summary was a
+    part of its own (``core.parts.summary``)."""
+    return text.lstrip().startswith(LEGACY_COMPACT_MARKERS)
 
 
 def strip_preamble(text: str) -> str:
-    """``text`` without the label the store wrapped it in.
+    """``text`` without the label a summary stored as text was wrapped in.
 
-    The label is addressed to the model; the operator's transcript already draws the
-    divider. Older checkpoints carry an earlier label, some only the bracketed marker."""
-    body = text.strip().removesuffix(COMPACT_CLOSE).rstrip()
-    prefixes = (COMPACT_PREAMBLE, *LEGACY_COMPACT_PREAMBLES, COMPACT_MARKER)
-    for prefix in prefixes:
+    The label was addressed to the model; the operator's transcript already draws the
+    divider. Older checkpoints carry an earlier label, some only the bracketed marker; a
+    summary stored as a part has none and comes back unchanged."""
+    body = text.strip().removesuffix(LEGACY_COMPACT_CLOSE).rstrip()
+    for prefix in (*LEGACY_COMPACT_PREAMBLES, *LEGACY_COMPACT_MARKERS):
         if body.startswith(prefix):
             return body[len(prefix) :].strip()
     return body
@@ -278,8 +280,8 @@ def summary_sections(text: str) -> list[SummarySection]:
 
     Only sections actually present are returned, in roster order — the prompt allows the
     summarizer to omit one the conversation said nothing about, and an omitted section is not
-    an empty one. The ``COMPACT_PREAMBLE`` is never a section; neither are the fence
-    markers, whose nonce is addressed to the model.
+    an empty one. The label a checkpoint stored as text carries is never a section; neither
+    are the fence markers, whose nonce is addressed to the model.
 
     **Degrades to one keyless section** holding the whole preamble-stripped text when no
     roster heading matches — an old checkpoint, or a summarizer that drifted off the

@@ -3,11 +3,11 @@ back is handled.
 
 **The summary is the conversation continuing.** It is written by the agent the turn runs
 on, against exactly the replay that agent would be sent — the same brief, the same tool
-array, the same messages, normalised the same way — with one user message appended asking
-for the briefing. So the request shares its whole prefix with the one the model last
-served, and a local engine reads the thread from the KV cache it already holds instead of
-prefilling it again for a different model. It is also the model that did the work, reading
-the work in its own format rather than a re-rendered transcript of it.
+array, the same messages, normalised the same way — with one request appended asking for
+the briefing, in the platform's voice. So the request shares its whole prefix with the one
+the model last served, and a local engine reads the thread from the KV cache it already
+holds instead of prefilling it again for a different model. It is also the model that did
+the work, reading the work in its own format rather than a re-rendered transcript of it.
 
 Three things keep it a *side* run rather than a turn:
 
@@ -30,9 +30,9 @@ Three things keep it a *side* run rather than a turn:
 No call is bounded by time or output length: the summary is the thread's only memory of
 what it replaces.
 
-**Tool-sourced facts stay marked as data.** The checkpoint is replayed as a user-shaped
-message, which is the most authoritative voice in the history, so the one section that
-repeats what a web page or a document said is fenced before it is stored. What is copied
+**Tool-sourced facts stay marked as data.** The checkpoint is replayed on the user's
+channel, as the summary of what came before, so the one section that repeats what a web
+page or a document said is fenced before it is stored. What is copied
 in verbatim lives in :mod:`agent.compaction_carry`.
 """
 
@@ -54,14 +54,14 @@ from pydantic_ai import (
 )
 from pydantic_ai.settings import ModelSettings
 
+from core import parts
 from core.compaction_sections import first_section_start, replace_section, section_body
 from core.text import strip_think_blocks
-from core.untrusted import neutralize_tags, new_nonce, untrusted_fence, untrusted_preamble
+from core.untrusted import new_nonce, untrusted_fence, untrusted_preamble
 from prompts.compaction import (
     COMPACT_ANALYSIS_CLOSE,
     COMPACT_ANALYSIS_OPEN,
     COMPACT_FOCUS_LEAD,
-    COMPACT_FOCUS_TAG,
     COMPACT_INSTRUCTIONS,
     COMPACT_TOOLS_SECTION,
 )
@@ -93,14 +93,16 @@ class SummaryCalledTool(Exception):
     can still raise this, and the fold fails."""
 
 
-def compact_instructions(focus: str | None = None) -> str:
-    """The request a fold appends, with the operator's focus when they gave one."""
+def compact_instructions(focus: str | None = None) -> ModelRequest:
+    """The request a fold appends: the platform's instructions, and the operator's focus
+    as their own words when they gave one."""
     if not focus or not focus.strip():
-        return COMPACT_INSTRUCTIONS
-    safe = neutralize_tags(focus.strip(), (COMPACT_FOCUS_TAG,))
-    return (
-        f"{COMPACT_INSTRUCTIONS}\n\n{COMPACT_FOCUS_LEAD}\n"
-        f"<{COMPACT_FOCUS_TAG}>\n{safe}\n</{COMPACT_FOCUS_TAG}>"
+        return ModelRequest(parts=[parts.directive(COMPACT_INSTRUCTIONS)])
+    return ModelRequest(
+        parts=[
+            parts.directive(f"{COMPACT_INSTRUCTIONS}\n\n{COMPACT_FOCUS_LEAD}"),
+            UserPromptPart(focus.strip()),
+        ]
     )
 
 
@@ -108,8 +110,8 @@ def summary_request(
     messages: list[ModelMessage], *, focus: str | None = None
 ) -> list[ModelMessage]:
     """The history a summary is written against: ``messages`` normalised exactly as a
-    turn's replay is (``agent/prelude.py``), then the compaction instructions as one more
-    user message.
+    turn's replay is (``agent/prelude.py``), then the compaction request
+    (:func:`compact_instructions`).
 
     The normalisation is what makes the prefix match. A turn strips a trailing call that
     never got its result and merges consecutive requests before the model sees them, so a
@@ -118,9 +120,7 @@ def summary_request(
     request (a turn recorded before it was answered): the instructions join it, as the
     library would join them anyway."""
     replay = merge_consecutive_requests(drop_dangling_tool_calls(messages))
-    return merge_consecutive_requests(
-        [*replay, ModelRequest(parts=[UserPromptPart(compact_instructions(focus))])]
-    )
+    return merge_consecutive_requests([*replay, compact_instructions(focus)])
 
 
 async def write_summary(

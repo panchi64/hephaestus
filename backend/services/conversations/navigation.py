@@ -5,7 +5,7 @@ from __future__ import annotations
 from models._fields import new_id
 
 from .core import StoreCore
-from .paths import active_path_model, is_user_prompt, opens_turn, turn_start_index
+from .paths import active_path_model, bounds_turn, is_user_prompt, opens_turn, turn_start_index
 from .projection import MESSAGE, project
 from .rows import PersistJob, Row
 from .tree import Node, Tree
@@ -125,8 +125,8 @@ class NavigationMixin(StoreCore):
         idx = ids.index(message_id)
         # Same tail-of-turn rule as `rewind`: forking from an assistant turn keeps its tool
         # exchanges.
-        if not is_user_prompt(path[idx].message):
-            while idx + 1 < len(path) and not is_user_prompt(path[idx + 1].message):
+        if not bounds_turn(path[idx]):
+            while idx + 1 < len(path) and not bounds_turn(path[idx + 1]):
                 idx += 1
         copied = path[: idx + 1]
 

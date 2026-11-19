@@ -18,11 +18,16 @@ from core.workspace_envelope import (
     frame,
     read_envelope,
 )
-from prompts.compaction import COMPACT_CLOSE, COMPACT_INSTRUCTIONS, COMPACT_PREAMBLE
 from services.notices import notice_body
 from services.subagents.report import report_envelope
 
-from .legacy_history import context_envelope, message_envelope, notice_envelope
+from .legacy_history import (
+    COMPACT_CLOSE,
+    COMPACT_PREAMBLE,
+    context_envelope,
+    message_envelope,
+    notice_envelope,
+)
 
 CONTEXT_FILE = '<context-file path="CLAUDE.md">\nUse uv.\n</context-file>'
 HEADER = "How to work in ~/proj, from its own instruction files:"
@@ -134,7 +139,6 @@ def test_every_workspace_envelope_opens_alike_and_is_recognised() -> None:
         (NOTE_TAG, None): frame(NOTE_TAG, "the conversation is being compacted."),
         (SUMMARY_TAG, None): f"{COMPACT_PREAMBLE}\n\n## Goal\ng\n{COMPACT_CLOSE}",
     }
-    assert COMPACT_INSTRUCTIONS.startswith(built[(NOTE_TAG, None)])
     for (tag, kind), text in built.items():
         assert text.split("\n")[1].startswith(f"{OPENER} "), tag
         found = read_envelope(text)

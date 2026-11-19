@@ -46,7 +46,7 @@ from pydantic_ai import (
     ToolCallPart,
     UserPromptPart,
 )
-from pydantic_ai.messages import CapabilityPart
+from pydantic_ai.messages import CapabilityPart, CompactionPart
 from pydantic_ai.models import Model
 from pydantic_ai.settings import ModelSettings
 
@@ -138,6 +138,8 @@ def _turn_lines(message: ModelMessage) -> tuple[list[str], list[str]]:
                 text = flatten_content(part.model_content()).strip()
                 if label is not None and text:
                     untrusted.append(f"{label}: {text}")
+            elif isinstance(part, CompactionPart) and part.content:
+                untrusted.append(f"{_RELAYED_LABELS[SUMMARY_TAG]}: {part.content.strip()}")
             elif isinstance(part, UserPromptPart):
                 text = flatten_content(operator_content(message, part)).strip()
                 if not text:

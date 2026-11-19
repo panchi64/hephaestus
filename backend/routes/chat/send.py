@@ -106,11 +106,14 @@ def _enqueue(
     )
     inbox = registry.inbox(conversation_id, OPERATOR_ID)
     # After a Stop the operator's new word leads what waited behind the Stop.
+    operators = plugin is None
     message = inbox.enqueue(
-        body.prompt, payload=payload, sender=plugin, ahead=inbox.waiting_for_operator
+        body.prompt, payload=payload, sender=plugin, ahead=operators and inbox.waiting_for_operator
     )
     # The operator acting again clears a Stop's hold, or this would wait forever behind it.
-    inbox.resume()
+    # A plugin's post is not the operator acting, even one they always allow.
+    if operators:
+        inbox.resume()
     run = registry.active_run_for(conversation_id, OPERATOR_ID)
     return ChatQueued(
         run_id=run.id if run is not None else None,
@@ -236,6 +239,9 @@ async def send_chat(
     #
     # A busy conversation queues the send into the inbox; whatever holds the thread takes it next.
     registry = deps.registry(request)
+    if plugin is not None and registry.inbox(conversation_id, OPERATOR_ID).waiting_for_operator:
+        # After a Stop nothing flows until the operator acts; a plugin's post waits too.
+        return _enqueue(registry, conversation_id, body, plugin)
     try:
         registry.claim(conversation_id, OPERATOR_ID)
     except ConversationBusyError:

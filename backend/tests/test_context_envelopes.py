@@ -13,7 +13,7 @@ from agent.title import first_user_text
 from agent.verify import verifier_nudge
 from agent.work_summary import work_transcript
 from core.envelopes import ContentPart
-from core.parts import ReplyCheck, turn_context
+from core.parts import ReplyCheck, turn_context, unforgeable
 from core.untrusted import ENVELOPE_NOTE, wrap_untrusted
 from core.workspace_envelope import (
     CONTEXT_TAG,
@@ -180,7 +180,7 @@ def test_a_routines_previous_run_as_a_part_is_not_the_operators_words(summary: s
     assert view.parts is not None and len(view.parts) == 1
     part = view.parts[0]
     assert part.kind == "untrusted" and part.source == "the routine's previous run"
-    assert summary in part.text
+    assert unforgeable(summary) in part.text
     carried, _dropped = operator_messages([request])
     assert [message.text for message in carried] == ["Summarize my inbox."]
     assert project(request)[1] == "Summarize my inbox."

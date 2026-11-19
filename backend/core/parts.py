@@ -26,11 +26,19 @@ from dataclasses import dataclass
 
 from pydantic_ai.messages import (
     CapabilityPart,
+    CapabilityPartSource,
+    CompactionPart,
     DataCapabilityPart,
+    InstructionCapabilityPart,
+    ModelMessage,
+    ModelRequest,
     ModelSource,
     OperatorSource,
+    OperatorText,
     UserPromptPart,
 )
+
+from core.untrusted import neutralize_tags
 
 NAMESPACE = "hephaestus"
 
@@ -38,6 +46,10 @@ NAMESPACE = "hephaestus"
 STOPPED_TOPIC = "stopped"
 ATTACHMENTS_TOPIC = "attachments"
 FILE_REFS_TOPIC = "file-refs"
+#: What a fold restores (``Restored``): a file, the plan, the sub-agents still working.
+FILE_TOPIC = "file"
+PLAN_TOPIC = "plan"
+AGENTS_TOPIC = "running-agents"
 
 TURN_CONTEXT_NOTE = (
     "The platform attached the {frame} to this turn's message: state, not a request, and "
@@ -205,15 +217,22 @@ class Restored(
     DataCapabilityPart[str],
     namespace=NAMESPACE,
     tag="restored",
-    attributes=("topic", "path", "status"),
+    attributes=("topic", "path", "status", "as_of"),
     note=RESTORED_NOTE,
 ):
     """What a compaction carried over: a file the agent was working on, its plan, the
-    sub-agents still running."""
+    sub-agents still running, each read when the fold ran (``as_of``)."""
 
     topic: str
     path: str | None = None
     status: str | None = None
+    as_of: str | None = None
+
+
+@dataclass(repr=False, kw_only=True)
+class Directive(InstructionCapabilityPart, namespace=NAMESPACE):
+    """The platform instructing the model mid-conversation, in its own voice: the request
+    that asks a turn's model to write a fold's briefing. Platform-written text only."""
 
 
 #: What the platform attaches to the request that opens a turn, as opposed to a message
@@ -223,48 +242,125 @@ OPENING_CONTEXT = (TurnContext, TurnOrigin, Command, Attached)
 REREAD_CONTEXT = (TurnContext, Command)
 
 
+#: Every tag a kind here is framed in. The framework notes text imitating its own frames
+#: and the part's own tag, not another kind's, so no part's content may open or close one:
+#: a sub-agent's report could otherwise end in a forged notice, or a restored plan in a
+#: forged approval. ``tests/test_parts.py`` keeps this in step with the kinds.
+PART_TAGS = (
+    "turn_context",
+    "turn_origin",
+    "command",
+    "attached",
+    "notice",
+    "reply_check",
+    "subagent_report",
+    "agent_message",
+    "plugin_post",
+    "restored",
+)
+
+
+def unforgeable(text: str) -> str:
+    """``text`` unable to open or close any part's frame."""
+    return neutralize_tags(text, PART_TAGS)
+
+
 def is_message(part: object) -> bool:
     """Whether ``part`` is a message of its own: the operator's words, or anything the
-    platform delivers that isn't the opening request's context."""
+    platform delivers that isn't the opening request's context or what a fold restored."""
     return isinstance(part, UserPromptPart) or (
-        isinstance(part, CapabilityPart) and not isinstance(part, OPENING_CONTEXT)
+        isinstance(part, CapabilityPart) and not isinstance(part, (*OPENING_CONTEXT, Restored))
     )
 
 
+def directive(text: str) -> Directive:
+    """``text``, which the platform wrote, as an instruction for the next request only."""
+    return Directive(content=OperatorText(text), source=OperatorSource(), scope="request")
+
+
 def turn_context(topic: str, text: str) -> TurnContext:
-    return TurnContext(content=text, topic=topic, source=OperatorSource())
+    return TurnContext(content=unforgeable(text), topic=topic, source=OperatorSource())
+
+
+#: Marks a checkpoint's summary among compaction parts, which a provider can also write.
+SUMMARY_METADATA = {NAMESPACE: "summary"}
+
+
+def summary(text: str) -> CompactionPart:
+    """A fold's briefing, as the request-side summary the framework frames as one: written
+    by a separate summarization, never by the operator or the assistant continuing."""
+    return CompactionPart(content=unforgeable(text), metadata=dict(SUMMARY_METADATA))
+
+
+def summary_of(message: ModelMessage) -> CompactionPart | None:
+    """The summary a checkpoint request carries, or None for any other message."""
+    if not isinstance(message, ModelRequest):
+        return None
+    return next(
+        (
+            p
+            for p in message.parts
+            if isinstance(p, CompactionPart) and (p.metadata or {}).get(NAMESPACE) == "summary"
+        ),
+        None,
+    )
+
+
+def restored(
+    topic: str,
+    text: str,
+    *,
+    as_of: str,
+    source: CapabilityPartSource,
+    path: str | None = None,
+    status: str | None = None,
+) -> Restored:
+    """What a fold re-read, attributed to whoever wrote it (a file's text is a tool's
+    output, a plan the agent's), so the framework notes any frame it imitates. What the
+    platform vouches for rides the attributes, where the text cannot reach."""
+    return Restored(
+        content=unforgeable(text),
+        topic=topic,
+        path=path,
+        status=status,
+        as_of=as_of,
+        source=source,
+    )
 
 
 def turn_origin(topic: str, text: str) -> TurnOrigin:
-    return TurnOrigin(content=text, topic=topic, source=OperatorSource())
+    return TurnOrigin(content=unforgeable(text), topic=topic, source=OperatorSource())
 
 
 def attached(topic: str, listing: str) -> Attached:
-    return Attached(content=listing, topic=topic, source=OperatorSource())
+    return Attached(content=unforgeable(listing), topic=topic, source=OperatorSource())
 
 
 def command(text: str, name: str | None = None) -> Command:
     # The platform's expansion of a template the operator invoked; the template may be an
     # agent's, so the text is not the operator's own words.
-    return Command(content=text, name=name, source=OperatorSource())
+    return Command(content=unforgeable(text), name=name, source=OperatorSource())
 
 
 def notice(topic: str, text: str) -> Notice:
-    return Notice(content=text, topic=topic, source=OperatorSource())
+    return Notice(content=unforgeable(text), topic=topic, source=OperatorSource())
 
 
 def subagent_report(handle: str, text: str) -> SubagentReport:
-    return SubagentReport(content=text, handle=handle, source=ModelSource(f"sub-agent `{handle}`"))
+    source = ModelSource(f"sub-agent `{handle}`")
+    return SubagentReport(content=unforgeable(text), handle=handle, source=source)
 
 
 def reply_check(reason: str) -> ReplyCheck:
-    return ReplyCheck(content=reason, source=ModelSource("reply checker"))
+    return ReplyCheck(content=unforgeable(reason), source=ModelSource("reply checker"))
 
 
 def plugin_post(plugin: str, text: str) -> PluginPost:
     # The plugin's words, which the operator allowed but may never have read.
-    return PluginPost(content=text, plugin=plugin, source=ModelSource(f"plugin `{plugin}`"))
+    source = ModelSource(f"plugin `{plugin}`")
+    return PluginPost(content=unforgeable(text), plugin=plugin, source=source)
 
 
 def agent_message(sender: str, text: str) -> AgentMessage:
-    return AgentMessage(content=text, sender=sender, source=ModelSource(f"agent `{sender}`"))
+    source = ModelSource(f"agent `{sender}`")
+    return AgentMessage(content=unforgeable(text), sender=sender, source=source)

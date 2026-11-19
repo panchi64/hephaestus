@@ -16,10 +16,17 @@ the operator for a branch they walked away from.
 from __future__ import annotations
 
 from pydantic_ai import ModelRequest, ModelResponse
-from pydantic_ai.messages import ModelResponsePart, TextPart, ToolCallPart, UserPromptPart
+from pydantic_ai.messages import (
+    ModelResponsePart,
+    TextPart,
+    ToolCallPart,
+    ToolResultSource,
+    UserPromptPart,
+)
 from pydantic_ai.usage import RequestUsage
 
 from agent.metrics import turn_metrics
+from core import parts
 from core.config import Settings
 from runs import Run, RunStream
 from runs.events import LastRequestUsage, RunMetrics
@@ -91,6 +98,17 @@ def test_a_mid_run_aside_is_not_a_new_turn():
 def test_turns_count_each_real_exchange():
     messages = [_prompt(), _response(), _prompt(), _response(), _prompt(), _response()]
     assert conversation_totals(messages).turns == 3
+
+
+def test_a_fold_between_turns_is_not_a_turn_and_never_hides_one():
+    read = ToolResultSource(tool_name="files_read_file")
+    restored = parts.restored(parts.FILE_TOPIC, "x", as_of="t", source=read, path="~/a")
+    for checkpoint in (
+        ModelRequest(parts=[parts.summary("## Goal\ng")]),
+        ModelRequest(parts=[parts.summary("## Goal\ng"), restored]),
+    ):
+        messages = [_prompt(), _response(), _prompt(), _response(), checkpoint]
+        assert conversation_totals([*messages, _prompt(), _response()]).turns == 3
 
 
 def test_tokens_sum_across_the_whole_path():

@@ -14,14 +14,10 @@ from pydantic_ai import (
 from agent.compaction_carry import carried_anchors, merge_operator_messages
 from agent.compaction_summary import fence_tool_facts
 from core.compaction_sections import section_body, summary_sections
-from prompts.compaction import (
-    COMPACT_ANCHORS_SECTION,
-    COMPACT_CLOSE,
-    COMPACT_OPERATOR_SECTION,
-    COMPACT_PREAMBLE,
-)
+from core.parts import summary as summary_part
+from prompts.compaction import COMPACT_ANCHORS_SECTION, COMPACT_OPERATOR_SECTION
 
-from .legacy_history import notice_envelope
+from .legacy_history import COMPACT_CLOSE, COMPACT_PREAMBLE, notice_envelope
 
 
 def _asked(text: str) -> list[ModelMessage]:
@@ -32,6 +28,11 @@ def _asked(text: str) -> list[ModelMessage]:
 
 
 def _checkpoint(summary: str) -> ModelRequest:
+    return ModelRequest(parts=[summary_part(summary)])
+
+
+def _stored_as_text(summary: str) -> ModelRequest:
+    """A checkpoint stored before its summary was a part of its own."""
     return ModelRequest(
         parts=[UserPromptPart(content=f"{COMPACT_PREAMBLE}\n\n{summary}\n{COMPACT_CLOSE}")]
     )
@@ -130,6 +131,16 @@ def test_a_second_fold_keeps_the_first_folds_messages_first():
     assert body.index("first ask") < body.index("second ask")
 
 
+def test_a_checkpoint_stored_as_text_carries_its_messages_too():
+    first = merge_operator_messages("## Goal\ng", _asked("first ask"), budget_tokens=1000)
+    second = merge_operator_messages(
+        "## Goal\ng", [_stored_as_text(first), *_asked("second ask")], budget_tokens=1000
+    )
+    body = _section(second)
+    assert body.count("first ask") == 1
+    assert body.index("first ask") < body.index("second ask")
+
+
 def test_the_budget_keeps_the_newest_and_says_what_it_dropped():
     old, new = "o" * 400, "n" * 400
     body = _section(
@@ -162,7 +173,7 @@ def test_a_section_the_model_wrote_is_replaced():
 def test_a_drifted_summary_keeps_its_text_out_of_the_section():
     summary = merge_operator_messages("just prose", _asked("an ask"), budget_tokens=1000)
     assert summary.startswith("just prose")
-    sections = summary_sections(f"{COMPACT_PREAMBLE}\n\n{summary}\n{COMPACT_CLOSE}")
+    sections = summary_sections(summary)
     assert [(s.key, s.body) for s in sections][0] == ("", "just prose")
     assert sections[1].key == COMPACT_OPERATOR_SECTION
 
@@ -205,7 +216,7 @@ def test_a_quoted_anchors_heading_stays_inside_the_fence():
 
 def test_the_divider_shows_messages_without_the_models_tags():
     summary = merge_operator_messages("## Goal\ng", _asked("## heading-ish ask"), budget_tokens=99)
-    sections = summary_sections(f"{COMPACT_PREAMBLE}\n\n{summary}\n{COMPACT_CLOSE}")
+    sections = summary_sections(summary)
     shown = next(s for s in sections if s.key == COMPACT_OPERATOR_SECTION)
     assert "<operator-message" not in shown.body
     assert "## heading-ish ask" in shown.body
