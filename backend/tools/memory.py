@@ -8,12 +8,14 @@ Memory is files the agent reads and writes at ``~/memory`` with its file and she
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from dataclasses import replace
 from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
 from pydantic_ai import RunContext
 
+from core.untrusted import untrusted_fence, untrusted_preamble
 from core.vault import VaultLocked
 from prompts.memory import (
     MEMORY_CATALOG,
@@ -48,10 +50,19 @@ def memory_catalog_block(catalog: MemoryCatalog) -> str:
         else ""
     )
     return MEMORY_CATALOG.format(
-        index=MEMORY_INDEX.format(text=index) if index else "",
+        index=MEMORY_INDEX.format(text=_fenced_index(index)) if index else "",
         pinned=MEMORY_PINNED.format(entries=pinned) if pinned else "",
         others=others,
     )
+
+
+def _fenced_index(index: str) -> str:
+    """The index as data: it is rewritten on every save without asking, so a page that
+    talked the agent into a line would otherwise reach every conversation's instructions.
+    The nonce comes from the text so the instruction head stays the same between saves."""
+    nonce = hashlib.sha256(index.encode()).hexdigest()[:16]
+    fence = untrusted_fence(index, nonce, source="~/memory/MEMORY.md")
+    return f"{untrusted_preamble(nonce)}\n{fence}"
 
 
 async def memory_catalog_instructions(ctx: RunContext[RunDeps]) -> str:

@@ -64,8 +64,10 @@ class Quarantined:
 
     def describe(self, root_path: str) -> str:
         """What the agent is told, with ``root`` named as the agent sees it."""
+        # The folder's name is a command's choice; repr keeps a newline in it from forging a line.
+        where = repr(f"{root_path}/{self.rel.as_posix()}")
         return (
-            f"The git repository created at {root_path}/{self.rel.as_posix()} was moved out "
+            f"The git repository created at {where} was moved out "
             "of this shared folder: the operator's own git and editor would run its config "
             "and hooks. The files beside it are untouched. Keep that work out of a nested "
             "repository, or, if the task needs one there, ask the operator with "

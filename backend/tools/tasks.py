@@ -32,10 +32,11 @@ from collections import OrderedDict
 from dataclasses import replace
 from typing import cast, override
 
-from pydantic_ai import AbstractToolset, RunContext, Tool, ToolsetTool
+from pydantic_ai import AbstractToolset, ModelRetry, RunContext, Tool, ToolsetTool
 from pydantic_ai_harness.planning import InMemoryPlanStore, Planning
 from pydantic_ai_harness.planning import PlanStore as TaskStoreProtocol
 
+from core.diagnostics import render_tool_error
 from services.task_list import ConversationTasks, ConversationTaskStore, render_tasks
 
 from .deps import PromptContextRequest, RunDeps
@@ -185,12 +186,21 @@ class ConversationTaskToolset(AbstractToolset[RunDeps]):
         upstream = UPSTREAM[name]
         # The planning tools' events carry `ctx.tool_name`, which must be the catalog's name.
         inward = attributable(ctx, f"{self.id}_{name}")
-        return cast(
+        result = cast(
             object,
             await bound.call_tool(
                 upstream, tool_args, inward, (await bound.get_tools(ctx))[upstream]
             ),
         )
+        # The harness's `write_plan` reports a refused update as a returned string.
+        refused = "Plan not updated: "
+        if isinstance(result, str) and result.startswith(refused):
+            raise ModelRetry(
+                render_tool_error(
+                    f"`{self.id}_{name}` changed nothing", cause=result.removeprefix(refused)
+                )
+            )
+        return result
 
     def _for(self, ctx: RunContext[RunDeps]) -> tuple[AbstractToolset[RunDeps], TaskStoreProtocol]:
         # Keyed by conversation where there is one, else by run: a conversation's tasks

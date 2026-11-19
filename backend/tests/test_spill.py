@@ -323,12 +323,13 @@ async def test_a_plain_leaf_is_never_wrapped(tmp_path: Path):
     assert "untrusted" not in str(content["stdout"])
 
 
-async def test_trusted_text_in_a_fenced_leaf_is_wrapped_too(tmp_path: Path):
+async def test_trusted_text_around_a_spilled_fence_stays_outside_it(tmp_path: Path):
     messages, workspace = await _run_tool(tmp_path, "x_mixed")
     text = str(_content(messages, "x_mixed"))
     assert _one_fence(text)
-    assert "TRUSTED HEADER" in text[text.index("\n<untrusted id=") : text.index("</untrusted id=")]
-    assert "TRUSTED FOOTER" in _saved(workspace)[0].read_text()
+    assert text.index("TRUSTED HEADER") < text.index("Content inside <untrusted")
+    assert text.index("TRUSTED FOOTER") > text.index("</untrusted id=")
+    assert "TRUSTED" not in _saved(workspace)[0].read_text()
 
 
 async def test_a_citable_result_is_left_whole_so_its_citations_stay_true(tmp_path: Path):

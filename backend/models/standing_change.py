@@ -1,10 +1,9 @@
-"""A file that becomes standing instructions, as a command the agent ran left it.
+"""A standing-instruction file a command the agent ran left behind.
 
-The thread's project `CLAUDE.md`/`AGENTS.md`, its project skills and pinned memories reach
-every later request as instructions. A write through the file tools asks the operator
-first; a command can't be asked about, so what it leaves is recorded here and read as data
-until an approved write or the operator's own edit replaces it. Policy, not content: only
-the digest is kept, so nothing is sealed.
+Project `CLAUDE.md`/`AGENTS.md`, project skills and pinned memories reach every later
+request as instructions. File-tool writes ask the operator first; a command can't be asked
+about, so its result is recorded here and read as data until an approved write or the
+operator's own edit replaces it. Only the digest is kept, so nothing is sealed.
 """
 
 from __future__ import annotations

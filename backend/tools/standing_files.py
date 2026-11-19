@@ -204,9 +204,6 @@ def _followed(host: Path) -> bytes | None:
     return found[0] if found is not None else None
 
 
-# -- the watch around every call -----------------------------------------------------------
-
-
 @dataclass(frozen=True, slots=True)
 class _Watched:
     """The standing files a run can reach, by host path, with their home paths."""
@@ -244,7 +241,8 @@ def _signature(host: Path) -> Signature:
         info = os.stat(host)
     except OSError:
         return None
-    return (info.st_ino, info.st_size, info.st_mtime_ns)
+    # ctime too: a command can put mtime back with utime, but not ctime.
+    return (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
 def _look(home: RunHome) -> tuple[_Watched, dict[Path, Signature]]:
@@ -302,9 +300,9 @@ class StandingWatch(WrapperToolset[RunDeps]):
         ctx: RunContext[RunDeps],
         tool: ToolsetTool[RunDeps],
     ) -> object:
-        _ = await watch_standing(ctx.deps)
+        before = await watch_standing(ctx.deps)
         result = cast(object, await self.wrapped.call_tool(name, tool_args, ctx, tool))
-        noted = await watch_standing(ctx.deps)
+        noted = sorted({*before, *await watch_standing(ctx.deps)})
         if not noted:
             return result
         return _with_note(result, STANDING_CHANGED.format(files=", ".join(noted)))
@@ -320,9 +318,6 @@ def _with_note(result: object, note: str) -> object:
             return replace(returned, return_value=f"{returned.return_value}\n\n{note}")
         return returned
     return result
-
-
-# -- the readers ---------------------------------------------------------------------------
 
 
 async def left_by_agent(deps: RunDeps, hosts: Iterable[Path]) -> dict[Path, str]:

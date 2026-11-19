@@ -20,6 +20,7 @@ from pydantic_ai.toolsets import ToolsetTool, WrapperToolset
 
 from core.config import get_settings
 from core.diagnostics import render_tool_error, suggest
+from core.workspace_envelope import neutralized_tags
 from services.agent_models import AgentModels, ChoosableModel
 from services.agents import (
     AgentDefinition,
@@ -338,7 +339,7 @@ def _read_out(view: SubagentView) -> dict[str, object]:
         "status": view.status,
     }
     if view.status in LIVE_STATUSES:
-        out["partial_answer"] = view.summary
+        out["partial_answer"] = neutralized_tags(view.summary) if view.summary else None
     else:
         out["report"] = report_envelope(view.summary) if view.summary else None
     out["error"] = view.error

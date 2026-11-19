@@ -16,7 +16,7 @@ from models.standing_change import StandingChange
 
 #: What a file looked like to ``os.stat``: inode, size and modification time, or None when
 #: it was not there. A changed signature is a changed file, through any name or link.
-type Signature = tuple[int, int, int] | None
+type Signature = tuple[int, int, int, int] | None
 
 
 def digest(data: bytes) -> str:
@@ -32,7 +32,6 @@ class StandingChanges:
         # The digest of the last approved write to each file. In memory: it only has to
         # outlive the call that made the write, so the run's next look doesn't record it.
         self._approved: dict[Path, str] = {}
-        # Each live run's last look at the files, by run id.
         self._seen: dict[str, dict[Path, Signature]] = {}
         # Each live run's last look, to take once more when its turn ends.
         self._last_looks: dict[str, Callable[[], Awaitable[object]]] = {}

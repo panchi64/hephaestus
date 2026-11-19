@@ -52,9 +52,10 @@ from .home import resolve_run_home
 
 
 def render_plan(plan: Plan) -> str:
-    """The plan as a compaction restores it: title, status, body and numbered steps."""
+    """The plan as a compaction restores it: title, body and numbered steps. The status
+    goes on the envelope's tag (``agent/compaction_restore.py``)."""
     steps = "\n".join(f"{i}. {step}" for i, step in enumerate(plan.steps, start=1))
-    return f"# {plan.title}\n\n({plan.status})\n\n{plan.body}\n\n## Steps\n\n{steps}"
+    return f"# {plan.title}\n\n{plan.body}\n\n## Steps\n\n{steps}"
 
 
 #: The conditionally-gated name this category contributes — it raises ``ApprovalRequired``

@@ -16,7 +16,7 @@ from pydantic_ai import FunctionToolset, ModelRetry, RunContext
 
 from core.diagnostics import render_tool_error
 from core.exceptions import NotFoundError
-from core.untrusted import new_nonce, untrusted_fence, untrusted_preamble
+from core.untrusted import new_nonce, untrusted_fence, untrusted_preamble, wrap_untrusted
 from models.calendar import DEFAULT_TIMEZONE
 from services.calendar import CalendarService, EventView, OccurrenceView
 
@@ -68,7 +68,7 @@ def calendar_toolset() -> FunctionToolset[RunDeps]:
             )
         found = await service.occurrences(ctx.deps.owner_id, window_start, window_end)
         calendars = await service.list_calendars(ctx.deps.owner_id)
-        # An invitation's title and place are whoever sent it's words: one preamble for
+        # An invitation's title and place are the sender's words: one preamble for
         # the batch, one fence per event sharing its nonce.
         nonce = new_nonce()
         return {
@@ -359,7 +359,8 @@ def _event(view: EventView) -> dict[str, object]:
     return {
         "event_id": view.id,
         "calendar_id": view.calendar_id,
-        "title": view.title,
+        # An invitation's title is its sender's, even after the operator edits the event.
+        "title": wrap_untrusted(view.title, source="calendar event title"),
         "start": view.starts_at.isoformat(),
         "end": view.ends_at.isoformat(),
         "timezone": view.timezone,

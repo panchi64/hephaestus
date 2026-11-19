@@ -18,6 +18,7 @@ from pydantic_ai.messages import (
     ToolReturnPart,
 )
 
+from core.workspace_envelope import read_envelope
 from services.egress import EgressPolicy
 from services.exits import ONCE_KEY
 from services.webfetch.provenance import UrlProvenance
@@ -64,12 +65,13 @@ def observe_results(store: UrlProvenance, key: str, messages: Sequence[ModelMess
 
 def observe_operator(deps: RunDeps, words: str | Sequence[object]) -> None:
     """Record the addresses in a message the operator wrote. A spawned agent's opening
-    prompt is its parent's brief, not the operator's, so it records nothing."""
+    prompt is its parent's brief, not the operator's, so it records nothing; nor does a
+    workspace envelope, such as a plugin's post that nobody may have read."""
     store = deps.caps.get_optional(UrlProvenance)
     if store is None or deps.reports_to_parent:
         return
     for text in [words] if isinstance(words, str) else words:
-        if isinstance(text, str):
+        if isinstance(text, str) and read_envelope(text) is None:
             store.observe(deps.scratch_key, text)
 
 

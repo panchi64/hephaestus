@@ -30,7 +30,7 @@ from core.workspace_envelope import (
     header,
     neutralized_tags,
 )
-from services.plan_mode import PlanMode
+from services.plan_mode import Plan, PlanMode
 from services.subagents import SubagentLauncher, SubagentView
 from tools import RunDeps
 from tools.files import read_again
@@ -128,11 +128,14 @@ async def restore_after_fold(
         path = _escape_path(read.path)
         body = neutralized_tags(read.text)
         blocks.append(f'<{RESTORED_FILE_TAG} path="{path}">\n{body}\n</{RESTORED_FILE_TAG}>')
-    plan_text = await _live_plan(deps)
-    if plan_text is not None:
+    plan = await _live_plan(deps)
+    if plan is not None:
         names.append(RESTORED_PLAN)
-        plan = neutralized_tags(plan_text)
-        blocks.append(f"<{RESTORED_PLAN_TAG}>\n{plan}\n</{RESTORED_PLAN_TAG}>")
+        body = neutralized_tags(render_plan(plan))
+        # The status rides on the tag, where the agent-written body cannot restate it.
+        blocks.append(
+            f'<{RESTORED_PLAN_TAG} status="{plan.status}">\n{body}\n</{RESTORED_PLAN_TAG}>'
+        )
     # Read last: the caller records the checkpoint with no await after this returns, so a
     # child that settles after this read settles after the checkpoint, and its report
     # lands behind it.
@@ -184,11 +187,11 @@ def _render_agents(agents: list[SubagentView]) -> _AgentsBlock | None:
     )
 
 
-async def _live_plan(deps: RunDeps) -> str | None:
+async def _live_plan(deps: RunDeps) -> Plan | None:
     plans = deps.caps.get_optional(PlanMode)
     if plans is None or deps.conversation_id is None:
         return None
     plan = await plans.current(deps.run.owner_id, deps.conversation_id)
     if plan is None or plan.status not in _LIVE_PLAN:
         return None
-    return render_plan(plan)
+    return plan

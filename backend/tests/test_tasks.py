@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from pydantic_ai import RunContext
+from pydantic_ai import ModelRetry, RunContext
 from pydantic_ai.messages import ModelMessage, ToolReturnPart
 from pydantic_ai.models.function import (
     AgentInfo,
@@ -209,6 +209,18 @@ async def test_a_run_without_a_conversation_still_keeps_a_list():
         ),
     )
     assert "only task" in str(written)
+
+
+async def test_a_refused_write_comes_back_as_a_retry_not_a_result():
+    toolset, ctx = await _toolset_ctx(None, None)
+    tools = await toolset.get_tools(ctx)
+    twice = [TaskItem(id="a", content="one"), TaskItem(id="a", content="two")]
+    with pytest.raises(ModelRetry) as raised:
+        _ = cast(
+            object,
+            await toolset.call_tool("tasks_write", {"items": twice}, ctx, tools["tasks_write"]),
+        )
+    assert str(raised.value).startswith("error") and "Duplicate step ids" in str(raised.value)
 
 
 async def test_a_duplicate_id_is_refused(tasks: ConversationTasks):

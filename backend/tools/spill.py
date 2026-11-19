@@ -81,6 +81,12 @@ _MARKUP = re.compile(
         )
     )
 )
+#: One fenced block, with the preamble line just before it when that line is its own.
+_SPAN = re.compile(
+    rf'(?:{PREAMBLE_LINE}\n)?<untrusted id="(?P<nonce>[0-9a-f]+)"(?: source="[^"]*")?>\n?'
+    + r'(?P<body>.*?)\n?</untrusted id="(?P=nonce)">',
+    re.DOTALL,
+)
 _UNSAFE_NAME = re.compile(r"[^A-Za-z0-9_.-]")
 #: Between the tool's name and the call's id in a saved file's name.
 _STEM_SEPARATOR = "--"
@@ -102,6 +108,15 @@ def _is_fenced(text: str) -> bool:
         or _FENCE_CLOSE in text
         or _PREAMBLE.search(text) is not None
     )
+
+
+def _dominant_span(leaf: str, budget: int) -> re.Match[str] | None:
+    """The fenced span that makes ``leaf`` too big, when what is left around it fits."""
+    spans = list(_SPAN.finditer(leaf))
+    longest = max(spans, key=lambda span: len(span["body"]), default=None)
+    if longest is None or len(leaf) - len(longest[0]) > budget:
+        return None
+    return longest
 
 
 def holds_untrusted(value: object) -> bool:
@@ -338,17 +353,25 @@ async def _spill(ctx: RunContext[RunDeps], name: str, result: object) -> object:
         leaf = leaves[index]
         if size <= limit or len(leaf) <= budget + _PREVIEW_OVERHEAD or not rebuildable:
             break
-        # Trusted text in a leaf that holds a fence is wrapped too, which fails safe.
         untrusted = _is_fenced(leaf)
-        text = _MARKUP.sub("", leaf) if untrusted else leaf
-        swaps[index] = await _spilled(
-            ctx,
-            text,
-            budget=budget,
-            source=source if untrusted else None,
-            stem=stem,
-            save=save,
-        )
+        span = _dominant_span(leaf, budget) if untrusted else None
+        if span is not None:
+            # Only the fenced span is previewed, so the platform's lines around it (an exit
+            # code, workspace notes) stay outside the fence, where its content can't forge them.
+            preview = await _spilled(
+                ctx, span["body"], budget=budget, source=source, stem=stem, save=save
+            )
+            swaps[index] = leaf[: span.start()] + preview + leaf[span.end() :]
+        else:
+            # Many small fences: the whole leaf is previewed in one fence, which fails safe.
+            swaps[index] = await _spilled(
+                ctx,
+                _MARKUP.sub("", leaf) if untrusted else leaf,
+                budget=budget,
+                source=source if untrusted else None,
+                stem=stem,
+                save=save,
+            )
         size -= len(leaf) - len(swaps[index])
     if swaps:
         try:
