@@ -41,6 +41,7 @@ from core.parts import (
     AgentMessage,
     Notice,
     PluginPost,
+    ReplyCheck,
     SubagentReport,
     is_message,
     summary_of,
@@ -83,6 +84,8 @@ COMPACTION_RESTORED_KEY = "compaction_restored"
 #: Request-metadata key holding a turn's `@` file references, the structured form the
 #: operator's chips are drawn from.
 FILE_REFS_KEY = "file_refs"
+#: The notice kind a reply check is shown as (``frontend/.../envelopeLabels.ts``).
+REPLY_CHECK_NOTICE = "reply-check"
 
 #: Request-metadata key holding the slash command a turn was sent with; unlike the others,
 #: the backend reads it back.
@@ -646,6 +649,14 @@ def _delivered_view(node_id: str, lead: CapabilityPart) -> MessageView:
         return MessageView(
             role="notice",
             notice=lead.topic,
+            content=lead.content,
+            timestamp=lead.timestamp,
+            id=node_id,
+        )
+    if isinstance(lead, ReplyCheck):
+        return MessageView(
+            role="notice",
+            notice=REPLY_CHECK_NOTICE,
             content=lead.content,
             timestamp=lead.timestamp,
             id=node_id,

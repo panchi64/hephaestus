@@ -37,19 +37,19 @@ _MAX_KEPT_BYTES = 256_000
 _NOTICE_FILE_CHARS = 4_000
 _NOTICE_CHARS = 12_000
 
-#: Each group's heading, by whether a process in a machine wrote it (None: can't tell).
+#: Each group's heading, by whether an agent wrote it (None: can't tell).
 _CHANGED_BY: dict[bool | None, str] = {
     False: (
         "The operator changed files you read since you last saw them. Work from these "
         + "versions."
     ),
     True: (
-        "Processes you started on the machine changed files you read since you last saw "
-        + "them. Work from these versions."
+        "Processes on a machine, yours or another agent's, changed files you read since "
+        + "you last saw them. Work from these versions."
     ),
     None: (
-        "Files you read were changed since you last saw them, by the operator or by a "
-        + "process you started. Work from these versions."
+        "Files you read were changed since you last saw them, by the operator or by an "
+        + "agent's work, yours or another's. Work from these versions."
     ),
 }
 
@@ -123,9 +123,9 @@ class FileReads:
         """A notice of the files the agent read that changed since without it, each with its
         diff, grouped by who changed it, or None for none.
 
-        A file a machine's process wrote is the agent's own background work; one no
-        machine wrote is the operator's; one ``writes`` can't vouch for (or every one,
-        without ``writes``) is named as either.
+        A file a machine's process wrote is an agent's work; one no agent wrote is the
+        operator's; one ``writes`` can't vouch for (or every one, without ``writes``) is
+        named as either.
         Each is recorded afresh so it is reported once. One whose whole diff the notice
         shows may then be edited; any other must be read again first.
         """
@@ -144,7 +144,7 @@ class FileReads:
         if not found:
             return None
         # Read after the files, so every write a machine made before they were read is in.
-        settled = await writes.settle() if writes is not None else 0
+        settled = await writes.settle(host for host, _, _ in found) if writes is not None else 0
         # The operator's changes lead.
         groups: dict[bool | None, list[str]] = {False: [], True: [], None: []}
         budget = _NOTICE_CHARS

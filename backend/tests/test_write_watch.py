@@ -70,6 +70,6 @@ def test_held_open_finds_writers_and_shared_maps_but_not_readers_or_itself(tmp_p
     process(13, {3: (tmp_path / "elsewhere", os.O_WRONLY)})
     (proc / "self").mkdir()
 
-    found = held_open(proc, [str(root)], me=12)
+    found = held_open(proc, [str(root)], me=12, devices=frozenset())
 
-    assert found == [str(root / "mapped"), str(root / "written")]
+    assert [path for path, _ in found] == [str(root / "mapped"), str(root / "written")]

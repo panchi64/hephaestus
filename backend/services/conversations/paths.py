@@ -30,10 +30,13 @@ def is_checkpoint_message(message: ModelMessage) -> bool:
 def is_user_prompt(message: ModelMessage) -> bool:
     """A request that carries a message of its own — the operator's prompt, or what a
     turn the platform opened starts on (a sub-agent's report, a plugin's post): the
-    boundary that starts a new turn. Tool-return requests and checkpoints don't."""
+    boundary that starts a new turn. Tool-return requests and summary checkpoints don't.
+
+    A checkpoint stored as text is told apart by its node's ``compacted`` flag, never by
+    the text, which an operator's prompt can start with too."""
     return (
         isinstance(message, ModelRequest)
-        and not is_checkpoint_message(message)
+        and summary_of(message) is None
         and any(is_message(p) for p in message.parts)
     )
 

@@ -1,21 +1,25 @@
-"""Which shared files the conversation machines' own processes wrote.
+"""Which shared files the agents wrote: their machines' processes, and their tools that
+write from the host.
 
 Every conversation machine runs ``vm/write_watch.py`` as root from the moment it boots until
 it is deleted. The watch reports a content write or a rename only when a process inside the
-machine makes it, so a file changed in place on the host that no report names was changed
-by the operator (or another host program), not by anything an agent started. That is what
-lets the platform tell the operator's edits from the agents', live, while they work.
+machine makes it. An agent's tool that writes from the host (the file tools) runs inside
+:meth:`GuestWrites.host_call`, which marks the folders it may write for as long as it runs.
+A file changed in place on the host that no report names, outside any such call, was
+changed by the operator (or another host program), not by anything an agent did. That is
+what lets the platform tell the operator's edits from the agents', live, while they work.
 
 What the watch cannot see from either side is a name made to point elsewhere without a
 write: a link, a symlink, a new folder, a delete. A path that now names another file, or
 none, is therefore unknown whenever a machine that mounts it was running.
 
-One log covers every machine, because machines share host folders: a sub-agent's machine
-writes the project its parent reads. Each report gets the log's next number, by host path
-and inode. A reader takes :meth:`GuestWrites.seq` before reading the files and
+One log covers every agent, because agents share host folders: a sub-agent writes the
+project its parent reads. Each report gets the log's next number, by host path and inode.
+A reader takes :meth:`GuestWrites.seq` before reading the files and
 :meth:`GuestWrites.settle` after, and asks :meth:`GuestWrites.wrote` about the window
 between an earlier read's first number and this one's second. A window one of the machines
-mounting that path may have missed answers None: the writer is unknown.
+mounting that path may have missed, or a host call on it overlaps, answers None: the
+writer is unknown.
 """
 
 from __future__ import annotations
@@ -23,7 +27,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncGenerator, AsyncIterator, Iterable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol, cast
@@ -43,8 +48,10 @@ _BARRIER_DIR = "/run/hephaestus/watch"
 #: How long a machine's watch has to report ready, and a barrier to come back.
 _READY_S = 15.0
 _BARRIER_S = 2.0
-#: Reports kept by path and by inode; a window older than the oldest dropped is unknown.
+#: Reports kept by path and by inode, and finished host calls; a window older than the
+#: oldest dropped is unknown.
 _KEPT = 200_000
+_HOST_CALLS_KEPT = 10_000
 #: Kills every process of the agent's until none is left but the dead; a fork loop can
 #: outlive one pass. Fails when they keep coming.
 _KILL_ALL = (
@@ -98,6 +105,19 @@ class _Watch:
     escaped: bool = False
 
 
+@dataclass
+class _HostCall:
+    """A tool writing from the host under ``roots``, from ``after`` until ``until``."""
+
+    roots: tuple[Path, ...]
+    after: int
+    until: int | None = None
+
+
+def _covers(roots: Iterable[Path], host: Path) -> bool:
+    return any(root == host or root in host.parents for root in roots)
+
+
 def _writable_binds(binds: Iterable[Bind]) -> list[tuple[str, Path]]:
     """Each writable bind's guest folder and host folder, longest guest folder first so a
     nested bind wins over the one it sits in."""
@@ -142,6 +162,9 @@ class GuestWrites:
         self._forgotten: int = 0
         self._watches: dict[str, _Watch] = {}
         self._next_barrier: int = 0
+        #: Host calls running or finished, oldest first.
+        self._host_calls: list[_HostCall] = []
+        self._host_calls_done: int = 0
 
     async def watch(self, key: str, machine: Guest, binds: Iterable[Bind]) -> None:
         """Start the watch in ``key``'s new machine and return once it reports ready. A
@@ -211,10 +234,35 @@ class GuestWrites:
         """The newest number the log has given, without waiting."""
         return self._seq
 
-    async def settle(self) -> int:
-        """A number at or after every write the running machines made before this call.
-        A machine whose barrier fails is marked unknown from before the call on."""
-        running = [(w, w.machine) for w in self._watches.values() if w.machine is not None]
+    @asynccontextmanager
+    async def host_call(self, roots: Iterable[Path]) -> AsyncGenerator[None]:
+        """An agent's tool that writes from the host runs, and may change anything under
+        ``roots`` until it returns."""
+        self._seq += 1
+        call = _HostCall(tuple(roots), self._seq)
+        self._host_calls.append(call)
+        try:
+            yield
+        finally:
+            self._seq += 1
+            call.until = self._seq
+            self._host_calls_done += 1
+            self._drop_host_calls()
+
+    async def settle(self, paths: Iterable[Path] | None = None) -> int:
+        """A number at or after every write to ``paths`` (None: anywhere) the running
+        machines made before this call. A machine whose barrier fails is marked unknown
+        from before the call on.
+
+        Only the machines that mount one of ``paths`` are asked, so one wedged machine
+        holds up only the readers of its own folders."""
+        wanted = None if paths is None else list(paths)
+        running = [
+            (w, w.machine)
+            for w in self._watches.values()
+            if w.machine is not None
+            and (wanted is None or any(_covers(w.roots, path) for path in wanted))
+        ]
         start = self._seq
         results = await asyncio.gather(*(self._barrier(w, m) for w, m in running))
         for (watch, machine), ok in zip(running, results, strict=True):
@@ -242,9 +290,9 @@ class GuestWrites:
                 done it, which no report names.
 
         Returns:
-            True for a reported write; None when a machine mounting ``host`` may have
-            changed it unreported (a gap in its watch, or ``replaced`` while it ran);
-            False when no machine did.
+            True for a reported write; None when an agent may have changed it unreported
+            (a gap in a mounting machine's watch, ``replaced`` while one ran, or a host
+            call on it); False when no agent did.
         """
         for path in (host, *host.parents):
             number = self._written.get(path)
@@ -255,8 +303,11 @@ class GuestWrites:
             return True
         if since < self._forgotten:
             return None
+        for call in self._host_calls:
+            if _covers(call.roots, host) and _overlaps([(call.after, call.until)], since, until):
+                return None
         for watch in self._watches.values():
-            if not any(root == host or root in host.parents for root in watch.roots):
+            if not _covers(watch.roots, host):
                 continue
             if _overlaps(watch.gaps, since, until):
                 return None
@@ -357,12 +408,16 @@ class GuestWrites:
         """Log one ``{"w": guest path, "ino": inode}`` report."""
         guest = report.get("w")
         host = host_path(watch.hosts, guest) if isinstance(guest, str) else None
-        if host is None:
+        inode = report.get("ino")
+        known = isinstance(inode, int) and inode > 0
+        # A write through a mount the agent made elsewhere names no bind; its inode is
+        # still the file's.
+        if host is None and not known:
             return
         self._seq += 1
-        self._log(self._written, host)
-        inode = report.get("ino")
-        if isinstance(inode, int) and inode > 0:
+        if host is not None:
+            self._log(self._written, host)
+        if isinstance(inode, int) and known:
             self._log(self._written_inodes, inode)
 
     def _log[K](self, log: dict[K, int], key: K) -> None:
@@ -373,10 +428,18 @@ class GuestWrites:
             oldest = next(iter(log))
             self._forget(log.pop(oldest))
 
+    def _drop_host_calls(self) -> None:
+        """Past the limit, the oldest finished host calls go, and their windows with them."""
+        while self._host_calls_done > _HOST_CALLS_KEPT:
+            # Every finished call kept ended after the newest number forgotten.
+            self._forget(min(c.until for c in self._host_calls if c.until is not None))
+
     def _forget(self, number: int) -> None:
         if number <= self._forgotten:
             return
         self._forgotten = number
+        self._host_calls = [c for c in self._host_calls if c.until is None or c.until > number]
+        self._host_calls_done = sum(c.until is not None for c in self._host_calls)
         for watch in self._watches.values():
             watch.gaps = [s for s in watch.gaps if s[1] is None or s[1] > number]
             watch.alive = [s for s in watch.alive if s[1] is None or s[1] > number]

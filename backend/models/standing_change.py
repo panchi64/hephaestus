@@ -1,9 +1,10 @@
-"""A standing-instruction file a command the agent ran left behind.
+"""A version of a standing-instruction file the agent left behind unapproved.
 
 Project `CLAUDE.md`/`AGENTS.md`, project skills and pinned memories reach every later
 request as instructions. File-tool writes ask the operator first; a command can't be asked
-about, so its result is recorded here and read as data until an approved write or the
-operator's own edit replaces it. Only the digest is kept, so nothing is sealed.
+about, so each version it leaves is recorded here and read as data whenever the file holds
+it, including after a put-back brings it back. Only the digest is kept, so nothing is
+sealed.
 """
 
 from __future__ import annotations
@@ -22,6 +23,6 @@ class StandingChange(Table, table=True):
 
     #: The file's absolute path on the host.
     host_path: str = Field(primary_key=True)
-    #: SHA-256 of the bytes the command left; other content there is not the command's.
-    sha256: str
+    #: SHA-256 of the bytes the agent left.
+    sha256: str = Field(primary_key=True)
     changed_at: datetime = Field(default_factory=utcnow)

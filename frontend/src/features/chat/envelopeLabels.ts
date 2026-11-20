@@ -42,6 +42,8 @@ export function noticeLabel(
     };
   }
   if (kind === "files-changed")
-    return { label: "Files changed", detail: "edited outside the agent" };
+    return { label: "Files changed", detail: "since the agent read them" };
+  if (kind === "reply-check")
+    return { label: "Reply check", detail: "sent back to be completed" };
   return { label: "Notice", detail: kind };
 }

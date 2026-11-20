@@ -5,8 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-from collections.abc import AsyncGenerator, Callable, Iterable, Mapping
-from contextlib import asynccontextmanager
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -56,18 +55,13 @@ class StandingChanges:
         # process a turn left running is still caught by the next one.
         self._seen: dict[str, _Look] = {}
         self._locks: dict[str, asyncio.Lock] = {}
-        #: Host-side tool calls running in each workspace, and the workspaces where one
-        #: ended since the last look.
-        self._host_calls: dict[str, int] = {}
-        self._host_called: set[str] = set()
 
     async def mark(self, host: Path, data: bytes) -> None:
         """``host`` now holds ``data``, which the agent left there unapproved."""
         row = {"host_path": str(host), "sha256": digest(data), "changed_at": utcnow()}
         statement = upsert(self._engine, StandingChange).values(**row)
         statement = statement.on_conflict_do_update(
-            index_elements=["host_path"],
-            set_={"sha256": row["sha256"], "changed_at": row["changed_at"]},
+            index_elements=["host_path", "sha256"], set_={"changed_at": row["changed_at"]}
         )
 
         def work(session: Session) -> None:
@@ -76,62 +70,53 @@ class StandingChanges:
         await in_session(self._engine, work)
 
     async def approve(self, host: Path, data: bytes) -> None:
-        """An approved write left ``data`` at ``host``."""
-        self._approved[host] = digest(data)
-        await self._clear([host])
+        """An approved write left ``data`` at ``host``. Every other version the agent left
+        there stays its own: a put-back can bring one back."""
+        found = self._approved[host] = digest(data)
+
+        def work(session: Session) -> None:
+            _ = session.exec(
+                delete(StandingChange).where(
+                    col(StandingChange.host_path) == str(host),
+                    col(StandingChange.sha256) == found,
+                )
+            )
+
+        await in_session(self._engine, work)
 
     def approved(self, host: Path, data: bytes) -> bool:
         return self._approved.get(host) == digest(data)
 
-    async def forget_files(self, hosts: Iterable[Path]) -> None:
-        """Each of ``hosts`` is gone, so nothing it held is recorded any longer."""
-        await self._clear(hosts)
-
-    async def left_unapproved(self, hosts: Iterable[Path]) -> dict[Path, str]:
-        """The digest the agent last left unapproved at each of ``hosts`` that has one."""
+    async def left_unapproved(self, hosts: Iterable[Path]) -> dict[Path, frozenset[str]]:
+        """Every digest the agent left unapproved at each of ``hosts`` that has one."""
         paths = [str(host) for host in hosts]
         if not paths:
             return {}
 
-        def work(session: Session) -> dict[Path, str]:
+        def work(session: Session) -> dict[Path, frozenset[str]]:
             rows = session.exec(
                 select(StandingChange).where(col(StandingChange.host_path).in_(paths))
             ).all()
-            return {Path(row.host_path): row.sha256 for row in rows}
+            found: dict[Path, set[str]] = {}
+            for row in rows:
+                found.setdefault(Path(row.host_path), set()).add(row.sha256)
+            return {host: frozenset(digests) for host, digests in found.items()}
 
         return await in_session(self._engine, work)
-
-    @asynccontextmanager
-    async def host_call(self, workspace: str) -> AsyncGenerator[None]:
-        """One of the agent's tools that writes from the host, not its machine, runs in
-        ``workspace``: whatever changes while it runs may be its."""
-        self._host_calls[workspace] = self._host_calls.get(workspace, 0) + 1
-        try:
-            yield
-        finally:
-            self._host_calls[workspace] -= 1
-            if not self._host_calls[workspace]:
-                del self._host_calls[workspace]
-            # Until a look starts after this, whatever that look finds changed may be its.
-            self._host_called.add(workspace)
 
     async def look[T](
         self, workspace: str, read: Callable[[], tuple[T, Mapping[Path, Signature]]]
     ) -> tuple[T, list[Path]]:
         """Read ``workspace``'s standing files with ``read`` (in a worker thread) and
         return what it found beside the files that changed since the last look and that
-        the agent wrote; what the operator changed becomes the baseline unrecorded.
-
-        The agent wrote a change when its machine reports the write, or when one of its
-        :meth:`host_call` tools ran at any time between the two looks. A change the
-        machines' watch can't vouch for counts as the agent's.
+        an agent may have written; what the operator changed becomes the baseline
+        unrecorded. A change the write log (``GuestWrites``) can't vouch for counts as an
+        agent's.
 
         Looks at one workspace take turns, each from its read to its baseline, so no two
         compare against the same baseline or leave an older one behind."""
         async with self._locks.setdefault(workspace, asyncio.Lock()):
             writes = self._writes
-            host_call = workspace in self._host_calls or workspace in self._host_called
-            self._host_called.discard(workspace)
             # Taken before the read: a write landing during it falls in the next window too.
             start = writes.seq()
             found, now = await asyncio.to_thread(read)
@@ -142,10 +127,10 @@ class StandingChanges:
                 return found, []
             mine = before.signatures
             changed = [path for path in {*mine, *now} if mine.get(path) != now.get(path)]
-            if not changed or host_call:
+            if not changed:
                 return found, changed
             # Settled after the read, so every machine write the read saw is in the log.
-            settled = await writes.settle()
+            settled = await writes.settle(changed)
             return found, [
                 path
                 for path in changed
@@ -164,17 +149,6 @@ class StandingChanges:
         while len(self._seen) > _WORKSPACES_KEPT:
             oldest = next(iter(self._seen))
             del self._seen[oldest]
-            self._host_called.discard(oldest)
             lock = self._locks.get(oldest)
             if lock is not None and not lock.locked():
                 del self._locks[oldest]
-
-    async def _clear(self, hosts: Iterable[Path]) -> None:
-        paths = [str(host) for host in hosts]
-        if not paths:
-            return
-
-        def work(session: Session) -> None:
-            _ = session.exec(delete(StandingChange).where(col(StandingChange.host_path).in_(paths)))
-
-        await in_session(self._engine, work)

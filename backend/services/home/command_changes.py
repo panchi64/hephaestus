@@ -27,22 +27,28 @@ from .checkpoints import (
     CheckpointError,
     Checkpoints,
     FileChange,
+    Snapshot,
 )
 from .paths import HOME
 
 #: The most of a patch the work log carries; a longer one is cut at a line and says so.
 PATCH_CHARS = 40_000
 
-type Trees = dict[Path, str]
+type Trees = dict[Path, Snapshot]
 
 
 @dataclass(frozen=True, slots=True)
 class PlacedChange:
-    """A changed file, by its path in the home and on the host."""
+    """A changed file, by its path in the home and on the host, with the inode its name
+    led to after the change (0 for none)."""
 
     path: str
     host: Path
     change: FileChange
+    inode: int
+    #: The name leads to another file than before, or to one where there was none, or to
+    #: none: a link or a delete may have done it without writing.
+    replaced: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,17 +106,26 @@ async def changes_since(
     placed: list[PlacedChange] = []
     for mount in mounts:
         old, new = before.get(mount.root), after.get(mount.root)
-        if old is None or new is None or old == new:
+        if old is None or new is None or old.tree == new.tree:
             continue
         try:
-            found = await store.changes_between(store_key(store, mount), mount.root, old, new)
+            found = await store.changes_between(
+                store_key(store, mount), mount.root, old.tree, new.tree
+            )
         except CheckpointError:
             continue
         place = mount.place.path.removeprefix(f"{HOME}/")
-        placed.extend(
-            PlacedChange(path=f"{place}/{c.path}", host=mount.root / c.path, change=c)
-            for c in found
-        )
+        for c in found:
+            was, now = old.inodes.get(c.path, 0), new.inodes.get(c.path, 0)
+            placed.append(
+                PlacedChange(
+                    path=f"{place}/{c.path}",
+                    host=mount.root / c.path,
+                    change=c,
+                    inode=now,
+                    replaced=c.before is None or c.after is None or was != now,
+                )
+            )
     return placed, after
 
 

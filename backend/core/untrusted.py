@@ -47,25 +47,57 @@ def untrusted_preamble(nonce: str) -> str:
 def neutralize_tags(content: str, names: tuple[str, ...] = ("untrusted",)) -> str:
     """``content`` with every ``<name`` / ``</name`` (any case, each of ``names``) turned
     into ``‹name``, so nothing inside a fence or envelope can open or close one, however
-    the ``/`` and the name are spaced, spelt or hidden with zero-width characters."""
+    the ``<`` is encoded, the ``/`` and the name are spaced, or the name is spelt with
+    look-alike letters or hidden with zero-width characters."""
     if not names:
         return content
-    return _tolerant_opener(names).sub("‹", content)
+    # Matched on a copy with look-alike letters folded, one character for one, so each
+    # match's place is the same in ``content``.
+    folded = content.translate(_LOOKALIKE_LETTERS)
+    out: list[str] = []
+    at = 0
+    for match in _tolerant_opener(names).finditer(folded):
+        out.extend((content[at : match.start()], "‹"))
+        at = match.end()
+    out.append(content[at:])
+    return "".join(out)
 
 
 #: Whitespace and the zero-width characters a model reads straight through.
 _GAP = r"[\s​-‍⁠﻿]"
+#: A ``<`` as a model may read it: plain, full-width, small, or HTML-encoded.
+_OPENER = r"(?:[<＜﹤]|&(?:lt|#0*60(?![0-9])|#x0*3c(?![0-9a-f]));?)"
+
+#: Cyrillic, Greek and small-capital letters a model reads as the Latin ones.
+_LOOKALIKE_LETTERS = str.maketrans(
+    {
+        "р": "p", "Р": "P", "ρ": "p", "Ρ": "P",
+        "а": "a", "А": "A", "α": "a", "Α": "A",
+        "е": "e", "Е": "E", "ε": "e", "Ε": "E",
+        "ѕ": "s", "Ѕ": "S",
+        "у": "y", "У": "Y", "ү": "y", "Ү": "Y", "Υ": "Y", "γ": "y",
+        "т": "t", "Т": "T", "τ": "t", "Τ": "T",
+        "м": "m", "М": "M", "Μ": "M",
+        "с": "c", "С": "C", "ϲ": "c", "Ϲ": "C",
+        "о": "o", "О": "O", "ο": "o", "Ο": "O",
+        "х": "x", "Х": "X", "Χ": "X",
+        "Ν": "N", "і": "i", "І": "I", "ԁ": "d", "ј": "j", "һ": "h", "ӏ": "l",
+        "ᴀ": "a", "ʙ": "b", "ᴄ": "c", "ᴅ": "d", "ᴇ": "e", "ꜰ": "f", "ɢ": "g", "ʜ": "h",
+        "ɪ": "i", "ᴊ": "j", "ᴋ": "k", "ʟ": "l", "ᴍ": "m", "ɴ": "n", "ᴏ": "o", "ᴘ": "p",
+        "ʀ": "r", "ꜱ": "s", "ᴛ": "t", "ᴜ": "u", "ᴠ": "v", "ᴡ": "w", "ʏ": "y", "ᴢ": "z",
+    }
+)  # fmt: skip
 
 
 def _tolerant_opener(names: tuple[str, ...]) -> re.Pattern[str]:
-    """The ``<`` (or fullwidth ``＜``) that opens or closes any of ``names``, however the
-    ``/``, the name's letters and its ``-``/``_`` are spaced or spelt."""
+    """The ``<`` (in any :data:`_OPENER` form) that opens or closes any of ``names``,
+    however the ``/``, the name's letters and its ``-``/``_`` are spaced or spelt."""
 
     def spelt(name: str) -> str:
         return f"{_GAP}*".join("[-_]" if ch in "-_" else re.escape(ch) for ch in name)
 
     alternatives = "|".join(spelt(name) for name in names)
-    return re.compile(rf"[<＜](?={_GAP}*(?:/{_GAP}*)?(?:{alternatives}))", re.IGNORECASE)
+    return re.compile(rf"{_OPENER}(?={_GAP}*(?:/{_GAP}*)?(?:{alternatives}))", re.IGNORECASE)
 
 
 ENVELOPE_NOTE = "[harness: markup resembling envelope tags in this text was neutralized.]"

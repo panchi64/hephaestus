@@ -198,6 +198,16 @@ async def test_the_write_watch_tells_the_machines_writes_from_the_operators(tmp_
         assert stopped.exit_code != 0
         _ = _ok(await _sh(pool, home, SESSION, "echo again >> mine.txt"))
         assert wrote("mine.txt", end, await writes.settle()) is True
+
+        # A copy of the mount in a namespace of the agent's own is watched too.
+        start = await writes.settle()
+        _ = _ok(await _sh(pool, home, SESSION, "unshare -Urm sh -c 'echo ns >> mine.txt'"))
+        assert wrote("mine.txt", start, await writes.settle()) is True
+
+        # So is a cut by path, which writes nothing.
+        start = await writes.settle()
+        _ = _ok(await _sh(pool, home, SESSION, "truncate -s 0 moved"))
+        assert wrote("moved", start, await writes.settle()) is True
     finally:
         await pool.release_all()
 

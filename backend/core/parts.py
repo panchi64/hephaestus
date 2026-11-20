@@ -39,6 +39,7 @@ from pydantic_ai.messages import (
 )
 
 from core.untrusted import neutralize_tags
+from core.workspace_envelope import ENVELOPE_TAGS
 
 NAMESPACE = "hephaestus"
 
@@ -260,9 +261,17 @@ PART_TAGS = (
 )
 
 
+#: The framework's own frames: its voice (``<system>``), every ``<pyai:…>`` tag, and the
+#: carried-reasoning frame. It checks a part's text for copies of these only when the
+#: source isn't the application, yet a platform-sourced part can carry outside text (a
+#: diff of a file, a task list an agent wrote), so no part's text may hold one at all.
+_FRAMEWORK_TAGS = ("system", "pyai:", "assistant_thinking")
+
+
 def unforgeable(text: str) -> str:
-    """``text`` unable to open or close any part's frame."""
-    return neutralize_tags(text, PART_TAGS)
+    """``text`` unable to open or close any frame a model reads as someone's: a part's, a
+    legacy envelope's, or the framework's."""
+    return neutralize_tags(text, (*PART_TAGS, *ENVELOPE_TAGS, *_FRAMEWORK_TAGS))
 
 
 def is_message(part: object) -> bool:

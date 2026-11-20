@@ -21,6 +21,7 @@ import os
 import re
 import shutil
 import stat
+from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -108,6 +109,14 @@ class Turn:
 class TurnChange:
     path: str
     status: ChangeStatus
+
+
+@dataclass(frozen=True, slots=True)
+class Snapshot:
+    """A folder as a tree in a store, and the inode each of its paths named then."""
+
+    tree: str
+    inodes: Mapping[str, int]
 
 
 @dataclass(frozen=True, slots=True)
@@ -305,7 +314,7 @@ class Checkpoints:
         if self._private is not None and not os.path.ismount(self._private.volume):
             raise CheckpointError(f"the Private area is closed, so {store.name} is not open")
 
-    async def tree(self, store_key: str, root: Path) -> str:
+    async def tree(self, store_key: str, root: Path) -> Snapshot:
         """``root`` as it is now, as a tree in the store keyed ``store_key``, with no ref
         kept to it: the point a command's changes are read from."""
         fresh = not (self._path(store_key) / "HEAD").is_file()
@@ -316,12 +325,12 @@ class Checkpoints:
             marker = store / _PLACE_ROOT
             if store_key.startswith(_PLACE_PREFIXES) and not marker.is_file():
                 _ = marker.write_text(str(root))
-            tree, _ = await self._tree(store, root)
+            tree, _, inodes = await self._tree(store, root)
         if fresh and store_key.startswith(PRIVATE_KEY_PREFIX):
             # A place newly in the Private area was just filed there; its folder's
             # snapshots on the main volume are now an orphan's.
             await self.drop_orphans()
-        return tree
+        return Snapshot(tree, inodes)
 
     async def drop_orphans(self) -> None:
         """Delete every place store whose folder is gone: a deleted chat's session, or one
@@ -362,15 +371,15 @@ class Checkpoints:
         return await self._git(store, None, "cat-file", "blob", entry.blob)
 
     async def _snapshot(self, store: Path, root: Path, turn: Turn) -> str:
-        tree, oversize = await self._tree(store, root)
+        tree, oversize, _ = await self._tree(store, root)
         message = f"{turn.conversation_id} {turn.prompt_id or ''}".strip()
         if oversize:
             message += f"\n\n{_OVERSIZE_HEADER}\n" + "\n".join(sorted(oversize))
         commit = await self._git(store, root, "commit-tree", tree, "-m", message)
         return commit.decode().strip()
 
-    async def _tree(self, store: Path, root: Path) -> tuple[str, list[str]]:
-        wanted, oversize = await asyncio.to_thread(_walk, root, self._max)
+    async def _tree(self, store: Path, root: Path) -> tuple[str, list[str], dict[str, int]]:
+        wanted, oversize, inodes = await asyncio.to_thread(_walk, root, self._max)
         indexed = await self._git(store, root, "ls-files", "-z")
         stale = set(indexed.decode("utf-8", "surrogateescape").split("\0")) - set(wanted) - {""}
         from_stdin = ("--pathspec-from-file=-", "--pathspec-file-nul")
@@ -380,7 +389,7 @@ class Checkpoints:
         if wanted:
             _ = await self._git(store, root, "add", "-f", *from_stdin, stdin=_nul(wanted))
         tree = (await self._git(store, root, "write-tree")).decode().strip()
-        return tree, oversize
+        return tree, oversize, inodes
 
     async def _resolve(self, store: Path, root: Path, ref: str) -> str | None:
         try:
@@ -500,10 +509,12 @@ def _own_repository(root: Path, folder: Path) -> bool:
     return stat.S_ISREG(info.st_mode) and is_own_submodule(root, dot_git)
 
 
-def _walk(root: Path, max_bytes: int) -> tuple[list[str], list[str]]:
-    """Every file and symlink under ``root`` to snapshot, and those over ``max_bytes``."""
+def _walk(root: Path, max_bytes: int) -> tuple[list[str], list[str], dict[str, int]]:
+    """Every file and symlink under ``root`` to snapshot, those over ``max_bytes``, and each
+    one's inode."""
     wanted: list[str] = []
     oversize: list[str] = []
+    inodes: dict[str, int] = {}
     for directory, dirs, files in root.walk():
         rel_dir = directory.relative_to(root)
         dirs[:] = [
@@ -522,11 +533,12 @@ def _walk(root: Path, max_bytes: int) -> tuple[list[str], list[str]]:
             except OSError:
                 continue
             rel = (rel_dir / name).as_posix()
+            inodes[rel] = info.st_ino
             if stat.S_ISLNK(info.st_mode):
                 wanted.append(rel)
             elif stat.S_ISREG(info.st_mode):
                 (wanted if info.st_size <= max_bytes else oversize).append(rel)
-    return wanted, oversize
+    return wanted, oversize, inodes
 
 
 def _blob_id(root: Path, rel: str) -> str | None:

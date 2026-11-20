@@ -195,7 +195,7 @@ async def test_the_notice_says_who_changed_each_file(tmp_path: Path):
     notice = await reads.outside_changes_notice("c", writes)
 
     assert notice is not None
-    operator, _, processes = notice.partition("Processes you started")
+    operator, _, processes = notice.partition("Processes on a machine")
     assert operator.startswith("The operator changed") and "theirs.txt" in operator
     assert "mine.txt" in processes and "theirs.txt" not in processes
 
@@ -204,4 +204,4 @@ async def test_without_the_write_log_the_notice_names_either(tmp_path: Path):
     reads, target = _seen(tmp_path, "one\n")
     _touch_later(target, "two\n")
     notice = await reads.outside_changes_notice("c")
-    assert notice is not None and "by the operator or by a process you started" in notice
+    assert notice is not None and "by the operator or by an agent's work" in notice

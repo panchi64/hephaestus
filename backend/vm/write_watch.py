@@ -1,13 +1,14 @@
 """Reports which files processes in this machine write, so the host can tell them apart from
 the operator's own edits to the same shared folders.
 
-The folders are virtio-fs shares. fanotify in the guest reports a write only when a guest
-process makes it, never the host's, and names the file through the event's descriptor;
-inotify sees host changes too (as synthetic creates and deletes), so it is used only for
-renames, whose paired move events only a guest rename produces. Nothing that points a name
-elsewhere without writing (a link, a symlink, a new folder, a delete) is reported, nor
-``truncate(2)`` by path, which cuts or zero-fills a file but adds no text; the host treats
-a re-pointed name as unknown while the machine runs.
+The folders are virtio-fs shares. fanotify in the guest reports a write (a cut by path
+included) only when a guest process makes it, never the host's, and names the file through
+the event's descriptor; each share's whole filesystem is marked, so a copy of its mount in
+another namespace is covered too. inotify sees host changes too (as synthetic creates and
+deletes), so it is used only for renames, whose paired move events only a guest rename
+produces. Nothing that points a name elsewhere without writing (a link, a symlink, a new
+folder, a delete) is reported; the host treats a re-pointed name as unknown while the
+machine runs.
 
 Runs as root, started by the platform for the machine's life; the agent's user can neither
 stop it nor write where it takes its barriers. Prints one JSON object per line:
@@ -42,7 +43,9 @@ _BARRIER_PREFIX = "b-"
 _FAN_CLASS_NOTIF = 0x0
 _FAN_NONBLOCK = 0x2
 _FAN_MARK_ADD = 0x1
-_FAN_MARK_MOUNT = 0x10
+#: The whole filesystem, not the mount: a process can copy a mount into a namespace of its
+#: own (``unshare -Urm``), and a mount mark doesn't follow the copy.
+_FAN_MARK_FILESYSTEM = 0x100
 _FAN_MODIFY = 0x2
 _FAN_CLOSE_WRITE = 0x8
 _FAN_Q_OVERFLOW = 0x4000
@@ -103,15 +106,18 @@ def within(path: str, roots: Iterable[str]) -> bool:
     return any(path == root or path.startswith(root.rstrip("/") + "/") for root in roots)
 
 
-def held_open(proc: Path, roots: list[str], me: int) -> list[str]:
-    """The files under ``roots`` some process other than ``me`` holds open for writing or
-    maps shared and writable."""
-    found: set[str] = set()
+def held_open(
+    proc: Path, roots: list[str], me: int, devices: frozenset[int]
+) -> list[tuple[str, int]]:
+    """The files under ``roots`` (or on ``devices``, through a mount made elsewhere) some
+    process other than ``me`` holds open for writing or maps shared and writable, each
+    with its inode."""
+    found: set[tuple[str, int]] = set()
     for entry in proc.iterdir():
         if not entry.name.isdigit() or int(entry.name) == me:
             continue
-        found.update(_open_for_write(entry, roots))
-        found.update(_mapped_for_write(entry, roots))
+        found.update(_open_for_write(entry, roots, devices))
+        found.update((path, _inode(path)) for path in _mapped_for_write(entry, roots))
     return sorted(found)
 
 
@@ -123,7 +129,9 @@ def _inode(path: str) -> int:
         return 0
 
 
-def _open_for_write(pid: Path, roots: list[str]) -> Iterator[str]:
+def _open_for_write(
+    pid: Path, roots: list[str], devices: frozenset[int]
+) -> Iterator[tuple[str, int]]:
     try:
         fds = list((pid / "fd").iterdir())
     except OSError:
@@ -134,11 +142,17 @@ def _open_for_write(pid: Path, roots: list[str]) -> Iterator[str]:
             info = (pid / "fdinfo" / fd.name).read_text(errors="surrogateescape")
         except OSError:
             continue
-        if not within(target, roots):
+        try:
+            # The descriptor itself, which reaches the file from any mount namespace.
+            held = os.stat(fd)
+            device, inode = held.st_dev, held.st_ino
+        except OSError:
+            device, inode = None, 0
+        if not within(target, roots) and device not in devices:
             continue
         flags = next((ln.split()[1] for ln in info.splitlines() if ln.startswith("flags:")), "0")
         if writable_fd(int(flags, 8)):
-            yield target
+            yield target, inode
 
 
 def _mapped_for_write(pid: Path, roots: list[str]) -> Iterator[str]:
@@ -176,7 +190,7 @@ class _Libc:
 
     def fanotify_mark(self, fd: int, path: str) -> None:
         mask = ctypes.c_uint64(_FAN_MODIFY | _FAN_CLOSE_WRITE)
-        flags = _FAN_MARK_ADD | _FAN_MARK_MOUNT
+        flags = _FAN_MARK_ADD | _FAN_MARK_FILESYSTEM
         _ = self._checked(self._fan_mark(fd, flags, mask, _AT_FDCWD, path.encode()))
 
     def inotify_init(self) -> int:
@@ -198,6 +212,8 @@ class Watcher:
         self._dirs: dict[int, str] = {}
         self._barrier_wd: int = -1
         self._lost: bool = False
+        #: The watched filesystems, by device.
+        self._devices: frozenset[int] = frozenset(os.stat(root).st_dev for root in roots)
 
     def start(self) -> None:
         os.makedirs(BARRIER_DIR, mode=0o700, exist_ok=True)
@@ -254,7 +270,9 @@ class Watcher:
                     path, inode = "", 0
                 finally:
                     os.close(fd)
-                if path and within(path, self._roots):
+                # Every write on a watched filesystem: one through a mount made elsewhere
+                # names a path outside the roots, and the host matches it by inode.
+                if path or inode:
                     self._emit({"w": path, "ino": inode})
 
     def _drain_ino(self) -> None:
@@ -288,8 +306,8 @@ class Watcher:
         except ValueError:
             return
         open_now = [
-            {"w": path, "ino": _inode(path)}
-            for path in held_open(Path("/proc"), self._roots, os.getpid())
+            {"w": path, "ino": inode}
+            for path, inode in held_open(Path("/proc"), self._roots, os.getpid(), self._devices)
         ]
         self._emit({"barrier": number, "open": open_now})
         try:

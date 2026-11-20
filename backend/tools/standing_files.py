@@ -4,10 +4,10 @@ A project's `CLAUDE.md`/`AGENTS.md` (and the file in its root either links to), 
 skills' `SKILL.md` and the pinned memories are read into the instructions, so the agent
 could rewrite its own orders. A file-tool write to one asks the operator, and no grant
 covers it. Everything else that can change one (a command, a background job, git, a merge,
-a link) is caught by looking at the files around every tool call: what changed during a
-call, or while the conversation's machine ran, without an approved write is recorded
-(``services/standing_changes.py``), and the readers set that version aside as data until an
-approved write or the operator's own edit replaces it.
+a link) is caught by looking at the files around every tool call: each version an agent
+may have written (``services/vm/guest_writes.py``) without an approved write is recorded
+(``services/standing_changes.py``), and the readers set it aside as data whenever the file
+holds it, until an approved write or the operator's own edit replaces it.
 """
 
 from __future__ import annotations
@@ -15,8 +15,8 @@ from __future__ import annotations
 import asyncio
 import os
 import stat
-from collections.abc import Iterable, Mapping
-from contextlib import nullcontext
+from collections.abc import AsyncGenerator, Iterable, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -31,6 +31,7 @@ from services.home.within import link_text, parts_of, read_within, stat_within
 from services.memory_files import INDEX, SUFFIX, parse
 from services.projects.worktree import WorktreeBusyError
 from services.standing_changes import Signature, StandingChanges, digest
+from services.vm.guest_writes import GuestWrites
 
 from .deps import RunDeps
 from .home import resolve_run_home
@@ -176,7 +177,7 @@ async def left_unapproved(deps: RunDeps, host: Path) -> bool:
         return False
     recorded = await changes.left_unapproved([host])
     found = await asyncio.to_thread(_read, host)
-    return found is not None and recorded.get(host) == digest(found)
+    return found is not None and digest(found) in recorded.get(host, ())
 
 
 async def note_approved_write(deps: RunDeps, host: Path, *, kept_unapproved: bool) -> None:
@@ -259,8 +260,8 @@ async def watch_standing(deps: RunDeps) -> list[str]:
     looked at, without an approved write; returns the home paths of those that now carry
     instructions set aside.
 
-    A change is the agent's when its machine reports writing it, or when one of its tools
-    that writes from the host ran since the last look (``StandingChanges.look``); any
+    A change is an agent's when a machine reports writing it, or when a tool that writes
+    from the host ran on its folder since the last look (``StandingChanges.look``); any
     other change is the operator's."""
     changes = deps.caps.get_optional(StandingChanges)
     if changes is None:
@@ -276,7 +277,6 @@ async def watch_standing(deps: RunDeps) -> list[str]:
     for host in changed:
         data = await asyncio.to_thread(_read, host)
         if data is None:
-            await changes.forget_files([host])
             continue
         if changes.approved(host, data):
             continue
@@ -302,18 +302,30 @@ class StandingWatch(WrapperToolset[RunDeps]):
     ) -> object:
         # What changed since the last call is attributed before this one can add to it.
         before = await watch_standing(ctx.deps)
-        changes = ctx.deps.caps.get_optional(StandingChanges)
-        running = (
-            changes.host_call(ctx.deps.workspace_key)
-            if changes is not None and not name.startswith(_MACHINE_TOOLS)
-            else nullcontext()
-        )
-        async with running:
+        async with _host_call(ctx.deps, name):
             result = cast(object, await self.wrapped.call_tool(name, tool_args, ctx, tool))
         noted = sorted({*before, *await watch_standing(ctx.deps)})
         if not noted:
             return result
         return _with_note(result, STANDING_CHANGED.format(files=", ".join(noted)))
+
+
+@asynccontextmanager
+async def _host_call(deps: RunDeps, name: str) -> AsyncGenerator[None]:
+    """Marks the folders the tool ``name`` can write from the host for as long as it runs,
+    so every reader of them, in this thread or another, can tell its writes from the
+    operator's (``GuestWrites.host_call``)."""
+    writes = deps.caps.get_optional(GuestWrites)
+    if writes is None or name.startswith(_MACHINE_TOOLS):
+        yield
+        return
+    try:
+        home = await resolve_run_home(deps)
+    except WorktreeBusyError:
+        home = None
+    roots = [m.root for m in home.mounts if m.writable] if home is not None else []
+    async with writes.host_call(roots):
+        yield
 
 
 def _with_note(result: object, note: str) -> object:
@@ -328,16 +340,19 @@ def _with_note(result: object, note: str) -> object:
     return result
 
 
-async def left_by_agent(deps: RunDeps, hosts: Iterable[Path]) -> dict[Path, str]:
-    """The digest the agent left unapproved at each of ``hosts`` that still has one."""
+async def left_by_agent(deps: RunDeps, hosts: Iterable[Path]) -> dict[Path, frozenset[str]]:
+    """Every digest the agent left unapproved at each of ``hosts`` that has one."""
     changes = deps.caps.get_optional(StandingChanges)
     return await changes.left_unapproved(hosts) if changes is not None else {}
 
 
-def set_aside(recorded: Mapping[Path, str], paths: Iterable[Path], data: bytes) -> bool:
-    """Whether ``data``, read through any of ``paths``, is what the agent left unapproved."""
+def set_aside(
+    recorded: Mapping[Path, frozenset[str]], paths: Iterable[Path], data: bytes
+) -> bool:
+    """Whether ``data``, read through any of ``paths``, is a version the agent left
+    unapproved."""
     found = digest(data)
-    return any(recorded.get(path) == found for path in paths)
+    return any(found in recorded.get(path, ()) for path in paths)
 
 
 async def set_aside_skills(deps: RunDeps, home: RunHome) -> list[str]:

@@ -81,15 +81,16 @@ A mount is the operator's folder itself, never a copy (`staged=False`, pinned by
 
 Guest inotify sees host edits only partly (virtio-fs reports them as creates and deletes when the guest revalidates, and not always), so a watcher in the guest that polls is the reliable one.
 
-**Who wrote a file.** Every conversation machine runs `vm/write_watch.py` as root from boot to delete. It uses fanotify, which in the guest reports a content write only when a guest process makes it, plus inotify for renames (paired moves, which only a guest rename produces). Its reports feed one host-side log, `services/vm/guest_writes.py`, numbered across every machine and kept by host path and by inode, which guest and host share, so a write through a hard link names the file.
+**Who wrote a file.** Every conversation machine runs `vm/write_watch.py` as root from boot to delete. It uses fanotify on each share's whole filesystem, which in the guest reports a content write (a cut by path included) only when a guest process makes it, through any mount namespace, plus inotify for renames (paired moves, which only a guest rename produces). Its reports feed one host-side log, `services/vm/guest_writes.py`, numbered across every agent and kept by host path and by inode, which guest and host share, so a write through a hard link names the file. An agent's tool that writes from the host (the file tools) marks the folders that agent can write in the same log for as long as it runs, so every thread reading those folders sees it.
 
-A reader takes the log's number before it reads the files and settles the log (a barrier through each running machine's watch) after. The window between an earlier read's first number and a later read's second decides:
-- a file edited in place with a report in the window was changed by something the agent started, and one without a report by the operator;
+A reader takes the log's number before it reads the files and settles the log (a barrier through the watch of each running machine that mounts them) after. The window between an earlier read's first number and a later read's second decides:
+- a file edited in place with a report in the window was changed by an agent's process, and one without a report, outside any host call on its folder, by the operator;
+- a change during another agent's host call on its folder is unknown;
 - a name that now points at another file, or at none, is unknown while a machine mounting it ran, because a link, a symlink, a new folder or a delete is reported from neither side. An editor's atomic save on the host is unknown too while the machine runs;
 - a window the watch can't vouch for (not yet ready, lost track, a failed barrier, processes that wouldn't stop, a machine that outlived its delete, or older than the log keeps) is unknown.
 
 Three readers ask it:
-- standing instruction files (`tools/standing_files.py`), where unknown counts as the agent's, and a change made while one of the agent's host-side tools ran is the agent's;
+- standing instruction files (`tools/standing_files.py`), where unknown counts as an agent's, and every version an agent left there stays data whenever the file holds it again, after a put-back too;
 - the files-changed notice (`services/home/reads.py`), which names who changed each file;
 - a command's diff (`tools/shell.py`), which leaves out the operator's edits.
 

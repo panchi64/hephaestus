@@ -287,7 +287,8 @@ async def send_chat(
         # marker. The claim doesn't settle that; `submit` has its own check, and a race it
         # catches becomes a 409 from in here.
         await _retire_stop_marker(store, conversation_id, body)
-        _resumed(request, conversation_id)
+        if plugin is None:
+            _resumed(request, conversation_id)
         return created
     finally:
         deps.release_conversation(request, conversation_id)

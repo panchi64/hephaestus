@@ -52,6 +52,10 @@ describe("noticeLabel", () => {
     expect(noticeLabel("files-changed", "x").label).toBe("Files changed");
   });
 
+  test("a reply check sent back is named as one", () => {
+    expect(noticeLabel("reply-check", "x").label).toBe("Reply check");
+  });
+
   test("any other kind is a generic notice", () => {
     expect(noticeLabel("something-else", "x")).toEqual({
       label: "Notice",

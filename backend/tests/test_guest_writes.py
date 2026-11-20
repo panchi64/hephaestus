@@ -266,3 +266,31 @@ async def test_a_window_older_than_what_the_log_keeps_is_unknown(
     assert _wrote(writes, tmp_path / "session" / "f4", start, end) is True
     assert _wrote(writes, tmp_path / "session" / "untouched", start, end) is None
     assert _wrote(writes, tmp_path / "session" / "untouched", end, await writes.settle()) is False
+
+
+async def test_a_host_call_makes_changes_in_its_folders_while_it_runs_unknown(tmp_path: Path):
+    # Another agent's file tool, say a sub-agent's in the worktree its parent reads.
+    writes = GuestWrites()
+    worktree, elsewhere = tmp_path / "worktree", tmp_path / "elsewhere"
+    start = await writes.settle()
+    async with writes.host_call([worktree]):
+        during = await writes.settle()
+    end = await writes.settle()
+
+    assert _wrote(writes, worktree / "a.py", start, end) is None
+    assert _wrote(writes, worktree / "a.py", start, during) is None
+    assert _wrote(writes, elsewhere / "a.py", start, end) is False
+    assert _wrote(writes, worktree / "a.py", end, await writes.settle()) is False
+
+
+async def test_settling_some_paths_asks_only_the_machines_that_mount_them(tmp_path: Path):
+    writes = GuestWrites()
+    _ = await watched(writes, "a", (Bind(str(tmp_path / "a"), "/w", False),))
+    wedged = await watched(writes, "b", (Bind(str(tmp_path / "b"), "/w", False),))
+    wedged.barrier_ok = False
+
+    start = await writes.settle([tmp_path / "a" / "x"])
+    end = await writes.settle([tmp_path / "a" / "x"])
+    # The wedged machine was never asked, so nothing marks its folder unknown.
+    assert _wrote(writes, tmp_path / "b" / "y", start, end) is False
+    assert _wrote(writes, tmp_path / "b" / "y", end, await writes.settle()) is None

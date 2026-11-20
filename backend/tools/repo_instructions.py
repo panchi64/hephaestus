@@ -98,9 +98,12 @@ async def repo_instruction_text(root: Path, *, budget: int = INSTRUCTIONS_BYTE_B
 
 
 async def vetted_instruction_text(
-    root: Path, left_by_agent: Mapping[Path, str], *, budget: int = INSTRUCTIONS_BYTE_BUDGET
+    root: Path,
+    left_by_agent: Mapping[Path, frozenset[str]],
+    *,
+    budget: int = INSTRUCTIONS_BYTE_BUDGET,
 ) -> tuple[str, list[str]]:
-    """:func:`repo_instruction_text` without any file whose content is the digest
+    """:func:`repo_instruction_text` without any file whose content is one of the digests
     ``left_by_agent`` records for it, and the names of those set aside."""
     files, aside = await asyncio.to_thread(_instruction_files, root, left_by_agent)
     if not files:
@@ -109,7 +112,7 @@ async def vetted_instruction_text(
 
 
 def _instruction_files(
-    root: Path, left_by_agent: Mapping[Path, str]
+    root: Path, left_by_agent: Mapping[Path, frozenset[str]]
 ) -> tuple[list[ContextFile], list[str]]:
     """The root's instruction files, each read with no link followed, except a link to
     another file directly in the root (``CLAUDE.md -> AGENTS.md``); one content loads
@@ -130,7 +133,7 @@ def _instruction_files(
         if read is None:
             continue
         raw = hashlib.sha256(read[0]).hexdigest()
-        if raw in (left_by_agent.get(root / name), left_by_agent.get(root / rel)):
+        if raw in left_by_agent.get(root / name, ()) or raw in left_by_agent.get(root / rel, ()):
             aside.append(name)
             continue
         content = read[0].decode("utf-8", errors="replace")
