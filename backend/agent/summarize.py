@@ -402,9 +402,6 @@ async def summarize_history(
         summary, messages, budget_tokens=budget, from_operator=not deps.reports_to_parent
     )
     # Fenced on the way out, because the main model replays this as its own memory: the one
-    # section that repeats what a page or a document said must stay marked as data. The
-    # framework notes text imitating its own frames, and the summary part
-    # (``core.parts.summary``) cannot open a typed part's; the platform's envelopes, which
-    # older turns of the same conversation still carry, are neutralised here so a summary
-    # cannot forge one either.
+    # section that repeats what a page or a document said must stay marked as data. Legacy
+    # envelopes in older turns are neutralised so a summary cannot forge one.
     return neutralized_tags(fence_tool_facts(summary))

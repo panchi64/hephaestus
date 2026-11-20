@@ -229,10 +229,9 @@ async def _baseline(deps: RunDeps, store: Checkpoints, mounts: tuple[Mount, ...]
 
 
 async def _changed(deps: RunDeps, name: str, watch: _Watch) -> str | None:
-    """The patch of what the call's command changed: what a process in a machine wrote,
-    not what the operator or the agent's file tools changed meanwhile. Each file it shows
-    must be read again before an edit; the operator's changes reach the agent as a notice
-    of their own (``FileReads.outside_changes_notice``)."""
+    """The patch of what a process in a machine wrote during the call, leaving out the
+    operator's and the file tools' changes (the operator's arrive as
+    ``FileReads.outside_changes_notice``). Each file it shows must be read again before an edit."""
     if watch.before is None:
         return None
     writes = deps.caps.get_optional(GuestWrites)

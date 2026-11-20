@@ -221,7 +221,7 @@ def _checkpoint_texts(messages: list[ModelMessage]) -> list[str]:
         if (summary := summary_of(message)) is not None:
             texts.append(without_fenced(summary.content or ""))
             continue
-        # A checkpoint stored before its summary was a part of its own.
+        # Legacy checkpoint: the summary sits in a plain user part.
         for part in message.parts:
             if isinstance(part, UserPromptPart):
                 text = flatten_content(part.content).strip()

@@ -16,8 +16,8 @@ says what in it is not to be followed.
 
 Each kind's note is the model-facing line that goes with it, a constant here so the prompt
 register (``devkit/prompts.py``) reads it. A part stores its note when it is made, so editing
-one changes only new parts. Stored history from before these kinds holds the same content
-as text envelopes (``core/workspace_envelope.py``); every reader handles both.
+one changes only new parts. Legacy history holds the same content as text envelopes
+(``core/workspace_envelope.py``); every reader handles both.
 """
 
 from __future__ import annotations

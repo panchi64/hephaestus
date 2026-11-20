@@ -143,8 +143,6 @@ class GuestWrites:
         self._watches: dict[str, _Watch] = {}
         self._next_barrier: int = 0
 
-    # -- a machine's life (``ConversationMachines``) -----------------------------------
-
     async def watch(self, key: str, machine: Guest, binds: Iterable[Bind]) -> None:
         """Start the watch in ``key``'s new machine and return once it reports ready. A
         watch that doesn't start leaves the machine's writes unknown; it never fails the
@@ -209,8 +207,6 @@ class GuestWrites:
             self._seq += 1
             watch.alive = _close(watch.alive, self._seq)
 
-    # -- reading -----------------------------------------------------------------------
-
     def seq(self) -> int:
         """The newest number the log has given, without waiting."""
         return self._seq
@@ -267,8 +263,6 @@ class GuestWrites:
             if replaced and _overlaps(watch.alive, since, until):
                 return None
         return False
-
-    # -- internals ---------------------------------------------------------------------
 
     def _open_gap(self, watch: _Watch, *, after: int | None = None) -> None:
         """From ``after`` (now, by default) ``watch``'s machine may write unreported. Both

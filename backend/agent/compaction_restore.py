@@ -5,8 +5,7 @@ from their current state rather than a paraphrase.
 Attached to the checkpoint as typed parts (``core.parts.Restored``), one for each file, one
 for the plan and one for the running agents. The files are the ones the folded history last
 read or wrote through the file tools, or restored at the previous fold, so they carry over
-from fold to fold. A fold stored before then held them as one framed user part, which
-:func:`recent_files` still reads.
+from fold to fold. :func:`recent_files` also reads the legacy form, one framed user part.
 
 The task list needs no restoring: it rides every turn's opening request (``tools/tasks.py``).
 """
@@ -38,9 +37,9 @@ logger = logging.getLogger(__name__)
 #: A plan in one of these states is still the thread's to carry out or revise.
 _LIVE_PLAN = frozenset({"pending", "approved", "revising"})
 _FILE_TOOLS = frozenset({"files_read_file", "files_write_file", "files_edit_file"})
-#: A file's path in a restore stored as framed text, escaped so it could not leave the
-#: attribute: its quote, any tag opener, and the escape character itself.
 _RESTORED_PATH = re.compile(rf'<{RESTORED_FILE_TAG} path="([^"]*)">')
+#: In a legacy framed restore the path is escaped for its quote, tag openers and the escape
+#: character itself.
 _PATH_UNESCAPES = {"%25": "%", "%22": '"', "%3C": "<", "%EF%BC%9C": "＜"}
 _PATH_ESCAPED = re.compile("|".join(re.escape(code) for code in _PATH_UNESCAPES))
 _TASK_CHARS = 300
@@ -90,7 +89,7 @@ def recent_files(messages: Sequence[ModelMessage]) -> list[str]:
             elif isinstance(part, parts.Restored) and part.topic == FILE_TOPIC and part.path:
                 touched.append(part.path)
             elif isinstance(part, UserPromptPart) and isinstance(part.content, str):
-                # A restore stored before restores were parts of their own.
+                # Legacy restore: framed text in a user part.
                 found: list[str] = _RESTORED_PATH.findall(part.content)
                 # Restores framed before the current note header escaped only the quote.
                 current = part.content.startswith(header(NOTE_TAG, ""))

@@ -99,8 +99,7 @@ _RELAYED_LABELS = {
     SUMMARY_TAG: "EARLIER SUMMARY",
     PLUGIN_MESSAGE_TAG: "PLUGIN REQUEST",
 }
-#: The same, for the typed parts that replaced those envelopes; per-turn context is left
-#: out, as the envelope reader leaves it out of the operator's words.
+#: Labels for the typed parts relayed from outside; per-turn context is left out.
 _RELAYED_KINDS: dict[type[CapabilityPart], str] = {
     SubagentReport: "SUB-AGENT REPORT",
     AgentMessage: "AGENT MESSAGE",

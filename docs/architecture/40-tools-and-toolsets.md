@@ -77,7 +77,9 @@ Tool output past the spill threshold is saved under `~/session/tool-output/` and
 | `~/projects/<slug>` | each project the operator registered: their own folder, mounted live | writable for the thread's own project |
 | `~/worktrees/<name>` | a worktree the agent opened | writable |
 
-A mount is the operator's folder itself, never a copy (`staged=False`, pinned by a test), so a file the agent writes is in their editor as it lands, and an edit they make is in the guest's files as it lands. Guest inotify sees host edits only partly (virtio-fs reports them as creates and deletes when the guest revalidates, and not always), so a watcher in the guest that polls is the reliable one. The file tools act on the same host folders without the VM.
+A mount is the operator's folder itself, never a copy (`staged=False`, pinned by a test), so a file the agent writes is in their editor as it lands, and an edit they make is in the guest's files as it lands. The file tools act on the same host folders without the VM.
+
+Guest inotify sees host edits only partly (virtio-fs reports them as creates and deletes when the guest revalidates, and not always), so a watcher in the guest that polls is the reliable one.
 
 **Who wrote a file.** Every conversation machine runs `vm/write_watch.py` as root from boot to delete. It uses fanotify, which in the guest reports a content write only when a guest process makes it, plus inotify for renames (paired moves, which only a guest rename produces). Its reports feed one host-side log, `services/vm/guest_writes.py`, numbered across every machine and kept by host path and by inode, which guest and host share, so a write through a hard link names the file.
 

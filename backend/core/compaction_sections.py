@@ -257,8 +257,7 @@ def _readable_messages(body: str) -> str:
 
 
 def is_checkpoint(text: str) -> bool:
-    """Whether ``text`` is a compaction summary stored as text, before the summary was a
-    part of its own (``core.parts.summary``)."""
+    """Whether ``text`` is a legacy checkpoint: a summary stored as text, not as a part."""
     return text.lstrip().startswith(LEGACY_COMPACT_MARKERS)
 
 
