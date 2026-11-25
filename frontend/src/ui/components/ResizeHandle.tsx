@@ -53,7 +53,7 @@ export function ResizeHandle(props: ResizeHandleProps): JSX.Element {
   const axis = (e: { clientX: number; clientY: number }): number =>
     vertical() ? e.clientX : e.clientY;
 
-  const onPointerDown = (e: PointerEvent) => {
+  function onPointerDown(e: PointerEvent): void {
     e.preventDefault();
     const target = e.currentTarget as HTMLElement;
     let last = axis(e);
@@ -75,7 +75,7 @@ export function ResizeHandle(props: ResizeHandleProps): JSX.Element {
     target.addEventListener("pointermove", move);
     target.addEventListener("pointerup", up);
     target.addEventListener("pointercancel", up);
-  };
+  }
   const onKeyDown = (e: KeyboardEvent) => {
     const [back, forward] = vertical()
       ? ["ArrowLeft", "ArrowRight"]

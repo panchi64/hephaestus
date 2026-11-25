@@ -7,7 +7,7 @@ from typing import ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-type Level = Literal["plan", "manual", "edit", "auto", "yolo"]
+type Level = Literal["plan", "auto", "full"]
 
 #: In a run group: which model each blind run letter stands for.
 KEY_FILE = "key.json"

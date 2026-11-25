@@ -1,7 +1,7 @@
 """Files the operator named with `@` — a reference, never an injection.
 
 The turn carries the **paths** and nothing else. The model reads what it needs with
-``files_read_file``, which is classified a read (``services/tool_sensitivity``) and so
+``files_read_file``, which is classified a read (``services/exits.py``) and so
 costs no approval at any level, and pages through a large file itself rather than having
 its text poured into the window.
 
@@ -21,8 +21,10 @@ again is a worse trade than a turn that runs with one fewer reference.
 
 from __future__ import annotations
 
-from services.conversation_view import FILE_REFS_MARKER_OPEN
-from services.sandbox.base import contained_file
+import stat
+from pathlib import Path
+
+from services.home.within import stat_within
 from services.workspace import RunWorkspace
 
 #: How many references one turn may carry. Not a context bound — each is a path, not a
@@ -32,7 +34,7 @@ MAX_FILE_REFS = 40
 
 
 def resolve_file_refs(paths: list[str], workspace: RunWorkspace | None) -> tuple[list[str], str]:
-    """The references that resolve, and the block naming them for the model."""
+    """The references that resolve, and the text naming them for the model."""
     if not paths or workspace is None:
         return [], ""
     root = workspace.root
@@ -43,13 +45,27 @@ def resolve_file_refs(paths: list[str], workspace: RunWorkspace | None) -> tuple
     for relative in paths:
         if len(kept) >= MAX_FILE_REFS:
             break
-        if relative not in kept and contained_file(root, relative) is not None:
+        if relative not in kept and _is_file(root, relative):
             kept.append(relative)
-    return kept, _marker(kept, workspace)
+    return kept, _listing(kept, workspace)
 
 
-def _marker(paths: list[str], workspace: RunWorkspace) -> str:
-    """The trusted block naming the referenced files.
+def _is_file(root: Path, relative: str) -> bool:
+    """A regular file reached through no link."""
+    try:
+        return stat.S_ISREG(stat_within(root, relative).st_mode)
+    except OSError:
+        return False
+
+
+_GUIDANCE = (
+    "Read one with files_read_file when you need it — they were named to point you "
+    + "at the work, not to be summarised back. Nothing here has been read for you."
+)
+
+
+def _listing(paths: list[str], workspace: RunWorkspace) -> str:
+    """The trusted text naming the referenced files.
 
     Carries no untrusted fence, because it contains no file *content* — it is the chassis
     telling the model which paths the operator pointed at. The paths are given as the
@@ -58,9 +74,4 @@ def _marker(paths: list[str], workspace: RunWorkspace) -> str:
     if not paths:
         return ""
     lines = "\n".join(f"- {workspace.display(path)}" for path in paths)
-    return (
-        f"{FILE_REFS_MARKER_OPEN}\n"
-        f"{lines}\n\n"
-        "Read one with files_read_file when you need it — they were named to point you "
-        "at the work, not to be summarised back. Nothing here has been read for you.]"
-    )
+    return f"Files the operator referenced with @:\n{lines}\n\n" + _GUIDANCE

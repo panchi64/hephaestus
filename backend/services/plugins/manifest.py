@@ -102,19 +102,6 @@ class PluginManifest:
     def permissions(self) -> frozenset[str]:
         return frozenset(item.name for item in PERMISSIONS.of(self.contributions))
 
-    @property
-    def inert(self) -> bool:
-        """Whether it can only show the operator something: no code reaching anything, and
-        every contribution of an inert type. Such a plugin goes live without publishing."""
-        if self.requirements or self.egress or self.secrets:
-            return False
-        registry = load_types()
-        return all(
-            (kind := registry.get(key)) is not None and kind.trust == "inert"
-            for key, items in self.contributions.items()
-            if items
-        )
-
     def tool(self, name: str) -> PluginTool | None:
         return next((tool for tool in self.tools if tool.name == name), None)
 

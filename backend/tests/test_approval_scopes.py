@@ -27,19 +27,14 @@ def _names(body: list[JsonValue]) -> set[str]:
 
 async def test_statically_marked_tools_are_scopes():
     """A `requires_approval=True` tool is read off the live registry, so one lands in the
-    vocabulary the day it lands in the catalog — mail send/reply and the vault reads were
-    all missing from the constant this replaced."""
+    vocabulary the day it lands in the catalog."""
     async with client_app() as (client, _app):
         body = json_list(await client.get("/tools/approval-scopes"))
     names = _names(body)
-    assert {
-        "shell_run_on_host",
-        "mail_send",
-        "mail_reply",
-        "vault_list_entries",
-        "vault_get_entry",
-        "skills_edit",
-    } <= names
+    assert "settings_change" in names
+    # Gated statically too, but each call asks: one grant would cover every recipient or
+    # every secret.
+    assert not {"mail_send", "vault_get"} & names
 
 
 async def test_once_only_tools_are_not_scopes():
@@ -49,7 +44,7 @@ async def test_once_only_tools_are_not_scopes():
     absent from the vocabulary and refused on write, the same way a typo is."""
     async with client_app() as (client, _app):
         names = _names(json_list(await client.get("/tools/approval-scopes")))
-        assert "code_request_egress" not in names
+        assert "shell_request_egress" not in names
         resp = await client.post(
             "/tasks",
             json={
@@ -58,11 +53,11 @@ async def test_once_only_tools_are_not_scopes():
                 "prompt": "p",
                 "schedule": {"type": "once", "runAt": "2999-01-01T00:00:00Z"},
                 "output": "chat",
-                "preAuthorized": ["code_request_egress"],
+                "preAuthorized": ["shell_request_egress"],
             },
         )
     assert resp.status_code == 422
-    assert "code_request_egress" in s(json_body(resp)["detail"])
+    assert "shell_request_egress" in s(json_body(resp)["detail"])
 
 
 async def test_conditionally_gated_tools_are_scopes():
@@ -83,15 +78,9 @@ async def test_ungated_tools_are_not_scopes():
         body = json_list(await client.get("/tools/approval-scopes"))
     names = _names(body)
     ungated_names = (
-        "builtin_now",
+        "files_read_file",
         "mail_read",
-        "mail_list_messages",
-        # Long-term memory is the operator's own notes — the recall gate covers content
-        # someone else wrote, which this never is.
-        "memory_recall",
-        # A skill the agent writes is a draft the operator must publish before it can
-        # ever reach the model — their review already stands where the prompt would.
-        "skills_create",
+        "mail_list",
     )
     for ungated in ungated_names:
         assert ungated not in names

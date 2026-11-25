@@ -51,7 +51,7 @@ from services.settings_store import (
     get_work_summary_idle_minutes,
     set_work_summary_idle_minutes,
 )
-from services.work_summaries import BackgroundModels, WorkSummaryService
+from services.work_summaries import BackgroundModels, WorkSummaryService, conversation_tokens
 
 from ._helpers import client_app
 from ._json import json_body, n
@@ -270,7 +270,13 @@ class _Registry(BackgroundModels):
         return ResolvedModel(model=self._model, reasoning_off={}, context_window=128_000)
 
 
-async def _seeded(store: ConversationStore, *, messages: int, age_minutes: float) -> str:
+#: An answer long enough that one turn clears ``work_summary_min_tokens`` on its own.
+_LONG_ANSWER = "detail " * 400
+
+
+async def _seeded(
+    store: ConversationStore, *, messages: int, age_minutes: float, answer: str = _LONG_ANSWER
+) -> str:
     """A conversation with ``messages`` rows whose ``updated_at`` sits ``age_minutes`` in
     the past — the two facts every candidate condition is read off.
 
@@ -279,7 +285,7 @@ async def _seeded(store: ConversationStore, *, messages: int, age_minutes: float
     conversation_id = await store.create_conversation(OWNER)
     history: list[ModelMessage] = []
     for index in range(messages // 2 + messages % 2):
-        history.extend(_turn(f"ask {index}", f"answer {index}"))
+        history.extend(_turn(f"ask {index}", f"answer {index}: {answer}"))
     _ = store.record(conversation_id, history[:messages])
     await store.flush()
     _stamp(store, conversation_id, datetime.now(UTC) - timedelta(minutes=age_minutes))
@@ -413,6 +419,93 @@ class TestTheSweep:
         model, seen = _replies("never called")
         assert await _service(store, model).sweep() == 0
         assert seen == []
+
+    async def test_a_short_chat_is_never_summarized(self, tmp_path: Path):
+        store = await _store(tmp_path)
+        conversation_id = await _seeded(store, messages=4, age_minutes=60, answer="sure")
+        model, seen = _replies("never called")
+        service = _service(store, model)
+        assert await service.sweep() == 0
+        assert seen == []
+        summary = await store.get_summary(conversation_id, OWNER)
+        assert summary is not None
+        assert summary.work_summary is None
+
+    async def test_a_short_chat_does_not_hold_a_slot_on_later_sweeps(self, tmp_path: Path):
+        """Left a candidate, a short chat would take one of the pass's capped slots on every
+        sweep, and enough of them would starve the long threads behind them."""
+        store = await _store(tmp_path)
+        long_thread = await _seeded(store, messages=4, age_minutes=120)
+        for _ in range(Settings().work_summary_max_per_sweep):
+            _ = await _seeded(store, messages=4, age_minutes=60, answer="sure")
+        model, seen = _replies("an account")
+        service = _service(store, model)
+        assert await service.sweep() == 0
+        assert await service.sweep() == 1
+        assert len(seen) == 1
+        summary = await store.get_summary(long_thread, OWNER)
+        assert summary is not None
+        assert summary.work_summary == "an account"
+
+    async def test_a_short_chat_that_grows_is_summarized(self, tmp_path: Path):
+        store = await _store(tmp_path)
+        conversation_id = await _seeded(store, messages=2, age_minutes=60, answer="sure")
+        model, _ = _replies("an account")
+        service = _service(store, model)
+        assert await service.sweep() == 0
+        _ = store.record(conversation_id, _turn("and more?", _LONG_ANSWER))
+        await store.flush()
+        # Checked an hour ago, spoke half an hour ago, quiet since.
+        now = datetime.now(UTC)
+        _stamp(
+            store,
+            conversation_id,
+            now - timedelta(minutes=30),
+            summarized_at=now - timedelta(minutes=60),
+        )
+        assert await service.sweep() == 1
+
+    async def test_a_thread_that_shrank_loses_its_old_summary(self, tmp_path: Path):
+        """A branch switch or delete can leave a short active path; the summary of the
+        discarded work must not stay in the band."""
+        store = await _store(tmp_path)
+        conversation_id = await _seeded(store, messages=2, age_minutes=60, answer="sure")
+        await store.set_work_summary(
+            conversation_id, "an old account", as_of=datetime.now(UTC) - timedelta(minutes=120)
+        )
+        model, seen = _replies("never called")
+        assert await _service(store, model).sweep() == 0
+        assert seen == []
+        summary = await store.get_summary(conversation_id, OWNER)
+        assert summary is not None
+        assert summary.work_summary is None
+
+    async def test_an_edit_after_the_read_leaves_the_thread_stale(self, tmp_path: Path):
+        store = await _store(tmp_path)
+        conversation_id = await _seeded(store, messages=2, age_minutes=60)
+        read_at = datetime.now(UTC)
+        _stamp(store, conversation_id, read_at + timedelta(seconds=1))
+        await store.set_work_summary(conversation_id, "an account", as_of=read_at)
+        candidates = await store.work_summary_candidates(
+            OWNER, idle_before=read_at + timedelta(minutes=1), limit=5
+        )
+        assert candidates == [conversation_id]
+
+    def test_tool_returns_do_not_make_a_chat_long(self):
+        history = _tool_turn("read it", narration=None, result="x" * 50_000)
+        assert conversation_tokens(history) < Settings().work_summary_min_tokens
+
+    def test_tool_calls_make_a_chat_long(self):
+        history: list[ModelMessage] = []
+        for _ in range(40):
+            history.extend(
+                _tool_turn("go", narration="Reading the next failing test.", result="ok")
+            )
+        assert conversation_tokens(history) >= Settings().work_summary_min_tokens
+
+    def test_inline_reasoning_does_not_make_a_chat_long(self):
+        history = _turn("hi", f"<think>{'pondering ' * 1000}</think>Hello.")
+        assert conversation_tokens(history) < Settings().work_summary_min_tokens
 
     async def test_a_locked_vault_sweeps_nothing(self, tmp_path: Path):
         """No key means nothing to decrypt the history with and nothing to seal the summary

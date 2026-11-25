@@ -38,7 +38,7 @@ import type { ThemeMode } from "./theme-store";
 
 export const ACCENT_STORAGE_KEY = "hephaestus:accents";
 
-/** The id the pre-paint script in `entry-server.tsx` gives its element. The
+/** The id the pre-paint script (`no-flash.ts`) gives its element. The
  *  store *adopts* that element rather than appending a second one — two sheets
  *  both setting `--accent` would leave the winner up to source order. */
 const STYLE_ELEMENT_ID = "heph-accent-overrides";

@@ -24,7 +24,7 @@ from services.conversations.usage import response_cost
 from services.pricing import Cost
 
 #: ``agent`` is a call that carried tools (Talos or a sub-agent); ``utility`` is one that
-#: didn't (titles, work summaries).
+#: didn't (titles).
 type Kind = Literal["agent", "utility"]
 
 _PROVIDER = "anthropic"

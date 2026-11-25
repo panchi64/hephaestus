@@ -14,6 +14,7 @@ same ``owner_id`` predicate every other query on this surface does.
 
 from __future__ import annotations
 
+import asyncio
 import secrets
 from datetime import UTC, datetime
 from typing import Annotated
@@ -26,6 +27,7 @@ from models.calendar import DEFAULT_TIMEZONE
 from routes import deps
 from routes.camel import CamelModel
 from routes.deps import OPERATOR_ID
+from routes.draft_review import DraftReviewOut, PublishDraftIn, review_out
 from services.projects import project_clause
 from tools.catalog import approval_scopes
 
@@ -41,6 +43,12 @@ from .services import (
     upcoming,
 )
 from .services.contribution import ROUTINES
+from .services.files import (
+    RoutineDrafts,
+    RoutineDraftText,
+    publish_routine_draft,
+    review_routine_draft,
+)
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
@@ -291,6 +299,53 @@ async def update_task(task_id: str, body: TaskPatch, request: Request) -> TaskOu
     )
     deps.service(request, SchedulerService).wake()
     return _task_out(routine)
+
+
+class RoutineDraftOut(CamelModel):
+    """A routine the agent drafted in ``~/drafts/routines``, waiting for the operator."""
+
+    name: str
+    description: str | None
+    problem: str | None
+
+
+@router.get("/drafts", response_model=list[RoutineDraftOut])
+async def list_routine_drafts(request: Request) -> list[RoutineDraftOut]:
+    drafts = await asyncio.to_thread(deps.service(request, RoutineDrafts).list)
+    return [
+        RoutineDraftOut(name=d.name, description=d.description, problem=d.problem) for d in drafts
+    ]
+
+
+@router.get("/drafts/{name}", response_model=DraftReviewOut)
+async def review_routine_draft_route(name: str, request: Request) -> DraftReviewOut:
+    store, drafts = deps.service(request, RoutineStore), deps.service(request, RoutineDrafts)
+    return review_out(await review_routine_draft(store, drafts, OPERATOR_ID, name))
+
+
+@router.post("/drafts/{name}/publish", response_model=TaskOut)
+async def publish_routine_draft_route(name: str, body: PublishDraftIn, request: Request) -> TaskOut:
+    """Publish what the agent drafted as an approved routine. Its pre-authorizations are
+    checked here, since this is where the operator accepts them."""
+
+    async def vet(parsed: RoutineDraftText) -> None:
+        await _validate_pre_authorized(request, list(parsed.pre_authorized))
+
+    routine = await publish_routine_draft(
+        deps.service(request, RoutineStore),
+        deps.service(request, RoutineDrafts),
+        OPERATOR_ID,
+        name,
+        body.digest,
+        vet,
+    )
+    deps.service(request, SchedulerService).wake()
+    return _task_out(routine)
+
+
+@router.delete("/drafts/{name}", status_code=204)
+async def discard_routine_draft(name: str, request: Request) -> None:
+    await asyncio.to_thread(deps.service(request, RoutineDrafts).discard, name)
 
 
 @router.post("/{task_id}/approve", response_model=TaskOut)

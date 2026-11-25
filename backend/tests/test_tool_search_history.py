@@ -61,7 +61,6 @@ from agent.history import (
     split_injected_requests,
 )
 from agent.summarize import AutoCompactPolicy, compact_conversation
-from prompts.compaction import COMPACT_CLOSE
 from routes.deps import OPERATOR_ID, app_state
 from runs import Run, RunStatus, TurnOverhead
 from services.conversations import ConversationStore
@@ -640,7 +639,6 @@ async def test_the_carried_reveal_persists_with_the_checkpoint():
         view = await store.messages_view(cid)
         divider = next(m for m in view if m.role == "compaction")
         assert "so far\n" in divider.content
-        assert divider.content.endswith(COMPACT_CLOSE)
         assert divider.compaction_reason == "manual"
 
 
@@ -683,4 +681,4 @@ async def test_a_fold_records_no_delta_when_nothing_was_revealed():
         )
         assert await compact_conversation(store, cid, reason="manual", **fold_with("so far"))
         parts = [p for m in await store.model_history(cid) for p in m.parts]
-        assert [type(p).__name__ for p in parts] == ["UserPromptPart"]
+        assert [type(p).__name__ for p in parts] == ["CompactionPart"]

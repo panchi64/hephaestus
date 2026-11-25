@@ -44,10 +44,8 @@ class Settings(BaseSettings):
     def _absolute_data_dir(cls, value: Path) -> Path:
         return value.expanduser().resolve()
 
-    # Outside `data_dir` on purpose: the host-command fence (`services/sandbox/fence.py`)
-    # denies reads of the whole data directory, so a worktree there would be unreadable by
-    # the shell that builds and tests it. A worktree is plaintext on disk, as is the
-    # operator's own repository it checks out.
+    # Outside `data_dir`: a worktree is plaintext on disk, as is the operator's own
+    # repository it checks out.
     worktrees_dir: Path = Path("~/.hephaestus/worktrees")
 
     @field_validator("worktrees_dir")
@@ -120,6 +118,8 @@ class Settings(BaseSettings):
     # unavailable (never a host fallback). `vm_ca_bundle` is an extra CA bundle the image
     # trusts, for TLS-inspecting networks.
     vm_enabled: bool = True
+    #: Add the platform's own routines (``plugins/routines/services/builtin.py``) once.
+    builtin_routines: bool = True
     vm_image: str | None = None
     vm_ca_bundle: str | None = None
     vm_services_cpus: int = 2
@@ -144,6 +144,7 @@ class Settings(BaseSettings):
     # their own, narrower list (`services/projects/repo.py`).
     # Matched against every part of a path, so `build` covers `packages/x/build/` too.
     sandbox_walk_excludes: tuple[str, ...] = (
+        ".history",
         ".venv",
         "venv",
         "env",
@@ -164,15 +165,12 @@ class Settings(BaseSettings):
         "*.egg-info",
     )
 
-    # The single network allowlist, read by both fences: each conversation VM's
-    # `allow_hosts` and the OS-level confinement of `shell_run_on_host`. A second list
-    # would leave a hole in whichever one wasn't widened. The host fence matches entries
-    # exactly (`*.github.com` for subdomains); smol's VM allowlist can only match a name
-    # with its subdomains, so in a VM `github.com` also admits `gist.github.com`.
+    # The network allowlist of every conversation VM. smol matches a name with its
+    # subdomains, so `github.com` also admits `gist.github.com`.
     #
-    # Seeded with package registries and source hosts: installing and cloning are what a
-    # workspace is for, and the fence targets exfiltration. Anything else is asked for and
-    # approved per call (`services/egress.py`).
+    # Seeded with package registries and source hosts, for reading: installing and cloning
+    # are what a workspace is for, and uploads stop at the egress gate. Anything else is
+    # asked for and approved per call (`services/egress.py`).
     egress_allowed_domains: tuple[str, ...] = (
         "pypi.org",
         "files.pythonhosted.org",
@@ -195,41 +193,6 @@ class Settings(BaseSettings):
         "huggingface.co",
         "cdn-lfs.huggingface.co",
     )
-
-    # The approved host-command escape hatch, confined. Approval covers the command the
-    # operator read, not what it might reach, so it is also fenced at the OS level
-    # (seatbelt on macOS, bubblewrap on Linux). Unlike the sandbox this degrades rather
-    # than failing closed: refusing an explicitly approved command over a missing platform
-    # primitive would break the tool's one use.
-    host_command_sandbox_enabled: bool = True
-    # Applies to `shell_run_on_host` only; the host shell reads everything but the floor
-    # (`services/sandbox/floor.py`), and write-denies this list.
-    # Read-denied even under approval. The data directory is added at runtime (it holds the
-    # vault, sealed workspaces and database).
-    #
-    # The rest is the operator's other credentials (registry logins, cluster tokens, cloud
-    # sessions) and shell histories. The fence has no read allowlist, so this list is all
-    # that stands between a fenced command and a file outside the worktree, and a command
-    # with network access can send what it read.
-    host_command_deny_read: tuple[str, ...] = (
-        "~/.ssh",
-        "~/.aws",
-        "~/.gnupg",
-        "~/.config/gh",
-        "~/.netrc",
-        "~/.docker",
-        "~/.kube",
-        "~/.config/gcloud",
-        "~/.azure",
-        "~/Library/Keychains",
-        "~/.zsh_history",
-        "~/.bash_history",
-    )
-    # Writes are deny-by-default under the confinement, so this list makes the tool usable.
-    # Kept broad because the operator approved the specific command; the fence's value is
-    # the read denials and egress allowlist (the exfiltration paths). The credential paths
-    # above are also write-denied.
-    host_command_allow_write: tuple[str, ...] = ("~", "/tmp", "/var/tmp")
 
     # Meta-loop. The no-progress guard trips after this many identical tool calls in a
     # turn. The verifier (post-turn judge + one bounded corrective re-attempt) is off by default.
@@ -330,8 +293,32 @@ class Settings(BaseSettings):
         return self.data_dir / "volume"
 
     @property
+    def private_volume_dir(self) -> Path:
+        """Where the Private area's container mounts, only while the area is open."""
+        return self.data_dir / "private"
+
+    @property
+    def private_sessions_dir(self) -> Path:
+        return self.private_volume_dir / "sessions"
+
+    @property
     def scratch_dir(self) -> Path:
         return self.volume_dir / "sandbox" / "work"
+
+    @property
+    def memory_dir(self) -> Path:
+        """The operator's memory files, ``~/memory`` to the agent."""
+        return self.volume_dir / "memory"
+
+    @property
+    def library_dir(self) -> Path:
+        """What the operator published, written out as files (``~/skills`` and the like)."""
+        return self.volume_dir / "library"
+
+    @property
+    def drafts_dir(self) -> Path:
+        """What the agent drafts for the operator to publish, ``~/drafts`` to the agent."""
+        return self.volume_dir / "drafts"
 
     @property
     def plugins_install_dir(self) -> Path:
@@ -396,8 +383,9 @@ class Settings(BaseSettings):
     # operator's return. `work_summary_max_per_sweep` bounds model calls per pass so the
     # first sweep over old threads backfills instead of stampeding the background endpoint.
     # Timeout and max tokens follow the titler: best-effort, with room for a `<think>`
-    # block plus the sentences.
+    # block plus the sentences. A thread under `work_summary_min_tokens` gets no summary.
     work_summary_idle_minutes: int = 15
+    work_summary_min_tokens: int = 500
     work_summary_sweep_interval_s: float = 60.0
     work_summary_max_per_sweep: int = 5
     work_summary_timeout_s: float = 60.0

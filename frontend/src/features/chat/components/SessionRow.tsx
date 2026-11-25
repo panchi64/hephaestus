@@ -18,6 +18,7 @@ import { resolveRunState, runStateSpec, type RunState } from "../runState";
 import { rowAge } from "../sessionGroups";
 
 export interface SessionRowProps {
+  id: string;
   title: string;
   selected?: boolean;
   pinned?: boolean;
@@ -41,7 +42,7 @@ export interface SessionRowProps {
 /** A run state as what the row's glyph column says. Only the states worth marking
  *  from across the room get one: live work, a wait on the operator, a failure or a
  *  limit. Everything else is the idle grey square. */
-const ROW_STATE: Record<RunState, RailRowState> = {
+export const ROW_STATE: Record<RunState, RailRowState> = {
   queued: "queued",
   running: "running",
   awaiting_input: "waiting",
@@ -140,6 +141,7 @@ export function SessionRow(props: SessionRowProps): JSX.Element {
 
   return (
     <RailRow
+      rowId={props.id}
       state={rowState()}
       tone={props.awaitingKind}
       selected={props.selected}
@@ -160,7 +162,7 @@ export function SessionRow(props: SessionRowProps): JSX.Element {
           aria-label="Thread actions"
           class="px-0.5 text-dim hover:text-bright"
         >
-          ···
+          <Icon name="more" size={14} />
         </button>
       }
       menuOpen={props.menuOpen}

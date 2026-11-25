@@ -16,12 +16,12 @@ from __future__ import annotations
 
 import logging
 
-from pydantic_ai import ModelMessage, ModelRequest, UserPromptPart
+from pydantic_ai import ModelMessage
 
 from core.config import Settings
 from runs import LastRequestUsage, Run, RunMetrics, total_timings
 from services.context_budget import compose
-from services.conversation_view import estimate_footprint, estimate_tokens
+from services.conversation_view import estimate_footprint
 from services.conversations import (
     conversation_totals,
     footprint_or_estimate,
@@ -199,19 +199,19 @@ def _log_prefill_diagnostic(run: Run, last_request: LastRequestUsage | None) -> 
 def no_room_for(
     run: Run,
     messages: list[ModelMessage],
-    nudge: str,
     *,
     threshold: float | None,
     settings: Settings,
 ) -> bool:
-    """Whether replaying ``messages`` plus ``nudge`` would already be over the operator's
-    share of the window. ``False`` whenever there is no window or no threshold to measure
-    against — the same rule the compaction trigger follows, for the same reason."""
+    """Whether replaying ``messages`` (a history and the request about to follow it) would
+    already be over the operator's share of the window. ``False`` whenever there is no
+    window or no threshold to measure against — the same rule the compaction trigger
+    follows, for the same reason."""
     if not run.context_window or not threshold or threshold <= 0:
         return False
     projected = estimate_footprint(
         messages,
         run.context_overhead,
         fallback_overhead_tokens=settings.context_overhead_fallback_tokens,
-    ) + estimate_tokens([ModelRequest(parts=[UserPromptPart(content=nudge)])])
+    )
     return projected >= run.context_window * threshold

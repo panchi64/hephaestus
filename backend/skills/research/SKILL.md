@@ -81,7 +81,7 @@ Once every researcher has reported, check for gaps that would leave the answer i
 
 Name the report file: a short, specific title in the operator's language and in sentence case. It becomes the file name, so it is 3–6 words and under 50 characters, made of letters, numbers and single spaces only (accented and non-Latin letters count as letters; hyphens, apostrophes and other punctuation are out). For example: "EU AI Act startup obligations".
 
-List `~/scratch/reports/` first, and recall any report you have already delivered in this conversation. Then:
+List `~/session/reports/` first, and recall any report you have already delivered in this conversation. Then:
 
 - For a new topic, choose a fresh title.
 - For an extension or update of an earlier report, choose a title that names the topic and what this request adds ("EU AI Act startup penalties"). If nothing distinguishes it, use the earlier title with the next number ("EU AI Act startup obligations 2"). Read the earlier report as background and reuse what still holds. Where it disagrees with the new reports, the new reports win. The new report stands on its own and never refers the reader back.
@@ -89,7 +89,7 @@ List `~/scratch/reports/` first, and recall any report you have already delivere
 
 The title must differ from every existing report. The operator may already have read or shared an earlier one, so it stays as written.
 
-Write the report to `~/scratch/reports/{title}.md` in the format `references/report-format.md` sets out. Read that file before you start writing.
+Write the report to `~/session/reports/{title}.md` in the format `references/report-format.md` sets out. Read that file before you start writing.
 
 ## 6. Deliver it
 

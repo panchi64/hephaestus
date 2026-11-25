@@ -12,31 +12,30 @@ from typing import cast
 
 import pytest
 from fastapi import FastAPI, HTTPException, Request
-from pydantic_ai import ModelMessage, ModelRequest, UserPromptPart
+from pydantic_ai import ModelMessage, ModelRequest
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from agent.prelude import TurnSetup, record_prompt
 from harness.manifests._subagent_wake import SubagentWake
 from routes.chat.turn import TurnModels
 from routes.deps import OPERATOR_ID, Source, app_state
-from runs import STOP_NOTICE, Run, TurnPayload
+from runs import Run, TurnPayload
+from runs.inbox import StopNote
+from runs.stop import StopCause
 from services.commands.spec import Invocation
 from services.conversations import ConversationStore
 from services.notification_view import NotificationView
 from services.notifications import NotificationService
 from services.registry import ModelRegistry
 
-from ._helpers import client_app, register_stub_provider, settle, stub_resolution
+from ._helpers import (
+    client_app,
+    register_stub_provider,
+    sent_texts,
+    settle,
+    stub_resolution,
+)
 from ._json import json_body, s
-
-
-def _texts(request: ModelRequest) -> list[str]:
-    texts: list[str] = []
-    for part in request.parts:
-        if isinstance(part, UserPromptPart):
-            content = part.content if isinstance(part.content, list) else [part.content]
-            texts.extend(c for c in content if isinstance(c, str))
-    return texts
 
 
 def _recording_model(
@@ -49,7 +48,7 @@ def _recording_model(
     async def stream_fn(messages: list[ModelMessage], _info: AgentInfo) -> AsyncIterator[str]:
         last = messages[-1]
         assert isinstance(last, ModelRequest)
-        seen.append(_texts(last))
+        seen.append(sent_texts(last))
         started.set()
         _ = await gate.wait()
         yield "ok"
@@ -118,7 +117,7 @@ async def test_a_wake_under_a_sends_claim_leaves_the_send_a_turn(monkeypatch: py
             json={
                 "prompt": "and now",
                 "conversation_id": conversation_id,
-                "permission_level": "edit",
+                "permission_level": "plan",
             },
         )
         await settle(app)
@@ -164,15 +163,15 @@ async def test_a_send_that_loses_its_claim_to_a_run_queues_instead_of_409(
             json={
                 "prompt": "and now",
                 "conversation_id": conversation_id,
-                "permission_level": "edit",
+                "permission_level": "plan",
             },
         )
         assert sent.status_code == 202
         assert json_body(sent)["queued_message_id"]
         # The level moved for a turn this send did not get, so it was put back.
-        assert levels[0] == "edit" and levels[-1] != "edit"
+        assert levels[0] == "plan" and levels[-1] != "plan"
         binding = await app_state(app).conversations.binding(conversation_id)
-        assert binding.permission != "edit"
+        assert binding.permission != "plan"
 
         release.set()
         await settle(app)
@@ -366,7 +365,7 @@ async def test_a_queued_turn_item_runs_at_the_level_it_was_sent_with(
         _ = (
             app_state(app)
             .runs.inbox(conversation_id, OPERATOR_ID)
-            .enqueue("with a file", payload=TurnPayload(file_refs=("x",), permission_level="edit"))
+            .enqueue("with a file", payload=TurnPayload(file_refs=("x",), permission_level="plan"))
         )
 
         gate.set()
@@ -374,7 +373,7 @@ async def test_a_queued_turn_item_runs_at_the_level_it_was_sent_with(
 
         assert _said(seen, "with a file")
         binding = await app_state(app).conversations.binding(conversation_id)
-        assert binding.permission == "edit"
+        assert binding.permission == "plan"
 
 
 async def test_settle_names_the_run_a_dispatch_started(monkeypatch: pytest.MonkeyPatch):
@@ -455,4 +454,4 @@ async def test_a_stop_notice_outlives_a_turn_that_failed_before_it_began(
         await settle(app)
 
         assert failures == ["failed"]
-        assert _said(seen, STOP_NOTICE)
+        assert _said(seen, StopNote(StopCause.operator).render())

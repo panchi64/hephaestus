@@ -5,6 +5,7 @@ import {
   type Resource,
 } from "solid-js";
 import { api } from "./client";
+import { SEALED_TYPE, isHtml, sealHtml } from "./sealHtml";
 
 /**
  * Resolves an auth-gated content path to an object URL suitable for an
@@ -24,7 +25,11 @@ export function useAuthedBlobUrl(
   const minted = new Set<string>();
 
   const [url] = createResource(path, async (p): Promise<string> => {
-    const blob = await api.getBlob(p);
+    const fetched = await api.getBlob(p);
+    // An HTML page gets framed, and a blob frame lives under the app's own policy.
+    const blob = isHtml(fetched)
+      ? new Blob([sealHtml(await fetched.text())], { type: SEALED_TYPE })
+      : fetched;
     const objectUrl = URL.createObjectURL(blob);
     minted.add(objectUrl);
     return objectUrl;

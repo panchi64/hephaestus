@@ -66,6 +66,8 @@ class ToolCompleted(Body):
     result_parts: list[ContentPart] | None = None
     images: list[ToolImage] = Field(default_factory=list)
     parent_tool_call_id: str | None = None
+    #: A file write's unified diff, for the work log. Additive to v1.
+    diff: str | None = None
 
 
 class ToolFailed(Body):
@@ -77,3 +79,9 @@ class ToolFailed(Body):
     #: The failure is a fault in the platform rather than the call or the environment,
     #: so the operator's card marks it. Additive to v1.
     platform: bool = False
+    #: The call was not run because the operator or the permission level said no; ``error``
+    #: is what the model was told. Additive to v1.
+    denied: bool = False
+    #: With ``denied``: the operator sent the call back for a revised attempt rather than
+    #: refusing it. Additive to v1.
+    revised: bool = False

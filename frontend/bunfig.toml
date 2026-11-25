@@ -1,2 +1,7 @@
 [test]
 preload = ["./test/solidJsx.ts"]
+
+# The dev server's bundle (`tooling/dev.ts`). `tooling/build.ts` passes the same plugins
+# to `Bun.build` itself.
+[serve.static]
+plugins = ["./tooling/plugins/solid.ts", "./tooling/plugins/fonts.ts", "bun-plugin-tailwind"]

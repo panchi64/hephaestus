@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import os
+import shutil
+import threading
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -10,7 +13,7 @@ from pydantic_ai.workspaces.conformance import WorkspaceBackendSuite
 from pydantic_ai.workspaces.protocol import WorkspaceBackend, WorkspaceReadOnlyError
 
 from services.home.backend import HomeBackend, Mount
-from services.home.paths import HOME, SCRATCH, Place
+from services.home.paths import HOME, SESSION, Place
 
 API = Place("projects", "api")
 WEB = Place("projects", "web")
@@ -22,7 +25,7 @@ def anyio_backend() -> str:
 
 
 class TestTheLibrarysContract(WorkspaceBackendSuite):
-    """Run from scratch: the suite needs a writable working directory, and the home's own
+    """Run from the session folder: the suite needs a writable working directory, and the home's own
     top level is not one."""
 
     @pytest.fixture
@@ -30,8 +33,14 @@ class TestTheLibrarysContract(WorkspaceBackendSuite):
         scratch = tmp_path / "scratch"
         scratch.mkdir()
         return HomeBackend(
-            [Mount(SCRATCH, scratch, writable=True)], key="t", working_dir=SCRATCH.path
+            [Mount(SESSION, scratch, writable=True)], key="t", working_dir=SESSION.path
         )
+
+    @pytest.fixture
+    def can_detect_exit_with_inherited_output_pipes(self) -> bool:
+        # The home runs no commands. Upstream's own skip for that sits inside a `finally`
+        # that waits 30s for a file no command will ever write.
+        return False
 
 
 def _home(tmp_path: Path) -> tuple[HomeBackend, Path, Path, Path]:
@@ -41,7 +50,7 @@ def _home(tmp_path: Path) -> tuple[HomeBackend, Path, Path, Path]:
     _ = (api / "README.md").write_text("api\n")
     backend = HomeBackend(
         [
-            Mount(SCRATCH, scratch, writable=True),
+            Mount(SESSION, scratch, writable=True),
             Mount(API, api, writable=True),
             Mount(WEB, web, writable=False),
         ],
@@ -53,10 +62,16 @@ def _home(tmp_path: Path) -> tuple[HomeBackend, Path, Path, Path]:
 async def test_the_home_lists_its_places(tmp_path: Path) -> None:
     backend, _scratch, _api, _web = _home(tmp_path)
     assert [e.name for e in await backend.list_dir(HOME)] == [
-        "scratch",
+        "session",
+        "sessions",
+        "memory",
+        "skills",
+        "agents",
+        "plugins",
+        "routines",
+        "drafts",
         "projects",
         "worktrees",
-        "shared",
     ]
     assert [e.name for e in await backend.list_dir("~/projects")] == ["api", "web"]
     assert (await backend.stat("~/projects")).is_dir
@@ -66,11 +81,9 @@ async def test_the_home_lists_its_places(tmp_path: Path) -> None:
 
 async def test_a_file_lands_in_its_mounts_folder(tmp_path: Path) -> None:
     backend, scratch, api, _web = _home(tmp_path)
-    await backend.write_bytes("~/scratch/notes.md", b"n")
-    await backend.write_bytes("/work/alias.md", b"a")
+    await backend.write_bytes("~/session/notes.md", b"n")
     await backend.write_bytes("~/projects/api/src/x.py", b"x")
     assert (scratch / "notes.md").read_bytes() == b"n"
-    assert (scratch / "alias.md").read_bytes() == b"a"
     assert (api / "src" / "x.py").read_bytes() == b"x"
     listed = await backend.list_dir("~/projects/api")
     project = f"{HOME}/projects/api"
@@ -96,22 +109,72 @@ async def test_a_symlink_out_of_its_mount_is_refused(tmp_path: Path) -> None:
     os.symlink(secret, scratch / "leak")
     os.symlink(api, scratch / "into-api")
     with pytest.raises(PermissionError):
-        _ = await backend.read_bytes("~/scratch/leak")
+        _ = await backend.read_bytes("~/session/leak")
     with pytest.raises(PermissionError):
-        await backend.write_bytes("~/scratch/leak", b"overwritten")
+        await backend.write_bytes("~/session/leak", b"overwritten")
     # Another mount's folder is still outside this one.
     with pytest.raises(PermissionError):
-        _ = await backend.read_bytes("~/scratch/into-api/README.md")
-    with pytest.raises(OSError):
-        _ = await backend.realpath("~/scratch/leak")
+        _ = await backend.read_bytes("~/session/into-api/README.md")
+    with pytest.raises(PermissionError):
+        await backend.make_dir("~/session/into-api/x")
+    with pytest.raises(PermissionError):
+        _ = await backend.list_dir("~/session/into-api")
     assert secret.read_text() == "operator's"
 
 
-async def test_a_symlink_inside_its_mount_resolves_to_its_virtual_path(tmp_path: Path) -> None:
+async def test_no_link_is_followed_even_one_inside_its_mount(tmp_path: Path) -> None:
+    # A link inside can be swapped for one outside between any two calls.
     backend, _scratch, api, _web = _home(tmp_path)
     os.symlink(api / "README.md", api / "LINK.md")
-    assert await backend.realpath("~/projects/api/LINK.md") == f"{HOME}/projects/api/README.md"
-    assert await backend.read_bytes("~/projects/api/LINK.md") == b"api\n"
+    assert await backend.realpath("~/projects/api/LINK.md") == f"{HOME}/projects/api/LINK.md"
+    with pytest.raises(PermissionError):
+        _ = await backend.read_bytes("~/projects/api/LINK.md")
+    entry = await backend.stat("~/projects/api/LINK.md")
+    assert (entry.is_dir, entry.size) == (False, None)
+    await backend.remove("~/projects/api/LINK.md")
+    assert (api / "README.md").read_text() == "api\n"
+
+
+async def test_a_folder_swapped_for_a_link_mid_use_never_reaches_the_host(tmp_path: Path) -> None:
+    backend, scratch, _api, _web = _home(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    _ = (outside / "x").write_text("host secret")
+    stop = threading.Event()
+    swaps: list[int] = []
+
+    def clear(path: Path) -> None:
+        if path.is_symlink():
+            path.unlink(missing_ok=True)
+        elif path.is_dir():
+            shutil.rmtree(path, ignore_errors=True)
+
+    def swap() -> None:
+        # The backend may recreate `d` mid-swap; a collision skips one round, never the race.
+        real, parked = scratch / "d", scratch / "d.real"
+        while not stop.is_set():
+            with suppress(OSError):
+                real.mkdir(exist_ok=True)
+                _ = (real / "x").write_text("vm")
+                _ = real.rename(parked)
+                real.symlink_to(outside)
+                swaps.append(1)
+            clear(real)
+            clear(parked)
+
+    swapper = threading.Thread(target=swap)
+    swapper.start()
+    try:
+        for _ in range(300):
+            with suppress(OSError):
+                assert await backend.read_bytes("~/session/d/x") != b"host secret"
+            with suppress(OSError):
+                await backend.write_bytes("~/session/d/x", b"overwritten")
+    finally:
+        stop.set()
+        swapper.join()
+    assert swaps
+    assert (outside / "x").read_text() == "host secret"
 
 
 async def test_the_homes_own_folders_cannot_be_removed_or_written(tmp_path: Path) -> None:
@@ -130,13 +193,13 @@ async def test_a_path_naming_no_group_lands_in_the_default_place(tmp_path: Path)
     scratch, api = tmp_path / "scratch", tmp_path / "api"
     scratch.mkdir()
     api.mkdir()
-    mounts = [Mount(SCRATCH, scratch, writable=True), Mount(API, api, writable=True)]
+    mounts = [Mount(SESSION, scratch, writable=True), Mount(API, api, writable=True)]
     await HomeBackend(mounts, key="t").write_bytes("notes.md", b"n")
     assert (scratch / "notes.md").read_bytes() == b"n"
     in_project = HomeBackend(mounts, key="t", default=API)
     await in_project.write_bytes("src/a.py", b"a")
     assert (api / "src" / "a.py").read_bytes() == b"a"
-    assert await in_project.read_bytes("scratch/notes.md") == b"n"
+    assert await in_project.read_bytes("session/notes.md") == b"n"
     assert (await in_project.stat("src/a.py")).path == f"{HOME}/projects/api/src/a.py"
 
 

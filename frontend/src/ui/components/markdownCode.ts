@@ -1,5 +1,4 @@
 import type { MarkedExtension } from "marked";
-import { markedHighlight } from "marked-highlight";
 import { highlightCode } from "./codeHighlight";
 
 /** An open fence is re-highlighted in full on every streaming token, so past this size
@@ -33,12 +32,22 @@ const openFenceGuard: MarkedExtension = {
   },
 };
 
-/** Syntax-highlighted fences for the `marked` pipeline (see Markdown.tsx). Returning the
- *  source unchanged makes `marked-highlight` escape it as plain code. */
+/** Swaps a code token's text for highlighted HTML. `escaped` tells marked's own `code`
+ *  renderer the text is already markup; an unhighlighted token is left for it to escape. */
+const highlightFences: MarkedExtension = {
+  walkTokens(token) {
+    if (token.type !== "code") return;
+    const lang = /\S*/.exec(token.lang ?? "")?.[0] ?? "";
+    const html = highlightCode(token.text, lang);
+    if (html == null) return;
+    token.text = html;
+    token.escaped = true;
+  },
+};
+
+/** Syntax-highlighted fences for the `marked` pipeline (see Markdown.tsx). */
 export const markedCode: MarkedExtension[] = [
-  markedHighlight({
-    highlight: (code, lang) => highlightCode(code, lang) ?? code,
-  }),
+  highlightFences,
   // After the highlighter, because marked runs the most recently registered
   // `walkTokens` first.
   openFenceGuard,

@@ -34,6 +34,8 @@ class BridgeOutcome(BaseModel):
     confirmation_id: str | None = None
     #: Completes "<window title> wants to …".
     summary: str | None = None
+    #: The whole of what is asked about, when the summary is cut to fit a title.
+    detail: str | None = None
 
 
 class ConfirmBody(BaseModel):
@@ -63,7 +65,9 @@ def _capability(window: WindowSession, method: str) -> BridgeCapability:
 def _call(request: Request, window: WindowSession, params: Mapping[str, JsonValue]) -> BridgeCall:
     async def send_chat(prompt: str, conversation_id: str | None) -> str:
         sent = await send_operator_message(
-            deps.app_of(request), ChatCreate(prompt=prompt, conversation_id=conversation_id)
+            deps.app_of(request),
+            ChatCreate(prompt=prompt, conversation_id=conversation_id),
+            plugin=window.plugin,
         )
         return sent.conversation_id
 
@@ -120,5 +124,6 @@ async def call_method(
             outcome="confirm",
             confirmation_id=gate.ask(window, method, call.params, confirmation),
             summary=confirmation.summary,
+            detail=confirmation.detail,
         )
     return await _run(capability, call)

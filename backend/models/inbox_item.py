@@ -33,12 +33,18 @@ class InboxItem(Table, table=True):
 
 
 class InboxWaiting(Table, table=True):
-    """A conversation whose operator stopped a turn: nothing in its inbox starts a turn
-    until they act again. The row exists only while that holds."""
+    """A conversation whose inbox is held for the operator, or whose next turn has a stop to
+    be told about. The row exists only while either holds."""
 
     __tablename__: ClassVar[str] = "conversation_inbox_waiting"
 
     conversation_id: str = Field(primary_key=True)
     owner_id: str = Field(index=True)
+    # Nothing in the inbox starts a turn until the operator acts again.
+    waiting: bool = Field(default=True)
     # The next turn has not yet been told about the stop.
     stopped: bool = Field(default=False)
+    # Who or what stopped it (``runs.stop.StopCause``), when known.
+    stop_cause: str | None = Field(default=None)
+    # AEAD ciphertext of why, which can carry an error's own words.
+    stop_detail_enc: str | None = Field(default=None)

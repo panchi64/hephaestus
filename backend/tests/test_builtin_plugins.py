@@ -165,11 +165,27 @@ def _imports(path: Path) -> set[str]:
     return found
 
 
+#: The app's own code. Walking the whole backend would also walk `data/`, the operator's.
+_CODE_DIRS = (
+    "agent",
+    "core",
+    "devkit",
+    "harness",
+    "models",
+    "observability",
+    "plugins",
+    "prompts",
+    "routes",
+    "runs",
+    "services",
+    "tools",
+    "vm",
+)
+
+
 def _sources() -> list[Path]:
-    skip = {".venv", "tests", "migrations", "evals"}
-    return [
-        path for path in BACKEND.rglob("*.py") if not skip & set(path.relative_to(BACKEND).parts)
-    ]
+    top = [BACKEND / name for name in ("app.py", "dev.py", "dev_instance.py")]
+    return top + [path for name in _CODE_DIRS for path in (BACKEND / name).rglob("*.py")]
 
 
 def test_nothing_outside_a_plugin_imports_one():

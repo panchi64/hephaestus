@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 _KEYFILE_VERSION = 2
 _KEYFILE_FIELDS = frozenset({"verifier", "kek_salt", "wrapped_dek"})
 
-SubkeyPurpose = Literal["db", "volume"]
+SubkeyPurpose = Literal["db", "volume", "private"]
 
 
 class VaultLocked(Exception):
@@ -222,7 +222,8 @@ class Vault:
                 logger.exception("vault: on-lock callback failed")
 
     def subkey(self, purpose: SubkeyPurpose) -> bytes:
-        """The key for one encryption layer (database file, volume), derived from the DEK."""
+        """The key for one encryption layer (database file, volume, private container),
+        derived from the DEK."""
         dek = self._require_dek()
         if purpose not in self._subkeys:
             self._subkeys[purpose] = crypto.derive_subkey(dek, purpose)

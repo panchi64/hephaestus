@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ from services.backup import BackupSecretError, BackupService, discover_entities,
 from services.backup.envelope import open_envelope
 from services.backup.manifest import BackupEntity
 from services.memory import MemoryStore
+from services.memory_files import MemoryFolder
 from services.settings_store import SettingsStore
 
 from ._json import JSON, obj, parse_json
@@ -38,7 +40,8 @@ async def _host(tmp_path: Path, name: str = "host") -> tuple[Engine, Vault, Back
 def _memories(engine: Engine, vault: Vault) -> MemoryStore:
     """Memories with no vector — the backup's job is the rows, not the embeddings, and a
     vector re-derives from the content on whichever host imports it."""
-    return MemoryStore(engine, vault, DegradedEmbedder())
+    folder = MemoryFolder(Path(tempfile.mkdtemp()) / "memory")
+    return MemoryStore(engine, vault, DegradedEmbedder(), folder)
 
 
 async def _seed(engine: Engine, vault: Vault) -> MemoryStore:

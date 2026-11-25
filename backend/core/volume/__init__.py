@@ -57,14 +57,22 @@ class UnavailableVolume:
 
 
 def backing_paths(data_dir: Path) -> tuple[Path, ...]:
-    """Every backing store a backend may keep under ``data_dir``, for reset and the fence."""
-    return (data_dir / "volume.sparsebundle", data_dir / "volume.gocryptfs")
+    """Every backing store a backend may keep under ``data_dir``, for reset and the fence:
+    the workspace volume's, then the private container's."""
+    return (
+        data_dir / "volume.sparsebundle",
+        data_dir / "volume.gocryptfs",
+        data_dir / "private.sparsebundle",
+        data_dir / "private.gocryptfs",
+    )
 
 
-def select_volume(settings: Settings) -> EncryptedVolume:
-    mountpoint = settings.volume_dir
+def select_volume(settings: Settings, *, private: bool = False) -> EncryptedVolume:
+    """The workspace volume, or with ``private`` the Private area's container."""
+    mountpoint = settings.private_volume_dir if private else settings.volume_dir
     max_size = settings.volume_max_size
-    sparsebundle, cipherdir = backing_paths(settings.data_dir)
+    backings = backing_paths(settings.data_dir)
+    sparsebundle, cipherdir = backings[2:] if private else backings[:2]
     if sys.platform == "darwin":
         if shutil.which("hdiutil") is None:
             return UnavailableVolume(mountpoint, "hdiutil is not on PATH")

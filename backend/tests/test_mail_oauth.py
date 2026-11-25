@@ -5,10 +5,12 @@ persisted before it is handed out** — never left unsealed or only in memory.""
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from typing import NoReturn
 from urllib.parse import parse_qs, urlparse
 
+import httpx
 import pytest
 from sqlalchemy import Engine
 from sqlmodel import Session, select
@@ -23,6 +25,8 @@ from plugins.mail.services.oauth import (
     OAuthProvider,
     TokenBundle,
     authorization_url,
+    exchange_code,
+    refresh_tokens,
 )
 from services.credential_store import CredentialStore, known_services
 
@@ -86,6 +90,82 @@ def test_the_consent_url_asks_for_a_refresh_token():
     assert params["prompt"] == ["consent"]
     assert params["state"] == ["state-1"]
     assert "gmail.modify" in params["scope"][0]
+
+
+def _provider_replying(
+    status: int, body: dict[str, object]
+) -> tuple[httpx.AsyncClient, list[httpx.Request]]:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(status, json=body)
+
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler)), seen
+
+
+async def test_a_code_is_exchanged_with_the_client_credentials_in_the_header():
+    client, seen = _provider_replying(
+        200, {"access_token": "at", "refresh_token": "rt", "expires_in": 3600, "scope": "s"}
+    )
+    before = time.time()
+    bundle = await exchange_code(
+        PROVIDERS["google"],
+        client_id="client-id",
+        client_secret="client-secret",
+        code="code-1",
+        redirect_uri="http://localhost:8000/mail/oauth/callback",
+        client=client,
+    )
+    form = parse_qs(seen[0].content.decode())
+    assert form["grant_type"] == ["authorization_code"]
+    assert form["code"] == ["code-1"]
+    assert form["redirect_uri"] == ["http://localhost:8000/mail/oauth/callback"]
+    assert seen[0].headers["authorization"].startswith("Basic ")
+    assert "client_secret" not in form
+    assert (bundle.access_token, bundle.refresh_token) == ("at", "rt")
+    # The provider reports a lifetime; the bundle stores the moment it runs out.
+    assert bundle.expires_at is not None
+    assert before + 3600 <= bundle.expires_at <= time.time() + 3600
+
+
+async def test_a_refresh_that_returns_no_new_refresh_token_keeps_the_old_one():
+    client, seen = _provider_replying(200, {"access_token": "fresh", "expires_in": 60})
+    bundle = await refresh_tokens(
+        PROVIDERS["microsoft"],
+        client_id="client-id",
+        client_secret="client-secret",
+        refresh_token="rt-1",
+        client=client,
+    )
+    assert parse_qs(seen[0].content.decode())["refresh_token"] == ["rt-1"]
+    assert (bundle.access_token, bundle.refresh_token) == ("fresh", "rt-1")
+
+
+async def test_a_refused_grant_is_an_auth_error_and_an_outage_is_not():
+    refused, _ = _provider_replying(400, {"error": "invalid_grant"})
+    with pytest.raises(MailAuthError):
+        _ = await refresh_tokens(
+            PROVIDERS["google"],
+            client_id="c",
+            client_secret="s",
+            refresh_token="rt",
+            client=refused,
+        )
+    broken, _ = _provider_replying(503, {"error": "temporarily_unavailable"})
+    with pytest.raises(MailUnavailableError):
+        _ = await refresh_tokens(
+            PROVIDERS["google"], client_id="c", client_secret="s", refresh_token="rt", client=broken
+        )
+
+    def unreachable(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("no route", request=request)
+
+    down = httpx.AsyncClient(transport=httpx.MockTransport(unreachable))
+    with pytest.raises(MailUnavailableError):
+        _ = await refresh_tokens(
+            PROVIDERS["google"], client_id="c", client_secret="s", refresh_token="rt", client=down
+        )
 
 
 def test_a_bundle_round_trips_through_json():

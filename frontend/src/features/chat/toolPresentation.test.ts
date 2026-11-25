@@ -110,9 +110,6 @@ describe("a call's work-log outline says what the call does", () => {
       "memory_audit",
       "repo_inventory_agent_context",
       "search_tools",
-      "plan_read",
-      "tasks_read",
-      "corpus_retrieve",
     ])
       expect([name, toolEntry(name).frame]).toEqual([name, "diamond"]);
   });
@@ -148,7 +145,7 @@ describe("one-line form, for places with no room for a card", () => {
   });
 
   test("a tool with no arguments at all is just its label", () => {
-    expect(toolRowLabel(tool({ name: "builtin_now" }))).toBe("Clock");
+    expect(toolRowLabel(tool({ name: "ask_user_question" }))).toBe("Asked you");
   });
 });
 

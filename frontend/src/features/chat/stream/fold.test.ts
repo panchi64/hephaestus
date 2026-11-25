@@ -706,15 +706,20 @@ describe("a parked approval's cautions and replay", () => {
   const blocks = (messages: ChatMessage[], kind: string) =>
     messages.find((m) => m.id === "a1")?.blocks?.filter((b) => b.kind === kind);
 
-  test("the guard and the unconfined reason land on the approval card", () => {
+  test("the once-only reason and the level's reason land on the approval card", () => {
     const h = harness(turn());
-    h.fold(asked("mail_send", { guard: "sends mail", unconfined: "no fence" }));
+    h.fold(
+      asked("mail_send", {
+        guard: "sends mail",
+        auto_reason: "it acts on your mail server",
+      }),
+    );
     const block = blocks(h.messages, "approval")?.[0];
     expect(block?.kind === "approval" && block.approval.guard).toBe(
       "sends mail",
     );
-    expect(block?.kind === "approval" && block.approval.unconfined).toBe(
-      "no fence",
+    expect(block?.kind === "approval" && block.approval.autoReason).toBe(
+      "it acts on your mail server",
     );
   });
 
@@ -731,12 +736,9 @@ describe("a parked approval's cautions and replay", () => {
 
   test("and on the terminal, where the shell asks", () => {
     const h = harness(turn());
-    h.fold(asked("shell_run_command", { guard: "g", unconfined: null }));
+    h.fold(asked("shell_run_command", { guard: "g" }));
     const block = blocks(h.messages, "host_command")?.[0];
     expect(block?.kind === "host_command" && block.command.guard).toBe("g");
-    expect(
-      block?.kind === "host_command" && block.command.unconfined,
-    ).toBeUndefined();
   });
 
   test("a replayed approval shows one card for the call", () => {
@@ -779,6 +781,33 @@ describe("a parked approval's cautions and replay", () => {
     ).toEqual(["t2"]);
   });
 
+  const started = (name: string, toolCallId = "t1"): RunEvent => ({
+    type: "tool.started",
+    seq: ++seq,
+    ts: "",
+    tool_call_id: toolCallId,
+    name,
+    args: { command: "ls" },
+  });
+
+  const phaseOf = (messages: ChatMessage[]) => {
+    const block = blocks(messages, "host_command")?.[0];
+    return block?.kind === "host_command" ? block.command.phase : undefined;
+  };
+
+  test("a terminal a grant already cleared runs without asking", () => {
+    const h = harness(turn());
+    h.fold(started("shell_run_command"));
+    expect(phaseOf(h.messages)).toBe("running");
+  });
+
+  test("a terminal that needs the operator waits on them", () => {
+    const h = harness(turn());
+    h.fold(started("shell_run_command"));
+    h.fold(asked("shell_run_command"));
+    expect(phaseOf(h.messages)).toBe("pending");
+  });
+
   test("a decided terminal leaves pending for the operator's verdict", () => {
     const h = harness(turn());
     h.fold(asked("shell_run_command"));
@@ -787,6 +816,61 @@ describe("a parked approval's cautions and replay", () => {
     expect(block?.kind === "host_command" && block.command.phase).toBe(
       "denied",
     );
+  });
+
+  const deniedFrame = (name: string): RunEvent => ({
+    type: "tool.failed",
+    seq: ++seq,
+    ts: "",
+    tool_call_id: "t1",
+    name,
+    error: "error[denied]: ls was not run and the operator was not asked",
+    denied: true,
+  });
+
+  test("a shell command the level refused reads as denied, not as its output", () => {
+    const h = harness(turn());
+    h.fold(started("shell_run_command"));
+    h.fold(deniedFrame("shell_run_command"));
+    const block = blocks(h.messages, "host_command")?.[0];
+    expect(block?.kind === "host_command" && block.command).toMatchObject({
+      phase: "denied",
+      error: "error[denied]: ls was not run and the operator was not asked",
+    });
+    expect(block?.kind === "host_command" && block.command.stdout).toBe(
+      undefined,
+    );
+  });
+
+  test("any other denied call is marked denied on its card", () => {
+    const h = harness(turn());
+    h.fold(started("mail_send"));
+    h.fold(deniedFrame("mail_send"));
+    const block = blocks(h.messages, "tool")?.[0];
+    expect(block?.kind === "tool" && block.tool).toMatchObject({
+      status: "error",
+      denied: true,
+    });
+  });
+
+  test("a call sent back for revision is marked revised on its card", () => {
+    const h = harness(turn());
+    h.fold(started("plan_submit"));
+    h.fold({ ...deniedFrame("plan_submit"), revised: true } as RunEvent);
+    const block = blocks(h.messages, "tool")?.[0];
+    expect(block?.kind === "tool" && block.tool).toMatchObject({
+      status: "error",
+      denied: true,
+      revised: true,
+    });
+  });
+
+  test("an ordinary failure is not marked denied", () => {
+    const h = harness(turn());
+    h.fold(started("mail_send"));
+    h.fold({ ...deniedFrame("mail_send"), denied: undefined } as RunEvent);
+    const block = blocks(h.messages, "tool")?.[0];
+    expect(block?.kind === "tool" && block.tool.denied).toBe(undefined);
   });
 });
 

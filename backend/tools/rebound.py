@@ -74,18 +74,17 @@ class ReboundToolset(AbstractToolset[RunDeps]):
     async def get_tools(self, ctx: RunContext[RunDeps]) -> dict[str, ToolsetTool[RunDeps]]:
         return await self._template.get_tools(ctx)
 
-    async def bind(self, name: str, ctx: RunContext[RunDeps]) -> AbstractToolset[RunDeps] | str:
-        """The toolset this call should act through — or a string to hand the model
-        instead, when the capability is unavailable or the call is refused."""
+    async def bind(self, name: str, ctx: RunContext[RunDeps]) -> AbstractToolset[RunDeps]:
+        """The toolset this call should act through; raises ``ToolFailed`` when the
+        capability is unavailable or the call is refused."""
         del name, ctx
         raise NotImplementedError
 
     async def resolve(
         self, name: str, ctx: RunContext[RunDeps]
-    ) -> tuple[AbstractToolset[RunDeps], RunContext[RunDeps]] | str:
-        """The bound toolset and the context to call it with, or a refusal string."""
-        bound = await self.bind(name, ctx)
-        return bound if isinstance(bound, str) else (bound, ctx)
+    ) -> tuple[AbstractToolset[RunDeps], RunContext[RunDeps]]:
+        """The bound toolset and the context to call it with."""
+        return await self.bind(name, ctx), ctx
 
     @override
     async def call_tool(
@@ -95,10 +94,7 @@ class ReboundToolset(AbstractToolset[RunDeps]):
         ctx: RunContext[RunDeps],
         tool: ToolsetTool[RunDeps],
     ) -> object:
-        resolved = await self.resolve(name, ctx)
-        if isinstance(resolved, str):
-            return resolved
-        bound, ctx = resolved
+        bound, ctx = await self.resolve(name, ctx)
         # Re-resolve the tool against the bound toolset: the object handed in carries the
         # template's function, which would act on the template's binding. Resolved from
         # the per-key cache rather than by rebuilding the whole dict — the set is fixed

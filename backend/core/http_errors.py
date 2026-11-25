@@ -36,6 +36,7 @@ needs to do any more is restate the answer already written here.
 - ``UnmergedWorkError`` → **409**. A delete would throw away unmerged commits; the
   caller has to merge first or say to discard them.
 - ``StaleRewindError`` → **409**. The files changed since the rewind was previewed.
+- ``StaleDraftError`` → **409**. The draft changed since the operator reviewed it.
 - ``SkillValidationError`` → **422**, carrying the offending ``field`` so the operator is
   told which part of the bundle to fix.
 - ``HephaestusError`` itself has **no** entry. A base-class catch-all would quietly give a
@@ -62,6 +63,7 @@ from core.exceptions import (
     SkillValidationError,
     SpanEditError,
     SSRFError,
+    StaleDraftError,
     StaleRewindError,
     UnmergedWorkError,
     WebFetchError,
@@ -81,6 +83,7 @@ _STATUSES: tuple[tuple[type[Exception], int], ...] = (
     (SpanEditError, 409),
     (UnmergedWorkError, 409),
     (StaleRewindError, 409),
+    (StaleDraftError, 409),
     (SSRFError, 422),
     (RateLimitedError, 429),
     (DegradedCapabilityError, 503),

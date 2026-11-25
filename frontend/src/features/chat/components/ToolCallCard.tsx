@@ -1,7 +1,8 @@
-import { For, Show, createMemo, type JSX } from "solid-js";
+import { For, Show, createMemo, untrack, type JSX } from "solid-js";
 import {
   CodeBlock,
   Collapse,
+  DiffView,
   Icon,
   REVEAL_BASE,
   StatusFlag,
@@ -30,7 +31,7 @@ import { ToolScreenshots } from "./ToolScreenshots";
 const iconTone: Record<ToolInvocation["status"], string> = {
   preparing: "text-info",
   running: "text-info",
-  ok: "text-dim",
+  ok: "text-mark",
   error: "text-alert",
 };
 
@@ -58,8 +59,8 @@ const ELAPSED_WIDTH = "min-w-[6ch]";
  *  are the two states that must interrupt; OK and Running are ambient, already
  *  said by the glyph and the trunk, and a row that announces its own success on
  *  every line is a row that has stopped meaning anything. Colour is never the
- *  sole carrier of the failure either (§12) — the word "Failed" is there beside
- *  the alert-toned glyph.
+ *  sole carrier of the failure either (§12) — the word ("Failed", "Denied") is
+ *  there beside the alert-toned glyph.
  *
  *  `open` makes expand/collapse controlled (expand-all/collapse-all); when
  *  undefined the card keeps its default behavior (auto-open on a platform error).
@@ -79,7 +80,7 @@ export function ToolCallCard(props: {
   // Only a platform failure opens itself; ordinary failures are routine and stay shut.
   const { open, toggle } = createAdoptedOpen(
     props,
-    props.tool.status === "error" && !!props.tool.platform,
+    untrack(() => props.tool.status === "error" && !!props.tool.platform),
   );
   const shown = createMemo(() => toolEntry(props.tool.name));
   const preparing = (): boolean => props.tool.status === "preparing";
@@ -148,8 +149,14 @@ export function ToolCallCard(props: {
                 : `${num(props.tool.elapsedMs / 1000, 2)}S`}
             </Text>
             <Show when={props.tool.status === "error"}>
-              <StatusFlag status="alert">
-                {props.tool.platform ? "Platform error" : "Failed"}
+              <StatusFlag status={props.tool.revised ? "warn" : "alert"}>
+                {props.tool.revised
+                  ? "Changes requested"
+                  : props.tool.denied
+                    ? "Denied"
+                    : props.tool.platform
+                      ? "Platform error"
+                      : "Failed"}
               </StatusFlag>
             </Show>
             {/* Running has no visible word by design — the trunk's light and the
@@ -249,18 +256,33 @@ export function ToolCallCard(props: {
           {/* The registry name and every argument — what the collapsed row trades
               away for scannability, restored the moment the operator asks.
               Height-capped and scrollable: `formatArgs` does not truncate, and a
-              `code_execute` call's arguments ARE its script, which would
+              `run_code` call's arguments ARE its script, which would
               otherwise push the result the operator opened the card for off the
               bottom of the screen. */}
-          <Text
-            as="div"
-            variant="micro"
-            tone="dim"
-            class="max-h-24 overflow-y-auto break-words"
+          {/* A file write's arguments are its diff restated, so they give way to it; a
+              command keeps its text above what it changed. */}
+          <Show
+            when={!props.tool.diff || !props.tool.name.startsWith("files_")}
           >
-            <span class="text-text">{props.tool.name}</span>
-            {props.tool.args ? ` ${props.tool.args}` : ""}
-          </Text>
+            <Text
+              as="div"
+              variant="micro"
+              tone="dim"
+              class="max-h-24 overflow-y-auto break-words"
+            >
+              <span class="text-text">{props.tool.name}</span>
+              {props.tool.args ? ` ${props.tool.args}` : ""}
+            </Text>
+          </Show>
+          <Show when={props.tool.diff}>
+            {(diff) => (
+              <DiffView
+                diff={diff()}
+                layout="hunks"
+                class="scrollbar-thin max-h-80 border border-line"
+              />
+            )}
+          </Show>
           {/* A script is a program, so it reads as one — lines and a gutter, capped
               like the dump above so the result stays within reach. */}
           <Show when={props.tool.script}>

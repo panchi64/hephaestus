@@ -29,6 +29,8 @@ from datetime import datetime
 from typing import Protocol, override
 from uuid import uuid4
 
+from core.workspace_envelope import shown_text
+
 from .events import (
     EventBody,
     InboxWaiting,
@@ -40,12 +42,29 @@ from .events import (
     MessageWithdrawn,
     now_utc,
 )
+from .stop import StopCause, describe_stop
 
 #: Delivery rank by source: lower goes first.
 _RANK: dict[MessageSource, int] = {"operator": 0, "subagent": 1, "agent": 2, "system": 3}
 
-#: What the model is told at the head of the first turn after the operator stopped one.
-STOP_NOTICE = "The operator stopped your previous turn before it finished."
+#: What the model is told at the head of the first turn after one was stopped. Fields:
+#: ``{by}`` (:func:`describe_stop`) and ``{detail}``, empty or a parenthesised reason.
+STOP_NOTICE = (
+    "Your previous turn ended before it finished: it was stopped by {by}{detail}. Calls it "
+    + "left open were closed as unfinished; check what they did before redoing them."
+)
+
+
+@dataclass(frozen=True)
+class StopNote:
+    """Who or what stopped a turn the next one has not been told about yet."""
+
+    cause: StopCause | None = None
+    detail: str | None = None
+
+    def render(self) -> str:
+        detail = f" ({self.detail})" if self.detail else ""
+        return STOP_NOTICE.format(by=describe_stop(self.cause), detail=detail)
 
 
 @dataclass(frozen=True)
@@ -73,7 +92,8 @@ class QueuedMessage:
     text: str
     queued_at: datetime
     source: MessageSource = "operator"
-    #: For a message from another agent in the delegation tree, that agent's handle.
+    #: For a message from another agent in the delegation tree, that agent's handle; for an
+    #: ``operator`` message, the plugin window that posted it on their behalf, if one did.
     sender: str | None = None
     #: Held back from the drain while the operator has this message open in an editor.
     held: bool = False
@@ -82,6 +102,11 @@ class QueuedMessage:
     notice: str | None = None
     #: Arrival order across the whole inbox; ties within a source rank break on it.
     seq: int = 0
+
+    @property
+    def is_operators_words(self) -> bool:
+        """Whether the operator wrote it, as opposed to a plugin posting on their behalf."""
+        return self.source == "operator" and self.sender is None
 
     @property
     def is_turn(self) -> bool:
@@ -97,7 +122,7 @@ class InboxJournal(Protocol):
     def forget(self, owner_id: str, conversation_id: str, message_ids: Sequence[str]) -> None: ...
 
     def mark_waiting(
-        self, owner_id: str, conversation_id: str, waiting: bool, stopped: bool
+        self, owner_id: str, conversation_id: str, waiting: bool, stop: StopNote | None
     ) -> None: ...
 
 
@@ -130,7 +155,7 @@ class _NoJournal(InboxJournal):
 
     @override
     def mark_waiting(
-        self, owner_id: str, conversation_id: str, waiting: bool, stopped: bool
+        self, owner_id: str, conversation_id: str, waiting: bool, stop: StopNote | None
     ) -> None:
         pass
 
@@ -149,7 +174,9 @@ class StopMark:
     """The stop state an inbox had before an operator Stop (:meth:`ConversationInbox.stop`)."""
 
     waiting: bool
-    stopped: bool
+    stop: StopNote | None
+    #: The note this Stop put in place, if there was none; only that one is taken back.
+    placed: StopNote | None = None
 
 
 @dataclass
@@ -165,21 +192,28 @@ class ConversationInbox:
     _seq: int = 0
     #: Set by the operator's Stop: nothing starts a turn on its own until they act again.
     _waiting: bool = False
-    #: Whether the next turn should open with :data:`STOP_NOTICE`.
-    _stopped: bool = False
+    #: The stop the next turn opens by telling about (:data:`STOP_NOTICE`), if any.
+    _stop: StopNote | None = None
+    #: The note a :meth:`stop` placed and may still take back.
+    _provisional: StopNote | None = None
 
     # -- reading ------------------------------------------------------------------------
 
     @property
     def idle(self) -> bool:
         """Nothing queued and nothing pending on the operator: dropping it loses nothing."""
-        return not self._messages and not self._waiting and not self._stopped
+        return not self._messages and not self._waiting and self._stop is None
 
     @property
     def stop_notice_pending(self) -> bool:
         """Whether the next turn opens with :data:`STOP_NOTICE`; :meth:`take_stop_notice`
         consumes it once that turn is under way."""
-        return self._stopped
+        return self._stop is not None
+
+    @property
+    def stop_notice(self) -> str | None:
+        """The notice the next turn opens with, without consuming it."""
+        return self._stop.render() if self._stop is not None else None
 
     @property
     def messages(self) -> tuple[QueuedMessage, ...]:
@@ -234,7 +268,7 @@ class ConversationInbox:
         messages: Sequence[QueuedMessage],
         *,
         waiting: bool = False,
-        stopped: bool = False,
+        stop: StopNote | None = None,
         record: bool = True,
     ) -> None:
         """Put messages back in their original places, by their own ``seq``: what the
@@ -249,7 +283,7 @@ class ConversationInbox:
             for message in added:
                 self._record(message)
         self._waiting = self._waiting or waiting
-        self._stopped = self._stopped or stopped
+        self._stop = self._stop or stop
 
     def enqueue(
         self,
@@ -286,7 +320,9 @@ class ConversationInbox:
         self.sink(
             MessageQueued(
                 message_id=message.id,
-                text=text,
+                # The queue row and the live bubble show a plugin's post as it reads after
+                # a reload, without the label the model gets.
+                text=shown_text(text),
                 source=source,
                 sender=sender,
                 turn=message.is_turn,
@@ -296,11 +332,12 @@ class ConversationInbox:
         return message
 
     def edit(self, message_id: str, text: str) -> bool:
-        """Rewrite a queued message's text, keeping its id and place. False when unknown."""
+        """Rewrite a queued message's text, keeping its id and place. False when unknown.
+        A plugin's post the operator rewrites is their words from then on."""
         message = self.get(message_id)
         if message is None:
             return False
-        self._replace(replace(message, text=text))
+        self._replace(replace(message, text=text, sender=None))
         self.sink(MessageEdited(message_id=message_id, text=text))
         return True
 
@@ -338,25 +375,36 @@ class ConversationInbox:
     def stop(self) -> StopMark:
         """The operator stopped the turn: hold every delivery behind their next action, and
         tell the model about the stop when they take it. The mark undoes it."""
-        mark = StopMark(self._waiting, self._stopped)
-        self._apply(waiting=True, stopped=True)
+        placed = None if self._stop is not None else StopNote(StopCause.operator)
+        mark = StopMark(self._waiting, self._stop, placed)
+        self._apply(waiting=True, stop=self._stop or placed)
+        self._provisional = placed
         return mark
 
-    def note_stop(self) -> None:
-        """Tell the turn that follows a Stop about it, without holding deliveries."""
-        if not self._stopped:
-            self._apply(waiting=self._waiting, stopped=True)
+    def note_stop(self, cause: StopCause | None, detail: str | None = None) -> None:
+        """Tell the turn that follows a stopped one who or what stopped it, without
+        holding deliveries. A notice still pending stays: a turn that ended before taking
+        it never reached the history, so the stop it tells of is the one the model saw.
+        A Stop's own note, which it may take back, gives way to the real one."""
+        if self._stop is None or self._stop is self._provisional:
+            self._provisional = None
+            self._apply(waiting=self._waiting, stop=StopNote(cause, detail))
 
     def undo_stop(self, mark: StopMark) -> None:
         """Put the stop state back as it was before the :meth:`stop` that returned ``mark``,
-        for a Stop that turned out to have nothing to stop."""
-        self._apply(waiting=mark.waiting, stopped=mark.stopped)
+        for a Stop that turned out to have nothing to stop. A note a run's real ending left
+        meanwhile stays."""
+        taken_back = mark.placed is not None and self._stop is mark.placed
+        stop = mark.stop if taken_back else self._stop
+        if self._provisional is mark.placed:
+            self._provisional = None
+        self._apply(waiting=mark.waiting, stop=stop)
 
     def clear(self) -> None:
         """Drop everything, for a thread that no longer exists. Emits no events."""
         self._remove(list(self._messages))
         self._waiting = False
-        self._stopped = False
+        self._stop = None
         self._journal_state()
 
     def resume(self) -> None:
@@ -364,17 +412,23 @@ class ConversationInbox:
         self._set_waiting(False)
 
     def take_stop_notice(self) -> str | None:
-        """:data:`STOP_NOTICE` once after a Stop, for the turn that follows it."""
-        if not self._stopped:
+        """:data:`STOP_NOTICE` once after a stop, for the turn that follows it."""
+        stop = self.take_stop()
+        return stop.render() if stop is not None else None
+
+    def take_stop(self) -> StopNote | None:
+        """The stop not yet told, taken; :meth:`note_stop` puts it back."""
+        stop = self._stop
+        if stop is None:
             return None
-        self._stopped = False
+        self._stop = None
         self._journal_state()
-        return STOP_NOTICE
+        return stop
 
     # -- internals ----------------------------------------------------------------------
 
-    def _apply(self, *, waiting: bool, stopped: bool) -> None:
-        self._stopped = stopped
+    def _apply(self, *, waiting: bool, stop: StopNote | None) -> None:
+        self._stop = stop
         if self._waiting == waiting:
             self._journal_state()
         else:
@@ -390,7 +444,7 @@ class ConversationInbox:
     def _journal_state(self) -> None:
         if self.conversation_id is not None:
             self.journal.mark_waiting(
-                self.owner_id, self.conversation_id, self._waiting, self._stopped
+                self.owner_id, self.conversation_id, self._waiting, self._stop
             )
 
     def _take(self, messages: Sequence[QueuedMessage]) -> None:

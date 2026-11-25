@@ -1,5 +1,6 @@
 import { Dynamic } from "solid-js/web";
 import { createMemo, type JSX } from "solid-js";
+import { DEV } from "~/lib/config";
 import { cx } from "../cx";
 import { icons, type IconEntry, type IconName } from "../icons/registry";
 
@@ -28,8 +29,7 @@ export function Icon(props: IconProps): JSX.Element {
   // leave an empty box rather than throw and take the surrounding render down.
   const entry = createMemo((): IconEntry | undefined => {
     if (Object.hasOwn(icons, props.name)) return icons[props.name];
-    if (import.meta.env.DEV)
-      console.warn(`Icon: no registry entry for ${String(props.name)}`);
+    if (DEV) console.warn(`Icon: no registry entry for ${String(props.name)}`);
     return undefined;
   });
   const grid = () => {

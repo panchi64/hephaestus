@@ -44,7 +44,7 @@ function probeBraille(): boolean {
  *  re-probed whenever webfont loading finishes — the first probe may have
  *  measured a system fallback that lacks braille, and a one-shot
  *  document.fonts.load() at module-eval time is a no-op if the stylesheet
- *  hasn't parsed yet (always so in Vite dev). Only ever flips false → true
+ *  hasn't parsed yet. Only ever flips false → true
  *  (the webfont adds braille coverage, never removes it). */
 const [brailleOk, setBrailleOk] = createSignal(probeBraille());
 

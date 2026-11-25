@@ -212,11 +212,9 @@ export function ViewSnapshotCode(props: {
               // wrapper — a second `overflow-auto` around them nested one
               // scroller inside another and left the diff scrolling in the
               // wrong box.
+              const scrollKey = () => `${id()}:${toId()}:${fromId()}:${path}`;
               const scrollRef = (el: HTMLElement): void =>
-                rememberScroll(
-                  el,
-                  () => `${id()}:${toId()}:${fromId()}:${path}`,
-                );
+                rememberScroll(el, scrollKey);
               return (
                 <div class="h-full min-h-0">
                   <Switch>

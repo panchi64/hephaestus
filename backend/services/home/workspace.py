@@ -8,6 +8,7 @@ other just wrote.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 
@@ -19,25 +20,37 @@ from pydantic_ai.workspaces import (
     WorkspaceUnavailableError,
 )
 
+from services.projects.repo import admin_dir
+from services.vm.egress import EgressRules
 from services.vm.errors import MachineUnavailableError
-from services.vm.machines import Bind, ConversationMachines, MachineSpec
+from services.vm.machines import ConversationMachines
+from services.vm.spec import Bind, MachineSpec
 
-from .paths import SCRATCH, SCRATCH_ALIAS
+from .backend import HISTORY, HomeBackend, Mount
+from .paths import SESSION, SKILLS
 from .table import RunHome
 
+#: What a commit in a linked worktree writes in the shared git directory.
+_COMMIT_DIRS = ("objects", "refs", "logs")
+
 type HomeResolver = Callable[[], Awaitable[RunHome]]
-#: The hosts the conversation may reach now, or None for no network.
-type EgressResolver = Callable[[], Awaitable[tuple[str, ...] | None]]
+#: What the run's machine may send out now, or None for no network.
+type EgressResolver = Callable[[], Awaitable[EgressRules | None]]
 
 
 def machine_spec(home: RunHome, allow_hosts: tuple[str, ...] | None) -> MachineSpec:
     """What the conversation's machine mounts and reaches: every place of the home, at
     its path, read-only where the thread may not write it.
 
-    A writable project checkout gets its `.git` bound read-only over it. The agent's sudo
-    can unmount that, so it guards against accidents only; Auto parks VM work in a thread
-    with one (``services/permissions/decide.py``). A worktree's git directory is bound
-    read-only at its host path, where the worktree's `.git` file points.
+    A writable project checkout gets its `.git` bound read-only over it, and the session
+    folder its `.history`, which the platform writes. A worktree's git
+    directory is bound read-only at its host path, where the worktree's `.git` file points,
+    except what a commit in that worktree writes: `objects/`, `refs/`, `logs/` and the
+    worktree's own admin directory. `config`, `hooks/` and `info/` stay read-only, because
+    the backend's host git reads them during a snapshot or merge, and a filter or hook
+    planted there would run in the process holding the key. The guest has no root to
+    unmount these binds; a repository it makes elsewhere in a shared folder is moved out
+    (``services/home/git_watch.py``).
     """
     binds: list[Bind] = []
     git_dirs: set[Path] = set()
@@ -45,12 +58,26 @@ def machine_spec(home: RunHome, allow_hosts: tuple[str, ...] | None) -> MachineS
         binds.append(Bind(str(m.root), m.place.path, read_only=not m.writable))
         if m.writable and m.place.kind == "projects" and (m.root / ".git").is_dir():
             binds.append(Bind(str(m.root / ".git"), f"{m.place.path}/.git", read_only=True))
-        if m.git_dir is not None and m.git_dir not in git_dirs:
+        if m.place == SESSION and m.root.is_dir():
+            history = m.root / HISTORY
+            history.mkdir(exist_ok=True)
+            if history.is_dir() and not history.is_symlink():
+                binds.append(Bind(str(history), f"{m.place.path}/{HISTORY}", read_only=True))
+        if m.git_dir is None:
+            continue
+        if m.git_dir not in git_dirs:
             git_dirs.add(m.git_dir)
             binds.append(Bind(str(m.git_dir), str(m.git_dir), read_only=True))
-    scratch = home.mount(SCRATCH)
-    if scratch is not None:
-        binds.append(Bind(str(scratch.root), SCRATCH_ALIAS, read_only=False))
+        if not m.writable or not m.git_dir.is_dir():
+            continue
+        for name in _COMMIT_DIRS:
+            # A fresh repository may lack `logs/`, and the read-only parent can't grow it.
+            (m.git_dir / name).mkdir(exist_ok=True)
+        admin = admin_dir(m.git_dir, m.root)
+        for part in (*(m.git_dir / name for name in _COMMIT_DIRS), admin):
+            if part is not None and part.is_dir() and part not in git_dirs:
+                git_dirs.add(part)
+                binds.append(Bind(str(part), str(part), read_only=False))
     return MachineSpec(binds=tuple(binds), allow_hosts=allow_hosts)
 
 
@@ -64,31 +91,44 @@ class HomeWorkspace:
         home: HomeResolver,
         egress: EgressResolver,
         machines: ConversationMachines | None,
+        skills: Path | None = None,
     ) -> None:
+        """``skills`` is the published skills' folder, read without resolving the home, so
+        loading a skill at the start of a run doesn't open the thread's worktree."""
         self._ref: WorkspaceRef = WorkspaceRef(provider="hephaestus-home", id=key)
         self._key: str = key
         self._home: HomeResolver = home
         self._egress: EgressResolver = egress
         self._machines: ConversationMachines | None = machines
+        self._skills: HomeBackend | None = (
+            HomeBackend([Mount(SKILLS, skills, writable=False)], key=key, default=SKILLS)
+            if skills is not None
+            else None
+        )
 
     @property
     def ref(self) -> WorkspaceRef:
         return self._ref
 
+    async def _reader(self, path: str) -> HomeBackend:
+        if self._skills is not None and (path == SKILLS.path or path.startswith(SKILLS.path + "/")):
+            return self._skills
+        return (await self._home()).backend
+
     async def working_dir(self) -> str:
         return (await self._home()).default.path
 
     async def read_bytes(self, path: str) -> bytes:
-        return await (await self._home()).backend.read_bytes(path)
+        return await (await self._reader(path)).read_bytes(path)
 
     async def write_bytes(self, path: str, data: bytes) -> None:
         await (await self._home()).backend.write_bytes(path, data)
 
     async def stat(self, path: str) -> FileEntry:
-        return await (await self._home()).backend.stat(path)
+        return await (await self._reader(path)).stat(path)
 
     async def list_dir(self, path: str) -> Sequence[FileEntry]:
-        return await (await self._home()).backend.list_dir(path)
+        return await (await self._reader(path)).list_dir(path)
 
     async def make_dir(self, path: str) -> None:
         await (await self._home()).backend.make_dir(path)
@@ -97,10 +137,10 @@ class HomeWorkspace:
         await (await self._home()).backend.remove(path)
 
     async def exists(self, path: str) -> bool:
-        return await (await self._home()).backend.exists(path)
+        return await (await self._reader(path)).exists(path)
 
     async def realpath(self, path: str) -> str:
-        return await (await self._home()).backend.realpath(path)
+        return await (await self._reader(path)).realpath(path)
 
     async def run(
         self,
@@ -113,9 +153,15 @@ class HomeWorkspace:
         if self._machines is None:
             raise WorkspaceUnavailableError("commands are unavailable: the VM is disabled")
         home = await self._home()
-        spec = machine_spec(home, await self._egress())
+        rules = await self._egress()
+        # Off the event loop: placing a worktree reads files the VM can write.
+        spec = await asyncio.to_thread(
+            machine_spec, home, rules.allow_hosts if rules is not None else None
+        )
         try:
-            async with self._machines.use(self._key, spec, working_dir=home.default.path) as vm:
+            async with self._machines.use(
+                self._key, spec, working_dir=home.default.path, rules=rules
+            ) as vm:
                 return await vm.run(command, shell=shell, env=env, timeout=timeout)
         except MachineUnavailableError as exc:
             raise WorkspaceUnavailableError(f"commands are unavailable: {exc}") from exc

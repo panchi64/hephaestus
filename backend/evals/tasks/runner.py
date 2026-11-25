@@ -20,12 +20,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from devkit import live
-from devkit.instance import resolve
+from devkit.instance import DevInstance, resolve
 from evals.drive.client import DevClient, Policy, Settler
+from evals.drive.instance import Fixture, Instance
 from evals.tasks.judge import judge
 from evals.tasks.report import write_summary
 from evals.tasks.results import Outcome, TaskResult, TurnRecord
-from evals.tasks.spec import Evidence, Task, load_tasks
+from evals.tasks.spec import FIXTURES_DIR, Evidence, OperatorEdit, Task, load_tasks
 from runs.events.approvals import ApprovalRequired, QuestionAsked
 from runs.events.lifecycle import (
     AnswerDelta,
@@ -51,13 +52,28 @@ class _Turn:
     step_started_at: float | None = None
 
 
+def _apply_edits(edits: list[OperatorEdit], tool: str, project: Path) -> None:
+    """Make each pending operator edit whose trigger matches ``tool``, once."""
+    for edit in list(edits):
+        if tool.startswith(edit.at.removeprefix("tool:")):
+            target = project / edit.path
+            with target.open("a") as handle:
+                _ = handle.write(edit.append)
+            edits.remove(edit)
+
+
 async def _run_turn(
     client: DevClient,
     task: Task,
     prompt: str,
     thread: str | None,
+    *,
+    project: Fixture | None,
+    edits: list[OperatorEdit],
 ) -> tuple[_Turn, str]:
-    run_id, conversation_id = await client.send(prompt, thread)
+    run_id, conversation_id = await client.send(
+        prompt, thread, project_id=project.project_id if project and thread is None else None
+    )
     turn = _Turn(record=TurnRecord(ended="timeout"))
     started = time.monotonic()
     settler = Settler(client, run_id, Policy(approve=task.approve == "all"))
@@ -77,6 +93,8 @@ async def _run_turn(
                     turn.answer.append(body.text)
             elif isinstance(body, ToolStarted):
                 turn.record.tool_calls += 1
+                if project is not None and edits:
+                    _apply_edits(edits, body.name, project.path)
             elif isinstance(body, ToolCompleted):
                 turn.tools_completed.append(body.name)
             elif isinstance(body, ToolFailed):
@@ -104,17 +122,23 @@ async def _run_turn(
     return turn, conversation_id
 
 
-async def run_task(
-    task: Task, *, base_url: str, data_dir: Path, vm: bool, use_judge: bool
-) -> TaskResult:
-    if task.requires and not vm:
+async def run_task(task: Task, *, instance: DevInstance, use_judge: bool) -> TaskResult:
+    if task.requires and not instance.vm:
         return TaskResult(id=task.id, area=task.area, outcome="skipped", reason="needs --with-vm")
-    client = DevClient(base_url)
+    client = DevClient(instance.backend_url)
     turns: list[_Turn] = []
     conversation_id: str | None = None
+    project: Fixture | None = None
     try:
-        for prompt in task.prompts:
-            turn, conversation_id = await _run_turn(client, task, prompt, conversation_id)
+        if task.fixture is not None:
+            driver = Instance(client, instance)
+            project = await driver.fixture(FIXTURES_DIR / task.fixture, "task-fixtures", git=True)
+        for number, prompt in enumerate(task.prompts, start=1):
+            thread = None if number in task.new_thread_at else conversation_id
+            edits = [edit for edit in task.edits if edit.turn == number]
+            turn, conversation_id = await _run_turn(
+                client, task, prompt, thread, project=project, edits=edits
+            )
             turns.append(turn)
             if turn.record.ended != "done":
                 break
@@ -126,9 +150,13 @@ async def run_task(
     evidence = Evidence(
         answer=answer,
         tools_completed=[name for turn in turns for name in turn.tools_completed],
-        workdir=data_dir / "sandbox" / "work" / safe_key(conversation_id),
+        workdir=instance.data_dir / "sandbox" / "work" / safe_key(conversation_id),
+        project=project.path if project else None,
     )
     checks = {check.label(): check.passes(evidence) for check in task.checks}
+    if task.approvals is not None:
+        raised = sum(turn.record.approvals for turn in turns)
+        checks[f"approvals == {task.approvals} (raised {raised})"] = raised == task.approvals
     score = await judge(task, answer) if use_judge and task.rubric else None
 
     finished = all(turn.record.ended == "done" for turn in turns) and len(turns) == len(
@@ -190,13 +218,7 @@ async def main(argv: list[str]) -> int:
     with results_path.open("w") as out:
         for task in tasks:
             print(f"→ {task.id} …", flush=True)
-            result = await run_task(
-                task,
-                base_url=instance.backend_url,
-                data_dir=instance.data_dir,
-                vm=instance.vm,
-                use_judge=not args.no_judge,
-            )
+            result = await run_task(task, instance=instance, use_judge=not args.no_judge)
             results.append(result)
             _ = out.write(result.model_dump_json() + "\n")
             out.flush()

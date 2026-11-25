@@ -67,6 +67,9 @@ def clone_tree(source: Path, dest: Path) -> None:
     """
     if dest.exists():
         raise FileExistsError(f"{dest} already exists; a fork clone must create it")
+    if source.is_symlink():
+        # The fallback copy would walk into what it points at, which may be anywhere.
+        raise OSError(f"{source} is a link, which is not cloned")
     dest.parent.mkdir(parents=True, exist_ok=True)
     if sys.platform == "darwin":
         # Fixed argv, no shell: a workspace path is agent content and must never be

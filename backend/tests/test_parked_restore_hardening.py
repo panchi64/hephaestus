@@ -33,6 +33,7 @@ from routes.chat.turn import resolve_turn_models
 from routes.deps import app_state
 from runs import Run, RunRegistry, RunStatus, RunStream
 from runs.events import AnswerDelta
+from runs.stop import StopCause
 from services.agents import builtin_roster
 from services.subagents import SubagentLauncher, SubagentParent
 
@@ -332,9 +333,9 @@ async def test_deleting_a_routine_cancels_its_run_that_is_still_running(
     install_sensitive_tool(monkeypatch)
     gate = asyncio.Event()
 
-    async def hold(self: RunRegistry, run_id: str) -> bool:
+    async def hold(self: RunRegistry, run_id: str, *, cause: StopCause | None = None) -> bool:
         gate.set()
-        return await real_cancel(self, run_id)
+        return await real_cancel(self, run_id, cause=cause)
 
     real_cancel = RunRegistry.cancel
     monkeypatch.setattr(RunRegistry, "cancel", hold)
@@ -433,7 +434,7 @@ async def test_replayed_approvals_sit_above_events_emitted_while_parked(
         assert approvals and min(approvals) > seen
 
 
-async def test_a_blocked_park_is_stored_with_a_denial_for_every_pending_call(
+async def test_a_blocked_park_is_stored_with_a_failure_for_every_pending_call(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     install_sensitive_tool(monkeypatch)
@@ -460,7 +461,9 @@ async def test_a_blocked_park_is_stored_with_a_denial_for_every_pending_call(
     returns = [p for p in last.parts if isinstance(p, ToolReturnPart)]
     assert [p.tool_call_id for p in returns] == [a.tool_call_id for a in parked.requests.approvals]
     assert call_id in [p.tool_call_id for p in returns]
-    assert all(p.outcome == "denied" for p in returns)
+    # Nobody said no: the platform stopped the turn, so the calls failed, not denied.
+    assert all(p.outcome == "failed" for p in returns)
+    assert all("error[unavailable]: this call was not run" in str(p.content) for p in returns)
 
 
 async def test_a_sub_agent_that_may_not_delegate_gets_no_spawn_tool_after_an_approval(

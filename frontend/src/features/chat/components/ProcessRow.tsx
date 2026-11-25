@@ -63,7 +63,7 @@ export const SchematicContext = createContext(false);
  *  rather than as another value. */
 export function Sep(): JSX.Element {
   return (
-    <Text variant="micro" tone="dim" class="shrink-0 opacity-50 select-none">
+    <Text variant="micro" tone="mark" class="shrink-0 select-none">
       ·
     </Text>
   );
@@ -207,7 +207,7 @@ export function ProcessRow(props: {
               <Icon
                 name={name()}
                 size={12}
-                class={cx(props.iconClass ?? "text-dim", arrival.socket)}
+                class={cx(props.iconClass ?? "text-mark", arrival.socket)}
               />
             )
           }

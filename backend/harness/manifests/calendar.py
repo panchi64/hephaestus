@@ -6,7 +6,6 @@ rebuilding anything."""
 from __future__ import annotations
 
 from harness.manifest import (
-    DormantCategory,
     FeatureManifest,
     FeatureRuntime,
     HarnessContext,
@@ -50,13 +49,6 @@ MANIFEST = FeatureManifest(
     name="calendar",
     routers=(calendar_routes.router,),
     toolsets=(("calendar", calendar_toolset),),
-    dormant=(
-        DormantCategory(
-            "calendar",
-            "read and change the operator's calendars — what is scheduled, when they "
-            + "are free, creating and moving events",
-        ),
-    ),
     available=_available,
     build=_build,
 )

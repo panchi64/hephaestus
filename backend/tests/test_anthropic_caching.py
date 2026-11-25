@@ -24,6 +24,7 @@ from pydantic_ai import (
     ModelSettingsDeltaPart,
     RequestUsage,
     RunContext,
+    SystemPromptPart,
     TextPart,
     UserPromptPart,
 )
@@ -53,8 +54,9 @@ from services.registry import ModelRegistry
 from tools import RunDeps
 from tools.deps import PromptContextRequest
 
-from ._helpers import client_app, register_stub_provider, settle, stub_resolution
+from ._helpers import client_app, register_stub_provider, sent_texts, settle, stub_resolution
 from ._json import json_body, s
+from .legacy_history import context_envelope, tail_stamp
 
 CACHE_KEYS = ("anthropic_cache", "anthropic_cache_instructions", "anthropic_cache_tool_definitions")
 OWNER = "op"
@@ -300,12 +302,55 @@ class TestReplayMatchesWhatWasSent:
         await store.stop()
 
         (first, first_info), (second, second_info) = sent
-        assert _prompt(second[0]) == _prompt(first[-1]) == ["first", "<tasks>turn 1</tasks>"]
+        # Every part the model was shown, the context's note and frame included.
+        assert _as_sent(second[0]) == _as_sent(first[-1])
+        assert _prompt(first[-1]) == "first"
+        assert "<tasks>turn 1</tasks>" in sent_texts(first[-1])
         assert second_info.instructions == first_info.instructions
         # The change still reaches the model, after the history rather than in the head.
         assert "memories: a, b" in str(second[-1])
         assert isinstance(stored[0], ModelRequest)
         assert any(isinstance(p, InstructionBaselinePart) for p in stored[0].parts)
+
+    async def test_a_turn_stored_with_text_envelopes_still_replays_as_it_was(
+        self, tmp_path: Path
+    ):
+        """History is never rewritten: a turn stored before typed parts, its context a
+        chassis tail of envelope text, goes back to the model byte for byte."""
+        engine = make_engine("sqlite:///:memory:")
+        init_db(engine)
+        vault = Vault(tmp_path / "keyfile.json")
+        await vault.setup("pw")
+        store = ConversationStore(engine, vault)
+        await store.start()
+        conversation_id = await store.create_conversation(OWNER)
+        stored_prompt = UserPromptPart(["first", context_envelope("tasks", "<tasks>1</tasks>")])
+        _ = store.record(
+            conversation_id,
+            [
+                ModelRequest(parts=[stored_prompt], metadata=tail_stamp([stored_prompt], 1)),
+                ModelResponse(parts=[TextPart("ok")]),
+            ],
+        )
+        sent: list[list[ModelMessage]] = []
+
+        async def stream_fn(messages: list[ModelMessage], _info: AgentInfo) -> AsyncIterator[str]:
+            sent.append(list(messages))
+            yield "ok"
+
+        orchestrator = build_chat_orchestrator(
+            "second",
+            model=FunctionModel(stream_function=stream_fn),
+            categories={},
+            store=store,
+            conversation_id=conversation_id,
+        )
+        run = RunRegistry().submit(kind="chat", owner_id=OWNER, orchestrator=orchestrator)
+        await run.wait()
+        await store.stop()
+
+        [messages] = sent
+        assert _prompt(messages[0]) == stored_prompt.content
 
 
 def _response(
@@ -440,6 +485,16 @@ class TestThreadEffort:
 def _prompt(message: ModelMessage) -> object:
     assert isinstance(message, ModelRequest)
     return next(p.content for p in message.parts if isinstance(p, UserPromptPart))
+
+
+def _as_sent(message: ModelMessage) -> list[tuple[str, object]]:
+    """The request's system and user parts as the model read them, without timestamps."""
+    assert isinstance(message, ModelRequest)
+    return [
+        (type(p).__name__, p.content)
+        for p in message.parts
+        if isinstance(p, SystemPromptPart | UserPromptPart)
+    ]
 
 
 def _deps(kind: str) -> RunDeps:

@@ -13,6 +13,7 @@ camelCase out, matching the projects surface beside it.
 
 from __future__ import annotations
 
+import asyncio
 import difflib
 from pathlib import Path
 from typing import Annotated
@@ -25,7 +26,7 @@ from routes.camel import CamelModel
 from routes.deps import OPERATOR_ID
 from services.home.changes import ChangeStatus, ThreadChangeFile, ThreadChanges
 from services.home.rewind import Rewinder, RewindPlan
-from services.sandbox.base import SandboxError, contained_path
+from services.home.within import read_within
 
 router = APIRouter(
     prefix="/conversations", tags=["projects"], dependencies=[Depends(deps.private_gate)]
@@ -163,12 +164,8 @@ async def change_diff(request: Request, conversation_id: str, change_id: str) ->
     root = (await _roots(request)).get(file.project_id)
     after: bytes | None = None
     if root is not None:
-        try:
-            target = contained_path(root, file.path)
-        except SandboxError:
-            target = None
-        if target is not None and target.is_file():
-            after = target.read_bytes()
+        found = await asyncio.to_thread(read_within, root, file.path)
+        after = found[0] if found is not None else None
     return ChangeDiffOut(path=file.path, patch=_patch(file.path, before, after))
 
 

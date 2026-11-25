@@ -6,7 +6,6 @@ import asyncio
 import contextlib
 import time
 from dataclasses import dataclass, field, replace
-from pathlib import Path
 
 import httpx
 from pydantic import BaseModel, TypeAdapter, ValidationError
@@ -187,16 +186,6 @@ class Context:
 
 
 class Harness(Instance):
-    async def _git(self, path: Path) -> None:
-        for args in (
-            ("init", "-q"),
-            ("add", "-A"),
-            ("-c", "user.name=eval", "-c", "user.email=eval@localhost", "commit", "-qm", "fixture"),
-        ):
-            process = await asyncio.create_subprocess_exec("git", *args, cwd=path)
-            if await process.wait() != 0:
-                raise RuntimeError(f"git {args[-1]} failed in the fixture copy")
-
     async def _script(self, stub_url: str, scenario: Scenario, tokens: dict[str, str]) -> None:
         _ = (await self.http.post(f"{stub_url}/_stub/reset")).raise_for_status()
         body = [reply.wire(tokens, index) for index, reply in enumerate(scenario.stub)]
@@ -309,9 +298,9 @@ class Harness(Instance):
             for memory in scenario.memories:
                 _ = (await self.http.post("/memory", json=memory.model_dump())).raise_for_status()
             if scenario.fixture:
-                copy = await self.fixture(FIXTURES_DIR / scenario.fixture, "harness-fixtures")
-                if scenario.git:
-                    await self._git(copy.path)
+                copy = await self.fixture(
+                    FIXTURES_DIR / scenario.fixture, "harness-fixtures", git=scenario.git
+                )
             tokens = {**context.tokens, PROJECT_TOKEN: copy.home_path if copy else ""}
             if context.stub_url:
                 await self._script(context.stub_url, scenario, tokens)

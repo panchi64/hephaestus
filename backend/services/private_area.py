@@ -5,14 +5,15 @@ Unlocking holds the area open for a sliding window that each use of a private th
 extends. The open state lives only in memory, so a restart, a vault lock or logout closes
 it. The PIN guards access, not storage: private threads are sealed under the vault key like
 every other thread, so the PIN needs no key of its own and resetting it with the account
-password loses nothing.
+password loses nothing. Their session folders sit in a container of their own
+(`services/private_container.py`), mounted only while the area is open.
 """
 
 from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -21,6 +22,7 @@ from core.exceptions import InvalidInputError, PermissionDeniedError, PrivateAre
 from core.vault import Vault
 from models._fields import utcnow
 from services.conversations import ConversationStore
+from services.private_container import PrivateContainer
 from services.settings_store import SettingsStore
 
 PIN_VERIFIER_KEY = "private.pin_verifier"
@@ -50,7 +52,13 @@ class PrivateArea:
         conversations: ConversationStore,
         *,
         clock: Callable[[], datetime] = utcnow,
+        container: PrivateContainer | None = None,
+        lock_out: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
+        """``lock_out`` locks the whole workspace (stores, machines, volumes); without it,
+        too many wrong proofs only zero the key."""
+        self._container: PrivateContainer | None = container
+        self._lock_out: Callable[[], Awaitable[None]] | None = lock_out
         self._vault: Vault = vault
         self._settings: SettingsStore = settings
         self._conversations: ConversationStore = conversations
@@ -58,6 +66,9 @@ class PrivateArea:
         self._unlocked_until: datetime | None = None
         self._window: timedelta = timedelta(minutes=DEFAULT_RELOCK_MINUTES)
         self._failures: int = 0
+        self._locking_out: bool = False
+        #: Guesses being checked right now.
+        self._checking: int = 0
 
     def is_unlocked(self) -> bool:
         return self._unlocked_until is not None and self._clock() < self._unlocked_until
@@ -90,10 +101,14 @@ class PrivateArea:
             raise InvalidInputError("The PIN must be 4 to 12 digits.")
         existing = await self._verifier(owner_id)
         if existing is not None:
-            by_pin = current_pin is not None and await _verify(existing, current_pin)
-            by_password = password is not None and await self._vault.verify_password(password)
-            if not (by_pin or by_password):
-                self._count_failure()
+
+            async def proof() -> bool:
+                by_pin = current_pin is not None and await _verify(existing, current_pin)
+                return by_pin or (
+                    password is not None and await self._vault.verify_password(password)
+                )
+
+            if not await self._proven(proof):
                 raise PermissionDeniedError("The current PIN or password is wrong.")
         verifier = await asyncio.to_thread(crypto.hash_password, pin)
         await self._settings.set(owner_id, PIN_VERIFIER_KEY, self._vault.encrypt_str(verifier))
@@ -103,27 +118,68 @@ class PrivateArea:
     async def unlock(self, owner_id: str, pin: str) -> bool:
         """Open the area. False on a wrong PIN; the fifth in a row locks the vault."""
         verifier = await self._verifier(owner_id)
-        if verifier is None or not await _verify(verifier, pin):
-            self._count_failure()
+        if verifier is None:
+            await self._count_failure()
+            return False
+        if not await self._proven(lambda: _verify(verifier, pin)):
             return False
         self._failures = 0
         await self._open(owner_id)
         return True
 
-    def _count_failure(self) -> None:
+    async def _proven(self, proof: Callable[[], Awaitable[bool]]) -> bool:
+        """Whether ``proof`` holds, counting a guess against the lock before it is checked:
+        the check takes a while, and guesses made meanwhile would otherwise each get one.
+        Every refusal reads the same, so a right guess refused during a lockout isn't told
+        apart from a wrong one."""
+        if self._locking_out or self._failures + self._checking >= MAX_FAILED_UNLOCKS:
+            return False
+        self._checking += 1
+        try:
+            proven = await proof()
+        finally:
+            self._checking -= 1
+        if not proven:
+            await self._count_failure()
+            return False
+        return not self._locking_out
+
+    async def _count_failure(self) -> None:
         """Wrong proofs from unlock and PIN change share one count, so neither path can
-        guess past the vault lock."""
+        guess past the lock. The lock is the workspace's whole lock: zeroing only the key
+        would leave the volumes mounted and the machines running."""
         self._failures += 1
-        if self._failures >= MAX_FAILED_UNLOCKS:
+        if self._failures < MAX_FAILED_UNLOCKS or self._locking_out:
+            return
+        # Set before the await: guesses already in flight must not land while the lock runs.
+        self._locking_out = True
+        try:
+            if self._lock_out is not None:
+                await self._lock_out()
+            else:
+                self._vault.lock()
+        finally:
             self._failures = 0
-            self._vault.lock()
+            self._locking_out = False
 
     async def _open(self, owner_id: str) -> None:
+        if self._container is not None:
+            await self._container.open()
         self._window = timedelta(minutes=await self.relock_minutes(owner_id))
         self._unlocked_until = self._clock() + self._window
 
     def lock(self) -> None:
+        """Close the area; its container unmounts at :meth:`relock` or the next sweep."""
         self._unlocked_until = None
+
+    async def relock(self) -> None:
+        self.lock()
+        await self.sweep()
+
+    async def sweep(self) -> None:
+        """Unmount the container of an area that closed, or whose window ran out."""
+        if self._container is not None and not self.is_unlocked():
+            await self._container.close()
 
     def touch(self) -> None:
         """Hold an open area open for another window; a locked one stays locked."""
@@ -197,7 +253,10 @@ class PrivateArea:
             InvalidInputError: filing a thread in with no PIN set.
         """
         await self.require_writable(owner_id, filing_in=private)
-        return await self._conversations.set_private(conversation_id, private)
+        moved = await self._conversations.set_private(conversation_id, private)
+        if self._container is not None:
+            await self._container.filed(moved)
+        return moved
 
     async def require_writable(self, owner_id: str, *, filing_in: bool = True) -> None:
         """Refuse to file a thread in or out unless the area is open, and to file one in

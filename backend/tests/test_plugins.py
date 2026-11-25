@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from core.exceptions import PluginValidationError
+from services.exits import Reach
 from services.plugins import PluginSecretStore, PluginStore, parse_manifest, validate_files
 from services.revisions import restore
 
@@ -40,12 +41,14 @@ def test_a_manifest_reads_its_tools_hosts_and_secrets():
     assert manifest.egress == ("api.example.com",)
     assert dict(manifest.secrets) == {"API_KEY": "api.example.com"}
     tool = manifest.tools[0]
-    assert (tool.module, tool.function, tool.sensitivity.value) == ("weather", "forecast", "read")
+    assert (tool.module, tool.function, tool.sensitivity) == ("weather", "forecast", "read")
+    assert tool.reach is Reach.READ
 
 
-def test_a_tool_is_an_external_effect_unless_it_says_otherwise():
+def test_a_tool_is_an_exit_unless_it_says_otherwise():
     manifest = parse_manifest(MANIFEST.replace("    sensitivity: read\n", ""))
-    assert manifest.tools[0].sensitivity.value == "external_effect"
+    assert manifest.tools[0].sensitivity == "external_effect"
+    assert manifest.tools[0].reach is Reach.EXIT
 
 
 @pytest.mark.parametrize(

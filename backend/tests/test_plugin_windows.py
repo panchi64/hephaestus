@@ -13,13 +13,15 @@ from pydantic_ai.exceptions import ModelRetry
 from core.container import ServiceContainer
 from core.exceptions import PluginValidationError
 from runs import PluginWindowOpened
-from services.plugins import PluginStore, validate_files
+from services.library import LibraryFolders
+from services.plugins import validate_files
+from services.plugins.drafts import PluginDrafts, publish_plugin_draft, review_plugin_draft
 from services.plugins.windows import MAX_PER_PLUGIN, WindowSessions
 from tools.plugins import plugins_toolset
 
 from ._helpers import client_app
 from ._json import arr, json_body, json_list, obj, s
-from ._plugin_helpers import OWNER, bundle, make_plugin_stores, make_store
+from ._plugin_helpers import OWNER, make_plugin_stores
 from ._recording import RecordingContext, recording_context
 
 SNAKE = """\
@@ -75,13 +77,6 @@ def test_every_bridge_permission_comes_from_the_bridge():
         _ = validate_files(snake(SNAKE.replace("chat.read", "files.write")))
 
 
-def test_a_ui_only_plugin_is_inert_and_a_tool_plugin_is_not():
-    assert validate_files(snake()).inert
-    assert not validate_files(bundle()).inert
-    with_egress = SNAKE.replace("permissions:", "egress: [example.com]\npermissions:")
-    assert not validate_files(snake(with_egress)).inert
-
-
 @pytest.mark.parametrize(
     ("files", "needle"),
     [
@@ -101,46 +96,6 @@ def test_a_bad_window_bundle_says_what_to_fix(files: dict[str, bytes], needle: s
         _ = validate_files(files)
 
 
-# --- going live -----------------------------------------------------------------
-
-
-async def test_a_ui_only_plugin_goes_live_without_publishing(tmp_path: Path):
-    store = await make_store(tmp_path)
-    view = await store.write_draft(OWNER, "snake", snake(), source="agent")
-    live = await store.publish_if_inert(OWNER, view.id)
-    assert live.published and live.draft is None
-
-
-async def test_code_added_to_a_live_ui_plugin_waits_for_the_operator(tmp_path: Path):
-    store: PluginStore = await make_store(tmp_path)
-    view = await store.write_draft(OWNER, "snake", snake(), source="agent")
-    _ = await store.publish_if_inert(OWNER, view.id)
-    with_tools = SNAKE + (
-        "tools:\n  - name: score\n    description: The score.\n    entry: game:score\n"
-    )
-    changes: dict[str, bytes | None] = {
-        "plugin.yaml": with_tools.encode(),
-        "game.py": b"def score():\n    return 1\n",
-    }
-    edited = await store.write_draft(OWNER, "snake", changes, source="agent")
-    after = await store.publish_if_inert(OWNER, edited.id)
-    assert after.draft is not None
-    assert after.active is not None and not after.active.tools
-
-
-async def test_an_edit_does_not_switch_back_on_a_plugin_the_operator_switched_off(
-    tmp_path: Path,
-):
-    store = await make_store(tmp_path)
-    view = await store.write_draft(OWNER, "snake", snake(), source="agent")
-    _ = await store.publish_if_inert(OWNER, view.id)
-    _ = await store.unpublish(OWNER, view.id)
-    restyled: dict[str, bytes | None] = {"ui/style.css": b"body { color: red; }"}
-    edited = await store.write_draft(OWNER, "snake", restyled, source="agent")
-    after = await store.publish_if_inert(OWNER, edited.id)
-    assert not after.published and after.draft is not None
-
-
 # --- the agent's tools ----------------------------------------------------------
 
 
@@ -150,19 +105,23 @@ async def _call(ctx: RecordingContext, name: str, args: dict[str, object]) -> di
     return cast(dict[str, object], await toolset.call_tool(name, args, ctx, tools[name]))
 
 
-async def test_the_agent_writes_a_game_and_opens_its_window(tmp_path: Path):
+async def test_a_published_game_opens_its_window(tmp_path: Path):
     store, secrets = await make_plugin_stores(tmp_path)
+    folders = LibraryFolders(tmp_path / "library", tmp_path / "drafts")
+    folder = folders.ensure_drafts() / "plugins" / "snake"
+    for path, blob in snake().items():
+        (folder / path).parent.mkdir(parents=True, exist_ok=True)
+        _ = (folder / path).write_bytes(blob)
+    drafts = PluginDrafts(folders)
+    digest = review_plugin_draft(drafts, "snake").digest
+    _ = await publish_plugin_draft(store, drafts, OWNER, "snake", digest)
     caps = ServiceContainer()
     caps.add(store)
     caps.add(secrets)
     ctx = recording_context(caps, "conv-1", owner_id=OWNER)
-    files = {path: blob.decode() for path, blob in snake().items()}
-
-    written = await _call(ctx, "write", {"name": "snake", "files": files})
-    assert (written["status"], written["windows"]) == ("enabled", ["main"])
 
     opened = await _call(ctx, "open_window", {"name": "snake"})
-    assert opened["ok"] is True
+    assert opened == {"opened": "snake/main"}
     (event,) = ctx.emitted
     assert isinstance(event, PluginWindowOpened)
     assert (event.conversation_id, event.plugin, event.window) == ("conv-1", "snake", "main")
@@ -225,7 +184,7 @@ async def test_a_window_page_is_served_sandboxed_and_closes_with_its_plugin():
 
         sdk = await client.get(src.replace("index.html", "__bridge.js"))
         assert sdk.status_code == 200
-        assert b"window.odysseus" in sdk.content
+        assert b"window.hephaestus" in sdk.content
         assert (await client.get(src.replace("index.html", "plugin.yaml"))).status_code == 404
 
         _ = await client.post(f"/plugins/{plugin_id}/unpublish")

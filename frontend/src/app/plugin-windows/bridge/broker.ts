@@ -32,7 +32,13 @@ export interface BridgeHost {
 
 type RemoteOutcome =
   | { outcome: "done"; result: unknown }
-  | { outcome: "confirm"; confirmation_id: string; summary: string };
+  | {
+      outcome: "confirm";
+      confirmation_id: string;
+      summary: string;
+      /** The whole of what is asked about, when the summary was cut to fit the title. */
+      detail?: string | null;
+    };
 
 interface ClientMethod {
   /** The `permissions` entry the plugin must declare; none for its own window. */
@@ -103,6 +109,7 @@ async function callRemote(
   const choice = await choose({
     title: `${host.title} wants to ${asked.summary}`,
     detail: "A plugin window is asking. Its code was written by an agent.",
+    quote: asked.detail ?? undefined,
     confirmLabel: "Allow once",
     alternateLabel: "Always allow",
     cancelLabel: "Deny",
@@ -175,7 +182,7 @@ export function connectBridge(
   };
 
   const init: BridgeInit = {
-    odysseus: "init",
+    hephaestus: "init",
     v: PROTOCOL_VERSION,
     plugin: host.plugin,
     window: host.window,

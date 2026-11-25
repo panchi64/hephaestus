@@ -11,7 +11,7 @@ from pydantic_ai.usage import RunUsage
 
 from core.container import ServiceContainer
 from runs import Run, RunStream
-from services.permissions import PERMISSION_LEVELS, beyond_scope
+from services.permissions import PERMISSION_LEVELS, asks, withheld
 from services.subagents import Recipient, SubagentLauncher
 from tools.agents import agents_toolset
 from tools.deps import RunDeps
@@ -75,11 +75,11 @@ async def _message(ctx: RunContext[RunDeps], to: str) -> dict[str, JsonValue]:
 async def test_a_message_anywhere_in_the_tree_goes_unasked(to: str):
     launcher = FakeLauncher()
     result = await _message(_ctx(launcher), to)
-    assert result == {"sent": True, "to": RECIPIENTS[to].label}
+    assert result == {"to": RECIPIENTS[to].label}
     assert launcher.sent == [(to, "found it")]
 
 
 @pytest.mark.parametrize("tool", ["agents_message", "agents_spawn"])
 def test_coordinating_is_offered_unasked_at_every_level(tool: str):
     for level in PERMISSION_LEVELS:
-        assert not beyond_scope(level, tool)
+        assert not withheld(level, tool) and not asks(level, tool)

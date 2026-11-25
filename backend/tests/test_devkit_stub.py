@@ -85,6 +85,28 @@ async def test_a_scripted_reply_is_matched_on_the_last_user_message(stub: _Stub)
     assert answer.choices[0].message.content == "It is raining."
 
 
+async def test_a_scripted_reply_is_matched_on_the_operators_words_not_the_platforms(
+    stub: _Stub,
+):
+    # A turn's context follows the operator's words on the user channel, framed, with a
+    # `<system>` note: the stub matches what someone typed, not what the platform added.
+    client, http = stub
+    await _script(http, {"match": "weather", "text": "It is raining."})
+    answer = await client.chat.completions.create(
+        model=MODEL_ID,
+        messages=[
+            {"role": "user", "content": "what is the WEATHER"},
+            {
+                "role": "user",
+                "content": '<system>The platform attached the <turn_context topic="tasks">'
+                + " to this turn's message.</system>",
+            },
+            {"role": "user", "content": '<turn_context topic="tasks">- [ ] ship</turn_context>'},
+        ],
+    )
+    assert answer.choices[0].message.content == "It is raining."
+
+
 async def test_streaming_deltas_reassemble_into_the_same_answer(stub: _Stub):
     client, http = stub
     await _script(http, {"match": "poem", "text": "one two three four five six seven"})
@@ -163,7 +185,7 @@ async def test_a_tool_call_is_never_handed_to_a_request_that_offered_no_tools(st
     client, http = stub
     await _script(
         http,
-        {"match": "clock", "tool_calls": [{"name": "builtin_now", "arguments": "{}"}], "uses": 1},
+        {"match": "clock", "tool_calls": [{"name": "files_grep", "arguments": "{}"}], "uses": 1},
         {"match": "clock", "text": "It is late."},
     )
     messages: list[ChatCompletionMessageParam] = [{"role": "user", "content": "check the clock"}]
@@ -174,7 +196,7 @@ async def test_a_tool_call_is_never_handed_to_a_request_that_offered_no_tools(st
     turn = await client.chat.completions.create(
         model=MODEL_ID,
         messages=messages,
-        tools=_offer("builtin_now"),
+        tools=_offer("files_grep"),
     )
     assert turn.choices[0].message.tool_calls is not None
 

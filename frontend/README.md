@@ -1,32 +1,24 @@
-# SolidStart
+# Frontend
 
-Everything you need to build a Solid project, powered by [`solid-start`](https://start.solidjs.com);
-
-## Creating a project
-
-```bash
-# create a new project in the current directory
-npm init solid@latest
-
-# create a new project in my-app
-npm init solid@latest my-app
-```
-
-## Developing
-
-Once you've created a project and installed dependencies with `npm install` (or `pnpm install` or `yarn`), start a development server:
+A client-only Solid app. Bun is the runtime, bundler, dev server, test runner, type checker
+and formatter; ESLint is the linter.
 
 ```bash
-npm run dev
+bun install
+bun run dev          # dev server on 127.0.0.1:5173 (--host, --port)
+bun run build        # production bundle in dist/
+bun run start        # serves dist/
 
-# or start the server and open the app in a new browser tab
-npm run dev -- --open
+bun run typecheck    # bun check
+bun run lint         # eslint + bun fmt --check
+bun run format       # bun fmt
+bun run test         # unit tests
+bun run test:smoke   # boots the dev server in a headless WebView
 ```
 
-## Building
+The backend is a separate origin. Set `PUBLIC_API_BASE` to point at one other than
+`http://127.0.0.1:8000`; `tooling/document.ts` writes it into the page shell.
 
-Solid apps are built with _presets_, which optimise your project for deployment to different environments.
-
-By default, `npm run build` will generate a Node app that you can run with `npm start`. To use a different preset, add it to the `devDependencies` in `package.json` and specify in your `app.config.js`.
-
-## This project was created with the [Solid CLI](https://github.com/solidjs-community/solid-cli)
+Bun has no Solid JSX transform, so `tooling/solidJsx.ts` runs `babel-preset-solid` as a
+bundler plugin. Bun also does not bundle `new Worker(new URL(...))`, so the two workers are
+served from fixed URLs listed in `tooling/paths.ts`.

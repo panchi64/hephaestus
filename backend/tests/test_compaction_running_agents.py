@@ -15,11 +15,10 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from agent.compaction_restore import restore_after_fold
 from core.config import Settings
 from core.container import ServiceContainer
-from prompts.compaction import COMPACT_MARKER
+from core.parts import AGENTS_TOPIC, Restored, summary_of
 from routes.deps import OPERATOR_ID, app_state
 from runs import ContextInjected, Run
 from services.agents import builtin_roster
-from services.conversation_view import flatten_content
 from services.registry import ModelRegistry
 from services.subagents import SubagentLauncher, SubagentParent
 
@@ -27,6 +26,7 @@ from ._helpers import (
     client_app,
     is_fold_request,
     register_stub_provider,
+    sent_texts,
     settle,
     stub_resolution,
 )
@@ -38,11 +38,7 @@ HANDLE = "migrate-schema"
 
 
 def _texts(message: ModelMessage) -> str:
-    if not isinstance(message, ModelRequest):
-        return ""
-    return "\n".join(
-        flatten_content(part.content) for part in message.parts if isinstance(part, UserPromptPart)
-    )
+    return "\n".join(sent_texts(message))
 
 
 class _Model:
@@ -63,8 +59,9 @@ class _Model:
                 await self._report_queued()
             yield "the briefing"
             return
+        # The child's brief names the task; so does the parent's checkpoint, restored.
         first = _texts(messages[0])
-        if TASK in first and COMPACT_MARKER not in first:
+        if TASK in first and summary_of(messages[0]) is None:
             self.child_started.set()
             _ = await self.release.wait()
             yield "migrated"
@@ -126,9 +123,9 @@ async def _fold_now(client: httpx.AsyncClient, app: FastAPI, cid: str) -> Run:
     return run
 
 
-async def _checkpoint_text(app: FastAPI, cid: str) -> str:
+async def _restored_agents(app: FastAPI, cid: str) -> list[Restored]:
     history = await app_state(app).conversations.model_history(cid)
-    return _texts(history[0])
+    return [p for p in history[0].parts if isinstance(p, Restored) and p.topic == AGENTS_TOPIC]
 
 
 def _injections(run: Run) -> list[ContextInjected]:
@@ -145,12 +142,11 @@ async def test_a_fold_lists_the_agents_still_working(monkeypatch: pytest.MonkeyP
 
         run = await _fold_now(client, app, parent)
 
-        checkpoint = await _checkpoint_text(app, parent)
-        assert "<running-agents>" in checkpoint
-        [line] = [row for row in checkpoint.splitlines() if row.startswith(f"- `{HANDLE}`")]
-        assert "— running: migrate the schema" in line
-        # The task cannot close the block early.
-        assert checkpoint.count("</running-agents>") == 1
+        [agents] = await _restored_agents(app, parent)
+        [line] = [row for row in agents.content.splitlines() if row.startswith(f"- `{HANDLE}`")]
+        # The task's own text stays the part's content, its lookalike closing tag unable
+        # to close anything.
+        assert "— running: migrate the schema ‹/running-agents> now" in line
         [injected] = _injections(run)
         assert injected.placement == "summary"
         assert HANDLE in injected.text
@@ -174,10 +170,9 @@ async def test_an_agent_that_finishes_mid_fold_reports_after_the_checkpoint(
         await settle(app)
 
         history = await app_state(app).conversations.model_history(parent)
-        checkpoint = _texts(history[0])
-        assert checkpoint.startswith(COMPACT_MARKER)
-        assert "<running-agents>" not in checkpoint
-        assert HANDLE not in checkpoint
+        assert summary_of(history[0]) is not None
+        assert not any(isinstance(p, Restored) for p in history[0].parts)
+        assert HANDLE not in _texts(history[0])
         assert _injections(run) == []
         later = [_texts(message) for message in history[1:]]
         assert any(HANDLE in text and "migrated" in text for text in later)
@@ -198,5 +193,5 @@ async def test_a_launcher_failure_leaves_the_fold_without_the_block(
 
         restored = await restore_after_fold(run_deps(caps), Settings(), [])
 
-        assert restored.part is None
+        assert restored.parts == []
         assert restored.agents is None

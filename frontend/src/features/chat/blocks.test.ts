@@ -406,7 +406,7 @@ describe("liveToolGroupIds", () => {
     const groups = groupBlocks([
       tool("a", "web_search", "running"),
       tool("b", "web_fetch", "ok"),
-      tool("c", "code_execute", "running"),
+      tool("c", "shell_run_command", "running"),
     ]);
     expect(liveToolGroupIds(groups)).toEqual(new Set(["a", "c"]));
   });

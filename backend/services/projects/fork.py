@@ -18,11 +18,20 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-import shutil
+import stat
 import tempfile
+from contextlib import suppress
 from pathlib import Path
 
 from core.fork import MergeReport, clone_tree
+from services.home.within import (
+    copy_into,
+    link_text,
+    make_link,
+    open_within,
+    remove_within,
+    stat_within,
+)
 
 from .repo import AUTHOR, WorktreeError, child_branch_for, commit_worktree, run_git, run_git_ok
 
@@ -89,14 +98,27 @@ async def add_checkout_child(*, root: Path, child: Path, branch: str) -> None:
 
 
 def _carry(root: Path, child: Path, paths: list[str]) -> None:
+    """Copy ``paths`` from the checkout into the child. Both sides can hold links the agent
+    made (the checkout's files, the child's committed ones), so nothing on the way is
+    followed on either: a folder swapped for a link would otherwise bring a host file into
+    the child's mount, or write over one."""
     for rel in paths:
-        source, target = root / rel, child / rel
-        if source.is_symlink() or source.is_file():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.unlink(missing_ok=True)
-            _ = shutil.copy2(source, target, follow_symlinks=False)
-        elif not source.exists():
-            target.unlink(missing_ok=True)
+        try:
+            info = stat_within(root, rel)
+        except FileNotFoundError:
+            with suppress(FileNotFoundError):
+                remove_within(child, rel)
+            continue
+        except OSError:
+            continue
+        try:
+            if stat.S_ISLNK(info.st_mode):
+                make_link(child, rel, link_text(root, rel))
+            elif stat.S_ISREG(info.st_mode):
+                with open_within(root, rel) as source:
+                    copy_into(child, rel, source, info.st_mode)
+        except OSError:
+            logger.info("fork: did not carry %s into %s", rel, child)
 
 
 async def _warm(source_root: Path, child: Path) -> None:

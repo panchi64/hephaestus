@@ -16,6 +16,8 @@ export type RailRowState =
   | "pending";
 
 export interface RailRowProps {
+  /** Printed as `data-row-id`, so a consumer can read the rows back in drawn order. */
+  rowId?: string;
   state?: RailRowState;
   /** The kind of ask a `waiting` row echoes; absent reads as an approval. */
   tone?: ActionTone;
@@ -54,6 +56,7 @@ export function RailRow(props: RailRowProps): JSX.Element {
   return (
     <div
       class={cx("heph-rail-row", props.class)}
+      data-row-id={props.rowId}
       data-state={
         props.state && props.state !== "idle" ? props.state : undefined
       }

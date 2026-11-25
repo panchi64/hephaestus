@@ -48,8 +48,9 @@ from evals.test_retrieval import (
 )
 from services.conversation_search import ConversationSearch
 from services.conversations import ConversationStore
+from services.corpus import ConversationAdapter, MemoryAdapter
 from services.memory import MemoryStore
-from tools.memory import memory_toolset
+from services.memory_files import MemoryFolder
 from tools.platform import platform_toolset
 
 OWNER = "operator"
@@ -73,20 +74,22 @@ async def _memory_run(embedder: EnvEmbedder, chat: Model) -> tuple[Ablation, Con
     engine = make_engine("sqlite:///:memory:")
     init_db(engine)
     vault = await _unlocked_vault()
-    store = MemoryStore(engine, vault, embedder)
+    store = MemoryStore(engine, vault, embedder, MemoryFolder(Path(tempfile.mkdtemp())))
     hybrid = await memory_hybrid(store, corpus)
     ablation = await run_ablation(embedder, memory_texts(corpus), corpus.queries, hybrid)
     # A fresh store for the end-to-end seeding (independent of the ablation seeding).
     e2e_engine = make_engine("sqlite:///:memory:")
     init_db(e2e_engine)
-    e2e_store = MemoryStore(e2e_engine, await _unlocked_vault(), embedder)
+    e2e_store = MemoryStore(
+        e2e_engine, await _unlocked_vault(), embedder, MemoryFolder(Path(tempfile.mkdtemp()))
+    )
     await seed_memory(e2e_store, corpus)
     scores = await score_consumer(
         consumer="memory",
         retrieval_tool=MEMORY_RETRIEVAL_TOOL,
         model=chat,
-        categories={"memory": memory_toolset()},
-        capabilities_on=ServiceContainer.of(e2e_store),
+        categories={"platform": platform_toolset()},
+        capabilities_on=ServiceContainer.of(platform_over(MemoryAdapter(e2e_store), embedder)),
         questions=corpus.questions,
     )
     return ablation, scores
@@ -119,7 +122,9 @@ async def _conversation_run(embedder: EnvEmbedder, chat: Model) -> tuple[Ablatio
             retrieval_tool=CONVERSATION_RETRIEVAL_TOOL,
             model=chat,
             categories={"platform": platform_toolset()},
-            capabilities_on=ServiceContainer.of(platform_over(e2e_search, embedder)),
+            capabilities_on=ServiceContainer.of(
+                platform_over(ConversationAdapter(e2e_search), embedder)
+            ),
             questions=corpus.questions,
         )
     finally:

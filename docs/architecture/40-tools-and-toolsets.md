@@ -1,285 +1,195 @@
-# 40 — Tools & Toolsets
+# 40 — Tools and toolsets
 
-> **Detail for Pillar III (the engine's reach).** Expands §2 Pillar III of the [architecture README](./README.md): how tools are defined, *which* tools a run sees, and how access control (`AE-2`, `AE-3`) is **composition of Pydantic AI primitives keyed on per-run dependencies**.
+> Detail for Pillar III of the [architecture README](./README.md): what the agent's computer is, which tools a run sees, where the boundary sits, and what asks the operator.
 
 ---
 
-## 1. The one idea
+## 1. One computer, and exits that ask
 
-**A tool is a thin adapter; the catalog the model sees is a policy.** Two ideas, kept apart:
+The agent has one computer: a per-conversation Linux VM that mounts the folders of its home. Everything it does inside runs without asking and can be put back. Only acts that leave it ask: acting as the operator somewhere they are signed in, writing to their calendar or mail, changing settings, reading the vault, reaching a new host, sending data out.
 
-- **What a tool *is*** — a typed function the model can call. It owns *no* logic: it validates args (Pydantic AI does this), reaches a capability through `RunContext.deps`, and shapes the result. The actual work lives in `services/`, where a REST route reaches the same capability directly. A tool is the model's *doorway* to a capability, never the capability itself.
-- **What the model *sees*** — not the raw catalog, but the catalog **after our access policy runs**: namespaced, operator-disabled tools dropped, sensitivity attached. That policy is a short **stack of toolset wrappers** evaluated against the run's deps.
+Safety comes from the boundary, not from judging each act:
+
+- **Containment.** No root in the guest, no host shell, no secrets or credentials inside, nested `.git` repositories moved out.
+- **Reversibility.** Every turn's changes to projects, memory and drafts are checkpointed outside every mount, and a turn can be put back.
+- **Exits.** One classification of every tool (`services/exits.py`), plus an egress gate that lets reads through and stops uploads.
 
 ---
 
 ## 2. Tools are adapters over capabilities
 
-A tool lives in `tools/`, grouped by `AE-2` category, and stays thin by construction:
+A tool in `tools/` validates its arguments (Pydantic AI does this), reaches a capability through `RunContext.deps`, and shapes the result. The work lives in `services/`, where a route reaches the same capability directly.
+
+- **A failed call is never a success.** A tool returns data only when it succeeded, with no `ok` flag or per-verb boolean. Input the model can correct raises `ModelRetry`. A missing capability, a policy refusal or a domain failure raises `ToolFailed` built in `tools/failures.py` (`error[unavailable]`, `error[refused]` or a plain `error:`). An operator or level denial reads `error[denied]:` (`core/diagnostics.py:render_denial`), with the operator's words on their own line.
+- **Tools reach the run, not globals.** `RunDeps` (`tools/deps.py`) carries the `Run`, the owner, the thread's project, worktree and level, and the capability container. A slow tool emits `tool.progress` through `deps.run`.
+
+Each tool's description is its manual: when to use it, its limits, what it refuses. The system prompt keeps principles; the how-to lives on the tool (`tools/describe.py` rewrites harness tools' descriptions, and our own tools carry theirs in their docstrings).
+
+---
+
+## 3. The catalog a run sees
+
+`tools/toolsets.py:build_agent_toolsets` is the whole policy:
 
 ```python
-# tools/memory.py — the whole tool. No MEM-* logic here; it lives in services/memory.
-@toolset.tool
-async def recall(ctx: RunContext[RunDeps], query: str, limit: int = 5) -> list[dict]:
-    """Recall relevant memories by meaning (with keyword fallback)."""
-    store = ctx.deps.memory
-    if store is None:                      # capability absent → say so, don't fail (XC-DEG-*)
-        return [{"error": "Memory is unavailable."}]
-    hits = await store.recall(ctx.deps.owner_id, query, limit=limit)
-    return [{"content": h.memory.content, "matched_by": h.matched_by} for h in hits]
+prefixed = [TolerantTools(ts).prefixed(name) for name, ts in categories.items()]
+stack = (CombinedToolset(prefixed)
+         .filtered(_enabled_gate)     # operator-disabled tools, and the run's agent's tool access
+         .prepared(_approval_gate)    # mark what this level asks about, so Pydantic AI defers it
+         .prepared(_describe))        # restate in catalog names, offer narration
+return [RecoveringToolset(stack, call_timeout_s=...)]   # a raise is a result the model reads
 ```
 
-Three properties fall out of this shape and are non-negotiable:
+Names are `category_tool`. Every built-in tool loads from the first request; `search_tools` reveals the operator's external connectors only. Plan withholds the tools that change things (`services/tool_policy.py`), so a Plan turn doesn't carry their schemas.
 
-| Property | Why it holds | Requirement |
+| Category | Tools | Backing |
 |---|---|---|
-| **Logic never hides in a tool.** | The `MemoryStore` is the one implementation; the tool, the `/memory/*` route, and any pipeline all call it. One source of truth, three callers. | README §3-pillar-III |
-| **Capabilities degrade, tools report.** | A tool reads its capability handle off `deps`; `None` means the service isn't wired, and the tool returns a plain message the model adapts to — never an exception, never a hang. | `XC-DEG-*` |
-| **Tools reach the run, not globals.** | `ctx.deps` carries the `Run`, the `owner_id`, and capability handles. A slow tool emits its own `tool.progress` (elapsed + partial output) through `deps.run`. Nothing is reached through module state. | `AE-6.1` |
+| `shell` | `run_command`, `start_command`, `check_command`, `stop_command`, `request_egress` | the harness `Shell` in the conversation's VM (`services/vm/machines.py`) |
+| `files` | `read_file`, `edit_file`, `write_file`, `grep`, `list_files` | the harness `FileSystem` over the home's host folders (`services/home`), wrapped by `tools/files.py` for read-before-edit and stale-write refusal |
+| `web` | `search`, `fetch` | `services/search`, SearXNG, web fetch's Chromium in the services VM |
+| `browse` | the harness Playwright tools | `services/browser`: the operator's browser, with their sign-ins |
+| `tasks`, `plan`, `ask` | `tasks_write`; `plan_enter`, `plan_submit`; `ask_user_question` | the turn's checklist; `~/session/plan.md`; the harness `AskUser` |
+| `agents` | `spawn`, `message`, `stop`, `list`, `merge`, `discard` | `services/subagents/`, `tools/delegation.py` (§7) |
+| `platform` | `search`, `read` | `services/corpus` over conversations, memory, uploads, indexed folders and reports |
+| `project` | `open_worktree`, `commit`, `keep_repository`, `set_hook` | `services/projects`: a worktree, a commit through the backend's git, and the two exits a checkout's git needs (§5) |
+| `view` | `view_show` | `services/artifacts` and the conversation's previews |
+| `calendar`, `mail`, `routines` | `calendar_agenda`, `calendar_save`, `calendar_delete`; `mail_list`, `mail_read`, `mail_send`, `mail_mark`; `routines_run_now` | the calendar service and the Mail and Routines built-in plugins |
+| `settings`, `vault`, `plugins` | `settings_read`, `settings_change`; `vault_get`; `plugins_test`, `plugins_open_window` | settings, the vault, plugin drafts run in a fresh VM ([`45-plugins.md`](./45-plugins.md)) |
+| chassis | `run_code`, `load_capability` | programmatic tool calls in Monty; the harness `Skills` over `~/skills` and the project's skill folders (`agent/skills.py`) |
 
-### `RunDeps` — the keyed context every tool receives
-
-`RunDeps` *is* the agent↔tools contract. It lives in `tools/deps.py` (below `agent/`, above `services/`, so both import it without a cycle) and becomes `RunContext.deps` inside Pydantic AI:
-
-```python
-@dataclass
-class RunDeps:
-    run: Run                                       # emit tool.progress; honor cancellation
-    owner_id: str                                  # the ownership seam
-    disabled_tools: frozenset[str] = frozenset()   # operator's enable/disable policy (AE-3.3)
-    memory: MemoryStore | None = None              # capability handles — more land as services do
-    machines: ConversationMachines | None = None   # None ⇒ commands unavailable, never host fallback
-```
-
-The deps object is assembled once per turn by the turn loop (`agent/turn.py`) and is the *only* thing the gating stack and the tools are keyed on. New capabilities land as new fields here, never as imports inside a tool.
+Tool output past the spill threshold is saved under `~/session/tool-output/` and the model gets a preview and the path (`tools/spill.py`). Results from personal categories (calendar, memory, vault, the corpus, agents, the browser) are never written there, since the folder is plaintext: they stay in the context under their own caps, and an external tool's result is cut.
 
 ---
 
-## 3. The toolset stack — *which* tools a run sees
+## 4. The agent's computer
 
-`AE-2` says tools are grouped into categories. `AE-3` says access is governed by **sensitivity** and by the operator's **enable/disable** choice. `AE-4` says the model picks its own tools from what it's offered. All three are realized by composing Pydantic AI toolset wrappers — `build_agent_toolsets()` is the whole policy:
+**The machine.** Each conversation gets its own smolvm machine (`ConversationMachines`), booted from the guest image on its first command and reaped when idle or when `sandbox_max_sessions` is reached; a reap leaves the mounted folders untouched. Commands run as `agent`, which has the host owner's uid and gid so the mounted folders are its own, and no root. `sudo apt-install <name>` (`vm/apt-install`, package names only) is the one command sudo runs. With the VM disabled or its image unbuilt, the shell, browser and search report unavailable; nothing falls back to the host. There is no host shell.
 
-```python
-# tools/toolsets.py — the entire access policy, as built.
-def build_agent_toolsets(categories=None, dormant=(), *, call_timeout_s=None):
-    cats = dict(categories) if categories is not None else core_categories()
-    prefixed  = [ts.prefixed(name) for name, ts in cats.items()]   # stable category_tool names
-    combined  = CombinedToolset(prefixed)                          # one catalog, all categories
-    stack = (combined.filtered(_enabled_gate)                      # drop operator-disabled tools
-                     .prepared(_approval_gate)                     # mark what the level can't run
-                     .prepared(_describe))                         # restate in catalog names
-    return [RecoveringToolset(stack, call_timeout_s=call_timeout_s)]  # a raise is a result
-```
+**The home** (`services/home/paths.py`; `~` is `/home/agent`):
 
-Read as a pipeline, against the README's idealized stack:
-
-```
-CombinedToolset(builtin + memory + code + … MCP/integrations as they land)
-  → .prefixed(category)        #              stable "category_tool" names           (AE-2.x)
-  → .filtered(enabled_gate)    # AE-3.3       drop operator-disabled tools
-  → .prepared(approval_gate)   #              mark every tool that reaches past this run's
-  #                              permission level as `unapproved`, so Pydantic AI defers its
-  #                              call to the engine's decision point instead of running it
-  #                              (services/permissions). Only ever *adds* a gate: a tool that
-  #                              defers on its own account keeps doing so at every level.
-  → RecoveringToolset          #              an unexpected exception becomes a ToolFailed the
-  #                              model reads, worded by core/diagnostics.py; each call holds
-  #                              the run's keepalive under a per-call timeout
-  # no privilege gate          — single operator, no tiers: there is no tier to filter on
-  # no relevance pre-filter    — a capable native-tool-call model discerns from the full
-  #                              gated catalog; AE-4.2 is trivially met (every tool always present).
-  #                              A relevance step composes onto the same `.prepared()` seam if
-  #                              the catalog ever outgrows what one prompt should carry.
-```
-
-Two deliberate omissions:
-
-- **No privilege gate.** A single operator has no tiers to filter on. The `owner_id` seam carries the future multi-user story: with a second human, a `.filtered(privilege_gate)` slots in ahead of the enabled gate, keyed on the same deps.
-- **No relevance pre-filter.** `AE-4.1` is a waivable SHOULD. On one powerful host with native-tool-call models, the model selects from the full gated catalog; pre-filtering would add latency and a place to be wrong. `AE-4.2` ("every permitted tool reachable") is then met. A relevance step composes onto the `.prepared()` seam if the catalog outgrows one context.
-
-**Where the permission level acts, and why in two places.** A level narrows the catalog *and* marks what survives. The narrowing is the read-only level's alone (`services/tool_policy.py`): a tool that is not offered cannot be called by a model that decides otherwise, and a read-only turn saves the schemas outright. Every other level offers the full catalog and marks the tools past its write scope, because withholding one from them would tell the model the capability does not exist rather than that it needs permission. Both halves ask the same question — `services/permissions.beyond_scope` — so they cannot draw the line in different places.
-
-### The category catalog
-
-`default_categories()` is where the catalog grows — one entry per cluster, each a `FunctionToolset`:
-
-| Category | Tools (today) | Backing capability | Status |
-|---|---|---|---|
-| `builtin` | `now` | — (starter category so the stack has something to compose) | ✅ built |
-| `memory` | `remember`, `open`, `recall`, `list`, `audit`, `update`, `consolidate`, `forget` | `services/memory` (hybrid recall, `MEM-*`) | ✅ built |
-| `platform` | `search`, `read` | `services/corpus` over every source, plus the skill, agent and plugin catalogs | ✅ built |
-| `files` | the harness `FileSystem`'s eight tools, wrapped by `tools/files.py` | `services/home` — the operator's real host folders, with revert, write approval and project briefing; no VM needed | ✅ built |
-| `shell` | `run_command`, `start_command`, `check_command`, `stop_command`, `run_on_host` | the harness `Shell` in the conversation's VM (`services/vm/machines.py`); `run_on_host` is the one approval-gated host escape (`XC-SEC-7`) | ✅ built |
-| `code` | `execute`, `request_egress` | Python in the conversation's VM (`tools/code.py`) + `services/egress` (`XC-SEC-7`) | ✅ built |
-| `view` | `view_show` (file → version, or serve → live head), `view_close` | `services/artifacts` (version store) + `services/vm/previews.py` (live head) | ✅ built |
-| `web` | `search`, `fetch` | `services/search` + `services/searxng` (`SEARCH-*`) | ✅ built |
-| `browse` | the harness's eighteen Playwright tools (`navigate`, `snapshot`, `click`, `type_text`, `screenshot`, `tabs`, …) | `services/browser` — a conversation-scoped browser context on web fetch's Chromium in the shared services VM, with one login profile kept on the host; the operator watches and drives it through the app's live view | ✅ built |
-| `document` | `create`, `edit` | `services/documents` (versioned library, `DOC-1`/`DOC-2`) | ✅ built |
-| `attachments` | `provision` | `services/uploads` (stage a file into the thread's scratch) | ✅ built |
-| `skills` | `open`, `create`, `edit` | `services/skills` (Agent Skills bundles, `SKILL-1..3`) | ✅ built |
-| `plugins` | `write`, `read`, `test`, `open_window`, and each published plugin's tools as `plugins_<plugin>_<tool>` | `services/plugins`: drafts the operator publishes, each tool call run in a fresh VM; window-only plugins go live as written ([`45-plugins.md`](./45-plugins.md)) | ✅ built |
-| `routines` | `write`, `list`, `delete`, `run_now` | the Routines built-in plugin (`plugins/routines/`): drafts the operator approves, each run on time in a new thread by its agent | ✅ built |
-| `mail` | `list_accounts`, `list_messages`, `read`, `draft_reply`, `reply`, `send`, `mark` | the Mail built-in plugin (`plugins/mail/`) | ✅ built |
-| MCP servers, integrations | — | external (`MCP-*`, `INTEG-*`) | ⬜ pending (gating designed — §4.4) |
-
-Naming is `category_tool` (the `.prefixed(name)` step), so `recall` is offered as `memory_recall` — stable, collision-free names the operator's enable/disable list and the event stream both reference.
-
-### Progressive disclosure — how a large library stays three tools
-
-The catalog is lean and unfiltered: no runtime relevance step decides which tools a turn sees. `skills` is where that constraint met its hardest case — a library of a hundred procedures — and the answer is the Agent Skills standard's own: **the catalog carries tools, not content.** The turn's instructions list the handful of platform skills that ship with the app, say how many other skills there are (stored, the project's, plugins'), and name only the few the operator pinned; the model finds the rest with `platform_search`, calls `skills_open` for the full text of the one it needs, and that call also stages the skill's bundled files into the sandbox so its scripts and references are reachable through `code_execute`. A thousand skills is still three tools and one fixed line.
-
----
-
-## 4. Sensitivity & gating — the four-decision story
-
-`AE-3` divides tools by **sensitivity**: powerful or hard-to-reverse capabilities (host execution, host fs-write, email-send, model serve/stop, config, vault, *and* externally-registered tools) are **approval-gated when the agent invokes them**. Crucially, **gating is not a filter in the stack above** — a sensitive tool is *present* in the catalog; it simply **pauses for the operator before it executes**. That pause is one mechanism that the sections below build on.
-
-Each tool's class lives in one table, `services/tool_sensitivity.py`. Core's own tools are listed there; a built-in plugin declares its tools' classes on its manifest (`tool_sensitivity`), merged at discovery, so the table never names a plugin's tools. A sandboxed plugin's tool carries the class its `plugin.yaml` declares, as `plugins_<plugin>_<tool>`.
-
-### 4.1 Approval via Pydantic AI deferred tools (the base mechanism)
-
-A sensitive tool is marked `requires_approval=True` (or raises `ApprovalRequired` for *conditional* sensitivity, e.g. a write to a protected path). The flow, split clean down the chassis/engine line:
-
-```
-model requests a sensitive tool
-  → Pydantic AI ends the turn with DeferredToolRequests   ← it did the agentic work,
-      (tool name + VALIDATED args + tool_call_id)            and pointedly did NOT execute
-  → WE park the Run: status → awaiting_input
-  → WE emit  approval.required  (human-readable action + args [+ explanation])
-  → WE notify on the right channel (inline | push/email for an unattended run)
-  → WE hold the serialized message history as a ParkedTurn on the run
-        … run survives client disconnect, indefinitely (AE-7) …
-  → operator decides:  POST /runs/{id}/approve
-  → WE resume with DeferredToolResults(approvals={id: ToolApproved() | ToolDenied(message)})
-        ToolApproved may carry override_args; ToolDenied.message is shown to the model so it adapts
-```
-
-As built: the `Agent` is constructed in `agent/factory.py` with `output_type` `[str, DeferredToolRequests]`, so a turn either finishes with text or returns pending approvals. Inside `agent/turn.py`'s loop, `agent/gating.py`'s `settle_deferred()` rules on each deferred call (guards, the thread's permission level, grants, then Auto's rule), and whatever is left for the operator goes to `agent/parking.py`'s `park_for_input()`, which stashes a `ParkedTurn` (the agent, the message history, the requests, any pending correction-drop range) on `run.parked_payload`; `build_resume_orchestrator()` consumes it and feeds the operator's decisions back in. **Pydantic AI decides *what* needs approval and *exactly what it would do*; we own *parking, notifying, waiting, resuming*.** Because the parked state is just serialized history + pending requests, it survives disconnect for free and can outlive the connection entirely for unattended runs.
-
-> The frozen v1 event protocol carries `approval.required`, with an **optional `explanation`** field for the host-exec case — additive, no version bump.
-
-### 4.2 Code execution is a blast radius, not merely a gate
-
-Approval is **consent, not containment**: a misjudged click, a destructive command dressed up as benign, or injection that *manufactures* a plausible approval request all land on the real host if approval is the only line. So code execution gets a structural boundary *underneath* the gate. The boundary is not the walls around a running command — those only made ordinary work (`pip install`, a build cache, a scratch file outside `/work`) feel like an attack on the system. It is the small set of **exits** a workspace has, everything inside being disposable by construction. Commands run in a VM that mounts the thread's folders; the exits are two approval-gated tools. `code_execute` and the shell's `run_command` / `start_command` are compute and ask nothing of their own; `code_request_egress` (`tools/code.py`) and `shell_run_on_host` (`tools/shell.py`) are the exits:
-
-| | `code_execute` | `code_request_egress` | `shell_run_on_host` |
-|---|---|---|---|
-| Runs on | the conversation's **VM** (`services/vm/machines.py`), in its scratch | — (widens the conversation's allowlist) | the **real host**, inside the host fence, starting in the thread's project folder or else a host scratch directory |
-| Approval | **none** — compute is not an exit | **`requires_approval=True`**, **per call, never a standing grant** | **`requires_approval=True`** (deferred) |
-| Extra contract | — | `domains` + a `reason` in the model's own words; the domain is remembered for the workspace once approved, the *act of widening* never is | a plain-language **`explanation`** arg, shown to the operator, describing what it does and its effect on the host (`AE-3.4`) |
-| If capability absent | returns "code execution is unavailable" — the model adapts | reports no allowlist is configured | n/a |
-| In a sub-agent's run | available | **withheld** — a child has nobody to ask | **withheld** |
-| In a thread filed under a project | available — it runs in the thread's scratch, and the shell works on the project | available | available |
-
-The inversion is the point: **routine code-exec has no approval friction at all**, and the approval prompts are the genuine exits — changing the operator's host, and reaching somewhere nobody approved.
-
-**The isolation invariant:**
-
-| Invariant | Status | How |
+| Place | Holds | Agent's access |
 |---|---|---|
-| Files are the operator's real folders | **reshaped** | the file tools act on the host folders of the agent's home, with no VM. The VM mounts those same folders live at the same paths: the thread's scratch writable, each project writable or read-only per the home's mount table, a coding thread's worktree writable. A file a tool writes is the file the next command sees. Nothing outside the home is mounted: the data dir, vault, uploads and `$HOME` never enter the VM |
-| Writes are guarded at the tool, not the box | **reshaped** | a write into a read-only project asks first, and an approval leases the project to the thread. Revert covers file-tool writes only; a command's changes to a writable mount are not recorded |
-| Walls inside the box | **relaxed** | commands run as `agent`, an account each machine makes at boot with the host owner's uid and gid, so the mounted folders are its own and tools that check ownership (git) work; passwordless sudo covers system work such as apt, so a read-only root bought nothing. Caps are the `sandbox_cpus` and `sandbox_memory_mb` settings. Compute and installing packages must not feel restricted |
-| Network | **reshaped** | not "off by default" and no per-call `network=True` switch. smol enforces the machine's `allow_hosts`, built from `egress_allowed_domains` plus whatever `code_request_egress` granted *that* conversation (`services/egress.py`); offline mode means no network at all. A changed allowlist or mount table restarts the machine, which ends its background jobs |
-| Execution outside the VM | **fenced** | `shell_run_on_host` always asks, and runs under seatbelt/bubblewrap confinement (`fence.py`) reading the installation-wide `egress_allowed_domains` — credential paths and the data dir unreadable. It degrades to `fenced:false` with an `unfenced_reason` where confinement cannot initialise, since the operator approved *this* command; a refusal by the fence comes back as `fence_note`. Its changes are not revertable. Nothing else the agent runs touches the host |
-| A sub-agent's workspace | **shared, or a worktree of its own on request** | it works in the launching thread's files by default, with the parent's write access. `worktree` gives it its own branch and worktree of the parent's project, sharing the parent's scratch; its work waits there until the parent reviews it and calls `agents_merge` (a git merge into the parent's worktree, or file changes on the checkout that can be put back) or `agents_discard`. A definition declaring `isolated` always gets one |
-| A sub-agent's model | **the operator's, in order** | first match wins: the agent's pin (any source; built-in, project and plugin pins live in the settings store, `PUT /agents/{id}/model`), then a `model` the spawning agent picked from the operator's choosable list (`agents_models`, `/models/choosable`; empty by default, so no pick is offered), then the `subagent` role, then the spawning agent's own model. A pinned agent is never overridden. The choice is fixed on the child's conversation, so its wakes and a restored park resume on it (`services/subagents/models.py`) |
-| Fails closed, never to host | unchanged | with the VM disabled (`vm_enabled`) or its image unbuilt, no machine is created: `shell_*` commands, `code_execute`, the browser and search report the capability unavailable (`XC-DEG-*`). The file tools keep working |
+| `~/session` | this conversation's folder: `plan.md`, attachments, reports, `tool-output/`, sub-agents' folders, `.history/transcript.md` (written by the platform) | writable; `.history` read-only |
+| `~/sessions` | every other conversation's folder (`s<id>`) with its transcript | read-only |
+| `~/memory` | the operator's memory as Markdown files, and `MEMORY.md`, the index | writable; read-only in a private chat |
+| `~/skills`, `~/agents`, `~/plugins`, `~/routines` | what the operator published, written out from the sealed stores on each change (`services/library.py`) | read-only |
+| `~/drafts/{skills,agents,plugins,routines}` | what the agent drafts for the operator to publish | writable |
+| `~/projects/<slug>` | each project the operator registered: their own folder, mounted live | writable for the thread's own project |
+| `~/worktrees/<name>` | a worktree the agent opened | writable |
 
-**The machines** (`services/vm`, smolvm). Each conversation has its own machine (`ConversationMachines`), booted from the guest image on its first command, deleted when idle past `sandbox_session_idle_ttl_s`, and the least recently used one reaped when `sandbox_max_sessions` is reached. A reap leaves the mounted folders untouched. The shell is the harness `Shell` over that machine: `cd` carries over between the commands of one turn, `run_command` returns its output when it finishes rather than streaming it, and a background command's log lives in `.pydantic-ai-harness/` in its working directory.
+A mount is the operator's folder itself, never a copy (`staged=False`, pinned by a test), so a file the agent writes is in their editor as it lands, and an edit they make is in the guest's files as it lands. The file tools act on the same host folders without the VM.
 
-A second, shared **services machine** (`ServicesMachine`) runs headless Chromium and SearXNG. It mounts nothing from the host, and its egress is all public CIDRs, so private ranges are blocked; Chromium's CDP port is relayed by `portfwd.py` and published to the host. A page it loads can still reach the machine's own loopback services.
+Guest inotify sees host edits only partly (virtio-fs reports them as creates and deletes when the guest revalidates, and not always), so a watcher in the guest that polls is the reliable one.
 
-A **preview** (`services/vm/previews.py`) is a server started in the conversation's machine, relayed by `portfwd.py` and published to a host port. A restart or reap of the machine ends it.
+**Who wrote a file.** Every conversation machine runs `vm/write_watch.py` as root from boot to delete. It uses fanotify on each share's whole filesystem, which in the guest reports a content write (a cut by path included) only when a guest process makes it, through any mount namespace, plus inotify for renames (paired moves, which only a guest rename produces). Its reports feed one host-side log, `services/vm/guest_writes.py`, numbered across every agent and kept by host path and by inode, which guest and host share, so a write through a hard link names the file. An agent's tool that writes from the host (the file tools) marks the folders that agent can write in the same log for as long as it runs, so every thread reading those folders sees it.
 
-The **guest image** is built once by `backend/vm/build_image.sh` inside an `ubuntu:24.04` builder machine (Chrome for Testing has no musl build) and packed as a single-layer OCI archive at `<data dir>/vm/images/<fingerprint>/image.tar`. The fingerprint hashes the script, `portfwd.py` and the extra CA bundle, so changing any of them builds a new image. `HEPHAESTUS_VM_IMAGE` points at an existing `image.tar` to skip the build.
+A reader takes the log's number before it reads the files and settles the log (a barrier through the watch of each running machine that mounts them) after. The window between an earlier read's first number and a later read's second decides:
+- a file edited in place with a report in the window was changed by an agent's process, and one without a report, outside any host call on its folder, by the operator;
+- a change during another agent's host call on its folder is unknown;
+- a name that now points at another file, or at none, is unknown while a machine mounting it ran, because a link, a symlink, a new folder or a delete is reported from neither side. An editor's atomic save on the host is unknown too while the machine runs;
+- a window the watch can't vouch for (not yet ready, lost track, a failed barrier, processes that wouldn't stop, a machine that outlived its delete, or older than the log keeps) is unknown.
 
-The operator's own terminal (`SHELL-*`) is unchanged and **agent-unreachable** — the agent's only path to the host is the explained-approval `shell_run_on_host`.
+Three readers ask it:
+- standing instruction files (`tools/standing_files.py`), where unknown counts as an agent's, and every version an agent left there stays data whenever the file holds it again, after a put-back too;
+- the files-changed notice (`services/home/reads.py`), which names who changed each file;
+- a command's diff (`tools/shell.py`), which leaves out the operator's edits.
 
-### 4.3 Pre-authorized scheduled tasks ⬜ *designed, not built*
+Before a machine is deleted, every process of the agent's is killed until none is left, and a last barrier is taken, so nothing it ran writes unreported. Its window closes only once the delete is confirmed.
 
-Strict per-run approval (`AE-3.2`) would make a recurring task that touches a sensitive action **park every single run** — defeating unattended automation. Resolution: **the scheduling tool is itself a deferred/approval tool**. When the agent schedules a task, the Run parks and surfaces *the task* — its trigger, intended actions, and the specific sensitive actions it would perform — and approval grants a **scoped pre-authorization** stored with the task.
+**The Private area** has its own encrypted volume under the vault's `private` subkey (`services/private_container.py`). It holds private threads' session folders, is mounted only while the area is open, and only a private thread's machine mounts it; closing the area, locking the vault or stopping releases those machines first.
 
-- **At each unattended run:** a sensitive action **within** the pre-authorized scope is auto-satisfied (the deferred result is supplied as approved) without re-parking; an action **outside** scope falls back to pause-and-notify (`AE-3.2`).
-- **Scope, not a blank cheque:** the grant is over a *declared scope* (`may send email to these recipients`, `may run sandboxed code`, `may not run host code`), checked at runtime. Free-form tasks approve the *bounds*; runtime actions are matched against them.
-- **Revocable & visible:** the operator can review and revoke any task's pre-authorization, returning it to strict per-run approval. Reuses the scheduler (which materializes tasks as Runs) and deferred-tool approval — no new machinery.
+**File operations the backend makes in VM-writable folders follow no link.** Every read, write, listing, stat, removal and move there goes through `services/home/within.py`, which opens each folder from the one before with `O_NOFOLLOW` and refuses anything but a regular file at the leaf. A link the agent plants, or swaps in between two calls, can't point a host-side operation at the operator's files, and a FIFO can't hang one. Project slash-commands, project skills and the files carried into a worktree child are read and written the same way.
 
-Lands with `TASK-*`.
-
-### 4.4 External tools (MCP / integrations) sensitive by default ⬜ *designed, not built*
-
-The `AE-3` sensitivity model rests on a *known* list (shell, email, vault…). Tools from registered MCP servers and configured integrations are the **unknown** case it can't enumerate — arbitrary, possibly externally-visible effects. So they are **approval-gated by default**, and the operator opts *specific* tools into **trusted** (auto-approve) status:
-
-- In the toolset stack, external tools carry a default *sensitive* marking and ride the same deferred-tool path as the other sensitive tools.
-- A **trusted-tool allowlist** (operator-managed, persisted in encrypted settings) flips specific tools to auto-approve.
-- **Enable/disable (`AE-3.3`) is orthogonal and still applies** — the `_enabled_gate` runs regardless of trust.
-
-Consistent with the whole posture: unknowns are contained until the operator deliberately, per-tool, relaxes them — never the agent. Lands with `MCP-*` / `INTEG-*`.
-
-### 4.5 The Auto level's rule
-
-Plan refuses a deferred call, and Manual and Edit put it in front of the operator. **Auto answers for the operator, by a deterministic rule over the environment** (`services/permissions/decide.py`), never by reading the command:
-
-```
-a deferred call at the Auto level
-  → guards.py        a guarded act (git config, a host backstop, a delete under ~)
-  │                  asks the operator, at every level
-  → decide.py        clears it when the ENVIRONMENT bounds it:
-  │                    a classified read                       → runs
-  │                    VM shell or code_execute, with the VM
-  │                    up, reaching only its default hosts,
-  │                    and no writable checkout                 → runs
-  → grants           a standing conversation grant covering it → runs
-  → otherwise        parks, with the reason on the card:
-                     "runs on the host", "the VM can reach hosts beyond its defaults",
-                     "the VM is unavailable", "this thread's own checkout is
-                     writable", "acts outside the VM"
-```
-
-Five properties are load-bearing:
-
-- **The VM is the fence, so the rule reads the VM, not the command.** A cleared command can read only what the VM mounts (scratch, the thread's own project, its worktrees, and projects it holds a write lease on), write only the writable mounts, and reach only the VM's hosts. Parsing a command to prove the same thing again gave false parks on ordinary commands (`rg "a|b"`, heredocs, `python -c`) and no extra safety.
-- **The default hosts count as contained.** The VM's configured defaults (package registries, GitHub, the Ubuntu mirrors; `egress_allowed_domains`) are what installs and clones need, so VM work clears while they are all it reaches. Any of them can carry an upload (a push to GitHub); the operator accepted that so Auto stays usable. A conversation granted any further domain parks its VM work.
-- **A writable real checkout parks VM work.** The agent's sudo in the guest can rewrite the checkout's `.git`, and a nested read-only bind of it does not hold (it can be unmounted). Hooks or config planted there would run on the operator's next host commit, so the VM is no fence in that thread. Worktree threads and read-only checkouts are unaffected.
-- **The VM is checked again when the call runs.** An allow the VM produced is marked (`EnvApproved`). The executing tool, and the resume path after a park, re-read the VM and refuse if it has gained a host since.
-- **The host's own git never trusts the tree.** The platform snapshots, diffs and merges worktrees on the host. `services/projects/repo.py` passes `--git-dir`/`--work-tree` explicitly, finding a worktree's git directory from the project root's side rather than from the worktree's own `.git` link, and pins signing, external diff and textconv off.
-
-What parks carries its reason on `approval.required` (`auto_reason`), so the operator reads why Auto stopped.
+**Previews are walled off.** A dev server's page is served under a CSP sandbox with `connect-src`, `form-action` and `frame-src` limited to its own origin, and no popups (`routes/previews.py`). The app's own CSP limits `frame-src` to the frontend and API origins and `blob:`, so a framed preview or plugin window can't navigate itself to another site. An HTML view is framed from a blob, which would run under the app's policy, so each one is sealed with its own meta CSP that allows its scripts and styles and no requests, forms or frames (`frontend/src/lib/api/sealHtml.ts`). An image in the agent's answer loads only when the operator clicks it, since its address is the model's to write (`frontend/src/ui/components/remoteImages.ts`).
 
 ---
 
-## 5. How it all composes (one run)
+## 5. Reversibility
 
-1. The turn loop assembles `RunDeps` (run, owner, disabled-tool set, capability handles) — `agent/turn.py:drive_turn`.
-2. `build_agent_toolsets()` produces the gated, namespaced stack; the `Agent` is built with it (`deps_type=RunDeps`, `output_type=[str, DeferredToolRequests]`).
-3. The model runs its multi-step loop; for each call, the `_enabled_gate` and tool args are evaluated against `ctx.deps`. A non-sensitive tool executes and may emit `tool.progress`.
-4. A **sensitive** tool does *not* execute — the turn ends with `DeferredToolRequests`. The engine rules on each deferred call: the thread's permission level refuses or parks it, a standing conversation grant answers the levels that would have asked, and at the Auto level the rule settles it: what the VM bounds runs, then what a grant covers (§4.5). What is still unanswered parks (§4.1) and waits for `POST …/approve`.
-5. `code_execute` and the shell run in the conversation's VM if one can be created, else report unavailable (§4.2); `code_request_egress` and `shell_run_on_host` always park for approval first — the two exits, never the compute.
+**Checkpoints** (`services/home/checkpoints.py`). Each project, and the operator's memory and drafts, has a bare git store under the encrypted volume, outside every mount, run with no system or global config and hooks, fsmonitor, pager and signing pinned off. A turn's first write takes a `before` snapshot; each run in the turn moves its `after`. "Put back this turn" (`POST /conversations/{id}/turns/put-back`) restores each path the turn changed, and reports, rather than overwrites, one changed since. A private chat's snapshots go to stores on the Private area's volume, and refuse to run while it is closed. Forgetting a conversation prunes the objects only it reached, and a session folder's store goes once the folder does (deleted, or filed into the Private area).
 
-The result: access control (`AE-2` categories, `AE-3` sensitivity and enable/disable, `AE-4` model-discerns) is a **dozen lines of toolset composition plus a per-tool `requires_approval` flag**, keyed on one deps object. Every harder case (host exec, scheduled tasks, external tools) reuses the same deferred-tool pause.
+**Every change shows the same way.** A VM command's effect on the writable folders is diffed against the checkpoint store before and after it (`services/home/command_changes.py`) and shown on its card as a patch, like a file tool's edit. A background command is diffed at each check.
+
+**Edits respect the operator's.** The file tools refuse an edit to a file the agent hasn't read, or that changed since it read it (`services/home/reads.py:FileReads`). A file it read that someone else changed reaches it as a notice with the diff before its next request. A shell command can still overwrite; it shows and can be put back.
+
+**Git.** A checkout's `objects/`, `refs/`, `logs/`, `index` and `HEAD` follow the mount; `config`, `hooks/` and `info/` are bound read-only, and without root that holds. `project_commit` commits through the backend's git with the same pins. A `.git` the agent creates, nested or at a project root, and a worktree's `config.worktree`, are moved to `volume/quarantine`, never deleted (`services/home/git_watch.py`); keeping one is the exit `project_keep_repository`, and enabling a hook is the exit `project_set_hook`. The quarantine move follows no link. The platform's own git never trusts the tree: `services/projects/repo.py` passes `--git-dir`/`--work-tree`, pins signing, external diff and textconv off, and refuses to run on a root whose `.git` isn't the one recorded when the watch started (`services/projects/own_git.py`), which covers the moment before the quarantine lands. The mount table reads a root's `.git` only when it is the recorded one. The records are kept on the encrypted volume, so a `.git` planted by a machine that outlived a backend crash isn't taken as the baseline after the restart.
 
 ---
 
-## 6. Status & open seams
+## 6. What asks
 
-| Concern | State |
-|---|---|
-| Toolset stack (namespacing + enabled gate + approval gate) | ✅ built (`tools/toolsets.py`) |
-| `builtin`, `memory`, `code` categories | ✅ built |
-| Approval pause/resume (engine + `/runs/{id}/approve`) | ✅ built |
-| Auto-level rule (the VM, then grants) | ✅ built (`services/permissions/decide.py`, `agent/gating.py`) |
-| Home file tools + per-conversation VM commands + host escape hatch | ✅ built (`services/home`, `services/vm`, `tools/files.py`, `tools/shell.py`, `tools/code.py`) |
-| Blast-radius model (egress allowlist enforced by smol, per-conversation VMs, fenced host tool) | ✅ built (`services/egress.py`, `services/vm/machines.py`, `services/sandbox/fence.py`, `tools/shell.py`) |
-| Async sub-agents (`subagents` category, register, wake, panel) | ✅ built (`services/subagents/`, `services/subagent_store.py`, `harness/manifests/subagents.py`, `tools/subagents.py`) — replaces the `agents` category and its blocking `delegate_task`, and the `research` category with it: research is now the `researcher` spec in the roster, launched, redirected (`subagents_send`) and listed (`subagents_list`) like any other |
-| Agent definitions (`agents` category, catalog, per-thread agent, tool-access gate) | ✅ built (`services/agents/`, `harness/manifests/agents.py`, `tools/agents.py`, `routes/agents.py`) — the roster's specs became `AgentDefinition`s; the enabled gate also checks `RunDeps.tool_access` |
-| Agent trees (`agents_spawn`/`message`/`list`/`read`/`stop`, depth, tree messaging, open-as-thread) | ✅ built (`harness/manifests/_subagents.py`, `_subagent_wake.py`, `tools/delegation.py`, `routes/subagents.py`) — the `subagents` category folded into `agents`; `tools/subagents.py` is gone |
-| Version history (skills, agents, plugins: history, diff, restore) | ✅ built (`services/revisions.py`, `routes/revisions.py`) |
-| Plugins (drafts, VM runtime, declared egress, secret placeholders, windows, bridge) | ✅ built (`services/plugins/`, `tools/plugins.py`, `routes/plugins.py`) — see [`45-plugins.md`](./45-plugins.md) |
-| Routines (agent per routine, on-time runs in their own threads, time zones, agent drafts, natural-language schedules) | ✅ built (the Routines built-in plugin, `plugins/routines/`) |
-| Privilege gate | 🔭 seam reserved — empty until a second user exists |
-| Relevance pre-filter | 🔭 seam reserved — deliberately omitted |
-| Scheduled-task pre-authorization | ⬜ designed, lands with `TASK-*` |
-| External-tool gating + trusted allowlist | ⬜ designed, lands with `MCP-*` / `INTEG-*` |
-| `search` / `documents` / … categories | ⬜ land with their `services/` capability |
+### 6.1 Reach
 
-→ related detail: [`30-agent-engine.md`](./30-agent-engine.md) (the meta-loop and event translation), [`50-capabilities.md`](./50-capabilities.md) (the `services/` implementations tools adapt over).
+Every tool has one reach (`services/exits.py`; a feature declares its own on its manifest, and `tests/test_exits.py` pins the table against the live catalog):
+
+- **read** observes and returns.
+- **inside** changes what the agent's computer holds: files, a command, the plan, a draft, a spawned agent.
+- **exit** acts outside it: `browse_click`, `browse_type_text`, `browse_press_key`, `browse_select_option`, `browse_execute_js`, `browse_handle_next_dialog`, `calendar_save`, `calendar_delete`, `mail_mark`, `routines_run_now`, `settings_change`, `vault_get`, `plugins_test`, `shell_request_egress`, `project_keep_repository`, `project_set_hook`.
+
+An unknown name is an exit. An `external_` tool (the operator's MCP servers) asks unless the operator put it on the trust list (`services/external_tools.py`).
+
+A tool can also stop itself from inside the call (`ApprovalRequired`) for a reason only its arguments show:
+
+- `mail_send` asks before it sends; with `draft` it saves a draft and doesn't ask.
+- `web_fetch` and `browse_navigate` open freely a URL an operator message, a search result or a page the agent read showed, and a bare origin of a seen or allowlisted host (`services/webfetch/provenance.py`). Anything else is an address the model composed, the shape exfiltration takes, so it asks; the yes covers its host for the conversation. Output the model shapes (shell, files, `browse_execute_js`) never counts as a source.
+- A once-only call carries `ONCE_KEY` and asks at every level; no grant answers it.
+
+`mail_send` and `vault_get` ask every time: "always allow" is not offered for them, a routine can't pre-authorize them, and a routine that sends mail stops for the operator on each fire. A file-lease yes (a write outside the thread's project, or to memory or drafts from a private chat) answers that call only. URL provenance counts only real sources: the operator's typed message (not wake turns or the platform's own text), search results and page reads, never the model's own arguments echoed back.
+
+### 6.2 Levels
+
+`services/permissions/levels.py`, ruled on by `decide.py`:
+
+- **Plan** reads. Tools that change something are withheld; the turn ends in `plan_submit`, which only the operator answers and which raises the level.
+- **Auto** (the default) runs reads and everything inside, and asks before an exit. A standing grant for the conversation answers a repeat (`services/approval_grants.py`).
+- **Full** asks before nothing. It removes the asking, not the VM: commands still run in it, held to its mounts and allowlist.
+
+The task list, plan tools and in-tree coordination are offered at every level. A spawned agent runs at the stricter of its spawner's level and its own.
+
+### 6.3 Egress
+
+The machine's allowlist (`egress_allowed_domains`, package registries and source hosts by default, plus what the operator granted the conversation) is enforced by smol. Every admitted connection is handed to the host's gate (`services/vm/egress/gate.py`), which:
+
+- refuses an address that isn't public, and any port but 80 and 443 below Full; a NAT64 address is judged by the IPv4 inside it;
+- terminates TLS with an in-memory CA the machine trusts (`ca.py`), and requires the SNI name and each request's `Host` to be on the allowlist;
+- judges each request by its head, then streams the body (`relay.py`). A read (GET, HEAD, OPTIONS with no body, npm's audit) passes. A `git-upload-pack` POST is read in full first (up to 8 MiB, gzip undone) and passes only if every line is fetch negotiation, with capabilities only as git's own words on the first want line; what passes upstream is the body that was judged. Anything else is an upload (`classify.py`): it is stopped with a 403 that says why, and the agent asks with `shell_request_egress(uploads=true)`, unless the thread is at Full. Lowering a thread from Full takes free uploads away from its machine and its running children at once.
+
+A grant changes the running machine's allowlist live (`smol-vmm machine update --reset-allow-list`), so a dev server survives it.
+
+### 6.4 Parking
+
+A call the level asks about is deferred by Pydantic AI before it runs. `agent/gating.py:settle_deferred` rules on each one (level, once-only, grants); what is left goes to `agent/parking.py:park_for_input`, which stores the message history and the requests on the run and emits `approval.required` with the reason (`auto_reason`). The operator's decision resumes the turn through `DeferredToolResults`. The parked state is serialized history, so it survives disconnects and restarts.
+
+---
+
+## 7. Delegation
+
+`agents_spawn` starts an agent on a self-contained task and returns at once; its report arrives as a wake, so a parent never blocks on its child. The roster in its description is built per run from built-ins, the project's agent files (`.claude/agents/`, `.agents/`) and the published agents. A spawned agent works in its parent's files by default; `worktree=true` gives it its own branch, which the parent merges with `agents_merge` or drops with `agents_discard`. Its model is, first match wins: the agent's pin, the model the spawner chose from the operator's choosable list, the `subagent` role, the spawner's own (`services/subagents/models.py`).
+
+---
+
+## 8. Files for what is kept
+
+Memory, skills, agents, plugins and routines are files the agent reads where it works. The sealed stores stay the record and the trust boundary:
+
+- **Memory** is `~/memory/<name>.md` with `description` and `pinned` frontmatter, and `MEMORY.md` as the index. The `memories` table is a sealed index synced from the files, for hybrid recall and the Memory screen. The index (capped) and pinned memories ride every turn's instructions. A built-in weekly routine, "Tidy memory", consolidates the folder (`plugins/routines/services/builtin.py`).
+- **Skills, agents, plugins and routines** are drafted in `~/drafts/<kind>/` and published by the operator from their screen, which writes the sealed store; `~/<kind>` is rewritten from the store on each change. A routine draft that keeps a published routine's `id` rewrites it. Publish opens a review of the draft, risky fields first (pre-authorized tools, hosts and secrets, plugin tools that run unasked, the routine it replaces), and sends back a digest of the bytes shown; the backend reads the draft once and refuses with 409 if it changed since (`services/draft_review.py`).
+
+---
+
+## 9. Accepted risks
+
+- **Files the operator's tools execute are ordinary edits.** An `.envrc`, a `Makefile` or a package script the agent changes runs when the operator next uses that tool. These show as diffs and can be put back; they are not blocked.
+- **Search queries leave.** `web_search` sends its query to third-party engines through SearXNG.
+- **Shell writes can overwrite the operator's edits.** The file tools refuse a stale edit, but a command doesn't know what the operator has open. Its change shows on its card and can be put back.
+- **Reads are not exits.** A GET to an allowlisted host can carry data in its URL. The allowlist bounds where; the egress gate stops bodies, not query strings. Likewise the object ids in a git fetch's `want` lines are not checked against the remote.
+- **The browser is signed in.** `browse_navigate` to a link the agent saw is a GET in the operator's browser, and `browse_scroll`/`browse_hover` hand coordinates to the page's scripts.
+- **A worktree shares the operator's refs.** A worktree thread can move or delete local branches through the writable `refs/`; put-back restores files, not refs.
+- **Project skills load from the project.** An agent-written `.claude/skills/*` in a writable project loads as a project skill in later turns.
+- **A preview in its own tab is outside the app's CSP.** Opened as a top-level page, it can navigate itself away.
+- **WebRTC is not fully closed.** Previews and HTML views carry `webrtc 'block'`, which only some browsers enforce; elsewhere a page's script can still reach a STUN/TURN host.- **`host_open` checks, then opens.** The operator's launcher reopens the path after the no-link check, so a link swapped in at that instant can redirect which file opens (never what is written).
+- **Pending private forgets live in memory.** Forgetting a private conversation while the area is closed prunes its store at the next open; a restart in between leaves those objects until the next forget.
+- **API tokens with a library scope can publish.** A token scoped to `/skills`, `/agents`, `/plugins` or `/tasks` can review and publish a draft, as it could before reviews existed.
+- **Project folders are checked against the data folder when added.** One registered before that check is not re-checked.
+
+→ related: [`45-plugins.md`](./45-plugins.md).

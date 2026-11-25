@@ -15,11 +15,11 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from pydantic_ai import ModelMessage
+from pydantic_ai import ModelMessage, ModelRequest
 
+from core import parts
 from core.config import Settings
 from core.container import ServiceContainer
-from prompts.agent import VERIFIER_NUDGE
 from runs import LimitNotice, Run, RunStatus
 from services.conversations import ConversationBinding, ConversationStore
 from tools import NO_DISABLED_TOOLS
@@ -30,6 +30,11 @@ from .meta import Judge
 from .metrics import no_room_for
 from .parking import DEFAULT_BINDING, ParkedTurn
 from .turn import NO_CAPS, TurnResult, drive_turn
+
+
+def verifier_nudge(reason: str) -> ModelRequest:
+    """The request asking for one correction, giving the judge's ``reason``."""
+    return ModelRequest(parts=[parts.reply_check(reason)])
 
 
 def should_verify(settings: Settings, run: Run) -> bool:
@@ -78,11 +83,13 @@ async def verify_and_correct(
     verdict = await judge(prompt, turn.answer)
     if verdict.ok:
         return turn
-    nudge = VERIFIER_NUDGE.format(reason=verdict.reason)
+    nudge = verifier_nudge(verdict.reason)
     # Peak pressure and no folding (see the module docstring): against a window with no room
     # a correction buys a context stop in place of a real answer. Keep the answer, say what
     # was skipped.
-    if no_room_for(run, turn.messages, nudge, threshold=context_threshold, settings=settings):
+    if no_room_for(
+        run, [*turn.messages, nudge], threshold=context_threshold, settings=settings
+    ):
         _ = run.emit(LimitNotice(limit="verify", message="skipped: no room for a re-attempt"))
         return turn
     _ = run.emit(LimitNotice(limit="verify", message=f"re-attempting: {verdict.reason}"))
@@ -99,8 +106,8 @@ async def verify_and_correct(
         run,
         agent,
         settings=settings,
-        prompt=nudge,
-        message_history=turn.messages,
+        prompt=None,
+        message_history=[*turn.messages, nudge],
         announced=announced,
         caps=caps,
         conversation_id=conversation_id,

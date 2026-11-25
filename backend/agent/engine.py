@@ -42,11 +42,10 @@ from pydantic_ai import (
     AbstractToolset,
     DeferredToolResults,
     ModelMessage,
-    ModelRequest,
     ToolApproved,
     ToolDenied,
-    UserPromptPart,
 )
+from pydantic_ai.messages import CapabilityPart
 from pydantic_ai.models import Model
 from pydantic_ai.settings import ModelSettings
 
@@ -100,7 +99,7 @@ from .naming import (
     release_title,
 )
 from .parking import DEFAULT_BINDING, ParkedTurn
-from .prelude import TurnSetup, prepare_turn, record_prompt
+from .prelude import TurnSetup, opening_request, prepare_turn, record_prompt
 from .recompose import ParkedFacts, Recomposed
 from .summarize import (
     AutoCompactPolicy,
@@ -304,11 +303,20 @@ def build_chat_orchestrator(
     workspace_key: str = "",
     max_requests: int | None = None,
     ledger_prompt_message_id: str | None = None,
+    operator_prompt: bool | str = True,
+    prompt_part: CapabilityPart | None = None,
+    context: Sequence[CapabilityPart] = (),
 ) -> Orchestrator:
     """Build the orchestrator for one chat turn.
 
     ``prompt`` is the operator's message, or ``None`` to regenerate: re-run a history that
-    already ends in the user request, producing a sibling answer.
+    already ends in the user request, producing a sibling answer. ``operator_prompt`` is
+    off when it is not theirs (a wake turn's report), so its addresses don't count as seen,
+    or the part that is theirs when the prompt carries more (a routine's last answer).
+    ``prompt_part`` is what the turn opens on in place of the operator's words when someone
+    else sent ``prompt`` (a sub-agent's report, a plugin's post). ``context`` is state the
+    caller attaches to the opening request (a routine's schedule and its previous run),
+    ahead of the per-turn providers'.
 
     ``attachment_ids`` are files attached to this message (resolved via ``uploads``). Their
     bytes are staged into the conversation's sandbox and the turn carries a marker naming
@@ -321,10 +329,11 @@ def build_chat_orchestrator(
     so a path picked before a worktree existed can't point at an unopenable file.
 
     ``turn_context`` is a block the caller resolved for this turn (today a slash command's
-    expansion). It rides the tail of the user prompt and persists there as sent, so the
-    next turn replays the prefix this one cached; the transcript shows only what the
-    operator typed. It is a parameter, not a ``PromptContextProvider``, because a provider
-    re-resolves from ``(caps, owner_id, conversation_id)`` and never sees this request.
+    expansion). It rides the opening request as a :class:`~core.parts.Command` and persists
+    there as sent, so the next turn replays the prefix this one cached; the transcript
+    shows only what the operator typed. It is a parameter, not a ``PromptContextProvider``,
+    because a provider re-resolves from ``(caps, owner_id, conversation_id)`` and never
+    sees this request.
 
     ``command`` is the invocation behind that block (name and argument), written onto the
     user request so a regenerate rebuilds the block from the current template.
@@ -388,7 +397,7 @@ def build_chat_orchestrator(
         # defaults, the right record for a turn that stopped before it began.
         # `setup.turn_start` is one shared mutable object because an in-turn fold moves it
         # and `drive_turn` rewrites it in place.
-        setup = TurnSetup()
+        setup = TurnSetup(prompt_part=prompt_part)
         # Only a fresh prompt records a user request to stamp; a regenerate re-answers one
         # already stamped, and `prepare_turn` ignores the expansion's twin for the same reason.
         stamped = command if prompt is not None else None
@@ -406,7 +415,9 @@ def build_chat_orchestrator(
                 if turn:
                     return turn
             if isinstance(prompt, str) and prompt:
-                return [ModelRequest(parts=[UserPromptPart(prompt)])]
+                # As far as the prelude got: the context resolved so far rides along, so
+                # writing this back over a recorded prompt keeps what it held.
+                return [opening_request(setup, prompt)]
             return []
 
         def _flush_context() -> PersistContext:
@@ -472,6 +483,7 @@ def build_chat_orchestrator(
             attachment_ids=attachment_ids,
             file_refs=file_refs,
             turn_context=turn_context,
+            caller_context=context,
             vision=vision,
             binding=binding,
             prompt_context_providers=prompt_context_providers,
@@ -505,7 +517,8 @@ def build_chat_orchestrator(
                 run,
                 agent,
                 settings=settings,
-                prompt=setup.user_prompt,
+                # The opening request ends the replayed history (`prepare_turn`).
+                prompt=None,
                 message_history=setup.model_history,
                 announced=announced,
                 caps=capabilities,
@@ -520,6 +533,13 @@ def build_chat_orchestrator(
                 workspace_key=workspace_key,
                 max_requests=max_requests,
                 ledger_prompt_message_id=ledger_prompt_message_id,
+                operator_words=(
+                    operator_prompt
+                    if isinstance(operator_prompt, str)
+                    else prompt
+                    if operator_prompt
+                    else None
+                ),
             )
 
             if (
@@ -633,7 +653,7 @@ def build_resume_orchestrator(
     parked: ParkedTurn,
     decisions: Mapping[str, ToolApproved | ToolDenied | bool],
     *,
-    answers: dict[str, str] | None = None,
+    answers: Mapping[str, object] | None = None,
     capabilities: ServiceContainer = NO_CAPS,
     store: ConversationStore | None = None,
     disabled_tools: frozenset[str] = NO_DISABLED_TOOLS,
@@ -651,7 +671,7 @@ def build_resume_orchestrator(
         settings = await _tuned(capabilities, run.owner_id)
         # `calls` carries values, which Pydantic AI wraps in a `ToolReturn`, so the answer
         # lands in history as the call's own result.
-        results = DeferredToolResults(approvals=dict(decisions), calls=answers or {})
+        results = DeferredToolResults(approvals=dict(decisions), calls=dict(answers or {}))
 
         # A resumed turn gets fresh timeouts too (`RunRegistry.resume`), so it needs the
         # same flush-before-force-cancel hook.

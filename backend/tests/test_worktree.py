@@ -17,12 +17,15 @@ from pathlib import Path
 import pytest
 
 from core.exceptions import InvalidInputError
+from services.projects.fork import add_checkout_child
 from services.projects.repo import (
     WorktreeError,
     WorktreeState,
+    admin_dir,
     branch_for,
     child_branch_for,
     commit_worktree,
+    describe_changes,
     run_git,
 )
 from services.projects.worktree import WorktreeBusyError, WorktreeManager
@@ -455,7 +458,68 @@ class TestMissingDirectory:
             )
 
 
+class TestAWritableAdminDir:
+    async def test_a_rewritten_commondir_cannot_redirect_the_backends_git(self, tmp_path: Path):
+        root = await _repo(tmp_path)
+        state = await _manager(tmp_path).acquire(
+            project_id="p", root=root, base_ref="main", conversation_id="c1"
+        )
+        decoy = tmp_path / "decoy"
+        decoy.mkdir()
+        _ = (decoy / "config").write_text("[evil]\n\tmark = planted\n")
+        admin = admin_dir(root / ".git", state.path)
+        assert admin is not None
+        _ = (admin / "commondir").write_text(str(decoy))
+
+        _code, out, _err = await run_git(state.path, "config", "--get", "evil.mark", root=root)
+        _code, common, _err = await run_git(state.path, "rev-parse", "--git-common-dir", root=root)
+
+        assert out.strip() == ""
+        assert Path(common.strip()).resolve() == (root / ".git").resolve()
+
+
 class TestCommitWorktree:
+    async def test_the_message_names_the_files_it_commits(self, tmp_path: Path):
+        root = await _repo(tmp_path)
+        _ = (root / "hello.txt").write_text("changed\n")
+        _ = (root / "new.py").write_text("x = 1\n")
+
+        assert await commit_worktree(root, root=root) is True
+
+        _code, message, _err = await run_git(root, "log", "-1", "--format=%B", root=root)
+        subject, _, body = message.strip().partition("\n\n")
+        assert subject == "Agent changes: hello.txt, new.py"
+        assert body.splitlines() == ["Changed hello.txt", "Added new.py"]
+
+    def test_a_long_change_list_is_shortened_in_the_subject(self):
+        listing = "".join(f"M\0src/f{i}.py\0" for i in range(5))
+        subject, body = describe_changes("Agent changes", listing)
+        assert subject == "Agent changes: f0.py, f1.py, f2.py and 2 more"
+        assert len(body.splitlines()) == 5
+
+    async def test_a_non_ascii_name_reaches_the_message_as_written(self, tmp_path: Path):
+        root = await _repo(tmp_path)
+        _ = (root / "café.py").write_text("x = 1\n")
+
+        assert await commit_worktree(root, root=root) is True
+
+        _code, message, _err = await run_git(root, "log", "-1", "--format=%s", root=root)
+        assert message.strip() == "Agent changes: café.py"
+
+    def test_a_rename_is_described_by_where_it_landed(self):
+        subject, body = describe_changes("Agent changes", "R100\0old.py\0new.py\0")
+        assert (subject, body) == ("Agent changes: new.py", "Renamed new.py")
+
+    async def test_a_snapshot_that_cannot_stage_refuses_instead_of_committing_nothing(
+        self, tmp_path: Path
+    ):
+        root = await _repo(tmp_path)
+        _ = (root / "hello.txt").write_text("changed\n")
+        _ = (root / ".git" / "index.lock").write_text("")
+
+        with pytest.raises(WorktreeError):
+            _ = await commit_worktree(root, root=root)
+
     async def test_interpreter_caches_never_reach_a_commit(self, tmp_path: Path):
         root = await _repo(tmp_path)
         _ = (root / "hello.txt").write_text("changed\n")
@@ -481,3 +545,39 @@ class TestCommitWorktree:
 
         _code, status, _err = await run_git(root, "status", "--porcelain", root=root)
         assert status.strip() == ""
+
+
+async def test_a_checkout_child_carries_links_as_links_and_nothing_through_them(
+    tmp_path: Path,
+):
+    root = await _repo(tmp_path)
+    secret = tmp_path / "secret.txt"
+    _ = secret.write_text("the operator's key\n")
+    _ = (root / "hello.txt").write_text("edited\n")
+    _ = (root / "notes.md").write_text("untracked\n")
+    (root / "key").symlink_to(secret)
+    (root / "outside").symlink_to(tmp_path)
+    child = tmp_path / "child"
+
+    await add_checkout_child(root=root, child=child, branch="agent/child")
+
+    assert (child / "hello.txt").read_text() == "edited\n"
+    assert (child / "notes.md").read_text() == "untracked\n"
+    assert (child / "key").is_symlink() and str((child / "key").readlink()) == str(secret)
+    assert (child / "outside").is_symlink()
+
+
+async def test_a_committed_link_in_the_child_is_never_written_through(tmp_path: Path):
+    root = await _repo(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (root / "d").symlink_to(outside)
+    await _run(root, "git", "add", "d")
+    await _run(root, "git", "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-m", "d")
+    (root / "d").unlink()
+    (root / "d").mkdir()
+    _ = (root / "d" / "x").write_text("from the checkout\n")
+
+    await add_checkout_child(root=root, child=tmp_path / "child", branch="agent/child")
+
+    assert list(outside.iterdir()) == []

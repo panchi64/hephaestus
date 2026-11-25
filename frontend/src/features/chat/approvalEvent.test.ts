@@ -29,14 +29,14 @@ describe("an approval card from its event", () => {
     expect(card.explanation).toBe("Mails the report");
   });
 
-  test("the unconfined reason and missing args are carried and defaulted", () => {
+  test("the level's reason is carried and missing args defaulted", () => {
     const card = approvalFromEvent(
       event({
-        unconfined: "no fence",
+        auto_reason: "it changes your calendar",
         args: undefined as unknown as Record<string, unknown>,
       }),
     );
-    expect(card.unconfined).toBe("no fence");
+    expect(card.autoReason).toBe("it changes your calendar");
     expect(card.args).toEqual({});
   });
 });

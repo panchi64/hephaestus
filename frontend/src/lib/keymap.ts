@@ -86,9 +86,10 @@ function handleKeydown(e: KeyboardEvent): void {
   // engines give.
   if (e.isComposing || e.keyCode === 229) return;
   const combos = combosFor(e, isMac());
-  // A combo with no "+" carries no modifier — ignored while typing.
-  const isModifierless = !combos[0].includes("+");
-  if (isModifierless && isEditableTarget(e.target)) return;
+  // Without ⌘, Ctrl or Alt the key types a character (Shift only picks which one), so
+  // it is ignored while typing.
+  const typesText = !e.metaKey && !e.ctrlKey && !e.altKey;
+  if (typesText && isEditableTarget(e.target)) return;
 
   for (const entry of registry) {
     for (const binding of entry.bindings()) {
@@ -102,9 +103,9 @@ function handleKeydown(e: KeyboardEvent): void {
 }
 
 /** Registers a reactive list of bindings. First match, in registration order
- *  (across all `registerKeymap` callers, then within one caller's list), wins and
+ *  (across all `useKeymap` callers, then within one caller's list), wins and
  *  preventDefaults. Unregisters automatically on the calling owner's cleanup. */
-export function registerKeymap(bindings: () => KeyBinding[]): void {
+export function useKeymap(bindings: () => KeyBinding[]): void {
   const entry: KeymapEntry = { bindings };
   registry.push(entry);
 

@@ -31,30 +31,30 @@ from core.compaction_sections import (
     escape_headings,
     insert_section,
     is_checkpoint,
+    replace_section,
     section_body,
     section_key,
     strip_preamble,
     unescape_headings,
     without_fenced,
 )
+from core.parts import summary_of
 from core.text import CHARS_PER_TOKEN_PROSE, chars_to_tokens
 from core.untrusted import neutralize_tags
+from core.workspace_envelope import NOTE_TAG, read_envelope, without_context
 from prompts.compaction import (
     COMPACT_ANCHORS_SECTION,
     COMPACT_OPERATOR_SECTION,
     COMPACT_OPERATOR_TAG,
 )
 from services.chassis_tail import operator_content
-from services.conversation_view import flatten_content, strip_chassis_markers
-from services.notices import ENVELOPE_TAGS, notice_body
+from services.conversation_view import flatten_content
 
 _MESSAGE_TAG = COMPACT_OPERATOR_TAG
 _MESSAGE = re.compile(
     rf'<{_MESSAGE_TAG} at="(?P<at>[^"]*)">\n(?P<body>.*?)\n</{_MESSAGE_TAG}>', re.DOTALL
 )
 _DROPPED_NOTE = "Earlier operator messages are summarized under Operator requests."
-# Chassis-written user parts open with one of these; none of them is the operator typing.
-_CHASSIS_OPENERS = ("<workspace-note>", *(f"<{tag}" for tag in ENVELOPE_TAGS))
 
 
 @dataclass(frozen=True)
@@ -100,6 +100,11 @@ def operator_messages(messages: list[ModelMessage]) -> tuple[list[OperatorMessag
             continue
         if any(isinstance(part, ToolReturnPart) for part in message.parts):
             continue
+        if (summary := summary_of(message)) is not None:
+            body = section_body(without_fenced(summary.content or ""), COMPACT_OPERATOR_SECTION)
+            if body:
+                out.extend(_parse_messages(body))
+                dropped = dropped or _DROPPED_NOTE in body
         for part in message.parts:
             if not isinstance(part, UserPromptPart):
                 continue
@@ -110,26 +115,33 @@ def operator_messages(messages: list[ModelMessage]) -> tuple[list[OperatorMessag
                     out.extend(_parse_messages(body))
                     dropped = dropped or _DROPPED_NOTE in body
                 continue
-            if notice_body(text) is not None or text.startswith(_CHASSIS_OPENERS):
+            # A note can open a longer part (the compaction request, in every form).
+            if read_envelope(text) is not None or text.startswith(f"<{NOTE_TAG}>"):
                 continue
-            typed = without_fenced(strip_chassis_markers(text)).strip()
+            typed = without_fenced(without_context(text)).strip()
             if typed:
                 out.append(OperatorMessage(at=_stamp(part.timestamp), text=typed))
     return out, dropped
 
 
 def merge_operator_messages(
-    summary: str, messages: list[ModelMessage], *, budget_tokens: int
+    summary: str,
+    messages: list[ModelMessage],
+    *,
+    budget_tokens: int,
+    from_operator: bool = True,
 ) -> str:
     """The summary with its Operator messages section filled from ``messages``, newest
     first within ``budget_tokens``.
 
     Replaces a section the model wrote despite being told not to, and otherwise inserts it
-    at its roster position. A newest message that alone exceeds the budget keeps its head
-    and tail around a cut marker."""
-    found, dropped = operator_messages(messages)
+    at its roster position; with nothing to carry, or a thread whose user messages aren't
+    the operator's (``from_operator`` false, a spawned agent's), a section the model wrote
+    is emptied. A newest message that alone exceeds the budget keeps its head and tail
+    around a cut marker."""
+    found, dropped = operator_messages(messages) if from_operator else ([], False)
     if not found:
-        return summary
+        return replace_section(summary, COMPACT_OPERATOR_SECTION, "")
     kept = _within_budget(found, budget_tokens)
     dropped = dropped or len(kept) < len(found)
     blocks = [_render(message) for message in kept]
@@ -206,6 +218,10 @@ def _checkpoint_texts(messages: list[ModelMessage]) -> list[str]:
     for message in messages:
         if not isinstance(message, ModelRequest):
             continue
+        if (summary := summary_of(message)) is not None:
+            texts.append(without_fenced(summary.content or ""))
+            continue
+        # Legacy checkpoint: the summary sits in a plain user part.
         for part in message.parts:
             if isinstance(part, UserPromptPart):
                 text = flatten_content(part.content).strip()

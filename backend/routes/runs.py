@@ -6,7 +6,6 @@ Creating a Run is a feature concern (the chat and agent routes call
 
 from __future__ import annotations
 
-import contextlib
 import logging
 from datetime import datetime
 from typing import Annotated, Literal, NoReturn
@@ -16,11 +15,10 @@ from pydantic import BaseModel, Field
 from pydantic_ai import ToolApproved, ToolDenied
 
 from agent import AwaitingKind, ParkedTurn, awaiting_kind, build_resume_orchestrator
-from agent.approval_guards import guarded_approvals
-from agent.gating import EnvApproved, GrantApproved
+from agent.gating import GrantApproved
 from agent.recompose import RecomposeError, recompose
-from agent.turn import turn_deps
 from core.auth import via_api_token
+from core.diagnostics import render_denial, render_revision
 from routes import deps
 from runs import (
     AnsweredQuestionOut,
@@ -31,21 +29,25 @@ from runs import (
     parse_last_event_id,
     sse_response,
 )
-from runs.run import StopCause
+from runs.stop import StopCause
 from services.answers import (
     AnswerError,
+    answer_result,
     answered_questions,
     questions_of,
-    render_answer,
 )
-from services.approval_grants import covered_by_grant, grant_scopes, grantable
+from services.approval_grants import covered_by_grant, grantable
+from services.exits import is_once
 from services.plan_mode import PLAN_SUBMIT_TOOL
 from services.settings_store import get_inactivity_timeout
 from services.subagents import SubtreeStopper
-from tools.home_workspace import ENV_CHANGED, env_still_clears
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 logger = logging.getLogger(__name__)
+
+LAPSED_GRANT = render_denial(
+    "this call was not run: this tool's conversation auto-approval is no longer in effect"
+)
 
 
 def refusal_message(intent: str, written: str | None) -> str:
@@ -56,14 +58,16 @@ def refusal_message(intent: str, written: str | None) -> str:
     are quoted; the intent decides the framing.
     """
     if intent == "revise":
-        detail = f": {written}" if written else ", without saying what to change"
-        return (
-            f"The operator did not approve this and asked for a different version of it"
-            f"{detail}. Revise it and propose again — do not carry on as though it had "
-            "been approved, and do not abandon the work."
+        return render_revision(
+            "the operator sent this back with changes and wants a revised version of it"
+            + ("" if written else ", without saying what to change"),
+            operator_words=written,
+            hints=[
+                "revise it and propose again",
+                "do not carry on as though it had been approved, and do not abandon the work",
+            ],
         )
-    detail = f" {written}" if written else ""
-    return f"The operator denied this action.{detail}"
+    return render_denial("the operator denied this action", operator_words=written)
 
 
 class RunView(BaseModel):
@@ -187,9 +191,7 @@ async def cancel_run(
         # Before the cancel, so the run ending finds the inbox already held.
         inbox = registry.inbox(run.conversation_id, run.owner_id)
         held = (inbox, inbox.stop())
-    if run is not None and not run.is_terminal and run.stop_cause is None:
-        run.stop_cause = StopCause.operator
-    cancelled = await registry.cancel(run_id)
+    cancelled = await registry.cancel(run_id, cause=StopCause.operator)
     if not cancelled:
         if held is not None:
             held[0].undo_stop(held[1])
@@ -197,9 +199,6 @@ async def cancel_run(
         if run is None:
             raise HTTPException(status_code=404, detail="run not found")
         raise HTTPException(status_code=409, detail=f"run already {run.status.value}")
-    if run is not None and run.conversation_id:
-        # The saved turn's calls say what landed; this says the turn was cut short.
-        registry.inbox(run.conversation_id, run.owner_id).note_stop()
     stopper = deps.capabilities(request).get_optional(SubtreeStopper)
     if run is not None and run.conversation_id and stopper is not None:
         # The stopped agents' reports must not start a turn on the thread just stopped.
@@ -221,11 +220,9 @@ class ApprovalDecision(BaseModel):
     approved: bool
     message: str | None = None  # shown to the model on denial
     override_args: dict[str, object] | None = None  # replace args on approval
-    # "once" is this call only. "conversation" records a grant so the same act isn't
-    # re-prompted for the thread (for a command tool, that command, derived from the parked
-    # call). "conversation_tool" is the wider pick, the whole tool, offered separately
-    # because it says far more and the narrow one must stay the easy path.
-    scope: Literal["once", "conversation", "conversation_tool"] = "once"
+    # "once" is this call only. "conversation" records a grant on the tool, so it isn't
+    # re-prompted for the thread.
+    scope: Literal["once", "conversation"] = "once"
     # Read only when `approved` is False; both stop the call and differ only in what the
     # model is told. "revise" asks for a different version, which models often mishandle
     # as a bare refusal. Generic: any deferred call can be sent back, a submitted plan is
@@ -244,7 +241,8 @@ class QuestionReply(BaseModel):
 
 
 class QuestionAnswer(BaseModel):
-    """One parked ``ask_user`` call, answered; ``replies`` is positional, one per question."""
+    """One parked ``ask_user_question`` call, answered; ``replies`` is positional, one per
+    question, and the server keys each by its question's header."""
 
     tool_call_id: str
     replies: list[QuestionReply]
@@ -256,18 +254,11 @@ class ApprovalDecisions(BaseModel):
 
 
 class ApprovalOutcome(BaseModel):
-    """What settling the park did: the resume, and what became of the standing yeses.
-
-    A "for this conversation" opt-in on a command no scope could stand for records nothing
-    (`services/approval_grants.py`), so the response says what was written and which calls
-    could not be, rather than leaving a ticked box with no chip and no explanation.
-    """
+    """What settling the park did: the resume, and the tools granted for the conversation.
+    A once-only call's opt-in records nothing."""
 
     status: Literal["resuming"] = "resuming"
-    #: The scopes recorded, as their words (`[]` for a whole-tool grant).
-    granted: list[list[str]] = Field(default_factory=list)
-    #: Tool call ids whose conversation opt-in could not be scoped; the approval itself stands.
-    unscoped: list[str] = Field(default_factory=list)
+    granted: list[str] = Field(default_factory=list)
 
 
 def _refuse_decision(run_id: str, detail: str, *, cause: Exception | None = None) -> NoReturn:
@@ -311,27 +302,27 @@ async def approve_run(run_id: str, body: ApprovalDecisions, request: Request) ->
             ),
         )
 
-    # A guarded approval is the operator's alone, refused before anything below changes.
-    if parked.agent is None and any(d.override_args is not None for d in body.decisions):
-        # A restored park has no deps yet and the guard needs their home, so a token's
-        # request may recompose before the 403 (idempotent). Failure is reported below.
-        with contextlib.suppress(RecomposeError):
-            _ = await recompose(registry, run, parked)
-    guarded = await guarded_approvals(body.decisions, parked, deps.app_state(request).settings)
-    if guarded:
+    # A once-only approval is the operator's alone, and so is one that replaces the call's
+    # arguments: nothing re-reads what the replacement reaches (an address no one showed
+    # the conversation, say). Refused before anything below changes.
+    if any(
+        d.approved
+        and (d.override_args is not None or is_once(parked.requests.metadata.get(d.tool_call_id)))
+        for d in body.decisions
+    ):
         deps.require_operator(request)
 
-    # Rendered from the parked arguments, not client prose: the client names the options
-    # chosen and their text is read off the model's actual call, so transcript and model
-    # can't see different questions.
-    answers: dict[str, str] = {}
+    # Keyed by the parked call's headers, not anything the client sent: the client names the
+    # options chosen and they are checked against the model's actual call, so transcript
+    # and model can't see different questions.
+    answers: dict[str, dict[str, list[str]]] = {}
     # The same replies as structure for the client's card, built from the same inputs.
     announced: list[QuestionAnswered] = []
     for answer in body.answers:
         replies = [(r.selections, r.text) for r in answer.replies]
         questions = questions_of(asked[answer.tool_call_id])
         try:
-            answers[answer.tool_call_id] = render_answer(questions, replies)
+            answers[answer.tool_call_id] = answer_result(questions, replies)
         except AnswerError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         announced.append(
@@ -351,9 +342,8 @@ async def approve_run(run_id: str, body: ApprovalDecisions, request: Request) ->
         _ = run.emit(frame)
 
     grants = deps.approval_grants(request)
-    # Re-validate what a grant or the VM cleared: a grant revoked or lapsed while parked,
-    # or a VM that went down, gained hosts or a writable checkout, must not still auto-run
-    # its call. Every other settled call (a level's refusal, a Yolo allow) left nothing to
+    # Re-validate what a grant cleared: one revoked or lapsed while parked must not still
+    # run its call. Every other settled call (a level's refusal or allow) has nothing to
     # re-check.
     settled = parked.settled
     active = (
@@ -362,75 +352,38 @@ async def approve_run(run_id: str, body: ApprovalDecisions, request: Request) ->
         and any(isinstance(o, GrantApproved) for o in settled.values())
         else []
     )
-    # Built from the park's own facts, as the resumed turn builds its deps: a park restored
-    # after a restart, or a stateless run, carries no deps of its own.
-    parked_deps = turn_deps(
-        run,
-        caps=deps.capabilities(request),
-        conversation_id=parked.conversation_id,
-        binding=parked.binding,
-        workspace_key=parked.workspace_key,
-    )
     decisions: dict[str, ToolApproved | ToolDenied] = {}
     for call_id, outcome in settled.items():
         call = call_by_id.get(call_id)
         if isinstance(outcome, GrantApproved):
             covered = call is not None and covered_by_grant(
-                call.tool_name, call.args_as_dict(), active
+                call.tool_name, parked.requests.metadata.get(call_id), active
             )
             decisions[call_id] = (
                 ToolApproved()
                 if covered
-                else ToolDenied(
-                    message="This tool's conversation auto-approval is no longer in effect."
-                )
+                else ToolDenied(message=LAPSED_GRANT)
             )
-        elif isinstance(outcome, EnvApproved):
-            clear = call is not None and await env_still_clears(parked_deps, call.tool_name)
-            decisions[call_id] = ToolApproved() if clear else ToolDenied(message=ENV_CHANGED)
         else:
             decisions[call_id] = outcome
 
-    # New "allow for this conversation" grants chosen this batch, as (tool, command scope)
-    # rows. At the narrow width the scope is derived here from the call as it will
-    # run (the operator's override if any, since that is the act approved), never sent by the
-    # client, which could otherwise widen it. A command tool yields one grant per stage of
-    # its command line, none if unreadable (`services/approval_grants.py`); those ids go
-    # back in `unscoped`. The wider width names the tool, so it derives nothing and never
-    # appears there.
-    to_grant: list[tuple[str, tuple[str, ...]]] = []
-    unscoped: list[str] = []
+    # New "allow for this conversation" grants chosen this batch. A once-only call is
+    # approved but its opt-in is not honoured: the client was right to offer the choice.
+    to_grant: list[str] = []
     for decision in body.decisions:
         if decision.approved:
             decisions[decision.tool_call_id] = ToolApproved(override_args=decision.override_args)
             granted_call = call_by_id[decision.tool_call_id]
-            # A guarded or ungrantable call is approved but its scope is silently not honoured
-            # (not a 400, not `unscoped`): the client was right to offer the checkbox.
             if (
-                decision.scope != "once"
+                decision.scope == "conversation"
                 and parked.conversation_id is not None
-                and decision.tool_call_id not in guarded
                 and grantable(
                     granted_call.tool_name,
                     parked.requests.metadata.get(decision.tool_call_id),
                 )
+                and granted_call.tool_name not in to_grant
             ):
-                if decision.scope == "conversation_tool":
-                    # Nothing to derive: even an unreadable command is grantable at this width.
-                    scopes: list[tuple[str, ...]] | None = [()]
-                else:
-                    effective = (
-                        decision.override_args
-                        if decision.override_args is not None
-                        else granted_call.args_as_dict()
-                    )
-                    scopes = grant_scopes(granted_call.tool_name, effective)
-                    if scopes is None:
-                        unscoped.append(decision.tool_call_id)
-                for scope in scopes or ():
-                    row = (granted_call.tool_name, scope)
-                    if row not in to_grant:
-                        to_grant.append(row)
+                to_grant.append(granted_call.tool_name)
         else:
             decisions[decision.tool_call_id] = ToolDenied(
                 message=refusal_message(decision.intent, decision.message)
@@ -458,9 +411,9 @@ async def approve_run(run_id: str, body: ApprovalDecisions, request: Request) ->
     except RecomposeError as exc:
         reason = (
             f"This run could not be resumed after the restart ({exc}), "
-            + "so its pending calls were denied."
+            + "so its pending calls were not run."
         )
-        _ = await registry.block_parked(run_id, reason)
+        _ = await registry.block_parked(run_id, reason, cause=StopCause.restart)
         _refuse_decision(run_id, reason, cause=exc)
 
     # The park's deps hold the agent's own withheld tools; nothing else here re-derives them.
@@ -487,20 +440,14 @@ async def approve_run(run_id: str, body: ApprovalDecisions, request: Request) ->
     )
     # Recorded before resuming, which only schedules the turn: its inline grant check must
     # see them or a tool re-called in that turn would re-prompt. If the resume is refused,
-    # the new grants are rolled back so a dead run leaves no standing auto-approval.
-    #
-    # Only new ones are rolled back, hence reading existing scopes first: a call can park
-    # with one stage a held grant already covers (`ls | rm x` under a grant on `ls`), and
-    # approving refreshes that row, so a blanket rollback would delete a grant held before
-    # this card opened.
+    # the new grants are rolled back so a dead run leaves no standing auto-approval; only
+    # new ones, since approving refreshes a grant held before this card opened.
     conv_id = parked.conversation_id
-    already: set[tuple[str, tuple[str, ...]]] = set()
+    already: set[str] = set()
     if to_grant and conv_id is not None:
-        already = {
-            (g.tool_name, g.command_prefix) for g in await grants.list(deps.OPERATOR_ID, conv_id)
-        }
-        for tool_name, scope in to_grant:
-            _ = await grants.grant(deps.OPERATOR_ID, conv_id, tool_name, scope)
+        already = {g.tool_name for g in await grants.list(deps.OPERATOR_ID, conv_id)}
+        for tool_name in to_grant:
+            _ = await grants.grant(deps.OPERATOR_ID, conv_id, tool_name)
     # Resume runs under the operator's bounds, not registry defaults, or the setting would be
     # a half-truth on the only path approval-gated tools run on.
     settings_store = deps.settings_store(request)
@@ -513,12 +460,12 @@ async def approve_run(run_id: str, body: ApprovalDecisions, request: Request) ->
         is None
     ):
         if to_grant and conv_id is not None:
-            for tool_name, scope in to_grant:
-                if (tool_name, scope) not in already:
-                    await grants.revoke(deps.OPERATOR_ID, conv_id, tool_name, scope)
+            for tool_name in to_grant:
+                if tool_name not in already:
+                    await grants.revoke(deps.OPERATOR_ID, conv_id, tool_name)
         _refuse_decision(run_id, "Already decided: the run could not be resumed.")
     # Emitted after `resume` returns and before anything awaits, so these frames precede
     # every event the resumed turn produces; a refused resume announces nothing.
     for d in body.decisions:
         _ = run.emit(ApprovalDecided(tool_call_id=d.tool_call_id, approved=d.approved))
-    return ApprovalOutcome(granted=[list(scope) for _, scope in to_grant], unscoped=unscoped)
+    return ApprovalOutcome(granted=to_grant)

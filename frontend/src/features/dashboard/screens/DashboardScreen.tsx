@@ -184,7 +184,11 @@ export function DashboardScreen(): JSX.Element {
       </div>
 
       <div class="mt-8">
-        <ActivityLedger activity={activity()} onOpen={openThread} />
+        <ActivityLedger
+          activity={activity()}
+          loading={sessions() === undefined}
+          onOpen={openThread}
+        />
       </div>
 
       <div class="mt-8">

@@ -46,10 +46,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
-from pydantic_ai import ModelMessage, ModelRequest, UserPromptPart
+from pydantic_ai import ModelMessage, ModelRequest
 
+from core import parts
 from core.config import Settings, get_settings
-from prompts.compaction import COMPACT_CLOSE, COMPACT_PREAMBLE
+from core.untrusted import neutralize_tags
+from core.workspace_envelope import neutralized_tags
+from prompts.compaction import COMPACT_OPERATOR_TAG
 from runs.events import CompactionReason
 from runs.overhead import TurnOverhead
 from services.conversation_view import estimate_footprint, estimate_tokens
@@ -299,15 +302,11 @@ async def compact_conversation(
         return summary
     restored = await restore_after_fold(deps, cfg, plan.messages)
     # No await from here to `record_compaction`: the restore's running-agents read is the
-    # cutoff a sub-agent's report has to land on one side of.
-    # Labelled on the way in, not on the way out: the stored text is what both the model
-    # replays and the operator reads, and it needs to announce itself as a summary in both
-    # places. The same framed text rides the event, so the divider a live client draws and
-    # the one a reload draws are the same string.
-    labelled = f"{COMPACT_PREAMBLE}\n\n{summary}\n{COMPACT_CLOSE}"
+    # cutoff a sub-agent's report has to land on one side of. The same text rides the
+    # event, so the divider a live client draws and the one a reload draws are the same.
     message_id = store.record_compaction(
         conversation_id,
-        summary=labelled,
+        summary=summary,
         through_id=plan.through_id,
         expected_leaf_id=plan.expected_leaf_id,
         reason=reason,
@@ -319,7 +318,7 @@ async def compact_conversation(
         # checkpoint's carried delta is inside this fold, so a second fold inherits the
         # first's without special-casing.
         revealed_tools=revealed_tools(plan.messages),
-        restored=restored.part,
+        restored=restored.parts,
         restored_names=restored.names,
     )
     if message_id is None:
@@ -330,24 +329,20 @@ async def compact_conversation(
         return FoldFailed("leaf_moved")
     return CompactionOutcome(
         message_id=message_id,
-        summary=labelled,
+        summary=summary,
         messages_compacted=len(plan.messages),
         # Measured over the same two things the projection re-measures on a cold read —
-        # the folded messages, and the stored checkpoint text — so the live divider and
-        # the reloaded one report the same numbers.
+        # the folded messages, and the stored checkpoint — so the live divider and the
+        # reloaded one report the same numbers.
         tokens_before=estimate_tokens(plan.messages),
         tokens_after=estimate_tokens(
-            [ModelRequest(parts=[UserPromptPart(labelled), *_present(restored.part)])]
+            [ModelRequest(parts=[parts.summary(summary), *restored.parts])]
         ),
         after_message_id=plan.anchor_id,
         reason=reason,
         restored=tuple(restored.names),
         running_agents=restored.agents,
     )
-
-
-def _present(part: UserPromptPart | None) -> list[UserPromptPart]:
-    return [] if part is None else [part]
 
 
 async def summarize_history(
@@ -399,8 +394,14 @@ async def summarize_history(
         if operator_budget_tokens is not None
         else get_settings().compaction_operator_messages_tokens
     )
-    summary = merge_operator_messages(summary, messages, budget_tokens=budget)
-    # Fenced on the way out, because this text is stored as a user-shaped checkpoint the
-    # main model replays as its own memory: the one section that repeats what a page or a
-    # document said must stay marked as data.
-    return fence_tool_facts(summary)
+    # Only the carry below writes this section's tags: one the model wrote can't pass for
+    # the operator's words at the next fold.
+    summary = neutralize_tags(summary, (COMPACT_OPERATOR_TAG,))
+    # A spawned agent's opening message is its parent's brief, not the operator's words.
+    summary = merge_operator_messages(
+        summary, messages, budget_tokens=budget, from_operator=not deps.reports_to_parent
+    )
+    # Fenced on the way out, because the main model replays this as its own memory: the one
+    # section that repeats what a page or a document said must stay marked as data. Legacy
+    # envelopes in older turns are neutralised so a summary cannot forge one.
+    return neutralized_tags(fence_tool_facts(summary))

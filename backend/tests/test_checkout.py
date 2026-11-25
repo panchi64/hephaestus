@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from pydantic_ai import RunContext
+import pytest
+from pydantic_ai import RunContext, ToolFailed
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 
@@ -179,7 +180,8 @@ class TestOpeningAWorktree:
         root = await _repo(tmp_path / "project")
         switch = _FakeSwitch()
         ctx = _ctx(_caps(tmp_path, root, switch), project_id=None)
-        assert "not filed under a project" in await _open_worktree(ctx)
+        with pytest.raises(ToolFailed, match=r"error\[unavailable\].*not filed under a project"):
+            _ = await _open_worktree(ctx)
         assert switch.opened == []
         assert not ctx.deps.worktree
 
@@ -187,7 +189,8 @@ class TestOpeningAWorktree:
         root = await _repo(tmp_path / "project")
         switch = _FakeSwitch()
         ctx = _ctx(_caps(tmp_path, root, switch), conversation_id="child", workspace_key="conv-a")
-        assert "delegated" in await _open_worktree(ctx)
+        with pytest.raises(ToolFailed, match=r"error\[refused\]: a delegated agent"):
+            _ = await _open_worktree(ctx)
         assert switch.opened == []
 
     async def test_a_worktree_chat_is_told_so(self, tmp_path: Path):

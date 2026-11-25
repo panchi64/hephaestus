@@ -563,14 +563,14 @@ export function useChatViewport(
    * focus back where it already is costs nothing.
    */
   const toggleFullscreen = (): void => {
-    const held = hasFocus()
+    const initialFocus = hasFocus()
       ? (document.activeElement as HTMLElement | null)
       : null;
     patch({ fullscreen: !state().fullscreen });
-    if (held === null) return;
+    if (initialFocus === null) return;
     const restore = (): void => {
       if (hasFocus()) return;
-      (held.isConnected ? held : panelEl())?.focus();
+      (initialFocus.isConnected ? initialFocus : panelEl())?.focus();
     };
     restore();
     setTimeout(restore);

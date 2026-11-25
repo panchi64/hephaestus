@@ -23,7 +23,7 @@ import { join } from "node:path";
 import { ACCENT_DEFAULTS } from "./accents";
 
 const PORT = 39_882; // not 39_881 — boot.smoke.test.ts owns that one
-const ORIGIN = `http://localhost:${PORT}`;
+const ORIGIN = `http://127.0.0.1:${PORT}`;
 const FRONTEND_ROOT = join(import.meta.dir, "..", "..", "..");
 
 /** Deliberately nothing like any shipped accent, so a passing assertion cannot
@@ -55,15 +55,12 @@ async function waitFor(
 }
 
 beforeAll(async () => {
-  dev = Bun.spawn(
-    ["bun", "run", "dev", "--port", String(PORT), "--strictPort"],
-    {
-      cwd: FRONTEND_ROOT,
-      stdout: "pipe",
-      stderr: "pipe",
-      env: { ...process.env, BROWSER: "none" },
-    },
-  );
+  dev = Bun.spawn(["bun", "run", "dev", "--port", String(PORT)], {
+    cwd: FRONTEND_ROOT,
+    stdout: "pipe",
+    stderr: "pipe",
+    env: { ...process.env, BROWSER: "none" },
+  });
   await waitFor(
     "the dev server to serve",
     async () => (await fetch(ORIGIN)).ok,

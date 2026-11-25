@@ -1,11 +1,11 @@
 """Chat attachments — a file goes to the agent's computer, not into its context.
 
-A document the operator attaches is **staged into the conversation's sandbox** (``/work``)
-under ``attachments/`` and announced to the model as a short marker: filename, upload id,
-mime, size, and the path it lives at. The model then decides what to read and pages
-through the file itself with its files/code tools. Nothing of the file's *text* enters the
-prompt — a 300-page PDF costs the same handful of marker tokens as a one-line note, and
-the model reads only the parts it actually needs.
+A document the operator attaches is **staged into the conversation's session folder**
+(``~/session``) under ``attachments/`` and announced to the model as a short marker:
+filename, upload id, mime, size, and the path it lives at. The model then decides what to
+read and pages through the file itself with its files/code tools. Nothing of the file's
+*text* enters the prompt — a 300-page PDF costs the same handful of marker tokens as a
+one-line note, and the model reads only the parts it actually needs.
 
 The live turn and replayed history carry the same content, so the cached prefix survives
 the save. An **image** is handed to a vision model as pixels and kept inline (there is no
@@ -17,10 +17,8 @@ vault, a workspace that won't open). Pointing the model at a path that doesn't e
 be worse than a big prompt, so when staging fails the file's extracted text is handed over
 **inline and in full**, and the marker says exactly that instead of naming a path.
 
-**Staleness is announced, not hidden.** Sandbox sessions are per-conversation and
-recyclable: a thread replayed days later may find nothing at the staged path. The marker
-tells the model so, and names ``attachments_provision`` (re-stage by id, same path) and
-``corpus_retrieve`` (semantic search over the text) as the two ways back.
+The marker also names ``platform_search`` with ``files``, a search inside a long
+document's text by meaning.
 """
 
 from __future__ import annotations
@@ -33,7 +31,6 @@ from pydantic_ai.messages import UserContent
 
 from core.untrusted import wrap_untrusted
 from models.upload import UploadStatus
-from services.conversation_view import ATTACHMENTS_MARKER_OPEN
 from services.sandbox import stage_attachment
 from services.uploads import UploadStore, UploadView
 from services.workspace import RunWorkspace
@@ -52,8 +49,12 @@ class ResolvedAttachments:
     the uploads that actually resolved (foreign/deleted ids dropped), so only real
     attachments get stamped as chips."""
 
+    #: What rides the operator's message: an image for a vision model, a file's text when
+    #: it could not be staged.
     content: list[UserContent]
     ids: list[str]
+    #: The platform's listing of where each file is, "" for none.
+    listing: str = ""
 
 
 @dataclass(frozen=True)
@@ -123,10 +124,8 @@ async def resolve_attachments(
         elif path is None:
             # Not staged: the file's own content has to ride inline or the model has nothing.
             content.append(_inline_fallback(view))
-    marker = _marker(staged, workspace)
-    if marker:
-        content.append(marker)
-    return ResolvedAttachments(content=content, ids=resolved_ids)
+    listing = _listing(staged, workspace)
+    return ResolvedAttachments(content=content, ids=resolved_ids, listing=listing)
 
 
 def _stage(
@@ -167,34 +166,26 @@ def _inline_fallback(view: UploadView) -> str:
     )
 
 
-def _marker(staged: list[_Staged], workspace: RunWorkspace | None) -> str:
-    """The trusted block closing the attachment set — one line per file (name, id, mime,
-    size, and where it lives) plus how to act on it.
+def _listing(staged: list[_Staged], workspace: RunWorkspace | None) -> str:
+    """One line per file (name, id, mime, size, and where it lives) plus how to act on it.
 
-    Kept *outside* the untrusted wrapper: it is the chassis talking to the model about
-    where the operator's files are, not file content. It names the staleness recovery
-    explicitly because a replayed thread genuinely can find nothing at these paths."""
+    Not fenced as untrusted: it is the platform telling the model where the operator's files
+    are, not file content."""
     if not staged:
         return ""
     lines = [_line(item) for item in staged]
     body = "\n".join(lines)
-    # A worktree run's files sit in a git worktree that is not recycled and is not the
-    # model's own scratch space, so the recycling warning would be untrue there — and
-    # telling it these are throwaway paths in a directory it is about to commit from is
-    # exactly the wrong picture.
     where = (
-        "These paths live in this project's working tree, in a directory git ignores."
+        " These paths live in this project's working tree, in a directory git ignores."
         if workspace is not None and workspace.kind == "worktree"
-        else "These paths live on your computer, which is recycled between sessions."
+        else ""
     )
     guidance = (
         "Read a file from its path with the files_* tools — page through a large one "
-        f"rather than reading it whole. {where} If a read fails because the file is not "
-        "there, re-stage it with attachments_provision using the id above (it comes back "
-        "at the same path). To search a document's text semantically instead of reading "
-        "it, use corpus_retrieve with its id."
+        f"rather than reading it whole.{where} To search a long document's text by "
+        "meaning instead of reading it, use platform_search with `files` set to its id."
     )
-    return f"{ATTACHMENTS_MARKER_OPEN}\n{body}\n\n{guidance}]"
+    return f"Files the operator attached to this message:\n{body}\n\n{guidance}"
 
 
 def _line(item: _Staged) -> str:

@@ -21,6 +21,7 @@ import type {
   ComposerMenuGroup,
   ComposerMenuItem,
   ComposerTrigger,
+  PickMode,
 } from "~/ui";
 import { settled } from "~/lib/resource";
 import { useCommands } from "./data";
@@ -59,7 +60,7 @@ export interface ComposerCommands {
   /** Completion text for a command, null when the row acted immediately, or undefined
    *  when the row is no longer in the list (the catalog refetched under the menu) — the
    *  Composer then only dismisses, rather than clearing a draft nothing acted on. */
-  onPick: (item: ComposerMenuItem) => string | null | undefined;
+  onPick: (item: ComposerMenuItem, how: PickMode) => string | null | undefined;
   /** The command a draft names by typing it rather than picking it — an exact `/name`
    *  at its head — resolved to what a pick would have staged, or null. */
   resolveTyped: (text: string) => { command: Command; name: string } | null;
@@ -70,6 +71,8 @@ export interface ComposerCommands {
   consume: (text: string) => SendIntent;
   /** Drop a staged command — the operator edited the token away. */
   clear: () => void;
+  /** Every command on offer here, unranked; empty until the catalog has loaded. */
+  all: () => readonly Command[];
 }
 
 /** Row id: the qualified name, which is unique across the whole catalog by
@@ -171,7 +174,7 @@ export function createComposerCommands(
       setQuery(token?.trigger === "/" ? token.query : null);
     },
     resolveTyped: typed,
-    onPick: (item) => {
+    onPick: (item, how) => {
       const command = find(item.id);
       // Undefined, not null: null means "the row acted", and the Composer clears the
       // field on it. A row that vanished under the pointer did nothing, and the draft
@@ -179,15 +182,14 @@ export function createComposerCommands(
       if (!command) return undefined;
       const name = invocationName(command);
       if (command.kind === "action") {
-        const run = relay(command.actionId);
+        const run = how === "pick" ? relay(command.actionId) : undefined;
         if (run) {
           // Runs now and clears the field — there is no message to write.
           run();
           return null;
         }
-        // An action carrying an argument (the permission level) completes the token
-        // instead; the operator types the level and the send fires it. Staged, so the
-        // send knows this is not a message.
+        // Completed instead: an action carrying an argument (the permission level), or
+        // any action reached by Tab. Staged, so the send fires it rather than a message.
         setPending({ command, name });
         return name;
       }
@@ -218,8 +220,7 @@ export function createComposerCommands(
         if (staged.command.actionId === "permission-level" && argument) {
           actions.setPermissionLevel(argument);
         } else if (staged.command.actionId === "compact") {
-          // Only a *typed* `/compact` reaches here — a picked one ran on the pick and was
-          // never staged. Text after it is what the summary should keep.
+          // Text after it is what the summary should keep.
           actions.compact(argument || undefined);
         } else {
           relay(staged.command.actionId)?.();
@@ -231,5 +232,6 @@ export function createComposerCommands(
       return { kind: "message", command: { name: staged.name, argument } };
     },
     clear: () => setPending(null),
+    all: () => settled(catalog)?.commands ?? [],
   };
 }

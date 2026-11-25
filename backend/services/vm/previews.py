@@ -3,7 +3,8 @@
 One preview per conversation. Many dev servers listen on loopback only, which a published
 port cannot reach, so ``portfwd.py`` relays the machine's network address to the server's
 port. A machine that is reaped or restarted takes its preview with it; the token then
-reads as stopped.
+reads as stopped. The server gets its preview path as ``PREVIEW_BASE``, and as each
+``{base}`` in its argv, which also has the proxy keep that prefix on what it forwards.
 """
 
 from __future__ import annotations
@@ -15,10 +16,13 @@ import smol
 
 from core import net
 
+from .egress import EgressRules
 from .errors import VMError
-from .machines import GUEST_USER, ConversationMachines, MachineSpec
-from .preview import PreviewHandle
+from .guest import GUEST_USER
+from .machines import ConversationMachines
+from .preview import BASE_PLACEHOLDER, PreviewHandle, preview_path
 from .preview_tokens import PreviewTokens
+from .spec import MachineSpec
 
 #: The relay's port in the machine, which is the one published.
 _RELAY_PORT = 47100
@@ -36,20 +40,32 @@ class Previews:
         machines.on_end(self._ended)
 
     async def start(
-        self, key: str, spec: MachineSpec, *, working_dir: str, command: list[str], port: int
+        self,
+        key: str,
+        spec: MachineSpec,
+        *,
+        working_dir: str,
+        command: list[str],
+        port: int,
+        rules: EgressRules | None = None,
     ) -> PreviewHandle:
         """Run ``command`` in the conversation's machine, replacing its preview, and wait
         until it answers. Raises :class:`VMError` when it exits without serving."""
-        async with self._machines.use(key, spec, working_dir=working_dir):
+        async with self._machines.use(key, spec, working_dir=working_dir, rules=rules):
             machine = self._machines.machine(key)
             if machine is None:
                 raise VMError("the conversation's machine is gone")
             await self._stop_server(machine)
             self._tokens.drop(key)
             _ = self._live.pop(key, None)
+            token = secrets.token_urlsafe(32)
+            base = preview_path(token)
+            based = any(BASE_PLACEHOLDER in arg for arg in command)
+            command = [arg.replace(BASE_PLACEHOLDER, base) for arg in command]
             launch = (
                 f"mkdir -p {_RUN} && cd {shlex.quote(working_dir)} && "
-                + f"(setsid {shlex.join(command)} > {_RUN}/server.log 2>&1 < /dev/null & "
+                + f"(PREVIEW_BASE={shlex.quote(base)} setsid {shlex.join(command)} "
+                + f"> {_RUN}/server.log 2>&1 < /dev/null & "
                 + f"echo $! > {_RUN}/server.pid) && "
                 + f"(setsid python3 /opt/hephaestus/portfwd.py {_RELAY_PORT} {port} "
                 + f"> {_RUN}/relay.log 2>&1 < /dev/null & echo $! > {_RUN}/relay.pid)"
@@ -57,17 +73,18 @@ class Previews:
             _ = await _sh(machine, launch)
             host_port = await self._published(machine)
             serving = await net.await_http_ready(
-                f"http://127.0.0.1:{host_port}/", self._startup_timeout_s
+                f"http://127.0.0.1:{host_port}{base if based else '/'}", self._startup_timeout_s
             )
             if not serving and not await _alive(machine):
                 log = (await _sh(machine, f"tail -c {_LOG_TAIL_BYTES} {_RUN}/server.log")).strip()
                 detail = "the preview server exited without serving a request"
                 raise VMError(detail + (f"\n--- server logs ---\n{log}" if log else ""))
             handle = PreviewHandle(
-                token=secrets.token_urlsafe(32),
+                token=token,
                 host_port=host_port,
                 server_port=port,
                 command=tuple(command),
+                based=based,
             )
             self._tokens.index(handle.token, key)
             self._live[key] = handle

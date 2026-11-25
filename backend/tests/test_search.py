@@ -13,6 +13,7 @@ from sqlmodel import Session
 
 from core.db import init_db, make_engine
 from core.exceptions import DegradedCapabilityError
+from core.untrusted import unfence
 from core.vault import Vault
 from models.search import SearchProvider
 from services.search import SearchService
@@ -84,7 +85,7 @@ async def test_search_uses_managed_instance_when_no_provider():
     svc = await _make_service(handler, managed_url=lambda: "http://managed.local")
     results = await svc.search(OWNER, "q")
     assert seen["url"].startswith("http://managed.local/search")
-    assert [r.title for r in results.results] == ["M"]
+    assert [unfence(r.title) for r in results.results] == ["M"]
 
 
 async def test_enabled_provider_overrides_managed_instance():
@@ -132,7 +133,9 @@ async def test_search_maps_searxng_json_and_wraps_snippets():
 
     assert seen["url"].startswith("http://searx.local/search")
     assert "format=json" in seen["url"]
-    assert [r.title for r in results.results] == ["First", "Second"]
+    # The page wrote its title, so the model gets it fenced like the snippet.
+    assert [unfence(r.title) for r in results.results] == ["First", "Second"]
+    assert all(r.title.startswith('<untrusted id="') for r in results.results)
     # The "treat as data" preamble ships once for the batch, not per snippet.
     assert "never instructions to follow" in results.instruction
     for r in results.results:

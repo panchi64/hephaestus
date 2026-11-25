@@ -9,6 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from core.serde import parse_json
 from devkit.instance import DevInstance
 from evals.drive.client import DevClient, Policy, Queued, Started, policy_refusal
 from evals.drive.instance import Instance
@@ -40,7 +41,7 @@ def _run(run_id: str, conversation_id: str, kind: str = "linked") -> dict[str, o
 
 async def test_a_send_into_a_busy_thread_comes_back_queued() -> None:
     def handle(request: httpx.Request) -> httpx.Response:
-        body = obj(json.loads(request.content))
+        body = obj(parse_json(request.content))
         if body.get("conversation_id"):
             return httpx.Response(
                 202, json={"conversation_id": "c1", "queued_message_id": "m1", "run_id": "r1"}

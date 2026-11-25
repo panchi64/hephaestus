@@ -26,6 +26,11 @@ class PlatformSkills:
     ) -> None:
         self._settings: SettingsStore = settings
         self._skills: Callable[[], tuple[DiskSkill, ...]] = skills
+        self._listeners: list[Callable[[str], None]] = []
+
+    def on_change(self, listener: Callable[[str], None]) -> None:
+        """Call ``listener`` with the owner when one of the platform's skills is switched."""
+        self._listeners.append(listener)
 
     def all(self) -> tuple[DiskSkill, ...]:
         return self._skills()
@@ -53,3 +58,5 @@ class PlatformSkills:
         else:
             off.add(name)
         await self._settings.set(owner_id, DISABLED_KEY, json.dumps(sorted(off)))
+        for listener in self._listeners:
+            listener(owner_id)

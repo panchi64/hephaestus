@@ -129,8 +129,11 @@ export function toTool(dto: ToolCallDTO): ToolInvocation {
         : undefined,
     result: stringifyResult(dto.result),
     resultParts: toContentParts(dto.result_parts),
+    diff: dto.diff ?? undefined,
     error: dto.error ?? undefined,
     platform: dto.platform || undefined,
+    denied: dto.denied || undefined,
+    revised: dto.revised || undefined,
     images: toolImages(dto.images),
     // A backgrounded command is still a command run on the operator's machine, and it
     // renders as an ordinary card rather than as a terminal — so this is the only place

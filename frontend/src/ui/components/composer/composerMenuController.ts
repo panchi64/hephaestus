@@ -1,5 +1,5 @@
 import { createEffect, createSignal, type Accessor } from "solid-js";
-import type { ComposerMenuApi } from "./types";
+import type { ComposerMenuApi, PickMode } from "./types";
 import type { ComposerMenuGroup, ComposerMenuItem } from "./ComposerMenu";
 import { replaceToken, tokenAt, type ComposerToken } from "./composerToken";
 import { cursorStep } from "../listCursor";
@@ -28,7 +28,7 @@ export interface ComposerMenuController {
   /** Re-read the token under the caret — on input, caret moves and clicks. */
   sync: () => void;
   dismiss: () => void;
-  pick: (item: ComposerMenuItem) => void;
+  pick: (item: ComposerMenuItem, how?: PickMode) => void;
   /** The navigation keys, taken before the Composer's own rules. Returns whether the
    *  key was consumed. */
   onKey: (e: KeyboardEvent, composing: boolean) => boolean;
@@ -100,11 +100,11 @@ export function createComposerMenuController(
     deps.menu()?.onQuery(null);
   };
 
-  const pick = (item: ComposerMenuItem): void => {
+  const pick = (item: ComposerMenuItem, how: PickMode = "pick"): void => {
     const menu = deps.menu();
     const current = token();
     if (!menu || !current) return;
-    const insert = menu.onPick(item);
+    const insert = menu.onPick(item, how);
     if (insert === undefined) {
       // The row was gone by the time it was picked — the list moved under the key.
       // Nothing happened, so nothing about the draft changes; only the menu goes.
@@ -150,7 +150,7 @@ export function createComposerMenuController(
       const row = rows().find((item) => item.id === activeId());
       if (!row) return false;
       e.preventDefault();
-      pick(row);
+      pick(row, e.key === "Tab" ? "complete" : "pick");
       return true;
     }
     if (e.key === "Escape") {

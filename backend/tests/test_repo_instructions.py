@@ -10,6 +10,7 @@ keep the ones about the monorepo.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from pydantic_ai import RunContext
@@ -21,9 +22,9 @@ from pydantic_ai_harness.repo_context._loader import ContextFile
 from core.envelopes import BRIEF_KEY
 from runs import Run, RunStream
 from services.home.backend import Mount
-from services.home.paths import SCRATCH, Place
+from services.home.paths import SESSION, Place
 from services.home.table import RunHome
-from tools.briefing import with_brief, with_brief_payload
+from tools.briefing import project_instructions, with_brief, with_brief_payload
 from tools.deps import RunDeps
 from tools.repo_instructions import (
     INSTRUCTIONS_BYTE_BUDGET,
@@ -32,6 +33,10 @@ from tools.repo_instructions import (
 )
 
 API = Place("projects", "api")
+
+
+def _unnonced(text: object) -> str:
+    return re.sub(r'id="[0-9a-f]+"', 'id=""', str(text))
 
 
 def _file(name: str, content: str) -> ContextFile:
@@ -79,6 +84,21 @@ async def test_a_repos_own_file_is_rendered_whole_when_it_is_a_sane_size(tmp_pat
     assert 'path="CLAUDE.md"' in text  # labelled relative to the project root
 
 
+async def test_a_link_to_a_sibling_loads_once_and_a_link_out_never(tmp_path: Path):
+    project = tmp_path / "p"
+    project.mkdir()
+    _ = (project / "AGENTS.md").write_text("Use bun.\n")
+    (project / "CLAUDE.md").symlink_to("AGENTS.md")
+    assert (await repo_instruction_text(project)).count("Use bun.") == 1
+
+    secret = tmp_path / "secret.md"
+    _ = secret.write_text("host only\n")
+    (project / "AGENTS.md").unlink()
+    (project / "CLAUDE.md").unlink()
+    (project / "CLAUDE.md").symlink_to(secret)
+    assert await repo_instruction_text(project) == ""
+
+
 async def test_an_oversized_file_cannot_swallow_the_window(tmp_path: Path):
     _ = (tmp_path / "CLAUDE.md").write_text("x" * (INSTRUCTIONS_BYTE_BUDGET * 3))
 
@@ -100,8 +120,8 @@ def test_the_budget_is_sized_against_a_small_window_not_a_large_one():
 
 def _home(project: Path, scratch: Path) -> RunHome:
     return RunHome(
-        mounts=(Mount(SCRATCH, scratch, writable=True), Mount(API, project, writable=True)),
-        default=SCRATCH,
+        mounts=(Mount(SESSION, scratch, writable=True), Mount(API, project, writable=True)),
+        default=SESSION,
         key="conv-1",
     )
 
@@ -128,7 +148,7 @@ async def test_the_first_result_in_a_project_carries_its_instructions(tmp_path: 
     # Once a run, however many calls it makes there.
     assert await with_brief(ctx, home, [API], "again") == "again"
     # A scratch result carries nothing.
-    assert await with_brief(_ctx(), home, [SCRATCH], "x") == "x"
+    assert await with_brief(_ctx(), home, [SESSION], "x") == "x"
 
 
 async def test_a_brief_still_in_the_history_is_not_handed_over_again(tmp_path: Path):
@@ -150,4 +170,54 @@ async def test_a_brief_still_in_the_history_is_not_handed_over_again(tmp_path: P
     # fold has taken it out of the history, the next touch hands it over again.
     assert await with_brief_payload(_ctx(replayed), home, [API], {"ok": True}) == {"ok": True}
     again = await with_brief_payload(_ctx(), home, [API], {"ok": True})
-    assert again[BRIEF_KEY] == brief
+    # Each fence has its own id; the brief is otherwise the same.
+    assert _unnonced(again[BRIEF_KEY]) == _unnonced(brief)
+
+
+# --- the thread's own project: the operator's instructions ----------------------------
+
+
+def _own_ctx(home: RunHome, project_id: str | None) -> RunContext[RunDeps]:
+    ctx = _ctx()
+    ctx.deps.project_id = project_id
+    ctx.deps.home = home
+    return ctx
+
+
+def _own_home(project: Path, other: Path, scratch: Path) -> RunHome:
+    return RunHome(
+        mounts=(
+            Mount(SESSION, scratch, writable=True),
+            Mount(API, project, writable=True, project_id="p-api"),
+            Mount(Place("projects", "web"), other, writable=True, project_id="p-web"),
+        ),
+        default=API,
+        key="conv-1",
+    )
+
+
+async def test_the_threads_own_project_instructions_are_the_operators(tmp_path: Path):
+    project, other = tmp_path / "api", tmp_path / "web"
+    project.mkdir()
+    other.mkdir()
+    _ = (project / "CLAUDE.md").write_text("Run the tests with `make check`.\n")
+    _ = (other / "AGENTS.md").write_text("Deploy with `make ship`.\n")
+    home = _own_home(project, other, tmp_path / "scratch")
+    ctx = _own_ctx(home, "p-api")
+
+    block = await project_instructions(ctx)
+    assert "make check" in block and "The operator's instructions" in block
+    # Never handed over again as material in a tool result.
+    assert await with_brief(ctx, home, [API], "file contents") == "file contents"
+    # Another project's files still arrive as data.
+    other_brief = await with_brief(ctx, home, [Place("projects", "web")], "x")
+    assert isinstance(other_brief, str) and "make ship" in other_brief
+
+
+async def test_a_thread_outside_a_project_has_no_instruction_block(tmp_path: Path):
+    project = tmp_path / "api"
+    project.mkdir()
+    _ = (project / "CLAUDE.md").write_text("Run the tests with `make check`.\n")
+    home = _own_home(project, tmp_path / "web", tmp_path / "scratch")
+    assert await project_instructions(_own_ctx(home, None)) == ""
+    assert await project_instructions(_own_ctx(home, "p-other")) == ""

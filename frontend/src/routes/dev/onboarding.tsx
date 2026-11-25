@@ -1,4 +1,5 @@
 import { createSignal, For, onCleanup, Show, type JSX } from "solid-js";
+import { DEV } from "~/lib/config";
 import { refresh } from "~/lib/stores/session";
 import { OnboardingGate } from "~/features/onboarding";
 import { installFakeBackend } from "~/dev/onboarding/fakeBackend";
@@ -24,8 +25,14 @@ import { Text } from "~/ui";
  * it has a key. State lives in the page, so a reload starts the scenario over.
  */
 export default function OnboardingBench(): JSX.Element {
-  if (!import.meta.env.DEV) return <div>the onboarding bench is dev-only</div>;
+  return (
+    <Show when={DEV} fallback={<div>the onboarding bench is dev-only</div>}>
+      <OnboardingBenchPage />
+    </Show>
+  );
+}
 
+function OnboardingBenchPage(): JSX.Element {
   const params = new URLSearchParams(window.location.search);
   const scenario = scenarioById(params.get("scenario"));
   // Installed during setup, before any child creates a resource that would fetch.

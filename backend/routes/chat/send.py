@@ -12,6 +12,7 @@ from dataclasses import replace
 
 from fastapi import APIRouter, HTTPException, Request
 
+from agent.injections import LEDGER
 from core.exceptions import NotFoundError
 from models.notification import NotificationKind
 from routes import deps
@@ -77,7 +78,9 @@ async def _validate_attachments(request: Request, attachment_ids: list[str]) -> 
             raise HTTPException(status_code=404, detail=f"attachment {upload_id!r} not found")
 
 
-def _enqueue(registry: RunRegistry, conversation_id: str, body: ChatCreate) -> ChatQueued:
+def _enqueue(
+    registry: RunRegistry, conversation_id: str, body: ChatCreate, plugin: str | None
+) -> ChatQueued:
     """Queue a send into a busy conversation's inbox; never refused. A plain message joins
     the running turn at its next model request; one with attachments, file references or a
     command waits to open its own turn through the prelude. Synchronous, so nothing drains
@@ -85,7 +88,8 @@ def _enqueue(registry: RunRegistry, conversation_id: str, body: ChatCreate) -> C
 
     A command is queued unexpanded, since the operator can edit a queued message and an
     expansion would be text they never wrote. A turn item keeps its picked model, level and
-    agent."""
+    agent. A ``plugin``'s post travels as the operator's, which they allowed, with the
+    plugin as its sender so it reaches the model as the plugin's words."""
     payload = (
         TurnPayload(
             attachment_ids=tuple(body.attachment_ids),
@@ -102,9 +106,14 @@ def _enqueue(registry: RunRegistry, conversation_id: str, body: ChatCreate) -> C
     )
     inbox = registry.inbox(conversation_id, OPERATOR_ID)
     # After a Stop the operator's new word leads what waited behind the Stop.
-    message = inbox.enqueue(body.prompt, payload=payload, ahead=inbox.waiting_for_operator)
+    operators = plugin is None
+    message = inbox.enqueue(
+        body.prompt, payload=payload, sender=plugin, ahead=operators and inbox.waiting_for_operator
+    )
     # The operator acting again clears a Stop's hold, or this would wait forever behind it.
-    inbox.resume()
+    # A plugin's post is not the operator acting, even one they always allow.
+    if operators:
+        inbox.resume()
     run = registry.active_run_for(conversation_id, OPERATOR_ID)
     return ChatQueued(
         run_id=run.id if run is not None else None,
@@ -114,11 +123,15 @@ def _enqueue(registry: RunRegistry, conversation_id: str, body: ChatCreate) -> C
 
 
 async def _queued_after_losing(
-    request: Request, registry: RunRegistry, conversation_id: str, body: ChatCreate
+    request: Request,
+    registry: RunRegistry,
+    conversation_id: str,
+    body: ChatCreate,
+    plugin: str | None,
 ) -> ChatQueued:
     """A turn started on the thread under this send's claim, so the send joins its inbox
     instead of being refused."""
-    queued = _enqueue(registry, conversation_id, body)
+    queued = _enqueue(registry, conversation_id, body, plugin)
     await _retire_stop_marker(deps.store(request), conversation_id, body)
     return queued
 
@@ -156,6 +169,16 @@ async def _validate_new_thread_binding(request: Request, body: ChatCreate) -> No
 
 @router.post("", status_code=202, response_model=ChatCreated | ChatQueued)
 async def create_chat(body: ChatCreate, request: Request) -> ChatCreated | ChatQueued:
+    return await send_chat(body, request)
+
+
+async def send_chat(
+    body: ChatCreate, request: Request, *, plugin: str | None = None
+) -> ChatCreated | ChatQueued:
+    """Start a turn on ``body``, or queue it behind the thread's running one.
+
+    ``plugin`` names the plugin window that posted it, which the operator allowed; the
+    route never sets it, so no API client can claim a post is a plugin's."""
     if not body.prompt.strip() and not body.attachment_ids:
         raise HTTPException(status_code=422, detail="prompt must not be empty")
     await _validate_attachments(request, body.attachment_ids)
@@ -198,6 +221,8 @@ async def create_chat(body: ChatCreate, request: Request) -> ChatCreated | ChatQ
 
     if body.conversation_id is not None:
         conversation_id = body.conversation_id
+        if body.reshow_context:
+            LEDGER.forget(conversation_id)
     else:
         conversation_id = await store.create_conversation(
             OPERATOR_ID,
@@ -214,10 +239,13 @@ async def create_chat(body: ChatCreate, request: Request) -> ChatCreated | ChatQ
     #
     # A busy conversation queues the send into the inbox; whatever holds the thread takes it next.
     registry = deps.registry(request)
+    if plugin is not None and registry.inbox(conversation_id, OPERATOR_ID).waiting_for_operator:
+        # After a Stop nothing flows until the operator acts; a plugin's post waits too.
+        return _enqueue(registry, conversation_id, body, plugin)
     try:
         registry.claim(conversation_id, OPERATOR_ID)
     except ConversationBusyError:
-        return await _queued_after_losing(request, registry, conversation_id, body)
+        return await _queued_after_losing(request, registry, conversation_id, body, plugin)
     try:
         # Written before `submit_turn` reads the binding so this send runs at its level and
         # the next inherits it. After the claim on purpose: a send that only queues gets no
@@ -239,6 +267,7 @@ async def create_chat(body: ChatCreate, request: Request) -> ChatCreated | ChatQ
                 file_refs=body.file_refs,
                 command=body.command.recorded() if body.command else None,
                 ephemeral=body.ephemeral,
+                plugin=plugin,
             )
         except (ConversationBusyError, HTTPException) as exc:
             if isinstance(exc, HTTPException) and (
@@ -253,12 +282,13 @@ async def create_chat(body: ChatCreate, request: Request) -> ChatCreated | ChatQ
                 await store.set_agent_name(conversation_id, stored.agent_name)
             if stored is not None and body.effort is not None:
                 await store.set_effort(conversation_id, stored.effort)
-            return await _queued_after_losing(request, registry, conversation_id, body)
+            return await _queued_after_losing(request, registry, conversation_id, body, plugin)
         # Only once submitted: a rejected send leaves the unfinished turn, so it keeps the
         # marker. The claim doesn't settle that; `submit` has its own check, and a race it
         # catches becomes a 409 from in here.
         await _retire_stop_marker(store, conversation_id, body)
-        _resumed(request, conversation_id)
+        if plugin is None:
+            _resumed(request, conversation_id)
         return created
     finally:
         deps.release_conversation(request, conversation_id)
@@ -271,8 +301,8 @@ async def regenerate(body: RegenerateCreate, request: Request) -> ChatCreated:
     regenerates with a different model.
 
     A slash-command turn is re-answered with the command expanded again against what its
-    name resolves to now; the fresh expansion replaces the stored one in the prompt's
-    chassis tail (``agent.history.with_tail_context``)."""
+    name resolves to now; the fresh expansion replaces the stored one in the replayed
+    request (``agent.history.with_turn_context``)."""
     store = deps.store(request)
     if not await store.exists(body.conversation_id, OPERATOR_ID):
         raise HTTPException(status_code=404, detail="conversation not found")
@@ -296,6 +326,8 @@ async def regenerate(body: RegenerateCreate, request: Request) -> ChatCreated:
             )
         if not await store.regenerate_point(body.conversation_id, body.message_id):
             raise HTTPException(status_code=404, detail="message not found")
+        # The turn that showed the standing blocks may be the one just set aside.
+        LEDGER.forget(body.conversation_id)
         created = await submit_turn(
             request,
             prompt=None,
@@ -348,6 +380,7 @@ async def edit(body: EditCreate, request: Request) -> ChatCreated:
             )
         if not await store.edit_point(body.conversation_id, body.message_id):
             raise HTTPException(status_code=404, detail="message not found")
+        LEDGER.forget(body.conversation_id)
         created = await submit_turn(
             request,
             prompt=body.prompt,

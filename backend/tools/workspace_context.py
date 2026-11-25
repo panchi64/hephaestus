@@ -1,7 +1,7 @@
 """What the agent already has on disk, told to it once per turn.
 
-The model's own file tools report only the call they just made — `code_execute`
-returns two streams, `files_write_file` returns a byte count — and nothing has ever
+The model's own file tools report only the call they just made — a shell command
+returns its output, `files_write_file` returns a byte count — and nothing has ever
 put the *state* of the workspace in front of it. So knowing what it had already built
 depended entirely on the tool calls still being in the replayed history, and a
 compaction (`agent/summarize.py`) replaces that stretch with a summary. Past the fold,
@@ -30,9 +30,10 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
+from services.home.paths import SESSION
 from services.home.scratch import ScratchDirs
 from services.sandbox.walk import excluded, walk_files
-from services.workspace import SANDBOX_MOUNT, scratch_key
+from services.workspace import scratch_key
 
 from .deps import PromptContextRequest
 
@@ -43,13 +44,13 @@ from .deps import PromptContextRequest
 # written and writes it again, which is the exact failure this block exists to prevent.
 # So the second wording is used whenever anything was capped or pruned.
 _PREAMBLE_WHOLE = (
-    "Files already in your scratch, read from disk just now. This is the whole of it "
+    "Files already in your session folder, read from disk just now. This is the whole of it "
     "— work you did earlier in this conversation is here, including work from before "
     "anything you can still see in the history above. Read a file before assuming what "
     "is in it, and do not rebuild something that is already listed."
 )
 _PREAMBLE_PARTIAL = (
-    "Files already in your scratch, read from disk just now. This is a sample, not "
+    "Files already in your session folder, read from disk just now. This is a sample, not "
     "the whole of it — work you did earlier in this conversation is here, including "
     "work from before anything you can still see in the history above. List a "
     "directory before concluding a file is missing, and do not rebuild something that "
@@ -122,7 +123,7 @@ def _listing(root: Path, excludes: tuple[str, ...]) -> tuple[str, bool]:
     entries.sort(key=lambda e: e[0], reverse=True)
     kept = entries[:MAX_ENTRIES]
     lines = [
-        f"{SANDBOX_MOUNT}/{rel}  {_human(size)}"
+        f"{SESSION.path}/{rel}  {_human(size)}"
         for _mtime, rel, size in sorted(kept, key=lambda e: e[1])
     ]
     if total > len(kept) or scan_capped:
@@ -156,10 +157,10 @@ def _also_present(root: Path, excludes: tuple[str, ...]) -> str:
 
 
 async def workspace_context(req: PromptContextRequest) -> str:
-    """This conversation's scratch files, for the tail of this turn's prompt.
+    """This conversation's session files, for the tail of this turn's prompt.
 
     Empty — no block at all — in the two cases where it would be noise: a thread that has
-    never put a file in its scratch, and one whose sandbox is unavailable. That is the
+    never put a file in its session folder, and one whose sandbox is unavailable. That is the
     same discipline `tasks_context` follows for an empty task list: a heading over nothing
     is a heading the model has to read. A project is never listed: it is the operator's
     repository, with git to say what is in it.

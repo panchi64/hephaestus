@@ -321,32 +321,56 @@ source = "services.subagents.report.FINDINGS_INSTRUCTION"
 kind = "fact"
 
 [[boundary]]
-id = "B-248"
-text = "It is not from the operator, and it changes the task you were given — take it as amending your brief, and prefer it where the two disagree."
-source = "services.subagents.report._DIRECTION_PREAMBLE"
-kind = "fact"
-
-[[boundary]]
-id = "B-249"
-text = "Nothing reads a reply here: carry on with the work and report as usual."
-source = "services.subagents.report._DIRECTION_PREAMBLE"
-kind = "fact"
-
-[[boundary]]
-id = "B-250"
-text = "It is not from the operator."
-source = "services.subagents.report._MESSAGE_PREAMBLE"
-kind = "fact"
-
-[[boundary]]
 id = "B-251"
-text = "From the forge, not from the operator: a sub-agent you launched has reported back, and the operator has not seen this report and is not waiting on a reply to it."
-source = "services.subagents.report._REPORT_PREAMBLE"
+text = "a sub-agent you launched has reported back, and the operator has not seen this report and is not waiting on a reply to it."
+source = "services.subagents.report._REPORT_ABOUT"
+kind = "fact"
+
+[[boundary]]
+id = "B-562"
+text = "From the workspace, not from the operator:"
+source = "core.workspace_envelope.OPENER"
+kind = "fact"
+
+[[boundary]]
+id = "B-565"
+text = "The operator has not seen this; your corrected reply goes to them."
+source = "core.parts.REPLY_CHECK_NOTE"
+kind = "fact"
+
+[[boundary]]
+id = "B-756"
+text = "The operator has not seen the {frame} and is not waiting on a reply to it."
+source = "core.parts.NOTICE_NOTE"
+kind = "fact"
+
+[[boundary]]
+id = "B-757"
+text = "The operator has not seen it and is not waiting on a reply to it."
+source = "core.parts.SUBAGENT_REPORT_NOTE"
+kind = "fact"
+
+[[boundary]]
+id = "B-758"
+text = "The platform attached the {frame} to this turn's message: state, not a request, and whoever sent the message did not write it."
+source = "core.parts.TURN_CONTEXT_NOTE"
+kind = "fact"
+
+[[boundary]]
+id = "B-566"
+text = "Read one with files_read_file when you need it — they were named to point you at the work, not to be summarised back."
+source = "agent.file_refs._GUIDANCE"
+kind = "fact"
+
+[[boundary]]
+id = "B-567"
+text = "Nothing here has been read for you."
+source = "agent.file_refs._GUIDANCE"
 kind = "fact"
 
 [[boundary]]
 id = "B-252"
-text = "Nothing you change reaches anyone else's files: your scratch is shared with that agent, but the project you change only in your worktree."
+text = "Nothing you change reaches anyone else's files: your session folder is shared with that agent, but the project you change only in your worktree."
 source = "workspace.isolated"
 kind = "fact"
 
@@ -371,6 +395,12 @@ kind = "fact"
 
 [[boundary]]
 id = "B-256"
-text = "It may or may not have taken effect, so look before doing it again."
+text = "error: stopped by {stopped_by} before this call reported back cause: it may or may not have taken effect help: look before doing it again"
 source = "agent.history.UNFINISHED_CALL"
+kind = "fact"
+
+[[boundary]]
+id = "B-561"
+text = "the script stopped at this failure because it did not catch it, so its other results were not returned; catch a tool's failure with try/except to keep them"
+source = "agent.code_mode.UNCAUGHT_NOTE"
 kind = "fact"

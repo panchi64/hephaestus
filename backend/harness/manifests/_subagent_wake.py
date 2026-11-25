@@ -19,6 +19,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import uuid4
 
+from core.diagnostics import plain_error
 from core.exceptions import NotFoundError
 from core.fork import MergeReport
 from core.text import elide_middle
@@ -28,7 +29,7 @@ from models.subagent import SubagentRecord
 from runs import QueuedMessage, Run, RunRegistry, RunStatus
 from runs.events import MessageSource, now_utc
 from runs.lanes import is_attended, is_chat_turn
-from runs.run import StopCause
+from runs.stop import StopCause, stopped_phrase
 from services.conversations import ConversationStore
 from services.home.paths import Place
 from services.home.table import child_worktree_name
@@ -51,7 +52,6 @@ __all__ = [
     "WAKE_KIND",
     "SubagentWake",
     "report_text",
-    "stopped_phrase",
 ]
 
 #: How many stop causes are remembered, by agent thread, for a later refusal to name.
@@ -235,6 +235,10 @@ class SubagentWake:
         False when the turn could not open, leaving the report to the caller."""
         conversation_id = row.child_conversation_id
         reason = run.detail or (outcome.cause.value if outcome.cause else "a limit")
+        # The grace note says how the turn ended and what to do now; the generic stop
+        # notice would add "check what they did before redoing them" to "don't continue".
+        inbox = self._runs.inbox(conversation_id, row.owner_id)
+        stop = inbox.take_stop()
         # Not queued: a wake that took the inbox first would open on it as an ordinary turn.
         note = QueuedMessage(
             id=uuid4().hex,
@@ -247,6 +251,9 @@ class SubagentWake:
         if await self._dispatcher.open_report_turn(row.owner_id, conversation_id, note):
             return True
         _ = self._graced.pop(conversation_id, None)
+        if stop is not None:
+            # The agent's next turn, whenever it comes, is the first to hear of the stop.
+            inbox.note_stop(stop.cause, stop.detail)
         return False
 
     async def _outcome(self, run: Run, conversation_id: str) -> _Outcome:
@@ -265,7 +272,9 @@ class SubagentWake:
                 # The operator talked to it in its own thread; its answer is the report.
                 return _Outcome("done", answer or "(it answered with nothing)", None)
             return _Outcome("failed", answer, NO_REPORT)
-        reason = run.error or run.detail or run.status.value
+        reason = stopped_phrase(run.stop_cause)
+        if run.error or run.detail:
+            reason += f": {plain_error(run.error or run.detail or '').removeprefix('stopped: ')}"
         return _Outcome(
             status_of(run), answer, f"it did not finish: {reason}", cause=run.stop_cause
         )
@@ -350,7 +359,8 @@ def status_of(run: Run) -> str:
     if run.status is RunStatus.cancelled:
         return "cancelled"
     # A run a limit ended is unfinished work the parent can continue, not a failure.
-    return "blocked" if run.status is RunStatus.blocked and run.stop_cause else "failed"
+    recoverable = run.stop_cause in _LIMIT_LABELS
+    return "blocked" if run.status is RunStatus.blocked and recoverable else "failed"
 
 
 def _after_report_turn(outcome: _Outcome, cut_short: _Outcome, *, filed: bool) -> _Outcome:
@@ -371,22 +381,11 @@ def _stored_status(outcome: _Outcome) -> str:
     return outcome.status
 
 
-def stopped_phrase(cause: StopCause | None) -> str:
-    """How a stopped agent is described: who stopped it, when that is known."""
-    match cause:
-        case StopCause.operator:
-            return "stopped by the operator"
-        case StopCause.parent:
-            return "stopped by its parent"
-        case _:
-            return "stopped"
-
-
 _LIMIT_LABELS = {StopCause.time_limit: "stalled", StopCause.turn_limit: "turn limit"}
 
 
 def _status_label(status: str, cause: StopCause | None) -> str:
-    if status == "cancelled" and cause in (StopCause.operator, StopCause.parent):
+    if status == "cancelled" and cause is not None:
         return f"cancelled ({stopped_phrase(cause)})"
     limit = _LIMIT_LABELS.get(cause) if cause is not None else None
     if status == "blocked" and limit is not None:
@@ -401,7 +400,7 @@ def _preview(summary: str, handle: str, limit: int) -> str:
         return summary
     return (
         f"{shown}\n\n"
-        + f"This report is long: read the full report with `agents_read {handle}`, "
+        + f"This report is long: read the full report with `agents_list` (name `{handle}`), "
         + "passing each page's `next_start` as `start` for the next."
     )
 

@@ -1,145 +1,79 @@
-"""The `shell` category: commands in the conversation's VM, and one fenced escape to the host.
+"""The `shell` category: commands in the conversation's VM, and widening what it reaches.
 
 ``run_command``, ``start_command``, ``check_command`` and ``stop_command`` are the harness
 ``Shell`` acting on ``ctx.workspace`` (``tools/home_workspace.py``), so they run in the
-conversation's machine, which mounts the home's folders at their home paths. What a
-command reaches on the network is that machine's egress allowlist. ``cd`` carries over
-between the commands of one turn.
+conversation's machine, which mounts the home's folders at their home paths. A command
+runs without asking at every level that may act: the VM bounds it, each turn's file
+changes can be put back, and what it sends out passes the egress gate. ``cd`` carries over
+between the commands of one turn. What a command changed in the folders it may write rides
+its result to the work log as a patch (``services/home/command_changes.py``), and a file it
+changed must be read again before a file tool edits it.
 
-``run_on_host`` runs on the operator's machine inside the host fence
-(``services/sandbox/fence.py``), starting in the host folder of the thread's project or
-else in the host scratch directory. It always asks first, and its changes are not
-recorded for revert.
+``request_egress`` is an exit: reaching a host the allowlist does not name, or sending
+data to one, leaves the box. A grant applies to the running VM.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import cast, override
 
-from pydantic_ai import AbstractToolset, RunContext, ToolDefinition, ToolsetTool
-from pydantic_ai.exceptions import ApprovalRequired
+from pydantic_ai import (
+    AbstractToolset,
+    ModelRetry,
+    RunContext,
+    ToolDefinition,
+    ToolReturn,
+    ToolsetTool,
+)
 from pydantic_ai_harness import LLM_API_KEY_ENV_PATTERNS
 from pydantic_ai_harness.shell import ShellToolset
 
-from core.config import get_settings
-from services.home.paths import HomePathError, parse
-from services.home.table import RunHome
-from services.permissions import VM_SHELL_TOOLS
+from core.diagnostics import render_tool_error
+from core.exceptions import InvalidInputError
+from services.conversation_view import FILE_DIFF_KEY
+from services.egress import EgressPolicy, normalise_domain
+from services.home.backend import Mount
+from services.home.checkpoints import Checkpoints
+from services.home.command_changes import (
+    Baseline,
+    CommandBaselines,
+    PlacedChange,
+    changes_since,
+    render,
+    snapshot,
+)
+from services.home.git_watch import NestedRepoGuard
+from services.home.reads import FileReads, content_hash
+from services.home.workspace import HomeWorkspace
 from services.projects.worktree import WorktreeBusyError
-from services.sandbox import HostExecutionError, host_scratch_dir, resolve_confinement, run_on_host
-from services.sandbox.refusals import host_refusal
+from services.vm.egress import EgressGate, UploadGrants
+from services.vm.guest_writes import GuestWrites
 
-from .code import exec_result
 from .deps import RunDeps
-from .home import resolve_run_home
-from .home_workspace import ENV_CHANGED, still_bounded
-
-#: Long enough for a real build or test suite; anything longer belongs in `start_command`.
-SHELL_TIMEOUT_S = 300.0
-
-#: What one result keeps, from the tail; a larger result is spilled to a file
-#: (``tools/spill.py``).
-SHELL_MAX_OUTPUT_CHARS = 100_000
+from .failures import unavailable
+from .home import checkpoint, reads_key, resolve_run_home
+from .limits import SHELL_MAX_OUTPUT_CHARS, SHELL_TIMEOUT_S
+from .shell_output import UNKNOWN_COMMAND, framed_output, with_notes
+from .workspace import not_in_vm
 
 #: A background command's log is emptied past this, so one that logs without end cannot
 #: fill the disk it shares with the thread's files.
 _MAX_LOG_BYTES = 100_000_000
 
-#: The tools that execute something new; `check_command` and `stop_command` act on a process
-#: already approved into existence.
-EXECUTING_TOOLS = frozenset(name.removeprefix("shell_") for name in VM_SHELL_TOOLS)
-
-#: The same, namespaced. A name absent from `app.state.gated_tools` cannot be granted for the
-#: conversation, so the operator would be asked on every command.
-GATED_TOOLS = VM_SHELL_TOOLS
+#: The tools that start something new, so a checkpoint is taken first.
+_STARTING_TOOLS = frozenset({"run_command", "start_command"})
 
 
-def _host_root(home: RunHome | None) -> Path:
-    """Where a host command starts: the host folder of the thread's project or worktree,
-    else the host scratch directory."""
-    if home is None:
-        return host_scratch_dir()
-    try:
-        target = parse(home.default.path)
-    except HomePathError:
-        return host_scratch_dir()
-    mount = home.mount(target.place)
-    if mount is None or target.place.kind not in ("projects", "worktrees"):
-        return host_scratch_dir()
-    return mount.root
-
-
-async def run_on_host_tool(
-    ctx: RunContext[RunDeps], command: str, explanation: str, timeout_s: float = 120.0
-) -> dict[str, object]:
-    """Runs a command on the operator's own computer, not your VM, inside a confining
-    fence. Use it only when the host itself has to change or be inspected: a system
-    setting, an installed application, the operator's own checkout outside your VM. For
-    anything your VM can do, use `shell_run_command`, which cannot touch the host.
-
-    It starts in the host folder of this conversation's project, or else in a scratch
-    directory of its own, so name other host paths in full. Its changes cannot be
-    reverted. The fence keeps it from the operator's credentials and this application's
-    data directory, and gives it no network beyond the domains the installation allows. A
-    permission error on one of those paths is the fence doing its job, a refusal that
-    stands like any other.
-
-    Returns `ok`, `exit_code`, `stdout`, `stderr` and `timed_out`, and `fenced`; when it
-    is false, `unfenced_reason` says why. A `fence_note` explains a refusal.
-
-    Args:
-        command: The command, as you would type it in a terminal on the host.
-        explanation: What the command does and what it changes on the operator's
-            computer.
-        timeout_s: Seconds before the command is killed. Default 120.
-    """
-    del explanation  # The approval card reads it from the call's arguments.
-    settings = get_settings()
-    # The installation-wide allowlist, not this conversation's grants: one proxy serves
-    # every confined host process (`services/sandbox/fence.confine`).
-    confinement = await resolve_confinement(settings)
-    try:
-        home = await resolve_run_home(ctx.deps)
-    except WorktreeBusyError:
-        home = None
-    try:
-        result = await run_on_host(
-            command, timeout_s=timeout_s, confinement=confinement, cwd=_host_root(home)
-        )
-    except HostExecutionError as exc:
-        return {"ok": False, "error": f"The host command could not be launched: {exc}"}
-    payload = exec_result(result, sandboxed=False)
-    payload["fenced"] = confinement.active
-    payload["reach"] = "host"
-    if not confinement.active:
-        payload["unfenced_reason"] = f"the host fence is not applied: {confinement.reason}"
-    refusal = host_refusal(fence_active=confinement.active, ok=result.ok, stderr=result.stderr)
-    if refusal is not None:
-        payload["fence_note"] = refusal.note
-    return payload
-
-
-async def _only_where_there_is_someone_to_ask(
-    ctx: RunContext[RunDeps], tool_def: ToolDefinition
-) -> ToolDefinition | None:
-    """Withhold the host tool from a delegated run, which has nobody to ask."""
-    return None if ctx.deps.delegated_approved else tool_def
-
-
-def _add_host_tool(toolset: ShellToolset[RunDeps]) -> None:
-    _ = toolset.add_function(
-        run_on_host_tool,
-        name="run_on_host",
-        requires_approval=True,
-        prepare=_only_where_there_is_someone_to_ask,
-        metadata={"code_arg_name": "command", "code_arg_language": "shell"},
-    )
+def in_vm(ctx: RunContext[RunDeps]) -> bool:
+    """Whether this run's commands reach the conversation's VM and nothing else."""
+    return isinstance(ctx.workspace.backend, HomeWorkspace)
 
 
 class ShellCategory(ShellToolset[RunDeps]):
-    """The harness shell plus the host tool. Every executing call is settled by the
-    permission layer (``agent/gating.py``), at every level, before it runs."""
+    """The harness shell, checkpointing the home before a command and appending what the
+    VM's watchers did meanwhile to its result."""
 
     def __init__(self) -> None:
         super().__init__(
@@ -155,12 +89,17 @@ class ShellCategory(ShellToolset[RunDeps]):
             denied_env_patterns=LLM_API_KEY_ENV_PATTERNS,
             id="shell",
         )
-        _add_host_tool(self)
+        _ = self.add_function(
+            request_egress,
+            name="request_egress",
+            requires_approval=True,
+            prepare=_only_where_there_is_someone_to_ask,
+        )
 
     @override
     async def for_run(self, ctx: RunContext[RunDeps]) -> AbstractToolset[RunDeps]:
-        # The base class would hand back a plain `ShellToolset`, without the host tool or
-        # the approval check below; each run gets its own working directory either way.
+        # The base class would hand back a plain `ShellToolset` without the checkpoint;
+        # each run gets its own working directory either way.
         return ShellCategory()
 
     @override
@@ -171,16 +110,193 @@ class ShellCategory(ShellToolset[RunDeps]):
         ctx: RunContext[RunDeps],
         tool: ToolsetTool[RunDeps],
     ) -> object:
-        approved = ctx.tool_call_approved or ctx.deps.delegated_approved
-        if name in EXECUTING_TOOLS and not approved:
-            raise ApprovalRequired()
-        if not await still_bounded(ctx, f"shell_{name}"):
-            return ENV_CHANGED
-        try:
-            return cast(object, await super().call_tool(name, tool_args, ctx, tool))
-        finally:
-            # Where the next command starts, which the guard places paths from.
-            ctx.deps.shell_cwd = self._cwd
+        if name in _STARTING_TOOLS:
+            # A command runs unasked because the VM bounds it, so one that would run
+            # anywhere else is refused rather than run.
+            if not in_vm(ctx):
+                raise not_in_vm()
+            await _checkpoint_home(ctx.deps)
+        watch = await _watch(ctx.deps, name) if in_vm(ctx) else None
+        result = cast(object, await super().call_tool(name, tool_args, ctx, tool))
+        if isinstance(result, str) and result.startswith(UNKNOWN_COMMAND):
+            raise ModelRetry(
+                render_tool_error(
+                    f"no background command has the ID {tool_args.get('command_id')!r}",
+                    hints=["pass the ID `start_command` returned"],
+                )
+            )
+        notes = [*await _quarantine_notes(ctx.deps), *_egress_notes(ctx.deps)]
+        if isinstance(result, str):
+            result = with_notes(framed_output(name, result), notes)
+        diff = await _changed(ctx.deps, name, watch) if watch is not None else None
+        if diff is not None:
+            # Metadata rides the stored tool part to the work log and never reaches the model.
+            return ToolReturn(return_value=result, metadata={FILE_DIFF_KEY: diff})
+        return result
+
+
+async def _only_where_there_is_someone_to_ask(
+    ctx: RunContext[RunDeps], tool_def: ToolDefinition
+) -> ToolDefinition | None:
+    """Withheld from a delegated run, which has nobody to ask and no output type for a
+    deferred call; it reports the host it could not reach instead."""
+    return None if ctx.deps.delegated_approved else tool_def
+
+
+async def request_egress(
+    ctx: RunContext[RunDeps], domains: list[str], reason: str, uploads: bool = False
+) -> dict[str, object]:
+    """Asks the operator to let this conversation's computer reach more hosts, or, with
+    `uploads`, send data to them (a git push, publishing a package, a form post).
+
+    Use it after a command failed because a host is not reachable or an upload was
+    stopped, or before one you know will need it. Package registries and source hosts are
+    reachable already, for reading. Name every host the work needs in one call, since each
+    call is a separate approval. An approval lasts for the rest of this conversation and
+    applies to the running VM at once, so run the same command again.
+
+    Returns `allowed`, every domain the VM may now reach.
+
+    Args:
+        domains: The hosts, as domains (`api.example.com`). A domain also covers its
+            subdomains. A URL is reduced to its host.
+        reason: One line on what the work fetches from or sends to these hosts.
+        uploads: Also let the VM send data to these hosts.
+    """
+    del reason  # The approval card reads it from the call's arguments.
+    policy = ctx.deps.caps.get_optional(EgressPolicy)
+    if policy is None:
+        raise unavailable(
+            "egress cannot be widened right now: no allowlist is configured",
+            hints=["work with the hosts you can already reach"],
+        )
+    try:
+        allowed = await policy.allow(ctx.deps.scratch_key, domains)
+    except InvalidInputError as exc:
+        # Approval precedes parsing, so a malformed domain comes back as something to fix.
+        raise ModelRetry(
+            render_tool_error(
+                "a domain was not accepted",
+                cause=str(exc),
+                hints=["name each host as a domain such as `api.example.com`, then call again"],
+            )
+        ) from exc
+    grants = ctx.deps.caps.get_optional(UploadGrants)
+    if uploads and grants is not None:
+        grants.grant(ctx.deps.scratch_key, (normalise_domain(d) for d in domains))
+    return {"allowed": sorted(allowed), "uploads": uploads}
+
+
+@dataclass(frozen=True, slots=True)
+class _Watch:
+    store: Checkpoints
+    mounts: tuple[Mount, ...]
+    #: The snapshot this call's changes are read from; None to only start a baseline.
+    before: Baseline | None
+
+
+async def _watch(deps: RunDeps, name: str) -> _Watch | None:
+    """What a command call's changes will be read against: a snapshot taken now for a
+    command run to completion, the background baseline for a check or a stop."""
+    store = deps.caps.get_optional(Checkpoints)
+    baselines = deps.caps.get_optional(CommandBaselines)
+    if store is None or baselines is None:
+        return None
+    try:
+        home = await resolve_run_home(deps)
+    except WorktreeBusyError:
+        return None
+    if home is None:
+        return None
+    mounts = tuple(home.mounts)
+    baseline = baselines.get(deps.workspace_key)
+    if name == "run_command":
+        return _Watch(store, mounts, await _baseline(deps, store, mounts))
+    if name == "start_command":
+        if baseline is None:
+            baselines.set(deps.workspace_key, await _baseline(deps, store, mounts))
+        return None
+    return _Watch(store, mounts, baseline) if baseline is not None else None
+
+
+async def _baseline(deps: RunDeps, store: Checkpoints, mounts: tuple[Mount, ...]) -> Baseline:
+    writes = deps.caps.get_optional(GuestWrites)
+    # The number first: a machine write that lands during the snapshot counts as after it.
+    seq = writes.seq() if writes is not None else 0
+    return Baseline(await snapshot(store, mounts), seq)
+
+
+async def _changed(deps: RunDeps, name: str, watch: _Watch) -> str | None:
+    """The patch of what a process in a machine wrote during the call, leaving out the
+    operator's and the file tools' changes (the operator's arrive as
+    ``FileReads.outside_changes_notice``). Each file it shows must be read again before an edit."""
+    if watch.before is None:
+        return None
+    writes = deps.caps.get_optional(GuestWrites)
+    # Taken before the snapshot: a write landing during it falls in the next window too.
+    start = writes.seq() if writes is not None else 0
+    changes, after = await changes_since(watch.store, watch.mounts, watch.before.trees)
+    baselines = deps.caps.get_optional(CommandBaselines)
+    if baselines is not None and (name != "run_command" or baselines.get(deps.workspace_key)):
+        # A background command's changes made during this call are shown with it.
+        baselines.set(deps.workspace_key, Baseline(after, start))
+    reads = deps.caps.get_optional(FileReads)
+    key = reads_key(deps)
+    by_machine: dict[Path, bool | None] = {}
+    if writes is not None and changes:
+        # Settled after the snapshot, so every machine write the snapshot saw is in the log.
+        settled = await writes.settle(c.host for c in changes)
+        by_machine = {
+            c.host: writes.wrote(
+                c.host, watch.before.seq, settled, inode=c.inode, replaced=c.replaced
+            )
+            for c in changes
+        }
+
+    def a_commands(placed: PlacedChange) -> bool:
+        return by_machine.get(placed.host) is not False
+
+    def written_by_a_file_tool(placed: PlacedChange) -> bool:
+        seen = reads.last(key, placed.host) if reads is not None else None
+        after_bytes = placed.change.after
+        return (
+            seen is not None and after_bytes is not None and seen.hash == content_hash(after_bytes)
+        )
+
+    shown = [c for c in changes if a_commands(c) and not written_by_a_file_tool(c)]
+    if reads is not None:
+        reads.changed_by_agent(key, (c.host for c in shown))
+    return render(shown)
+
+
+async def _checkpoint_home(deps: RunDeps) -> None:
+    """A command can write anywhere the VM mounts, so every checkout is snapshotted first."""
+    try:
+        home = await resolve_run_home(deps)
+    except WorktreeBusyError:
+        return
+    if home is not None:
+        await checkpoint(deps, home.mounts)
+
+
+def _egress_notes(deps: RunDeps) -> list[str]:
+    """What the egress gate stopped the machine sending since the agent last heard."""
+    gate = deps.caps.get_optional(EgressGate)
+    return [stop.describe() for stop in gate.drain(deps.workspace_key)] if gate else []
+
+
+async def _quarantine_notes(deps: RunDeps) -> list[str]:
+    """What the nested-repository guard moved out since the agent last heard."""
+    guard = deps.caps.get_optional(NestedRepoGuard)
+    moved = guard.drain(deps.workspace_key) if guard is not None else []
+    if not moved:
+        return []
+    try:
+        home = await resolve_run_home(deps)
+    except WorktreeBusyError:
+        home = None
+    places = {m.root.resolve(): m.place.path for m in home.mounts} if home is not None else {}
+    return [q.describe(places.get(q.root, str(q.root))) for q in moved]
 
 
 def shell_toolset() -> AbstractToolset[RunDeps]:

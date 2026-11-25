@@ -38,6 +38,7 @@ from pydantic_ai.models import Model
 from pydantic_ai.settings import ModelSettings
 
 from core.config import get_settings
+from core.workspace_envelope import shown_text
 from runs import ConversationTitled, Run, outside_lease
 from services.conversations import ConversationStore
 
@@ -204,7 +205,7 @@ def start_title(
                     budget.scope = scope
                     name = await generate_title(
                         title.model,
-                        prompt,
+                        shown_text(prompt),
                         reasoning_off=title.settings,
                         max_tokens=get_settings().title_max_tokens,
                     )

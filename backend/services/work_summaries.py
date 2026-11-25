@@ -7,6 +7,10 @@ a finished question, so this hangs off a timer instead and asks it of threads th
 been quiet for a while (:func:`services.settings_store.get_work_summary_idle_minutes`, the
 operator's own dial).
 
+A thread under ``work_summary_min_tokens`` (:func:`conversation_tokens`) gets no model
+call: the band would only restate it. Its summary is cleared and stamped as of the read,
+so it leaves the queue until it changes again.
+
 Four things the sweep refuses to do, each of which would be a real defect rather than
 merely wasted work:
 
@@ -42,16 +46,22 @@ import logging
 import time
 from collections.abc import Awaitable
 from datetime import UTC, datetime, timedelta
+from enum import Enum, auto
 from typing import Protocol
 
-from pydantic_ai import ModelMessage
+from pydantic_ai import ModelMessage, ModelRequest, TextPart, ToolCallPart, UserPromptPart
+from pydantic_ai.messages import CapabilityPart
 from pydantic_ai.models import Model
 from pydantic_ai.settings import ModelSettings
 
 from core.config import Settings
+from core.parts import is_message
 from core.periodic import PeriodicTask
+from core.text import chars_to_tokens, strip_think_blocks
 from core.vault import Vault
 from runs import RunRegistry
+from services.chassis_tail import operator_content
+from services.conversation_view import flatten_content
 from services.conversations import ConversationStore
 from services.registry import ResolvedModel
 from services.settings_store import SettingsStore, get_work_summary_idle_minutes
@@ -66,6 +76,36 @@ _YIELD_POLL_S = 0.5
 
 class _Yielded(Exception):
     """A run started while a summary was being written."""
+
+
+class _Outcome(Enum):
+    STORED = auto()
+    #: Too short to summarize; stamped, so not retried until the thread changes.
+    SKIPPED = auto()
+    #: Nothing stored; retried after the back-off.
+    FAILED = auto()
+
+
+def conversation_tokens(history: list[ModelMessage]) -> int:
+    """Estimated tokens of the operator's words, the agent's answers and its tool calls.
+
+    Tool returns, reasoning and the context the platform attaches to a turn don't count:
+    one tool returning a large file doesn't make a chat long. Attachments count as their
+    text, which is all the summarizer sees of them, and so do the messages it delivers
+    (a sub-agent's report)."""
+    prose = 0
+    structured = 0
+    for message in history:
+        for part in message.parts:
+            if isinstance(message, ModelRequest) and isinstance(part, UserPromptPart):
+                prose += len(flatten_content(operator_content(message, part)))
+            elif isinstance(part, CapabilityPart) and is_message(part):
+                prose += len(flatten_content(part.model_content()))
+            elif isinstance(part, TextPart):
+                prose += len(strip_think_blocks(part.content))
+            elif isinstance(part, ToolCallPart):
+                structured += len(part.args_as_json_str())
+    return int(chars_to_tokens(prose, structured))
 
 
 class SummarizeWork(Protocol):
@@ -169,16 +209,17 @@ class WorkSummaryService:
             if now < retry_at:
                 continue
             try:
-                stored = await self._yielding(self._summarize(conversation_id))
+                outcome = await self._yielding(self._summarize(conversation_id))
             except _Yielded:
                 break
             except Exception:  # one bad thread must not end the pass
                 logger.warning(
                     "work summary: conversation %s failed", conversation_id, exc_info=True
                 )
-                stored = False
-            if stored:
+                outcome = _Outcome.FAILED
+            if outcome is _Outcome.STORED:
                 written += 1
+            if outcome is not _Outcome.FAILED:
                 _ = self._failures.pop(conversation_id, None)
             else:
                 delay = _BACKOFF[min(failures, len(_BACKOFF) - 1)]
@@ -198,16 +239,18 @@ class WorkSummaryService:
         finally:
             _ = task.cancel()
 
-    async def _summarize(self, conversation_id: str) -> bool:
-        """Summarize one thread and store the result; False when there was nothing to store.
+    async def _summarize(self, conversation_id: str) -> _Outcome:
+        """Summarize one thread and store the result, or clear it when the thread is short.
 
         The model is resolved per thread rather than once per pass because
         ``resolve_background`` is the same utility→main rule titling uses and the operator
         can rebind a role between two candidates; resolving it once would pin a whole
         backfill to whatever was bound when it started."""
+        read_at = datetime.now(UTC)
         history = await self._store.history(conversation_id)
-        if not history:
-            return False
+        if conversation_tokens(history) < self._settings.work_summary_min_tokens:
+            await self._store.set_work_summary(conversation_id, None, as_of=read_at)
+            return _Outcome.SKIPPED
         resolved = await self._models.resolve_background(owner_id=self._owner_id)
         summary = await self._summarize_work(
             resolved.model,
@@ -217,6 +260,6 @@ class WorkSummaryService:
             max_tokens=self._settings.work_summary_max_tokens,
         )
         if not summary:
-            return False
-        await self._store.set_work_summary(conversation_id, summary)
-        return True
+            return _Outcome.FAILED
+        await self._store.set_work_summary(conversation_id, summary, as_of=read_at)
+        return _Outcome.STORED

@@ -22,6 +22,17 @@ from core.worker import WriteBehindWorker
 from models.inbox_item import InboxItem, InboxWaiting
 from runs import InboxJournal, QueuedMessage, RunRegistry, TurnPayload
 from runs.events import MessageSource
+from runs.inbox import StopNote
+from runs.stop import StopCause
+
+
+def _stop_of(row: InboxWaiting, detail: str | None) -> StopNote | None:
+    """The stop a stored row holds; a cause this build does not know is left unnamed."""
+    if not row.stopped:
+        return None
+    known = row.stop_cause in StopCause.__members__.values()
+    cause = StopCause(row.stop_cause) if known and row.stop_cause else None
+    return StopNote(cause, detail)
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +58,7 @@ class _Job:
     message: QueuedMessage | None = None
     message_ids: tuple[str, ...] = ()
     waiting: bool = False
-    stopped: bool = False
+    stop: StopNote | None = None
 
 
 @dataclass(frozen=True)
@@ -56,7 +67,7 @@ class LoadedInbox:
     conversation_id: str
     messages: list[QueuedMessage]
     waiting: bool
-    stopped: bool = False
+    stop: StopNote | None = None
 
 
 class SealedInboxJournal(InboxJournal):
@@ -91,11 +102,9 @@ class SealedInboxJournal(InboxJournal):
 
     @override
     def mark_waiting(
-        self, owner_id: str, conversation_id: str, waiting: bool, stopped: bool
+        self, owner_id: str, conversation_id: str, waiting: bool, stop: StopNote | None
     ) -> None:
-        self._worker.submit(
-            _Job("waiting", owner_id, conversation_id, waiting=waiting, stopped=stopped)
-        )
+        self._worker.submit(_Job("waiting", owner_id, conversation_id, waiting=waiting, stop=stop))
 
     async def load(self) -> list[LoadedInbox]:
         """Every stored inbox. Needs the vault open."""
@@ -110,7 +119,11 @@ class SealedInboxJournal(InboxJournal):
         for row in waiting:
             key = (row.owner_id, row.conversation_id)
             found[key] = LoadedInbox(
-                row.owner_id, row.conversation_id, [], waiting=True, stopped=row.stopped
+                row.owner_id,
+                row.conversation_id,
+                [],
+                waiting=row.waiting,
+                stop=_stop_of(row, self._detail(row)),
             )
         for row in items:
             key = (row.owner_id, row.conversation_id)
@@ -127,9 +140,12 @@ class SealedInboxJournal(InboxJournal):
         loaded = await self.load()
         for each in loaded:
             registry.inbox(each.conversation_id, each.owner_id).restore(
-                each.messages, waiting=each.waiting, stopped=each.stopped, record=False
+                each.messages, waiting=each.waiting, stop=each.stop, record=False
             )
         return loaded
+
+    def _detail(self, row: InboxWaiting) -> str | None:
+        return self._vault.decrypt_str(row.stop_detail_enc) if row.stop_detail_enc else None
 
     def _message(self, row: InboxItem) -> QueuedMessage | None:
         try:
@@ -212,19 +228,18 @@ class SealedInboxJournal(InboxJournal):
 
             def waiting(session: Session) -> None:
                 row = session.get(InboxWaiting, job.conversation_id)
-                if job.waiting and row is None:
-                    session.add(
-                        InboxWaiting(
-                            conversation_id=job.conversation_id,
-                            owner_id=job.owner_id,
-                            stopped=job.stopped,
-                        )
-                    )
-                elif job.waiting and row is not None:
-                    row.stopped = job.stopped
-                    session.add(row)
-                elif not job.waiting and row is not None:
-                    session.delete(row)
+                if not job.waiting and job.stop is None:
+                    if row is not None:
+                        session.delete(row)
+                    return
+                if row is None:
+                    row = InboxWaiting(conversation_id=job.conversation_id, owner_id=job.owner_id)
+                row.waiting = job.waiting
+                row.stopped = job.stop is not None
+                row.stop_cause = job.stop.cause if job.stop and job.stop.cause else None
+                detail = job.stop.detail if job.stop else None
+                row.stop_detail_enc = self._vault.encrypt_str(detail) if detail else None
+                session.add(row)
 
             await in_session(self._engine, waiting)
 

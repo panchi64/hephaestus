@@ -1,5 +1,13 @@
 import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js";
-import { Disclosure, Icon, Input, ListRow, Text, Tooltip, cx } from "~/ui";
+import {
+  Disclosure,
+  Input,
+  ListRow,
+  RailIconButton,
+  Text,
+  Tooltip,
+  cx,
+} from "~/ui";
 import { readLS, writeLS } from "~/lib/storage";
 import { settingsGroups, type SettingsSection } from "./sections";
 import { searchSettingsSections } from "./sections-search";
@@ -25,20 +33,17 @@ function toggleNav(): void {
 
 function NavToggle(): JSX.Element {
   return (
-    <button
-      type="button"
-      onClick={toggleNav}
-      aria-label={
+    <RailIconButton
+      icon="panel-right"
+      flip
+      label={
         navCollapsed()
           ? "Expand settings navigation"
           : "Collapse settings navigation"
       }
       aria-expanded={!navCollapsed()}
-      title={navCollapsed() ? "Expand navigation" : "Collapse navigation"}
-      class="flex size-8 shrink-0 items-center justify-center text-dim transition-colors hover:bg-raised hover:text-bright"
-    >
-      <Icon name="panel-right" size={16} class="-scale-x-100" />
-    </button>
+      onClick={toggleNav}
+    />
   );
 }
 
@@ -131,39 +136,22 @@ export function SectionList(props: {
     >
       <Show when={navCollapsed()}>
         <NavToggle />
-        <Tooltip label="Search settings" side="right" class="block">
-          <button
-            type="button"
-            aria-label="Search settings"
-            onClick={toggleNav}
-            class="flex size-8 items-center justify-center text-dim transition-colors hover:bg-raised hover:text-bright"
-          >
-            <Icon name="search" size={16} />
-          </button>
-        </Tooltip>
+        <RailIconButton
+          icon="search"
+          label="Search settings"
+          onClick={toggleNav}
+        />
         <For each={settingsGroups()}>
           {(group) => (
             <div class="flex flex-col gap-0.5 border-t border-line pt-2">
               <For each={group.sections}>
                 {(section) => (
-                  <Tooltip label={section.label} side="right" class="block">
-                    <button
-                      type="button"
-                      aria-label={section.label}
-                      aria-current={
-                        section.id === props.active.id ? "page" : undefined
-                      }
-                      onClick={() => props.onSelect(section.id)}
-                      class={cx(
-                        "flex size-8 items-center justify-center transition-colors hover:bg-raised hover:text-bright",
-                        section.id === props.active.id
-                          ? "bg-raised text-bright"
-                          : "text-dim",
-                      )}
-                    >
-                      <Icon name={section.icon} size={16} />
-                    </button>
-                  </Tooltip>
+                  <RailIconButton
+                    icon={section.icon}
+                    label={section.label}
+                    active={section.id === props.active.id}
+                    onClick={() => props.onSelect(section.id)}
+                  />
                 )}
               </For>
             </div>

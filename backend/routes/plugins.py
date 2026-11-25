@@ -7,6 +7,7 @@ written here and never read back.
 
 from __future__ import annotations
 
+import asyncio
 import io
 import zipfile
 from datetime import datetime
@@ -17,9 +18,12 @@ from pydantic import BaseModel
 
 from routes import deps
 from routes.deps import OPERATOR_ID
+from routes.draft_review import DraftReviewOut, PublishDraftIn, review_out
 from routes.revisions import add_revision_routes
+from services.draft_review import replacing
 from services.plugins import PluginManifest, PluginSecretStore, PluginView
 from services.plugins.contributions.base import Described
+from services.plugins.drafts import publish_plugin_draft, review_plugin_draft
 from services.plugins.manifest import BUNDLE_MAX_BYTES, validate_path
 
 router = APIRouter(prefix="/plugins", tags=["plugins"])
@@ -82,6 +86,46 @@ class SecretWrite(BaseModel):
 @router.get("", response_model=list[PluginOut])
 async def list_plugins(request: Request) -> list[PluginOut]:
     return [_out(view) for view in await deps.plugins(request).list(OPERATOR_ID)]
+
+
+class PluginDraftOut(BaseModel):
+    """A plugin the agent drafted in ``~/drafts/plugins``, waiting for the operator."""
+
+    name: str
+    description: str | None
+    problem: str | None
+
+
+@router.get("/drafts", response_model=list[PluginDraftOut])
+async def list_plugin_drafts(request: Request) -> list[PluginDraftOut]:
+    drafts = await asyncio.to_thread(deps.plugin_drafts(request).list)
+    return [
+        PluginDraftOut(name=d.name, description=d.description, problem=d.problem) for d in drafts
+    ]
+
+
+@router.get("/drafts/{name}", response_model=DraftReviewOut)
+async def review_plugin_draft_route(request: Request, name: str) -> DraftReviewOut:
+    review = await asyncio.to_thread(review_plugin_draft, deps.plugin_drafts(request), name)
+    existing = await deps.plugins(request).get_by_name(OPERATOR_ID, name)
+    return review_out(replacing(review, f"the plugin {name!r}" if existing else None))
+
+
+@router.post("/drafts/{name}/publish", response_model=PluginOut)
+async def publish_plugin_draft_route(
+    request: Request, name: str, body: PublishDraftIn
+) -> PluginOut:
+    """Publish what the agent drafted as that plugin's version. The operator's act: until
+    now its code ran only in a test."""
+    view = await publish_plugin_draft(
+        deps.plugins(request), deps.plugin_drafts(request), OPERATOR_ID, name, body.digest
+    )
+    return _out(view)
+
+
+@router.delete("/drafts/{name}", status_code=204)
+async def discard_plugin_draft(request: Request, name: str) -> None:
+    await asyncio.to_thread(deps.plugin_drafts(request).discard, name)
 
 
 @router.get("/{plugin_id}", response_model=PluginOut)
@@ -197,7 +241,7 @@ def _manifest(manifest: PluginManifest) -> ManifestOut:
             ToolOut(
                 name=tool.name,
                 description=tool.description,
-                sensitivity=tool.sensitivity.value,
+                sensitivity=tool.sensitivity,
                 parameters=tool.parameters,
             )
             for tool in manifest.tools

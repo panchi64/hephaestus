@@ -30,9 +30,11 @@ from agent import ParkedTurn, build_chat_orchestrator, build_resume_orchestrator
 from agent.meta import Verdict
 from core.config import Settings
 from core.db import init_db, make_engine
+from core.parts import ReplyCheck
 from core.vault import Vault
 from routes.deps import app_state
 from runs import Run, RunEnded, RunRegistry, RunStatus
+from runs.stop import StopCause
 from services.conversations import ConversationStore
 from services.conversations.projection import project
 from tools import RunDeps
@@ -66,7 +68,7 @@ def _noop_toolset() -> FunctionToolset[RunDeps]:
     through, so what stops the turn is the tool-call bound and nothing else."""
     toolset: FunctionToolset[RunDeps] = FunctionToolset()
 
-    @toolset.tool_plain(metadata={"sensitivity": "read"})
+    @toolset.tool_plain(metadata={"reach": "read"})
     def noop(x: int) -> int:
         return x
 
@@ -410,7 +412,7 @@ async def test_cancel_persists_the_partial_turn(tmp_path: Path):
     started = asyncio.Event()
     hang = asyncio.Event()
 
-    @toolset.tool_plain(metadata={"sensitivity": "read"})
+    @toolset.tool_plain(metadata={"reach": "read"})
     async def slow(x: int) -> int:
         started.set()
         _ = await hang.wait()  # never set — cancelled before it would return
@@ -430,7 +432,7 @@ async def test_cancel_persists_the_partial_turn(tmp_path: Path):
     )
     run = reg.submit(kind="chat", owner_id="operator", orchestrator=orch)
     _ = await started.wait()  # let it commit to the tool call and start hanging inside it
-    assert await reg.cancel(run.id) is True
+    assert await reg.cancel(run.id, cause=StopCause.operator) is True
     await run.wait()
 
     assert run.status is RunStatus.cancelled
@@ -462,7 +464,7 @@ async def test_double_cancel_does_not_duplicate_the_persisted_turn(tmp_path: Pat
     started = asyncio.Event()
     hang = asyncio.Event()
 
-    @toolset.tool_plain(metadata={"sensitivity": "read"})
+    @toolset.tool_plain(metadata={"reach": "read"})
     async def slow(x: int) -> int:
         started.set()
         _ = await hang.wait()  # never set — cancelled before it would return
@@ -485,9 +487,9 @@ async def test_double_cancel_does_not_duplicate_the_persisted_turn(tmp_path: Pat
 
     # Two cancels back-to-back, no other await between them — the task is still
     # `running` (its CancelledError hasn't landed yet) for the second call.
-    assert await reg.cancel(run.id) is True
+    assert await reg.cancel(run.id, cause=StopCause.operator) is True
     assert run.status is RunStatus.running
-    assert await reg.cancel(run.id) is True
+    assert await reg.cancel(run.id, cause=StopCause.operator) is True
 
     await run.wait()
 
@@ -529,7 +531,7 @@ async def test_cancel_parked_run_persists_the_parked_turn(tmp_path: Path):
     await run.wait()
     assert run.status is RunStatus.awaiting_input
 
-    assert await reg.cancel(run.id) is True
+    assert await reg.cancel(run.id, cause=StopCause.operator) is True
     assert run.status is RunStatus.cancelled
     assert run.stream.closed
 
@@ -596,7 +598,7 @@ async def test_cooperative_cancel_flag_stops_the_turn(tmp_path: Path):
     toolset: FunctionToolset[RunDeps] = FunctionToolset()
     run_ref: list[Run | None] = [None]
 
-    @toolset.tool_plain(metadata={"sensitivity": "read"})
+    @toolset.tool_plain(metadata={"reach": "read"})
     def flag(x: int) -> int:
         current = run_ref[0]
         assert current is not None
@@ -714,9 +716,12 @@ async def test_verifier_correction_persists_clean_history(
 
     history = await store.history(conv)
     assert [m.kind for m in history] == ["request", "response"]  # not the 4-msg transcript
-    texts = [project(m)[1] for m in history]
-    assert not any("did not fully satisfy" in t for t in texts)  # nudge didn't leak
+    assert not _holds_a_check(history)  # the nudge didn't leak
     await store.stop()
+
+
+def _holds_a_check(history: list[ModelMessage]) -> bool:
+    return any(isinstance(part, ReplyCheck) for message in history for part in message.parts)
 
 
 def _danger_categories() -> dict[str, FunctionToolset[RunDeps]]:
@@ -750,7 +755,7 @@ async def test_verify_park_persists_once_on_resume(tmp_path: Path, monkeypatch: 
             if isinstance(part, UserPromptPart | TextPart | SystemPromptPart | ThinkingPart)
             and isinstance(part.content, str)
         )
-        return "did not fully satisfy" in text
+        return "fell short" in text
 
     def _tool_already_ran(messages: list[ModelMessage]) -> bool:
         return any(
@@ -808,7 +813,7 @@ async def test_verify_park_persists_once_on_resume(tmp_path: Path, monkeypatch: 
     texts = [project(m)[1] for m in history]
     assert any("all done" in t for t in texts)
     assert not any("first answer" in t for t in texts)
-    assert not any("did not fully satisfy" in t for t in texts)
+    assert not _holds_a_check(history)
     assert texts.count("do the thing") == 1  # the prompt is not recorded a second time
     await store.stop()
 

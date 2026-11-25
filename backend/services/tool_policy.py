@@ -48,11 +48,7 @@ from typing import Protocol
 from core.container import ServiceContainer
 from core.serde import parse_json
 from runs.lanes import is_attended
-from services.permissions import (
-    ApprovalPolicy,
-    permission_spec,
-    tools_beyond_scope,
-)
+from services.permissions import tools_withheld
 from services.settings_store import DISABLED_TOOLS_KEY, SettingsStore
 
 logger = logging.getLogger(__name__)
@@ -132,12 +128,12 @@ def vision_disabled_tools(vision: bool) -> frozenset[str]:
 # turn on the operator and have no answer without one. Written out for the same reason
 # `VISION_ONLY_TOOLS` is, and pinned against the real catalog by `tests/test_tool_policy.py`.
 #
-# `plan_submit` parks exactly as `builtin_ask_user` does, and `plan_enter` is worse than a
+# `plan_submit` parks exactly as `ask_user_question` does, and `plan_enter` is worse than a
 # park: it takes every mutating tool away and leaves `plan_submit` as the only way back,
 # so an unattended run that entered plan mode could neither act nor ever be released.
 # Plan mode is a conversation with the operator about work not yet done; a run nobody is
 # watching has no one to have it with.
-ATTENDED_ONLY_TOOLS = frozenset({"builtin_ask_user", "plan_enter", "plan_submit"})
+ATTENDED_ONLY_TOOLS = frozenset({"ask_user_question", "plan_enter", "plan_submit"})
 
 
 def lane_disabled_tools(kind: str) -> frozenset[str]:
@@ -166,32 +162,12 @@ def permission_disabled_tools(level: str) -> frozenset[str]:
     :func:`effective_disabled_tools` — see the module note on why a level that can move
     mid-turn must not enter that union.
 
-    Only **Plan** narrows the catalog, and it is the reason the sensitivity classes exist:
-    a read-only turn is the one case where withholding beats asking. Every other level
-    decides *at the call* — it lets the model see a tool and then gates its execution — so
-    they withhold nothing here; taking a tool out of their catalog would tell the model the
-    capability does not exist rather than that it needs permission, and it would answer as
-    if the operator had never had the option. At the top level there is nothing to withhold
-    in any case: its ceiling is above every class, so the set below comes back empty
-    through the same comparison rather than through a second rule about that level.
-
-    Withholding rather than prompt-toggling is deliberate. A level that only *asks* the
-    model to stay read-only is enforcement by cooperation, which stops working precisely
-    when it matters. A tool that is not in the catalog cannot be called by a model that
-    decides otherwise.
-
-    Read off the level's two knobs rather than off its name (``services/permissions``): a
-    level withholds when its approval policy is to withhold, and what it withholds is what
-    it does not permit — the same question the toolset's approval gate asks about one
-    tool, asked here about the whole catalog, so the two cannot draw the line in different
-    places. A fifth preset is then a row in that registry and nothing here.
-
-    An unrecognised level lands on Plan (``services/permissions``), so a corrupt stored
-    value reads as "this thread may only look", not as free rein.
+    Only **Plan** narrows the catalog: a read-only turn is the one case where withholding
+    beats asking, since a tool that is not in the catalog cannot be called by a model that
+    decides otherwise. The other levels decide at the call. An unrecognised level lands on
+    Plan (``services/permissions``).
     """
-    if permission_spec(level).approval_policy is not ApprovalPolicy.WITHHOLD:
-        return frozenset()
-    return tools_beyond_scope(level)
+    return tools_withheld(level)
 
 
 #: Asking one feature whether the operator has actually set it up. Takes the run's

@@ -42,3 +42,14 @@ async def cancel_and_wait(task: asyncio.Task[object] | None, timeout: float) -> 
         return
     with contextlib.suppress(asyncio.CancelledError, Exception):
         _ = task.exception()  # retrieve, so an error here never warns as never-retrieved
+
+
+async def wait_all(tasks: set[asyncio.Task[None]]) -> None:
+    """Wait until every task in ``tasks`` is done, including tasks added while waiting.
+
+    Only unfinished tasks are awaited. A finished one leaves such a set through its done
+    callback, which runs on a later turn of the loop, and gathering only finished tasks
+    never yields to the loop: ``while tasks: await gather(*tasks)`` spins forever there.
+    """
+    while pending := [task for task in tasks if not task.done()]:
+        _ = await asyncio.wait(pending)

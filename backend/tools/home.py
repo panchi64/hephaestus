@@ -1,26 +1,47 @@
 """The run's home, as a tool and the approval gate see it.
 
-Assembled once per run and memoised on its deps: the thread's scratch, the project it was
+Assembled once per run and memoised on its deps: the thread's session folder, the project it was
 started in and any it holds a write lease on, the thread's worktree of its project when it
 opened one, and the open worktrees of the sub-agents it spawned.
 """
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import posixpath
+from collections.abc import Iterable
 from pathlib import Path
 
+from services.home.backend import Mount
 from services.home.changes import ChangeLog, ThreadChanges
+from services.home.checkpoints import CheckpointError, Checkpoints, Turn, turn_store
 from services.home.leases import WriteLeases
-from services.home.paths import HomePathError, Place, parse
+from services.home.paths import (
+    AGENTS,
+    DRAFTS,
+    MEMORY,
+    PLUGINS,
+    ROUTINES,
+    SESSIONS,
+    SKILLS,
+    HomePathError,
+    Place,
+    parse,
+)
 from services.home.scratch import ScratchDirs
 from services.home.table import RunHome, default_place, thread_mounts
+from services.library import LibraryFolders
+from services.memory import MemoryStore
+from services.private_area import PrivateArea
 from services.projects.store import ProjectStore
 from services.subagents import SubagentLauncher
 from services.workspace import sandbox_workspace, split_workspace_key
 
 from .deps import RunDeps
 from .workspace import resolve_run_workspace
+
+logger = logging.getLogger(__name__)
 
 
 async def resolve_run_home(deps: RunDeps) -> RunHome | None:
@@ -51,7 +72,8 @@ async def resolve_run_home(deps: RunDeps) -> RunHome | None:
                     worktree_name = posixpath.basename(workspace.home_path)
     mounts = await thread_mounts(
         owner_id=deps.owner_id,
-        scratch=scratch,
+        session=scratch,
+        shared=await _shared_mounts(deps),
         projects=projects,
         leases=deps.caps.get_optional(WriteLeases),
         lease_holder=lease_holder(deps),
@@ -68,6 +90,46 @@ async def resolve_run_home(deps: RunDeps) -> RunHome | None:
         return None
     deps.home = RunHome(mounts=tuple(mounts), default=default, key=deps.workspace_key)
     return deps.home
+
+
+async def _shared_mounts(deps: RunDeps) -> list[Mount]:
+    """The folders every thread holds: the ordinary sessions' folders, read-only (never the
+    private ones, not even to a private chat: one private chat reads another only through
+    `platform_read`, which asks each time); memory and the drafts, which a private chat may
+    read but not write, since every chat reads them; and the published skills, agents,
+    plugins and routines, read-only, as their stores last wrote them out
+    (``services/library.py``)."""
+    private = await _is_private(deps)
+    writable = not private
+    mounts: list[Mount] = []
+    scratch = deps.caps.get_optional(ScratchDirs)
+    sessions = scratch.sessions_root(private=False) if scratch is not None else None
+    if sessions is not None:
+        await asyncio.to_thread(sessions.mkdir, parents=True, exist_ok=True)
+        mounts.append(Mount(SESSIONS, sessions, writable=False))
+    memory = deps.caps.get_optional(MemoryStore)
+    if memory is not None:
+        mounts.append(Mount(MEMORY, await asyncio.to_thread(memory.folder.ensure), writable))
+    folders = deps.caps.get_optional(LibraryFolders)
+    if folders is not None:
+        published = (
+            (SKILLS, folders.skills),
+            (AGENTS, folders.agents),
+            (PLUGINS, folders.plugins),
+            (ROUTINES, folders.routines),
+        )
+        for place, root in published:
+            await asyncio.to_thread(root.mkdir, parents=True, exist_ok=True)
+            mounts.append(Mount(place, root, writable=False))
+        mounts.append(Mount(DRAFTS, await asyncio.to_thread(folders.ensure_drafts), writable))
+    return mounts
+
+
+async def _is_private(deps: RunDeps) -> bool:
+    area = deps.caps.get_optional(PrivateArea)
+    if area is None or not deps.conversation_id:
+        return False
+    return await area.is_private(deps.conversation_id)
 
 
 async def _child_worktrees(deps: RunDeps) -> list[tuple[str, str, Path]]:
@@ -93,6 +155,11 @@ def ledger_prompt(deps: RunDeps) -> str | None:
     return deps.ledger_prompt_message_id
 
 
+def reads_key(deps: RunDeps) -> str:
+    """Whose file reads count for this run: its own thread, a spawned agent's included."""
+    return deps.conversation_id or deps.run.id
+
+
 def change_log(deps: RunDeps) -> ChangeLog | None:
     """Where this run's changes to the operator's project folders are recorded."""
     store = deps.caps.get_optional(ThreadChanges)
@@ -103,6 +170,26 @@ def change_log(deps: RunDeps) -> ChangeLog | None:
     return ChangeLog(
         store, owner_id=deps.owner_id, conversation_id=thread, prompt_message_id=prompt
     )
+
+
+async def checkpoint(deps: RunDeps, mounts: Iterable[Mount]) -> None:
+    """Snapshot each of the operator's checkouts, the memory and the drafts among ``mounts``
+    before this turn first writes to it, so the turn can be put back
+    (``services/home/checkpoints.py``)."""
+    store = deps.caps.get_optional(Checkpoints)
+    thread = ledger_thread(deps)
+    if store is None or not thread:
+        return
+    turn = Turn(thread, ledger_prompt(deps))
+    for mount in mounts:
+        key = turn_store(mount)
+        if key is None:
+            continue
+        try:
+            await store.begin(deps.run.id, turn, key, mount.root)
+        except CheckpointError:
+            # The work goes ahead; only putting this turn back is lost.
+            logger.warning("checkpoint: could not snapshot %s", mount.root, exc_info=True)
 
 
 def lease_holder(deps: RunDeps) -> str | None:

@@ -1,11 +1,11 @@
-"""The `plugins` category: the model writing plugins, and the tools published ones add.
+"""The `plugins` category: testing the plugins the agent drafts, and the tools published
+ones add.
 
-**What an agent writes is a draft.** It runs only through ``plugins_test``, in a
-VM of its own, reaching only the hosts this conversation may already reach. The operator
-reads the draft and publishes it; only then do its tools join this category,
-each gated by the class its manifest declares and reaching only its declared hosts. A
-plugin of windows alone is the exception: its pages run sandboxed with no network, so it
-goes live as written.
+**What an agent writes is a draft**, a folder in ``~/drafts/plugins`` (``services/plugins/
+drafts.py``). It runs only through ``plugins_test``, in a VM of its own, reaching only the
+hosts this conversation may already reach. The operator reads the draft and publishes it;
+only then do its tools join this category, each gated by the class its manifest declares
+and reaching only its declared hosts.
 
 A test that would send the operator's secrets asks first: a draft's code is whatever
 the agent wrote, and a secret is the operator's authority at its host.
@@ -13,9 +13,10 @@ the agent wrote, and a secret is the operator's authority at its host.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import asyncio
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Literal, cast, override
+from typing import cast, override
 
 from pydantic import JsonValue
 from pydantic_ai import AbstractToolset, FunctionToolset, ModelRetry, RunContext, Tool
@@ -25,174 +26,89 @@ from pydantic_ai.toolsets import ToolsetTool, WrapperToolset
 from pydantic_core import SchemaValidator, core_schema
 
 from core.diagnostics import render_rejection, render_tool_error
+from core.text import elide_middle
+from core.untrusted import wrap_untrusted
 from services.egress import EgressPolicy
+from services.exits import REACH_METADATA_KEY
 from services.plugins import (
+    PluginError,
     PluginManifest,
     PluginRuntime,
     PluginSecretStore,
     PluginStore,
     PluginTool,
     PluginValidationError,
+    SecretValue,
     argument_problem,
     plugin_secrets,
-    run_plugin_tool,
 )
+from services.plugins.drafts import PluginDrafts
 from services.revisions import Bundle
-from services.tool_sensitivity import SENSITIVITY_METADATA_KEY
+from services.vm import VMError
 
 from .deps import RunDeps
 from .describe import registered_tools
+from .failures import failed, unavailable, withdrawn
 from .plugin_windows import add_window_tools
 
 #: Raised for approval only when a test would send the operator's secrets.
 GATED_TOOLS: frozenset[str] = frozenset({"plugins_test"})
 
-_UNAVAILABLE = "Plugins cannot be written in this deployment."
-_READ_MAX_CHARS = 200_000
 _ANY_ARGS = SchemaValidator(core_schema.any_schema())
+
+#: A failure is a ``ToolFailed`` message, which ``tools/spill.py`` never sees, so its error
+#: and log are cut here, each to a head and a tail.
+_FAILURE_CHARS = 4_000
+
+
+async def run_plugin_tool(
+    runtime: PluginRuntime,
+    manifest: PluginManifest,
+    files: Bundle,
+    tool: PluginTool,
+    args: Mapping[str, object],
+    hosts: Iterable[str],
+    secrets: Mapping[str, SecretValue],
+) -> dict[str, object]:
+    """Runs one plugin tool in its VM: the untrusted `result` (plus `log` when it wrote
+    one) on success; a failure carrying the untrusted error and log otherwise."""
+    if not runtime.available:
+        raise unavailable(
+            "plugins run in a VM, which is not running right now",
+            hints=["carry on without this plugin, and tell the operator if the task needs it"],
+        )
+    try:
+        result = await runtime.call(manifest, files, tool, args, hosts=hosts, secret_values=secrets)
+    except (PluginError, VMError) as exc:
+        raise failed(f"{manifest.name}.{tool.name} did not run", cause=str(exc)) from exc
+    source = f"plugin {manifest.name}"
+    if not result.ok:
+        cause = wrap_untrusted(elide_middle(result.output, _FAILURE_CHARS), source=source)
+        if result.log.strip():
+            log = wrap_untrusted(elide_middle(result.log, _FAILURE_CHARS), source=source)
+            cause = f"{cause}\n{log}"
+        raise failed(f"{manifest.name}.{tool.name} failed", cause=cause)
+    reply: dict[str, object] = {"result": wrap_untrusted(result.output, source=source)}
+    if result.log.strip():
+        reply["log"] = wrap_untrusted(result.log, source=source)
+    return reply
 
 
 def plugins_toolset() -> AbstractToolset[RunDeps]:
     toolset = FunctionToolset[RunDeps]()
 
     @toolset.tool
-    async def write(
-        ctx: RunContext[RunDeps],
-        name: str,
-        files: dict[str, str],
-        remove: list[str] | None = None,
-    ) -> dict[str, object]:
-        """Writes a plugin, or revises it: a lasting capability the platform lacks. A plugin
-        can add tools written in Python, each run in a VM of its own (such as a client for
-        an API the operator uses), and small apps or games that open in a floating window
-        over the app. For a one-off task, write and run the code directly instead.
-
-        `plugin.yaml` sits beside the files:
-
-            api: 1
-            name: weather
-            description: Forecasts.
-            requirements: [httpx]          # pip lines
-            egress: [api.example.com]      # the only hosts its tools can reach
-            secrets: {API_KEY: api.example.com}
-            tools:
-              - name: forecast
-                description: The forecast for a city.
-                entry: weather:forecast    # module:function
-                sensitivity: read          # or workspace_write, external_effect
-                parameters: {type: object, properties: {city: {type: string}}}
-            windows:
-              - id: main
-                title: Weather
-                entry: ui/index.html
-                size: {width: 360, height: 420}
-            permissions: [storage, tools, chat.read, chat.post]
-
-        A tool function takes its parameters as keyword arguments, may be async, and
-        returns data that serializes to JSON. A secret's environment variable holds a
-        placeholder that becomes the real value only in the URL or headers of an HTTPS
-        request to its declared host, so the plugin never sees the secret itself.
-        `agents/<name>.md` and `skills/<name>/SKILL.md` add agents and skills.
-
-        A window is a page under `ui/` (html, js, css, json, svg, images, fonts, audio),
-        sandboxed with no network at all: inline everything or ship it in `ui/`. It is one
-        page; navigating away from it stops the window. It loads
-        `<script src="__bridge.js"></script>` for `window.odysseus`, which reaches only what
-        `permissions` lists: `storage.get/set/delete/list` (`storage`), `tools.call(name,
-        args)` for this plugin's own tools (`tools`), `on("agent.status" |
-        "agent.turn_finished", fn)` (`chat.read`), `chat.post(prompt)` (`chat.post`, which
-        the operator confirms), `chat.open(prompt)` (`chat.open`), plus `window.close()`.
-
-        A plugin of only windows and permissions goes live at once (`status: enabled`);
-        open it with `plugins_open_window`. Anything with tools, requirements, egress or
-        secrets stays a draft (`status: draft`) until the operator publishes it. Run each
-        tool with `plugins_test` before you tell the operator it is ready, and name any
-        secret in `secrets_unset` that they still have to fill in.
-
-        Returns the plugin's `name`, `status`, `tools`, `windows` and `secrets_unset`.
-
-        Args:
-            name: The plugin's name, in lowercase.
-            files: Each path mapped to its full new text. Files you leave out are kept.
-            remove: Paths to delete from the draft.
-        """
-        store = ctx.deps.caps.get_optional(PluginStore)
-        secret_store = ctx.deps.caps.get_optional(PluginSecretStore)
-        if store is None or secret_store is None:
-            return {"ok": False, "error": _UNAVAILABLE}
-        existing = await store.get_by_name(ctx.deps.owner_id, name.strip().lower())
-        if existing is not None and existing.source == "user" and existing.draft is not None:
-            return {
-                "ok": False,
-                "error": "That draft is the operator's own; leave it for them to finish.",
-            }
-        changes: dict[str, bytes | None] = {path: text.encode() for path, text in files.items()}
-        changes.update({path: None for path in remove or ()})
-        try:
-            view = await store.write_draft(ctx.deps.owner_id, name, changes, source="agent")
-        except PluginValidationError as exc:
-            raise ModelRetry(render_rejection("the plugin", exc)) from None
-        view = await store.publish_if_inert(ctx.deps.owner_id, view.id)
-        manifest = view.current
-        return {
-            "ok": True,
-            "name": view.name,
-            "status": "draft" if view.draft is not None else "enabled",
-            "tools": [tool.name for tool in manifest.tools],
-            "windows": [window.id for window in manifest.windows],
-            "secrets_unset": [
-                s.name
-                for s in await secret_store.secrets(ctx.deps.owner_id, view.id)
-                if not s.is_set
-            ],
-        }
-
-    @toolset.tool
-    async def read(
-        ctx: RunContext[RunDeps], name: str, version: Literal["current", "published"] = "current"
-    ) -> dict[str, object]:
-        """Returns a plugin's files, with whether it is `published` and whether it
-        `has_draft`. Read it before revising a plugin, so your changes start from what is
-        there.
-
-        Args:
-            name: The plugin's name.
-            version: `current` for the draft when there is one, else the published
-                version; `published` for the version its tools run now.
-        """
-        store = ctx.deps.caps.get_optional(PluginStore)
-        if store is None:
-            return {"ok": False, "error": _UNAVAILABLE}
-        view = await store.get_by_name(ctx.deps.owner_id, name.strip().lower())
-        if view is None:
-            raise _no_such_plugin(name)
-        which = "active" if version == "published" else "current"
-        files = await store.files(ctx.deps.owner_id, view.id, which)
-        texts: dict[str, str] = {}
-        budget = _READ_MAX_CHARS
-        for path, blob in sorted(files.items()):
-            text = blob.decode(errors="replace")[:budget]
-            texts[path] = text
-            budget -= len(text)
-        return {
-            "ok": True,
-            "name": view.name,
-            "published": view.published,
-            "has_draft": view.draft is not None,
-            "files": texts,
-        }
-
-    @toolset.tool
     async def test(
         ctx: RunContext[RunDeps], name: str, tool: str, args: dict[str, object] | None = None
     ) -> dict[str, object]:
-        """Runs one of a plugin's tools, from its draft when it has one, else from the
-        published version, and returns its `result` or `error` and any `log` output.
+        """Runs one of a plugin's tools, from its draft in `~/drafts/plugins/<name>` when
+        there is one, else from the published version, and returns its `result` and any
+        `log` output. A tool that errors fails the call, with its error and log.
 
         Use it to check a draft before telling the operator it works. The run reaches
         only the hosts the plugin declares that this conversation may also reach, so a
         host missing from either list fails here; ask for the conversation's side with
-        `code_request_egress`. A test that would send the operator's secrets asks them
+        `shell_request_egress`. A test that would send the operator's secrets asks them
         first.
 
         Args:
@@ -200,32 +116,46 @@ def plugins_toolset() -> AbstractToolset[RunDeps]:
             tool: The tool's name within the plugin, as `plugin.yaml` declares it.
             args: The tool's arguments, as its `parameters` schema describes them.
         """
-        store = ctx.deps.caps.get_optional(PluginStore)
-        runtime = ctx.deps.caps.get_optional(PluginRuntime)
-        secret_store = ctx.deps.caps.get_optional(PluginSecretStore)
+        deps = ctx.deps
+        store = deps.caps.get_optional(PluginStore)
+        runtime = deps.caps.get_optional(PluginRuntime)
+        secret_store = deps.caps.get_optional(PluginSecretStore)
         if store is None or runtime is None or secret_store is None:
-            return {"ok": False, "error": _UNAVAILABLE}
-        view = await store.get_by_name(ctx.deps.owner_id, name.strip().lower())
-        if view is None:
+            raise unavailable("plugins cannot be tested in this deployment")
+        clean = name.strip().lower()
+        view = await store.get_by_name(deps.owner_id, clean)
+        drafts = deps.caps.get_optional(PluginDrafts)
+        try:
+            drafted = await asyncio.to_thread(drafts.find, clean) if drafts else None
+        except PluginValidationError as exc:
+            raise ModelRetry(render_rejection("the draft", exc)) from None
+        if drafted is not None:
+            manifest, files = drafted
+        elif view is not None and view.active is not None:
+            manifest = view.active
+            files = await store.files(deps.owner_id, view.id, "active")
+        else:
             raise _no_such_plugin(name)
-        manifest = view.current
         chosen = manifest.tool(tool)
         if chosen is None:
             raise ModelRetry(
                 render_tool_error(
-                    f"{view.name} has no tool {tool!r}",
+                    f"{manifest.name} has no tool {tool!r}",
                     hints=[f"its tools: {', '.join(t.name for t in manifest.tools)}"],
                 )
             )
-        secrets = await plugin_secrets(secret_store, ctx.deps.owner_id, view.id, manifest)
+        secrets = (
+            await plugin_secrets(secret_store, deps.owner_id, view.id, manifest)
+            if view is not None
+            else {}
+        )
         if secrets and not ctx.tool_call_approved:
             raise ApprovalRequired()
-        policy = ctx.deps.caps.get_optional(EgressPolicy)
+        policy = deps.caps.get_optional(EgressPolicy)
         reachable: frozenset[str] = (
-            await policy.allowed_for(ctx.deps.scratch_key) if policy else frozenset()
+            await policy.allowed_for(deps.scratch_key) if policy else frozenset()
         )
         hosts = [host for host in manifest.egress if host in reachable]
-        files = await store.files(ctx.deps.owner_id, view.id, "current")
         return await run_plugin_tool(runtime, manifest, files, chosen, args or {}, hosts, secrets)
 
     add_window_tools(toolset)
@@ -241,7 +171,7 @@ class _Route:
 
 
 class PluginsToolset(WrapperToolset[RunDeps]):
-    """The `plugins` category: writing plugins, and every published plugin's tools as
+    """The `plugins` category: testing drafts, and every published plugin's tools as
     ``plugins_<plugin>_<tool>``. Published tools are read once per turn, so a plugin
     published mid-turn is offered from the next one."""
 
@@ -274,7 +204,7 @@ class PluginsToolset(WrapperToolset[RunDeps]):
                     name=name,
                     description=f"{route.manifest.name}: {route.tool.description}",
                     parameters_json_schema=route.tool.parameters,
-                    metadata={SENSITIVITY_METADATA_KEY: route.tool.sensitivity.value},
+                    metadata={REACH_METADATA_KEY: route.tool.reach.value},
                 ),
                 max_retries=ctx.max_retries,
                 args_validator=_ANY_ARGS,
@@ -295,7 +225,7 @@ class PluginsToolset(WrapperToolset[RunDeps]):
         store = ctx.deps.caps.get_optional(PluginStore)
         runtime = ctx.deps.caps.get_optional(PluginRuntime)
         if store is None or runtime is None:
-            raise ModelRetry(render_tool_error(f"`{name}` is no longer available"))
+            raise withdrawn(name)
         problem = argument_problem(route.tool, tool_args)
         if problem is not None:
             raise ModelRetry(
@@ -307,7 +237,7 @@ class PluginsToolset(WrapperToolset[RunDeps]):
             )
         secret_store = ctx.deps.caps.get_optional(PluginSecretStore)
         if secret_store is None:
-            raise ModelRetry(render_tool_error(f"`{name}` is no longer available"))
+            raise withdrawn(name)
         secrets = await plugin_secrets(
             secret_store, ctx.deps.owner_id, route.plugin_id, route.manifest
         )
@@ -340,7 +270,10 @@ class PluginsToolset(WrapperToolset[RunDeps]):
 def _no_such_plugin(name: str) -> ModelRetry:
     return ModelRetry(
         render_tool_error(
-            f"there is no plugin called {name!r}",
-            hints=["`platform_search` over the `plugins` source lists the published ones"],
+            f"there is no plugin called {name!r}, drafted or published",
+            hints=[
+                "a draft is a folder in ~/drafts/plugins; `platform_search` over the "
+                + "`plugins` source lists the published ones"
+            ],
         )
     )

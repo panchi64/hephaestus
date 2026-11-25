@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+import pytest
 from pydantic_ai import (
     ModelMessage,
     ModelRequest,
@@ -19,7 +20,7 @@ from pydantic_ai import (
     UserPromptPart,
 )
 
-from agent.flush import CANCELLED_DETAIL, ERRORED_DETAIL, PersistContext, TurnFlush
+from agent.flush import ERRORED_DETAIL, PersistContext, TurnFlush
 from agent.history import (
     UNFINISHED_CALL,
     TurnStart,
@@ -28,6 +29,10 @@ from agent.history import (
 )
 from runs import Run, RunStatus, RunStream
 from runs.events.tools import ToolCompleted, ToolFailed
+from runs.stop import StopCause
+
+_CANCELLED = "cancelled by the operator"
+_UNFINISHED_BY_OPERATOR = UNFINISHED_CALL.format(stopped_by="the operator")
 
 
 def _run() -> Run:
@@ -41,8 +46,10 @@ def _message(text: str) -> ModelRequest:
 type Recorded = list[tuple[list[ModelMessage], str, PersistContext]]
 
 
-def _cancel(run: Run) -> None:
+def _cancel(run: Run, cause: StopCause = StopCause.operator) -> None:
+    """As the registry cancels: the cause is set before the flush runs."""
     assert run.on_cancel is not None
+    run.stop_cause = cause
     run.on_cancel()
 
 
@@ -118,7 +125,7 @@ def test_a_recorded_turn_is_not_recorded_again_by_the_error_path():
     flush.flush_error()  # the task then unwinds
 
     assert len(recorded) == 1
-    assert recorded[0][1] == CANCELLED_DETAIL  # the cancel's marker, not overwritten
+    assert recorded[0][1] == _CANCELLED  # the cancel's marker, not overwritten
 
 
 def test_disarming_stops_a_late_bound_from_re_recording_a_finished_turn():
@@ -165,7 +172,7 @@ def test_a_bound_blocks_the_run_but_a_cancel_does_not():
     ).arm()
     _cancel(cancelled)
     assert cancelled.status is not RunStatus.blocked
-    assert recorded2[0][1] == CANCELLED_DETAIL
+    assert recorded2[0][1] == _CANCELLED
 
 
 async def test_a_stop_mid_batch_keeps_what_each_call_did():
@@ -197,7 +204,9 @@ async def test_a_stop_mid_batch_keeps_what_each_call_did():
     closing = recorded[0][0][-1]
     assert isinstance(closing, ModelRequest)
     returns = {p.tool_call_id: p.content for p in closing.parts if isinstance(p, ToolReturnPart)}
-    assert returns == {"a": "Wrote a.md.", "b": UNFINISHED_CALL, "c": "exit 1"}
+    assert returns == {"a": "Wrote a.md.", "b": _UNFINISHED_BY_OPERATOR, "c": "exit 1"}
+    outcomes = {p.tool_call_id: p.outcome for p in closing.parts if isinstance(p, ToolReturnPart)}
+    assert outcomes == {"a": "success", "b": "failed", "c": "failed"}
     assert drop_dangling_tool_calls(recorded[0][0]) == recorded[0][0]
 
 
@@ -215,13 +224,58 @@ def test_the_librarys_partial_request_gets_the_unfinished_calls_added():
         state="interrupted",
     )
 
-    closed = close_tool_calls([_message("q"), calls, partial], {})
+    closed = close_tool_calls([_message("q"), calls, partial], {}, stopped_by="the operator")
 
     last = closed[-1]
     assert isinstance(last, ModelRequest) and last.state == "interrupted"
     returns = {p.tool_call_id: p.content for p in last.parts if isinstance(p, ToolReturnPart)}
-    assert returns == {"a": "Wrote a.md.", "b": UNFINISHED_CALL}
-    assert close_tool_calls(closed, {}) == closed
+    assert returns == {"a": "Wrote a.md.", "b": _UNFINISHED_BY_OPERATOR}
+    assert close_tool_calls(closed, {}, stopped_by="the operator") == closed
+
+
+@pytest.mark.parametrize(
+    ("cause", "named"),
+    [
+        (StopCause.parent, "the agent that launched you"),
+        (StopCause.shutdown, "the platform shutting down"),
+        (StopCause.error, "an error"),
+    ],
+)
+def test_a_call_a_stop_left_open_names_who_stopped_it(cause: StopCause, named: str):
+    run = _run()
+    calls = ModelResponse(parts=[ToolCallPart("files_write_file", {}, tool_call_id="a")])
+    recorded: Recorded = []
+    _flush(
+        run,
+        lambda: [_message("q"), calls],
+        lambda: PersistContext(conversation_id="c", start=TurnStart()),
+        recorded,
+    ).arm()
+
+    _cancel(run, cause)
+
+    closing = recorded[0][0][-1]
+    assert isinstance(closing, ModelRequest)
+    [part] = closing.parts
+    assert isinstance(part, ToolReturnPart)
+    assert f"stopped by {named} before this call" in str(part.content)
+    assert "operator" not in str(part.content)
+
+
+def test_an_error_s_unfinished_calls_are_not_blamed_on_the_operator():
+    run = _run()
+    calls = ModelResponse(parts=[ToolCallPart("files_write_file", {}, tool_call_id="a")])
+    recorded: Recorded = []
+    _flush(
+        run,
+        lambda: [_message("q"), calls],
+        lambda: PersistContext(conversation_id="c", start=TurnStart()),
+        recorded,
+    ).flush_error()
+
+    closing = recorded[0][0][-1]
+    assert isinstance(closing, ModelRequest)
+    assert "stopped by an error before" in str(closing.parts[0])
 
 
 def test_the_error_path_marks_the_turn_with_its_own_sentence():

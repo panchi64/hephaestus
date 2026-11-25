@@ -86,7 +86,7 @@ function ThreadBranch(props: {
   const children = () => props.childrenOf(props.thread.id);
   const fold = createThreadFold(
     children,
-    props.childrenOf,
+    (id) => props.childrenOf(id),
     () => props.currentId,
   );
   const selected = () => props.thread.id === props.currentId;

@@ -131,6 +131,14 @@
   background: var(--surface-raised);
   color: var(--text-bright);
 }
+/* The folded rail's row: the glyph alone in a 32px square, with every state above. */
+.heph-rail-row[data-compact] {
+  grid-template-columns: auto;
+  place-content: center;
+  width: calc(var(--space-1) * 8);
+  height: calc(var(--space-1) * 8);
+  padding: 0;
+}
 /* The console's selection edge: a 2px bright inset bar on the leading side (`-b`:
    under the cell, for a tab), which costs no layout. Paired with a raised fill by
    whoever wears it. */
@@ -159,7 +167,7 @@
 .heph-rail-glyph {
   width: 7px;
   height: 7px;
-  background: var(--text-dim);
+  background: var(--mark-dim);
 }
 .heph-rail-readout {
   display: flex;
@@ -236,7 +244,7 @@
 }
 .heph-rail-row[data-state="pending"] .heph-rail-glyph {
   background: transparent;
-  box-shadow: inset 0 0 0 var(--line-w) var(--text-dim);
+  box-shadow: inset 0 0 0 var(--line-w) var(--mark-dim);
 }
 .heph-rail-tag {
   padding: 3px 5px;
@@ -279,7 +287,7 @@
   color: var(--text-bright);
 }
 .heph-rail-nav > svg {
-  color: var(--text-dim);
+  color: var(--mark-dim);
 }
 .heph-rail-nav:is(:hover, [data-selected]) > svg {
   color: var(--text);

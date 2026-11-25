@@ -31,7 +31,9 @@ from runs import Run, RunStream
 from services.home.scratch import HostFiles, ScratchDirs
 from tools import RunDeps
 from tools.code_mode_marks import RUN_CODE
-from tools.files import READ_PAGE_CHARS, files_toolset
+from tools.files import files_toolset
+from tools.limits import READ_PAGE_CHARS
+from tools.spill import spill_source
 
 LIMIT = 1000
 BIG = "".join(f"line {i:04d}\n" for i in range(400))
@@ -100,62 +102,62 @@ def _threshold(monkeypatch: pytest.MonkeyPatch) -> None:
 def _categories() -> dict[str, AbstractToolset[RunDeps]]:
     x: FunctionToolset[RunDeps] = FunctionToolset()
 
-    @x.tool_plain(metadata={"sensitivity": "read"})
+    @x.tool_plain(metadata={"reach": "read"})
     def small() -> str:
         return "tiny"
 
-    @x.tool_plain(metadata={"sensitivity": "read"})
+    @x.tool_plain(metadata={"reach": "read"})
     def big() -> str:
         return BIG
 
-    @x.tool_plain(metadata={"sensitivity": "read"})
+    @x.tool_plain(metadata={"reach": "read"})
     def fenced() -> str:
         return wrap_untrusted(BIG, source=SOURCE)
 
-    @x.tool_plain(metadata={"sensitivity": "read"})
+    @x.tool_plain(metadata={"reach": "read"})
     def record() -> dict[str, object]:
         return {"exit_code": 0, "ok": True, "stdout": BIG, "stderr": "warn"}
 
-    @x.tool_plain(metadata={"sensitivity": "read"})
+    @x.tool_plain(metadata={"reach": "read"})
     def page() -> dict[str, object]:
         return {"n": 1, "body": wrap_untrusted(BIG, source=SOURCE)}
 
-    @x.tool_plain(metadata={"sensitivity": "read"})
+    @x.tool_plain(metadata={"reach": "read"})
     def mixed() -> str:
         return f"TRUSTED HEADER\n{wrap_untrusted(BIG, source=SOURCE)}\nTRUSTED FOOTER"
 
-    @x.tool_plain(metadata={"sensitivity": "read"})
+    @x.tool_plain(metadata={"reach": "read"})
     def cited() -> _Found:
         return _Found(text=BIG)
 
-    @x.tool_plain(metadata={"sensitivity": "read"})
+    @x.tool_plain(metadata={"reach": "read"})
     def returned() -> ToolReturn[str]:
         return ToolReturn(return_value=BIG, content="a side note", metadata={"k": 1})
 
-    @x.tool_plain(metadata={"sensitivity": "read"})
+    @x.tool_plain(metadata={"reach": "read"})
     def fences_small() -> str:
         return "\n".join(wrap_untrusted(f"snippet {i}", source=SOURCE) for i in range(1000))
 
-    @x.tool_plain(metadata={"sensitivity": "read"})
+    @x.tool_plain(metadata={"reach": "read"})
     def fences_large() -> str:
         return "\n".join(wrap_untrusted(BIG, source=SOURCE) for _ in range(200))
 
-    @x.tool_plain(metadata={"sensitivity": "read"})
+    @x.tool_plain(metadata={"reach": "read"})
     def many() -> list[str]:
         return [f"short entry number {i}" for i in range(500)]
 
-    @x.tool_plain(metadata={"sensitivity": "read"})
+    @x.tool_plain(metadata={"reach": "read"})
     def opaque() -> _Opaque:
         return _Opaque(text=BIG, scale=1)
 
-    @x.tool_plain(metadata={"sensitivity": "read"})
+    @x.tool_plain(metadata={"reach": "read"})
     def deep() -> list[object]:
         nested: object = "deep leaf"
         for _ in range(30):
             nested = [nested]
         return [nested, BIG, "small"]
 
-    @x.tool_plain(metadata={"sensitivity": "read"})
+    @x.tool_plain(metadata={"reach": "read"})
     def wide() -> dict[str, str]:
         return {"t": "漢" * 15000}
 
@@ -163,13 +165,13 @@ def _categories() -> dict[str, AbstractToolset[RunDeps]]:
     for category in PERSONAL:
         personal: FunctionToolset[RunDeps] = FunctionToolset()
 
-        @personal.tool_plain(metadata={"sensitivity": "read"})
+        @personal.tool_plain(metadata={"reach": "read"})
         def read() -> str:
             return BIG
 
         if category == "external":
 
-            @personal.tool_plain(metadata={"sensitivity": "read"})
+            @personal.tool_plain(metadata={"reach": "read"})
             def page() -> str:
                 return wrap_untrusted(BIG, source=SOURCE)
 
@@ -215,7 +217,7 @@ async def _run_tool(
     deps = RunDeps(
         run=run,
         owner_id="operator",
-        permission="yolo",
+        permission="full",
         caps=caps,
         conversation_id="c1",
         project_id=project_id,
@@ -257,9 +259,9 @@ async def test_a_string_result_is_one_leaf_saved_whole_and_previewed(tmp_path: P
     messages, workspace = await _run_tool(tmp_path, "x_big")
     text = str(_content(messages, "x_big"))
     [saved] = _saved(workspace)
-    assert re.fullmatch(r"call_1-[0-9a-f]{8}\.txt", saved.name)
+    assert re.fullmatch(r"x_big--call_1-[0-9a-f]{8}\.txt", saved.name)
     assert saved.read_text() == BIG
-    assert f"/home/agent/scratch/tool-output/{saved.name}" in text
+    assert f"/home/agent/session/tool-output/{saved.name}" in text
     assert "line 0000" in text and "line 0399" in text and "line 0200" not in text
     assert len(text) < len(BIG)
 
@@ -300,7 +302,7 @@ async def test_any_page_of_an_untrusted_spill_comes_back_fenced_and_bounded(
     tmp_path: Path, args: dict[str, object]
 ):
     page = await _read_back(tmp_path, "x_page", read_args=args)
-    assert _one_fence(page) and "saved tool output" in page
+    assert _one_fence(page) and 'source="saved output of x_page"' in page
     assert len(page) <= READ_PAGE_CHARS + 1000
 
 
@@ -322,12 +324,13 @@ async def test_a_plain_leaf_is_never_wrapped(tmp_path: Path):
     assert "untrusted" not in str(content["stdout"])
 
 
-async def test_trusted_text_in_a_fenced_leaf_is_wrapped_too(tmp_path: Path):
+async def test_trusted_text_around_a_spilled_fence_stays_outside_it(tmp_path: Path):
     messages, workspace = await _run_tool(tmp_path, "x_mixed")
     text = str(_content(messages, "x_mixed"))
     assert _one_fence(text)
-    assert "TRUSTED HEADER" in text[text.index("\n<untrusted id=") : text.index("</untrusted id=")]
-    assert "TRUSTED FOOTER" in _saved(workspace)[0].read_text()
+    assert text.index("TRUSTED HEADER") < text.index("Content inside <untrusted")
+    assert text.index("TRUSTED FOOTER") > text.index("</untrusted id=")
+    assert "TRUSTED" not in _saved(workspace)[0].read_text()
 
 
 async def test_a_citable_result_is_left_whole_so_its_citations_stay_true(tmp_path: Path):
@@ -448,7 +451,7 @@ async def test_a_file_read_is_not_spilled(tmp_path: Path):
     workspace.mkdir()
     _ = (workspace / "big.txt").write_text(BIG)
     messages, _ = await _run_tool(
-        tmp_path, "files_read_file", {"path": "~/scratch/big.txt", "limit": 400}
+        tmp_path, "files_read_file", {"path": "~/session/big.txt", "limit": 400}
     )
     assert "line 0399" in str(_content(messages, "files_read_file"))
     assert not (workspace / "tool-output").exists()
@@ -519,17 +522,17 @@ async def _read_back(
     *,
     search: str | None = None,
 ) -> str:
-    """The spilled result read back with `files_read_file`, or with `files_search_files`
-    for ``search`` across the scratch."""
+    """The spilled result read back with `files_read_file`, or with `files_grep` for
+    ``search`` across the scratch."""
     messages, _ = await _run_tool(tmp_path, tool, caps=caps, project_id=project_id)
-    found = re.search(r"/home/agent/scratch/\S+?\.txt", str(_content(messages, tool)))
+    found = re.search(r"/home/agent/session/\S+?\.txt", str(_content(messages, tool)))
     assert found is not None
     path = found.group()
-    reading = "files_read_file" if search is None else "files_search_files"
+    reading = "files_read_file" if search is None else "files_grep"
     args = (
         {"path": path, "limit": 400, **(read_args or {})}
         if search is None
-        else {"pattern": search, "path": "/home/agent/scratch"}
+        else {"pattern": search, "path": "/home/agent/session"}
     )
 
     async def reader(
@@ -548,7 +551,7 @@ async def _read_back(
     deps = RunDeps(
         run=run,
         owner_id="operator",
-        permission="yolo",
+        permission="full",
         caps=caps,
         conversation_id="c1",
         project_id=project_id,
@@ -588,3 +591,14 @@ async def test_files_read_file_reads_the_spilled_path_on_a_project_thread(tmp_pa
     caps.add(WriteLeases(engine, ttl_s=3600))
     caps.add(ThreadChanges(engine, vault))
     assert "line 0399" in await _read_back(tmp_path / "ws", caps=caps, project_id=created.id)
+
+
+@pytest.mark.parametrize(
+    ("name", "source"),
+    [
+        ("web_fetch--toolu_01.untrusted.txt", "saved output of web_fetch"),
+        ("toolu_01AB-1a2b3c4d.untrusted.txt", "saved tool output"),
+    ],
+)
+def test_a_saved_output_is_attributed_only_to_a_tool_its_name_holds(name: str, source: str):
+    assert spill_source(f"tool-output/{name}") == source

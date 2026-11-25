@@ -51,7 +51,7 @@ A self-hosted agent platform: you hand it work, agents plan it, split it between
 Pydantic AI runs the agent loop; the code around it makes each run durable, resumable and governed. Every chat turn, sub-agent turn and routine run is a **Run**, and all logic lives in the backend.
 
 ```
-frontend/   SolidStart · TypeScript · Tailwind v4
+frontend/   Solid · TypeScript · Tailwind v4, built with Bun
 backend/    Pydantic AI + FastAPI (Python 3.14, uv)
   agent/ runs/ tools/ services/ harness/ skills/ vm/
 docs/       architecture, design system
@@ -85,9 +85,9 @@ Agent workspaces are disposable; anything that leaves them (your host, your real
 
 Help is welcome. The architecture docs are the source of truth; the rationale for a trade-off, including the alternatives rejected, goes in the commit message. Requirement ids in docstrings (`XC-*`, `AE-*`) are historical; where one disagrees with the code, the code is right.
 
-## Lineage and license
+## License
 
-Hephaestus began as **Odysseus**, a rebuild of PewDiePie's original self-hosted workspace, and outgrew the name. MIT licensed; see [LICENSE](LICENSE) and [ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md).
+MIT licensed; see [LICENSE](LICENSE) and [ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md).
 
 ```
 SYSTEM  HEPHAESTUS · MIT · SELF-HOSTED ─────────────────────────────── ■ READY

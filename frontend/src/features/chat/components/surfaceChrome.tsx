@@ -154,7 +154,7 @@ export function SurfaceCard(props: {
         open={props.open}
         onToggle={props.onToggle}
         icon={props.icon}
-        iconClass={props.iconClass ?? "text-dim"}
+        iconClass={props.iconClass ?? "text-mark"}
         label={props.label}
         title={props.title}
         class="hover:bg-raised"

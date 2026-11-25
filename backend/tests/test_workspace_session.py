@@ -47,7 +47,9 @@ async def test_the_database_file_is_encrypted_under_the_vault(tmp_path: Path):
 async def test_the_volume_mounts_at_open_and_unmounts_at_lock(monkeypatch: pytest.MonkeyPatch):
     volumes: list[DirectoryVolume] = []
 
-    def recording(settings: Settings) -> DirectoryVolume:
+    def recording(settings: Settings, *, private: bool = False) -> DirectoryVolume:
+        if private:
+            return DirectoryVolume(settings.private_volume_dir)
         volumes.append(DirectoryVolume(settings.volume_dir))
         return volumes[-1]
 
@@ -66,8 +68,9 @@ async def test_the_volume_mounts_at_open_and_unmounts_at_lock(monkeypatch: pytes
 async def test_an_unavailable_volume_refuses_unlock_and_stays_locked(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    def unavailable(settings: Settings) -> UnavailableVolume:
-        return UnavailableVolume(settings.volume_dir, "install gocryptfs and fuse3")
+    def unavailable(settings: Settings, *, private: bool = False) -> UnavailableVolume:
+        mountpoint = settings.private_volume_dir if private else settings.volume_dir
+        return UnavailableVolume(mountpoint, "install gocryptfs and fuse3")
 
     monkeypatch.setattr(core.volume, "select_volume", unavailable)
     async with client_app(auth_enabled=True, passphrase=None) as (client, app):

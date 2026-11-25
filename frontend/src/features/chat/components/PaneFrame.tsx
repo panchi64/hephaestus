@@ -55,6 +55,7 @@ export function PaneFrame(props: {
   const [ownMount, setOwnMount] = createSignal<HTMLElement>();
   const mount = (): HTMLElement | undefined =>
     props.header === false ? props.toolbarMount?.() : ownMount();
+  const fill = () => props.fill === true;
   // No height of its own: the frame is a flex child of the box the host lays panes out
   // in, so it stretches to that. An `h-full` here would be a percentage of a strip's
   // content-sized parent — the one case where it means nothing.
@@ -66,7 +67,7 @@ export function PaneFrame(props: {
     <div class="@container/pane flex min-h-0 min-w-0 flex-1 flex-col">
       <Show when={props.header !== false}>
         <div class="flex shrink-0 items-center gap-2 px-3 py-2">
-          <Icon name={spec().icon} class="shrink-0 text-dim" />
+          <Icon name={spec().icon} class="shrink-0 text-mark" />
           {/* A plate: it names the region (design §4), in the voice every other
               region name in chat speaks. */}
           <Text variant="plate" tone="default" class="min-w-0 truncate">
@@ -107,7 +108,7 @@ export function PaneFrame(props: {
           surface cannot forget it and a new one gets it for nothing. */}
       <div class="@container flex min-h-0 min-w-0 flex-1 flex-col">
         <PaneToolbarContext.Provider value={mount}>
-          <PaneFillContext.Provider value={() => props.fill === true}>
+          <PaneFillContext.Provider value={fill}>
             <Suspense fallback={<LoadingText class="px-3 py-2" />}>
               {props.children}
             </Suspense>
@@ -146,15 +147,18 @@ const PaneToolbarContext = createContext<Accessor<HTMLElement | undefined>>();
  */
 export function PaneToolbar(props: { children: JSX.Element }): JSX.Element {
   const mount = useContext(PaneToolbarContext);
-  if (!mount) return <>{props.children}</>;
   return (
-    <Show when={mount()}>
-      {(el) => (
-        // Portal wraps its children in a `div`; `contents` takes that box out of
-        // the header's flex row so the controls lay out as its own items.
-        <Portal mount={el()} ref={(box) => (box.className = "contents")}>
-          {props.children}
-        </Portal>
+    <Show when={mount} fallback={props.children}>
+      {(inPane) => (
+        <Show when={inPane()()}>
+          {(el) => (
+            // Portal wraps its children in a `div`; `contents` takes that box out of
+            // the header's flex row so the controls lay out as its own items.
+            <Portal mount={el()} ref={(box) => (box.className = "contents")}>
+              {props.children}
+            </Portal>
+          )}
+        </Show>
       )}
     </Show>
   );

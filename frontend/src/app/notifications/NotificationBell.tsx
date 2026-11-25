@@ -1,17 +1,37 @@
 import { Show, type JSX } from "solid-js";
-import { Button, Icon, Popover } from "~/ui";
+import {
+  Icon,
+  Popover,
+  RAIL_ICON_BUTTON_CLASS,
+  StatusCell,
+  Tooltip,
+} from "~/ui";
 import { useNotifications } from "~/lib/stores/notifications";
 import { NotificationPanel } from "./NotificationPanel";
 
-/** Sidebar bell with an unread badge, opening the notification panel. Read state and
- *  dedupe are backend-owned; this only renders the store. */
-export function NotificationBell(): JSX.Element {
+/** The rail's bell with an unread badge, opening the notification panel: a cell of the
+ *  footer strip, or a square of the collapsed rail. Read state and dedupe are
+ *  backend-owned; this only renders the store. */
+export function NotificationBell(props: {
+  variant: "cell" | "square";
+}): JSX.Element {
   const notifications = useNotifications();
 
   const badge = () => {
     const c = notifications.unreadCount;
     return c > 9 ? "9+" : String(c);
   };
+  const label = () =>
+    notifications.unreadCount > 0
+      ? `Notifications, ${notifications.unreadCount} unread`
+      : "Notifications";
+  const mark = (): JSX.Element => (
+    <Show when={notifications.unreadCount > 0}>
+      <span class="flex h-4 min-w-4 items-center justify-center bg-bright px-0.5 font-mono text-micro font-bold text-bg">
+        {badge()}
+      </span>
+    </Show>
+  );
 
   return (
     <Popover
@@ -19,20 +39,31 @@ export function NotificationBell(): JSX.Element {
       // Rows wrap rather than clip, so the panel is wide enough to keep them a few lines tall.
       panelClass="w-96 max-h-96 flex flex-col overflow-hidden"
       trigger={({ open, setOpen }) => (
-        <Button
-          variant="ghost"
-          size="sm"
-          class="relative"
-          aria-label="Notifications"
-          onClick={() => setOpen(!open())}
+        <Show
+          when={props.variant === "cell"}
+          fallback={
+            <Tooltip label="Notifications" side="right" class="block">
+              <button
+                type="button"
+                aria-label={label()}
+                class={RAIL_ICON_BUTTON_CLASS}
+                onClick={() => setOpen(!open())}
+              >
+                <Icon name="bell" size={16} />
+                <span class="absolute top-0 right-0">{mark()}</span>
+              </button>
+            </Tooltip>
+          }
         >
-          <Icon name="bell" size={14} />
-          <Show when={notifications.unreadCount > 0}>
-            <span class="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center bg-bright px-0.5 text-micro font-mono font-bold text-bg">
-              {badge()}
-            </span>
-          </Show>
-        </Button>
+          <StatusCell
+            aria-label={label()}
+            active={open()}
+            onClick={() => setOpen(!open())}
+          >
+            <Icon name="bell" size={16} />
+            {mark()}
+          </StatusCell>
+        </Show>
       )}
       panel={({ close }) => <NotificationPanel close={close} />}
     />

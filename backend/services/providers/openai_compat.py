@@ -52,7 +52,10 @@ class OpenAICompatProvider(Provider):
     # any system message that is not the first. Declaring the endpoint strict makes
     # Pydantic AI merge the leading system messages into one at wire-prep — the
     # instructions still come from the live agent, never from history, so nothing
-    # about their authority changes. Harmless where multiples were fine.
+    # about their authority changes. Harmless where multiples were fine. For the same
+    # templates, a system part later in the conversation (a typed part's note,
+    # ``core/parts.py``) goes out as a ``<system>`` block in the user's turn, never as a
+    # system message of its own.
     @override
     def build_model(self, spec: EndpointSpec) -> Model:
         # The OpenAI client refuses a None key outright, so a keyless local server
@@ -67,6 +70,7 @@ class OpenAICompatProvider(Provider):
         settings = self.model_settings(llm.descriptor_of(spec))
         profile = OpenAIModelProfile(
             openai_chat_supports_multiple_system_messages=False,
+            supports_inline_system_prompts=False,
             context_window=spec.context_window,
             # With retention switched off, declare the three cache fields unsupported so the
             # library strips one a caller supplies per request. The point is not tidiness: a

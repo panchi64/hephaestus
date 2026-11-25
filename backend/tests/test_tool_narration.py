@@ -41,7 +41,7 @@ from runs import (
     ToolCompleted,
     ToolStarted,
 )
-from services.tool_sensitivity import SENSITIVITY_METADATA_KEY, Sensitivity
+from services.exits import REACH_METADATA_KEY, Reach
 from tools import NarrationCapability, RunDeps, build_agent_toolsets, strip_narration
 from tools.describe import NARRATION_ARG, NARRATION_TEXT
 
@@ -55,13 +55,13 @@ _TOOL_DEF = ToolDefinition(name="danger_delete_thing")
 def _recording_categories(seen: list[dict[str, object]]):
     """One acting tool that writes down every keyword argument it was called with.
 
-    It declares itself a workspace write, which is inside the ceiling a thread's default
-    level permits, so the call runs instead of parking for an approval that has nothing to
-    do with the argument under test. (The narration it is offered like every other tool.)
+    It declares itself inside the computer, which a thread's default level runs unasked, so
+    the call runs instead of parking for an approval that has nothing to do with the
+    argument under test. (The narration it is offered like every other tool.)
     """
     toolset: FunctionToolset[RunDeps] = FunctionToolset()
 
-    @toolset.tool_plain(metadata={SENSITIVITY_METADATA_KEY: Sensitivity.WORKSPACE_WRITE})
+    @toolset.tool_plain(metadata={REACH_METADATA_KEY: Reach.INSIDE})
     def delete_thing(name: str) -> str:
         seen.append({"name": name})
         return f"deleted {name}"

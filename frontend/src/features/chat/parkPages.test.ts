@@ -20,6 +20,7 @@ import type { Park } from "./stream/approvals";
 import type { QuestionSpec } from "./model";
 
 const q = (question: string): QuestionSpec => ({
+  header: "",
   question,
   multiSelect: false,
   options: [{ label: "Yes" }, { label: "No" }],

@@ -49,7 +49,7 @@ function reticleSvg(c: {
 </svg>`;
 }
 
-/** The SVG-favicon link declared in `entry-server.tsx`, created on demand if absent. */
+/** The SVG-favicon link declared in the page shell (`tooling/document.ts`), created on demand if absent. */
 function iconLink(): HTMLLinkElement {
   let link = document.querySelector<HTMLLinkElement>(
     'link[rel="icon"][type="image/svg+xml"]',

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import ClassVar
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from .spec import Memory
 
@@ -100,7 +100,8 @@ async def apply(
     failure partway still leaves :func:`remove` everything to undo."""
     response = await http.get("/plugins/builtin")
     _ = response.raise_for_status()
-    states = {p.name: p.enabled for p in map(_Plugin.model_validate, response.json())}
+    plugins = TypeAdapter(list[_Plugin]).validate_json(response.content)
+    states = {p.name: p.enabled for p in plugins}
     for name in profile.plugins:
         applied.plugins[name] = states[name]
         _ = (await http.put(f"/plugins/builtin/{name}", json={"enabled": True})).raise_for_status()

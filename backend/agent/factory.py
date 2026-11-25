@@ -62,6 +62,7 @@ from .code_mode import CodeModeLimits, code_mode_capability
 from .injections import AnnounceInjections, contributor_id
 from .overhead import MeasureOverhead
 from .prefix_watch import WatchPrefix, watch_prefix_enabled
+from .skills import HomeSkills
 from .variant import prompt_variant_capability
 
 # The default for a turn composed without the app's dormant declarations — a stateless
@@ -161,6 +162,9 @@ def build_agent(
             # `ctx.workspace` for every tool: files on the host, commands in the
             # conversation's machine (`tools/home_workspace.py`).
             HomeWorkspaceCapability(),
+            # The skills in `~/skills` and the project's skill folders, listed by name and
+            # description and loaded with `load_capability` (`agent/skills.py`).
+            HomeSkills(),
             # The other half of the `narration` argument the describing stage offers every
             # tool: this takes the sentence back off the call before Pydantic AI
             # validates it against a function signature that never declared it. Registered
@@ -210,11 +214,9 @@ def build_agent(
     @agent.instructions(name="level", on_change="append")
     def _level_posture(ctx: RunContext[RunDeps]) -> str:
         """What the thread's permission level means for how the model works, read off the
-        level's registry so its prose lives with the rest of its declaration. The level is
-        *enforced* whether or not the model is told (Plan by withholding the tools, the rest by
-        parking), so this is not a control; it is the explanation for what the model is about to run
-        into. Two of the four levels have nothing to add and resolve to "" (see
-        `prompts/levels.py`), which is why this is unconditional."""
+        level's registry. The level is enforced whether or not the model is told, so this
+        explains what the model will run into rather than controlling it. A level with
+        nothing to add resolves to "" (`prompts/levels.py`)."""
         return permission_spec(ctx.deps.permission).instructions
 
     # The literal brief passed to `Agent(instructions=…)` must stay the only static part:
@@ -225,10 +227,8 @@ def build_agent(
         """Give the agent today's date as a dynamic instruction, re-resolved each turn; a
         new day arrives as an appended change.
 
-        The zone travels with it. Everything downstream already runs on the operator's own
-        clock — `builtin_now`, a calendar tool's default timezone — and the model was the
-        one participant never told which clock that is, so "tomorrow at nine" was being
-        resolved against an assumption rather than a fact."""
+        The zone travels with it: a calendar tool's default timezone is the operator's, and
+        "tomorrow at nine" has to be resolved against that clock."""
         now = datetime.now().astimezone()
         # Avoid strftime "%-d"/"%#d" platform splits — build the day number directly so
         # this stays portable across POSIX hosts.

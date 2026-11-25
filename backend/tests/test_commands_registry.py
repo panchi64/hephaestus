@@ -203,7 +203,7 @@ class TestExpansion:
     def test_a_skill_command_directs_the_model_to_open_it(self):
         spec = _spec("release-notes", "skill", target="release-notes")
         block = expand(spec, "")
-        assert "skills_open" in block
+        assert "load_capability" in block
         assert "'release-notes'" in block
 
     def test_an_agent_command_carries_the_brief_verbatim(self):

@@ -48,6 +48,7 @@ export type IconName =
   | "filter"
   | "search"
   | "menu"
+  | "more"
   | "warning"
   | "info"
   | "lock"
@@ -247,6 +248,8 @@ export const icons: Record<IconName, IconEntry> = {
       <path d="M3 5h18M3 12h18M3 19h18" />
     </>
   )),
+  // Three dots: zero-length strokes, which the round caps draw as points.
+  more: () => <path d="M3.5 8h.01M8 8h.01M12.5 8h.01" />,
   warning: g24(() => (
     <>
       <g>

@@ -2,6 +2,7 @@ export { ModelsScreen } from "./screens/ModelsScreen";
 export { AppearanceSection } from "./components/AppearanceSection";
 export { ChatSection } from "./components/ChatSection";
 export { OfflineSection } from "./components/OfflineSection";
+export { KeyboardSection } from "./components/KeyboardSection";
 export { PlatformVmSection } from "./components/PlatformVmSection";
 export { ClearDataSection } from "./components/ClearDataSection";
 export { PrivateChatsSection } from "./components/PrivateChatsSection";

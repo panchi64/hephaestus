@@ -32,11 +32,13 @@ from pydantic_ai.usage import RequestUsage
 from agent import build_chat_orchestrator
 from agent.summarize import build_auto_compact_policy
 from core.config import Settings
-from prompts.compaction import COMPACT_PREAMBLE
+from core.parts import summary
+from core.workspace_envelope import LEGACY_COMPACT_MARKERS
 from routes.deps import OPERATOR_ID, app_state
 from runs import RunStatus
 from services.conversation_view import MessageView
 from services.conversations import ConversationStore
+from services.conversations.paths import is_user_prompt
 
 from ._helpers import client_app, fold_aware_model, run_bodies
 
@@ -142,7 +144,7 @@ async def test_a_regenerate_at_the_threshold_folds_and_answers_the_same_request(
         assert len(folds) == 1
 
         replayed = _texts(await store.model_history(cid))
-        assert replayed[0].startswith(f"{COMPACT_PREAMBLE}\n\nFOLDED AWAY\n")
+        assert replayed[0].startswith("FOLDED AWAY\n")
         assert replayed[-2:] == ["q3", "a better answer"]
 
         # The regenerated answer is version 2 of the one it replaced, not an orphan
@@ -388,3 +390,11 @@ async def test_the_first_turn_after_a_checkpoint_anchors_the_next_divider():
         plan = await store.compaction_plan(cid)
         assert plan is not None
         assert plan.anchor_id == _assistant_views(await store.messages_view(cid))[-1].id
+
+
+def test_a_prompt_that_starts_like_an_old_checkpoint_still_opens_a_turn():
+    # A checkpoint stored as text is known by its node's flag, never by text the operator
+    # can type.
+    for text in LEGACY_COMPACT_MARKERS:
+        assert is_user_prompt(ModelRequest(parts=[UserPromptPart(f"{text} here is mine")]))
+    assert not is_user_prompt(ModelRequest(parts=[summary("## Goal\nship")]))

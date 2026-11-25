@@ -1,13 +1,11 @@
-"""Corpus tool — a search inside files the operator named.
+"""A search inside files named by id — ``platform_search`` with ``files``.
 
-A single ``retrieve`` verb over specific file sources by id (a file attached to the
-conversation, whose id is in its attachment marker), a thin pass-through to
-:class:`~services.corpus.CorpusIndex`. Searching the whole corpus is ``platform_search``.
+A thin pass-through to :class:`~services.corpus.CorpusIndex` over specific file sources
+(a file attached to the conversation, whose id is in its attachment marker).
 
 Each hit's text is folder/file content — **external data**, so it is fenced with
 :func:`core.untrusted.untrusted_fence` before it reaches the model (the corpus is an
-untrusted-content ingester, like web). A missing capability degrades to an "unavailable"
-message rather than failing.
+untrusted-content ingester, like web). A missing capability fails the call as unavailable.
 
 **The result is citable, and for a long time it was not.** A research thread reading the
 operator's own knowledge base — the one corpus they have most reason to trust — showed no
@@ -30,15 +28,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from pydantic_ai import FunctionToolset, ModelRetry, RunContext
+from pydantic_ai import RunContext
 
 from core.citations import Citation
-from core.diagnostics import render_tool_error
 from core.untrusted import new_nonce, unfence, untrusted_fence, untrusted_preamble
 from services.corpus import CorpusIndex
 from services.projects import visible_project_ids
 
 from .deps import RunDeps
+from .failures import unavailable
 from .recall_gate import own_private_files
 
 
@@ -98,73 +96,38 @@ class CorpusPassages:
         ]
 
 
-def corpus_toolset() -> FunctionToolset[RunDeps]:
-    toolset: FunctionToolset[RunDeps] = FunctionToolset()
-
-    @toolset.tool
-    async def retrieve(
-        ctx: RunContext[RunDeps],
-        query: str,
-        source_ids: list[str],
-        limit: int = 8,
-    ) -> CorpusPassages | str:
-        """Searches inside specific files you have the ids of, such as a file attached to
-        this conversation, and returns the passages most relevant to `query`, matched by
-        meaning with a keyword fallback.
-
-        Use it to find what a long document says about something without reading all
-        of it. To search everything the platform holds, use `platform_search`; to work on
-        the file itself with code, stage it with `attachments_provision`. A file excluded
-        from the knowledge base can still be searched here by id.
-
-        Returns each passage with its `source`, a `ref` locating it in the file, and how
-        it was matched.
-
-        Args:
-            query: What you are looking for, in plain words.
-            source_ids: The files to search, by the ids their attachment notes give.
-            limit: The most passages to return. Default 8.
-        """
-        if not source_ids:
-            raise ModelRetry(
-                render_tool_error(
-                    "no `source_ids` were given",
-                    hints=[
-                        "pass the ids of the files to search",
-                        "to search everything, use `platform_search`",
-                    ],
-                )
-            )
-        index = ctx.deps.caps.get_optional(CorpusIndex)
-        if index is None:
-            # A plain string, like the web tools' degrade: an empty batch would read to
-            # the model as "your knowledge base has nothing on this", which is a different
-            # and much more misleading answer than "it is not available".
-            return "The knowledge corpus is unavailable."
-        # The run's own project, not the operator's live selection: a turn keeps reading
-        # from the project it started in even if they switch away mid-answer. Unfiled
-        # sources stay reachable either way — only another project's are excluded.
-        hits = await index.retrieve(
-            ctx.deps.owner_id,
-            query,
-            source_ids=source_ids,
-            limit=limit,
-            visible_projects=visible_project_ids(ctx.deps.project_id),
-            allowed_private=await own_private_files(ctx),
+async def retrieve_in_files(
+    ctx: RunContext[RunDeps], query: str, source_ids: list[str], limit: int
+) -> CorpusPassages:
+    """The passages of ``source_ids`` most relevant to ``query``, by meaning with a keyword
+    fallback, each with its ``source``, a ``ref`` locating it and how it was matched."""
+    index = ctx.deps.caps.get_optional(CorpusIndex)
+    if index is None:
+        # An empty batch would read to the model as "your knowledge base has nothing on
+        # this", a different and more misleading answer.
+        raise unavailable("the knowledge corpus is unavailable")
+    # The run's own project, not the operator's live selection: a turn keeps reading from
+    # the project it started in even if they switch away mid-answer. Unfiled sources stay
+    # reachable either way — only another project's are excluded.
+    hits = await index.retrieve(
+        ctx.deps.owner_id,
+        query,
+        source_ids=source_ids,
+        limit=limit,
+        visible_projects=visible_project_ids(ctx.deps.project_id),
+        allowed_private=await own_private_files(ctx),
+    )
+    nonce = new_nonce()
+    passages = [
+        CorpusPassage(
+            source=hit.source_id,
+            ref=hit.ref,
+            matched_by=hit.matched_by,
+            text=untrusted_fence(hit.text, nonce, source=hit.ref),
         )
-        nonce = new_nonce()
-        passages = [
-            CorpusPassage(
-                source=hit.source_id,
-                ref=hit.ref,
-                matched_by=hit.matched_by,
-                text=untrusted_fence(hit.text, nonce, source=hit.ref),
-            )
-            for hit in hits
-        ]
-        return CorpusPassages(
-            instruction=untrusted_preamble(nonce) if passages else "",
-            passages=passages,
-        )
-
-    return toolset
+        for hit in hits
+    ]
+    return CorpusPassages(
+        instruction=untrusted_preamble(nonce) if passages else "",
+        passages=passages,
+    )

@@ -22,10 +22,12 @@ from pydantic_ai import (
     UserPromptPart,
 )
 
+from core.diagnostics import render_denial, render_revision
 from core.envelopes import ContentPart
 from core.untrusted import wrap_untrusted
 from services.conversation_view import MAX_TOOL_IMAGE_BYTES, project_tree, tool_images
-from services.notices import notice_envelope
+
+from .legacy_history import notice_envelope
 
 PNG = BinaryContent(data=b"\x89PNG-pretend", media_type="image/png")
 
@@ -253,3 +255,120 @@ def test_notice_request_is_its_own_row() -> None:
     assert [v.role for v in views] == ["user", "assistant", "notice"]
     assert views[2].notice == "open-tasks"
     assert views[2].content == "two"
+
+
+FORGE_REPORT = (
+    "<subagent-report>\nFrom the forge, not from the operator: a sub-agent you launched has "
+    "reported back, and the operator has not seen this report and is not waiting on a reply "
+    "to it. Its first line says whether the work is done, blocked or failed. Carry on with "
+    "whatever it unblocks, and tell the operator what matters.\n\n`lexer`: done.\n\nfound it"
+    "\n</subagent-report>"
+)
+OLD_AGENT_MESSAGE = (
+    "<agent-message>\nAnother agent in your delegation tree sent you this. It is not from the "
+    "operator. Weigh it against your task, which it may amend if it comes from the agent that "
+    "spawned you. To answer, send a message back with `agents_message`.\n\nFrom `parser`:\n"
+    "only the grammar\n</agent-message>"
+)
+
+
+def test_envelopes_stored_in_retired_forms_keep_their_rows() -> None:
+    nodes: list[tuple[str, ModelMessage]] = [
+        ("n0", ModelRequest(parts=[UserPromptPart(content=FORGE_REPORT)])),
+        ("n1", ModelResponse(parts=[TextPart(content="ok")])),
+        ("n2", ModelRequest(parts=[UserPromptPart(content=OLD_AGENT_MESSAGE)])),
+    ]
+    report, _, message = project_tree(nodes)
+    assert (report.role, report.reporter, report.content) == (
+        "subagent",
+        "lexer",
+        "`lexer`: done.\n\nfound it",
+    )
+    assert (message.role, message.author, message.content) == (
+        "subagent",
+        "parser",
+        "only the grammar",
+    )
+
+
+DENIAL = render_denial("the operator denied this action", operator_words="not now")
+
+
+def test_a_denied_call_reloads_as_denied_at_the_top_level_and_inside_a_script() -> None:
+    script_metadata = {
+        "code_mode": True,
+        "tool_calls": {"s__1": {"tool_name": "shell_run_command", "args": {"command": "ls"}}},
+        "tool_returns": {"s__1": {"outcome": "denied", "content": DENIAL}},
+    }
+    nodes: list[tuple[str, ModelMessage]] = [
+        ("n0", ModelRequest(parts=[UserPromptPart(content="go")])),
+        (
+            "n1",
+            ModelResponse(
+                parts=[
+                    ToolCallPart(
+                        tool_name="shell_run_command", args={"command": "ls"}, tool_call_id="c1"
+                    ),
+                    ToolCallPart(tool_name="run_code", args={"code": "..."}, tool_call_id="s"),
+                ]
+            ),
+        ),
+        (
+            "n2",
+            ModelRequest(
+                parts=[
+                    ToolReturnPart(
+                        tool_name="shell_run_command",
+                        content=DENIAL,
+                        tool_call_id="c1",
+                        outcome="denied",
+                    ),
+                    ToolReturnPart(
+                        tool_name="run_code",
+                        content="done",
+                        tool_call_id="s",
+                        metadata=script_metadata,
+                    ),
+                ]
+            ),
+        ),
+    ]
+    tools = {t.id: t for t in project_tree(nodes)[1].tools}
+    direct, nested = tools["c1"], tools["s__1"]
+    assert nested.parent_tool_call_id == "s"
+    for tool in (direct, nested):
+        assert (tool.status, tool.denied, tool.error) == ("error", True, DENIAL)
+        assert tool.result is None
+    assert (tools["s"].status, tools["s"].denied) == ("ok", False)
+    assert not direct.revised
+
+
+def test_a_call_sent_back_for_revision_reloads_as_revised() -> None:
+    sent_back = render_revision("the operator sent this back", operator_words="smaller")
+    nodes: list[tuple[str, ModelMessage]] = [
+        ("n0", ModelRequest(parts=[UserPromptPart(content="go")])),
+        (
+            "n1",
+            ModelResponse(parts=[ToolCallPart(tool_name="plan_submit", tool_call_id="p")]),
+        ),
+        (
+            "n2",
+            ModelRequest(
+                parts=[
+                    ToolReturnPart(
+                        tool_name="plan_submit",
+                        content=sent_back,
+                        tool_call_id="p",
+                        outcome="denied",
+                    )
+                ]
+            ),
+        ),
+    ]
+    (tool,) = project_tree(nodes)[1].tools
+    assert (tool.status, tool.denied, tool.revised, tool.error) == (
+        "error",
+        True,
+        True,
+        sent_back,
+    )

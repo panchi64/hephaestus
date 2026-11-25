@@ -83,7 +83,7 @@ class TestTheExpansionReachesTheModel:
                 client, "/release-notes", {"name": "release-notes", "argument": ""}
             )
         row = _command_rows(events)[0]
-        assert "skills_open" in s(row["text"])
+        assert "load_capability" in s(row["text"])
 
     async def test_a_turn_with_no_command_announces_none(self, monkeypatch: pytest.MonkeyPatch):
         patch_model_resolution(monkeypatch)

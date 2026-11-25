@@ -9,11 +9,11 @@ A plugin adds tools you write in Python. They run in the platform VM, in the plu
 
 ## 1. Check what exists
 
-Search first (`platform_search`, sources `plugins`). Load the `plugins` tool group with `search_tools`. Extending an existing plugin beats writing a second one.
+Search first (`platform_search`, sources `plugins`). The published plugins are folders in `~/plugins`. Extending an existing plugin beats writing a second one.
 
-## 2. Write it with `plugins_write`
+## 2. Write it in `~/drafts/plugins/<name>/`
 
-`files` maps each path to its full text. At the root, `plugin.yaml`:
+The folder is the plugin. To change a published plugin, copy its folder from `~/plugins` and edit the copy. At the root, `plugin.yaml`:
 
 ```yaml
 name: weather
@@ -41,6 +41,8 @@ Then the modules. A tool function takes its parameters as keyword arguments, may
 - List only the hosts the code calls under `egress`.
 - A secret's environment variable holds a placeholder that becomes the real value only in the URL or headers of HTTPS requests to its own host. Never log it, and never send it anywhere else.
 
+A plugin can also open small apps or games in a floating window over the app. Declare each under `windows` (`id`, `title`, `entry` such as `ui/index.html`, `size`) and the page's `permissions`. A window is a page under `ui/` (html, js, css, json, svg, images, fonts, audio), sandboxed with no network at all: inline everything or ship it in `ui/`. It is one page; navigating away from it stops the window. It loads `<script src="__bridge.js"></script>` for `window.hephaestus`, which reaches only what `permissions` lists: `storage.get/set/delete/list` (`storage`), `tools.call(name, args)` for this plugin's own tools (`tools`), `on("agent.status" | "agent.turn_finished", fn)` (`chat.read`), `chat.post(prompt)` (`chat.post`, which the operator confirms), `chat.open(prompt)` (`chat.open`), plus `window.close()`. Once the operator publishes it, open it with `plugins_open_window`.
+
 A plugin can also contribute:
 
 - **Agents**: `agents/<name>.md`, an agent file with frontmatter `name`, `description` and optionally `tools`, `permission`, `workspace`; the body is its brief.
@@ -49,8 +51,8 @@ A plugin can also contribute:
 
 ## 3. Test it with `plugins_test`
 
-Call each tool with realistic arguments, including one that should fail, and read the results. A test reaches only the declared hosts this conversation may also reach. A test that would use a secret asks the operator first. Fix the draft and test again until every tool behaves.
+`plugins_test` runs a tool from the draft folder. Call each tool with realistic arguments, including one that should fail, and read the results. A test reaches only the declared hosts this conversation may also reach. A test that would use a secret asks the operator first. Fix the draft and test again until every tool behaves.
 
 ## 4. Hand it over
 
-What you write stays a draft. Only the operator publishes a plugin, after reading it in the Plugins area. Tell them what it adds, which hosts it reaches, which secrets they need to set, and what you tested. Once published, its tools appear as `plugins_<plugin>_<tool>` in the `plugins` group.
+What you write stays a draft. The operator publishes a plugin after reading it in the Plugins area, which replaces a published plugin of the same name. Tell them what it adds, which hosts it reaches, which secrets they need to set, and what you tested. Once published, its tools appear as `plugins_<plugin>_<tool>` in the `plugins` group.

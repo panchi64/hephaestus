@@ -46,7 +46,7 @@ export function SubagentTranscript(props: { subagent: Subagent }): JSX.Element {
                           <Text
                             variant="micro"
                             tone="dim"
-                            class="whitespace-pre-wrap"
+                            class="min-w-0 break-words whitespace-pre-wrap"
                           >
                             {message().content}
                           </Text>

@@ -2,48 +2,38 @@
   "name": "hephaestus-frontend",
   "type": "module",
   "scripts": {
-    "dev": "vite dev",
-    "build": "vite build",
-    "start": "node .output/server/index.mjs",
-    "preview": "vite preview",
-    "typecheck": "tsc --noEmit",
+    "dev": "bun tooling/dev.ts",
+    "build": "bun tooling/build.ts",
+    "start": "bun tooling/serve.ts",
+    "typecheck": "bun check",
     "test": "bun test --path-ignore-patterns \"**/*.smoke.test.ts\"",
     "test:smoke": "bun test smoke",
     "test:changed": "bun test --changed --path-ignore-patterns \"**/*.smoke.test.ts\"",
     "lint": "bun run --parallel --no-exit-on-error \"lint:*\"",
     "lint:es": "eslint .",
-    "lint:fmt": "prettier --check \"src/**/*.{ts,tsx,css}\"",
-    "format": "prettier --write \"src/**/*.{ts,tsx,css}\"",
+    "lint:fmt": "bun fmt --check \"src/**/*.{ts,tsx,css}\" \"tooling/**/*.ts\"",
+    "format": "bun fmt \"src/**/*.{ts,tsx,css}\" \"tooling/**/*.ts\"",
     "build:fonts": "python3 scripts/build-mono-font.py"
   },
   "dependencies": {
-    "@solidjs/router": "^1.0.1",
-    "@solidjs/start": "^2.1.0",
+    "@solidjs/router": "^1.0.3",
     "highlight.js": "^11.12.0",
     "katex": "^0.19.1",
-    "marked": "^18.1.2",
-    "marked-highlight": "^2.2.4",
-    "mermaid": "^12.2.0",
-    "nitro": "^3.0.261029-rc",
-    "pdfjs-dist": "^6.4.299",
-    "solid-js": "^1.9.18",
-    "vite": "^8.3.5"
+    "marked": "^18.3.0",
+    "mermaid": "^12.3.0",
+    "pdfjs-dist": "^6.5.438",
+    "solid-js": "^1.9.20"
   },
   "devDependencies": {
-    "@babel/core": "^7.29.7",
-    "@tailwindcss/vite": "^4.3.3",
+    "@babel/core": "^7.29.13",
     "@types/babel__core": "^7.20.5",
-    "@types/bun": "^1.4.4",
-    "babel-preset-solid": "^1.9.16",
-    "eslint": "^10.14.0",
+    "@types/bun": "^1.4.5",
+    "babel-preset-solid": "^1.9.19",
+    "bun-plugin-tailwind": "^0.1.2",
+    "eslint": "^10.15.0",
     "eslint-plugin-solid": "^0.18.1",
-    "prettier": "^3.9.10",
-    "tailwindcss": "^4.3.3",
+    "tailwindcss": "^4.3.5",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "typescript-eslint": "^8.72.1",
-    "typescript7": "npm:typescript@^7.0.2"
-  },
-  "engines": {
-    "node": ">=22"
+    "typescript-eslint": "^8.74.0"
   }
 }

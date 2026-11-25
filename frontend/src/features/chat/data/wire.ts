@@ -9,6 +9,7 @@ import type { ActionTone } from "~/ui";
 import type {
   ContentPartWire,
   ContextWindow,
+  MessageSource,
   RunMetrics,
   SummarySection,
   ViewPreviewKind,
@@ -81,6 +82,7 @@ export interface ToolCallDTO {
   result?: unknown;
   /** The result split into typed parts; `result` stays the raw payload. */
   result_parts?: ContentPartDTO[] | null;
+  diff?: string | null;
   error?: string | null;
   images?: ToolImageDTO[];
   /** Non-empty only on a settled `ask_user` call. */
@@ -89,6 +91,10 @@ export interface ToolCallDTO {
   parent_tool_call_id?: string | null;
   /** The failure was the platform's own fault. Absent from older backends. */
   platform?: boolean;
+  /** The operator or the permission level refused the call. Absent from older backends. */
+  denied?: boolean;
+  /** With `denied`: the operator sent the call back for a revised attempt. */
+  revised?: boolean;
 }
 
 /** An inline View chip re-attached to the message that minted it, by version id. */
@@ -244,25 +250,15 @@ export interface SnapshotDiffDTO {
 
 export interface ApprovalGrantDTO {
   tool_name: string;
-  /** The command the grant covers as its leading words (`["uv", "run", "pytest"]`);
-   *  empty when it covers the whole tool. Kept as words because it also identifies the
-   *  grant to the revoke endpoint and must round-trip exactly. */
-  command_prefix: string[];
-  /** Whether this tool's grants are scoped to a command at all. */
-  command_scoped: boolean;
-  // The backend also returns `expires_at`; the strip shows only the scope, so it is not
+  // The backend also returns `expires_at`; the strip shows only the tool, so it is not
   // mapped into the seam type.
 }
 
-/** What settling a park did beyond resuming the run. Only the standing-yes half is read:
- *  a "for this conversation" opt-in on a command with no scopable grant records nothing,
- *  arrives as `unscoped`, and the approval itself stood. */
+/** What settling a park did beyond resuming the run: the tools granted for the
+ *  conversation. A once-only call's opt-in records nothing. */
 export interface ApprovalOutcomeDTO {
   status: string;
-  /** The scopes recorded, each as its words; `[]` for a whole-tool grant. */
-  granted: string[][];
-  /** The tool call ids whose conversation opt-in could not be scoped. */
-  unscoped: string[];
+  granted: string[];
 }
 
 export interface ChatCreatedDTO {
@@ -280,7 +276,7 @@ export interface ChatQueuedDTO {
 
 export type ChatSendDTO = ChatCreatedDTO | ChatQueuedDTO;
 
-export type InboxSourceDTO = "operator" | "subagent" | "agent" | "system";
+export type InboxSourceDTO = MessageSource;
 
 export interface InboxMessageDTO {
   id: string;

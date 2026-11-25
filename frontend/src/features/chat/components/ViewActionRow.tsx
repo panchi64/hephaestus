@@ -1,5 +1,12 @@
 import { For, Show, type JSX } from "solid-js";
-import { Button, Menu, Tooltip, type IconName, type MenuItem } from "~/ui";
+import {
+  Button,
+  Icon,
+  Menu,
+  Tooltip,
+  type IconName,
+  type MenuItem,
+} from "~/ui";
 import { activeDownload, triggerDownload } from "../viewport/downloadRegistry";
 
 const FONT_MIN = -2;
@@ -145,7 +152,7 @@ export function ViewActionRow(props: {
           items={menuItems()}
           trigger={
             <span class="inline-flex h-6 items-center px-2 text-label text-dim transition-colors hover:text-bright">
-              <span aria-hidden="true">···</span>
+              <Icon name="more" size={14} />
               <span class="sr-only">View actions</span>
             </span>
           }

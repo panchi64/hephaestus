@@ -111,6 +111,11 @@ export function WorkspaceStep(props: {
   const theme = useTheme();
   const themeValue = () =>
     theme.preference === "system" ? DEFAULT_PICK : theme.preference;
+  const pickTheme = async (id: string): Promise<void> => {
+    theme.set(
+      id === "paper" ? "paper" : id === "phosphor" ? "phosphor" : "system",
+    );
+  };
 
   return (
     <StepShell
@@ -142,15 +147,7 @@ export function WorkspaceStep(props: {
             },
             { id: "paper", title: "Paper", reason: "Light, always." },
           ]}
-          onPick={async (id) => {
-            theme.set(
-              id === "paper"
-                ? "paper"
-                : id === "phosphor"
-                  ? "phosphor"
-                  : "system",
-            );
-          }}
+          onPick={pickTheme}
         />
         <SearchRow />
       </div>

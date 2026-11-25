@@ -16,6 +16,7 @@ as wakes, so parent and child cannot deadlock.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -24,13 +25,28 @@ from typing import Literal
 from services.agent_models import ChoosableModel
 from services.agents.definition import AgentDefinition
 
+#: ``retry`` when other arguments would succeed, ``refused`` for a policy limit,
+#: ``unavailable`` for a missing capability, ``failed`` when the act did not go through.
+FailureKind = Literal["retry", "refused", "unavailable", "failed"]
+
 
 class SubagentUnavailableError(Exception):
-    """A sub-agent cannot be launched right now, with an agent-legible reason.
+    """A delegation call that cannot go ahead: a state, not a bug (a misconfigured registry,
+    an operator cap, a name nothing answers to). ``kind`` decides how a tool raises it."""
 
-    Not a bug but a state (misconfigured registry, unforkable workspace, operator cap); the
-    launch tool turns it into a result the model can act on rather than a failed turn.
-    """
+    def __init__(
+        self,
+        what: str,
+        *,
+        kind: FailureKind,
+        cause: str | None = None,
+        hints: Sequence[str] = (),
+    ) -> None:
+        super().__init__(f"{what}: {cause}" if cause else what)
+        self.what: str = what
+        self.kind: FailureKind = kind
+        self.cause: str | None = cause
+        self.hints: tuple[str, ...] = tuple(hints)
 
 
 @dataclass(frozen=True)
@@ -105,8 +121,10 @@ class SubagentView:
     #: The thread that spawned it, and how far below the tree's root it runs.
     parent_conversation_id: str = ""
     depth: int = 1
-    #: Its report, once it has one; its most recent answer while it is still working.
+    #: What it handed back: its filed report, or what its run ended with.
     summary: str | None = None
+    #: Its most recent answer while it has handed nothing back yet; not a report.
+    latest_answer: str | None = None
     error: str | None = None
     #: How full its own context window is. Null while unknown.
     context_used: int | None = None

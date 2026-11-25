@@ -33,9 +33,14 @@ class Memory(Table, table=True):
     __tablename__: ClassVar[str] = "memories"
     # Exported under "memories" (`BACKUP-1`). Two memories are the same memory when they say
     # the same thing, so the decrypted content is the merge key; the vector derives from it
-    # and is re-embedded on the importing host.
-    __backup__: ClassVar[BackupSpec] = BackupSpec(section="memories", natural_key=("content_enc",))
+    # and is re-embedded on the importing host. An id is the memory's file name on the
+    # exporting host, so an import takes a fresh one and is written out as a file there.
+    __backup__: ClassVar[BackupSpec] = BackupSpec(
+        section="memories", natural_key=("content_enc",), fresh_ids=True
+    )
 
+    # The memory's file name in the memory folder (``services/memory_files.py``); a row with
+    # any other id is one the store has yet to write out as a file.
     id: str = Field(default_factory=new_id, primary_key=True)
     owner_id: str = Field(index=True)
     # AEAD ciphertext of the memory text (the source of truth).

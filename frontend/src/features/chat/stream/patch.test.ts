@@ -42,9 +42,9 @@ describe("a terminal is built up across the events of one call", () => {
 });
 
 test("a denied terminal stays denied whatever the tool reports next", () => {
-  // A denial arrives as a `tool.completed` carrying the refusal the model was
-  // handed. For a tool whose ordinary result is also a plain string that would be
-  // read as output — repainting a command that never ran as a green OK.
+  // An older backend sent a denial as a `tool.completed` carrying the refusal the
+  // model was handed. For a tool whose ordinary result is also a plain string that
+  // would be read as output — repainting a command that never ran as a green OK.
   const m = turn();
   upsertHost(m, "t1", "shell_run_command", { command: "rm -rf /" });
   upsertHost(m, "t1", "shell_run_command", { phase: "denied" });
@@ -55,6 +55,20 @@ test("a denied terminal stays denied whatever the tool reports next", () => {
   });
   expect(terminal(m)).toMatchObject({ phase: "denied" });
   expect(terminal(m)?.stdout).toBeUndefined();
+});
+
+test("the denial text of a tool.failed frame lands on a terminal the operator denied", () => {
+  const m = turn();
+  upsertHost(m, "t1", "shell_run_command", { command: "rm -rf /" });
+  upsertHost(m, "t1", "shell_run_command", { phase: "denied" });
+  upsertHost(m, "t1", "shell_run_command", {
+    phase: "denied",
+    error: "The operator denied this: too risky",
+  });
+  expect(terminal(m)).toMatchObject({
+    phase: "denied",
+    error: "The operator denied this: too risky",
+  });
 });
 
 test("a retried request's streamed text is taken back before the retry streams", () => {

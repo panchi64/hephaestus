@@ -5,6 +5,7 @@ import {
   ChatSection,
   ClearDataSection,
   ModelsScreen,
+  KeyboardSection,
   OfflineSection,
   PlatformVmSection,
   PrivateChatsSection,
@@ -23,6 +24,7 @@ import { AccessTokensScreen } from "~/features/access-tokens";
 import { IntegrationsScreen } from "~/features/integrations";
 import { BackupScreen } from "~/features/backup";
 import { HealthScreen } from "~/features/health";
+import { DEV } from "~/lib/config";
 import { PLUGIN_SETTINGS } from "~/plugins/registry";
 import type { SettingsSection } from "./sections";
 import { useSettingsRoute } from "./useSettingsRoute";
@@ -44,6 +46,7 @@ export const SECTION_RENDERERS: Record<string, () => JSX.Element> = {
   appearance: () => <AppearanceSection />,
   chat: () => <ChatSection />,
   offline: () => <OfflineSection />,
+  keyboard: () => <KeyboardSection />,
   "platform-vm": () => <PlatformVmSection />,
   models: () => <ModelsScreen />,
   "agent-tools": () => <AgentToolsPanel />,
@@ -86,7 +89,7 @@ export function SettingsPane(props: { section: SettingsSection }): JSX.Element {
         // A section listed in `sections.ts` with no renderer here is a silently
         // blank pane — the exact failure a build cannot see. Say so in dev; in
         // production, render nothing rather than throw.
-        if (!render && import.meta.env.DEV)
+        if (!render && DEV)
           console.warn(
             `[settings] no renderer for section "${section.id}" — see SettingsPane.tsx`,
           );

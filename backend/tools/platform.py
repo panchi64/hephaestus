@@ -24,7 +24,7 @@ from pydantic_ai.tools import ToolDefinition
 
 from core.citations import Citation
 from core.declarations import DeclaredTable
-from core.diagnostics import render_tool_error
+from core.diagnostics import render_tool_error, suggest
 from core.untrusted import new_nonce, unfence, untrusted_fence, untrusted_preamble
 from services import ranking
 from services.corpus import CorpusHit, CorpusIndex
@@ -33,7 +33,9 @@ from services.private_area import PrivateArea
 from services.projects import visible_project_ids
 from services.recall_index import rank_texts
 
+from .corpus import CorpusPassages, retrieve_in_files
 from .deps import RunDeps
+from .failures import failed, unavailable
 from .project_agents import run_catalog
 from .recall_gate import (
     CONVERSATIONS_SURFACE,
@@ -212,15 +214,17 @@ def platform_toolset() -> FunctionToolset[RunDeps]:
         sources: list[str] | None = None,
         since: str | None = None,
         limit: int = 8,
-    ) -> PlatformResults | str:
+        files: list[str] | None = None,
+    ) -> PlatformResults | CorpusPassages:
         """Searches everything the platform holds outside this conversation: other
         conversations, memory, the operator's indexed files and uploads, work summaries,
         sub-agent reports, what features such as routines index, and the catalogs of
         skills, agents and plugins. Your context holds only this conversation, so this is
-        how you reach the rest.
+        how you reach the rest. With `files`, it searches inside those files only, such as
+        a long document attached to this conversation, and returns the matching passages.
 
-        Use `web_search` for the public web instead, and `corpus_retrieve` to search
-        inside a file you already have the id of.
+        Use `web_search` for the public web instead, and `files_grep` for files in a
+        project.
 
         Returns up to `limit` hits ranked across sources, each with a `ref`, its
         `source`, a title, an excerpt and a date. The excerpt is a fragment: open a hit
@@ -242,13 +246,20 @@ def platform_toolset() -> FunctionToolset[RunDeps]:
                 returned. The catalogs carry no dates, so they are skipped when this is
                 set.
             limit: The most hits to return. Default 8.
+            files: Upload ids, as attachment notes give them, to search inside instead of
+                the sources. A file kept out of the knowledge base is still searched by id.
         """
+        if files:
+            return await retrieve_in_files(ctx, query, files, limit)
         known = all_sources()
         chosen = tuple(dict.fromkeys(sources or known))
         unknown = [source for source in chosen if source not in known]
         if unknown:
             raise ModelRetry(
-                f"Unknown source(s) {', '.join(unknown)}; choose from {', '.join(known)}."
+                render_tool_error(
+                    f"unknown source(s): {', '.join(unknown)}",
+                    hints=[f"choose from {', '.join(known)}"],
+                )
             )
         after = _since(since)
         if not set(chosen) <= _UNGATED:
@@ -265,7 +276,7 @@ def platform_toolset() -> FunctionToolset[RunDeps]:
         ]
         index = deps.caps.get_optional(CorpusIndex)
         if kinds and index is None and not _CATALOGS & set(chosen):
-            return "Platform search is unavailable."
+            raise unavailable("platform search is unavailable")
         if kinds and index is not None:
             area = deps.caps.get_optional(PrivateArea)
             hits = await index.retrieve(
@@ -324,7 +335,8 @@ def platform_toolset() -> FunctionToolset[RunDeps]:
         kind, _, name = ref.partition(":")
         if kind == "skill":
             return (
-                f"`{name}` is a skill. Call `skills_open` with that name to load its instructions."
+                f"`{name}` is a skill. Call `load_capability` with that name to load its "
+                "instructions."
             )
         if kind == "plugin":
             return (
@@ -332,18 +344,32 @@ def platform_toolset() -> FunctionToolset[RunDeps]:
                 f"group; they are named `plugins_{name}_<tool>`."
             )
         if kind == "agent":
-            agent = (await run_catalog(ctx)).get(name)
+            catalog = await run_catalog(ctx)
+            agent = catalog.get(name)
             if agent is None:
-                return f"No agent named {name!r}."
+                near = suggest(name, catalog)
+                raise ModelRetry(
+                    render_tool_error(
+                        f"no agent named {name!r}",
+                        hints=[near] if near else ["use a `ref` from a `platform_search` hit"],
+                    )
+                )
             return PlatformDocument(
                 ref=ref,
                 title=agent.name,
                 instruction="",
                 text=f"{agent.description}\n\n{agent.instructions}".strip(),
             )
+        if not kind or not name:
+            raise ModelRetry(
+                render_tool_error(
+                    f"{ref!r} is not a ref",
+                    hints=["use a `ref` exactly as a `platform_search` hit gave it"],
+                )
+            )
         index = deps.caps.get_optional(CorpusIndex)
         if index is None:
-            return "Platform search is unavailable."
+            raise unavailable("platform search is unavailable")
         document = await index.read(
             deps.owner_id,
             ref,
@@ -352,7 +378,16 @@ def platform_toolset() -> FunctionToolset[RunDeps]:
             allowed_private=await own_private_files(ctx),
         )
         if document is None:
-            return f"Nothing found for ref {ref!r}. Use a `ref` from a `platform_search` hit."
+            # Private, out-of-scope and deleted items read as missing too, which no change
+            # to the ref fixes.
+            raise failed(
+                f"nothing could be opened for ref {ref!r}",
+                cause=(
+                    "the ref is mistyped, the item was deleted, or it is private or outside "
+                    + "this conversation's project"
+                ),
+                hints=["check the `ref` against the `platform_search` hit it came from"],
+            )
         text = document.text
         if len(text) > READ_LIMIT:
             text = (

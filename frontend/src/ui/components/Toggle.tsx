@@ -42,7 +42,7 @@ export function Toggle(props: ToggleProps): JSX.Element {
         <span
           class={cx(
             "absolute top-0.5 size-2.5 transition-[left]",
-            local.checked ? "left-[14px] bg-bright" : "left-0.5 bg-dim",
+            local.checked ? "left-[14px] bg-bright" : "left-0.5 bg-mark",
           )}
           aria-hidden="true"
         />

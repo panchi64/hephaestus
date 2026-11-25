@@ -125,11 +125,18 @@ export interface ToolInvocation {
   /** The result split into typed parts, when the backend sent them. `result` stays the
    *  raw text for copy and as the fallback. */
   resultParts?: ContentPart[];
+  /** A file write's unified diff; the expanded card shows it in place of the arguments. */
+  diff?: string;
   /** Error detail shown when status='error'. */
   error?: string;
   /** The failure was the platform's own fault, not the call's or the environment's.
    *  The model was told and carried on; the card marks it so the bug stays visible. */
   platform?: boolean;
+  /** With status='error': the call never ran because the operator or the permission
+   *  level refused it, and `error` is what the model was told. */
+  denied?: boolean;
+  /** With `denied`: the operator sent it back for a revised attempt. */
+  revised?: boolean;
   /** How long the call took: `tool.progress` elapsed seconds while out, then the result's
    *  own measurement. Never a client stopwatch, which would time the stream. */
   elapsedMs?: number;
@@ -180,8 +187,10 @@ export interface QuestionOption {
   description?: string;
 }
 
-/** One question inside a parked `ask_user` call. */
+/** One question inside a parked `ask_user_question` call. */
 export interface QuestionSpec {
+  /** Short label naming the question; empty on one asked before it had one. */
+  header: string;
   question: string;
   options: QuestionOption[];
   /** Whether several options may be chosen together. Writing an answer instead is
@@ -250,13 +259,10 @@ export interface CommandBoundaryFacts {
   deniedHost?: string;
 }
 
-/** What made an approval ask on every call, and what makes it riskier than usual: the
- *  backend's own sentences, verbatim. */
+/** What made an approval ask on every call: the backend's own sentence, verbatim. */
 export interface ApprovalCautions {
   /** Why this call always asks. Set, it is once-only: no standing approval is offered. */
   guard?: string;
-  /** Set on a host command about to run with no fence in force, saying why. */
-  unconfined?: string;
 }
 
 /** A shell command rendered as a persistent terminal: the command, the approval gate
@@ -647,7 +653,7 @@ export interface ChatSummary {
 
 /** How far the model may go in a thread (the backend's `services/permissions`
  *  vocabulary). Persisted on the thread and changed by sending at a different level. */
-export type PermissionLevel = "plan" | "manual" | "edit" | "auto" | "yolo";
+export type PermissionLevel = "plan" | "auto" | "full";
 
 export interface PermissionLevelSpec {
   id: PermissionLevel;
@@ -658,7 +664,7 @@ export interface PermissionLevelSpec {
   description: string;
 }
 
-/** The five levels, ordered by how much latitude they give. */
+/** The three levels, ordered by how much latitude they give. */
 export const PERMISSION_LEVELS: readonly PermissionLevelSpec[] = [
   {
     id: "plan",
@@ -666,28 +672,18 @@ export const PERMISSION_LEVELS: readonly PermissionLevelSpec[] = [
     description: "Read only. Ends in a plan for you to approve.",
   },
   {
-    id: "manual",
-    label: "Ask first",
-    description: "Asks before anything that isn't reading.",
-  },
-  {
-    id: "edit",
-    label: "Workspace",
-    description: "Works in its own workspace; asks to reach past it.",
-  },
-  {
     id: "auto",
     label: "Auto",
     description:
-      "Acts on its own inside the VM; asks before the host or more network.",
+      "Works on its own inside its computer; asks before anything that leaves it.",
   },
   // The one description that is a warning, not a summary: the last thing an operator
   // reads before choosing it.
   {
-    id: "yolo",
-    label: "No limits",
+    id: "full",
+    label: "Full access",
     description:
-      "Free rein. Nothing stops for you — not commands, mail, credentials or anything it can't undo.",
+      "Nothing stops for you: mail, uploads, credentials and signed-in pages run unasked.",
   },
 ];
 
@@ -705,18 +701,17 @@ export function parsePermissionLevel(value: string): PermissionLevel | null {
 
 /** The level after `level` for the composer's Shift+Tab cycle.
  *
- *  Never lands on `yolo`: it asks nothing, so it is reachable only by naming it. From
- *  `yolo` the cycle wraps to the strictest level. */
+ *  Never lands on `full`: it asks nothing, so it is reachable only by naming it. From
+ *  `full` the cycle wraps to the strictest level. */
 export function nextPermissionLevel(level: PermissionLevel): PermissionLevel {
-  const cycle = PERMISSION_LEVELS.filter((spec) => spec.id !== "yolo");
+  const cycle = PERMISSION_LEVELS.filter((spec) => spec.id !== "full");
   const at = cycle.findIndex((spec) => spec.id === level);
-  // `-1` (yolo) wraps to the head of the list.
+  // `-1` (full) wraps to the head of the list.
   return cycle[(at + 1) % cycle.length]!.id;
 }
 
 /** The level a new thread starts at: the backend's `DEFAULT_PERMISSION`. Existing
- *  threads keep their stored level. Auto reaches no further than Edit; it differs in who
- *  answers at the boundary. */
+ *  threads keep their stored level. */
 export const DEFAULT_PERMISSION_LEVEL: PermissionLevel = "auto";
 
 /** The level that does the least (the backend's `STRICTEST_PERMISSION`), where every
@@ -757,10 +752,9 @@ export interface ApprovalDecision {
   message?: string;
   override_args?: Record<string, unknown>;
   /** How long a yes lasts. "once" (default) is this call. "conversation" also records a
-   *  grant so the same act isn't re-prompted for the thread (for a command tool, the
-   *  command, derived server-side from the parked call). "conversation_tool" grants the
-   *  whole tool, a materially larger statement. Acted on only when `approved` is true. */
-  scope?: "once" | "conversation" | "conversation_tool";
+   *  grant on the tool so it isn't re-prompted for the thread. Acted on only when
+   *  `approved` is true. */
+  scope?: "once" | "conversation";
   /** Which kind of no, read only when `approved` is false. Both stop the call; they differ
    *  in what the model is told: "deny" (default) is a refusal, "revise" asks for a
    *  different version of the same act (mainly for a submitted plan). */
@@ -785,15 +779,8 @@ export type PlanStatus = "pending" | "approved" | "revising" | "denied";
 /** A live conversation-scoped auto-approval grant: the operator's visible, revocable
  *  record of what auto-approves for the rest of the thread. The TTL stays backend-side. */
 export interface ApprovalGrant {
-  /** The namespaced tool name that auto-approves, e.g. "corpus_retrieve". */
+  /** The namespaced tool name that auto-approves, e.g. "calendar_create_event". */
   toolName: string;
-  /** The command scope as words (`["uv", "run", "pytest"]`); empty for the whole tool.
-   *  Tells apart several grants on one tool, in the chip and the revoke. Kept as words
-   *  because the revoke sends it straight back; joining is for the chip label. */
-  commandPrefix: string[];
-  /** Whether this tool's grants are scoped to a command at all; otherwise "any command"
-   *  is not a contrast and names commands that do not exist. */
-  commandScoped: boolean;
 }
 
 /** A conversation's compaction state, same shape for both reductions. `override` is the

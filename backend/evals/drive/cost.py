@@ -77,8 +77,8 @@ def render_cost(run: Costed) -> str:
     out += [
         *_HEAD,
         _row("Agent turns (Talos and sub-agents)", agent),
-        _row("Titles and summaries, during samples", utility),
-        _row("Titles and summaries, after the scenarios", helpers),
+        _row("Calls without tools (titles), during samples", utility),
+        _row("Regenerated titles, after the scenarios", helpers),
         _row("**Total**", spent),
         "",
         "## By scenario",

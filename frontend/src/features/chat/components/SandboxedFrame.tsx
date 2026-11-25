@@ -27,8 +27,8 @@ export function SandboxedFrame(props: {
   reloadKey?: number;
   /** Operator zoom step (-2..+2), rendered as a whole-page scale. */
   fontStep?: number;
-  /** `plugin` frames a plugin's window: scripts only, no forms or popups, since its
-   *  one way out is the message port the host hands it. */
+  /** `plugin` frames a plugin's window: scripts only, no forms, since its one way out
+   *  is the message port the host hands it. */
   policy?: "view" | "plugin";
   onLoad?: (frame: HTMLIFrameElement) => void;
 }): JSX.Element {
@@ -54,7 +54,7 @@ export function SandboxedFrame(props: {
         sandbox={
           props.policy === "plugin"
             ? "allow-scripts"
-            : "allow-scripts allow-forms allow-popups"
+            : "allow-scripts allow-forms"
         }
         onLoad={(event) => props.onLoad?.(event.currentTarget)}
       />

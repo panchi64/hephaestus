@@ -23,6 +23,7 @@ from services.corpus.index import CorpusIndex
 from services.corpus.wrappers import MemoryAdapter
 from services.embeddings import Embedder
 from services.memory import MemoryStore
+from services.memory_files import MemoryFolder
 from services.registry import ModelRegistry
 
 from .test_memory import DegradedEmbedder, FakeEmbedder
@@ -133,7 +134,7 @@ async def test_retrieve_fuses_folder_and_memory(tmp_path: Path):
     src = await folder.add_folder(OWNER, str(tmp_path))
     await folder.flush()
 
-    memory = MemoryStore(engine, vault, embedder)
+    memory = MemoryStore(engine, vault, embedder, MemoryFolder(Path(tempfile.mkdtemp())))
     _ = await memory.remember(OWNER, "I drive a car to work")
 
     index = CorpusIndex(embedder, ModelRegistry.__new__(ModelRegistry), chunk_store, folder)
@@ -197,7 +198,7 @@ async def test_strong_memory_hit_not_buried_under_folder_hits(tmp_path: Path):
     await folder.flush()
 
     # One memory that matches "cat" only by meaning (no literal "cat" token).
-    memory = MemoryStore(engine, vault, embedder)
+    memory = MemoryStore(engine, vault, embedder, MemoryFolder(Path(tempfile.mkdtemp())))
     _ = await memory.remember(OWNER, "a fluffy feline that purrs")
 
     index = _index(embedder, chunk_store, folder)
@@ -224,7 +225,7 @@ async def test_reindex_unknown_source_raises():
 async def test_reindex_surface_routes_to_its_adapter():
     embedder = FakeEmbedder()
     engine, vault, chunk_store, folder = await _folder(embedder)
-    memory = MemoryStore(engine, vault, embedder)
+    memory = MemoryStore(engine, vault, embedder, MemoryFolder(Path(tempfile.mkdtemp())))
     index = _index(embedder, chunk_store, folder)
     index.register(folder)
     index.register(MemoryAdapter(memory))

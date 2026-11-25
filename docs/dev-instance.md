@@ -45,8 +45,7 @@ uv run python dev_instance.py stop            # stop what `up` started
 running it again is safe and cheap. Without `--detach` it stays in the foreground and
 Ctrl-C takes the services down with it.
 
-On a first run in a fresh worktree it also installs the frontend's dependencies and warms
-vite's dependency optimizer, so the first page you open is the app and not a blank screen.
+On a first run in a fresh worktree it also installs the frontend's dependencies.
 
 ## Looking at it
 
@@ -181,7 +180,8 @@ already built.
 
 After changing `vm/build_image.sh` or how machines run commands, check the guest contract
 in a real machine: who commands run as, who owns what they write, git in a checkout and in
-worktrees, and sudo. Every other VM test runs on fakes.
+worktrees, and that the agent has no root beyond `apt-install`. Every other VM test runs
+on fakes.
 
 ```bash
 HEPHAESTUS_VM_LIVE_IMAGES=<data dir>/vm/images uv run pytest tests/test_vm_guest_live.py -n0

@@ -1,4 +1,5 @@
 import { createResource, createSignal, type Resource } from "solid-js";
+import type { DraftRow } from "~/features/library";
 import { api, downloadContent, isApiError } from "~/lib/api";
 import type { DescribedItem } from "./builtin";
 import {
@@ -256,6 +257,36 @@ export async function deletePluginSecret(
 ): Promise<void> {
   await api.del(`${base(id)}/secrets/${encodeURIComponent(name)}`);
   refreshSecrets();
+}
+
+/* ── Drafts Talos wrote (~/drafts/plugins) ────────────────────────────────── */
+
+const [draftTick, setDraftTick] = createSignal(0);
+
+export function usePluginDrafts(): Resource<DraftRow[]> {
+  const [data] = createResource(draftTick, () =>
+    api.get<DraftRow[]>("/plugins/drafts"),
+  );
+  return data;
+}
+
+/** Publish what Talos drafted as that plugin's version. */
+export async function publishPluginDraft(
+  name: string,
+  digest: string,
+): Promise<Plugin> {
+  const dto = await api.post<PluginOut>(
+    `/plugins/drafts/${encodeURIComponent(name)}/publish`,
+    { digest },
+  );
+  setDraftTick((n) => n + 1);
+  refreshAll();
+  return toPlugin(dto);
+}
+
+export async function discardPluginDraft(name: string): Promise<void> {
+  await api.del(`/plugins/drafts/${encodeURIComponent(name)}`);
+  setDraftTick((n) => n + 1);
 }
 
 /* ── Errors ───────────────────────────────────────────────────────────────── */

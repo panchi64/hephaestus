@@ -20,6 +20,7 @@ from models.registry import ModelEndpoint
 from routes import deps
 from routes.deps import OPERATOR_ID
 from services import llm
+from services.platform_settings import RoleBinding, bind_role
 from services.providers import DEFAULT_PROVIDER_ID, all_providers
 from services.reindex import ReindexStatus
 
@@ -240,13 +241,6 @@ async def delete_endpoint(endpoint_id: str, request: Request) -> None:
         raise HTTPException(status_code=404, detail="endpoint not found") from None
 
 
-class RoleBinding(BaseModel):
-    endpoint_ids: list[str]
-    # An explicit model on the bound endpoint — used by ``embedding`` (no
-    # per-conversation picker, unlike ``main``); ``None`` ⇒ the endpoint's default.
-    model: str | None = None
-
-
 class RoleView(BaseModel):
     endpoint_ids: list[str]
     model: str | None = None
@@ -322,20 +316,13 @@ async def set_role(role: str, body: RoleBinding, request: Request) -> None:
     if role not in llm.ROLES:
         raise HTTPException(status_code=422, detail=f"unknown role {role!r}")
     models = deps.models(request)
-    prev = None
-    if role == "embedding":
-        prev = await models.get_role_binding(OPERATOR_ID, role)
     try:
-        await models.set_role(OPERATOR_ID, role, body.endpoint_ids, model=body.model)
+        await models.check_role(OPERATOR_ID, role, body.endpoint_ids, model=body.model)
+        await bind_role(models, deps.embedding_reindexer(request), OPERATOR_ID, role, body)
     except NotFoundError:
         raise HTTPException(status_code=404, detail="endpoint not found") from None
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    # A changed embedding endpoint/model strands existing vectors (EMB-2 segregates
-    # by model) — heal them in the background so semantic recall recovers without
-    # any further operator action.
-    if role == "embedding" and prev != (body.endpoint_ids, body.model):
-        deps.embedding_reindexer(request).trigger(OPERATOR_ID)
 
 
 class ReindexStatusView(BaseModel):

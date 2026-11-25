@@ -59,6 +59,7 @@ class Sample(_Model):
     #: The live title failed and this one came from the retitle route, which sends the
     #: same title prompt every operator turn rather than the first.
     title_regenerated: bool = False
+    #: Only on runs recorded while work summaries were part of this eval; not graded.
     work_summary: str | None = None
     subagents: list[SubagentRecord] = Field(default_factory=list)
     #: Why the sample is incomplete, when it is: setup failed, a turn timed out.
@@ -80,7 +81,7 @@ class Run(_Model):
     #: None on runs recorded before it was kept.
     provider: str | None = None
     samples: list[Sample] = Field(default_factory=list)
-    #: Calls made after the scenarios: late titles and work summaries.
+    #: Calls made after the scenarios: regenerated titles.
     helper_usage: dict[Kind, Usage] = Field(default_factory=dict)
     #: The most prompt tokens sent in any one minute of the run.
     peak_tokens_per_minute: int | None = None

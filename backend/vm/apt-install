@@ -1,0 +1,24 @@
+#!/bin/bash
+# The agent's only route to root: installs packages by name from the image's configured
+# Ubuntu archive. sudo resets the environment, and anything but a bare package name (a
+# path, a URL, an option, a version pin) is refused, so no caller input reaches apt as
+# anything else.
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+if [ "$#" -eq 0 ]; then
+    echo "usage: sudo apt-install <package>..." >&2
+    exit 2
+fi
+for name in "$@"; do
+    if ! [[ "$name" =~ ^[a-z0-9][a-z0-9+.-]*$ ]]; then
+        echo "apt-install: '$name' is not a package name; only names are accepted" >&2
+        exit 2
+    fi
+done
+# The image ships without package lists.
+if [ -z "$(find /var/lib/apt/lists -maxdepth 1 -name '*_Packages' -print -quit)" ]; then
+    apt-get update -q
+fi
+exec apt-get install -y -q --no-install-recommends -- "$@"

@@ -154,11 +154,7 @@ export async function fetchGrants(
   const rows = await api.get<ApprovalGrantDTO[]>(
     `/conversations/${conversationId}/grants`,
   );
-  return rows.map((r) => ({
-    toolName: r.tool_name,
-    commandPrefix: r.command_prefix ?? [],
-    commandScoped: r.command_scoped ?? false,
-  }));
+  return rows.map((r) => ({ toolName: r.tool_name }));
 }
 
 /** The agent's task list for a thread.
@@ -183,22 +179,13 @@ export async function fetchPlan(
   return api.get<PlanDocument | null>(`/conversations/${conversationId}/plan`);
 }
 
-/** Revoke one conversation auto-approval — the next call it covered asks again.
- *
- *  `commandPrefix` says *which* grant on that tool, since a command-running tool can hold
- *  several at once. Each word is sent as its own `command_prefix` parameter — the list the
- *  listing gave, word for word, so what the operator revokes is the grant they were shown
- *  and never one re-derived by splitting a sentence. */
+/** Revoke one conversation auto-approval — the next call it covered asks again. */
 export async function revokeGrant(
   conversationId: string,
   toolName: string,
-  commandPrefix: string[] = [],
 ): Promise<void> {
-  const scope = commandPrefix
-    .map((word) => `command_prefix=${encodeURIComponent(word)}`)
-    .join("&");
   await api.del(
-    `/conversations/${conversationId}/grants/${encodeURIComponent(toolName)}${scope ? `?${scope}` : ""}`,
+    `/conversations/${conversationId}/grants/${encodeURIComponent(toolName)}`,
   );
 }
 

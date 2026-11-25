@@ -16,10 +16,10 @@ export const STATUS_CELL_CLASS =
   "heph-status-cell flex h-6 items-center gap-1.5 px-2.5 font-mono text-meta lowercase whitespace-nowrap transition-none";
 
 /** A cell that acts: the text tone at rest, bright on a raised fill under the pointer.
- *  A disabled one drops to the line colour — present, so the row doesn't reflow, and
+ *  A disabled one drops to the mark tone — present, so the row doesn't reflow, and
  *  plainly not on offer. */
 export const STATUS_CELL_ACTION_CLASS =
-  "cursor-pointer hover:bg-raised hover:text-bright disabled:cursor-not-allowed disabled:text-line-strong disabled:hover:bg-transparent";
+  "cursor-pointer hover:bg-raised hover:text-bright disabled:cursor-not-allowed disabled:text-mark disabled:hover:bg-transparent";
 
 /** A resolved child that renders something — a declined `Show` resolves to nothing. */
 const present = (child: unknown): boolean =>
@@ -195,7 +195,7 @@ export function StatusField(props: StatusFieldProps): JSX.Element {
       />
       <Show when={props.kbd}>
         {(k) => (
-          <kbd aria-hidden="true" class="shrink-0 font-mono opacity-70">
+          <kbd aria-hidden="true" class="shrink-0 font-mono">
             {k()}
           </kbd>
         )}

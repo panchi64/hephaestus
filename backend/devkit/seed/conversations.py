@@ -64,7 +64,9 @@ _THREADS: list[_Thread] = [
             {"match": "what time is it", "needs_tools": False, "text": "Today at a glance"},
             {
                 "match": "what time is it",
-                "tool_calls": [{"name": "builtin_now", "arguments": "{}"}],
+                "tool_calls": [
+                    {"name": "shell_run_command", "arguments": '{"command": "date"}'}
+                ],
                 "uses": 1,
             },
             {

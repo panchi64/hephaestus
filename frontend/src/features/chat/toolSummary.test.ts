@@ -34,15 +34,15 @@ describe("what the call was about", () => {
   // costs nothing — which is why guessing is not worth it.
   test("nothing salient means nothing said", () => {
     expect(describeToolArgs("mail_mark", { seen: true })).toBeUndefined();
-    expect(describeToolArgs("builtin_now", {})).toBeUndefined();
+    expect(describeToolArgs("settings_read", {})).toBeUndefined();
   });
 
   test("a multi-line value becomes its first non-empty line", () => {
     expect(
-      describeToolArgs("code_execute", {
-        code: "\n\nimport sys\nprint(sys.version)\n",
+      describeToolArgs("shell_run_command", {
+        command: "\n\npython -V\nuname -a\n",
       }),
-    ).toBe("import sys");
+    ).toBe("python -V");
   });
 
   test("a list argument reads as its members", () => {
@@ -75,7 +75,7 @@ describe("what came back", () => {
       "3 memories",
     );
     expect(describeToolResult("memory_recall", [{}])).toBe("1 memory");
-    expect(describeToolResult("files_find_files", [{}, {}])).toBe("2 matches");
+    expect(describeToolResult("files_grep", [{}, {}])).toBe("2 matches");
     expect(describeToolResult("memory_audit", [{}, {}])).toBe("2 groups");
     expect(
       describeToolResult("memory_list", { total: 12, memories: [{}, {}] }),
@@ -95,10 +95,13 @@ describe("what came back", () => {
 
   test("a command reports its exit status", () => {
     expect(
-      describeToolResult("code_execute", { exit_code: 0, stdout: "" }),
+      describeToolResult("shell_run_command", { exit_code: 0, stdout: "" }),
     ).toBe("exit 0");
     expect(
-      describeToolResult("code_execute", { exit_code: 124, timed_out: true }),
+      describeToolResult("shell_run_command", {
+        exit_code: 124,
+        timed_out: true,
+      }),
     ).toBe("exit 124 · timed out");
   });
 
@@ -112,7 +115,7 @@ describe("what came back", () => {
 
   test("a wrapper object is counted by the one list inside it", () => {
     expect(
-      describeToolResult("mail_list_messages", {
+      describeToolResult("mail_list", {
         account_id: "a1",
         messages: [{}, {}, {}, {}],
       }),
@@ -120,7 +123,7 @@ describe("what came back", () => {
   });
 
   test("a short answer is simply shown; a long one is measured", () => {
-    expect(describeToolResult("builtin_now", "2026-08-30T09:35:00Z")).toBe(
+    expect(describeToolResult("settings_read", "2026-08-30T09:35:00Z")).toBe(
       "2026-08-30T09:35:00Z",
     );
     expect(describeToolResult("files_read_file", "one\ntwo\nthree\nfour")).toBe(
@@ -135,18 +138,18 @@ describe("what came back", () => {
     expect(describeToolResult("files_read_file", "\n\n  one\ntwo\n\n  ")).toBe(
       "2 lines",
     );
-    expect(describeToolResult("builtin_now", "\n  2026-08-30  \n")).toBe(
+    expect(describeToolResult("settings_read", "\n  2026-08-30  \n")).toBe(
       "2026-08-30",
     );
   });
 
   test("an empty or shapeless result says nothing", () => {
     expect(describeToolResult("files_write_file", "   ")).toBeUndefined();
-    expect(describeToolResult("view_close", null)).toBeUndefined();
+    expect(describeToolResult("view_show", null)).toBeUndefined();
     expect(describeToolResult("mail_mark", true)).toBeUndefined();
     // Two lists and no count — nothing to point at without picking a winner.
     expect(
-      describeToolResult("project_list", { projects: [{}], recent: [{}, {}] }),
+      describeToolResult("agents_list", { agents: [{}], recent: [{}, {}] }),
     ).toBeUndefined();
   });
 });

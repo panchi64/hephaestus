@@ -1,53 +1,54 @@
-"""The `shell` category: which calls ask first, where the shell stands afterwards, and the
-host tool's fence and starting folder."""
+"""The shell category: a command runs without asking, inside the VM, and what the egress
+gate stopped meanwhile is appended to its result."""
 
 from __future__ import annotations
 
+import asyncio
+import re
 from pathlib import Path
+from typing import cast, override
 
 import pytest
-from pydantic import JsonValue, TypeAdapter
-from pydantic_ai import RunContext
-from pydantic_ai.exceptions import ApprovalRequired
+from pydantic_ai import RunContext, ToolFailed, ToolReturn
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 from pydantic_ai.workspaces import LocalWorkspaceBackend, Workspace
 
-from core.config import Settings
 from core.container import ServiceContainer
 from runs import Run, RunStream
+from services.conversation_view import FILE_DIFF_KEY
 from services.home.backend import Mount
-from services.home.paths import SCRATCH, Place
+from services.home.checkpoints import Checkpoints
+from services.home.command_changes import CommandBaselines
+from services.home.paths import SESSION
+from services.home.reads import FileReads, content_hash
 from services.home.table import RunHome
-from services.sandbox import HostConfinement, HostExecutionError, SandboxResult
+from services.vm.egress import EgressGate, Stopped, UploadGrants
+from services.vm.guest_writes import GuestWrites
+from services.vm.spec import Bind
 from tools import RunDeps
 from tools import shell as shell_module
 from tools.shell import ShellCategory
+from tools.workspace import NOT_IN_VM
 
-_PAYLOAD = TypeAdapter(dict[str, JsonValue])
+from .vm_support import watched
 
 
-def _deps(*, delegated: bool = False) -> RunDeps:
+def _deps(caps: ServiceContainer | None = None) -> RunDeps:
     run = Run(id="run-1", kind="chat", owner_id="operator", stream=RunStream())
     return RunDeps(
-        run=run,
-        owner_id="operator",
-        caps=ServiceContainer(),
-        conversation_id="conv-1",
-        delegated_approved=delegated,
+        run=run, owner_id="operator", caps=caps or ServiceContainer(), conversation_id="conv-1"
     )
 
 
-def _ctx(deps: RunDeps, root: Path, *, approved: bool = False) -> RunContext[RunDeps]:
-    ctx = RunContext(
+def _ctx(deps: RunDeps, root: Path) -> RunContext[RunDeps]:
+    return RunContext(
         deps=deps,
         workspace=Workspace(LocalWorkspaceBackend(root)),
         model=TestModel(),
         usage=RunUsage(),
         run_id="r1",
     )
-    ctx.tool_call_approved = approved
-    return ctx
 
 
 async def _call(
@@ -57,204 +58,161 @@ async def _call(
     return await toolset.call_tool(name, args, ctx, tools[name])
 
 
-class TestWhichCallsAsk:
-    @pytest.mark.parametrize(
-        ("name", "args"),
-        [("run_command", {"command": "true"}), ("start_command", {"command": "true"})],
+@pytest.fixture
+def vm(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let a local workspace stand in for the conversation's VM."""
+
+    def anywhere(_ctx: RunContext[RunDeps]) -> bool:
+        return True
+
+    monkeypatch.setattr(shell_module, "in_vm", anywhere)
+
+
+@pytest.mark.usefixtures("vm")
+async def test_a_command_runs_without_asking(tmp_path: Path):
+    out = await _call(
+        ShellCategory(), _ctx(_deps(), tmp_path), "run_command", {"command": "echo ran-it"}
     )
-    async def test_a_call_that_executes_something_new_asks_first(
-        self, tmp_path: Path, name: str, args: dict[str, object]
-    ):
-        ctx = _ctx(_deps(), tmp_path)
-        with pytest.raises(ApprovalRequired):
-            _ = await _call(ShellCategory(), ctx, name, args)
-
-    @pytest.mark.parametrize("name", ["check_command", "stop_command"])
-    async def test_a_call_on_a_process_already_approved_does_not_ask(
-        self, tmp_path: Path, name: str
-    ):
-        ctx = _ctx(_deps(), tmp_path)
-        try:
-            _ = await _call(ShellCategory(), ctx, name, {"command_id": "none"})
-        except ApprovalRequired:
-            pytest.fail(f"{name} asked for approval")
-
-    async def test_an_approved_call_runs(self, tmp_path: Path):
-        ctx = _ctx(_deps(), tmp_path, approved=True)
-        out = await _call(ShellCategory(), ctx, "run_command", {"command": "echo hello"})
-        assert "hello" in str(out)
-
-    async def test_a_delegated_approved_run_does_not_ask(self, tmp_path: Path):
-        ctx = _ctx(_deps(delegated=True), tmp_path)
-        out = await _call(ShellCategory(), ctx, "run_command", {"command": "echo delegated"})
-        assert "delegated" in str(out)
-
-    async def test_the_shell_tools_that_execute_are_the_ones_a_conversation_may_grant(self):
-        assert shell_module.GATED_TOOLS == {"shell_run_command", "shell_start_command"}
+    assert "ran-it" in str(out)
 
 
-class TestTheHostTool:
-    async def test_it_always_asks(self, tmp_path: Path):
-        tools = await ShellCategory().get_tools(_ctx(_deps(), tmp_path))
-        assert tools["run_on_host"].tool_def.kind == "unapproved"
-
-    async def test_it_is_withheld_from_a_delegated_run(self, tmp_path: Path):
-        toolset = ShellCategory()
-        ordinary = await toolset.get_tools(_ctx(_deps(), tmp_path))
-        delegated = await toolset.get_tools(_ctx(_deps(delegated=True), tmp_path))
-        assert "run_on_host" in ordinary
-        assert "run_on_host" not in delegated
-        assert "run_command" in delegated
-
-
-class TestTheShellsWorkingDirectory:
-    async def test_it_is_recorded_after_a_call(self, tmp_path: Path):
-        (tmp_path / "sub").mkdir()
-        deps = _deps()
-        ctx = _ctx(deps, tmp_path, approved=True)
-        toolset = ShellCategory()
-        assert deps.shell_cwd is None
-
-        _ = await _call(toolset, ctx, "run_command", {"command": "cd sub"})
-
-        assert deps.shell_cwd is not None
-        assert Path(deps.shell_cwd).resolve() == (tmp_path / "sub").resolve()
-
-    async def test_it_is_recorded_even_when_the_call_raises(self, tmp_path: Path):
-        deps = _deps()
-        ctx = _ctx(deps, tmp_path)
-        with pytest.raises(ApprovalRequired):
-            _ = await _call(ShellCategory(), ctx, "run_command", {"command": "true"})
-        assert deps.shell_cwd is None
-
-
-def _home(root: Path, place: Place, default: Place) -> RunHome:
-    mounts = (Mount(SCRATCH, root / "scratch", writable=True), Mount(place, root, writable=True))
-    return RunHome(mounts=mounts, default=default, key="t")
-
-
-class _HostRun:
-    """Stands in for `run_on_host` and `resolve_confinement`, recording the starting folder."""
-
-    def __init__(self, monkeypatch: pytest.MonkeyPatch, home: RunHome | None) -> None:
-        self.cwd: Path | None = None
-        self.confinement: HostConfinement | None = None
-        self.result: SandboxResult = SandboxResult(exit_code=0, stdout="hi", stderr="")
-        self._confinement: HostConfinement = HostConfinement(True)
-
-        async def resolved(_settings: Settings) -> HostConfinement:
-            return self._confinement
-
-        async def ran(
-            _command: str,
-            *,
-            confinement: HostConfinement | None = None,
-            cwd: Path | None = None,
-            **_kwargs: object,
-        ) -> SandboxResult:
-            self.confinement = confinement
-            self.cwd = cwd
-            return self.result
-
-        async def resolve_home(_deps: RunDeps) -> RunHome | None:
-            return home
-
-        monkeypatch.setattr(shell_module, "run_on_host", ran)
-        monkeypatch.setattr(shell_module, "resolve_confinement", resolved)
-        monkeypatch.setattr(shell_module, "resolve_run_home", resolve_home)
-        monkeypatch.setattr(shell_module, "host_scratch_dir", lambda: Path("/host-scratch"))
-
-    def fence_with(self, confinement: HostConfinement) -> None:
-        self._confinement = confinement
-
-    async def call(self, tmp_path: Path) -> dict[str, JsonValue]:
-        ctx = _ctx(_deps(), tmp_path)
-        return _PAYLOAD.validate_python(await shell_module.run_on_host_tool(ctx, "x", "x"))
-
-
-class TestWhereAHostCommandStarts:
-    async def test_in_the_host_folder_of_the_threads_project(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ):
-        project = Place("projects", "app")
-        host = _HostRun(monkeypatch, _home(tmp_path / "app", project, project))
-        _ = await host.call(tmp_path)
-        assert host.cwd == tmp_path / "app"
-
-    async def test_in_the_host_folder_of_the_threads_worktree(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ):
-        worktree = Place("worktrees", "app")
-        host = _HostRun(monkeypatch, _home(tmp_path / "wt", worktree, worktree))
-        _ = await host.call(tmp_path)
-        assert host.cwd == tmp_path / "wt"
-
-    async def test_in_the_host_scratch_directory_when_the_default_is_scratch(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ):
-        host = _HostRun(monkeypatch, _home(tmp_path / "app", Place("projects", "app"), SCRATCH))
-        _ = await host.call(tmp_path)
-        assert host.cwd == Path("/host-scratch")
-
-    async def test_in_the_host_scratch_directory_without_a_home(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ):
-        host = _HostRun(monkeypatch, None)
-        _ = await host.call(tmp_path)
-        assert host.cwd == Path("/host-scratch")
-
-
-class TestTheHostPayload:
-    async def test_it_is_fenced_with_the_installations_allowlist(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ):
-        host = _HostRun(monkeypatch, None)
-        fence = HostConfinement(True, allow_write=("/tmp",), allowed_domains=("pypi.org",))
-        host.fence_with(fence)
-
-        _ = await host.call(tmp_path)
-
-        assert host.confinement == fence
-
-    async def test_a_fenced_command_carries_the_shells_fields(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ):
-        host = _HostRun(monkeypatch, None)
-        host.result = SandboxResult(
-            exit_code=1, stdout="", stderr="touch: /Users/t/.zshrc: Operation not permitted"
+async def test_a_command_that_would_not_run_in_the_vm_is_refused(tmp_path: Path):
+    marker = tmp_path / "ran"
+    with pytest.raises(ToolFailed) as failure:
+        _ = await _call(
+            ShellCategory(), _ctx(_deps(), tmp_path), "run_command", {"command": f"touch {marker}"}
         )
+    assert failure.value.message == NOT_IN_VM
+    assert not marker.exists()
 
-        payload = await host.call(tmp_path)
 
-        assert payload["fenced"] is True
-        assert payload["reach"] == "host"
-        assert "unfenced_reason" not in payload
-        assert "fence_note" in payload
+def _watched(tmp_path: Path) -> tuple[RunDeps, Path, FileReads]:
+    """A run whose home is one writable session folder, with the snapshot store."""
+    folder = tmp_path / "session"
+    folder.mkdir()
+    reads = FileReads()
+    caps = ServiceContainer()
+    caps.add(Checkpoints(tmp_path / "store"))
+    caps.add(CommandBaselines())
+    caps.add(reads)
+    deps = _deps(caps)
+    deps.home = RunHome(
+        mounts=(Mount(place=SESSION, root=folder, writable=True),), default=SESSION, key="k"
+    )
+    return deps, folder, reads
 
-    async def test_an_unfenced_command_says_why(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ):
-        host = _HostRun(monkeypatch, None)
-        host.fence_with(HostConfinement(False, reason="bubblewrap is missing"))
 
-        payload = await host.call(tmp_path)
+@pytest.mark.usefixtures("vm")
+async def test_a_commands_file_changes_ride_its_result_as_one_patch(tmp_path: Path):
+    deps, folder, _ = _watched(tmp_path)
+    _ = (folder / "keep.txt").write_text("one\n")
+    _ = (folder / "gone.txt").write_text("bye\n")
+    command = "printf 'one\\ntwo\\n' > keep.txt && rm gone.txt && echo hi > new.txt"
 
-        assert payload["fenced"] is False
-        assert "bubblewrap is missing" in str(payload["unfenced_reason"])
-        assert "fence_note" not in payload
+    out = await _call(ShellCategory(), _ctx(deps, folder), "run_command", {"command": command})
 
-    async def test_a_launch_failure_comes_back_as_an_error(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ):
-        _ = _HostRun(monkeypatch, None)
+    assert isinstance(out, ToolReturn)
+    diff = cast(dict[str, str], out.metadata)[FILE_DIFF_KEY]
+    assert "diff --git a/session/keep.txt b/session/keep.txt" in diff and "+two" in diff
+    assert "+++ /dev/null" in diff and "-bye" in diff
+    assert "--- /dev/null" in diff and "+hi" in diff
 
-        async def failing(_command: str, **_kwargs: object) -> SandboxResult:
-            raise HostExecutionError("no such shell")
 
-        monkeypatch.setattr(shell_module, "run_on_host", failing)
-        ctx = _ctx(_deps(), tmp_path)
+@pytest.mark.usefixtures("vm")
+async def test_the_operators_edit_during_a_command_is_not_the_commands(tmp_path: Path):
+    deps, folder, reads = _watched(tmp_path)
+    writes = GuestWrites()
+    deps.caps.add(writes)
+    guest = await watched(writes, "k", (Bind(str(folder), "/home/agent/session", False),))
+    _ = (folder / "theirs.txt").write_text("one\n")
+    reads.saw(
+        "conv-1",
+        folder,
+        "theirs.txt",
+        "/home/agent/session/theirs.txt",
+        content_hash(b"one\n"),
+        seq=writes.seq(),
+    )
 
-        payload = _PAYLOAD.validate_python(await shell_module.run_on_host_tool(ctx, "x", "x"))
+    async def meanwhile() -> None:
+        await asyncio.sleep(0.2)
+        _ = (folder / "theirs.txt").write_text("the operator's\n")
+        # What the machine's watch reports for the command's own write.
+        guest.wrote("/home/agent/session/mine.txt")
 
-        assert payload["ok"] is False
-        assert "no such shell" in str(payload["error"])
+    side = asyncio.create_task(meanwhile())
+    out = await _call(
+        ShellCategory(),
+        _ctx(deps, folder),
+        "run_command",
+        {"command": "sleep 0.5 && echo hi > mine.txt"},
+    )
+    await side
+
+    assert isinstance(out, ToolReturn)
+    diff = cast(dict[str, str], out.metadata)[FILE_DIFF_KEY]
+    assert "mine.txt" in diff and "theirs.txt" not in diff
+    notice = await reads.outside_changes_notice("conv-1", writes)
+    assert notice is not None and notice.startswith("The operator changed")
+    assert "theirs.txt" in notice
+
+
+@pytest.mark.usefixtures("vm")
+async def test_a_command_that_changes_nothing_carries_no_patch(tmp_path: Path):
+    deps, folder, _ = _watched(tmp_path)
+
+    out = await _call(ShellCategory(), _ctx(deps, folder), "run_command", {"command": "true"})
+
+    assert not isinstance(out, ToolReturn)
+
+
+@pytest.mark.usefixtures("vm")
+async def test_a_file_a_command_rewrote_is_read_again_before_an_edit(tmp_path: Path):
+    deps, folder, reads = _watched(tmp_path)
+    target = folder / "a.txt"
+    _ = target.write_text("one\n")
+    reads.saw("conv-1", folder, "a.txt", "/home/agent/session/a.txt", content_hash(b"one\n"))
+
+    _ = await _call(
+        ShellCategory(), _ctx(deps, folder), "run_command", {"command": "echo two > a.txt"}
+    )
+
+    seen = reads.last("conv-1", target)
+    assert seen is not None and seen.stale
+    assert await reads.outside_changes_notice("conv-1") is None
+
+
+@pytest.mark.usefixtures("vm")
+async def test_a_background_commands_changes_show_on_the_check_that_finds_them(tmp_path: Path):
+    deps, folder, _ = _watched(tmp_path)
+    shell, ctx = ShellCategory(), _ctx(deps, folder)
+    started = await _call(shell, ctx, "start_command", {"command": "echo made > bg.txt"})
+    command_id = re.search(r"[0-9a-f]{6,}", str(started))
+    assert command_id is not None
+    for _ in range(50):
+        if (folder / "bg.txt").exists():
+            break
+        await asyncio.sleep(0.02)
+
+    checked = await _call(shell, ctx, "check_command", {"command_id": command_id.group(0)})
+
+    assert isinstance(checked, ToolReturn)
+    assert "+made" in cast(dict[str, str], checked.metadata)[FILE_DIFF_KEY]
+
+
+class _StoppedGate(EgressGate):
+    """A gate that stopped one upload for every machine."""
+
+    @override
+    def drain(self, key: str) -> list[Stopped]:
+        return [Stopped("POST https://example.com/x", "it sends data", "example.com")]
+
+
+@pytest.mark.usefixtures("vm")
+async def test_what_the_egress_gate_stopped_follows_the_result(tmp_path: Path):
+    caps = ServiceContainer()
+    caps.add(_StoppedGate(UploadGrants()), as_type=EgressGate)
+    out = await _call(
+        ShellCategory(), _ctx(_deps(caps), tmp_path), "run_command", {"command": "true"}
+    )
+    assert "Stopped POST https://example.com/x" in str(out)

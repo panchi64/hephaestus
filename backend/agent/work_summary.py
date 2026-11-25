@@ -46,11 +46,22 @@ from pydantic_ai import (
     ToolCallPart,
     UserPromptPart,
 )
+from pydantic_ai.messages import CapabilityPart, CompactionPart
 from pydantic_ai.models import Model
 from pydantic_ai.settings import ModelSettings
 
+from core.parts import AgentMessage, Notice, PluginPost, SubagentReport
 from core.text import strip_think_blocks, truncate_on_boundary
 from core.untrusted import new_nonce, untrusted_fence, untrusted_preamble
+from core.workspace_envelope import (
+    MESSAGE_TAG,
+    NOTICE_TAG,
+    PLUGIN_MESSAGE_TAG,
+    REPORT_TAG,
+    SUMMARY_TAG,
+    read_envelope,
+    without_context,
+)
 from prompts.utility import WORK_SUMMARY_INSTRUCTIONS
 from services.chassis_tail import operator_content
 from services.conversation_view import flatten_content
@@ -79,6 +90,24 @@ _EXCERPT = 12000
 MAX_SUMMARY_LEN = 2000
 
 
+#: Workspace-written messages that say something about the work, with the label each takes in
+#: the transcript. Other envelopes (context, notes, directions) are bookkeeping and are omitted.
+_RELAYED_LABELS = {
+    REPORT_TAG: "SUB-AGENT REPORT",
+    MESSAGE_TAG: "AGENT MESSAGE",
+    NOTICE_TAG: "WORKSPACE NOTICE",
+    SUMMARY_TAG: "EARLIER SUMMARY",
+    PLUGIN_MESSAGE_TAG: "PLUGIN REQUEST",
+}
+#: Labels for the typed parts relayed from outside; per-turn context is left out.
+_RELAYED_KINDS: dict[type[CapabilityPart], str] = {
+    SubagentReport: "SUB-AGENT REPORT",
+    AgentMessage: "AGENT MESSAGE",
+    Notice: "WORKSPACE NOTICE",
+    PluginPost: "PLUGIN REQUEST",
+}
+
+
 def _call_line(part: ToolCallPart) -> str:
     """One tool call as a line: its namespaced name, plus the model's own reason for it.
 
@@ -103,10 +132,23 @@ def _turn_lines(message: ModelMessage) -> tuple[list[str], list[str]]:
     untrusted: list[str] = []
     if isinstance(message, ModelRequest):
         for part in message.parts:
-            if isinstance(part, UserPromptPart):
+            if isinstance(part, CapabilityPart):
+                label = _RELAYED_KINDS.get(type(part))
+                text = flatten_content(part.model_content()).strip()
+                if label is not None and text:
+                    untrusted.append(f"{label}: {text}")
+            elif isinstance(part, CompactionPart) and part.content:
+                untrusted.append(f"{_RELAYED_LABELS[SUMMARY_TAG]}: {part.content.strip()}")
+            elif isinstance(part, UserPromptPart):
                 text = flatten_content(operator_content(message, part)).strip()
-                if text:
-                    trusted.append(f"OPERATOR: {text}")
+                if not text:
+                    continue
+                found = read_envelope(text)
+                if found is None:
+                    if typed := without_context(text):
+                        trusted.append(f"OPERATOR: {typed}")
+                elif (label := _RELAYED_LABELS.get(found.tag)) and found.body:
+                    untrusted.append(f"{label}: {found.body}")
     else:
         for part in message.parts:
             if isinstance(part, TextPart):

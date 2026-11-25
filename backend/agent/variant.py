@@ -8,7 +8,7 @@ a restart. Only a dev instance sets the variable; without it nothing is register
 Each rewrite is a ``find``/``replace`` pair matched with whitespace collapsed, since a
 sentence can be wrapped differently in a docstring than in a register entry. It applies to
 the instructions, the system prompt, the tool descriptions and the text a skill load returns
-(``skills_open``), on the request only: what is persisted is untouched.
+(``load_capability``), on the request only: what is persisted is untouched.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 
 VARIANT_ENV = "HEPHAESTUS_PROMPT_VARIANT"
 #: The one tool whose result is prompt text a trial may need to rewrite.
-_SKILL_TOOL = "skills_open"
+_SKILL_TOOL = "load_capability"
 
 
 class Rewrite(BaseModel):

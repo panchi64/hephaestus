@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import tempfile
 from pathlib import Path
+from typing import cast
 
 import httpx
 from pydantic import JsonValue
@@ -75,17 +76,16 @@ async def test_blank_path_is_422_and_unknown_id_404():
         assert (await client.post("/corpus/sources/nope/rebuild")).status_code == 404
 
 
-async def test_agent_corpus_tool_retrieves_indexed_folder_content():
-    # A turn with only the corpus category and a TestModel (calls every offered tool
-    # once) must drive corpus.retrieve through to the indexed folder content.
+async def test_a_search_inside_named_files_reaches_indexed_folder_content():
+    from pydantic_ai import RunContext
     from pydantic_ai.models.test import TestModel
+    from pydantic_ai.usage import RunUsage
 
-    from agent import build_chat_orchestrator
     from core.container import ServiceContainer
-    from runs import RunRegistry, RunStatus
-    from tools.corpus import corpus_toolset
-
-    from ._helpers import granting_store
+    from runs import Run, RunStream
+    from tools import RunDeps
+    from tools.corpus import CorpusPassages
+    from tools.platform import platform_toolset
 
     with tempfile.TemporaryDirectory() as tmp:
         _ = (Path(tmp) / "note.txt").write_text("the secret gate code is 4455")
@@ -94,20 +94,16 @@ async def test_agent_corpus_tool_retrieves_indexed_folder_content():
             source_id = s(json_body(created)["id"])
             _ = await _wait_indexed(client, source_id)
 
-            # global recall is AE-3.8-gated; grant it so the TestModel's source-less
-            # retrieve auto-approves inline and drives through to the live index.
-            grants = await granting_store("operator", "c", "corpus_retrieve")
             corpus = app_state(app).corpus
-            orch = build_chat_orchestrator(
-                "look something up",
-                model=TestModel(custom_output_text="done"),
-                categories={"corpus": corpus_toolset()},
-                capabilities=ServiceContainer.of(corpus, grants),
+            run = Run(id="r", kind="chat", owner_id="operator", stream=RunStream())
+            deps = RunDeps(
+                run=run,
+                owner_id="operator",
+                caps=ServiceContainer.of(corpus),
                 conversation_id="c",
             )
-            run = RunRegistry().submit(kind="chat", owner_id="operator", orchestrator=orch)
-            await run.wait()
-            assert run.status is RunStatus.done
-            # The retrieve tool ran against the live index and found the folder content.
-            hits = await corpus.retrieve("operator", "gate code", limit=5)
-            assert hits and any("4455" in h.text for h in hits)
+            ctx = RunContext(deps=deps, model=TestModel(), usage=RunUsage())
+            search = platform_toolset().tools["search"].function
+            found = cast(object, await search(ctx, "gate code", files=[source_id]))
+            assert isinstance(found, CorpusPassages)
+            assert any("4455" in passage.text for passage in found.passages)

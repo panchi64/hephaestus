@@ -40,8 +40,11 @@ OWNER = "operator"
 
 #: What the manifests declare dormant, restated here so a category that quietly joins or
 #: leaves the set is a failing test rather than a silent change in what every request
-#: costs. Pinned against the booted app below, and only ever a *subset* claim about the
-#: catalog — this file has no business asserting the whole of it.
+#: costs. Pinned against the booted app below.
+DECLARED = frozenset({"plugins"})
+
+#: A dormant set for exercising the mechanism on real categories, wider than what the app
+#: declares so a reveal, a disabled tool and the index each have groups to act on.
 DORMANT = {
     "agents": "spawn agents to do self-contained work",
     "browse": "drive a real browser",
@@ -49,6 +52,7 @@ DORMANT = {
     "mail": "the operator's email",
     "plugins": "the operator's published plugins",
     "routines": "schedule work to run later or on repeat",
+    "settings": "read the platform's settings",
     "vault": "the operator's stored secrets",
 }
 
@@ -114,10 +118,10 @@ def _reveal_browse(steps: list[set[str]]) -> FunctionModel:
 
 async def test_the_declared_dormant_set_is_what_the_app_assembles():
     async with client_app() as (_, app):
-        assert {entry.category for entry in _dormant(app)} == set(DORMANT)
+        assert {entry.category for entry in _dormant(app)} == DECLARED
         # Every one of them is a registered category, so the index can never advertise a
         # group whose reveal comes back empty.
-        assert set(DORMANT) <= set(_registered(app))
+        assert DECLARED <= set(_registered(app))
 
 
 async def test_dormant_tools_are_deferred_and_the_rest_are_not():
@@ -126,7 +130,6 @@ async def test_dormant_tools_are_deferred_and_the_rest_are_not():
     tools = await stack.get_tools(ctx)
     assert tools["browse_click"].tool_def.defer_loading is True
     assert tools["mail_read"].tool_def.defer_loading is True
-    assert tools["builtin_now"].tool_def.defer_loading is False
     assert tools["files_read_file"].tool_def.defer_loading is False
 
 
@@ -140,7 +143,7 @@ async def test_a_fresh_request_carries_no_dormant_schema():
     assert not [name for name in first if name.startswith("browse_")]
     assert not [name for name in first if name.startswith("mail_")]
     # The tools that are not dormant are untouched, and the way back in is offered.
-    assert "builtin_now" in first
+    assert "files_read_file" in first
     assert "search_tools" in first
 
 
@@ -170,8 +173,8 @@ async def test_a_revealed_tool_still_arrives_needing_approval():
         return ModelResponse(parts=[TextPart("done")])
 
     _ = await _agent(categories, model=FunctionModel(respond)).run("hi", deps=_deps())
-    assert kinds["mail_send"] == "unapproved"
-    assert kinds["mail_list_messages"] == "function"
+    assert kinds["mail_mark"] == "unapproved"
+    assert kinds["mail_list"] == "function"
 
 
 async def test_a_disabled_tool_never_enters_the_search_corpus():
@@ -222,13 +225,13 @@ async def test_the_index_names_every_live_group_and_the_way_in():
 
 async def test_the_index_drops_a_group_the_operator_switched_off_entirely():
     categories = full_tool_categories()
-    all_vault = frozenset(f"vault_{name}" for name in category_names(categories)["vault"])
-    text = await _index(all_vault)
-    assert "- vault:" not in text
+    all_mail = frozenset(f"mail_{name}" for name in category_names(categories)["mail"])
+    text = await _index(all_mail)
+    assert "- mail:" not in text
     assert "- browse:" in text
     # One tool of a group still leaves the group worth naming — the rest of it works.
-    partial = await _index(frozenset({next(iter(all_vault))}))
-    assert "- vault:" in partial
+    partial = await _index(frozenset({next(iter(all_mail))}))
+    assert "- mail:" in partial
 
 
 async def test_the_index_is_empty_when_every_group_is_off():
@@ -254,16 +257,16 @@ async def test_the_catalog_marks_the_dormant_rows():
     catalog = tool_catalog(full_tool_categories(), frozenset(DORMANT))
     rows = {t.name: t.dormant for t in catalog}
     assert rows["browse_click"] is True
-    assert rows["builtin_now"] is False
+    assert rows["files_read_file"] is False
 
 
 async def test_the_tools_route_reports_dormancy():
     async with client_app() as (client, _):
         rows = {s(obj(row)["name"]): obj(row) for row in json_list(await client.get("/tools"))}
-        assert rows["browse_click"]["dormant"] is True
+        assert rows["plugins_test"]["dormant"] is True
         # Dormant is not disabled: the operator's own switch is still on.
-        assert rows["browse_click"]["enabled"] is True
-        assert rows["builtin_now"]["dormant"] is False
+        assert rows["plugins_test"]["enabled"] is True
+        assert rows["browse_click"]["dormant"] is False
 
 
 # --- the engine composes the real thing this way -------------------------------------

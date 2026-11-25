@@ -161,7 +161,7 @@ class DevInstance:
 
     def frontend_env(self) -> dict[str, str]:
         """The environment the frontend dev server runs under — one seam, the API base."""
-        return {**os.environ, "VITE_API_BASE": self.backend_url}
+        return {**os.environ, "PUBLIC_API_BASE": self.backend_url}
 
     def save(self) -> None:
         """Record what was decided, so the next run inherits it rather than re-deciding."""

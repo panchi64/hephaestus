@@ -238,3 +238,19 @@ describe("a reload nests the same way", () => {
     expect(tools[0].tool.children?.map((c) => c.id)).toEqual(["n1"]);
   });
 });
+
+describe("a file write's diff", () => {
+  test("reaches the card from the live result", () => {
+    const h = harness();
+    h.fold(started("e1", "files_edit_file", { path: "a.txt" }));
+    h.fold({
+      ...base(),
+      type: "tool.completed",
+      tool_call_id: "e1",
+      name: "files_edit_file",
+      result: "Edited a.txt.",
+      diff: "-a\n+b\n",
+    });
+    expect(h.rail()[0].diff).toBe("-a\n+b\n");
+  });
+});

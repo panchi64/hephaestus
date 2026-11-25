@@ -7,6 +7,7 @@ import {
   type JSX,
 } from "solid-js";
 import { createStore, produce } from "solid-js/store";
+import { DEV } from "~/lib/config";
 import { MessageItem } from "~/features/chat/components/MessageItem";
 import type { ChatMessage, TextBlock } from "~/features/chat/model";
 
@@ -244,8 +245,14 @@ const CHUNK = 60;
 const DEFAULT_CPS = 300;
 
 export default function Bench(): JSX.Element {
-  if (!import.meta.env.DEV) return <div>bench is dev-only</div>;
+  return (
+    <Show when={DEV} fallback={<div>bench is dev-only</div>}>
+      <BenchPage />
+    </Show>
+  );
+}
 
+function BenchPage(): JSX.Element {
   const params = new URLSearchParams(
     typeof window === "undefined" ? "" : window.location.search,
   );

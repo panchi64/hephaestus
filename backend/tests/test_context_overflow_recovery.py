@@ -35,7 +35,7 @@ from pydantic_ai import (
     ModelResponse,
     RunContext,
 )
-from pydantic_ai.exceptions import ModelHTTPError
+from pydantic_ai.exceptions import ModelContextWindowExceededError, ModelHTTPError
 from pydantic_ai.messages import TextPart, UserPromptPart
 from pydantic_ai.models import Model, ModelRequestParameters, StreamedResponse
 from pydantic_ai.models.function import AgentInfo, FunctionModel
@@ -58,7 +58,6 @@ from agent.summarize import AutoCompactPolicy, should_compact
 from agent.turn import TurnResult, turn_deps
 from agent.verify import verify_and_correct
 from core.config import get_settings
-from prompts.compaction import COMPACT_PREAMBLE
 from routes.deps import OPERATOR_ID, app_state
 from runs import (
     CompactionStarted,
@@ -83,12 +82,14 @@ _POLICY = AutoCompactPolicy(enabled=True, threshold=0.80)
 
 
 def _ctx_error() -> ModelHTTPError:
-    """A provider refusing an over-long prompt, in the shape that answers on its own code
-    rather than on a prose scan."""
-    return ModelHTTPError(
+    """A provider refusing an over-long prompt, in the category the library's adapters
+    raise it in."""
+    return ModelHTTPError.for_category(
+        ModelContextWindowExceededError,
         status_code=400,
         model_name="m",
         body={"error": {"code": "context_length_exceeded", "message": "too long"}},
+        provider_error_code="context_length_exceeded",
     )
 
 
@@ -209,7 +210,7 @@ async def test_an_overflow_folds_the_thread_and_the_retried_request_answers():
         assert started[0].messages > 0
         compacted = bodies_of(run, ConversationCompacted)
         assert [c.reason for c in compacted] == ["overflow"]
-        assert compacted[0].summary.startswith(f"{COMPACT_PREAMBLE}\n\nFOLDED AWAY\n")
+        assert compacted[0].summary.startswith("FOLDED AWAY\n")
 
         # The persistence index moved with the fold: the tree gains the checkpoint and
         # exactly this turn's two messages — nothing re-recorded, nothing dropped. The
@@ -219,7 +220,7 @@ async def test_an_overflow_folds_the_thread_and_the_retried_request_answers():
         after = _texts(await store.history(cid))
         assert len(after) == before + 3
         assert after[-3] == "next question"
-        assert after[-2].startswith(f"{COMPACT_PREAMBLE}\n\nFOLDED AWAY\n")
+        assert after[-2].startswith("FOLDED AWAY\n")
         assert after[-1] == "the answer"
 
 
@@ -234,7 +235,7 @@ async def test_the_retry_replays_the_folded_history_not_the_original():
         assert run.status is RunStatus.done
         replayed = _texts(await store.model_history(cid))
         # The summary now opens the model's view, and the turn that recovered sits on top.
-        assert replayed[0].startswith(f"{COMPACT_PREAMBLE}\n\nFOLDED AWAY\n")
+        assert replayed[0].startswith("FOLDED AWAY\n")
         assert replayed[-2:] == ["next question", "the answer"]
         # And the folded turns are still in the transcript — nothing was destroyed.
         assert "q0" in _texts(await store.history(cid))
@@ -281,7 +282,7 @@ async def test_the_summary_is_written_by_the_turns_own_model_on_its_recorded_tur
         assert run.status is RunStatus.done
         assert model.folds == 1
         summary = bodies_of(run, ConversationCompacted)[0].summary
-        assert summary.startswith(f"{COMPACT_PREAMBLE}\n\nFOLDED AWAY\n")
+        assert summary.startswith("FOLDED AWAY\n")
 
 
 async def test_a_summary_request_that_overflows_too_stops_the_turn_with_the_notice():
@@ -345,7 +346,7 @@ async def test_the_gauge_moves_when_the_overflow_fold_lands_not_when_it_answers(
     at the pre-fold figure for good — a compaction that visibly did nothing."""
     async with client_app() as (_client, app):
         store = app_state(app).conversations
-        cid = await _seed(store, tail_tokens=7_000)
+        cid = await _seed(store, tail_tokens=9_000)
 
         run = _run_chat(app, cid, model=_OverflowsThenAnswers(failures=2))
         await run.wait()
@@ -356,7 +357,7 @@ async def test_the_gauge_moves_when_the_overflow_fold_lands_not_when_it_answers(
         after = [e.body for e in events[fold:] if e.body.type == "run.metrics"]
         assert after, "an in-turn fold must be followed by a fresh metrics frame"
         assert after[0].context_used is not None
-        assert after[0].context_used < 7_000
+        assert after[0].context_used < 9_000
 
 
 async def test_a_stateless_turn_still_blocks_with_the_same_detail():

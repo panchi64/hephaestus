@@ -9,30 +9,29 @@ model acts on a false premise and has no way to find out.
 from __future__ import annotations
 
 import re
-from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
-from pydantic import TypeAdapter
 from pydantic_ai import ModelRequest
 from pydantic_ai.models.test import TestModel
 
 from agent.factory import build_agent
 from core.container import ServiceContainer
 from core.timezone import local_zone_key
+from core.workspace_envelope import OPENER
 from prompts.agent import INSTRUCTIONS, SPAWNED_INSTRUCTIONS, SYSTEM_PROMPT
-from prompts.levels import AUTO_LEVEL, MANUAL_LEVEL, PLAN_LEVEL
+from prompts.levels import AUTO_LEVEL, FULL_LEVEL, PLAN_LEVEL
+from prompts.voice import UNTRUSTED_RULE
 from runs import Run, RunStream
 from services.permissions import PermissionLevel
-from tools.builtin import builtin_toolset
 from tools.deps import RunDeps
 
 
 async def _brief(
     *,
     project_id: str | None = None,
-    permission: PermissionLevel = "edit",
+    permission: PermissionLevel = "auto",
     spawned: bool = False,
 ) -> str:
     """The instructions a turn in this thread would actually ship with.
@@ -56,30 +55,17 @@ async def _brief(
 
 
 class TestTheLevelPart:
-    async def test_each_level_that_contradicts_the_base_posture_says_so(self):
-        assert PLAN_LEVEL in await _brief(permission="plan")
-        assert MANUAL_LEVEL in await _brief(permission="manual")
-        assert AUTO_LEVEL in await _brief(permission="auto")
-
-    async def test_edit_adds_nothing(self):
-        """Edit is what the base prompt was written for — act, and the approval gate
-        catches what is genuinely dangerous. Restating that here would cost head-of-prompt
-        tokens on every turn to agree with the paragraph above it."""
-        brief = await _brief(permission="edit")
-        for fragment in (PLAN_LEVEL, MANUAL_LEVEL, AUTO_LEVEL):
-            assert fragment not in brief
-
     async def test_no_levels_fragment_reaches_another_level(self):
         """The failure this file exists for: a fragment in a thread it does not describe
         is a false premise the model has no way to check."""
         levels: tuple[tuple[PermissionLevel, str], ...] = (
             ("plan", PLAN_LEVEL),
-            ("manual", MANUAL_LEVEL),
             ("auto", AUTO_LEVEL),
+            ("full", FULL_LEVEL),
         )
         for level, own in levels:
             brief = await _brief(permission=level)
-            for fragment in (PLAN_LEVEL, MANUAL_LEVEL, AUTO_LEVEL):
+            for fragment in (PLAN_LEVEL, AUTO_LEVEL, FULL_LEVEL):
                 assert (fragment in brief) is (fragment is own)
 
     async def test_the_auto_fragment_claims_nothing_about_tools_a_thread_may_not_have(
@@ -94,7 +80,7 @@ class TestTheLevelPart:
     async def test_auto_says_a_stop_is_waited_on_not_routed_around(self):
         """The rule is deterministic, so it is stated; the one thing it can't catch is the
         same act reached through another tool."""
-        assert "default hosts" in AUTO_LEVEL
+        assert "project folders included" in AUTO_LEVEL
         assert "rather than reaching the same result another way" in AUTO_LEVEL
 
     async def test_a_plan_thread_is_told_its_missing_tools_are_deliberate(self):
@@ -110,20 +96,30 @@ class TestTheHomePart:
         assert await _brief(project_id="proj-1") == await _brief(project_id=None)
 
     async def test_the_path_link_rule_names_which_paths_open(self):
-        """A project or worktree path renders a control; a scratch path opens nothing."""
+        """A project or worktree path renders a control; a session path opens nothing."""
         assert "opens that file in the operator's" in INSTRUCTIONS
-        assert "scratch opens nothing" in INSTRUCTIONS
+        assert "session folder opens nothing" in INSTRUCTIONS
         assert "editor" not in SYSTEM_PROMPT
 
 
 class TestTheSystemPrompt:
     def test_it_no_longer_describes_a_machine_that_may_not_exist(self):
-        """The sandbox is `code_execute`'s to describe, said once where the model is
-        deciding whether to run something — and a project-folder thread has no sandbox at all,
-        so the paragraph was false in a third of threads."""
+        """The machine is the shell's to describe, said once where the model is deciding
+        whether to run something."""
         lowered = SYSTEM_PROMPT.lower()
         for claim in ("pip", "immutable", "apt", "home directory"):
             assert claim not in lowered
+
+
+class TestTheEnvelopeRule:
+    def test_every_head_quotes_the_opener_the_workspace_writes(self):
+        """The rule names the envelope by its first line; quoting a stale opener would
+        teach every agent to read the workspace's own text as someone else's."""
+        opener = "From the workspace, not from the operator:"
+        assert opener == OPENER
+        assert f'first line opens "{opener}"' in INSTRUCTIONS
+        assert UNTRUSTED_RULE in INSTRUCTIONS
+        assert UNTRUSTED_RULE in SPAWNED_INSTRUCTIONS
 
 
 class TestASpawnedThread:
@@ -132,7 +128,13 @@ class TestASpawnedThread:
         how the operator names agents is noise in its head."""
         brief = await _brief(spawned=True)
         assert SPAWNED_INSTRUCTIONS in brief
-        for talos_only in ("`plan_enter`", "`builtin_ask_user`", "brief beats", "BRAX"):
+        for talos_only in (
+            "`plan_enter`",
+            "`ask_user_question`",
+            "brief beats",
+            "BRAX",
+            "Is this a request for work?",
+        ):
             assert talos_only in INSTRUCTIONS
             assert talos_only not in brief
 
@@ -146,16 +148,6 @@ class TestTheDateLine:
         every tool underneath it already runs on the operator's own clock."""
         brief = await _brief()
         assert f"({local_zone_key()})" in brief
-
-
-class TestTheClock:
-    def test_now_reports_the_operators_own_time_with_its_offset(self):
-        stamp = TypeAdapter(str).validate_python(
-            builtin_toolset().tools["now"].function_schema.function()
-        )
-        parsed = datetime.fromisoformat(stamp)
-        assert parsed.utcoffset() is not None
-        assert parsed.utcoffset() == datetime.now().astimezone().utcoffset()
 
 
 class TestTheZoneLookup:

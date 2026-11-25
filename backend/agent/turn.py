@@ -15,13 +15,11 @@ frame measures against the same values.
 from __future__ import annotations
 
 import asyncio
-import math
 import random
+import re
 from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
-from email.utils import parsedate_to_datetime
 
 import httpx
 from pydantic_ai import (
@@ -34,27 +32,36 @@ from pydantic_ai import (
     ModelResponse,
     RunUsage,
     UsageLimits,
-    UserPromptPart,
 )
-from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError, UsageLimitExceeded
+from pydantic_ai.exceptions import (
+    ModelAPIError,
+    ModelHTTPError,
+    UnexpectedModelBehavior,
+    UsageLimitExceeded,
+)
 from pydantic_ai.messages import UserContent
 from pydantic_ai.tools import DeferredToolApprovalResult
 
 from core.config import Settings
 from core.container import ServiceContainer
 from core.exceptions import ModelLoadError
-from runs import AnswerRetracted, LimitNotice, Run
-from runs.run import StopCause
+from runs import AnswerRetracted, LimitNotice, QueuedMessage, Run
+from runs.stop import StopCause
 from services.conversations import ConversationBinding, ConversationStore
+from services.home.reads import FileReads
 from services.notifications import NotificationService
+from services.vm.guest_writes import GuestWrites
 from tools import NO_DISABLED_TOOLS, RunDeps
+from tools.home import reads_key
+from tools.provenance import observe_operator
+from tools.standing_files import watch_standing
 
 from .compaction_context import CompactionContext
 from .factory import TurnAgent
 from .folding import compact_and_retry
 from .gating import settle_deferred
 from .history import TurnStart
-from .injected import injected_text
+from .injected import injected_part
 from .meta import FirstTokenTimeout, LoopBreaker, LoopDetected
 from .metrics import turn_metrics
 from .model_errors import (
@@ -145,27 +152,8 @@ RETRY_AFTER_CAP_S = 60.0
 
 TURN_LIMIT_DETAIL = "stopped: reached the agent's request limit"
 
-
-def _retry_after_s(exc: Exception) -> float | None:
-    """The provider's Retry-After in seconds (or HTTP date), or None if absent or unreadable."""
-    headers = exc.headers if isinstance(exc, ModelHTTPError) else None
-    raw = headers.get("retry-after") if headers else None
-    if raw is None:
-        return None
-    raw = raw.strip()
-    try:
-        seconds = float(raw)
-    except ValueError:
-        pass
-    else:
-        return None if math.isnan(seconds) else max(seconds, 0.0)
-    try:
-        when = parsedate_to_datetime(raw)
-    except TypeError, ValueError:
-        return None
-    if when.tzinfo is None:
-        when = when.replace(tzinfo=UTC)
-    return max((when - datetime.now(UTC)).total_seconds(), 0.0)
+#: The message pydantic-ai's tool manager raises when a tool spends its retries.
+_RETRIES_EXHAUSTED = re.compile(r"Tool '(?P<tool>[^']+)' exceeded max retries count")
 
 
 def transient_wait_s(exc: Exception, retries: int) -> float:
@@ -173,7 +161,7 @@ def transient_wait_s(exc: Exception, retries: int) -> float:
     step and capped, else the step with ±20% jitter."""
     step = TRANSIENT_BACKOFF_S[min(retries, len(TRANSIENT_BACKOFF_S)) - 1]
     step *= random.uniform(1 - _JITTER, 1 + _JITTER)
-    advised = _retry_after_s(exc)
+    advised = exc.retry_after if isinstance(exc, ModelAPIError) else None
     if advised is None:
         return step
     return min(max(advised, step), RETRY_AFTER_CAP_S)
@@ -195,6 +183,25 @@ def _resume_point(messages: list[ModelMessage]) -> list[ModelMessage] | None:
     if not history or not isinstance(history[-1], ModelRequest):
         return None
     return history
+
+
+def _observe_queued(deps: RunDeps, queued: Sequence[QueuedMessage]) -> None:
+    """The operator's own steering messages; reports, notices and plugins' posts are not
+    theirs."""
+    for message in queued:
+        if message.is_operators_words:
+            observe_operator(deps, message.text)
+
+
+async def _queue_outside_edits(deps: RunDeps, run: Run) -> None:
+    """Queue a notice of the files the agent read that someone else changed since."""
+    reads = deps.caps.get_optional(FileReads)
+    writes = deps.caps.get_optional(GuestWrites)
+    if reads is None:
+        return
+    notice = await reads.outside_changes_notice(reads_key(deps), writes)
+    if notice is not None:
+        _ = run.messages.enqueue(notice, source="system", notice="files-changed")
 
 
 async def drive_turn(
@@ -221,6 +228,7 @@ async def drive_turn(
     max_requests: int | None = None,
     requests_used: int = 0,
     ledger_prompt_message_id: str | None = None,
+    operator_words: str | None = None,
 ) -> TurnResult:
     """Drive one turn to its end: an answer, a park, or a stop at a bound.
 
@@ -231,7 +239,11 @@ async def drive_turn(
     ``compaction`` is what this turn may fold with, ``None`` if it cannot (stateless, or
     compaction off). ``correcting`` marks a verifier re-attempt, where folding is refused:
     its drop range holds absolute pre-fold indices. ``reported`` carries a spawned agent's
-    filed report into that re-attempt, which is the same turn."""
+    filed report into that re-attempt, which is the same turn.
+
+    ``operator_words`` is what the operator typed, and the only part of ``prompt`` whose
+    addresses count as seen: the rest is chassis text, recalled memory, or on a wake turn
+    a report, none of it the operator's."""
     deps = turn_deps(
         run,
         caps=caps,
@@ -242,6 +254,10 @@ async def drive_turn(
         ledger_prompt_message_id=ledger_prompt_message_id,
     )
     deps.reported = reported
+    if operator_words is not None:
+        observe_operator(deps, operator_words)
+    # Catches what a process an earlier turn left running has changed since.
+    _ = await watch_standing(deps)
     usage_limits = _request_limits(max_requests)
     # Segments share one no-progress guard and usage accumulator, so a granted tool the
     # model keeps re-calling can't reset the guard by deferring on each hop.
@@ -266,22 +282,21 @@ async def drive_turn(
     def _partial_history() -> list[ModelMessage]:
         return list(agent_run.ctx.state.message_history) if agent_run is not None else []
 
-    def _inject_queued(node: ModelRequestNode[RunDeps, object]) -> None:
-        # Mid-run steering: amend the not-yet-sent request with operator messages queued
-        # since the last one. The node is yielded before streaming, so no in-flight stream
-        # is touched; a request mixing tool returns with these user parts is split on persist
+    async def _inject_queued(node: ModelRequestNode[RunDeps, object]) -> None:
+        # Mid-run steering: amend the not-yet-sent request with the messages queued since
+        # the last one. The node is yielded before streaming, so no in-flight stream is
+        # touched; a request mixing tool returns with these messages is split on persist
         # (`split_injected_requests`) and replays wire-identically, as the library re-merges
         # consecutive requests.
         #
         # Rebinds `parts` to a new list: on a regenerate the request reuses the parts list
         # the store shares by reference, so appending would graft the steering text into the
-        # operator's original bubble. Same invariant as `with_tail_context`.
+        # operator's original bubble. Same invariant as `with_turn_context`.
+        await _queue_outside_edits(deps, run)
         queued = run.drain_messages()
+        _observe_queued(deps, queued)
         if queued:
-            node.request.parts = [
-                *node.request.parts,
-                *(UserPromptPart(injected_text(message)) for message in queued),
-            ]
+            node.request.parts = [*node.request.parts, *(injected_part(m) for m in queued)]
 
     if partial_history_ref is not None:
         # Lets an external timeout flush the partial state at any point, even before the
@@ -323,6 +338,7 @@ async def drive_turn(
             _ = run.emit(LimitNotice(limit="time", message=detail))
             run.block(detail)
             run.end_code = "first_token"
+            run.stop_cause = StopCause.time_limit
             return TurnResult(answer=None, messages=_partial_history(), blocked_reason=detail)
         except UsageLimitExceeded:
             _ = run.emit(LimitNotice(limit="turn_limit", message=TURN_LIMIT_DETAIL))
@@ -332,11 +348,24 @@ async def drive_turn(
             return TurnResult(
                 answer=None, messages=_partial_history(), blocked_reason=TURN_LIMIT_DETAIL
             )
+        except UnexpectedModelBehavior as exc:
+            # Only the library's tool-retry ceiling is a bound; anything else it raises
+            # under this type (a content filter, a cut-off tool call) stays an error.
+            exhausted = _RETRIES_EXHAUSTED.match(exc.message)
+            if exhausted is None:
+                raise
+            detail = f"stopped: `{exhausted['tool']}` kept failing past its retry limit"
+            _ = run.emit(LimitNotice(limit="retries", message=detail))
+            run.block(detail)
+            run.end_code = "retries"
+            run.stop_cause = StopCause.error
+            return TurnResult(answer=None, messages=_partial_history(), blocked_reason=detail)
         except LoopDetected as exc:
             _ = run.emit(LimitNotice(limit="loop", message=str(exc)))
             detail = "stopped: repeated an action without making progress"
             run.block(detail)
             run.end_code = "loop"
+            run.stop_cause = StopCause.loop
             return TurnResult(
                 answer=None,
                 messages=_partial_history(),
@@ -347,7 +376,7 @@ async def drive_turn(
             # replay every later turn, so fold once and re-send it against the summary. If
             # nothing folds, folding is refused, or the retry overruns, it is a definitive
             # ceiling: stop and name it rather than silently dropping content.
-            if isinstance(exc, ModelHTTPError) and is_context_overflow(exc):
+            if is_context_overflow(exc):
                 rebuilt = (
                     None
                     if compacted or correcting or compaction is None or turn_start is None
@@ -382,6 +411,7 @@ async def drive_turn(
                 )
                 run.block(detail)
                 run.end_code = "context_overflow"
+                run.stop_cause = StopCause.context_full
                 return TurnResult(
                     answer=None,
                     messages=_partial_history(),
@@ -447,13 +477,14 @@ async def drive_turn(
             # guard, timeouts) with it as the next user request(s); `prompt=None` plus a
             # history ending in a user request is the regenerate shape.
             #
-            # Through `injected_text` like the boundary above: most sub-agent reports land
+            # Through `injected_part` like the boundary above: most sub-agent reports land
             # here, and a bare report would credit the operator with words they never read
             # in the history every later turn replays.
             pending = run.drain_messages()
+            _observe_queued(deps, pending)
             if pending:
                 message_history = messages + [
-                    ModelRequest(parts=[UserPromptPart(injected_text(m))]) for m in pending
+                    ModelRequest(parts=[injected_part(m)]) for m in pending
                 ]
                 prompt = None
                 deferred_results = None
@@ -467,14 +498,13 @@ async def drive_turn(
                 requests_used=usage.requests,
             )
 
-        # Rule on each deferred approval (guards, level, grants, Auto) in `gating.py`.
-        # Questions (`output.calls`) skip it: those rulings answer "may this run".
+        # Rule on each deferred approval (level, grants) in `gating.py`. Questions
+        # (`output.calls`) skip it: those rulings answer "may this run".
         settled, manual = await settle_deferred(
             run,
             output.approvals,
             caps=caps,
             conversation_id=conversation_id,
-            deps=deps,
             # The live level: `plan_enter` and an approved plan move it mid-turn
             # (`tools/plan.retarget`).
             permission=deps.permission,

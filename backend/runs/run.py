@@ -29,6 +29,7 @@ from .events.lifecycle import EndCode
 from .inbox import ConversationInbox, QueuedMessage
 from .overhead import TurnOverhead
 from .prefix import PrefixVerdict
+from .stop import StopCause
 from .stream import RunStream
 from .timings import TimingTotals, TurnTimer
 
@@ -45,13 +46,6 @@ class RunStatus(StrEnum):
     blocked = "blocked"
     error = "error"
     cancelled = "cancelled"
-
-
-class StopCause(StrEnum):
-    operator = "operator"
-    parent = "parent"
-    time_limit = "time_limit"
-    turn_limit = "turn_limit"
 
 
 TERMINAL_STATUSES = {

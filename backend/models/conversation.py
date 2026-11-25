@@ -41,19 +41,10 @@ class Conversation(Table, table=True):
     # The agent this thread runs (`services/agents`), by name. Null is the default agent.
     # A name that no longer resolves runs the default agent too.
     agent_name: str | None = Field(default=None)
-    # How much rope the model gets in this thread — "plan", "manual", "edit", "auto" or
-    # "yolo".
-    # What each permits is the permission registry's answer (`services/permissions`); the
-    # column stores only the name, as a plain string so a row from another build still loads.
-    # **This moves freely.** It is the operator's live control over a thread
-    # already in flight: a Plan thread that produced a plan is raised to Edit and carries
-    # on in place, and a thread that is about to touch something delicate is dropped to
-    # Manual mid-conversation. Nothing structural hangs off it — no branch, no workspace —
-    # so re-pointing it strands nothing. Policy, not user content, so it stays in the
-    # clear like `model`/`ephemeral`.
-    # **The Python default only** — deliberately not a `server_default` change, so no
-    # migration re-points a thread the operator already set. Existing rows keep whatever
-    # they were stored with; a row written from here on starts where a fresh thread starts.
+    # How far the model may go in this thread: "plan", "auto" or "full"
+    # (`services/permissions`). A plain string, so a row from another build still loads.
+    # It moves freely: a Plan thread whose plan is approved is raised to Auto and carries on
+    # in place. Policy, not user content, so it stays in the clear like `model`/`ephemeral`.
     permission_level: str = Field(default="auto")
     # The effort this thread's chat turns run at (`services.reasoning.EFFORTS`), set from
     # the composer. Null falls back to the endpoint's. Moves freely, like the level.

@@ -1,7 +1,7 @@
 """``chat.post``: a window sending the agent a message, in a new chat or an existing one.
 
-The message starts a turn with the operator's authority, so the operator confirms each one
-(or always allows this plugin's current version to post).
+The message starts a turn, so the operator confirms each one (or always allows this
+plugin's current version to post), and it reaches the agent as the plugin's request.
 """
 
 from __future__ import annotations
@@ -59,11 +59,19 @@ def _clip(text: str) -> str:
 
 
 async def _asks(call: BridgeCall) -> Confirmation:
-    shown = _clip(_prompt(call))
-    return Confirmation(summary=f'send "{shown}" to {await _where(call)}', grant="chat.post")
+    prompt = _prompt(call)
+    shown = _clip(prompt)
+    return Confirmation(
+        summary=f'send "{shown}" to {await _where(call)}',
+        grant="chat.post",
+        detail=prompt if shown != prompt else None,
+    )
 
 
 async def _post(call: BridgeCall) -> JsonValue:
+    # The agent reads it as the plugin's request, which the operator let it make, never as
+    # words the operator typed: "always allow" means nobody may have read this one. The
+    # sender (`BridgeCall.send_chat`) files it as the plugin's.
     conversation_id = await call.send_chat(_prompt(call), await _target(call))
     return {"conversation_id": conversation_id}
 

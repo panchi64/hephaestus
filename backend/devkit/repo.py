@@ -16,7 +16,7 @@ BACKEND = Path(__file__).resolve().parent.parent
 #: The repository root, whether a main checkout or a worktree.
 ROOT = BACKEND.parent
 
-#: ``frontend/`` — the vite dev server's directory.
+#: ``frontend/`` — the dev server's directory.
 FRONTEND = ROOT / "frontend"
 
 #: Where Claude Code reads its per-project configuration. Gitignored, and therefore

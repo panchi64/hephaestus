@@ -152,6 +152,11 @@ export function ChatSection(): JSX.Element {
     }
   };
 
+  const saveInactivityTimeout = async (n: number) =>
+    (await saveChatSettings({ inactivityTimeoutS: n })).inactivityTimeoutS;
+  const saveFirstTokenTimeout = async (n: number) =>
+    (await saveChatSettings({ firstTokenTimeoutS: n })).firstTokenTimeoutS;
+
   return (
     <Stack gap={6}>
       <SettingsPageHeader section="chat" />
@@ -164,10 +169,7 @@ export function ChatSection(): JSX.Element {
               placeholder="120"
               invalid="Enter whole seconds (1 or more)."
               noun="Inactivity timeout"
-              save={async (n) =>
-                (await saveChatSettings({ inactivityTimeoutS: n }))
-                  .inactivityTimeoutS
-              }
+              save={saveInactivityTimeout}
             >
               How long a run may go without producing anything before it is
               stopped, in seconds. A long generation — a big file write, a long
@@ -183,10 +185,7 @@ export function ChatSection(): JSX.Element {
               placeholder="600"
               invalid="Enter whole seconds (1 or more)."
               noun="First-token wait"
-              save={async (n) =>
-                (await saveChatSettings({ firstTokenTimeoutS: n }))
-                  .firstTokenTimeoutS
-              }
+              save={saveFirstTokenTimeout}
             >
               How long a turn waits, in seconds, for the model to start
               answering while it reads the prompt. A local model reading a long

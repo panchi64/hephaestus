@@ -50,6 +50,13 @@ _SLUG_ATTEMPTS = 3
 _DROPPED_WITH_PROJECT = (ThreadWorktree, ThreadChange)
 
 
+def _nests(inner: Path, outer: Path) -> bool:
+    """Whether ``inner`` is ``outer`` or inside it, ignoring case: the operator's disk is
+    case-insensitive, so a differently cased spelling is the same folder."""
+    parts, prefix = [p.casefold() for p in inner.parts], [p.casefold() for p in outer.parts]
+    return parts[: len(prefix)] == prefix
+
+
 def scoped_tables() -> list[Table]:
     """Every table whose rows are unfiled when their project is deleted.
 
@@ -135,10 +142,19 @@ class ProjectStore:
     """Owner-scoped project catalog. Vault-sealed paths; the active selection is a
     preference, not session state, so it survives a reload and a lock."""
 
-    def __init__(self, db_engine: Engine, vault: Vault, settings: SettingsStore) -> None:
+    def __init__(
+        self,
+        db_engine: Engine,
+        vault: Vault,
+        settings: SettingsStore,
+        *,
+        data_dir: Path | None = None,
+    ) -> None:
+        """``data_dir`` is Hephaestus's own data, which no project may hold or sit in."""
         self._db: Engine = db_engine
         self._vault: Vault = vault
         self._settings: SettingsStore = settings
+        self._data_dir: Path | None = data_dir.resolve() if data_dir is not None else None
         # owner -> {project id: directory}, most recently opened first: the memoised
         # `workspace_roots` answer, cleared by `_forget` and on lock so decrypted paths
         # never outlive the key.
@@ -224,8 +240,7 @@ class ProjectStore:
         self._forget(owner_id)
         return await self._view(created)
 
-    @staticmethod
-    def _resolve_root(root_path: str) -> Path:
+    def _resolve_root(self, root_path: str) -> Path:
         """The absolute, symlink-resolved directory a caller named, or a refusal.
 
         Shared with :meth:`ensure_for_path` so two spellings of one directory (symlink,
@@ -237,7 +252,14 @@ class ProjectStore:
             raise InvalidInputError("project path must be absolute")
         if not root.is_dir():
             raise InvalidInputError(f"no such directory: {root}")
-        return root.resolve()
+        resolved = root.resolve()
+        data = self._data_dir
+        if data is not None and (_nests(resolved, data) or _nests(data, resolved)):
+            # Its files would reach the agent's computer, the vault and Private area with them.
+            raise InvalidInputError(
+                f"{resolved} holds Hephaestus's own data, so it can't be a project"
+            )
+        return resolved
 
     async def ensure_for_path(self, owner_id: str, root_path: str) -> ProjectView:
         """The project for this directory, creating one the first time it is used.

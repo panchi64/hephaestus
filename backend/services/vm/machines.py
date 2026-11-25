@@ -3,39 +3,37 @@
 A machine mounts the conversation's home live: its scratch, its projects (read-only unless
 the thread may write them) and its worktrees, at the paths the file tools use, so a file a
 tool writes on the host is the file the next command sees. Its network is the
-conversation's egress allowlist, enforced by smol; no allowlist, or offline mode, means no
-network at all.
+conversation's egress allowlist, enforced by smol, and every connection passes the egress
+gate (``egress/``); no allowlist, or offline mode, means no network at all.
 
-What a machine mounts and reaches is fixed when it boots, so a change to either (a lease,
-an egress grant, going offline) restarts it, which ends the commands it was running. A
-machine left idle is deleted; the host folders it mounted keep everything it wrote.
-
-Commands run as ``agent``, an account made at boot with the uid and gid of the host user
-who owns the mounted folders, so a file in a mount has the same owner on both sides and
-tools that check ownership (git's ``safe.directory``) accept it. ``sudo`` covers system
-work.
+What a machine mounts is fixed when it boots, so a change of mounts (a lease) or going
+online or offline restarts it, which ends the commands it was running. A change to the
+allowlist applies in place (``allowlist.py``). A machine left idle is deleted; the host
+folders it mounted keep everything it wrote.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import re
 import time
-from collections.abc import AsyncGenerator, Callable, Mapping
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager, suppress
-from dataclasses import dataclass, field
-from typing import override
+from dataclasses import dataclass, field, replace
 
 import smol
-from pydantic_ai.workspaces import CommandResult, WorkspaceCommand
 from pydantic_ai_harness.smol_sandbox import SmolSandboxBackend
 
 from core.periodic import PeriodicTask
 
+from .allowlist import set_allowlist
+from .egress import EgressGate, EgressRules
 from .errors import MachineUnavailableError
+from .guest import GUEST_ENV, AgentBackend, GuestOwner, account_setup
+from .guest_writes import GuestWrites
 from .platform import Platform
+from .spec import MachineSpec
 from .target import LOCAL
 
 logger = logging.getLogger(__name__)
@@ -47,90 +45,14 @@ _SAFE = re.compile(r"[^a-z0-9-]")
 _RESTART_WAIT_S = 60.0
 _SETUP_TIMEOUT_S = 30.0
 
-#: `~` is the agent's home, so its paths mean the same in a command as in a file tool, and
-#: packages install into the scratch, which outlives the machine.
-_GUEST_ENV = (
-    ("HOME", "/home/agent"),
-    (
-        "PATH",
-        "/home/agent/scratch/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-    ),
-    ("LANG", "C.UTF-8"),
-    ("USER", "agent"),
-    ("LOGNAME", "agent"),
-    ("PYTHONUSERBASE", "/home/agent/scratch/.local"),
-    ("PIP_USER", "1"),
-    ("PIP_BREAK_SYSTEM_PACKAGES", "1"),
-)
 
-GUEST_USER = "agent"
-
-#: Drops from the root that smol execs as to the agent account, keeping the environment.
-#: `MachineConfig.user` sets only the init process's user, not later execs'.
-AS_AGENT = ("setpriv", f"--reuid={GUEST_USER}", f"--regid={GUEST_USER}", "--init-groups", "--")
-
-
-@dataclass(frozen=True, slots=True)
-class GuestOwner:
-    """The host uid and gid the guest account takes: the owner of the mounted folders."""
-
-    uid: int
-    gid: int
-
-    @classmethod
-    def of_this_process(cls) -> GuestOwner:
-        """The platform's own user, which owns its data dir and the projects it mounts."""
-        return cls(os.getuid(), os.getgid())
-
-
-def account_setup(owner: GuestOwner) -> list[str]:
-    """The root command that makes the agent account; `-o` allows a uid the image already
-    gives another name, and the home is chowned alone because the folders under it are
-    host mounts."""
-    script = (
-        f"groupadd -o -g {owner.gid} {GUEST_USER} && "
-        f"useradd -o -u {owner.uid} -g {owner.gid} -d /home/{GUEST_USER} -M -s /bin/bash "
-        f"{GUEST_USER} && chown {GUEST_USER}:{GUEST_USER} /home/{GUEST_USER}"
-    )
-    return ["sh", "-c", script]
-
-
-class AgentBackend(SmolSandboxBackend):
-    """A machine handle whose commands run as the agent account rather than root."""
-
-    @override
-    async def run(
-        self,
-        command: WorkspaceCommand,
-        *,
-        shell: bool = False,
-        env: Mapping[str, str] | None = None,
-        timeout: float | None = None,
-    ) -> CommandResult:
-        # A mismatched `shell` and command type is passed through for the library to refuse.
-        if isinstance(command, str) and shell:
-            command, shell = [*AS_AGENT, "/bin/sh", "-c", command], False
-        elif not isinstance(command, str | bytes) and not shell:
-            command = [*AS_AGENT, *command]
-        return await super().run(command, shell=shell, env=env, timeout=timeout)
-
-
-@dataclass(frozen=True, slots=True)
-class Bind:
-    """A host folder at ``target`` in the machine."""
-
-    source: str
-    target: str
-    read_only: bool
-
-
-@dataclass(frozen=True, slots=True)
-class MachineSpec:
-    """What a machine mounts and reaches; a machine whose spec changes is restarted."""
-
-    binds: tuple[Bind, ...]
-    #: The hosts it may reach, or None for no network.
-    allow_hosts: tuple[str, ...] | None
+def mount_specs(spec: MachineSpec) -> list[smol.MountSpec]:
+    """The machine's mounts, each live: a staged mount would be a guest-local copy, so the
+    operator's editor would not see a write until the machine synced it back."""
+    return [
+        smol.MountSpec(source=b.source, target=b.target, read_only=b.read_only, staged=False)
+        for b in spec.binds
+    ]
 
 
 @dataclass
@@ -165,9 +87,13 @@ class ConversationMachines:
         reap_interval_s: float,
         max_machines: int,
         owner: GuestOwner | None = None,
+        gate: EgressGate | None = None,
+        writes: GuestWrites | None = None,
     ) -> None:
         self._platform: Platform = platform
         self._owner: GuestOwner = owner or GuestOwner.of_this_process()
+        self._gate: EgressGate | None = gate
+        self._writes: GuestWrites | None = writes
         self._prefix: str = prefix
         self._cpus: int = cpus
         self._memory_mb: int = memory_mb
@@ -176,6 +102,8 @@ class ConversationMachines:
         self._slots: dict[str, _Slot] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._end_hooks: list[Callable[[str], None]] = []
+        self._undeleted: set[str] = set()
+        self._start_hooks: list[Callable[[str, MachineSpec], None]] = []
         self._reaper: PeriodicTask = PeriodicTask(
             "vm-reaper", interval_s=reap_interval_s, work=self.sweep, logger=logger
         )
@@ -202,6 +130,11 @@ class ConversationMachines:
         """Call ``hook`` with the key of every machine that is deleted or restarted."""
         self._end_hooks.append(hook)
 
+    def on_start(self, hook: Callable[[str, MachineSpec], None]) -> None:
+        """Call ``hook`` with the key and spec of every machine that boots, after its end
+        hooks if it restarted."""
+        self._start_hooks.append(hook)
+
     async def start(self) -> None:
         await self._delete_orphans()
         await self._reaper.start()
@@ -222,11 +155,18 @@ class ConversationMachines:
 
     @asynccontextmanager
     async def use(
-        self, key: str, spec: MachineSpec, *, working_dir: str
+        self,
+        key: str,
+        spec: MachineSpec,
+        *,
+        working_dir: str,
+        rules: EgressRules | None = None,
     ) -> AsyncGenerator[SmolSandboxBackend]:
-        """This conversation's machine, booted or restarted to match ``spec``, held busy
-        (so neither the reaper nor a restart ends it) until the block exits."""
-        slot = await self._acquire(key, spec)
+        """This conversation's machine, booted or brought to match ``spec``, held busy (so
+        neither the reaper nor a restart ends it) until the block exits. ``rules`` take
+        effect at the egress gate from its next request; without them the machine keeps
+        what it had, or, booting, may upload nowhere."""
+        slot = await self._acquire(key, spec, rules)
         slot.busy += 1
         slot.idle.clear()
         try:
@@ -262,11 +202,17 @@ class ConversationMachines:
     def _lock(self, key: str) -> asyncio.Lock:
         return self._locks.setdefault(key, asyncio.Lock())
 
-    async def _acquire(self, key: str, spec: MachineSpec) -> _Slot:
+    async def _acquire(self, key: str, spec: MachineSpec, rules: EgressRules | None) -> _Slot:
         async with self._lock(key):
             slot = self._slots.get(key)
+            if slot is not None and slot.spec != spec and slot.spec.same_but_hosts(spec):
+                hosts = spec.allow_hosts or ()
+                if await set_allowlist(slot.machine.name, hosts):
+                    slot.spec = replace(slot.spec, allow_hosts=hosts)
             if slot is not None and slot.spec == spec:
                 slot.last_used = time.monotonic()
+                if rules is not None and self._gate is not None:
+                    self._gate.update(key, rules)
                 return slot
             if slot is not None:
                 # A restart waits for the commands in flight rather than ending them.
@@ -277,14 +223,19 @@ class ConversationMachines:
                         "the VM needs a restart for new access but a command is still "
                         + "running in it; wait for it to finish or stop it, then retry"
                     ) from exc
-                logger.info("vm: restarting the machine for %s with a new mount or egress", key)
+                logger.info("vm: restarting the machine for %s with new mounts or network", key)
                 del self._slots[key]
                 await self._end(key, slot)
             await self._make_room()
-            machine = await self._create(key, spec)
+            machine = await self._create(key, spec, rules)
             slot = _Slot(spec=spec, machine=machine, last_used=time.monotonic())
             slot.idle.set()
             self._slots[key] = slot
+            for hook in self._start_hooks:
+                try:
+                    hook(key, spec)
+                except Exception:  # one listener must not keep the machine from starting
+                    logger.exception("vm: a start hook failed for %s", key)
             return slot
 
     async def _make_room(self) -> None:
@@ -299,11 +250,25 @@ class ConversationMachines:
             _, key = min(idle)
             await self._end(key, self._slots.pop(key))
 
+    def may_still_run(self, key: str) -> bool:
+        """Whether ``key``'s last machine ended without a confirmed delete."""
+        return key in self._undeleted
+
     async def _end(self, key: str, slot: _Slot) -> None:
+        if self._writes is not None:
+            await self._writes.ending(key)
         try:
             _ = await slot.machine.delete()
+            self._undeleted.discard(key)
+            deleted = True
         except smol.SmolError:
+            self._undeleted.add(key)
+            deleted = False
             logger.warning("vm: could not delete the machine for %s", key, exc_info=True)
+        if self._writes is not None:
+            self._writes.ended(key, deleted=deleted)
+        if self._gate is not None:
+            await self._gate.close(key)
         for hook in self._end_hooks:
             try:
                 hook(key)
@@ -327,34 +292,43 @@ class ConversationMachines:
         """Every conversation machine's name starts so; the services machine's does not."""
         return f"{self._prefix}-c-"
 
-    async def _create(self, key: str, spec: MachineSpec) -> smol.AsyncMachine:
+    async def _create(
+        self, key: str, spec: MachineSpec, rules: EgressRules | None
+    ) -> smol.AsyncMachine:
         image = self._platform.require()
         name = _SAFE.sub("-", f"{self._name_prefix}{key}".lower())[:63]
         # A machine left by a process that died keeps the name; it is ours to replace.
         with suppress(smol.SmolError):
             await smol.AsyncMachine.delete_by_name(name, LOCAL)
         resources = smol.ResourceSpec(cpus=self._cpus, memory_mb=self._memory_mb)
+        binding: smol.EgressInterceptor | None = None
         if spec.allow_hosts is not None:
             resources.allow_hosts = list(spec.allow_hosts)
+            if self._gate is not None:
+                binding = await self._gate.open(
+                    key, rules or EgressRules(scratch_key=key, allow_hosts=spec.allow_hosts)
+                )
         config = smol.MachineConfig(
             name=name,
             image=image,
-            mounts=[
-                smol.MountSpec(source=b.source, target=b.target, read_only=b.read_only)
-                for b in spec.binds
-            ],
+            mounts=mount_specs(spec),
             resources=resources,
             persistent=True,
             workdir="/home/agent",
-            env=dict(_GUEST_ENV),
+            env=dict(GUEST_ENV),
+            egress_interceptor=binding,
         )
         try:
             machine = await smol.AsyncMachine.create(config, LOCAL)
         except smol.SmolError as exc:
+            if self._gate is not None:
+                await self._gate.close(key)
             raise MachineUnavailableError(f"the VM did not start: {exc}") from exc
+        ca = self._gate.ca_pem if binding is not None and self._gate is not None else None
         try:
             result = await machine.exec(
-                account_setup(self._owner), smol.ExecOptions(user="0", timeout=_SETUP_TIMEOUT_S)
+                account_setup(self._owner, ca),
+                smol.ExecOptions(user="0", timeout=_SETUP_TIMEOUT_S),
             )
             failure = result.stderr.strip() if result.exit_code != 0 else None
         except smol.SmolError as exc:
@@ -362,5 +336,10 @@ class ConversationMachines:
         if failure is not None:
             with suppress(smol.SmolError):
                 _ = await machine.delete()
+            if self._gate is not None:
+                await self._gate.close(key)
             raise MachineUnavailableError(f"the VM's agent account could not be made: {failure}")
+        if self._writes is not None:
+            # Before any command of the agent's runs, so none of its writes go unseen.
+            await self._writes.watch(key, machine, spec.binds)
         return machine

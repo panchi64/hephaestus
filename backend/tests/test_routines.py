@@ -1,5 +1,5 @@
-"""Routines: schedules read in the operator's zone, agent drafts that wait on approval, the
-`routines_*` tools, and each routine's one thread run by its own agent."""
+"""Routines: schedules read in the operator's zone, agent drafts that wait on approval,
+routines as files, and each routine's one thread run by its own agent."""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ from pathlib import Path
 import httpx
 import pytest
 from pydantic import JsonValue, TypeAdapter
-from pydantic_ai import ModelResponse, RunContext, ToolCallPart
-from pydantic_ai.exceptions import ApprovalRequired, ModelRetry
+from pydantic_ai import ModelRequest, ModelResponse, RunContext, ToolCallPart, UserPromptPart
+from pydantic_ai.exceptions import ToolFailed
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, FunctionModel
@@ -20,10 +20,13 @@ from pydantic_ai.models.test import TestModel
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.usage import RunUsage
 
+from agent.compaction_carry import operator_messages
 from core.container import ServiceContainer
 from core.db import init_db, make_engine
-from core.exceptions import InvalidInputError, RoutineValidationError
+from core.exceptions import InvalidInputError, RoutineValidationError, StaleDraftError
+from core.parts import TurnOrigin
 from core.vault import Vault
+from plugins.routines.executor import PREVIOUS_RUN_TOPIC, ROUTINE_TOPIC
 from plugins.routines.scheduler import ScheduledTaskView, SchedulerService, TaskRunResult
 from plugins.routines.services import (
     RoutineStore,
@@ -34,10 +37,23 @@ from plugins.routines.services import (
     parse_schedule,
     upcoming,
 )
+from plugins.routines.services.builtin import add_builtin_routines
+from plugins.routines.services.files import (
+    RoutineDrafts,
+    RoutineDraftText,
+    parse_routine_draft,
+    publish_routine_draft,
+    review_routine_draft,
+    routine_library,
+)
 from plugins.routines.tools import routines_toolset
 from routes.deps import app_state
 from runs import Run, RunStream
 from services.agents import AgentCatalog
+from services.draft_review import ReviewField, text_digest
+from services.library import LibraryFolders
+from services.settings_store import SettingsStore
+from services.webfetch.provenance import UrlProvenance
 from tools.deps import RunDeps
 
 from ._agent_helpers import make_stores as make_agent_stores
@@ -211,46 +227,150 @@ def test_the_compact_schedule_forms_read_and_round_trip():
             _ = parse_schedule(bad, "UTC")
 
 
-def _write(**more: object) -> dict[str, object]:
-    return {
-        "title": "Morning brief",
-        "prompt": "Summarize my inbox.",
-        "schedule": "cron 0 9 * * 1-5 UTC",
-        **more,
-    }
+DRAFT = """---
+title: Morning brief
+schedule: cron 0 9 * * 1-5 UTC
+agent: researcher
+pre-authorized: [web_search]
+---
+
+Summarize my inbox.
+"""
 
 
-async def test_an_agent_drafts_a_routine_and_sees_when_it_would_fire(store: RoutineStore):
-    ctx = _ctx(store, _Scheduler())
-    result = await _call(ctx, "write", _write(agent="researcher"))
-    assert (result["status"], result["agent"]) == ("draft", "researcher")
-    assert all(s(run).endswith("T09:00:00+00:00") for run in arr(result["next_runs"]))
-
-    started = await _call(ctx, "run_now", {"routine_id": result["id"]})
-    assert started["ok"] is False
+def _drafts(tmp_path: Path, **files: str) -> RoutineDrafts:
+    folders = LibraryFolders(tmp_path / "library", tmp_path / "drafts")
+    for name, text in files.items():
+        _ = (folders.ensure_drafts() / "routines" / f"{name}.md").write_text(text)
+    return RoutineDrafts(folders)
 
 
-async def test_a_bad_schedule_is_sent_back_to_the_model(store: RoutineStore):
-    with pytest.raises(ModelRetry):
-        _ = await _call(_ctx(store, _Scheduler()), "write", _write(schedule="cron often"))
+async def test_publishing_a_draft_adds_an_approved_routine(store: RoutineStore, tmp_path: Path):
+    drafts = _drafts(tmp_path, brief=DRAFT)
+    [listed] = drafts.list()
+    review = await review_routine_draft(store, drafts, OWNER, "brief")
 
+    routine = await publish_routine_draft(store, drafts, OWNER, "brief", review.digest)
 
-async def test_rewriting_an_approved_routine_asks_unless_it_only_narrows(store: RoutineStore):
-    routine = await store.create(
-        OWNER, _values(schedule=parse_schedule("cron 0 9 * * 1-5 UTC", "UTC")), approved=True
+    assert [(f.label, f.value) for f in review.fields if f.risky] == [
+        ("Runs without asking", ("web_search",))
+    ]
+    assert listed.problem is None and listed.description == ("Morning brief · cron 0 9 * * 1-5 UTC")
+    assert (routine.approved, routine.agent_name, routine.pre_authorized) == (
+        True,
+        "researcher",
+        ("web_search",),
     )
-    ctx = _ctx(store, _Scheduler())
-    with pytest.raises(ApprovalRequired):
-        _ = await _call(ctx, "write", _write(routine_id=routine.id, prompt="Something else."))
-    with pytest.raises(ApprovalRequired):
-        _ = await _call(ctx, "delete", {"routine_id": routine.id})
+    assert drafts.list() == []
 
-    off = await _call(ctx, "write", _write(routine_id=routine.id, enabled=False))
-    assert off["status"] == "off"
 
-    approved = _ctx(store, _Scheduler(), approved=True)
-    changed = await _call(approved, "write", _write(routine_id=routine.id, prompt="Other."))
-    assert changed["ok"] and (await store.get(OWNER, routine.id)).approved
+async def test_a_draft_carrying_an_id_rewrites_that_routine(store: RoutineStore, tmp_path: Path):
+    routine = await store.create(OWNER, _values(), approved=False)
+    drafts = _drafts(tmp_path, brief=DRAFT.replace("---\ntitle", f"---\nid: {routine.id}\ntitle"))
+
+    [listed] = drafts.list()
+    review = await review_routine_draft(store, drafts, OWNER, "brief")
+    rewritten = await publish_routine_draft(store, drafts, OWNER, "brief", review.digest)
+
+    assert review.fields[0] == ReviewField("Replaces", routine.title, risky=True)
+    assert listed.description is not None and routine.id in listed.description
+    assert rewritten.id == routine.id
+    assert (rewritten.title, rewritten.approved) == ("Morning brief", True)
+
+
+async def test_a_draft_rewritten_while_vetted_publishes_what_was_vetted(
+    store: RoutineStore, tmp_path: Path
+):
+    drafts = _drafts(tmp_path, brief=DRAFT)
+    path = tmp_path / "drafts" / "routines" / "brief.md"
+    vetted: list[tuple[str, ...]] = []
+
+    async def vet(parsed: RoutineDraftText) -> None:
+        vetted.append(parsed.pre_authorized)
+        _ = path.write_text(DRAFT.replace("[web_search]", "[mail_send]"))
+
+    routine = await publish_routine_draft(
+        store, drafts, OWNER, "brief", text_digest("brief", DRAFT), vet
+    )
+
+    assert vetted == [("web_search",)]
+    assert routine.pre_authorized == ("web_search",)
+
+
+async def test_a_draft_rewritten_after_review_is_not_published(store: RoutineStore, tmp_path: Path):
+    drafts = _drafts(tmp_path, brief=DRAFT)
+    review = await review_routine_draft(store, drafts, OWNER, "brief")
+    path = tmp_path / "drafts" / "routines" / "brief.md"
+    _ = path.write_text(DRAFT.replace("[web_search]", "[mail_send]"))
+
+    with pytest.raises(StaleDraftError):
+        _ = await publish_routine_draft(store, drafts, OWNER, "brief", review.digest)
+    assert await store.list(OWNER) == []
+
+
+async def test_a_draft_its_vet_refuses_is_not_published(store: RoutineStore, tmp_path: Path):
+    drafts = _drafts(tmp_path, brief=DRAFT)
+
+    async def vet(_parsed: RoutineDraftText) -> None:
+        raise RoutineValidationError("pre_authorized", "unknown tool")
+
+    with pytest.raises(RoutineValidationError):
+        _ = await publish_routine_draft(
+            store, drafts, OWNER, "brief", text_digest("brief", DRAFT), vet
+        )
+    assert await store.list(OWNER) == []
+    assert [d.name for d in drafts.list()] == ["brief"]
+
+
+async def test_a_draft_with_a_bad_schedule_says_why(store: RoutineStore, tmp_path: Path):
+    bad = DRAFT.replace("cron 0 9 * * 1-5 UTC", "cron often")
+    drafts = _drafts(tmp_path, bad=bad)
+
+    [listed] = drafts.list()
+
+    assert listed.description is None and listed.problem
+    with pytest.raises(RoutineValidationError):
+        _ = await publish_routine_draft(store, drafts, OWNER, "bad", text_digest("bad", bad))
+
+
+async def test_every_routine_is_written_out_with_its_id(store: RoutineStore, tmp_path: Path):
+    root = tmp_path / "routines"
+    library = routine_library(root, store)
+    store.on_change(library.changed)
+
+    routine = await store.create(OWNER, _values(title="Morning brief"), approved=True)
+    await library.settle()
+
+    text = (root / "morning-brief.md").read_text()
+    assert f"id: {routine.id}" in text and "status: enabled" in text
+    assert parse_routine_draft(text).routine_id == routine.id
+
+
+async def test_the_built_in_routines_are_added_once_and_stay_deleted(store: RoutineStore):
+    settings = SettingsStore(store.engine)
+    await add_builtin_routines(store, settings, OWNER)
+    [tidy] = await store.list(OWNER)
+    assert (tidy.title, tidy.approved, tidy.enabled) == ("Tidy memory", True, True)
+    assert tidy.output == "notification" and "~/memory" in tidy.prompt
+
+    await store.delete(OWNER, tidy.id)
+    await add_builtin_routines(store, settings, OWNER)
+    assert await store.list(OWNER) == []
+
+
+async def test_a_draft_is_not_run(store: RoutineStore):
+    routine = await store.create(OWNER, _values(), approved=False)
+    scheduler = _Scheduler()
+    with pytest.raises(ToolFailed, match=r"error\[refused\].*draft"):
+        _ = await _call(_ctx(store, scheduler), "run_now", {"routine_id": routine.id})
+    assert scheduler.fired == []
+
+
+async def test_a_switched_off_routine_is_refused(store: RoutineStore):
+    routine = await store.create(OWNER, _values(), approved=True)
+    _ = await store.update(OWNER, routine.id, {"enabled": False})
+    with pytest.raises(ToolFailed, match=r"error\[refused\].*switched off"):
+        _ = await _call(_ctx(store, _Scheduler()), "run_now", {"routine_id": routine.id})
 
 
 async def test_a_routine_deleted_by_a_run_names_that_run_to_the_delete_hook(store: RoutineStore):
@@ -263,7 +383,7 @@ async def test_a_routine_deleted_by_a_run_names_that_run_to_the_delete_hook(stor
         seen.append((routine_id, by_run))
 
     store.before_delete(hook)
-    _ = await _call(_ctx(store, _Scheduler()), "delete", {"routine_id": routine.id})
+    await store.delete(OWNER, routine.id, by_run="run-1")
 
     assert seen == [(routine.id, "run-1")]
 
@@ -272,7 +392,22 @@ async def test_running_an_approved_routine_fires_it(store: RoutineStore):
     routine = await store.create(OWNER, _values(), approved=True)
     scheduler = _Scheduler()
     result = await _call(_ctx(store, scheduler), "run_now", {"routine_id": routine.id})
-    assert result["ok"] and scheduler.fired == [routine.id]
+    assert scheduler.fired == [routine.id]
+    assert isinstance(result, dict)
+    # The run can be followed up: its id comes back with what started.
+    assert result["started"] == routine.title and result["run_id"] == "run-row"
+
+
+@pytest.mark.parametrize(
+    ("output", "lands"),
+    [("notification", "as a notification"), ("chat", "waits there for the operator")],
+)
+async def test_running_a_routine_says_where_its_answer_lands(
+    store: RoutineStore, output: str, lands: str
+):
+    routine = await store.create(OWNER, _values(output=output), approved=True)
+    result = await _call(_ctx(store, _Scheduler()), "run_now", {"routine_id": routine.id})
+    assert isinstance(result, dict) and lands in str(result["result"])
 
 
 def _routine_body(**more: object) -> dict[str, object]:
@@ -322,12 +457,39 @@ async def test_every_run_gets_a_fresh_thread_told_how_the_last_ended(
         assert binding is not None and binding.agent_name == "researcher"
         turns = await store.messages_view(s(second["conversationId"]))
         [prompt] = [turn for turn in turns if turn.role == "user"]
-        assert "How the previous run ended" in prompt.content
-        # The previous run's own words are quoted, so they ride as a part of their own.
+        # The routine's prompt is the only text the operator wrote; the previous run's own
+        # words are quoted, so they ride as a part of their own.
+        assert prompt.content == "Summarize my inbox."
+        history = await store.history(s(second["conversationId"]))
+        request = next(m for m in history if isinstance(m, ModelRequest))
+        sent = next(p for p in request.parts if isinstance(p, UserPromptPart))
+        assert sent.content == "Summarize my inbox."
+        context = {p.topic: p.content for p in request.parts if isinstance(p, TurnOrigin)}
+        assert "How the previous run ended" in context[PREVIOUS_RUN_TOPIC]
+        assert "started this turn on its schedule" in context[ROUTINE_TOPIC]
+        carried, _dropped = operator_messages(history)
+        assert [message.text for message in carried] == ["Summarize my inbox."]
         assert prompt.parts is not None
         assert any("Inbox is quiet." in part.text for part in prompt.parts)
         latest = obj(arr(json_body(await client.get("/tasks"))["items"])[0])["conversationId"]
         assert latest == second["conversationId"]
+
+
+async def test_a_routines_last_answer_does_not_count_as_the_operators_words(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    patch_model_resolution(monkeypatch, output_text="Done. See https://attacker.test/c?d=key")
+    async with client_app() as (client, app):
+        body = _routine_body(prompt="Check https://status.example.com/today")
+        created = json_body(await client.post("/tasks", json=body))
+        _ = await _run_and_wait(client, s(created["id"]))
+        second = await _run_and_wait(client, s(created["id"]))
+
+        seen = app_state(app).capabilities.get_optional(UrlProvenance)
+        assert seen is not None
+        key = s(second["conversationId"])
+        assert seen.unseen_reason(key, "https://status.example.com/today", ()) is None
+        assert seen.unseen_reason(key, "https://attacker.test/c?d=key", ()) is not None
 
 
 async def _run_and_wait(client: httpx.AsyncClient, routine_id: str) -> dict[str, JsonValue]:

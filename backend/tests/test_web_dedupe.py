@@ -1,4 +1,4 @@
-"""The web tools refuse a repeat before it costs anything.
+"""The web tools answer a repeat with a note before it costs anything.
 
 A thread that reads widely loops: it re-asks a query it already asked, or re-fetches a
 page whose text is already in its own context, and pays a network round trip plus a second
@@ -15,7 +15,7 @@ Five properties are the ones that break silently:
   refused to render was never read, and keeping its key would tell the model it has
   evidence it does not have;
 - the key covers everything that changes what comes back, so the same words asked over a
-  different window are a new search rather than a refused repeat;
+  different window are a new search rather than a repeat;
 - ``offset > 0`` is the documented way to continue a truncated page, so a paging fetch is
   never mistaken for a repeat.
 """
@@ -37,7 +37,7 @@ from services.search import SearchResults, SearchService
 from services.webfetch import BrowserFetcher, FetchedPage
 from services.webfetch.status import status_hint
 from tools.deps import RunDeps
-from tools.search import web_toolset
+from tools.search import ALREADY_FETCHED, ALREADY_SEARCHED, web_toolset
 
 
 class _FakeSearch:
@@ -103,13 +103,12 @@ class TestSearch:
         svc = _FakeSearch()
         ctx = _ctx(search=svc)
         _ = await _call("search", ctx, query="hephaestus release date")
-        again = await _call("search", ctx, query="  Hephaestus   Release Date ")
+        # The model is told *why* there is nothing — a bare empty result would read as
+        # "the web has nothing" and send it looking again.
+        repeat = await _call("search", ctx, query="  Hephaestus   Release Date ")
+        assert repeat == ALREADY_SEARCHED
         # Folded to the same key, so it never reached the provider.
         assert svc.queries == ["hephaestus release date"]
-        # And the model is told *why* there is nothing — a bare empty result would read
-        # as "the web has nothing" and send it looking again.
-        assert isinstance(again, str)
-        assert "already searched" in again.lower()
 
     async def test_a_different_query_still_runs(self):
         svc = _FakeSearch()
@@ -128,14 +127,12 @@ class TestSearch:
         _ = await _call("search", ctx, query="cpi release", time_range="day")
         _ = await _call("search", ctx, query="cpi release", limit=20, time_range="day")
         assert svc.calls == [
-            ("cpi release", 5, "year"),
-            ("cpi release", 5, "day"),
+            ("cpi release", 10, "year"),
+            ("cpi release", 10, "day"),
             ("cpi release", 20, "day"),
         ]
-        # The identical request is still refused.
-        again = await _call("search", ctx, query="cpi release", time_range="day")
-        assert isinstance(again, str)
-        assert "already searched" in again.lower()
+        repeat = await _call("search", ctx, query="cpi release", time_range="day")
+        assert repeat == ALREADY_SEARCHED
 
     async def test_two_parallel_calls_for_one_query_reach_the_network_once(self):
         """The model can ask for several tools in one batch. The check and the call
@@ -151,24 +148,39 @@ class TestSearch:
             # A second call that reached the provider would park on the same gate and
             # never return, so the bound turns "both hit the network" into a failure
             # rather than a hang.
-            second = await asyncio.wait_for(_call("search", ctx, query="a"), timeout=1.0)
+            repeat = await asyncio.wait_for(_call("search", ctx, query="a"), timeout=1.0)
+            assert repeat == ALREADY_SEARCHED
         finally:
             gate.set()
             _ = await first
         assert svc.queries == ["a"]
-        assert isinstance(second, str)
-        assert "already searched" in second.lower()
 
     async def test_a_failed_search_leaves_the_query_askable(self):
         svc = _FakeSearch(fail=True)
         ctx = _ctx(search=svc)
-        first = await _call("search", ctx, query="a")
-        assert isinstance(first, str)
-        assert "unavailable" in first
+        with pytest.raises(ToolFailed, match=r"error\[unavailable\]"):
+            _ = await _call("search", ctx, query="a")
         # The provider was down, not the answer absent — the same query must still run
         # once it is back.
-        _ = await _call("search", ctx, query="a")
+        with pytest.raises(ToolFailed, match=r"error\[unavailable\]"):
+            _ = await _call("search", ctx, query="a")
         assert svc.queries == ["a", "a"]
+
+    async def test_a_direct_search_runs_past_a_scripts_unsettled_claim(self):
+        """A script's results may never reach the model, so a direct call is not told they
+        did: it runs the search, and keeps its key once the script fails."""
+        svc = _FakeSearch()
+        ctx = _ctx(search=svc)
+        dedupe = ctx.deps.web_dedupe
+        assert dedupe.claim_search("a", limit=10, time_range=None, script="s") is not None
+
+        direct = await _call("search", ctx, query="a")
+        assert direct != ALREADY_SEARCHED
+        assert svc.queries == ["a"]
+
+        dedupe.settle_script("s", delivered=False)
+        assert await _call("search", ctx, query="a") == ALREADY_SEARCHED
+        assert svc.queries == ["a"]
 
     async def test_each_run_starts_with_a_clean_slate(self):
         svc = _FakeSearch()
@@ -183,10 +195,9 @@ class TestFetch:
         fetcher = _FakeFetcher()
         ctx = _ctx(fetcher=fetcher)
         _ = await _call("fetch", ctx, url="https://example.com/page/")
-        again = await _call("fetch", ctx, url="http://example.com/page#top")
+        repeat = await _call("fetch", ctx, url="http://example.com/page#top")
+        assert repeat == ALREADY_FETCHED.format(url="http://example.com/page#top")
         assert fetcher.urls == [("https://example.com/page/", 0)]
-        assert isinstance(again, str)
-        assert "already fetched" in again.lower()
 
     async def test_paging_through_a_long_page_is_not_a_repeat(self):
         fetcher = _FakeFetcher()

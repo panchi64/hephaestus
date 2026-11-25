@@ -4,6 +4,7 @@ compaction override and context overhead.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import override
 
@@ -91,25 +92,20 @@ class MetadataMixin(StoreCore):
         row can be sealed under an older key, this reads it the way the title does."""
         return open_sealed(self._vault, conversation.work_summary_enc, None)
 
-    async def set_work_summary(self, conversation_id: str, summary: str) -> None:
+    async def set_work_summary(
+        self, conversation_id: str, summary: str | None, *, as_of: datetime | None = None
+    ) -> None:
         """Store this thread's work summary, replacing whatever was there.
 
-        A **plain replace**, deliberately unlike :meth:`set_title_if_absent`: the title is
-        fill-only because the operator may have named the thread and an auto-title must
-        never clobber a name they chose, while the summary has no operator-authored twin —
-        it is the sweep's own output and a fresher one is strictly better than the account
-        of a thread that has moved on since.
+        ``None`` clears it: the thread was checked and is too short to summarize.
+        ``as_of`` is when the summarized history was read; a later edit to the thread
+        leaves it stale. It defaults to now.
 
-        Sealed on the write path like the title, and for the same reason: the sweep runs
-        with the vault unlocked, and this does not ride the drainer's queue.
-
-        **``updated_at`` is deliberately not bumped.** It is what the staleness rule and
-        the idle window are both read off, so touching it here would make every summary
-        immediately look fresh *and* push the thread's idle clock forward — the write would
-        rewrite the two facts it is supposed to be measured against. ``work_summary_at``
-        carries the time instead."""
-        summary_enc = self._vault.encrypt_str(summary)
-        generated_at = datetime.now(UTC)
+        Unlike the title there is no operator-authored version to protect, so this always
+        replaces. ``updated_at`` is not bumped: the staleness rule and the idle window are
+        both read off it."""
+        summary_enc = None if summary is None else self._vault.encrypt_str(summary)
+        generated_at = as_of or datetime.now(UTC)
 
         def work(session: Session) -> None:
             conversation = session.get(Conversation, conversation_id)
@@ -244,7 +240,14 @@ class MetadataMixin(StoreCore):
                 conversation.permission_level = resolved
 
         await in_session(self._engine, work)
+        for listener in self._level_listeners:
+            listener(conversation_id, resolved)
         return resolved
+
+    def on_level_change(self, listener: Callable[[str, str], None]) -> None:
+        """Call ``listener`` with a thread and its new level each time the level is set,
+        for what was granted at the old level and is still running (the egress gate)."""
+        self._level_listeners.append(listener)
 
     async def set_effort(self, conversation_id: str, effort: str | None) -> None:
         """Run this thread's chat turns at ``effort`` from its next turn; None falls back to
@@ -307,6 +310,22 @@ class MetadataMixin(StoreCore):
             for member in family:
                 member.private = private
             return {member.id for member in family}
+
+        moved = await in_session(self._engine, work)
+        self._privacy_changed(moved, private)
+        return moved
+
+    async def private_ids(self, owner_id: str) -> frozenset[str]:
+        """Every thread of ``owner_id``'s filed in the Private area."""
+
+        def work(session: Session) -> frozenset[str]:
+            return frozenset(
+                session.exec(
+                    select(Conversation.id).where(
+                        Conversation.owner_id == owner_id, col(Conversation.private).is_(True)
+                    )
+                ).all()
+            )
 
         return await in_session(self._engine, work)
 

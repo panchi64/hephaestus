@@ -20,33 +20,49 @@ from harness.manifest import FeatureManifest, FeatureRuntime, HarnessContext
 from routes import changes as change_routes
 from routes import host as host_routes
 from routes import projects as project_routes
+from routes import put_back as put_back_routes
 from routes import worktrees as worktree_routes
 from routes.deps import OPERATOR_ID
+from runs import Run
 from services.home.changes import ThreadChanges
+from services.home.checkpoints import Checkpoints, PrivateStores
+from services.home.command_changes import CommandBaselines
 from services.home.leases import WriteLeases
+from services.home.reads import FileReads
 from services.projects import ProjectStore, WorktreeManager
 from services.projects.legacy_branches import rename_legacy_branches
 from services.settings_store import SettingsStore
-from tools.projects import project_toolset
+from tools.briefing import project_instructions
+from tools.projects import project_toolset, projects_context
 
 
 async def _build(ctx: HarnessContext) -> FeatureRuntime:
-    store = ProjectStore(ctx.engine, ctx.vault, ctx.services.get(SettingsStore))
-    # Outside `data_dir` on purpose — an approved host command is fenced against reads of
-    # the whole data directory, so a worktree beneath it would be unreadable by the very
-    # shell that has to build and test in it (`services/projects/worktree.py`).
-    #
+    store = ProjectStore(
+        ctx.engine, ctx.vault, ctx.services.get(SettingsStore), data_dir=ctx.settings.data_dir
+    )
     # From `ctx.settings`, never `get_settings()`: this app has its own Settings (a test
     # app's are a throwaway temp dir), and reading the process-global here had every test
     # cutting real worktrees into the operator's own home directory.
     worktrees = WorktreeManager(ctx.settings.worktrees_dir)
     leases = WriteLeases(ctx.engine, ttl_s=ctx.settings.approval_grant_ttl_s)
     changes = ThreadChanges(ctx.engine, ctx.vault)
+    checkpoints = Checkpoints(
+        ctx.settings.volume_dir / "checkpoints",
+        private=PrivateStores(ctx.settings.private_volume_dir, ctx.settings.private_sessions_dir),
+    )
+    reads = FileReads()
+    baselines = CommandBaselines()
+
+    async def finish_turn(run: Run, _watched: bool) -> None:
+        await checkpoints.finish(run.id)
+
     _ = ctx.lifecycle.track("projects.legacy_branches", _rename_branches(store, ctx.vault))
+    _ = ctx.lifecycle.track("projects.orphan_snapshots", checkpoints.drop_orphans())
     return FeatureRuntime(
-        services=(store, worktrees, leases, changes),
-        capabilities=(store, worktrees, leases, changes),
+        services=(store, worktrees, leases, changes, checkpoints, reads, baselines),
+        capabilities=(store, worktrees, leases, changes, checkpoints, reads, baselines),
         state={"projects": store, "worktrees": worktrees},
+        run_terminal=(finish_turn,),
     )
 
 
@@ -64,6 +80,7 @@ MANIFEST = FeatureManifest(
         worktree_routes.router,
         host_routes.router,
         change_routes.router,
+        put_back_routes.router,
     ),
     # `/host` is deliberately unclaimed: opening a native dialog on the operator's
     # machine — reading back an arbitrary absolute path, or launching an application on
@@ -71,5 +88,7 @@ MANIFEST = FeatureManifest(
     # by default.
     api_scopes=(ScopeClaim("projects", ("/projects", "/worktrees")),),
     toolsets=(("project", project_toolset),),
+    instructions=(project_instructions,),
+    prompt_context=(projects_context,),
     build=_build,
 )

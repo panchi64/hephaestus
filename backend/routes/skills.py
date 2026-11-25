@@ -19,18 +19,22 @@ Two things this surface is deliberate about:
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, File, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel, JsonValue
 
-from core.exceptions import SkillSpanError, SkillValidationError
+from core.exceptions import NotFoundError, SkillSpanError, SkillValidationError
 from routes import deps
 from routes.camel import CamelModel
 from routes.deps import OPERATOR_ID
+from routes.draft_review import DraftReviewOut, PublishDraftIn, review_out
 from routes.revisions import add_revision_routes
+from services.draft_review import replacing
 from services.skills import BUNDLE_MAX_BYTES, SkillSummaryView, SkillView, render_skill_md
+from services.skills.drafts import publish_draft, review_skill_draft
 
 router = APIRouter(prefix="/skills", tags=["skills"])
 add_revision_routes(router, deps.skills)
@@ -181,6 +185,57 @@ async def list_platform_skills(request: Request) -> list[PlatformSkillOut]:
         )
         for entry in platform.all()
     ]
+
+
+class SkillDraftOut(CamelModel):
+    """A skill the agent drafted in ``~/drafts/skills``, waiting for the operator."""
+
+    name: str
+    description: str | None
+    problem: str | None
+    file_count: int
+
+
+@router.get("/drafts", response_model=list[SkillDraftOut])
+async def list_skill_drafts(request: Request) -> list[SkillDraftOut]:
+    drafts = await asyncio.to_thread(deps.skill_drafts(request).list)
+    return [
+        SkillDraftOut(
+            name=d.name, description=d.description, problem=d.problem, file_count=d.file_count
+        )
+        for d in drafts
+    ]
+
+
+@router.get("/drafts/{name}", response_model=DraftReviewOut)
+async def review_skill_draft_route(name: str, request: Request) -> DraftReviewOut:
+    try:
+        review = await asyncio.to_thread(review_skill_draft, deps.skill_drafts(request), name)
+    except SkillValidationError as exc:
+        raise _invalid(exc) from None
+    try:
+        existing = await deps.skills(request).get_by_name(OPERATOR_ID, name)
+    except NotFoundError:
+        return review_out(review)
+    return review_out(replacing(review, f"the skill {existing.name!r}"))
+
+
+@router.post("/drafts/{name}/publish", response_model=SkillOut)
+async def publish_skill_draft(name: str, body: PublishDraftIn, request: Request) -> SkillOut:
+    """Publish what the agent drafted, replacing the stored skill of the same name. The
+    operator's act: until now the model never saw it."""
+    try:
+        view = await publish_draft(
+            deps.skills(request), deps.skill_drafts(request), OPERATOR_ID, name, body.digest
+        )
+    except SkillValidationError as exc:
+        raise _invalid(exc) from None
+    return _out(view)
+
+
+@router.delete("/drafts/{name}", status_code=204)
+async def discard_skill_draft(name: str, request: Request) -> None:
+    await asyncio.to_thread(deps.skill_drafts(request).discard, name)
 
 
 @router.post("/platform/{name}/enable", status_code=204)

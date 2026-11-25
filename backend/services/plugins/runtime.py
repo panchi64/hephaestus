@@ -24,7 +24,7 @@ import smol
 
 from core.serde import parse_json
 from services.revisions import Bundle, encode_bundle
-from services.vm.machines import GuestOwner
+from services.vm.guest import GuestOwner
 from services.vm.platform import Platform
 from services.vm.target import LOCAL
 

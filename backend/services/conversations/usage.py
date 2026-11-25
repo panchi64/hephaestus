@@ -16,7 +16,7 @@ from services.conversation_view import estimate_footprint
 from services.pricing import Cost, price_usage
 from services.shapes import as_dict, as_int, as_str
 
-from .paths import is_user_prompt
+from .paths import is_checkpoint_message, is_user_prompt
 
 
 def context_footprint(messages: list[ModelMessage]) -> int | None:
@@ -196,6 +196,9 @@ def conversation_totals(messages: list[ModelMessage]) -> ConversationTotals:
                 saw_cost = True
                 cost_usd += cost.total_usd
                 saved_usd += cost.saved_usd
+        elif is_checkpoint_message(message):
+            # A fold sits between two turns; the turn after it follows the answer before.
+            continue
         elif is_user_prompt(message) and (previous is None or isinstance(previous, ModelResponse)):
             turns += 1
         previous = message

@@ -9,6 +9,7 @@ its kind parked before the switch must still be able to resume.
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -158,6 +159,8 @@ def gate_availability(name: str, check: AvailabilityCheck | None) -> Availabilit
 
 
 def gate_instruction(name: str, provider: InstructionProvider) -> InstructionProvider:
+    # Wrapped, so its injection row and context kind name the provider, not "gated".
+    @functools.wraps(provider)
     async def gated(ctx: RunContext[RunDeps]) -> str:
         if not _switched_on(ctx.deps.caps, name):
             return ""
@@ -168,6 +171,7 @@ def gate_instruction(name: str, provider: InstructionProvider) -> InstructionPro
 
 
 def gate_prompt_context(name: str, provider: PromptContextProvider) -> PromptContextProvider:
+    @functools.wraps(provider)
     async def gated(request: PromptContextRequest) -> str:
         if not _switched_on(request.caps, name):
             return ""

@@ -101,15 +101,16 @@ class NestedToolStarted(CapabilityEvent, namespace=NAMESPACE):
 @dataclass(kw_only=True)
 class NestedToolFinished(CapabilityEvent, namespace=NAMESPACE):
     """A call a ``run_code`` script made has ended — with ``content`` when it returned, or
-    ``error`` when it failed or was refused. ``tool_call_id`` and ``tool_name`` (the
-    library's own fields) name the nested call; ``user_content`` is what a
-    ``ToolReturn`` handed back *for the model* beside its result, the pixels a direct
-    call's ``FunctionToolResultEvent`` carries as ``content``."""
+    ``error`` when it failed or was refused, with ``denied`` set when that error is a
+    denial. ``tool_call_id`` and ``tool_name`` (the library's own fields) name the nested
+    call; ``user_content`` is what a ``ToolReturn`` handed back *for the model* beside its
+    result, the pixels a direct call's ``FunctionToolResultEvent`` carries as ``content``."""
 
     parent_tool_call_id: str
     content: object = None
     user_content: object = None
     error: str | None = None
+    denied: bool = False
 
 
 #: The run metadata key that marks a **side run** — a request made on a turn's own agent

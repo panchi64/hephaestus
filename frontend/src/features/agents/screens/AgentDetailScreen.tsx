@@ -181,6 +181,22 @@ export function AgentDetailScreen(props: {
     }
   }
 
+  async function saveDocument(a: Agent, text: string): Promise<void> {
+    await putAgentDocument(a.id, text);
+    refreshRevisions();
+  }
+
+  async function saveModel(a: Agent): Promise<void> {
+    const d = modelDraft();
+    if (d) {
+      await updateAgent(a.id, {
+        endpoint_id: d.endpointId,
+        model: d.model,
+      });
+    }
+    setModelDraft(null);
+  }
+
   async function exportIt(a: Agent): Promise<void> {
     try {
       await exportAgent(a.id, a.name);
@@ -258,10 +274,7 @@ export function AgentDetailScreen(props: {
             description={a().description}
             properties={(editing) => propertiesOf(a(), editing)}
             files={filesOf(a())}
-            saveFile={async (_path, text) => {
-              await putAgentDocument(a().id, text);
-              refreshRevisions();
-            }}
+            saveFile={(_path, text) => saveDocument(a(), text)}
             history={
               a().editable ? (
                 <RevisionHistory
@@ -271,16 +284,7 @@ export function AgentDetailScreen(props: {
               ) : undefined
             }
             extraDirty={modelDirty(a())}
-            saveExtra={async () => {
-              const d = modelDraft();
-              if (d) {
-                await updateAgent(a().id, {
-                  endpoint_id: d.endpointId,
-                  model: d.model,
-                });
-              }
-              setModelDraft(null);
-            }}
+            saveExtra={() => saveModel(a())}
             resetExtra={() => setModelDraft(null)}
           />
         )}

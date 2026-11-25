@@ -19,6 +19,7 @@
   --color-line: var(--line);
   --color-line-strong: var(--line-strong);
   --color-dim: var(--text-dim);
+  --color-mark: var(--mark-dim);
   --color-text: var(--text);
   /* Prose's own step. Mapped for the sake of conversation content that isn't
      markdown — the operator's turn beside the answer — and for nothing else; the

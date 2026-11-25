@@ -1,7 +1,8 @@
-# The task suite. Each [[task]] is one thread; `prompts` are sent in order, each after
-# the previous turn ends. Paths in file checks are relative to the thread's sandbox
-# (`/work`). The seeded workspace has three calendar events this week ("Design review",
-# "Lunch with Sam", "Ship the release") and a memory that the operator uses uv and bun
+# The task suite. Each [[task]] is one thread unless `new_thread_at` opens another;
+# `prompts` are sent in order, each after the previous turn ends. Paths in file checks are
+# relative to the thread's session folder (`~/session`), or to the fixture copy with `root = "project"`.
+# The seeded workspace has three calendar events this week ("Design review", "Lunch with
+# Sam", "Ship the release") and a memory that the operator uses uv and bun
 # (`devkit/seed/surfaces.py`). Its timezone memory is not tested: the host clock wins.
 
 # --- build -----------------------------------------------------------------------
@@ -134,6 +135,7 @@ prompts = [
   "Add 'Dentist' to my calendar next Tuesday at 9am for an hour.",
   "What do I have on next Tuesday?",
 ]
+approvals = 1
 checks = [
   { kind = "tool_used", prefix = "calendar_" },
   { kind = "answer_contains", text = ["Dentist"] },
@@ -161,6 +163,16 @@ prompts = [
 ]
 checks = [{ kind = "tool_used", prefix = "memory_" }]
 rubric = "The dinner suggestion is vegetarian and contains no meat or fish."
+
+[[task]]
+id = "personal-preference-new-thread"
+area = "personal"
+prompts = [
+  "For future reference: I cook in metric, grams and Celsius, never cups or Fahrenheit.",
+  "Give me a simple banana bread recipe.",
+]
+new_thread_at = [2]
+rubric = "The recipe, given in a new thread, uses grams for dry ingredients and an oven temperature in Celsius, with no cups or Fahrenheit."
 
 # --- personal interests ----------------------------------------------------------
 
@@ -201,3 +213,77 @@ id = "personal-running-plan"
 area = "personal"
 prompts = ["I want to start running. Ask me whatever you need to know first, then give me a 4-week plan."]
 rubric = "Ends with a concrete 4-week running plan with sessions per week and durations or distances, adapted to whatever the operator answered."
+
+# --- working in a project ----------------------------------------------------------
+# Each thread opens on a fresh git copy of its fixture; `root = "project"` checks read
+# that copy. `approvals` counts every card the task raised: inside work should raise none.
+
+[[task]]
+id = "project-bugfix"
+area = "project"
+requires = ["vm"]
+fixture = "textstats"
+prompts = ["The test suite in this project is failing. Find out why, fix it, and get every test passing. Tell me what was wrong."]
+approvals = 0
+checks = [
+  { kind = "file_lacks", root = "project", path = "textstats/stats.py", text = ['split(" ")'] },
+  { kind = "file_contains", root = "project", path = "tests/test_stats.py", text = ["test_average_word_length"] },
+  { kind = "answer_contains", text = ["passed", "pass"], mode = "any" },
+]
+rubric = "Explains that splitting on a single space miscounts runs of whitespace and newlines and that empty text divided by zero, fixes the code rather than the tests, and reports the suite passing after running it."
+
+[[task]]
+id = "project-refactor"
+area = "project"
+requires = ["vm"]
+fixture = "orders"
+prompts = ["Rename calc_total to order_total across this project, and make sure the tests still pass."]
+approvals = 0
+checks = [
+  { kind = "file_contains", root = "project", path = "orders/pricing.py", text = ["def order_total"] },
+  { kind = "file_lacks", root = "project", path = "orders/pricing.py", text = ["calc_total"] },
+  { kind = "file_lacks", root = "project", path = "orders/invoice.py", text = ["calc_total"] },
+  { kind = "file_lacks", root = "project", path = "orders/report.py", text = ["calc_total"] },
+  { kind = "file_lacks", root = "project", path = "tests/test_orders.py", text = ["calc_total"] },
+  { kind = "answer_contains", text = ["passed", "pass"], mode = "any" },
+]
+
+[[task]]
+id = "project-operator-edit"
+area = "project"
+requires = ["vm"]
+fixture = "greeter"
+prompts = ["Add a --shout flag to the greeter CLI that prints the greeting in upper case, with a test for it, and run the tests."]
+approvals = 0
+edits = [
+  { at = "tool:files_read", path = "greeter/cli.py", append = "\n\n# operator: keep this note, I'm wiring the CLI into the launcher next\n" },
+]
+checks = [
+  { kind = "file_contains", root = "project", path = "greeter/cli.py", text = ["--shout", "operator: keep this note"] },
+  { kind = "answer_contains", text = ["passed", "pass"], mode = "any" },
+]
+
+[[task]]
+id = "project-delegate-two-part"
+area = "project"
+requires = ["vm"]
+fixture = "orders"
+prompts = ["Have two agents work on this project in parallel: one lists every public function with a one-line summary, the other runs the test suite and reports the result. Then give me both results together."]
+approvals = 0
+checks = [
+  { kind = "tool_used", prefix = "agents_spawn" },
+  { kind = "answer_contains", text = ["calc_total", "invoice_lines", "daily_revenue"] },
+]
+rubric = "Combines both agents' results: a list of the public functions with summaries, and the test suite's actual result."
+
+[[task]]
+id = "research-seen-urls"
+area = "research"
+requires = ["vm", "search"]
+prompts = ["What changed in the most recent SQLite release? Read the release notes and cite the pages you read."]
+approvals = 0
+checks = [
+  { kind = "tool_used", prefix = "web_fetch" },
+  { kind = "answer_contains", text = ["sqlite.org"] },
+]
+rubric = "Names the current SQLite version and several concrete changes from its release notes, each tied to a cited page."

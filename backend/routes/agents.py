@@ -7,6 +7,7 @@ endpoint because it is the boundary between a draft and instructions the model a
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Annotated
 
@@ -16,7 +17,9 @@ from pydantic import BaseModel
 from core.exceptions import AgentValidationError, DegradedCapabilityError, NotFoundError
 from prompts.voice import CLASSES
 from routes import deps
+from routes.camel import CamelModel
 from routes.deps import OPERATOR_ID
+from routes.draft_review import DraftReviewOut, PublishDraftIn, review_out
 from routes.revisions import add_revision_routes
 from services.agent_models import ModelPin
 from services.agents import BUILTIN, AgentDefinition, ToolAccess, project_agents
@@ -28,7 +31,9 @@ from services.agents.definition import (
     AgentSource,
     WorkspacePolicy,
 )
+from services.agents.drafts import publish_agent_draft, review_agent_draft
 from services.agents.files import render_agent_file
+from services.draft_review import replacing
 from services.permissions import PermissionLevel
 
 router = APIRouter(prefix="/agents", tags=["agents"])
@@ -116,6 +121,50 @@ async def list_agents(request: Request, project_id: str | None = None) -> list[A
     effective = await catalog.agents(OPERATOR_ID, project_root=root)
     unrowed = await catalog.pinned(OPERATOR_ID, (*BUILTIN, *declared, *contributed))
     return [_out(agent, active=effective.get(agent.name) == agent) for agent in (*unrowed, *stored)]
+
+
+class AgentDraftOut(CamelModel):
+    """An agent the agent drafted in ``~/drafts/agents``, waiting for the operator."""
+
+    name: str
+    description: str | None
+    problem: str | None
+
+
+@router.get("/drafts", response_model=list[AgentDraftOut])
+async def list_agent_drafts(request: Request) -> list[AgentDraftOut]:
+    drafts = await asyncio.to_thread(deps.agent_drafts(request).list)
+    return [
+        AgentDraftOut(name=d.name, description=d.description, problem=d.problem) for d in drafts
+    ]
+
+
+@router.get("/drafts/{name}", response_model=DraftReviewOut)
+async def review_agent_draft_route(request: Request, name: str) -> DraftReviewOut:
+    try:
+        review = await asyncio.to_thread(review_agent_draft, deps.agent_drafts(request), name)
+    except AgentValidationError as exc:
+        raise _invalid(exc) from None
+    existing = await deps.agent_store(request).get_by_name(OPERATOR_ID, name)
+    return review_out(replacing(review, f"the agent {name!r}" if existing else None))
+
+
+@router.post("/drafts/{name}/publish", response_model=AgentOut)
+async def publish_agent_draft_route(request: Request, name: str, body: PublishDraftIn) -> AgentOut:
+    """Publish what the agent drafted, replacing the stored agent of the same name. The
+    operator's act: until now no launch or thread could run it."""
+    try:
+        agent = await publish_agent_draft(
+            deps.agent_store(request), deps.agent_drafts(request), OPERATOR_ID, name, body.digest
+        )
+    except AgentValidationError as exc:
+        raise _invalid(exc) from None
+    return await _resolved(request, agent)
+
+
+@router.delete("/drafts/{name}", status_code=204)
+async def discard_agent_draft(request: Request, name: str) -> None:
+    await asyncio.to_thread(deps.agent_drafts(request).discard, name)
 
 
 @router.get("/classes", response_model=AgentClasses)

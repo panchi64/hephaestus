@@ -24,8 +24,7 @@ from pathlib import Path
 
 import pytest
 
-from services.sandbox import git_config_pins, run_on_host
-from services.sandbox.process import filtered_env
+from services.sandbox import git_config_pins
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
 
@@ -44,27 +43,29 @@ def _poisoned_repo(tmp_path: Path) -> tuple[Path, Path]:
     return repo, marker
 
 
-async def _status(repo: Path, env: dict[str, str] | None):
-    return await run_on_host("git status --porcelain", cwd=repo, env=env, timeout_s=30)
+def _git(repo: Path, command: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", *command.split()], cwd=repo, env=env, capture_output=True, text=True, timeout=30
+    )
 
 
-async def test_a_repository_cannot_run_its_own_hook_on_a_status(tmp_path: Path):
+def test_a_repository_cannot_run_its_own_hook_on_a_status(tmp_path: Path):
     repo, marker = _poisoned_repo(tmp_path)
 
     # The precondition, asserted rather than assumed: on a git that does not run the hook
     # here there is nothing for the pins to prevent, and a green test would say nothing.
-    _ = await _status(repo, dict(os.environ))
+    _ = _git(repo, "status --porcelain", dict(os.environ))
     if not marker.exists():
         pytest.skip("this git does not consult core.fsmonitor for a status here")
 
     marker.unlink()
-    result = await _status(repo, git_config_pins(os.environ))
+    result = _git(repo, "status --porcelain", git_config_pins(os.environ))
     assert not marker.exists()
     # ...and the command still worked: pinning the key must not break the observation.
-    assert result.exit_code == 0
+    assert result.returncode == 0
 
 
-async def test_an_ordinary_diff_still_works_under_the_pins(tmp_path: Path):
+def test_an_ordinary_diff_still_works_under_the_pins(tmp_path: Path):
     """The other half of the claim: the pins take a key off the repository and nothing
     else. `git diff` is the most common command an agent's turn runs, and the pinned
     environment has to leave it exactly as it found it — in a repository with no poison in
@@ -82,8 +83,8 @@ async def test_an_ordinary_diff_still_works_under_the_pins(tmp_path: Path):
     )
     _ = (repo / "a.txt").write_text("one\ntwo\n")
 
-    result = await run_on_host("git diff", cwd=repo, env=git_config_pins(os.environ), timeout_s=30)
-    assert result.exit_code == 0, result.stderr
+    result = _git(repo, "diff", git_config_pins(os.environ))
+    assert result.returncode == 0, result.stderr
     assert "+two" in result.stdout
 
 
@@ -122,24 +123,3 @@ class TestThePins:
         env = git_config_pins({"PATH": "/usr/bin", "HOME": "/home/x"})
         assert env["PATH"] == "/usr/bin"
         assert env["HOME"] == "/home/x"
-
-
-def test_the_spawn_environment_keeps_the_pins_and_still_drops_the_keys(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    """The two controls compose, and they compose in *one* function on purpose.
-
-    Both answer the same question — what a spawned command reads out of its environment
-    for free — and while they lived apart, a caller that built its own environment to get
-    the pins silently lost the key filtering. That is not hypothetical: it is exactly what
-    the host escape hatch did. `filtered_env` is now the single answer for every command
-    this process spawns on the host, so there is no base for a caller to supply and no way
-    to get one control without the other.
-    """
-    for name in [key for key in os.environ if key.startswith("GIT_CONFIG_")]:
-        monkeypatch.delenv(name)
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-secret")
-    env = filtered_env()
-    assert env["GIT_CONFIG_KEY_0"] == "core.fsmonitor"
-    assert env["GIT_CONFIG_KEY_1"] == "core.pager"
-    assert "ANTHROPIC_API_KEY" not in env

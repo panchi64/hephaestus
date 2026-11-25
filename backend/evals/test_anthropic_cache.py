@@ -49,12 +49,12 @@ async def test_each_turn_reads_the_previous_prefix(tmp_path: Path):
     registry = RunRegistry()
 
     reads: list[int] = []
-    # Manual rather than Plan for the level change: Plan withholds tools, which rewrites
-    # the tool array by design, where Manual changes only the level's instruction block.
+    # Full rather than Plan for the level change: Plan withholds tools, which rewrites
+    # the tool array by design, where Full changes only the level's instruction block.
     turns: tuple[tuple[str, PermissionLevel], ...] = (
         ("Say hi in three words.", "auto"),
         ("Now say bye in three words.", "auto"),
-        ("Say ok.", "manual"),
+        ("Say ok.", "full"),
     )
     for prompt, level in turns:
         orchestrator = build_chat_orchestrator(

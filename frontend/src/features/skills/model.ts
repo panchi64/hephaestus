@@ -89,6 +89,15 @@ export interface BuiltInSkill {
   files: string[];
 }
 
+/** A skill the agent wrote in `~/drafts/skills/<name>`, waiting to be published. */
+export interface SkillDraft {
+  name: string;
+  /** Null when the draft can't be read as a skill; `problem` says why. */
+  description: string | null;
+  problem: string | null;
+  fileCount: number;
+}
+
 /** Why a shadowed built-in row is inert. */
 export const SHADOWED_HINT =
   "A saved skill with this name is used instead of this one.";

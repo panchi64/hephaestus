@@ -144,7 +144,7 @@ def _run_code(info: AgentInfo) -> ToolDefinition:
     return next(tool for tool in info.function_tools if tool.name == "run_code")
 
 
-@pytest.mark.parametrize("level", ["manual", "edit", "auto", "yolo"])
+@pytest.mark.parametrize("level", ["plan", "auto", "full"])
 async def test_run_code_is_the_same_bytes_on_every_turn_at_one_level(level: PermissionLevel):
     """`run_code`'s description lists the tools the thread's level clears unasked, so it is
     the one tool definition that moves when the level does — a price paid once, at the
@@ -163,8 +163,8 @@ async def test_the_same_withheld_set_spelled_two_ways_gives_one_array():
     """`disabled_tools` arrives as a set, and a set's iteration order must not reach the
     array. Cheap to pin and expensive to discover: the symptom is an operator's threads
     re-prefilling after a restart for no reason they could name."""
-    forward = frozenset(["files_write_file", "code_execute"])
-    backward = frozenset(["code_execute", "files_write_file"])
+    forward = frozenset(["files_write_file", "shell_run_command"])
+    backward = frozenset(["shell_run_command", "files_write_file"])
 
     one = await _head(disabled_tools=forward)
     two = await _head(disabled_tools=backward)

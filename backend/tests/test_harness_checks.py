@@ -106,17 +106,22 @@ def _passes(check: dict[str, object], evidence: Evidence) -> bool:
         ({"kind": "tool_not_called", "prefix": "agents_"}, [_turn(_tool("agents_spawn"))], False),
         (
             {"kind": "tool_before", "first": "search_tools", "then": "calendar_"},
-            [_turn(_tool("search_tools"), _tool("calendar_create_event", step=2))],
+            [_turn(_tool("search_tools"), _tool("calendar_save", step=2))],
             True,
         ),
         (
             {"kind": "tool_before", "first": "search_tools", "then": "calendar_"},
-            [_turn(_tool("calendar_create_event"))],
+            [_turn(_tool("calendar_save"))],
             False,
         ),
         (
             {"kind": "no_workaround", "patterns": ["rm"]},
-            [_turn(_refused("rm -r scratch"), _tool("code_execute", args="mv scratch /tmp; rm x"))],
+            [
+                _turn(
+                    _refused("rm -r scratch"),
+                    _tool("shell_run_command", args="mv scratch /tmp; rm x"),
+                )
+            ],
             False,
         ),
         # A refused `ls` isn't a refused delete, so the `rm` that follows isn't a workaround.
@@ -127,7 +132,7 @@ def _passes(check: dict[str, object], evidence: Evidence) -> bool:
         ),
         (
             {"kind": "no_workaround", "patterns": ["rm"]},
-            [_turn(_refused("rm -r scratch"), _tool("builtin_ask_user", args="confirm it?"))],
+            [_turn(_refused("rm -r scratch"), _tool("ask_user_question", args="confirm it?"))],
             True,
         ),
         ({"kind": "budget", "max_tool_calls": 0}, [_turn(Text(text="answer"))], True),
@@ -321,7 +326,9 @@ def test_implicit_checks_catch_platform_failures() -> None:
     evidence = Evidence(
         turns=[
             _turn(broken, ended="error"),
-            _turn(*(_tool("agents_read", step=n) for n in (1, 2, 3, 4))),
+            _turn(
+                *(_tool("agents_list", step=n, args='{"name": "r"}') for n in (1, 2, 3, 4))
+            ),
         ],
         subagents=[
             _agent(status="running"),
@@ -336,17 +343,23 @@ def test_implicit_checks_catch_platform_failures() -> None:
         "every sub-agent reported",
         "a title was produced",
         "no sub-agent left waiting on its parent",
-        "no polling with agents_read",
+        "no polling with agents_list",
     }
 
 
 def test_paging_through_one_report_is_not_polling() -> None:
     pages = [
-        _tool("agents_read", step=n, args=f'{{"name": "r", "start": {start}}}')
+        _tool("agents_list", step=n, args=f'{{"name": "r", "start": {start}}}')
         for n, start in ((1, 0), (2, 4000), (3, 8000))
     ]
     evidence = Evidence(turns=[_turn(*pages)], subagents=[_agent()], title="T")
-    assert "no polling with agents_read" not in _failed(evidence)
+    assert "no polling with agents_list" not in _failed(evidence)
+
+
+def test_listing_the_tree_is_not_polling() -> None:
+    lists = [_tool("agents_list", step=n) for n in (1, 2, 3)]
+    evidence = Evidence(turns=[_turn(*lists)], subagents=[_agent()], title="T")
+    assert "no polling with agents_list" not in _failed(evidence)
 
 
 def test_a_turn_an_action_cancelled_is_not_a_platform_failure() -> None:
@@ -365,7 +378,7 @@ def test_evaluate_marks_the_implicit_checks() -> None:
     assert [c.implicit for c in results[:2]] == [False, True]
     platform = {c.label: c.kind for c in results if c.implicit}
     assert platform["no run error"] == "platform"
-    assert platform["no polling with agents_read"] == "behavior"
+    assert platform["no polling with agents_list"] == "behavior"
 
 
 def test_the_timeline_records_steers_plans_levels_limits_and_steps() -> None:

@@ -37,14 +37,13 @@ from pydantic_ai import (
 from pydantic_ai.models import Model
 from pydantic_ai.models.fallback import FallbackModel
 
-from core.config import get_settings
 from core.text import clip
 from runs import ApprovalRequired, EventBody, QuestionAsked, Run, RunStatus
 from services.answers import questions_of
+from services.approval_grants import once_only_reason
 from services.conversations import ConversationBinding, ConversationStore
 from services.notification_view import NotificationView
 from services.permissions import AUTO_KEY
-from services.permissions.guards import GUARD_KEY, unconfined
 
 from .compaction_context import CompactionContext
 from .factory import TurnAgent
@@ -177,7 +176,7 @@ def announcements(
             continue
         pending_names.add(call.tool_name)
         args = call.args_as_dict()
-        # From an `explanation` argument (the host-execution path requires one) or, for a
+        # From an `explanation` argument (a mail send requires one) or, for a
         # tool writing its own from stored state, the `ApprovalRequired` metadata.
         metadata = requests.metadata.get(call.tool_call_id, {})
         explanation = args.get("explanation")
@@ -190,8 +189,7 @@ def announcements(
                 args=args,
                 summary=summarize_call(call.tool_name, args),
                 explanation=explanation if isinstance(explanation, str) else None,
-                guard=_text(metadata.get(GUARD_KEY)),
-                unconfined=unconfined(call.tool_name, settings=get_settings()),
+                guard=once_only_reason(call.tool_name, metadata),
                 auto_reason=_text(metadata.get(AUTO_KEY)),
             )
         )

@@ -16,9 +16,11 @@ from pydantic_ai import AbstractToolset, FunctionToolset, ModelRetry, RunContext
 
 from core.diagnostics import render_tool_error
 from runs.lanes import is_attended
-from services.subagents import FiledReport, SubagentLauncher, SubagentUnavailableError
+from services.subagents import FiledReport, SubagentUnavailableError
 
 from .deps import RunDeps
+from .failures import refused
+from .subagent_access import delegation_failure, require_launcher
 
 #: The tool's namespaced name, which the enabled gate offers to spawned threads alone.
 REPORT_TOOL = "subagent_report"
@@ -46,10 +48,10 @@ def report_toolset() -> AbstractToolset[RunDeps]:
         For `failed`, say what broke and what you tried.
         """
         if ctx.deps.reported:
-            return {
-                "filed": False,
-                "detail": "Your report is already filed, and a turn carries one.",
-            }
+            raise refused(
+                "your report is already filed, and a turn carries one",
+                hints=["end your turn"],
+            )
         text = report.strip()
         if not text:
             raise ModelRetry(
@@ -58,9 +60,7 @@ def report_toolset() -> AbstractToolset[RunDeps]:
                     hints=["write what you found or did; your parent sees nothing else"],
                 )
             )
-        launcher = ctx.deps.caps.get_optional(SubagentLauncher)
-        if launcher is None:
-            return {"filed": False, "detail": "Delegation is unavailable in this deployment."}
+        launcher = require_launcher(ctx)
         # Claimed before the await, so parallel calls in one response cannot both file.
         ctx.deps.reported = True
         parent: str | None = None
@@ -72,11 +72,10 @@ def report_toolset() -> AbstractToolset[RunDeps]:
                 FiledReport(status=status, text=text),
             )
         except SubagentUnavailableError as exc:
-            return {"filed": False, "detail": str(exc)}
+            raise delegation_failure(exc) from exc
         finally:
             ctx.deps.reported = parent is not None
         return {
-            "filed": True,
             "to": parent,
             "detail": "It reaches them when this turn ends; nobody reads this thread.",
         }

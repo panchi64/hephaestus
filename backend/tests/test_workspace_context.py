@@ -1,6 +1,6 @@
 """The per-turn workspace block: what the model is told it already has on disk.
 
-The bug it closes is not a bug in any one function. `code_execute` returns two streams
+The bug it closes is not a bug in any one function. A shell command returns its output
 and `files_write_file` returns a byte count, so the only record that a file exists was
 the tool call still sitting in the replayed history — and a compaction replaces that
 stretch with a summary. Past the fold the agent's own files went invisible to it and it
@@ -76,8 +76,8 @@ async def test_it_names_the_files_the_agent_already_wrote(tmp_path: Path):
 
     block = await workspace_context(_request(caps))
 
-    assert "/work/analysis.py" in block
-    assert "/work/out/chart.csv" in block
+    assert "/home/agent/session/analysis.py" in block
+    assert "/home/agent/session/out/chart.csv" in block
     assert "do not rebuild something that is already listed" in block
 
 
@@ -89,8 +89,8 @@ async def test_it_carries_each_file_s_size(tmp_path: Path):
 
     block = await workspace_context(_request(caps))
 
-    assert "/work/stub.py  0B" in block
-    assert "/work/real.py  2.0K" in block
+    assert "/home/agent/session/stub.py  0B" in block
+    assert "/home/agent/session/real.py  2.0K" in block
 
 
 async def test_it_prunes_the_bloat_the_rest_of_the_walk_prunes(tmp_path: Path):
@@ -106,7 +106,7 @@ async def test_it_prunes_the_bloat_the_rest_of_the_walk_prunes(tmp_path: Path):
 
     block = await workspace_context(_request(caps))
 
-    assert "/work/keep.py" in block
+    assert "/home/agent/session/keep.py" in block
     assert "big.so" not in block
     assert "left-pad" not in block
 
@@ -121,7 +121,7 @@ async def test_it_only_claims_not_listed_for_what_is_actually_excluded(tmp_path:
 
     block = await workspace_context(_request(caps))
 
-    assert "/work/dist/bundle.js" in block
+    assert "/home/agent/session/dist/bundle.js" in block
     assert "dist/" not in block.split("Also present")[1]
     assert "Also present, not listed: .venv/." in block
 
@@ -183,8 +183,8 @@ async def test_it_reads_disk_rather_than_anything_remembered(tmp_path: Path):
 
     block = await workspace_context(_request(caps))
 
-    assert "/work/kept.py" in block
-    assert "/work/later.py" in block
+    assert "/home/agent/session/kept.py" in block
+    assert "/home/agent/session/later.py" in block
     assert "gone.py" not in block
 
 
@@ -209,7 +209,7 @@ async def test_a_project_thread_is_told_its_scratch(tmp_path: Path, worktree: bo
     _ = _populate(manager, "conv-a", {"analysis.py": "x"})
 
     block = await workspace_context(_request(caps, project_id="proj-1", worktree=worktree))
-    assert "/work/analysis.py" in block
+    assert "/home/agent/session/analysis.py" in block
 
 
 async def test_no_sandbox_capability_means_no_block():
@@ -235,7 +235,7 @@ async def test_a_sub_agent_in_a_worktree_is_described_the_scratch_it_shares(tmp_
 
     block = await workspace_context(_request(caps, key="conv-a/deleg-1"))
 
-    assert "/work/parents-file.py" in block
+    assert "/home/agent/session/parents-file.py" in block
 
 
 # --- the cap ----------------------------------------------------------------
@@ -249,7 +249,8 @@ async def test_past_the_cap_it_counts_and_points_instead_of_listing(tmp_path: Pa
 
     block = await workspace_context(_request(caps))
 
-    assert len([ln for ln in block.splitlines() if ln.startswith("/work/")]) == MAX_ENTRIES
+    listed = [ln for ln in block.splitlines() if ln.startswith("/home/agent/session/")]
+    assert len(listed) == MAX_ENTRIES
     assert "… and 25 more (mostly under generated)" in block
 
 
@@ -329,7 +330,7 @@ async def test_the_cap_keeps_what_was_touched_most_recently(tmp_path: Path):
 
     block = await workspace_context(_request(caps))
 
-    assert "/work/the-one-i-just-wrote.py" in block
+    assert "/home/agent/session/the-one-i-just-wrote.py" in block
 
 
 @pytest.mark.parametrize(
@@ -340,7 +341,7 @@ async def test_sizes_read_at_a_glance(tmp_path: Path, size: int, rendered: str):
     caps, manager = await _caps(tmp_path)
     _ = _populate(manager, "conv-a", {"f.bin": "x" * size})
 
-    assert f"/work/f.bin  {rendered}" in await workspace_context(_request(caps))
+    assert f"/home/agent/session/f.bin  {rendered}" in await workspace_context(_request(caps))
 
 
 # --- through a real turn -----------------------------------------------------
@@ -374,6 +375,6 @@ async def test_a_live_turn_carries_the_block_at_the_tail(tmp_path: Path):
         if isinstance(e.body, ContextInjected) and e.body.contributor == "workspace"
     )
     assert block.placement == "prompt"  # the tail, never the cacheable head
-    assert "/work/analysis.py" in block.text
+    assert "/home/agent/session/analysis.py" in block.text
     first_answer = next(e.seq for e in events if e.body.type == "answer.delta")
     assert all(e.seq < first_answer for e in injected)

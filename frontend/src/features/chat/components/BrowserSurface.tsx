@@ -107,7 +107,7 @@ export function BrowserSurface(props: {
   // The stream and the input channel share a lifetime: one per thread, restarted when
   // the operator opens a session from the empty state.
   createEffect(
-    on([props.conversationId, attempt], ([id]) => {
+    on([() => props.conversationId(), attempt], ([id]) => {
       const controller = new AbortController();
       onCleanup(() => {
         controller.abort();

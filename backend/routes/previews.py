@@ -64,15 +64,17 @@ _STRIP_RESPONSE = _HOP_BY_HOP | {
     "content-security-policy-report-only",
 }
 
-# The opaque origin, enforced here rather than assumed of the caller. This subtree is
-# served from the API's own origin, so agent-authored HTML reaching it top-level (a new
-# tab, a link out of the iframe, anything that isn't the frontend's sandboxed iframe)
-# would otherwise be same-origin with the API and able to read `/conversations` with the
-# operator's session. `sandbox` *without* `allow-same-origin` puts the document in an
-# opaque origin — no cookies, no credentialed same-origin fetch — while leaving a dev
-# server fully functional. `routes/views.py` makes the same call for the same reason; the
-# frontend's iframe attributes are UX, not the enforcement point.
-_PREVIEW_SANDBOX = "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads"
+# Enforced here, not assumed of the frontend's iframe. `sandbox` without
+# `allow-same-origin` keeps agent-authored HTML out of the API's origin (no session cookie,
+# no credentialed fetch). The fetch directives keep it from sending what it read anywhere
+# but its own preview: the page runs in the operator's browser, outside the VM's egress
+# gate. `'self'` is the preview URL's origin, so the proxy and its HMR websocket still work.
+_PREVIEW_POLICY = (
+    "sandbox allow-scripts allow-forms allow-modals allow-downloads; "
+    "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; "
+    "connect-src 'self'; form-action 'self'; frame-src 'self'; base-uri 'self'; "
+    "webrtc 'block'"
+)
 
 
 def _preview(request_or_ws: Request | WebSocket, token: str) -> PreviewHandle | None:
@@ -82,15 +84,20 @@ def _preview(request_or_ws: Request | WebSocket, token: str) -> PreviewHandle | 
 
 def _rewrite_location(value: str, prefix: str) -> str:
     """Pull a redirect that points at the upstream (or site root) back under the
-    token prefix, so the browser stays inside the preview."""
+    token prefix, so the browser stays inside the preview. A server started under the
+    prefix as its base already redirects within it."""
     for scheme in ("http://", "https://"):
         if value.startswith(scheme):
             rest = value[len(scheme) :]
             slash = rest.find("/")
-            return prefix + (rest[slash:] if slash != -1 else "/")
-    if value.startswith("/"):
-        return prefix + value
-    return value
+            value = rest[slash:] if slash != -1 else "/"
+            break
+    else:
+        if not value.startswith("/"):
+            return value
+    if value == prefix or value.startswith(f"{prefix}/"):
+        return value
+    return prefix + value
 
 
 def _response_headers(headers: httpx.Headers, prefix: str) -> dict[str, str]:
@@ -101,7 +108,7 @@ def _response_headers(headers: httpx.Headers, prefix: str) -> dict[str, str]:
             continue
         out[key] = _rewrite_location(value, prefix) if lower == "location" else value
     out["x-content-type-options"] = "nosniff"
-    out["content-security-policy"] = _PREVIEW_SANDBOX
+    out["content-security-policy"] = _PREVIEW_POLICY
     return out
 
 
@@ -117,8 +124,8 @@ async def proxy_http(token: str, path: str, request: Request) -> Response:
         scheme="http",
         host="127.0.0.1",
         port=handle.host_port,
-        path="/" + path,
-        query=request.url.query.encode("ascii"),
+        path=handle.upstream_path(path),
+        query=request.url.query.encode("ascii") or None,
     )
     headers = [
         (k, v) for k, v in request.headers.raw if k.decode("latin-1").lower() not in _STRIP_REQUEST
@@ -156,7 +163,9 @@ async def proxy_ws(websocket: WebSocket, token: str, path: str) -> None:
         return
 
     query = websocket.url.query
-    upstream_url = f"ws://127.0.0.1:{handle.host_port}/{path}" + (f"?{query}" if query else "")
+    upstream_url = f"ws://127.0.0.1:{handle.host_port}{handle.upstream_path(path)}" + (
+        f"?{query}" if query else ""
+    )
     subprotocols = websocket.scope.get("subprotocols") or None
     try:
         upstream = await ws_connect(upstream_url, subprotocols=subprotocols, open_timeout=10)

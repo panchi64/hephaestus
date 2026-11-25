@@ -2,31 +2,37 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import cast
 
 import pytest
-from pydantic_ai import ModelRetry, RunContext
+from pydantic_ai import ModelRetry, RunContext, ToolFailed
 from pydantic_ai.exceptions import ApprovalRequired
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 from sqlmodel import Session
 
 from agent.naming import approval_conversation_title
+from core import crypto
 from core.container import ServiceContainer
 from core.exceptions import InvalidInputError, PermissionDeniedError, PrivateAreaLocked
+from core.vault import VaultLocked
 from models.conversation import Conversation
 from models.subagent import SubagentRecord
 from routes.deps import app_state
 from runs import Run, RunStream
+from services.exits import ONCE_KEY
+from services.home.paths import MEMORY
+from services.home.scratch import ScratchDirs
 from services.memory import MemoryStore
-from services.permissions.guards import GUARD_KEY
 from services.private_area import MAX_FAILED_UNLOCKS, PrivateArea
 from services.settings_store import SettingsStore
 from tools.deps import RunDeps
-from tools.memory import memory_toolset
+from tools.home import resolve_run_home
 from tools.platform import PlatformDocument, PlatformResults
 
 from ._helpers import client_app
@@ -87,17 +93,13 @@ class Env:
             ),
         )
 
-    async def remember(self, conversation_id: str, *, approved: bool = False) -> str:
-        return cast(
-            str,
-            await memory_toolset()
-            .tools["remember"]
-            .function(
-                self.ctx(conversation_id=conversation_id, approved=approved),
-                "owes 3,120",
-                description="Tax owed",
-            ),
-        )
+    async def memory_writable(self, conversation_id: str, scratch: ScratchDirs) -> bool:
+        deps = self.ctx(conversation_id=conversation_id).deps
+        deps.caps.add(scratch)
+        home = await resolve_run_home(deps)
+        mount = home.mount(MEMORY) if home is not None else None
+        assert mount is not None
+        return mount.writable
 
 
 @pytest.fixture
@@ -157,6 +159,74 @@ async def test_the_fifth_wrong_pin_locks_the_vault(env: Env):
     assert env.platform.vault.is_unlocked
     assert not await env.area.unlock(OWNER, "0000")
     assert not env.platform.vault.is_unlocked
+
+
+async def test_the_fifth_wrong_pin_locks_the_whole_workspace_when_it_can(env: Env):
+    # Zeroing only the key would leave the volumes mounted and the machines running.
+    locked: list[bool] = []
+
+    async def lock_out() -> None:
+        locked.append(True)
+
+    area = PrivateArea(
+        env.platform.vault,
+        SettingsStore(env.platform.engine),
+        env.platform.store,
+        clock=env.clock,
+        lock_out=lock_out,
+    )
+    await area.set_pin(OWNER, PIN)
+    area.lock()
+    for _ in range(MAX_FAILED_UNLOCKS):
+        assert not await area.unlock(OWNER, "0000")
+    assert locked == [True]
+
+
+async def test_a_right_pin_landing_while_the_lockout_runs_opens_nothing(env: Env):
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def lock_out() -> None:
+        started.set()
+        _ = await release.wait()
+
+    area = PrivateArea(
+        env.platform.vault,
+        SettingsStore(env.platform.engine),
+        env.platform.store,
+        clock=env.clock,
+        lock_out=lock_out,
+    )
+    await area.set_pin(OWNER, PIN)
+    area.lock()
+    for _ in range(MAX_FAILED_UNLOCKS - 1):
+        assert not await area.unlock(OWNER, "0000")
+    fifth = asyncio.create_task(area.unlock(OWNER, "0000"))
+    _ = await started.wait()
+    assert not await area.unlock(OWNER, PIN)
+    assert not area.is_unlocked()
+    release.set()
+    assert not await fifth
+
+
+async def test_guesses_made_at_once_get_no_more_tries_than_guesses_made_in_turn(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+):
+    await env.area.set_pin(OWNER, PIN)
+    env.area.lock()
+    checked: list[str] = []
+    real = crypto.verify_password
+
+    def counting(verifier: str, pin: str) -> bool:
+        checked.append(pin)
+        return real(verifier, pin)
+
+    monkeypatch.setattr(crypto, "verify_password", counting)
+    # Once the fifth fails, the vault is locked and a later guess can't even be read.
+    guesses = (env.area.unlock(OWNER, f"{n:04d}") for n in range(20))
+    results = await asyncio.gather(*guesses, return_exceptions=True)
+    assert all(result is False or isinstance(result, VaultLocked) for result in results)
+    assert len(checked) <= MAX_FAILED_UNLOCKS
 
 
 async def test_wrong_proofs_on_a_pin_change_count_toward_the_vault_lock(env: Env):
@@ -258,8 +328,8 @@ async def test_a_locked_area_leaves_no_trace_in_recall(env: Env):
     env.area.lock()
     results = await env.search("taxes owed", ["conversations", "summaries", "reports"])
     assert results.hits == []
-    read = await env.read(f"surf-conversations:{chat}", "need the total")
-    assert isinstance(read, str) and read.startswith("Nothing found")
+    with pytest.raises(ToolFailed, match="nothing could be opened"):
+        _ = await env.read(f"surf-conversations:{chat}", "need the total")
 
 
 async def test_an_open_area_shows_only_a_placeholder(env: Env):
@@ -284,7 +354,7 @@ async def test_reading_a_private_chat_needs_a_purpose_and_the_operator(env: Env)
         _ = await env.read(ref, "the tax total", conversation_id=asker)
     metadata: dict[str, object] = asked.value.metadata or {}
     # The card is parked in the asking thread and outlives the area being open.
-    assert "Taxes 2026" not in str(metadata[GUARD_KEY])
+    assert "Taxes 2026" not in str(metadata[ONCE_KEY])
     assert metadata["explanation"] == 'Asked from "Budget planning": the tax total'
 
     document = await env.read(ref, "the tax total", approved=True)
@@ -296,8 +366,8 @@ async def test_an_approval_landing_after_relock_reads_nothing(env: Env):
     await env.area.set_pin(OWNER, PIN)
     chat = await _private_material(env)
     env.area.lock()
-    read = await env.read(f"surf-conversations:{chat}", "the total", approved=True)
-    assert isinstance(read, str) and read.startswith("Nothing found")
+    with pytest.raises(ToolFailed, match="nothing could be opened"):
+        _ = await env.read(f"surf-conversations:{chat}", "the total", approved=True)
 
 
 async def test_recall_without_the_area_shows_nothing_private(env: Env):
@@ -313,22 +383,21 @@ async def test_recall_without_the_area_shows_nothing_private(env: Env):
         ),
     )
     assert found.hits == []
-    read = cast(str, await tools["read"].function(ctx, f"surf-conversations:{chat}", "total"))
-    assert read.startswith("Nothing found")
+    with pytest.raises(ToolFailed, match="nothing could be opened"):
+        _ = cast(object, await tools["read"].function(ctx, f"surf-conversations:{chat}", "total"))
 
 
 # --- memory and notifications ------------------------------------------------------------
 
 
-async def test_a_private_chat_asks_before_writing_memory(env: Env):
+async def test_a_private_chat_reads_memory_but_cannot_write_it(env: Env, tmp_path: Path):
     await env.area.set_pin(OWNER, PIN)
     chat = await _private_chat(env, ("q", "a"))
-    with pytest.raises(ApprovalRequired) as asked:
-        _ = await env.remember(chat)
-    assert GUARD_KEY in (asked.value.metadata or {})
-    assert (await env.remember(chat, approved=True)).startswith("Remembered")
     ordinary = await record_conversation(env.platform.store, OWNER, ("q", "a"))
-    assert (await env.remember(ordinary)).startswith("Remembered")
+    scratch = ScratchDirs(tmp_path / "sessions")
+
+    assert not await env.memory_writable(chat, scratch)
+    assert await env.memory_writable(ordinary, scratch)
 
 
 async def test_a_notification_never_names_a_private_chat(env: Env):

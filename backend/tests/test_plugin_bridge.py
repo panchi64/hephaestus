@@ -134,11 +134,15 @@ async def test_a_closed_window_cannot_call():
 
 @pytest.fixture
 def sent(monkeypatch: pytest.MonkeyPatch) -> list[ChatCreate]:
-    """Every chat a window posted, without starting a run."""
+    """Every chat a window posted, without starting a run. Each is checked to be sent as
+    the window's plugin: it reaches the agent as the plugin's, never as the operator's."""
     posted: list[ChatCreate] = []
 
-    async def fake_send(app: FastAPI, body: ChatCreate) -> ChatCreated:
+    async def fake_send(
+        app: FastAPI, body: ChatCreate, *, plugin: str | None = None
+    ) -> ChatCreated:
         del app
+        assert plugin == "board"
         posted.append(body)
         return ChatCreated(run_id="run-1", conversation_id=body.conversation_id or "conv-new")
 

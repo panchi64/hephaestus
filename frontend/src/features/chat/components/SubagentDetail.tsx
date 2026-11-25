@@ -1,8 +1,9 @@
 import { Show, type JSX } from "solid-js";
 import { Button, Row, StatusFlag, Text } from "~/ui";
-import { AllowHostContext } from "../allowHostContext";
+import { AllowHostContext, type AllowHost } from "../allowHostContext";
 import { allowDomain } from "../data/egress";
 import type { Subagent, SubagentStatus } from "../data";
+import { createStickToBottom } from "../stickToBottom";
 import { SubagentApproval } from "./SubagentApproval";
 import { SubagentDesignation } from "./SubagentDesignation";
 import { SubagentTranscript } from "./SubagentTranscript";
@@ -41,6 +42,10 @@ export function SubagentDetail(props: {
   /** Re-read the cards — after a decision the operator just gave this one. */
   onSettled?: () => void;
 }): JSX.Element {
+  const follow = createStickToBottom();
+  const allowHost: AllowHost = async (host) => {
+    await allowDomain(props.subagent.conversationId, host);
+  };
   return (
     <div class="flex h-full min-h-0 flex-col gap-2">
       <div class="flex shrink-0 flex-col gap-1">
@@ -63,30 +68,56 @@ export function SubagentDetail(props: {
             {props.subagent.handle}
           </Text>
         </Row>
-        {/* The brief in full; first thing to read when a sub-agent answered the wrong question. */}
-        <Text variant="micro" tone="dim" class="block break-words">
-          {props.subagent.name} · {props.subagent.task}
-        </Text>
+        {/* The brief in full, the first thing to read when a sub-agent answered the wrong
+            question. Capped, so a long brief can't push the transcript out of the pane. */}
+        <div class="scrollbar-thin max-h-20 overflow-y-auto">
+          <Text variant="micro" tone="dim" class="block break-words">
+            {props.subagent.name} · {props.subagent.task}
+          </Text>
+        </div>
       </div>
 
-      <Show when={props.subagent.status === "blocked"}>
-        <div class="shrink-0">
-          <SubagentApproval
-            subagent={props.subagent}
-            onSettled={() => props.onSettled?.()}
-          />
-        </div>
+      {/* Keyed by run: the panel's requests and picks belong to one run, so another
+          run gets a new panel and never the previous one's cards. */}
+      <Show
+        when={props.subagent.status === "blocked" && props.subagent.runId}
+        keyed
+      >
+        {(runId) => (
+          <div class="shrink-0">
+            <SubagentApproval
+              runId={runId}
+              subagent={props.subagent}
+              onSettled={() => props.onSettled?.()}
+            />
+          </div>
+        )}
       </Show>
 
-      <div class="min-h-0 flex-1 overflow-y-auto">
-        {/* Its commands run in its own thread, so an allowed host applies to that thread. */}
-        <AllowHostContext.Provider
-          value={async (host) => {
-            await allowDomain(props.subagent.conversationId, host);
-          }}
+      <div class="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={follow.ref}
+          onScroll={follow.onScroll}
+          class="scrollbar-thin min-h-0 min-w-0 flex-1 overflow-y-auto"
         >
-          <SubagentTranscript subagent={props.subagent} />
-        </AllowHostContext.Provider>
+          <div ref={follow.contentRef}>
+            {/* Its commands run in its own thread, so an allowed host applies to that thread. */}
+            <AllowHostContext.Provider value={allowHost}>
+              <SubagentTranscript subagent={props.subagent} />
+            </AllowHostContext.Provider>
+          </div>
+        </div>
+        <Show when={!follow.pinned()}>
+          <Button
+            variant="default"
+            size="sm"
+            leading="chevron-down"
+            onClick={follow.jump}
+            class="absolute bottom-2 left-1/2 -translate-x-1/2 bg-surface"
+          >
+            Jump to latest
+          </Button>
+        </Show>
       </div>
     </div>
   );

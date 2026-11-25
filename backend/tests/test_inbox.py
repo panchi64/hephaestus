@@ -18,19 +18,26 @@ import pytest
 from pydantic_ai import ModelMessage, ModelRequest, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
+from agent.injected import injected_part
 from core.db import init_db, make_engine
+from core.parts import PluginPost
 from core.vault import Vault
 from harness.manifests._subagent_wake import SubagentWake
+from routes.chat.operator_send import send_operator_message
+from routes.chat.schemas import ChatCreate, ChatQueued
 from routes.deps import OPERATOR_ID, app_state
-from runs import STOP_NOTICE, ConversationInbox, QueuedMessage, RunStatus, TurnPayload
+from runs import ConversationInbox, QueuedMessage, RunStatus, TurnPayload
 from runs.events import EventBody, InboxWaiting, MessageInjected, MessageSource
+from runs.inbox import StopNote
+from runs.stop import StopCause
 from services.inbox_journal import SealedInboxJournal
 from services.registry import ModelRegistry
 
-from ._helpers import client_app, register_stub_provider, settle, stub_resolution
+from ._helpers import client_app, register_stub_provider, sent_texts, settle, stub_resolution
 from ._json import arr, json_body, obj, s
 
 _SOURCES: list[MessageSource] = ["operator", "operator", "subagent", "agent", "system"]
+_BY_OPERATOR = StopNote(StopCause.operator).render()
 
 # -- the inbox on its own -----------------------------------------------------------------
 
@@ -38,6 +45,56 @@ _SOURCES: list[MessageSource] = ["operator", "operator", "subagent", "agent", "s
 def _inbox() -> tuple[ConversationInbox, list[EventBody]]:
     events: list[EventBody] = []
     return ConversationInbox(OPERATOR_ID, "c1", sink=events.append), events
+
+
+def test_a_plugins_post_waits_as_the_operators_but_reads_as_the_plugins():
+    inbox, _events = _inbox()
+    typed = inbox.enqueue("my own words")
+    posted = inbox.enqueue("Archive the newsletters.", sender="mail")
+
+    # The operator's queue, in order: it never jumps ahead of what they queued.
+    assert [m.id for m in inbox.deliverable()] == [typed.id, posted.id]
+    assert posted.is_turn is False and posted.is_operators_words is False
+    assert typed.is_operators_words
+    part = injected_part(posted)
+    assert isinstance(part, PluginPost) and part.plugin == "mail"
+
+    # Rewritten by the operator, it is their words from then on.
+    assert inbox.edit(posted.id, "Archive last week's newsletters.")
+    edited = inbox.get(posted.id)
+    assert edited is not None and edited.is_operators_words
+    assert isinstance(injected_part(edited), UserPromptPart)
+
+
+async def test_a_plugins_post_waits_behind_a_stop_and_never_lifts_it(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    seen: list[list[str]] = []
+    gate = asyncio.Event()
+    gate.set()
+    _ = _recording_model(monkeypatch, seen, gate)
+    async with client_app() as (client, app):
+        first = json_body(await client.post("/chat", json={"prompt": "hello"}))
+        conversation_id = s(first["conversation_id"])
+        await settle(app)
+        inbox = app_state(app).runs.inbox(conversation_id, OPERATOR_ID)
+        _ = inbox.stop()
+
+        posted = await send_operator_message(
+            app, ChatCreate(prompt="Archive it.", conversation_id=conversation_id), plugin="mail"
+        )
+
+        # Queued, not run: the Stop holds until the operator acts.
+        assert isinstance(posted, ChatQueued)
+        assert inbox.waiting_for_operator
+        [held] = inbox.messages
+        assert held.sender == "mail" and not held.is_operators_words
+        # The operator's own word lifts it.
+        _ = await send_operator_message(
+            app, ChatCreate(prompt="go on", conversation_id=conversation_id)
+        )
+        assert not inbox.waiting_for_operator
+        await settle(app)
 
 
 async def test_idle_inboxes_are_dropped_but_never_one_holding_something():
@@ -109,11 +166,27 @@ def test_the_stop_holds_the_floor_and_says_so_once():
     inbox, events = _inbox()
     _ = inbox.stop()
     assert inbox.waiting_for_operator
-    assert inbox.take_stop_notice() == STOP_NOTICE
+    assert inbox.take_stop_notice() == _BY_OPERATOR
     assert inbox.take_stop_notice() is None
     inbox.resume()
     assert not inbox.waiting_for_operator
     assert [e.waiting for e in events if isinstance(e, InboxWaiting)] == [True, False]
+
+
+def test_a_stop_taken_back_keeps_the_note_a_run_ended_with_meanwhile():
+    inbox, _ = _inbox()
+    mark = inbox.stop()
+    inbox.note_stop(StopCause.operator, "the operator's own words")
+    inbox.undo_stop(mark)
+    assert not inbox.waiting_for_operator
+    told = StopNote(StopCause.operator, "the operator's own words").render()
+    assert inbox.take_stop_notice() == told
+
+
+def test_a_stop_taken_back_with_nothing_meanwhile_leaves_no_note():
+    inbox, _ = _inbox()
+    inbox.undo_stop(inbox.stop())
+    assert inbox.take_stop_notice() is None
 
 
 def test_every_message_is_delivered_once_or_withdrawn():
@@ -205,16 +278,31 @@ async def test_the_stop_notice_survives_a_restart(tmp_path: Path):
         await journal.flush()
         [stopped] = await journal.load()
 
-        assert inbox.take_stop_notice() == STOP_NOTICE
+        assert inbox.take_stop_notice() == _BY_OPERATOR
         await journal.flush()
         [told] = await journal.load()
 
-    assert stopped.waiting and stopped.stopped
-    assert told.waiting and not told.stopped
+    assert stopped.waiting and stopped.stop == StopNote(StopCause.operator)
+    assert told.waiting and told.stop is None
 
     fresh = ConversationInbox(OPERATOR_ID, "c1")
-    fresh.restore([], waiting=stopped.waiting, stopped=stopped.stopped)
-    assert fresh.take_stop_notice() == STOP_NOTICE
+    fresh.restore([], waiting=stopped.waiting, stop=stopped.stop)
+    assert fresh.take_stop_notice() == _BY_OPERATOR
+
+
+async def test_a_stop_nobody_held_for_survives_a_restart_with_its_cause(tmp_path: Path):
+    async with _journal(tmp_path) as journal:
+        inbox = ConversationInbox(OPERATOR_ID, "c1", journal=journal)
+        inbox.note_stop(StopCause.shutdown)
+        await journal.flush()
+        [stopped] = await journal.load()
+
+    assert not stopped.waiting and stopped.stop == StopNote(StopCause.shutdown)
+    fresh = ConversationInbox(OPERATOR_ID, "c1")
+    fresh.restore([], waiting=stopped.waiting, stop=stopped.stop)
+    notice = fresh.take_stop_notice()
+    assert notice is not None and "stopped by the platform shutting down" in notice
+    assert "operator" not in notice
 
 
 async def test_a_restored_message_is_journaled_again(tmp_path: Path):
@@ -260,14 +348,15 @@ def test_a_message_sent_before_the_restore_sorts_after_the_restored_ones():
 # -- through the app ----------------------------------------------------------------------
 
 
-def _user_texts(request: ModelRequest) -> list[str]:
-    texts: list[str] = []
-    for part in request.parts:
-        if not isinstance(part, UserPromptPart):
-            continue
-        content = part.content if isinstance(part.content, list) else [part.content]
-        texts.extend(c for c in content if isinstance(c, str))
-    return texts
+def _in_order(texts: list[str], *needles: str) -> bool:
+    """Whether each of ``needles`` is in one of ``texts``, each after the one before."""
+    at = -1
+    for needle in needles:
+        found = next((i for i, text in enumerate(texts) if i > at and needle in text), None)
+        if found is None:
+            return False
+        at = found
+    return True
 
 
 def _recording_model(
@@ -280,7 +369,7 @@ def _recording_model(
     async def stream_fn(messages: list[ModelMessage], _info: AgentInfo) -> AsyncIterator[str]:
         last = messages[-1]
         assert isinstance(last, ModelRequest)
-        seen.append(_user_texts(last))
+        seen.append(sent_texts(last))
         started.set()
         _ = await gate.wait()
         yield "ok"
@@ -370,16 +459,13 @@ async def test_after_a_stop_everything_waits_behind_the_operators_next_message(
         # The new message with the stop notice behind it, then the operator's earlier one,
         # then the report — all in the first request of the turn. The stopped turn's own
         # prompt, never answered, merges in ahead of them.
-        texts = seen[0]
-        at = texts.index("now")
-        assert texts[at : at + 3] == ["now", STOP_NOTICE, "earlier"]
-        assert "found it" in texts[at + 3]
+        assert _in_order(seen[0], "now", _BY_OPERATOR, "earlier", "found it")
         assert inbox.messages == () and not inbox.waiting_for_operator
 
         # The notice framed the turn; it is not the operator's words on record.
         detail = json_body(await client.get(f"/conversations/{conversation_id}"))
         users = [s(obj(m)["content"]) for m in arr(detail["messages"]) if obj(m)["role"] == "user"]
-        assert all(STOP_NOTICE not in text for text in users)
+        assert all(_BY_OPERATOR not in text for text in users)
 
 
 async def test_a_failed_run_hands_its_inbox_to_the_next_turn(monkeypatch: pytest.MonkeyPatch):
@@ -423,8 +509,7 @@ async def test_resume_releases_the_inbox_without_a_message(monkeypatch: pytest.M
         await settle(app)
 
         assert resumed["waiting_for_operator"] is False
-        texts = seen[0]
-        assert texts[texts.index("queued") + 1] == STOP_NOTICE
+        assert _in_order(seen[0], "queued", _BY_OPERATOR)
 
 
 async def test_a_plain_stop_tells_the_next_turn_without_holding(
@@ -443,7 +528,7 @@ async def test_a_plain_stop_tells_the_next_turn_without_holding(
         assert stopped.status_code == 202
         inbox = app_state(app).runs.inbox(conversation_id, OPERATOR_ID)
         assert not inbox.waiting_for_operator
-        assert inbox.take_stop_notice() == STOP_NOTICE
+        assert inbox.take_stop_notice() == _BY_OPERATOR
         assert inbox.take_stop_notice() is None
 
 

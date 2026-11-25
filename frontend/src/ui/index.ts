@@ -143,6 +143,11 @@ export {
 } from "./components/ScrollFade";
 export { ListRow, type ListRowProps } from "./components/ListRow";
 export {
+  RailIconButton,
+  RAIL_ICON_BUTTON_CLASS,
+  type RailIconButtonProps,
+} from "./components/RailIconButton";
+export {
   RailRow,
   RailTag,
   type RailRowProps,
@@ -169,16 +174,13 @@ export {
 export { Input, type InputProps } from "./components/Input";
 export { PathInput, type PathInputProps } from "./components/PathInput";
 export { Textarea, type TextareaProps } from "./components/Textarea";
-export {
-  ExternalLink,
-  type ExternalLinkProps,
-} from "./components/ExternalLink";
 export { Composer } from "./components/composer/Composer";
 export type {
   ComposerProps,
   ComposerAttachmentsApi,
   ComposerMenuApi,
   ComposerRecallApi,
+  PickMode,
 } from "./components/composer/types";
 export { moveDraft, saveDraft } from "./components/composer/composerDraft";
 export {

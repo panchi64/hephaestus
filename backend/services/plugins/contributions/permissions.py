@@ -44,5 +44,5 @@ class Permissions(TypedContribution[BridgePermission]):
 
 
 PERMISSIONS = CONTRIBUTIONS.register(
-    Permissions("permissions", "Window permissions", BridgePermission, trust="inert")
+    Permissions("permissions", "Window permissions", BridgePermission)
 )

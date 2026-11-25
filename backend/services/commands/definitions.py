@@ -30,6 +30,7 @@ from pydantic_ai_harness.repo_context import RepoContext
 from core.exceptions import CommandValidationError
 from core.frontmatter import FrontmatterError, split_frontmatter
 from core.text import clip
+from services.home.within import files_within, read_within
 
 from .authoring import (
     ARGUMENT_HINT_MAX_CHARS,
@@ -55,6 +56,9 @@ ASSET_ROOTS: tuple[str, ...] = tuple(RepoContext.asset_roots)
 #: — a project that put ``standup.md`` straight in here meant a command by it.
 FLAT_ROOT = ".commands"
 
+#: Room for the longest body a command keeps, frontmatter, and four bytes a character.
+COMMAND_FILE_MAX_BYTES = 4 * (BODY_MAX_CHARS + 4_000)
+
 #: Where a project-declared command is offered: the threads that work in the project's
 #: files the command came from.
 PROJECT_WORKSPACES: tuple[str, ...] = ("checkout", "worktree")
@@ -76,27 +80,34 @@ def project_specs(root: Path) -> tuple[CommandSpec, ...]:
     only has to be decided and stable — ``command_files`` sorts, so it is both.
     """
     specs: dict[str, CommandSpec] = {}
-    for path in command_files(root):
+    for rel in command_files(root):
         try:
-            spec = parse_command_file(path.read_text(encoding="utf-8"), name=path.stem)
+            found = read_within(root, rel, limit=COMMAND_FILE_MAX_BYTES)
+            if found is None:
+                continue
+            spec = parse_command_file(found[0].decode("utf-8"), name=Path(rel).stem)
         except (CommandFileError, OSError, UnicodeDecodeError) as exc:
-            logger.info("commands: skipped command file %s (%s)", path, exc)
+            logger.info("commands: skipped command file %s (%s)", rel, exc)
             continue
         _ = specs.setdefault(spec.name, spec)
     return tuple(specs.values())
 
 
-def command_files(root: Path) -> list[Path]:
-    """The command definition files under a project root, deduplicated and ordered.
+def command_files(root: Path) -> list[str]:
+    """The command definition files under a project root, by path within it, sorted so two
+    checkouts of one repository produce the same menu in the same order.
 
-    Sorted by path rather than left in scan order, so two checkouts of one repository
-    produce the same menu in the same order.
+    The project is writable by the agent, so nothing on the way is followed through a link:
+    a command file linked to one of the operator's own files would put its text in the
+    `/` menu and in the prompt.
     """
-    found: set[Path] = set()
-    for directory in [*(root / name / "commands" for name in ASSET_ROOTS), root / FLAT_ROOT]:
-        if directory.is_dir():
-            found.update(path.resolve() for path in directory.glob("*.md") if path.is_file())
-    return sorted(found)
+    folders = [*(f"{name}/commands" for name in ASSET_ROOTS), FLAT_ROOT]
+    return sorted(
+        f"{folder}/{name}"
+        for folder in folders
+        for name in files_within(root, folder)
+        if name.endswith(".md")
+    )
 
 
 def parse_command_file(text: str, *, name: str) -> CommandSpec:

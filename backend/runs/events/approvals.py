@@ -18,16 +18,12 @@ class ApprovalRequired(Body):
     args: dict[str, object] = Field(default_factory=dict)
     summary: str
     # Plain-language effect so the operator needn't read raw arguments; set when the tool
-    # supplies one (host execution requires it). Additive to v1.
+    # supplies one. Additive to v1.
     explanation: str | None = None
-    # Why this call always asks: set for a guarded, once-only call, so a client offers no
-    # standing approval. Additive to v1.
+    # Why this call always asks: set for a once-only call, so a client offers no standing
+    # approval. Additive to v1.
     guard: str | None = None
-    # Why a host command is about to run with no fence in force (disabled by the operator
-    # or unbuildable). Additive to v1.
-    unconfined: str | None = None
-    # Why the Auto level parked this call, as a clause ("it runs on the host", "the VM is
-    # unavailable"). Additive to v1.
+    # Why the level asked, as a clause ("it changes your calendar"). Additive to v1.
     auto_reason: str | None = None
 
 
@@ -54,6 +50,9 @@ class QuestionOption(Body):
 class QuestionSpec(Body):
     """One question the operator is being asked."""
 
+    #: Short label naming the question; the tool's result is keyed by it. Empty on a
+    #: question from before the tool carried one.
+    header: str = ""
     question: str
     options: list[QuestionOption] = Field(default_factory=list)
     multi_select: bool = False

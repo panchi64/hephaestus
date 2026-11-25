@@ -11,7 +11,7 @@ from pydantic import JsonValue
 
 from core.exceptions import InvalidInputError, NotFoundError
 from core.serde import parse_json
-from services.tool_sensitivity import Sensitivity
+from services.exits import Reach
 
 from ..calls import argument_problem, plugin_secrets
 from ..manifest import PluginManifest, PluginTool
@@ -35,7 +35,7 @@ async def _resolve(call: BridgeCall) -> tuple[PluginManifest, PluginTool]:
 
 async def _asks(call: BridgeCall) -> Confirmation | None:
     _manifest, tool = await _resolve(call)
-    if tool.sensitivity is not Sensitivity.EXTERNAL_EFFECT:
+    if tool.reach is not Reach.EXIT:
         return None
     return Confirmation(summary=f"run its {tool.name} tool", grant=f"tools.call:{tool.name}")
 

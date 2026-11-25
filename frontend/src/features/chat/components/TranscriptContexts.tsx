@@ -10,9 +10,11 @@ export function TranscriptContexts(props: {
   screenshots: Accessor<Map<string, ToolImage>>;
   children: JSX.Element;
 }): JSX.Element {
+  const sending = () => props.sending();
+  const screenshots = () => props.screenshots();
   return (
-    <TurnLockContext.Provider value={props.sending}>
-      <ScreenshotContext.Provider value={props.screenshots}>
+    <TurnLockContext.Provider value={sending}>
+      <ScreenshotContext.Provider value={screenshots}>
         {props.children}
       </ScreenshotContext.Provider>
     </TurnLockContext.Provider>

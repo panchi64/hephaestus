@@ -14,6 +14,7 @@ from pydantic_ai import AbstractToolset
 from agent.engine import recompose_turn
 from agent.recompose import ParkedFacts, Recomposed, RecomposeError
 from agent.summarize import AutoCompactPolicy, resolve_auto_compact_policy
+from core import parts
 from core.container import ServiceContainer
 from routes import deps
 from routes.chat.schemas import ChatCreated
@@ -152,8 +153,12 @@ async def submit_turn(
     file_refs: list[str] | None = None,
     command: Invocation | None = None,
     ephemeral: bool = False,
+    plugin: str | None = None,
 ) -> ChatCreated:
     """Gather this route's resources from the `Request` and hand off to `compose_turn`.
+
+    ``plugin`` names the plugin window that posted ``prompt``, which the operator allowed
+    but may not have read: the turn opens on its post, not on the operator's words.
 
     Async only because the enabled-tool policy is a persisted read. `compose_turn` stays
     synchronous, so submit is one uninterrupted step after the caller's conversation mutation."""
@@ -195,6 +200,9 @@ async def submit_turn(
         inactivity_timeout_s=await get_inactivity_timeout(
             deps.settings_store(request), OPERATOR_ID
         ),
+        prompt_part=parts.plugin_post(plugin, prompt) if plugin and prompt else None,
+        # An address in a plugin's post was never seen by the operator.
+        operator_prompt=plugin is None,
     )
 
 

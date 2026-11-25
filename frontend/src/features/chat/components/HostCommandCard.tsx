@@ -1,7 +1,6 @@
 import { For, Show, createSignal, type JSX } from "solid-js";
 import { ActionButtons, ActionFrame, Row, Stack, Text } from "~/ui";
 import { duration } from "~/lib/format";
-import { grantKey, type GrantWidth } from "../commandScope";
 import type { ApprovalDecision, HostCommand, HostCommandPhase } from "../model";
 import { AutoReason, CautionsAndGrant } from "./ApprovalCautions";
 import { CommandBoundary, FenceNote } from "./CommandBoundary";
@@ -53,10 +52,6 @@ export function HostCommandCard(props: {
     pending().every((c) => c.toolCallId in d);
   const allDecided = () => isComplete(decisions());
 
-  // The backend scopes a grant to the command, not the tool.
-  const keyOf = (command: HostCommand) =>
-    grantKey(command.name, command.command, command.toolCallId);
-
   async function decide(toolCallId: string, approved: boolean): Promise<void> {
     if (submitting()) return;
     const asked = props.commands.find((c) => c.toolCallId === toolCallId);
@@ -64,7 +59,7 @@ export function HostCommandCard(props: {
       ...decisions(),
       [toolCallId]: {
         approved,
-        scope: asked ? grant.scope(keyOf(asked), approved) : ("once" as const),
+        scope: asked ? grant.scope(asked.name, approved) : ("once" as const),
       },
     };
     setDecisions(next);
@@ -98,8 +93,8 @@ export function HostCommandCard(props: {
             held={command.toolCallId in decisions() && !allDecided()}
             submitting={submitting()}
             open={props.open}
-            sessionWidth={grant.widthOf(keyOf(command))}
-            onToggleSession={(v) => grant.set(keyOf(command), v)}
+            session={grant.isAllowed(command.name)}
+            onToggleSession={(v) => grant.set(command.name, v)}
             onDecide={decide}
           />
         )}
@@ -118,10 +113,10 @@ function Terminal(props: {
   submitting?: boolean;
   /** When defined, controls the runtime-output collapse; defaults to expanded. */
   open?: boolean;
-  /** How far approving this command also grants it for the rest of the conversation —
-   *  nothing, this command, or everything the tool runs. */
-  sessionWidth?: GrantWidth;
-  onToggleSession?: (width: GrantWidth) => void;
+  /** Whether approving this command also grants its tool for the rest of the
+   *  conversation. */
+  session?: boolean;
+  onToggleSession?: (allow: boolean) => void;
   onDecide: (toolCallId: string, approved: boolean) => void;
 }): JSX.Element {
   const c = () => props.command;
@@ -185,9 +180,7 @@ function Terminal(props: {
                 (see `decide`). A guarded call offers none. */}
             <CautionsAndGrant
               cautions={c()}
-              command={c().command}
-              toolName={c().name}
-              width={props.sessionWidth}
+              checked={props.session ?? false}
               disabled={props.submitting}
               onChange={(v) => props.onToggleSession?.(v)}
             />

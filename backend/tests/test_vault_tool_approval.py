@@ -11,9 +11,11 @@ from agent import ParkedTurn, build_chat_orchestrator, build_resume_orchestrator
 from core.container import ServiceContainer
 from core.db import init_db, make_engine
 from core.vault import Vault
-from runs import ApprovalRequired, Run, RunRegistry, RunStatus, ToolCompleted
+from runs import ApprovalRequired, Run, RunRegistry, RunStatus, ToolCompleted, ToolFailed
 from services.secret_vault import SecretVaultService
 from tools.vault import vault_toolset
+
+from ._helpers import bodies_of
 
 OWNER = "operator"
 PASSPHRASE = "vault-passphrase"
@@ -74,23 +76,27 @@ def _results(run: Run) -> list[str]:
     return [str(e.body.result) for e in run.stream.replay() if isinstance(e.body, ToolCompleted)]
 
 
+def _failures(run: Run) -> list[str]:
+    return [body.error for body in bodies_of(run, ToolFailed)]
+
+
 async def test_every_vault_tool_is_statically_approval_gated():
     # The marking is a property of the toolset itself — no run, no deps, no condition.
     tools = vault_toolset().tools
-    assert set(tools) == {"list_entries", "get_entry"}
+    assert set(tools) == {"get"}
     assert all(tool.requires_approval for tool in tools.values())
 
 
 async def test_listing_the_vault_parks_the_run(tmp_path: Path):
     service = await _service(tmp_path)
-    run = await _run_tool(RunRegistry(), service, "list_entries")
+    run = await _run_tool(RunRegistry(), service, "get")
 
     assert run.status is RunStatus.awaiting_input
     assert "approval.required" in _types(run)
     assert "tool.completed" not in _types(run)  # requested, never executed
 
     approval = next(e.body for e in run.stream.replay() if isinstance(e.body, ApprovalRequired))
-    assert "list_entries" in approval.name
+    assert "get" in approval.name
     # The operator judges the request itself: the model's stated reason rides along.
     assert "reason" in approval.args
 
@@ -98,20 +104,21 @@ async def test_listing_the_vault_parks_the_run(tmp_path: Path):
 async def test_reading_a_credential_parks_and_only_yields_it_once_approved(tmp_path: Path):
     service = await _service(tmp_path)
     reg = RunRegistry()
-    run = await _run_tool(reg, service, "get_entry")
+    run = await _run_tool(reg, service, "get")
 
     assert run.status is RunStatus.awaiting_input
     await _resume(reg, run, service, ToolApproved())
     assert run.status is RunStatus.done
-    # TestModel invents the id, so the read comes back "no such entry" — the point is that
-    # the tool body only ever ran on the far side of the approval, and reached the service.
-    assert any("No vault entry" in result for result in _results(run))
+    # TestModel leaves the optional id unset, so the call lists the vault — the point is
+    # that the tool body only ever ran on the far side of the approval, and reached the
+    # service.
+    assert any("Production DB" in result for result in _results(run))
 
 
 async def test_a_denied_vault_read_never_touches_the_service(tmp_path: Path):
     service = await _service(tmp_path)
     reg = RunRegistry()
-    run = await _run_tool(reg, service, "list_entries")
+    run = await _run_tool(reg, service, "get")
 
     await _resume(reg, run, service, ToolDenied(message="no"))
     assert run.status is RunStatus.done
@@ -121,19 +128,22 @@ async def test_a_denied_vault_read_never_touches_the_service(tmp_path: Path):
 
 async def test_without_the_capability_the_tools_report_it_absent():
     reg = RunRegistry()
-    run = await _run_tool(reg, None, "list_entries")
+    run = await _run_tool(reg, None, "get")
 
     await _resume(reg, run, None, ToolApproved())
-    assert any("not available" in result for result in _results(run))
+    [failure] = _failures(run)
+    assert failure.startswith("error[unavailable]: the password vault is unavailable")
 
 
 async def test_an_approved_read_still_meets_the_vaults_own_lock(tmp_path: Path):
     service = await _service(tmp_path)
     service.lock(OWNER)
     reg = RunRegistry()
-    run = await _run_tool(reg, service, "list_entries")
+    run = await _run_tool(reg, service, "get")
 
     await _resume(reg, run, service, ToolApproved())
     # Approval is not a key: the operator's lock still stands behind it.
-    assert any("locked" in result for result in _results(run))
+    [failure] = _failures(run)
+    assert failure.startswith("error[unavailable]: the password vault is locked")
+    assert "Production DB" not in failure
     assert all("Production DB" not in result for result in _results(run))

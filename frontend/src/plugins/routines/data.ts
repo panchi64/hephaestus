@@ -1,4 +1,5 @@
 import { createResource, createSignal, type Resource } from "solid-js";
+import type { DraftRow } from "~/features/library";
 import { api, isApiError } from "~/lib/api";
 import { apiUrl } from "~/lib/config";
 import type {
@@ -161,6 +162,35 @@ export async function approveTask(id: string): Promise<ScheduledTask> {
   const dto = await api.post<TaskOut>(`/tasks/${id}/approve`);
   refreshTasks();
   return toTask(dto);
+}
+
+const [draftTick, setDraftTick] = createSignal(0);
+
+/** Routines Talos wrote in `~/drafts/routines`. */
+export function useRoutineDrafts(): Resource<DraftRow[]> {
+  const [data] = createResource(draftTick, () =>
+    api.get<DraftRow[]>("/tasks/drafts"),
+  );
+  return data;
+}
+
+/** Publish what Talos drafted as an approved routine. */
+export async function publishRoutineDraft(
+  name: string,
+  digest: string,
+): Promise<ScheduledTask> {
+  const dto = await api.post<TaskOut>(
+    `/tasks/drafts/${encodeURIComponent(name)}/publish`,
+    { digest },
+  );
+  setDraftTick((n) => n + 1);
+  refreshTasks();
+  return toTask(dto);
+}
+
+export async function discardRoutineDraft(name: string): Promise<void> {
+  await api.del(`/tasks/drafts/${encodeURIComponent(name)}`);
+  setDraftTick((n) => n + 1);
 }
 
 /** Read a natural-language phrase into a schedule and its next fire times.

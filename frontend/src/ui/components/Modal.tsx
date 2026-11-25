@@ -34,7 +34,7 @@ export function Modal(props: ModalProps): JSX.Element {
       <Portal>
         <div
           class="heph-fade-in fixed inset-0 z-50 flex items-center justify-center bg-bg/70 p-4 backdrop-blur-[2px]"
-          onClick={local.onClose}
+          onClick={() => local.onClose()}
         >
           {/* Overlay: smoothed corners, `shadow-2` (which carries its own
               hairline ring), and the eased rise of the human register (§8).
@@ -56,7 +56,7 @@ export function Modal(props: ModalProps): JSX.Element {
                 </Text>
                 <button
                   type="button"
-                  onClick={local.onClose}
+                  onClick={() => local.onClose()}
                   aria-label="Close"
                   class="text-dim transition-colors hover:text-bright"
                 >
@@ -66,7 +66,7 @@ export function Modal(props: ModalProps): JSX.Element {
             </Show>
             <div
               class={cx(
-                "min-h-0 flex-1 overflow-auto",
+                "scrollbar-thin min-h-0 flex-1 overflow-auto",
                 local.padded !== false && "p-4",
               )}
             >

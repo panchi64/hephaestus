@@ -7,7 +7,7 @@ A plugin is a self-contained feature: a name, some metadata, and a list of **con
 | Lives in | `backend/plugins/<name>/` (+ `frontend/src/plugins/<name>/`) | an encrypted bundle row, written by the agent or imported |
 | Runs | in-process, as a `FeatureManifest` with `plugin=PluginInfo(...)` | tools in a VM per call; windows in a sandboxed iframe |
 | Declares contributions | as Python objects on `FeatureRuntime.contributions` | in `plugin.yaml` and its files |
-| Switched on/off | the Plugins screen (`PUT /plugins/builtin/{name}`) | publishing, or automatically when inert |
+| Switched on/off | the Plugins screen (`PUT /plugins/builtin/{name}`) | publishing a draft from `~/drafts/plugins`, and unpublishing |
 
 Mail, Routines and Discord are built-ins. Nothing outside `backend/plugins/` imports a built-in, and no built-in imports another; `tests/test_builtin_plugins.py` enforces it.
 
@@ -19,20 +19,19 @@ A type declares:
 
 - `key`, its `plugin.yaml` key and the label the Plugins screen groups items under;
 - `tiers`, whether sandboxed plugins may use it or only built-ins;
-- `trust`: `inert` types only show the operator something, `privileged` types can act. A sandboxed plugin whose every contribution is inert, with no requirements, egress or secrets, goes live as soon as it is written (`PluginStore.publish_if_inert`), unless the operator switched it off. Anything else waits for the operator to publish it;
 - `parse` for sandboxed bundles, `describe` for the Plugins screen, and `start`/`stop` for what switching a built-in on and off does.
 
-| Key | Tiers | Trust | What it adds |
-|---|---|---|---|
-| `tools` | both | privileged | Python tools, each call run in the plugin's VM |
-| `agents` | both | privileged | agent definitions from `agents/<name>.md` |
-| `skills` | both | privileged | skill bundles from `skills/<name>/SKILL.md` |
-| `routines` | both | privileged | routine templates (registered by the Routines plugin) |
-| `windows` | both | inert | pages under `ui/` that open in a floating window |
-| `permissions` | both | inert | which bridge methods those windows may call |
-| `background` | built-in | privileged | a loop started and stopped with the plugin |
-| `alert_channels` | built-in | privileged | an out-of-band notification channel (email) |
-| `channels` | built-in | privileged | a messaging platform (Discord) on the channel hub |
+| Key | Tiers | What it adds |
+|---|---|---|
+| `tools` | both | Python tools, each call run in the plugin's VM |
+| `agents` | both | agent definitions from `agents/<name>.md` |
+| `skills` | both | skill bundles from `skills/<name>/SKILL.md` |
+| `routines` | both | routine templates (registered by the Routines plugin) |
+| `windows` | both | pages under `ui/` that open in a floating window |
+| `permissions` | both | which bridge methods those windows may call |
+| `background` | built-in | a loop started and stopped with the plugin |
+| `alert_channels` | built-in | an out-of-band notification channel (email) |
+| `channels` | built-in | a messaging platform (Discord) on the channel hub |
 
 ### Adding a contribution type
 
@@ -45,7 +44,7 @@ The test in `tests/test_builtin_plugins.py` registers a fake type and drives it 
 
 ## Built-in plugins
 
-`harness/discovery.py` walks `backend/plugins/*` beside the core manifests; every manifest there must set `plugin`, and no core manifest may. A built-in declares into core's tables through its manifest (`tool_sensitivity`, `projections`, `personal_categories`, `credentials`, `run_kinds`, `out_of_band_kinds`, `platform_sources`), so core never names it.
+`harness/discovery.py` walks `backend/plugins/*` beside the core manifests; every manifest there must set `plugin`, and no core manifest may. A built-in declares into core's tables through its manifest (`tool_reach`, `projections`, `personal_categories`, `credentials`, `run_kinds`, `out_of_band_kinds`, `platform_sources`), so core never names it.
 
 Switching one off (`harness/builtin_plugins.py`) makes it idle, not unloaded: its routes return 404, its toolsets and prompt providers go quiet, and each contribution's `stop` runs. Its services stay built so a parked run can still resume. The switch is stored in `SettingsStore` under `plugins.builtin.<name>.enabled`.
 
@@ -82,7 +81,7 @@ The agent opens a window with `plugins_open_window`, which emits `plugin.window_
 
 ## The bridge
 
-The page loads `__bridge.js` (`services/plugins/ui_bridge.js`), which defines `window.odysseus`. On each frame load the host hands the page one `MessagePort` and every call goes over it. The host broker (`frontend/src/app/plugin-windows/bridge/`) validates each request, rate-limits it, answers client-side methods itself (`window.close`, `chat.open`), and forwards the rest to `POST /plugins/bridge/{method}`.
+The page loads `__bridge.js` (`services/plugins/ui_bridge.js`), which defines `window.hephaestus`. On each frame load the host hands the page one `MessagePort` and every call goes over it. The host broker (`frontend/src/app/plugin-windows/bridge/`) validates each request, rate-limits it, answers client-side methods itself (`window.close`, `chat.open`), and forwards the rest to `POST /plugins/bridge/{method}`.
 
 The route reads the plugin from the bridge token, checks that the plugin declared the method's permission, rate-limits per plugin and method, and asks the capability whether the operator must confirm. A confirmed call comes back as `outcome: confirm` with an id. Its parameters are parked server-side, so the operator confirms exactly what was asked, and the id is good once, for that window, for five minutes. Answering it needs the operator's own session (`require_operator`): anyone who can open a window holds its bridge token, an API token included. "Always allow" is stored with the digest of the plugin version it was given to, so rewritten code asks again, and is deleted with the plugin.
 
@@ -102,7 +101,7 @@ Storage is sealed per plugin: a key is at most 128 characters, a value at most 6
 1. Add a module in `services/plugins/bridge/` whose handlers take a `BridgeCall` and return JSON, and register a `BridgeCapability(method, permission, handler, asks=…)`. A new permission name is declared by registering it.
 2. `asks` returns a `Confirmation(summary, grant)` when the operator must say yes. `summary` completes "<window> wants to …"; `grant` is what "always allow" remembers.
 3. A method the frontend answers itself goes in the broker's `CLIENT_METHODS` instead, with its permission declared in `services/plugins/bridge/client.py` (`BRIDGE.declare_permission`). Nothing on the frontend changes for a backend method.
-4. Add the method to the `plugins_write` docstring so the agent knows it exists, and add a test in `tests/test_plugin_bridge.py`.
+4. Add the method to the windows paragraph of `backend/skills/build-a-plugin/SKILL.md` so the agent knows it exists, and add a test in `tests/test_plugin_bridge.py`.
 
 ## Messaging channels
 

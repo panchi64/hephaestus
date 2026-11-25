@@ -34,7 +34,7 @@ function ImageThumb(props: {
   return (
     <button
       type="button"
-      onClick={props.onOpen}
+      onClick={() => props.onOpen()}
       aria-label={`View ${props.name}`}
       class="relative block cursor-pointer"
     >

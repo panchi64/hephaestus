@@ -147,7 +147,12 @@ export interface RunMetrics extends Base {
 }
 /** Which bound stopped a blocked run. */
 export type RunEndCode =
-  "inactivity" | "first_token" | "loop" | "context_overflow" | "turn_limit";
+  | "inactivity"
+  | "first_token"
+  | "loop"
+  | "context_overflow"
+  | "turn_limit"
+  | "retries";
 export interface RunEnded extends Base {
   type: "run.ended";
   outcome: "done" | "blocked" | "cancelled";
@@ -233,6 +238,7 @@ export interface ToolCompleted extends Base, Nestable {
   result: unknown;
   /** The result split into typed parts; `result` stays the raw payload. */
   result_parts?: ContentPartWire[] | null;
+  diff?: string | null;
   /** Images the call handed back for the model to look at — a screenshot. Base64,
    *  media type alongside; the renderer adds the data-URI scheme. */
   images?: ToolImage[];
@@ -248,6 +254,11 @@ export interface ToolFailed extends Base, Nestable {
   error: string;
   /** The failure is the platform's own fault. Absent from older backends. */
   platform?: boolean;
+  /** The operator or the permission level refused the call; `error` is what the model
+   *  was told. Absent from older backends. */
+  denied?: boolean;
+  /** With `denied`: the operator sent the call back for a revised attempt. */
+  revised?: boolean;
 }
 
 // --- Traces ----------------------------------------------------------------
@@ -488,10 +499,7 @@ export interface ApprovalRequired extends Base {
   /** Why this call always asks. Set, it is once-only: no standing approval is offered.
    *  Absent from an older backend. */
   guard?: string | null;
-  /** Set on a host command about to run with no fence in force, saying why. */
-  unconfined?: string | null;
-  /** Why the Auto level parked this call, as a clause ("it runs on the host", "the VM is
-   *  unavailable"). Absent at other levels. */
+  /** Why the level asked, as a clause ("it changes your calendar"). */
   auto_reason?: string | null;
 }
 /** The operator settled a parked approval. A replay carries the card's `approval.required`
@@ -509,6 +517,8 @@ export interface QuestionOption {
 /** `multi_select` says whether several `options` may be chosen together; writing an
  *  answer instead is always allowed. */
 export interface QuestionSpec {
+  /** Short label naming the question; empty on a question asked before it had one. */
+  header?: string;
   question: string;
   options: QuestionOption[];
   multi_select: boolean;
@@ -650,6 +660,8 @@ export interface LimitNotice extends Base {
     | "search"
     /** The agent's own request cap was reached; the work so far is partial. */
     | "turn_limit"
+    /** A tool kept failing past its retry budget, which stopped the turn. */
+    | "retries"
     /** Not a stop: the turn carried on past a bound by itself (auto-continue). */
     | "continue";
   message: string;

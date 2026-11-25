@@ -84,7 +84,7 @@ async def get_runtime(request: Request) -> Runtime:
     catalog = assembled_catalog(request)
     return Runtime(
         version=get_settings().version,
-        pydantic_ai=version("pydantic-ai"),
+        pydantic_ai=version("pydantic-ai-slim"),
         pydantic_ai_harness=version("pydantic-ai-harness"),
         python=platform.python_version(),
         roles=roles,

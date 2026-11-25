@@ -1,4 +1,11 @@
-import { createEffect, createSignal, For, onCleanup, type JSX } from "solid-js";
+import {
+  createEffect,
+  createSignal,
+  For,
+  onCleanup,
+  untrack,
+  type JSX,
+} from "solid-js";
 import { Text } from "~/ui";
 import { AnswerText } from "~/features/chat/components/AnswerText";
 
@@ -17,7 +24,9 @@ function SpokenParagraph(props: {
   ready: boolean;
   onDone: () => void;
 }): JSX.Element {
-  const [shown, setShown] = createSignal(reducedMotion() ? props.text : "");
+  const [shown, setShown] = createSignal(
+    reducedMotion() ? untrack(() => props.text) : "",
+  );
   let timer: ReturnType<typeof setInterval> | null = null;
   onCleanup(() => {
     if (timer !== null) clearInterval(timer);

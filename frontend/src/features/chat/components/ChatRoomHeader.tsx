@@ -115,7 +115,7 @@ export function ChatRoomHeader(props: ChatRoomHeaderProps): JSX.Element {
         <Show when={props.workspaceHint()}>
           {(hint) => (
             <span class="flex min-w-0 items-center gap-2">
-              <Icon name="library" size={12} class="shrink-0 text-dim" />
+              <Icon name="library" size={12} class="shrink-0 text-mark" />
               <Text variant="micro" tone="dim" class="min-w-0 truncate">
                 {hint()}
               </Text>
@@ -142,7 +142,7 @@ export function ChatRoomHeader(props: ChatRoomHeaderProps): JSX.Element {
               onClick={() => props.viewport.toggleSurface("diff")}
               aria-label={`Review ${count()} file${count() === 1 ? "" : "s"} this conversation changed in your projects`}
             >
-              {count()} CHANGED
+              {count()} changed
             </Button>
           )}
         </Show>
@@ -152,9 +152,12 @@ export function ChatRoomHeader(props: ChatRoomHeaderProps): JSX.Element {
         <ViewportSurfaceBar viewport={props.viewport} />
         <Menu
           trigger={
-            <Button variant="ghost" aria-label="Session actions">
-              ···
-            </Button>
+            <Button
+              variant="ghost"
+              leading="more"
+              iconSize={16}
+              aria-label="Session actions"
+            />
           }
           items={
             [

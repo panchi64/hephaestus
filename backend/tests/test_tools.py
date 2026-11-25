@@ -11,6 +11,7 @@ from pydantic_ai.toolsets import AbstractToolset
 from agent import stream_agent_run
 from runs import Run, RunStream
 from tools import RunDeps, build_agent_toolsets, harness_events_capability
+from tools.files import files_toolset
 
 
 def _run() -> Run:
@@ -45,14 +46,14 @@ def _tool_names(run: Run) -> list[str]:
     return [e.body.name for e in run.stream.replay() if e.body.type == "tool.started"]
 
 
-async def test_builtin_tool_is_namespaced_and_invoked():
-    names = _tool_names(await _run_agent())
-    assert any("builtin" in n and "now" in n for n in names)
+async def test_core_tool_is_namespaced_and_invoked():
+    run = await _run_agent(categories={"files": files_toolset()})
+    assert "files_read_file" in _tool_names(run)
 
 
 async def test_disabled_tool_is_not_offered():
-    name = next(n for n in _tool_names(await _run_agent()) if "now" in n)
-    run = await _run_agent(disabled=frozenset({name}))
+    name = "files_read_file"
+    run = await _run_agent(disabled=frozenset({name}), categories={"files": files_toolset()})
     assert name not in _tool_names(run)
 
 
@@ -60,7 +61,7 @@ async def test_deps_reach_tools():
     seen: dict[str, str] = {}
     toolset: FunctionToolset[RunDeps] = FunctionToolset()
 
-    @toolset.tool(metadata={"sensitivity": "read"})
+    @toolset.tool(metadata={"reach": "read"})
     def whoami(ctx: RunContext[RunDeps]) -> str:
         seen["owner"] = ctx.deps.owner_id
         return ctx.deps.owner_id

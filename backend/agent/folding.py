@@ -22,15 +22,8 @@ turn built once, so every reading of the thread's size in one turn is against on
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
 
-from pydantic_ai import (
-    ModelMessage,
-    ModelRequest,
-    ModelResponse,
-    UserPromptPart,
-)
-from pydantic_ai.messages import UserContent
+from pydantic_ai import ModelMessage, ModelRequest, ModelResponse
 
 from runs import (
     CompactionDelta,
@@ -62,23 +55,6 @@ from .summarize import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-def incoming_request(
-    user_prompt: str | Sequence[UserContent] | None, extra: list[str]
-) -> ModelRequest | None:
-    """This turn's own new content as one request, for measuring it — the operator's
-    message with its attachment markers, plus any per-turn context that isn't already
-    inside it (a regenerate has no fresh prompt, so its context is the only new part).
-
-    ``None`` when the turn adds nothing measurable, which is a plain regenerate with no
-    context providers wired. Binary parts ride along untouched; the estimator ignores
-    them by design."""
-    parts: list[UserContent] = []
-    if user_prompt is not None:
-        parts.extend([user_prompt] if isinstance(user_prompt, str) else user_prompt)
-    parts.extend(extra)
-    return ModelRequest(parts=[UserPromptPart(content=parts)]) if parts else None
 
 
 async def fold(

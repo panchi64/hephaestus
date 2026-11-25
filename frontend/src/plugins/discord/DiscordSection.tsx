@@ -85,7 +85,7 @@ export function DiscordSection(props: PluginSettingsProps): JSX.Element {
                     variant="ghost"
                     onClick={() => props.openSection("service-keys")}
                   >
-                    SET TOKEN
+                    Set token
                   </Button>
                 </Row>
               </Row>
@@ -162,7 +162,7 @@ export function DiscordSection(props: PluginSettingsProps): JSX.Element {
                     variant="ghost"
                     onClick={() => void unlink(link.id)}
                   >
-                    UNLINK
+                    Unlink
                   </Button>
                 </Row>
               )}

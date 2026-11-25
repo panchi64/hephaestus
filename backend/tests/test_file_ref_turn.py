@@ -62,6 +62,9 @@ class TestWhatReachesTheModel:
         # injection, and would go stale in history the moment the file changed.
         assert "original" not in text
         assert "files_read_file" in text
+        # The row shows what was said, as the command and provider rows do, not its frame.
+        assert text.startswith("Files the operator referenced with @:")
+        assert "<workspace-context" not in text
 
     async def test_a_path_outside_the_workspace_is_dropped(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path

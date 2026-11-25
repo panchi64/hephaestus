@@ -196,12 +196,9 @@ export function upsertHost(
 ): void {
   const existing = findHost(m, toolCallId);
   if (existing) {
-    // A denied terminal is settled by the operator's own decision, and nothing the
-    // tool reports afterwards may un-settle it. A denial still arrives as a
-    // `tool.completed` carrying the refusal the model was handed — which for a tool
-    // whose ordinary result is *also* a plain string would otherwise be read as
-    // output and repaint a command that never ran as a green OK.
-    if (existing.command.phase === "denied") return;
+    // Only the denial's own `tool.failed` frame, which carries its text, may patch a denied
+    // command: a late result must not repaint one that never ran as OK.
+    if (existing.command.phase === "denied" && patch.phase !== "denied") return;
     Object.assign(existing.command, patch);
   } else {
     const blocks = m.blocks ?? (m.blocks = []);

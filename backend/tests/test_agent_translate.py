@@ -17,6 +17,7 @@ from agent import stream_agent_run
 from agent.injections import AnnounceInjections
 from agent.overhead import MeasureOverhead
 from agent.translate import on_tool_event
+from core.diagnostics import render_denial
 from runs import (
     Run,
     RunStream,
@@ -81,6 +82,78 @@ async def test_a_retried_call_becomes_tool_failed():
     assert failed.name == "lookup"
     assert failed.tool_call_id == "c9"
     assert "bad input" in failed.error
+
+
+async def test_a_denied_call_fails_as_denied_at_the_top_level_and_inside_a_script():
+    from agent.emit import NestedToolFinished
+    from agent.translate import on_chassis_event
+
+    denial = render_denial("the operator denied this action")
+    run = _run()
+    on_tool_event(
+        FunctionToolResultEvent(
+            part=ToolReturnPart(
+                tool_name="shell_run_command", content=denial, tool_call_id="c1", outcome="denied"
+            )
+        ),
+        run,
+        None,
+        None,
+    )
+    assert on_chassis_event(
+        NestedToolFinished(
+            parent_tool_call_id="s",
+            error=denial,
+            denied=True,
+            tool_call_id="s__1",
+            tool_name="shell_run_command",
+        ),
+        run,
+    )
+
+    direct, nested = bodies_of(run, ToolFailed)
+    assert not bodies_of(run, ToolCompleted)
+    for failed in (direct, nested):
+        assert (failed.denied, failed.platform, failed.error) == (True, False, denial)
+    assert (direct.parent_tool_call_id, nested.parent_tool_call_id) == (None, "s")
+
+
+async def test_a_call_sent_back_for_revision_is_marked_revised_not_only_denied():
+    from routes.runs import refusal_message
+
+    run = _run()
+    for call_id, intent in (("c1", "revise"), ("c2", "deny")):
+        on_tool_event(
+            FunctionToolResultEvent(
+                part=ToolReturnPart(
+                    tool_name="plan_submit",
+                    content=refusal_message(intent, "use the helper"),
+                    tool_call_id=call_id,
+                    outcome="denied",
+                )
+            ),
+            run,
+            None,
+            None,
+        )
+    revised, refused = bodies_of(run, ToolFailed)
+    assert (revised.denied, revised.revised) == (True, True)
+    assert (refused.denied, refused.revised) == (True, False)
+
+
+async def test_a_failed_call_is_not_marked_denied():
+    run = _run()
+    on_tool_event(
+        FunctionToolResultEvent(
+            part=ToolReturnPart(
+                tool_name="lookup", content="error: gone", tool_call_id="c1", outcome="failed"
+            )
+        ),
+        run,
+        None,
+        None,
+    )
+    assert first_body(run, ToolFailed).denied is False
 
 
 async def test_a_parallel_batch_streams_every_call_independently():

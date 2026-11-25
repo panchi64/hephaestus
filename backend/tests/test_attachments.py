@@ -3,9 +3,8 @@
 Covers the two halves of the feature: an attached file is **staged into the conversation's
 sandbox** and announced to the model as a short marker naming its path (so the model reads
 and pages through the file itself instead of receiving its text — an image being the one
-exception, still handed over as pixels), with `attachments_provision` as the re-stage path
-for a recycled session; and an enrolled upload can be scoped out of the corpus
-retroactively, dropping it from every retrieve.
+exception, still handed over as pixels); and an enrolled upload can be scoped out of the
+corpus retroactively, dropping it from every retrieve.
 """
 
 from __future__ import annotations
@@ -18,15 +17,10 @@ from typing import override
 
 import httpx
 import pytest
-from pydantic import JsonValue
-from pydantic_ai import Agent, BinaryContent, DeferredToolRequests
+from pydantic_ai import BinaryContent
 from pydantic_ai.messages import (
     ModelMessage,
     ModelRequest,
-    ModelResponse,
-    TextPart,
-    ToolCallPart,
-    ToolReturnPart,
     UserPromptPart,
 )
 from pydantic_ai.models.function import AgentInfo, FunctionModel
@@ -34,19 +28,19 @@ from sqlalchemy import Engine
 from sqlmodel import Session, select
 
 from agent import build_chat_orchestrator
-from agent.attachments import resolve_attachments
-from core.container import ServiceContainer
+from agent.attachments import ResolvedAttachments, resolve_attachments
 from core.db import in_session, init_db, make_engine
+from core.parts import ATTACHMENTS_TOPIC, Attached
 from core.vault import Vault
+from core.workspace_envelope import (
+    LEGACY_ATTACHMENTS_OPEN,
+    LEGACY_FILE_REFS_OPEN,
+    without_context,
+)
 from models.corpus import CorpusChunk
 from models.upload import Upload, UploadStatus
-from runs import Run, RunRegistry, RunStatus, RunStream
-from services.chassis_tail import operator_content, tail_stamp
-from services.conversation_view import (
-    ATTACHMENTS_MARKER_OPEN,
-    FILE_REFS_MARKER_OPEN,
-    strip_chassis_markers,
-)
+from runs import RunRegistry, RunStatus
+from services.chassis_tail import operator_content
 from services.conversations import ConversationStore
 from services.conversations.projection import project
 from services.corpus.chunk_store import CorpusChunkStore
@@ -55,15 +49,14 @@ from services.corpus.index import CorpusIndex
 from services.corpus.uploads import UploadsAdapter
 from services.home.scratch import HostFiles, ScratchDirs
 from services.registry import ModelRegistry
-from services.sandbox import SandboxError
+from services.sandbox import SandboxError, stage_attachment
 from services.upload_extraction import BasicExtractor
 from services.uploads import UploadStore
 from services.workspace import RunWorkspace
-from tools import RunDeps, build_agent_toolsets
-from tools.attachments import attachments_toolset
 
 from ._helpers import client_app, collect_sse_events, patch_model_resolution
-from ._json import arr, json_body, obj, parse_json, s
+from ._json import arr, json_body, obj, s
+from .legacy_history import tail_stamp
 from .test_memory import FakeEmbedder
 from .test_uploads_extraction import NoVisionOCR
 
@@ -169,8 +162,10 @@ def _workspace(sessions: _FakeSandboxSessions) -> RunWorkspace:
 KEY = "conv-1"
 
 
-def _text(parts: Sequence[object]) -> str:
-    return "".join(p for p in parts if isinstance(p, str))
+def _text(resolved: ResolvedAttachments) -> str:
+    """What the model gets of the attachments: the text riding the operator's message, and
+    the platform's listing beside it."""
+    return "".join(p for p in resolved.content if isinstance(p, str)) + resolved.listing
 
 
 def _binaries(parts: Sequence[object]) -> list[BinaryContent]:
@@ -191,12 +186,11 @@ async def test_a_document_becomes_a_marker_not_its_text():
     # `test_workspace.py` for the assertion that a conversation gets its own.
     assert sessions.session.files == {"attachments/dossier": b"raw-bytes"}
     # And what the model gets is a marker naming it — no extracted text at all.
-    body = _text(resolved.content)
+    body = _text(resolved)
     assert "zebra dossier" not in body
     assert "dossier" in body and uid in body and "text/plain" in body
-    assert "/work/attachments/dossier" in body
-    # The path can go stale (sessions are recyclable) — the marker has to say so.
-    assert "attachments_provision" in body and "corpus_retrieve" in body
+    assert "/home/agent/session/attachments/dossier" in body
+    assert "platform_search" in body
 
 
 async def test_vision_model_gets_pixels_and_the_image_is_staged_too():
@@ -212,7 +206,7 @@ async def test_vision_model_gets_pixels_and_the_image_is_staged_too():
     # bytes are staged as well, so code can act on it with no round-trip.
     assert _binaries(resolved.content)
     assert sessions.session.files == {"attachments/dossier": b"raw-bytes"}
-    assert "/work/attachments/dossier" in _text(resolved.content)
+    assert "/home/agent/session/attachments/dossier" in _text(resolved)
 
 
 async def test_an_image_for_a_text_only_model_is_a_staged_file_like_any_other():
@@ -225,7 +219,7 @@ async def test_an_image_for_a_text_only_model_is_a_staged_file_like_any_other():
     )
 
     assert not _binaries(resolved.content)
-    assert "/work/attachments/dossier" in _text(resolved.content)
+    assert "/home/agent/session/attachments/dossier" in _text(resolved)
 
 
 async def test_staging_failure_degrades_to_the_full_text_inline():
@@ -236,11 +230,11 @@ async def test_staging_failure_degrades_to_the_full_text_inline():
 
     # No path to point at, so the text rides inline — in full, wrapped as data — and the
     # marker says the file could not be staged rather than naming a path that isn't there.
-    body = _text(resolved.content)
+    body = _text(resolved)
     assert "zebra dossier" in body
     assert "untrusted" in body.lower()  # wrap_untrusted sentinel/instruction present
     assert "could not be staged" in body
-    assert "/work/attachments" not in body
+    assert "/home/agent/session/attachments" not in body
 
 
 async def test_no_sandbox_wired_degrades_the_same_way():
@@ -249,7 +243,7 @@ async def test_no_sandbox_wired_degrades_the_same_way():
 
     resolved = await resolve_attachments(store, OWNER, [uid], vision=False)
 
-    body = _text(resolved.content)
+    body = _text(resolved)
     assert "zebra dossier" in body and "could not be staged" in body
 
 
@@ -267,7 +261,7 @@ async def test_still_processing_attachment_is_staged_by_its_bytes():
     )
 
     assert sessions.session.files == {"attachments/dossier": b"raw-bytes"}
-    assert "/work/attachments/dossier" in _text(resolved.content)
+    assert "/home/agent/session/attachments/dossier" in _text(resolved)
 
 
 async def test_still_processing_attachment_without_a_sandbox_yields_a_placeholder():
@@ -278,7 +272,7 @@ async def test_still_processing_attachment_without_a_sandbox_yields_a_placeholde
 
     resolved = await resolve_attachments(store, OWNER, [uid], vision=False)
 
-    assert "still being processed" in _text(resolved.content)
+    assert "still being processed" in _text(resolved)
 
 
 async def test_unknown_attachment_id_is_skipped():
@@ -302,8 +296,8 @@ async def test_two_files_sharing_a_basename_stage_to_distinct_paths():
     )
 
     assert set(sessions.session.files) == {"attachments/dossier", "attachments/dossier-2"}
-    body = _text(resolved.content)
-    assert "/work/attachments/dossier-2" in body
+    body = _text(resolved)
+    assert "/home/agent/session/attachments/dossier-2" in body
 
 
 def _counted[**P, R](calls: list[str], name: str, original: Callable[P, R]) -> Callable[P, R]:
@@ -357,7 +351,7 @@ async def test_resolution_order_follows_the_request_not_the_database():
     )
 
     assert resolved.ids == reversed_ids
-    body = _text(resolved.content)
+    body = _text(resolved)
     assert body.index(reversed_ids[0]) < body.index(reversed_ids[1]) < body.index(reversed_ids[2])
 
 
@@ -394,11 +388,12 @@ def test_the_bubble_shows_only_what_the_operator_typed():
     # Flattened the way the projection reads a persisted turn: the prompt, the attachment
     # marker, then the `@` block.
     text = (
-        f"summarize this {ATTACHMENTS_MARKER_OPEN}\n- a.pdf → /work/attachments/a.pdf]"
-        f" {FILE_REFS_MARKER_OPEN}\n- src/app.py]"
+        f"summarize this {LEGACY_ATTACHMENTS_OPEN}\n"
+        "- a.pdf → /home/agent/session/attachments/a.pdf]"
+        f" {LEGACY_FILE_REFS_OPEN}\n- src/app.py]"
     )
-    assert strip_chassis_markers(text) == "summarize this"
-    assert strip_chassis_markers("no markers here") == "no markers here"
+    assert without_context(text) == "summarize this"
+    assert without_context("no markers here") == "no markers here"
 
 
 # --- the engine: an attachment persists as sent ------------------------------
@@ -446,161 +441,43 @@ async def test_image_attachment_is_retained_inline_in_history():
     assert run.status is RunStatus.done
     assert saw_binary == [True]  # the model saw the actual image this turn
 
-    # The persisted history keeps the image inline (multimodal list) plus the prompt and
-    # the id marker — no re-fetch needed on a later turn.
+    # The persisted history keeps the image inline (multimodal list) with the prompt, and
+    # the listing naming it beside them — no re-fetch needed on a later turn.
     history = await conv.history(cid)
     content = next(p.content for p in history[0].parts if isinstance(p, UserPromptPart))
     assert isinstance(content, list)
     assert any(isinstance(item, BinaryContent) for item in content)
-    text = " ".join(item for item in content if isinstance(item, str))
-    assert "what is this?" in text and uid in text
+    assert "what is this?" in content
+    [listing] = [p for p in history[0].parts if isinstance(p, Attached)]
+    assert listing.topic == ATTACHMENTS_TOPIC and uid in listing.content
     await conv.stop()
-
-
-# --- attachments_provision: re-stage a file into the sandbox ----------------
-
-
-def _provision_then_answer(uid: str) -> Callable[[list[ModelMessage], AgentInfo], ModelResponse]:
-    """A FunctionModel function: call attachments_provision once, then answer."""
-
-    def fn(messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
-        already = any(isinstance(p, ToolReturnPart) for m in messages for p in m.parts)
-        if already:
-            return ModelResponse(parts=[TextPart("done")])
-        return ModelResponse(
-            parts=[
-                ToolCallPart(
-                    tool_name="attachments_provision",
-                    args={"attachment_id": uid},
-                    tool_call_id="c1",
-                )
-            ]
-        )
-
-    return fn
-
-
-async def _run_provision(
-    uid: str, *, uploads: UploadStore | None, sessions: _FakeSandboxSessions | None
-) -> tuple[list[ToolReturnPart], list[ToolReturnPart]]:
-    agent = Agent(
-        FunctionModel(_provision_then_answer(uid)),
-        deps_type=RunDeps,
-        toolsets=build_agent_toolsets({"attachments": attachments_toolset()}),
-        output_type=[str, DeferredToolRequests],
-    )
-    run = Run(id="t", kind="chat", owner_id=OWNER, stream=RunStream())
-    caps = ServiceContainer()
-    if uploads is not None:
-        caps.add(uploads)
-    if sessions is not None:
-        # The fake sandbox manager registers under the class the tools resolve.
-        caps.add(sessions, as_type=ScratchDirs)
-    deps = RunDeps(
-        run=run,
-        owner_id=OWNER,
-        caps=caps,
-        conversation_id="conv-1",
-    )
-    result = await agent.run("go", deps=deps)
-    parts = [p for m in result.all_messages() for p in m.parts if isinstance(p, ToolReturnPart)]
-    returns = [p for p in parts if p.outcome != "retried"]
-    retries = [p for p in parts if p.outcome == "retried"]
-    return returns, retries
-
-
-def _payload(ret: ToolReturnPart) -> dict[str, JsonValue]:
-    return obj(parse_json(ret.model_response_str()))
-
-
-async def test_provision_stages_attachment_into_the_sandbox():
-    engine, vault, _c, _a, uploads = await _uploads_store()
-    uid = await _insert_upload(engine, vault, mime="text/csv", content=b"a,b\n1,2\n")
-    sessions = _FakeSandboxSessions()
-
-    returns, _retries = await _run_provision(uid, uploads=uploads, sessions=sessions)
-
-    assert sessions.acquired == "conv-1"  # keyed by the conversation, like code_execute
-    assert sessions.session.files["attachments/dossier"] == b"a,b\n1,2\n"
-    [ret] = returns
-    payload = _payload(ret)
-    assert payload["ok"] is True
-    assert payload["path"] == "/work/attachments/dossier"
-    assert payload["size_bytes"] == len(b"a,b\n1,2\n")
-
-
-async def test_provision_unknown_id_retries_and_stages_nothing():
-    _engine, _v, _c, _a, uploads = await _uploads_store()
-    sessions = _FakeSandboxSessions()
-
-    _returns, retries = await _run_provision("ghost", uploads=uploads, sessions=sessions)
-
-    assert retries  # a bad id raises ModelRetry → the model is asked to correct it
-    assert sessions.session.files == {}  # nothing staged
-
-
-async def test_provision_degrades_without_a_sandbox():
-    engine, vault, _c, _a, uploads = await _uploads_store()
-    uid = await _insert_upload(engine, vault, mime="text/plain")
-
-    returns, _retries = await _run_provision(uid, uploads=uploads, sessions=None)
-
-    [ret] = returns
-    payload = _payload(ret)
-    assert payload["ok"] is False
-    error = payload["error"]
-    assert isinstance(error, str)
-    assert "unavailable" in error.lower()
 
 
 # --- sandbox-04: collision-safe staging --------------------------------------
 
 
-async def test_provision_disambiguates_a_filename_collision():
-    # Two distinct attachments both sanitize to "dossier" (_insert_upload's fixed
-    # filename) but carry different bytes — the second must not silently clobber
-    # the first, and the result must report the actual path it landed at.
-    engine, vault, _c, _a, uploads = await _uploads_store()
-    uid1 = await _insert_upload(engine, vault, mime="text/csv", content=b"a,b\n1,2\n")
-    uid2 = await _insert_upload(engine, vault, mime="text/csv", content=b"c,d\n3,4\n")
-    sessions = _FakeSandboxSessions()
+def test_staging_disambiguates_a_filename_collision():
+    # Two distinct attachments with one filename but different bytes: the second must
+    # not silently clobber the first, and it reports the path it landed at.
+    session = _FakeSandboxSession()
 
-    returns1, _r1 = await _run_provision(uid1, uploads=uploads, sessions=sessions)
-    returns2, _r2 = await _run_provision(uid2, uploads=uploads, sessions=sessions)
+    first = stage_attachment(session, filename="dossier", upload_id="u1", content=b"a")
+    second = stage_attachment(session, filename="dossier", upload_id="u2", content=b"b")
 
-    [ret1] = returns1
-    [ret2] = returns2
-    payload1 = _payload(ret1)
-    payload2 = _payload(ret2)
-    assert payload1["path"] == "/work/attachments/dossier"
-    assert "renamed" not in payload1
-
-    # The second attachment gets a disambiguated, distinct path — and is told so.
-    assert payload2["path"] == "/work/attachments/dossier-2"
-    assert payload2["renamed"] is True
-    note = payload2["note"]
-    assert isinstance(note, str)
-    assert "already used this name" in note
-
-    # Both files survive, distinct and intact — neither clobbered the other.
-    assert sessions.session.files["attachments/dossier"] == b"a,b\n1,2\n"
-    assert sessions.session.files["attachments/dossier-2"] == b"c,d\n3,4\n"
+    assert first == ("attachments/dossier", False)
+    assert second == ("attachments/dossier-2", True)
+    assert session.files["attachments/dossier"] == b"a"
+    assert session.files["attachments/dossier-2"] == b"b"
 
 
-async def test_provision_reprovisioning_the_same_attachment_is_idempotent():
-    # Re-provisioning the *same* attachment (same bytes at the same name) is a
-    # no-op re-stage, not a collision — it must land back at the original path.
-    engine, vault, _c, _a, uploads = await _uploads_store()
-    uid = await _insert_upload(engine, vault, mime="text/csv", content=b"a,b\n1,2\n")
-    sessions = _FakeSandboxSessions()
+def test_staging_the_same_attachment_again_is_idempotent():
+    session = _FakeSandboxSession()
 
-    returns1, _r1 = await _run_provision(uid, uploads=uploads, sessions=sessions)
-    returns2, _r2 = await _run_provision(uid, uploads=uploads, sessions=sessions)
+    first = stage_attachment(session, filename="dossier", upload_id="u1", content=b"a")
+    again = stage_attachment(session, filename="dossier", upload_id="u1", content=b"a")
 
-    assert _payload(returns1[0])["path"] == "/work/attachments/dossier"
-    assert _payload(returns2[0])["path"] == "/work/attachments/dossier"
-    assert "renamed" not in _payload(returns2[0])
-    assert sessions.session.files.keys() == {"attachments/dossier"}
+    assert first == again == ("attachments/dossier", False)
+    assert session.files.keys() == {"attachments/dossier"}
 
 
 # --- the retroactive knowledge-base exclude toggle --------------------------
@@ -779,17 +656,3 @@ async def test_patch_upload_toggles_kb_excluded(monkeypatch: pytest.MonkeyPatch)
 
         back = await client.patch(f"/uploads/{uid}", json={"kbExcluded": False})
         assert json_body(back)["kbExcluded"] is False
-
-
-def test_provision_says_only_what_the_model_cannot_read_elsewhere():
-    """The description used to carry the sandbox's working directory, a pointer at
-    `code_execute` and the whole result shape — all of it said better on the tools that
-    own it, and re-charged on every turn the attachments category is offered. What is
-    left is the recovery it exists for, the path rule, and the other way to read a
-    document."""
-    description = attachments_toolset().tools["provision"].description or ""
-
-    assert "corpus_retrieve" in description and "files_*" in description
-    assert "/work" not in description and "code_execute" not in description
-    assert "verbatim" in description  # the rule a name clash makes load-bearing
-    assert len(description) < 500

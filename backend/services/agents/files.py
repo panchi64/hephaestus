@@ -36,6 +36,7 @@ from services.agents.definition import (
     class_key,
     workspace_policy,
 )
+from services.home.within import files_within, read_within
 from services.permissions import PERMISSION_LEVELS, STRICTEST_PERMISSION
 
 logger = logging.getLogger(__name__)
@@ -109,26 +110,30 @@ class AgentFileError(ValueError):
 def project_agents(root: Path) -> tuple[AgentDefinition, ...]:
     """Every agent this project declares, by name, in discovery order. Never raises."""
     specs: dict[str, AgentDefinition] = {}
-    for path in agent_files(root):
+    for rel in agent_files(root):
+        found = read_within(root, rel.as_posix())
         try:
-            spec = parse_agent_file(path.read_text(encoding="utf-8"), name=path.stem)
-        except (AgentFileError, OSError, UnicodeDecodeError) as exc:
-            logger.info("agents: skipped agent file %s (%s)", path, exc)
+            if found is None:
+                raise AgentFileError("it is a link or can't be read")
+            spec = parse_agent_file(found[0].decode("utf-8"), name=rel.stem)
+        except (AgentFileError, UnicodeDecodeError) as exc:
+            logger.info("agents: skipped agent file %s (%s)", rel, exc)
             continue
         specs[spec.name] = spec
     return tuple(specs.values())
 
 
 def agent_files(root: Path) -> list[Path]:
-    """The agent definition files under a project root, deduplicated and ordered.
+    """The agent definition files under a project root, as paths within it, ordered.
 
-    Sorted so the roster order is stable across checkouts; a shuffling roster never caches
-    as a prompt prefix.
+    The agent's computer writes the checkout, so no link is followed: one could point at
+    a file on the host. Sorted so the roster order is stable across checkouts; a shuffling
+    roster never caches as a prompt prefix.
     """
     found: set[Path] = set()
-    for directory in [*(root / name / "agents" for name in ASSET_ROOTS), root / FLAT_ROOT]:
-        if directory.is_dir():
-            found.update(path.resolve() for path in directory.glob("*.md") if path.is_file())
+    for directory in [*(Path(name, "agents") for name in ASSET_ROOTS), Path(FLAT_ROOT)]:
+        names = files_within(root, directory.as_posix())
+        found.update(directory / name for name in names if name.endswith(".md"))
     return sorted(found)
 
 

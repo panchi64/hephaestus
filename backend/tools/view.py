@@ -3,7 +3,7 @@
 A conversation has a single **View**: a canvas beside the chat that holds a history
 of **versions** to compare against, optionally fronted by a live, interactive
 **head**. A ``show`` is the only thing that mints a version: it captures the
-conversation's scratch as a new version (the version's *code*, via
+conversation's session folder as a new version (the version's *code*, via
 ``services/workspace_history``) and stamps **how it previews**:
 
 - ``show(file=…)`` captures the file's bytes as the version's preview (via
@@ -12,8 +12,8 @@ conversation's scratch as a new version (the version's *code*, via
   the backend reverse-proxies it into a sandboxed iframe — overlaid on the version.
 
 Every version is one ``view.snapshot`` event carrying its preview descriptor; the
-scratch tree behind it is the comparable, diffable code. If the VM or the version store
-isn't wired into the run, the tool says so rather than failing.
+session tree behind it is the comparable, diffable code. If the VM or the version store
+isn't wired into the run, the call fails as unavailable.
 """
 
 from __future__ import annotations
@@ -21,13 +21,13 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from pydantic_ai import FunctionToolset, ModelRetry, RunContext
+from pydantic_ai import FunctionToolset, ModelRetry, RunContext, ToolFailed
 from pydantic_ai.workspaces import WorkspaceUnavailableError
 
 from core.diagnostics import render_tool_error
 from runs import ViewLive, ViewLiveStopped, ViewSnapshot
 from services.artifacts import ArtifactStore
-from services.home.paths import SCRATCH
+from services.home.paths import SESSION
 from services.home.scratch import ScratchDirs
 from services.sandbox import SandboxError
 from services.vm import Previews, VMError
@@ -35,9 +35,17 @@ from services.workspace_history import SnapshotView, WorkspaceHistoryStore, form
 
 from .deps import RunDeps
 from .emit import RunEventEmitted
-from .home_workspace import run_machine_spec
+from .failures import WorkspaceFailure, failed, unavailable
+from .home_workspace import run_machine
 
 logger = logging.getLogger(__name__)
+
+
+def _no_live_view() -> ToolFailed:
+    return unavailable(
+        "the live view is unavailable: your computer is not available right now",
+        hints=["tell the operator your computer is unavailable"],
+    )
 
 
 async def _capture_version(
@@ -88,11 +96,11 @@ async def _show_file(ctx: RunContext[RunDeps], file: str, title: str | None) -> 
     store = ctx.deps.caps.get_optional(ArtifactStore)
     history = ctx.deps.caps.get_optional(WorkspaceHistoryStore)
     if scratch is None or store is None or history is None:
-        return "The view is unavailable."
+        raise unavailable("the view is not available in this run")
     try:
         content = scratch.acquire(ctx.deps.scratch_key).read_file(file)
     except (SandboxError, OSError) as exc:
-        return f"Could not read {file!r}: {exc}"
+        raise failed(f"could not read {file!r}", cause=str(exc)) from exc
     artifact = await store.publish(
         ctx.deps.owner_id,
         ctx.deps.scratch_key,
@@ -126,7 +134,7 @@ async def _show_live(
     of the workspace, so the head's code is recorded and comparable like any other."""
     previews = ctx.deps.caps.get_optional(Previews)
     if previews is None:
-        return "The live view is unavailable — your computer isn't available right now."
+        raise _no_live_view()
     if port is None:
         raise ModelRetry(
             render_tool_error(
@@ -135,15 +143,19 @@ async def _show_live(
             )
         )
     try:
+        spec, rules = await run_machine(ctx.deps)
         handle = await previews.start(
             ctx.deps.workspace_key,
-            await run_machine_spec(ctx.deps),
-            working_dir=SCRATCH.path,
+            spec,
+            working_dir=SESSION.path,
             command=serve,
             port=port,
+            rules=rules,
         )
+    except WorkspaceFailure as exc:
+        raise exc.failure from exc
     except (VMError, WorkspaceUnavailableError) as exc:
-        return f"The live server did not start: {exc}"
+        raise failed("the live server did not start", cause=str(exc)) from exc
     # Announce the running head first — point the iframe at the entry path so a static
     # server whose root would list the directory (`python -m http.server` with no
     # `index.html`) renders the page instead.
@@ -186,6 +198,7 @@ def view_toolset() -> FunctionToolset[RunDeps]:
         serve: list[str] | None = None,
         port: int | None = None,
         path: str | None = None,
+        stop: bool = False,
     ) -> str:
         """Shows the operator something you built in this conversation's View: a panel
         beside the chat that keeps every version you show, so they can step back and
@@ -198,57 +211,60 @@ def view_toolset() -> FunctionToolset[RunDeps]:
         showing a result, not for storing data or handing over a file.
 
         Pass exactly one of:
-        - `file`: a file you made, as a path relative to `~/scratch` (`chart.png`,
+        - `file`: a file you made, as a path relative to `~/session` (`chart.png`,
           `site/index.html`). It renders by kind: an HTML page, an image, a code
           snippet. Only that one file is captured, so a page that loads scripts or
           styles from neighboring files needs them inlined, or `serve` instead. A
-          project file has to be copied into `~/scratch` first.
-        - `serve` with `port`: the argv of a server to run from `~/scratch`
+          project file has to be copied into `~/session` first.
+        - `serve` with `port`: the argv of a server to run from `~/session`
           (`["python", "-m", "http.server", "8000"]`) and the port it listens on. It
           becomes the View's live, interactive head, replacing any server already shown
-          here, and the call returns once the server answers. It must load its assets
-          by relative URL, because the View serves it
-          under a path of its own and a root-relative `/app.js` misses. If its root
-          would show a directory listing, pass `path` for the entry page (`index.html`).
+          here, and the call returns once the server answers. The View serves it under
+          a path of its own: write `{base}` where the server takes a base path
+          (`["npx", "vite", "--port", "5173", "--base", "{base}"]`), or read it from
+          `$PREVIEW_BASE` in its config (Next's `basePath`), and its root-relative
+          assets and hot reload work there. For a server that takes a base path
+          nowhere, load assets by relative URL, since a root-relative `/app.js` misses.
+          If its root would show a directory listing, pass `path` for the entry page
+          (`index.html`).
+        - `stop=true`: stops the live server, when the operator is done with it or asks.
+          The saved versions stay. A new `serve` replaces a running server on its own.
 
-        Returns a short confirmation, or the reason it could not show the result: a
-        missing file, or the server's own log when it exited without serving.
+        Returns a short confirmation, or fails with the reason it could not show the
+        result: a missing file, or the server's own log when it exited without serving.
 
         Args:
             title: A short label for this version, shown in the View.
-            file: The file to show, relative to `~/scratch`.
+            file: The file to show, relative to `~/session`.
             serve: The server's argv, one list item per argument.
             port: The port the server listens on. Required with `serve`.
             path: The page to open on the live server, relative to its root.
+            stop: Stop the live server instead of showing something.
         """
-        if (file is None) == (serve is None):
+        if (file is not None) + (serve is not None) + stop != 1:
             raise ModelRetry(
                 render_tool_error(
-                    "pass exactly one of `file` or `serve`",
-                    hints=["`file` shows a file you made; `serve` runs a live server"],
+                    "pass exactly one of `file`, `serve` or `stop`",
+                    hints=[
+                        "`file` shows a file you made; `serve` runs a live server; "
+                        + "`stop` ends it"
+                    ],
                 )
             )
+        if stop:
+            return await _stop_live(ctx)
         if serve is not None:
             return await _show_live(ctx, serve, port, path, title)
         assert file is not None  # narrowed by the exactly-one check above
         return await _show_file(ctx, file, title)
 
-    @toolset.tool
-    async def close(ctx: RunContext[RunDeps]) -> str:
-        """Stops the live server shown in this conversation's View, if one is running.
-
-        Use it when the operator is done with the running app or asks you to stop it.
-        The saved versions stay in the View; only the server goes. A new `view_show`
-        with `serve` replaces the running server on its own, so you do not need this
-        before showing a new one.
-        """
-        previews = ctx.deps.caps.get_optional(Previews)
-        if previews is None:
-            return "The live view is unavailable — your computer isn't available right now."
-        await previews.stop(ctx.deps.workspace_key)
-        _ = await ctx.emit(
-            RunEventEmitted(body=ViewLiveStopped(conversation_id=ctx.deps.scratch_key))
-        )
-        return "Stopped the live view."
-
     return toolset
+
+
+async def _stop_live(ctx: RunContext[RunDeps]) -> str:
+    previews = ctx.deps.caps.get_optional(Previews)
+    if previews is None:
+        raise _no_live_view()
+    await previews.stop(ctx.deps.workspace_key)
+    _ = await ctx.emit(RunEventEmitted(body=ViewLiveStopped(conversation_id=ctx.deps.scratch_key)))
+    return "Stopped the live view."

@@ -27,6 +27,7 @@ from observability import SpanSink
 from runs import ConversationBusyError, InboxDispatch, RunRegistry
 from services.agent_models import AgentModels
 from services.agents import AgentCatalog, AgentStore
+from services.agents.drafts import AgentDrafts
 from services.api_token_store import ApiTokenStore
 from services.approval_grants import ApprovalGrantStore
 from services.artifacts import ArtifactStore
@@ -51,6 +52,7 @@ from services.notifications import NotificationService
 from services.offline import OfflineModeService
 from services.plan_mode import PlanMode
 from services.plugins import PluginStore
+from services.plugins.drafts import PluginDrafts
 from services.private_area import PrivateArea
 from services.private_uploads import UploadPrivacy
 from services.projects import ProjectStore, WorktreeManager, visible_project_ids
@@ -62,6 +64,7 @@ from services.searxng import ManagedSearxng
 from services.secret_vault import SecretVaultService
 from services.settings_store import SettingsStore
 from services.skills import SkillStore
+from services.skills.drafts import SkillDrafts
 from services.skills.platform import PlatformSkills
 from services.subagent_store import SubagentStore
 from services.task_list import ConversationTasks
@@ -121,6 +124,9 @@ class AppState(State):
         self.egress: EgressPolicy
         self.skills: SkillStore
         self.platform_skills: PlatformSkills
+        self.skill_drafts: SkillDrafts
+        self.agent_drafts: AgentDrafts
+        self.plugin_drafts: PluginDrafts
         self.agents: AgentCatalog
         self.agent_store: AgentStore
         self.agent_models: AgentModels
@@ -377,6 +383,18 @@ def skills(request: Request) -> SkillStore:
 
 def platform_skills(request: Request) -> PlatformSkills:
     return app_state(request).platform_skills
+
+
+def skill_drafts(request: Request) -> SkillDrafts:
+    return app_state(request).skill_drafts
+
+
+def agent_drafts(request: Request) -> AgentDrafts:
+    return app_state(request).agent_drafts
+
+
+def plugin_drafts(request: Request) -> PluginDrafts:
+    return app_state(request).plugin_drafts
 
 
 def agents(request: Source) -> AgentCatalog:

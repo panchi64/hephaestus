@@ -25,6 +25,9 @@ export interface ComposerAttachmentsApi {
   retry: (id: string) => void;
 }
 
+/** How a row was chosen: Enter or a click picks it, Tab only completes its token. */
+export type PickMode = "pick" | "complete";
+
 /**
  * The `/` and `@` menu controller, injected by the feature layer for the same reason as
  * `ComposerAttachmentsApi`: the Composer owns the token and the keys, the feature owns
@@ -46,8 +49,9 @@ export interface ComposerMenuApi {
    *  - `null`: the row acted instead of completing (an action command fired its relay)
    *    and the composer clears;
    *  - `undefined`: the row no longer exists (the list moved under the pick); the menu
-   *    goes and the draft is untouched. */
-  onPick: (item: ComposerMenuItem) => string | null | undefined;
+   *    goes and the draft is untouched.
+   *  `"complete"` (Tab) asks for the string form even from a row that would act. */
+  onPick: (item: ComposerMenuItem, how: PickMode) => string | null | undefined;
   /** Called after a pick that returned null, so the feature can clear the draft itself. */
   onClear?: () => void;
 }

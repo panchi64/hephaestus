@@ -1,4 +1,4 @@
-"""Which folders of the home a conversation may write beyond its own scratch."""
+"""Which folders of the home a conversation may write beyond its own session folder."""
 
 from __future__ import annotations
 

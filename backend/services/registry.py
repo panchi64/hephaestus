@@ -317,16 +317,10 @@ class ModelRegistry:
 
         return await in_session(self._engine, work)
 
-    async def set_role(
+    async def check_role(
         self, owner_id: str, role: str, endpoint_ids: list[str], *, model: str | None = None
     ) -> None:
-        """Bind ``role`` to an ordered chain. Validates each endpoint exists and
-        is owned, that tool-driving roles use only tool-calling endpoints, and that an
-        ``embedding`` binding's head actually serves that API.
-
-        ``model`` pins an explicit model on the bound endpoint (``None`` ⇒ the
-        endpoint's default). It is the embedding role's stand-in for ``main``'s
-        per-conversation picker: a global binding, so it persists here."""
+        """Raise ``ValueError`` or ``NotFoundError`` for a binding :meth:`set_role` refuses."""
         if role not in llm.ROLES:
             raise ValueError(f"unknown model role: {role!r}")
         endpoints = [await self.get_endpoint(owner_id, eid) for eid in endpoint_ids]
@@ -338,6 +332,24 @@ class ModelRegistry:
                 )
         if role == "embedding":
             await self._validate_embedding_endpoints(endpoints, model)
+
+    async def set_role(
+        self, owner_id: str, role: str, endpoint_ids: list[str], *, model: str | None = None
+    ) -> None:
+        """Bind ``role`` to an ordered chain. Validates each endpoint exists and
+        is owned, that tool-driving roles use only tool-calling endpoints, and that an
+        ``embedding`` binding's head actually serves that API.
+
+        ``model`` pins an explicit model on the bound endpoint (``None`` ⇒ the
+        endpoint's default). It is the embedding role's stand-in for ``main``'s
+        per-conversation picker: a global binding, so it persists here."""
+        await self.check_role(owner_id, role, endpoint_ids, model=model)
+        await self.write_role(owner_id, role, endpoint_ids, model=model)
+
+    async def write_role(
+        self, owner_id: str, role: str, endpoint_ids: list[str], *, model: str | None = None
+    ) -> None:
+        """Persist a binding :meth:`check_role` has already passed."""
 
         def work(session: Session) -> None:
             binding = session.exec(

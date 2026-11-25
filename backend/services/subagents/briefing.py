@@ -31,7 +31,8 @@ it is for passing on something another agent needs from you before you finish. A
 you need answered travels as a `blocked` report instead, even when your brief says to ask, \
 because only a report wakes your parent with the question and wakes you with its answer; \
 a message leaves you waiting on a reply nobody was told to give. Messages from other \
-agents arrive marked as such.
+agents arrive marked as such, each under its sender's handle; the one from the agent that \
+spawned you carries the handle `agents_list` gives your parent.
 
 The operator can see what you do and is asked to approve anything that reaches past what \
 you were allowed. An act that needs their permission is attempted, so that they can decide \
@@ -56,17 +57,17 @@ is."""
 _ISOLATED = """\
 You work on a branch and worktree of your own under `~/worktrees`, cut from where the agent \
 that spawned you works; your file and shell tools start there. Edit, run and check your \
-work in it. Nothing you change reaches anyone else's files: your scratch is shared with that \
-agent, but the project you change only in your worktree.
+work in it. Nothing you change reaches anyone else's files: your session folder is shared \
+with that agent, but the project you change only in your worktree.
 
 When you finish, the agent that spawned you reviews your branch, fixes what it needs to, and \
 decides whether to merge it. Say in your report what you changed and why, how you checked \
 it, and anything you left unfinished."""
 
 _OWN = """\
-You have a scratch of your own, which starts empty and belongs to nobody else. The projects \
-are the ones the agent that spawned you works in, and you may write what it may. Anything \
-you want it to know about your scratch has to be in your report."""
+You have a session folder of your own, which starts empty and belongs to nobody else. The \
+projects are the ones the agent that spawned you works in, and you may write what it may. \
+Anything you want it to know about your session folder has to be in your report."""
 
 _NOTES: dict[WorkspacePolicy, str] = {
     "shared": _SHARED,

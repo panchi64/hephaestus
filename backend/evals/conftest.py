@@ -29,6 +29,7 @@ from evals.live import EnvEmbedder, build_chat_model, missing_env
 from services.conversation_search import ConversationSearch
 from services.conversations import ConversationStore
 from services.memory import MemoryStore
+from services.memory_files import MemoryFolder
 from services.shapes import as_list
 
 OWNER = "operator"
@@ -99,7 +100,7 @@ async def memory_store(embedder: EnvEmbedder) -> MemoryStore:
     engine = make_engine("sqlite:///:memory:")
     init_db(engine)
     vault = await _unlocked_vault()
-    return MemoryStore(engine, vault, embedder)
+    return MemoryStore(engine, vault, embedder, MemoryFolder(Path(tempfile.mkdtemp())))
 
 
 @pytest.fixture

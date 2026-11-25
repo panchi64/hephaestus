@@ -16,6 +16,7 @@ over, which is what keeps an agent that decided to loop once more from hanging.
 
 from __future__ import annotations
 
+import re
 from collections import deque
 from dataclasses import dataclass, field
 
@@ -126,8 +127,14 @@ class ScriptBook:
         return Scenario(text=DEFAULT_TEXT.format(prompt=prompt or "(nothing)"))
 
 
+#: A block the platform puts on the user channel: a typed part's frame (``core/parts.py``)
+#: or a ``<system>`` note, each a whole lowercase snake_case tag pair.
+_PLATFORM_BLOCK = re.compile(r"<([a-z][a-z0-9_]*)(?: [^>]*)?>.*?</\1>", re.DOTALL)
+
+
 def last_user_prompt(messages: list[JsonValue]) -> str:
-    """The text of the last user message, flattened.
+    """The text of the last user message someone wrote, flattened: what is left once the
+    platform's frames and notes are taken out.
 
     Content arrives either as a plain string or as the list-of-parts form a multimodal
     request uses, and a stub that understood only the first would break the moment an
@@ -137,13 +144,16 @@ def last_user_prompt(messages: list[JsonValue]) -> str:
         if not isinstance(message, dict) or message.get("role") != "user":
             continue
         content = message.get("content")
+        text = ""
         if isinstance(content, str):
-            return content
-        if isinstance(content, list):
-            return " ".join(
-                text
+            text = content
+        elif isinstance(content, list):
+            text = " ".join(
+                piece
                 for part in content
                 if isinstance(part, dict) and part.get("type") == "text"
-                if isinstance(text := part.get("text", ""), str)
+                if isinstance(piece := part.get("text", ""), str)
             )
+        if words := _PLATFORM_BLOCK.sub("", text).strip():
+            return words
     return ""

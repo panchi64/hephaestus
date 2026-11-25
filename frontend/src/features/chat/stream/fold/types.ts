@@ -106,6 +106,9 @@ export interface FoldDeps {
    *  the live session through the room's own read. Optional for a caller with no browser
    *  panel (the compare pane). */
   onBrowserOpened?: () => void;
+  /** The agent changed platform settings; a rebound `main` moves the top-bar picker.
+   *  Called on a replay too, where it is only a re-read. */
+  onSettingsChanged?: () => void;
   /** The agent opened a plugin window. Not called on a replay, so a reload doesn't
    *  reopen a window the operator closed. */
   onPluginWindowOpened?: (window: PluginWindowOpened) => void;

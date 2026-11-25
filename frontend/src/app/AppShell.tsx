@@ -5,11 +5,9 @@ import {
   LoadingText,
   NotConnectedOverlay,
   ResizeHandle,
-  StatusFlag,
-  ThemeToggle,
-  Text,
   cx,
 } from "~/ui";
+import { useKeymap } from "~/lib/keymap";
 import { useSession } from "~/lib/stores/session";
 import {
   startNotifications,
@@ -18,11 +16,15 @@ import {
 import { loadBuiltinPluginSwitches } from "~/features/plugins";
 import { PinDialogHost, useRelockTimer } from "~/features/private";
 import { useAmbientSignals } from "./ambient/useAmbientSignals";
-import { NotificationBell } from "./notifications/NotificationBell";
-import { PluginLauncher, PluginWindowLayer } from "./plugin-windows";
-import { Sidebar, useSidebarWidth } from "./sidebar";
+import { PluginWindowLayer } from "./plugin-windows";
+import {
+  Sidebar,
+  railCollapsed,
+  toggleRailCollapsed,
+  useSidebarWidth,
+} from "./sidebar";
 import { isConnectedRoute, isFlushRoute } from "./nav";
-import { SettingsDialog } from "./settings-dialog";
+import { SettingsDialog, useSettingsRoute } from "./settings-dialog";
 
 /** The authenticated app chrome: sidebar rail + top status bar + the routed
  *  content region. Composed entirely from ~/ui. */
@@ -31,6 +33,13 @@ export function AppShell(props: { children: JSX.Element }): JSX.Element {
   const connected = () => isConnectedRoute(location.pathname);
   const session = useSession();
   const rail = useSidebarWidth();
+  const settings = useSettingsRoute();
+  useKeymap(() => [
+    { combo: "mod+b", run: toggleRailCollapsed },
+    // `?` is Shift+/ on most layouts, so both spellings are bound.
+    { combo: "?", run: () => settings.show("keyboard") },
+    { combo: "shift+?", run: () => settings.show("keyboard") },
+  ]);
   useAmbientSignals();
   useRelockTimer(() => session.isAuthenticated);
 
@@ -61,36 +70,22 @@ export function AppShell(props: { children: JSX.Element }): JSX.Element {
       >
         <Sidebar />
       </aside>
-      <ResizeHandle
-        aria-label="Resize navigation rail"
-        onResize={rail.resize}
-        onResizeEnd={rail.persist}
-      />
+      <Show
+        when={!railCollapsed()}
+        // The folded rail has one width, so only the hairline is drawn.
+        fallback={<div class="w-px shrink-0 bg-line" />}
+      >
+        <ResizeHandle
+          aria-label="Resize navigation rail"
+          onResize={rail.resize}
+          onResizeEnd={rail.persist}
+        />
+      </Show>
 
+      {/* No top bar: the content region runs to the window's top edge, and what the
+          bar held (notifications, plugin windows, the offline flag) is in the rail's
+          footer. */}
       <div class="relative flex min-w-0 flex-1 flex-col">
-        {/* No rule under the top bar (§7). It is already a distinct region by
-            position and by what it holds; a full-width hairline across every
-            screen was chrome drawn where the eye had found the break. */}
-        <header class="relative flex shrink-0 items-center justify-between gap-3 px-4 py-2">
-          <div class="flex items-center gap-3">
-            <StatusFlag status="live" dot>
-              Link
-            </StatusFlag>
-            <Text variant="micro" tone="dim">
-              Local
-            </Text>
-          </div>
-          {/* No model picker here any more — it moved to the composer's action row
-              (`~/app/ModelPicker`). The model is a property of the message being
-              sent, not of the application, and a persistent global control sat on
-              every screen including the many with nothing to send. */}
-          <div class="flex items-center gap-3">
-            <PluginLauncher />
-            <NotificationBell />
-            <ThemeToggle />
-          </div>
-        </header>
-
         {/* The registration marks moved off the shell and onto `PageHeader`
             (§9). Framing the content region put two crosses just above the page
             and two in the bottom corners of the screen — bracketing the window
@@ -106,11 +101,12 @@ export function AppShell(props: { children: JSX.Element }): JSX.Element {
               away from a broken screen clears the error. */}
           <main
             class={cx(
-              "h-full overflow-y-auto px-6",
+              "scrollbar-thin h-full overflow-y-auto px-6",
               // The top and bottom insets are the ones a self-framing screen takes
-              // back — see `isFlushRoute`. Everything else keeps the even margin its
-              // registration marks are drawn against.
-              isFlushRoute(location.pathname) ? "py-0" : "py-6",
+              // back — see `isFlushRoute`; it keeps 12px so its title clears the
+              // window's edge. Everything else keeps the even margin its registration
+              // marks are drawn against.
+              isFlushRoute(location.pathname) ? "pt-3 pb-0" : "py-6",
             )}
           >
             <ErrorBoundary resetKey={() => location.pathname}>

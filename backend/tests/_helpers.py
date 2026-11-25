@@ -140,20 +140,48 @@ def register_stub_provider(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(providers, "_PROVIDERS", registry)
 
 
+def sent_texts(request: ModelMessage) -> list[str]:
+    """The text ``request`` carries on the user channel, stored or as a model received it:
+    the operator's words, and each typed part's body, whether still a part or rendered
+    (as ``TextContent``)."""
+    from pydantic_ai import ModelRequest, UserPromptPart
+    from pydantic_ai.messages import CapabilityPart, TextContent
+
+    if not isinstance(request, ModelRequest):
+        return []
+    texts: list[str] = []
+    for part in request.parts:
+        if isinstance(part, CapabilityPart):
+            content = part.model_content()
+        elif isinstance(part, UserPromptPart):
+            content = part.content
+        else:
+            continue
+        items: Sequence[object] = (
+            [content] if isinstance(content, str) else content if isinstance(content, list) else []
+        )
+        for item in items:
+            if isinstance(item, str):
+                texts.append(item)
+            elif isinstance(item, TextContent):
+                texts.append(item.content)
+    return texts
+
+
 def is_fold_request(messages: Sequence[ModelMessage]) -> bool:
     """Whether a model request is a compaction summary — the turn's replay with the
-    compaction instructions appended as the last user message."""
-    from pydantic_ai import ModelRequest, UserPromptPart
+    compaction instructions appended as the last request, in the platform's voice: a
+    system part, or a ``<system>`` block where the model's profile has no other way."""
+    from pydantic_ai import ModelRequest, SystemPromptPart
 
     from prompts.compaction import COMPACT_INSTRUCTIONS
 
     last = messages[-1] if messages else None
-    return isinstance(last, ModelRequest) and any(
-        isinstance(part, UserPromptPart)
-        and isinstance(part.content, str)
-        and part.content.startswith(COMPACT_INSTRUCTIONS)
-        for part in last.parts
-    )
+    if not isinstance(last, ModelRequest):
+        return False
+    opening = COMPACT_INSTRUCTIONS.split("\n", 1)[0]
+    system = [p.content for p in last.parts if isinstance(p, SystemPromptPart)]
+    return any(opening in text for text in [*system, *sent_texts(last)])
 
 
 def briefing_of(summary: object) -> str:

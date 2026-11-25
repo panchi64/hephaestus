@@ -14,6 +14,7 @@ from core.exceptions import DegradedCapabilityError, NotFoundError
 from core.vault import Vault
 from services.embeddings import Embedder, EmbeddingBatch
 from services.memory import MemoryStore
+from services.memory_files import MemoryFolder
 
 from ._helpers import client_app
 from ._json import json_body, json_list, obj
@@ -70,8 +71,9 @@ class DegradedEmbedder(Embedder):
 def memory_store(embedder: Embedder) -> tuple[Engine, Vault, MemoryStore]:
     engine = make_engine("sqlite:///:memory:")
     init_db(engine)
-    vault = Vault(Path(tempfile.mkdtemp()) / "keyfile.json")
-    return engine, vault, MemoryStore(engine, vault, embedder)
+    home = Path(tempfile.mkdtemp())
+    vault = Vault(home / "keyfile.json")
+    return engine, vault, MemoryStore(engine, vault, embedder, MemoryFolder(home / "memory"))
 
 
 async def _setup(embedder: Embedder) -> MemoryStore:
@@ -288,33 +290,34 @@ async def test_memory_rest_unknown_id_404():
         assert (await client.delete("/memory/nope")).status_code == 404
 
 
-# --- agent reaches the capability through the toolset stack ----------------
+# --- memories from before they were files ------------------------------------
 
 
-async def test_agent_memory_tool_reaches_the_store():
-    # A turn with only the memory category and a TestModel (which calls every
-    # offered tool once) must drive the remember tool through to the service —
-    # proving the tool is a thin adapter over the same MemoryStore.
-    from pydantic_ai.models.test import TestModel
+async def test_a_row_without_a_file_is_written_out_keeping_its_vector():
+    from sqlmodel import Session
 
-    from agent import build_chat_orchestrator
-    from core.container import ServiceContainer
-    from runs import RunRegistry, RunStatus
-    from tools.memory import memory_toolset
+    from models.memory import Memory
 
-    store = await _setup(FakeEmbedder())
-    # Neither verb gates: recall reads the operator's own notes and remember writes them,
-    # so the turn drives both through to the store without an approval anywhere.
-    orch = build_chat_orchestrator(
-        "note something",
-        # `open` and `update` need a real id; TestModel's placeholder would retry forever.
-        model=TestModel(custom_output_text="done", call_tools=["memory_remember", "memory_recall"]),
-        categories={"memory": memory_toolset()},
-        capabilities=ServiceContainer.of(store),
-        conversation_id="c",
-    )
-    run = RunRegistry().submit(kind="chat", owner_id=OWNER, orchestrator=orch)
-    await run.wait()
+    engine, vault, store = memory_store(FakeEmbedder())
+    await vault.setup("pw")
+    with Session(engine) as session:
+        session.add(
+            Memory(
+                owner_id=OWNER,
+                content_enc=vault.encrypt_str("They take their coffee black."),
+                description_enc=vault.encrypt_str("Coffee"),
+                embedding_enc="sealed-vector",
+                embedding_model="m",
+                pinned=True,
+            )
+        )
+        session.commit()
 
-    assert run.status is RunStatus.done, run.detail
-    assert await store.list_memories(OWNER), "the remember tool should have stored a memory"
+    [memory] = await store.list_memories(OWNER)
+
+    assert (memory.id, memory.description, memory.pinned) == ("coffee.md", "Coffee", True)
+    text = (store.folder.root / "coffee.md").read_text()
+    assert "description: Coffee" in text and "They take their coffee black." in text
+    with Session(engine) as session:
+        row = session.get(Memory, "coffee.md")
+        assert row is not None and row.embedding_enc == "sealed-vector"

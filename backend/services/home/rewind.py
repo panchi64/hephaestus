@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Callable, Collection, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,7 +22,8 @@ from sqlmodel import Session, col, select
 from core.exceptions import StaleRewindError
 from models.thread_change import ThreadChange
 
-from .changes import ThreadChangeFile, latest_row, sha, sha_now, target_of
+from .changes import ThreadChangeFile, latest_row, sha, sha_now
+from .within import parts_of, remove_within, write_file
 
 logger = logging.getLogger(__name__)
 
@@ -112,13 +114,13 @@ class Rewinder:
         def write() -> list[_Action]:
             done: list[_Action] = []
             for action in actions:
-                file, target, original, _ = action
+                file, root, original, _ = action
                 try:
                     if original is None:
-                        target.unlink(missing_ok=True)
+                        with suppress(FileNotFoundError):
+                            remove_within(root, file.path)
                     else:
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        _ = target.write_bytes(original)
+                        write_file(root, file.path, original)
                 except OSError as exc:
                     plan.failed.append(RewindConflict(file.project_id, file.path, str(exc)))
                     (plan.delete if original is None else plan.restore).remove(file)
@@ -170,8 +172,7 @@ class Rewinder:
             first, last = chosen[0], latest_row(chosen)
             file = ThreadChangeFile(project_id=project_id, path=rel)
             root = roots.get(project_id)
-            target = None if root is None else target_of(root, rel)
-            if root is None or target is None:
+            if root is None or not parts_of(rel):
                 reason = (
                     "its project is no longer registered"
                     if root is None
@@ -205,7 +206,7 @@ class Rewinder:
                     first.original_sha,
                 ]
             )
-            actions.append((file, target, original, [row.id for row in chosen]))
+            actions.append((file, root, original, [row.id for row in chosen]))
         entries.sort(key=lambda entry: [part or "" for part in entry])
         plan.preview_token = sha(json.dumps(entries).encode())
         return plan, actions

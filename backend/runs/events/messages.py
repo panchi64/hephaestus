@@ -9,11 +9,11 @@ from .base import Body
 #: Who a queued message came from: the operator, a sub-agent reporting back to the thread
 #: that launched it, another agent of the delegation tree, or the chassis itself (a notice
 #: such as the open-tasks reminder). It is also the delivery order: the inbox hands the
-#: model the operator's words first, then reports, then agent messages, then notices.
+#: model the operator's words first, then reports, then agent messages, then notices. A
+#: plugin's post travels as the operator's, its plugin named as the sender.
 #:
-#: This is the load-bearing answer to "who sent this". The envelope
-#: (``services/subagents/report.py``) is a label anyone who can type angle brackets could
-#: forge; this is structural and never arrives from outside.
+#: This is the load-bearing answer to "who sent this", and the part the model receives is
+#: chosen by it (``agent/injected.py``), never by reading the text.
 MessageSource = Literal["operator", "subagent", "agent", "system"]
 
 

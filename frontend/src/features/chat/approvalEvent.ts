@@ -3,8 +3,8 @@ import type { Approval } from "./model";
 
 export type ApprovalEvent = Extract<RunEvent, { type: "approval.required" }>;
 
-/** The backend fills `explanation` with the guard's reason when the tool wrote none; the
- *  card prints the guard on a line of its own, so the copy is dropped. */
+/** The backend fills `explanation` with the once-only reason when the tool wrote none;
+ *  the card prints that reason on a line of its own, so the copy is dropped. */
 export const explanationOf = (ev: ApprovalEvent): string | undefined =>
   ev.explanation && ev.explanation !== ev.guard ? ev.explanation : undefined;
 
@@ -18,7 +18,6 @@ export function approvalFromEvent(ev: ApprovalEvent): Approval {
     summary: ev.summary,
     explanation: explanationOf(ev),
     guard: ev.guard ?? undefined,
-    unconfined: ev.unconfined ?? undefined,
     autoReason: ev.auto_reason ?? undefined,
   };
 }

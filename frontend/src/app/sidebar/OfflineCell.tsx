@@ -1,0 +1,38 @@
+import { Show, type JSX } from "solid-js";
+import { backendReachable } from "~/lib/stores/connectivity";
+import { Icon, StatusCell, Tooltip } from "~/ui";
+
+const DETAIL =
+  "The backend is not answering. Requests are retried when you act; this clears on the first reply.";
+
+/** Says the backend is unreachable, and draws nothing while it answers. */
+export function OfflineCell(props: {
+  variant: "cell" | "square";
+}): JSX.Element {
+  return (
+    <Show when={!backendReachable()}>
+      <Tooltip label={DETAIL} side="right" class="block">
+        <Show
+          when={props.variant === "cell"}
+          fallback={
+            <span
+              role="status"
+              aria-label="Offline"
+              class="flex size-8 items-center justify-center text-alert"
+            >
+              <Icon name="warning" size={16} />
+            </span>
+          }
+        >
+          <span role="status">
+            {/* `!`: the receded strip sets its cells' colour with more specificity. */}
+            <StatusCell class="text-alert!">
+              <Icon name="warning" size={16} />
+              offline
+            </StatusCell>
+          </span>
+        </Show>
+      </Tooltip>
+    </Show>
+  );
+}

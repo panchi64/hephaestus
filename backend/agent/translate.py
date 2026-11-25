@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from datetime import UTC, datetime
 
@@ -38,7 +38,7 @@ from pydantic_ai import (
 from pydantic_ai.messages import ERROR_OUTCOMES
 
 from core.citations import Citable
-from core.diagnostics import is_platform_failure
+from core.diagnostics import is_platform_failure, is_revision
 from core.envelopes import result_parts
 from core.serde import jsonable
 from runs import (
@@ -55,7 +55,7 @@ from runs import (
     ToolPreparing,
     ToolStarted,
 )
-from services.conversation_view import tool_images
+from services.conversation_view import file_diff, tool_images
 from tools.emit import RunEventEmitted
 from tools.narration import strip_narration
 
@@ -150,6 +150,7 @@ def on_chassis_event(event: object, run: Run) -> bool:
                     error=event.error,
                     parent_tool_call_id=event.parent_tool_call_id,
                     platform=is_platform_failure(event.error),
+                    denied=event.denied,
                 )
             )
         else:
@@ -183,6 +184,7 @@ def _emit_result(
     user_content: object,
     *,
     parent: str | None = None,
+    diff: str | None = None,
 ) -> None:
     """``tool.completed`` for a call that returned, then the sources it surfaced.
 
@@ -203,6 +205,7 @@ def _emit_result(
                 for image in tool_images(user_content)
             ],
             parent_tool_call_id=parent,
+            diff=diff,
         )
     )
     for citation in citations_from_tool_result(content):
@@ -330,7 +333,7 @@ def on_tool_event(
             # unknown until this event. A failure is an answer too: the same error three
             # times is a loop, and one of the commonest.
             loop_breaker.observe(part.tool_call_id, part.content)
-        if part.outcome in ERROR_OUTCOMES:
+        if part.outcome in ERROR_OUTCOMES or part.outcome == "denied":
             error = part.model_response_str(wrap_if_error=False)
             _ = run.emit(
                 ToolFailed(
@@ -338,6 +341,8 @@ def on_tool_event(
                     name=part.tool_name,
                     error=error,
                     platform=is_platform_failure(error),
+                    denied=part.outcome == "denied",
+                    revised=part.outcome == "denied" and is_revision(error),
                 )
             )
         else:
@@ -347,6 +352,7 @@ def on_tool_event(
                 part.tool_name,
                 part.content,
                 getattr(event, "content", None),
+                diff=file_diff(part),
             )
 
 
@@ -357,7 +363,7 @@ async def stream_agent_run[DepsT](
     announced: set[str] | None = None,
     loop_breaker: LoopBreaker | None = None,
     on_step: Callable[[list[ModelMessage]], None] | None = None,
-    on_request_node: Callable[[ModelRequestNode[DepsT, object]], None] | None = None,
+    on_request_node: Callable[[ModelRequestNode[DepsT, object]], Awaitable[None]] | None = None,
     first_token_timeout_s: float | None = None,
 ) -> None:
     """Iterate the AgentRun's graph nodes, emitting our events as they happen.
@@ -380,7 +386,7 @@ async def stream_agent_run[DepsT](
     async for node in agent_run:
         if Agent.is_model_request_node(node):
             if on_request_node is not None:
-                on_request_node(node)
+                await on_request_node(node)
             step += 1
             _settle_step(run)
             _ = run.emit(StepStarted(index=step))

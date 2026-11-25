@@ -47,6 +47,7 @@ export function SessionRows(props: SessionRowsProps): JSX.Element {
             return (
               <>
                 <SessionRow
+                  id={id}
                   title={s().title}
                   selected={id === props.currentId}
                   pinned={isPinned(id)}

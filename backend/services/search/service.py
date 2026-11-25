@@ -45,8 +45,8 @@ def _text(value: JsonValue) -> str:
 
 @dataclass(frozen=True)
 class SearchResult:
-    """One web search hit. ``snippet`` is untrusted-wrapped (the provider relays
-    text from arbitrary pages); ``title``/``url`` are short structural metadata.
+    """One web search hit. ``title`` and ``snippet`` are untrusted-wrapped (the provider
+    relays what arbitrary pages wrote); ``url`` is the address the hit is at.
     ``published`` is the raw publication date the engine reported (``publishedDate``),
     when it knew one — a bare string, useful for judging freshness."""
 
@@ -92,7 +92,7 @@ class SearchResults:
         return [
             Citation(
                 url=item.url,
-                title=item.title,
+                title=unfence(item.title),
                 snippet=unfence(item.snippet),
                 published=item.published,
                 engagement="listed",
@@ -323,7 +323,8 @@ class SearchService:
             seen.add(url)
             out.append(
                 SearchResult(
-                    title=_text(r.get("title")),
+                    # The page wrote its title too, so it is fenced like the snippet.
+                    title=untrusted_fence(_text(r.get("title")), nonce, source=url),
                     url=url,
                     snippet=untrusted_fence(_text(r.get("content")), nonce, source=url),
                     published=_text(r.get("publishedDate")) or None,

@@ -25,7 +25,6 @@ from typing import override
 from pydantic_ai import RunContext
 
 from agent.recompose import ParkedFacts, Recomposed, register_recompose
-from core.diagnostics import render_tool_error
 from core.exceptions import InvalidInputError, NotFoundError
 from harness.manifest import HarnessContext
 from harness.turns import UnattendedTurns
@@ -34,7 +33,7 @@ from prompts.voice import CLASSES
 from routes.chat import TurnModels, resolve_choice
 from routes.chat.thread_composer import ThreadComposer
 from runs import RunRegistry, RunStatus
-from runs.run import StopCause
+from runs.stop import StopCause, stopped_phrase
 from services.agent_models import ChoosableModel
 from services.agents import (
     AgentCatalog,
@@ -81,7 +80,7 @@ from services.workspace import DELEGATION_SEP, split_workspace_key
 from tools import InstructionProvider, RunDeps
 
 from ._subagent_stop import SubagentStopper
-from ._subagent_wake import OPERATOR_STOPPED, RESPAWN_HINT, SubagentWake, stopped_phrase
+from ._subagent_wake import OPERATOR_STOPPED, RESPAWN_HINT, SubagentWake
 
 logger = logging.getLogger(__name__)
 
@@ -171,7 +170,11 @@ class ConversationSubagents(SubagentLauncher):
     ) -> LaunchedSubagent:
         task = task.strip()
         if not task:
-            raise SubagentUnavailableError("An agent needs a task to do.")
+            raise SubagentUnavailableError(
+                "the task is empty",
+                kind="retry",
+                hints=["say what to do, where to start, and what a finished answer looks like"],
+            )
         parent = parent or SubagentParent()
         thread = parent.conversation_id or ""
         position = await self._position(owner_id, thread)
@@ -218,7 +221,12 @@ class ConversationSubagents(SubagentLauncher):
         try:
             models = await resolve_choice(self._models, chosen.choice, owner_id=owner_id)
         except Exception as exc:
-            raise SubagentUnavailableError(f"No usable model is configured: {exc}") from exc
+            raise SubagentUnavailableError(
+                "no usable model is configured for it",
+                kind="unavailable",
+                cause=str(exc),
+                hints=["do the work yourself"],
+            ) from exc
         choice = await self._fixed(owner_id, chosen.choice, models)
 
         # Capped by the spawning thread: one approved launch must not buy an unchosen level.
@@ -243,7 +251,9 @@ class ConversationSubagents(SubagentLauncher):
         if withheld:
             raise SubagentUnavailableError(
                 f"`{agent.name}` needs {', '.join(sorted(withheld))}, which "
-                + f"{'is' if len(withheld) == 1 else 'are'} switched off or unavailable."
+                + f"{'is' if len(withheld) == 1 else 'are'} switched off or unavailable",
+                kind="unavailable",
+                hints=["spawn an agent that works without it, or do the work yourself"],
             )
 
         policy = _isolation(agent.workspace, worktree=worktree)
@@ -252,10 +262,9 @@ class ConversationSubagents(SubagentLauncher):
         if not base:
             if policy == "isolated":
                 raise SubagentUnavailableError(
-                    render_tool_error(
-                        "this run has no thread, so there is no project to cut a worktree from",
-                        hints=["spawn it without `worktree`, or do the work here"],
-                    )
+                    "this run has no thread, so there is no project to cut a worktree from",
+                    kind="retry",
+                    hints=["spawn it without `worktree`, or do the work here"],
                 )
             policy = "own"
         base_ref = (
@@ -360,13 +369,16 @@ class ConversationSubagents(SubagentLauncher):
     def _check_depth(self, spawner: AgentDefinition, position: _Position) -> None:
         if not spawner.can_delegate:
             raise SubagentUnavailableError(
-                f"`{spawner.name}` is not allowed to delegate. Do the work yourself."
+                f"`{spawner.name}` is not allowed to delegate",
+                kind="refused",
+                hints=["do the work yourself"],
             )
         if not may_delegate(spawner, position.depth, self._ctx.settings.agent_max_depth):
             raise SubagentUnavailableError(
-                "The delegation tree is already as deep as it may grow, so you cannot "
-                + "spawn agents of your own. Do the work yourself, or message `parent` if "
-                + "it needs splitting further."
+                "the delegation tree is already as deep as it may grow, so you cannot "
+                + "spawn agents of your own",
+                kind="refused",
+                hints=["do the work yourself, or message `parent` if it needs splitting further"],
             )
 
     async def _spawner(
@@ -397,7 +409,9 @@ class ConversationSubagents(SubagentLauncher):
         try:
             base = normalize_agent_name(requested) if requested.strip() else agent.name
         except AgentNameError as exc:
-            raise SubagentUnavailableError(str(exc)) from exc
+            raise SubagentUnavailableError(
+                str(exc), kind="retry", hints=["name it for the job, like `helper-function-finder`"]
+            ) from exc
         async with self._reserve_lock:
             rows = await self._records.tree(root, owner_id)
             reserved = {
@@ -441,9 +455,13 @@ class ConversationSubagents(SubagentLauncher):
             return
         raise SubagentUnavailableError(
             f"{running} agents are already working in this tree, which is the most allowed "
-            + "at once. Wait for a running agent's report before spawning another, and do "
-            + "not retry this: each report reaches you as it finishes. Carry on with "
-            + "whatever does not depend on them, or end your turn."
+            + "at once",
+            kind="refused",
+            hints=[
+                "wait for a running agent's report before spawning another, and do not retry "
+                + "this: each report reaches you as it finishes",
+                "carry on with whatever does not depend on them, or end your turn",
+            ],
         )
 
     async def _cut_worktree(
@@ -455,14 +473,17 @@ class ConversationSubagents(SubagentLauncher):
         worktrees = self._ctx.services.get_optional(WorktreeManager)
         if not parent.project_id:
             raise SubagentUnavailableError(
-                render_tool_error(
-                    "this thread is not filed under a project, so there is no project to "
-                    + "cut a worktree from",
-                    hints=["spawn it without `worktree`; it shares your scratch either way"],
-                )
+                "this thread is not filed under a project, so there is no project to "
+                + "cut a worktree from",
+                kind="retry",
+                hints=["spawn it without `worktree`; it shares your scratch either way"],
             )
         if projects is None or worktrees is None:
-            raise SubagentUnavailableError("Worktrees are unavailable in this deployment.")
+            raise SubagentUnavailableError(
+                "worktrees are unavailable in this deployment",
+                kind="unavailable",
+                hints=["spawn it without `worktree` to have it work in your files"],
+            )
         holder, parent_delegation = split_workspace_key(base)
         try:
             project = await projects.get(owner_id, parent.project_id)
@@ -491,10 +512,10 @@ class ConversationSubagents(SubagentLauncher):
             )
         except (WorktreeError, WorktreeBusyError, InvalidInputError, NotFoundError) as exc:
             raise SubagentUnavailableError(
-                render_tool_error(
-                    f"could not cut a worktree for it: {exc}",
-                    hints=["spawn it without `worktree` to have it work in your files"],
-                )
+                "could not cut a worktree for it",
+                kind="failed",
+                cause=str(exc),
+                hints=["spawn it without `worktree` to have it work in your files"],
             ) from exc
         return state.base_ref
 
@@ -507,7 +528,9 @@ class ConversationSubagents(SubagentLauncher):
         if address == PARENT_ADDRESS:
             if position.record is None or not position.record.parent_conversation_id:
                 raise SubagentUnavailableError(
-                    "No agent spawned this thread, so it has no parent to message."
+                    "no agent spawned this thread, so it has no parent to message",
+                    kind="retry",
+                    hints=["call agents_list for the agents of your tree"],
                 )
             target = position.record.parent_conversation_id
             parent = await self._records.by_child(target)
@@ -528,7 +551,11 @@ class ConversationSubagents(SubagentLauncher):
                 upward=await self._is_above(row.child_conversation_id, position.record),
             )
         if not found.conversation_id or found.conversation_id == conversation_id:
-            raise SubagentUnavailableError(f"`{to}` is you; there is nobody to send it to.")
+            raise SubagentUnavailableError(
+                f"`{to}` is you; there is nobody to send it to",
+                kind="retry",
+                hints=["call agents_list for the agents of your tree"],
+            )
         return found
 
     @override
@@ -544,7 +571,9 @@ class ConversationSubagents(SubagentLauncher):
     ) -> str:
         text = text.strip()
         if not text:
-            raise SubagentUnavailableError("A message with nothing in it says nothing.")
+            raise SubagentUnavailableError(
+                "the message is empty", kind="retry", hints=["write what it needs to know"]
+            )
         position = await self._position(owner_id, conversation_id)
         sender = position.record.handle if position.record else ROOT_HANDLE
         found = await self.recipient(owner_id, conversation_id, to)
@@ -559,13 +588,16 @@ class ConversationSubagents(SubagentLauncher):
         )
         if not delivered:
             cause = self._wake.stop_cause(found.conversation_id)
-            hint = ""
+            hints: list[str] = []
             if cause is StopCause.operator:
-                hint = OPERATOR_STOPPED
+                hints.append(OPERATOR_STOPPED)
             elif cause is StopCause.parent:
-                hint = RESPAWN_HINT
-            what = f"`{found.label}` was {stopped_phrase(cause)}, so nothing will read this."
-            raise SubagentUnavailableError(f"{what} {hint}".strip())
+                hints.append(RESPAWN_HINT)
+            raise SubagentUnavailableError(
+                f"`{found.label}` was {stopped_phrase(cause)}, so nothing will read this",
+                kind="failed",
+                hints=hints,
+            )
         return found.label
 
     @override
@@ -575,7 +607,9 @@ class ConversationSubagents(SubagentLauncher):
         position = await self._position(owner_id, conversation_id)
         if position.record is None:
             raise SubagentUnavailableError(
-                "No agent spawned this thread, so there is nobody to report to."
+                "no agent spawned this thread, so there is nobody to report to",
+                kind="unavailable",
+                hints=["give your answer in your reply instead"],
             )
         self._wake.file(run_id, report)
         parent = await self._records.by_child(position.record.parent_conversation_id)
@@ -586,8 +620,7 @@ class ConversationSubagents(SubagentLauncher):
         position = await self._position(owner_id, conversation_id)
         view = self._live_view(await self._resolve(owner_id, position.root, handle))
         if view.summary is None and view.status in {"running", "blocked"}:
-            # Its latest answer: a current best for a parent checking in, not a report.
-            view = replace(view, summary=await self._latest_answer(view.conversation_id))
+            view = replace(view, latest_answer=await self._latest_answer(view.conversation_id))
         return view
 
     @override
@@ -597,7 +630,9 @@ class ConversationSubagents(SubagentLauncher):
         if not await self._is_below(row, conversation_id):
             raise SubagentUnavailableError(
                 f"`{row.handle}` was not spawned by you or by an agent below you, so it is "
-                + "not yours to stop. Message it, or its parent, instead."
+                + "not yours to stop",
+                kind="refused",
+                hints=["message it, or its parent, instead"],
             )
         rows = [row, *await self._records.descendants(row.child_conversation_id, owner_id)]
         return await self._stopper.stop_rows(owner_id, rows, StopCause.parent)
@@ -642,13 +677,17 @@ class ConversationSubagents(SubagentLauncher):
         if row.parent_conversation_id != conversation_id:
             raise SubagentUnavailableError(
                 f"`{row.handle}` was not spawned by you, so its work is not yours to merge "
-                + "or discard. The agent that spawned it decides."
+                + "or discard",
+                kind="refused",
+                hints=["the agent that spawned it decides"],
             )
         child = self._child_worktree(row)
         if child is None:
             raise SubagentUnavailableError(
                 f"`{row.handle}` has no worktree open: it worked in your files, or its "
-                + "worktree was already merged or discarded."
+                + "worktree was already merged or discarded",
+                kind="retry",
+                hints=["call agents_list for your agents and their worktrees"],
             )
         return child
 

@@ -8,7 +8,8 @@ from typing import cast
 import pytest
 from fastapi import FastAPI
 
-from agent.injected import injected_text
+from agent.injected import injected_part
+from core.parts import AgentMessage
 from harness.manifests._inbox_dispatch import InboxDispatcher
 from harness.manifests._subagent_wake import SubagentWake
 from routes.deps import app_state
@@ -17,9 +18,10 @@ from runs.events import now_utc
 from services.agents import AgentDefinition, builtin_roster, lower_of
 from services.conversations import ConversationStore
 from services.subagents import LaunchedSubagent, SubagentParent, SubagentUnavailableError
-from services.subagents.report import message_body, message_envelope
+from services.subagents.report import message_body
 from tests._helpers import client_app, patch_model_resolution
 from tests._json import arr, json_body, obj, parse_json
+from tests.legacy_history import message_envelope
 from tests.test_subagents_launch import launcher_of, records_of, settle_run
 
 EXPLORER = builtin_roster()["explorer"]
@@ -383,18 +385,19 @@ class TestOpeningAsAThread:
 
 class TestHowAMessageReads:
     def test_it_is_framed_with_its_sender_and_not_as_the_operator(self):
-        text = injected_text(
+        part = injected_part(
             QueuedMessage(
                 id="m1", text="tokens", queued_at=now_utc(), source="agent", sender="lexer"
             )
         )
-        assert "not from the operator" in text
-        assert message_body(text) == ("lexer", "tokens")
+        assert isinstance(part, AgentMessage)
+        assert (part.sender, part.content) == ("lexer", "tokens")
+        assert part.source.authority == "none"
 
     def test_an_opening_tag_alone_is_not_an_envelope(self):
         assert message_body("<agent-message>\nFrom `x`:\nhi\n</agent-message>") is None
 
-    def test_a_round_trip_keeps_the_text(self):
+    def test_a_stored_message_reads_back_its_text(self):
         assert message_body(message_envelope("a", " two\nlines ")) == ("a", "two\nlines")
 
 

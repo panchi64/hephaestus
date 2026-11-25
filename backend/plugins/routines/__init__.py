@@ -1,4 +1,8 @@
-"""Routines: the scheduler, how a routine fires, and the agent's `routines_*` tools.
+"""Routines: the scheduler, how a routine fires, the routines as files, and
+`routines_run_now`.
+
+Every routine is written to ``~/routines``; the agent drafts a new or changed one in
+``~/drafts/routines`` and the operator publishes it (:mod:`.services.files`).
 
 An agent routine runs as an ordinary Run in a new thread each time, by the routine's agent,
 through the chat turn's own composition (no forked submission path); a reminder fires its
@@ -12,7 +16,6 @@ import logging
 from agent.recompose import ParkedFacts, Recomposed, RecomposeError, register_recompose
 from core.api_scopes import ScopeClaim
 from harness.manifest import (
-    DormantCategory,
     FeatureManifest,
     FeatureRuntime,
     HarnessContext,
@@ -21,34 +24,33 @@ from harness.manifest import (
 from harness.turns import UnattendedTurns
 from routes.deps import OPERATOR_ID
 from runs import Run, RunKind, RunRegistry
+from runs.stop import StopCause
 from services.agents import AgentCatalog
 from services.approval_grants import ApprovalGrantStore
 from services.conversations import ConversationStore
 from services.corpus import CorpusIndex
+from services.exits import Reach
+from services.library import LibraryFolders
 from services.notifications import NotificationService
 from services.plugins.contributions.background import Background
 from services.registry import ModelRegistry
-from services.tool_sensitivity import Sensitivity
+from services.settings_store import SettingsStore
 from tools.platform import PlatformSource
 
 from . import routes as tasks_routes
 from .executor import TASK_KIND, RoutineFires, RunWaiters
 from .scheduler import SchedulerService
 from .services import RoutineStore, ScheduleNaturalLanguage
+from .services.builtin import add_builtin_routines
 from .services.corpus import SOURCE_KIND, SURFACE_ID, routine_runs_adapter
-from .tools import GATED_TOOLS as ROUTINES_GATED
+from .services.files import RoutineDrafts, routine_library
 from .tools import routines_toolset
 
 logger = logging.getLogger(__name__)
 
-_SENSITIVITY = {
-    "routines_list": Sensitivity.READ,
-    # A routine an agent drafts never fires until the operator approves it; rewriting or
-    # deleting an approved one is gated on the tool itself.
-    "routines_delete": Sensitivity.WORKSPACE_WRITE,
-    "routines_write": Sensitivity.WORKSPACE_WRITE,
+_REACH = {
     # Starts a routine's agent turn, with its pre-authorizations, after this one.
-    "routines_run_now": Sensitivity.HOST_EXEC,
+    "routines_run_now": Reach.EXIT,
 }
 
 
@@ -58,6 +60,13 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     runs = services.get(RunRegistry)
     notifications = services.get(NotificationService)
     routines = RoutineStore(ctx.engine, ctx.vault, services.get(AgentCatalog))
+    folders = LibraryFolders(ctx.settings.library_dir, ctx.settings.drafts_dir)
+    library = routine_library(folders.routines, routines)
+    if ctx.settings.builtin_routines:
+        await add_builtin_routines(routines, services.get(SettingsStore), OPERATOR_ID)
+    routines.on_change(library.changed)
+    await library.refresh(OPERATOR_ID)
+    ctx.lifecycle.on_stop("routine-library", library.settle)
     services.get(CorpusIndex).register(routine_runs_adapter(ctx.engine, ctx.vault))
     turns = UnattendedTurns(ctx)
     waiters = RunWaiters()
@@ -103,7 +112,8 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     async def _cancel_runs_of(routine_id: str, by_run: str | None) -> None:
         for run_id in await scheduler.open_run_ids(routine_id):
             if run_id != by_run:
-                _ = await runs.cancel(run_id)
+                # The operator deleted the routine; the run's thread outlives it.
+                _ = await runs.cancel(run_id, cause=StopCause.operator)
 
     routines.before_delete(_cancel_runs_of)
 
@@ -126,7 +136,7 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
 
     parser = ScheduleNaturalLanguage(resolve_model=_resolve_model)
     return FeatureRuntime(
-        services=(scheduler, routines, parser, waiters),
+        services=(scheduler, routines, parser, waiters, RoutineDrafts(folders)),
         capabilities=(scheduler, routines),
         contributions=(Background("scheduler", scheduler.start, _stop_scheduler),),
         run_terminal_sync=(fires.on_run_terminal,),
@@ -159,19 +169,11 @@ MANIFEST = FeatureManifest(
     ),
     routers=(tasks_routes.router,),
     toolsets=(("routines", routines_toolset),),
-    dormant=(
-        DormantCategory(
-            "routines",
-            "schedule work to run later or on repeat — drafting routines, listing them, "
-            + "running one now",
-        ),
-    ),
-    gated_tools=ROUTINES_GATED,
     api_scopes=(ScopeClaim("tasks", ("/tasks",)),),
     # The webhook trigger is auth-exempt: the per-task unguessable path token is the
     # credential. Every other `/tasks` route stays behind the gate.
     public_prefixes=("/tasks/hooks",),
-    tool_sensitivity=_SENSITIVITY,
+    tool_reach=_REACH,
     # Queues like interactive work in slots of its own, with nobody in front of it.
     run_kinds={TASK_KIND: RunKind("routine", chat_turn=True)},
     # A reminder is worthless if it only lands somewhere the operator isn't looking.

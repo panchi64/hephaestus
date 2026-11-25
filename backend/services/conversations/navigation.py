@@ -5,7 +5,7 @@ from __future__ import annotations
 from models._fields import new_id
 
 from .core import StoreCore
-from .paths import active_path_model, is_user_prompt, opens_turn, turn_start_index
+from .paths import active_path_model, bounds_turn, is_user_prompt, opens_turn, turn_start_index
 from .projection import MESSAGE, project
 from .rows import PersistJob, Row
 from .tree import Node, Tree
@@ -113,7 +113,7 @@ class NavigationMixin(StoreCore):
         - **runs and pins.** A run belongs to the turn that produced it; a pin is a
           bookmark on the original.
         - **the workspace's contents.** The transcript may name sandbox paths the fork
-          lacks, as with any replayed thread (``attachments_provision`` is the way back).
+          lacks, as with any replayed thread.
           The caller handles a **coding** fork by branching from the source conversation's
           branch rather than the project's base ref.
         """
@@ -125,8 +125,8 @@ class NavigationMixin(StoreCore):
         idx = ids.index(message_id)
         # Same tail-of-turn rule as `rewind`: forking from an assistant turn keeps its tool
         # exchanges.
-        if not is_user_prompt(path[idx].message):
-            while idx + 1 < len(path) and not is_user_prompt(path[idx + 1].message):
+        if not bounds_turn(path[idx]):
+            while idx + 1 < len(path) and not bounds_turn(path[idx + 1]):
                 idx += 1
         copied = path[: idx + 1]
 
@@ -136,7 +136,7 @@ class NavigationMixin(StoreCore):
             owner_id,
             title=_forked_title(source.title if source is not None else None),
             project_id=binding.project_id,
-            # A fork of a thread dropped to Manual must not come back at the default.
+            # A fork of a thread dropped to Plan must not come back at the default.
             permission=binding.permission,
             agent_name=binding.agent_name,
             private=source is not None and source.private,

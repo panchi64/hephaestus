@@ -18,7 +18,6 @@ from pydantic_ai.usage import RunUsage
 
 from prompts.agent import INSTRUCTIONS
 from runs import Run, RunStream
-from services.permissions.guards import COMMAND_TOOLS
 from tools import RunDeps, build_agent_toolsets
 from tools.catalog import tool_catalog
 from tools.describe import (
@@ -36,6 +35,7 @@ from tools.describe import (
     strip_docstring_xml,
     strip_schema_leaks,
 )
+from tools.descriptions import TOOL_LEAD
 
 from ._helpers import full_tool_categories
 from ._json import arr, obj, parse_json, s
@@ -114,13 +114,6 @@ async def test_no_schema_leaks_the_harnesss_subtasks_mode():
             assert leak not in schema, f"{name} still describes {leak!r}"
 
 
-async def test_the_search_glob_is_described_from_the_searched_folder():
-    search = _schema((await _offered())["files_search_files"])
-    text = s(_at(search, "properties", "include_glob", "description"))
-    assert "read from `path`" in text
-    assert "from the root" not in text
-
-
 async def test_the_plan_schema_offers_only_what_the_store_accepts():
     write_plan = _schema((await _offered())["tasks_write"])
     item = obj(_at(write_plan, "$defs", "PlanItem", "properties"))
@@ -186,12 +179,12 @@ async def test_describing_preserves_everything_that_carries_policy():
     for name, tool_def in offered.items():
         assert tool_def.metadata == raw[name].metadata, name
         assert tool_def.defer_loading == raw[name].defer_loading, name
-        assert tool_def.sequential == (raw[name].sequential or name in COMMAND_TOOLS), name
+        assert tool_def.sequential == raw[name].sequential, name
         assert tool_def.strict == raw[name].strict, name
 
 
 async def test_the_raw_toolsets_are_left_as_the_library_built_them():
-    # Other readers (the sensitivity classifier, `test_code_tools.py`) hold these objects.
+    # Other readers (`test_code_tools.py`) hold these objects.
     categories = full_tool_categories()
     before = {
         name: (tool.description, json.dumps(tool.function_schema.json_schema, sort_keys=True))
@@ -218,7 +211,7 @@ _XML_DOCSTRING = (
 
 NAMES = {
     "browse": frozenset({"snapshot", "click", "tabs", "press_key"}),
-    "files": frozenset({"read_file", "find_files"}),
+    "files": frozenset({"read_file", "grep"}),
     "corpus": frozenset({"retrieve"}),
     "project": frozenset({"list"}),
 }
@@ -349,7 +342,7 @@ def test_strip_schema_leaks_only_touches_the_tools_it_names():
     schema: dict[str, JsonValue] = {
         "$defs": {"TaskStatus": {"enum": ["pending", "blocked"], "title": "TaskStatus"}}
     }
-    stripped = strip_schema_leaks("tasks_update_statuses", schema)
+    stripped = strip_schema_leaks("tasks_write", schema)
     assert obj(stripped["$defs"])["TaskStatus"] == {
         "enum": ["pending"],
         "description": "Lifecycle status of a task.",
@@ -368,8 +361,40 @@ def test_describe_is_idempotent():
         },
     )
     once = describe(tool_def, NAMES)
-    assert once.description == "Use `browse_snapshot`."
+    assert once.description == f"{TOOL_LEAD['browse_click']}\n\nUse `browse_snapshot`."
     assert describe(once, NAMES) == once
+
+
+#: Each core tool's opening sentence. A later rewrite that drops a tool's how-to back to a
+#: one-liner, or a harness upgrade whose docstring wins over ours, fails here.
+OPENINGS = {
+    "shell_run_command": "Runs a shell command in your computer, a Linux VM,",
+    "shell_start_command": "Starts a command in the background and returns its id at once.",
+    "shell_check_command": "Returns a background command's status,",
+    "shell_stop_command": "Stops a background command started with `shell_start_command`,",
+    "files_read_file": "Reads a file and returns it with line numbers and its hash.",
+    "files_edit_file": "Replaces exact text in a file.",
+    "files_write_file": "Creates a file, or replaces an existing one entirely.",
+    "files_grep": "Searches file contents with ripgrep",
+    "files_list_files": "Lists files under a folder, recursively,",
+    "shell_request_egress": "Asks the operator to let this conversation's computer reach",
+    "ask_user_question": "Asks the operator one to four multiple-choice questions",
+    "tasks_write": "Replaces this conversation's task list,",
+    "web_search": "Searches the web and returns up to `limit` ranked results,",
+    "web_fetch": "Fetches one web page, renders it, and returns its main content as Markdown.",
+    "plan_enter": "Switches this conversation into plan mode,",
+}
+
+
+async def test_each_core_tool_opens_with_its_own_how_to():
+    offered = await _offered()
+    for name, opening in OPENINGS.items():
+        assert _flatten(offered[name].description or "").startswith(opening), name
+
+
+async def test_the_shell_timeout_is_described_with_its_real_default():
+    run = _schema((await _offered())["shell_run_command"])
+    assert "Default 300." in s(_at(run, "properties", "timeout_seconds", "description"))
 
 
 def test_describe_text_matches_what_describe_puts_on_the_definition():

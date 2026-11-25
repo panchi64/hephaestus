@@ -2,15 +2,24 @@ import { Show, splitProps, type JSX } from "solid-js";
 import { cx } from "../cx";
 import { Icon } from "../primitives/Icon";
 import { type IconName } from "../icons/registry";
+import { safeHref } from "./markdownLinks";
 
 export interface ChipProps {
   children: JSX.Element;
   /** When set, the chip is a button that fires this on click (example queries,
    *  suggestion pills, removable tags). Omit for a static token. */
   onClick?: () => void;
+  /** When set, the chip is a link that opens in a new tab, so it can be
+   *  modifier-clicked and shows its address on hover. Wins over `onClick`. Only
+   *  `http`, `https` and `mailto` addresses are linked. */
+  href?: string;
+  /** Hover text; for a link, where it goes. */
+  title?: string;
   leading?: IconName;
   class?: string;
 }
+
+const INTERACTIVE = "text-left transition-colors hover:text-bright";
 
 /** The micro-pill base — the single source of truth for the chip look. Shared
  *  so richer chip-shaped components (e.g. `AttachmentChip`) inherit a design
@@ -28,6 +37,8 @@ export function Chip(props: ChipProps): JSX.Element {
   const [local] = splitProps(props, [
     "children",
     "onClick",
+    "href",
+    "title",
     "leading",
     "class",
   ]);
@@ -39,22 +50,41 @@ export function Chip(props: ChipProps): JSX.Element {
       {local.children}
     </>
   );
+  // A chip's address is often something a tool read off the web, so it goes through
+  // the answer links' scheme allowlist; a rejected one leaves a static chip.
+  const href = () => safeHref(local.href);
   return (
     <Show
-      when={local.onClick}
-      fallback={<span class={cx(CHIP_BASE, local.class)}>{body}</span>}
+      when={href()}
+      fallback={
+        <Show
+          when={local.onClick}
+          fallback={
+            <span class={cx(CHIP_BASE, local.class)} title={local.title}>
+              {body}
+            </span>
+          }
+        >
+          <button
+            type="button"
+            title={local.title}
+            onClick={() => local.onClick!()}
+            class={cx(CHIP_BASE, INTERACTIVE, local.class)}
+          >
+            {body}
+          </button>
+        </Show>
+      }
     >
-      <button
-        type="button"
-        onClick={() => local.onClick!()}
-        class={cx(
-          CHIP_BASE,
-          "text-left transition-colors hover:text-bright",
-          local.class,
-        )}
+      <a
+        href={href()!}
+        target="_blank"
+        rel="noreferrer noopener"
+        title={local.title}
+        class={cx(CHIP_BASE, INTERACTIVE, local.class)}
       >
         {body}
-      </button>
+      </a>
     </Show>
   );
 }

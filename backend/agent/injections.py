@@ -26,6 +26,16 @@ the turn's real work under a fivefold echo of its preamble. What is *not* dedupl
 a contributor whose text changed mid-turn — a task list that grew a task genuinely is
 a new injection, and seeing it arrive is the point.
 
+**A standing block is announced once per thread until it changes.** The named
+instruction providers (the date, the skill and memory catalogs) and the manifests' prompt
+contexts resolve to the same text turn after turn; a row for each on every message is
+noise. :data:`LEDGER` keeps, per thread and contributor, the digest last announced, so
+the date shows once a day and a task list shows when it changes. The rows ride only the
+live stream, so the ledger forgets a thread whenever its rows leave the operator's view: a
+fresh page load (the client says so on its send), a regenerate or an edit. It is in memory
+only, so after a restart each block is announced once more. Per-turn blocks (a command's
+expansion, file references, the stop notice) are always announced.
+
 **The dedup key is a digest, never the block itself.** The capability lives as long as the
 agent does — and a turn parked for approval holds it for as long as the operator takes to
 answer — so a key built from the full text would pin one retained copy of every distinct
@@ -37,6 +47,7 @@ thirty-odd bytes.
 from __future__ import annotations
 
 import hashlib
+from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import override
@@ -47,6 +58,7 @@ from pydantic_ai.models import ModelRequestContext
 
 from core.text import CHARS_PER_TOKEN_PROSE, truncate_on_boundary
 from runs import INJECTED_TEXT_LIMIT, ContextInjected, InjectionPlacement, Run
+from tools.deps import RunDeps
 
 from .emit import ChassisEvent, is_side_run
 
@@ -104,12 +116,53 @@ def injection_body(contributor: str, text: str, placement: InjectionPlacement) -
     )
 
 
+class InjectionLedger:
+    """The digest of the block each thread was last shown from each standing contributor."""
+
+    def __init__(self, limit: int = 4096) -> None:
+        self._limit: int = limit
+        self._last: OrderedDict[tuple[str, str], str] = OrderedDict()
+
+    def changed(self, thread: str, contributor: str, text: str) -> bool:
+        """Whether ``text`` differs from what ``thread`` was last shown, recording it."""
+        key = (thread, contributor)
+        digest = _digest(text)
+        unchanged = self._last.get(key) == digest
+        self._last[key] = digest
+        self._last.move_to_end(key)
+        while len(self._last) > self._limit:
+            _ = self._last.popitem(last=False)
+        return not unchanged
+
+    def forget(self, thread: str) -> None:
+        """Drop what ``thread`` was shown, so its next turn announces every block again."""
+        for key in [key for key in self._last if key[0] == thread]:
+            del self._last[key]
+
+
+LEDGER = InjectionLedger()
+
+
+def new_to_thread(thread: str | None, body: ContextInjected) -> bool:
+    """Whether a standing block is worth a row: always outside a thread."""
+    return thread is None or LEDGER.changed(thread, body.contributor, body.text)
+
+
 def announce_injection(
-    run: Run, contributor: str, text: str, placement: InjectionPlacement
+    run: Run,
+    contributor: str,
+    text: str,
+    placement: InjectionPlacement,
+    *,
+    standing: bool = False,
 ) -> None:
     """Put one contribution on the run's stream directly — the pre-run path, for a
-    contributor that resolves before the agent exists to emit through."""
-    _ = run.emit(injection_body(contributor, text, placement))
+    contributor that resolves before the agent exists to emit through. A ``standing``
+    block is skipped when the thread was already shown this text."""
+    body = injection_body(contributor, text, placement)
+    if standing and not new_to_thread(run.conversation_id, body):
+        return
+    _ = run.emit(body)
 
 
 @dataclass
@@ -148,12 +201,17 @@ class AnnounceInjections[DepsT = object](AbstractCapability[DepsT]):
         # own first request announcing nothing.
         if is_side_run(ctx.metadata):
             return request_context
-        for body in self.announce(request_context.model_request_parameters.instruction_parts):
+        thread = ctx.deps.conversation_id if isinstance(ctx.deps, RunDeps) else None
+        parts = request_context.model_request_parameters.instruction_parts
+        for body in self.announce(parts, thread):
             _ = await ctx.emit(ChassisEvent(body=body))
         return request_context
 
-    def announce(self, parts: list[InstructionPart] | None) -> list[ContextInjected]:
-        """The bodies for the parts not yet announced on this turn, in brief order."""
+    def announce(
+        self, parts: list[InstructionPart] | None, thread: str | None = None
+    ) -> list[ContextInjected]:
+        """The bodies for the parts not yet announced on this turn, nor shown to ``thread``
+        unchanged, in brief order."""
         bodies: list[ContextInjected] = []
         for part in parts or ():
             name = part.id.name if part.id is not None else None
@@ -163,7 +221,9 @@ class AnnounceInjections[DepsT = object](AbstractCapability[DepsT]):
             if key in self.seen:
                 continue
             self.seen.add(key)
-            bodies.append(injection_body(name, part.content, "instructions"))
+            body = injection_body(name, part.content, "instructions")
+            if new_to_thread(thread, body):
+                bodies.append(body)
         return bodies
 
 

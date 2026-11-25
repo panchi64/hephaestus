@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .errors import ImageBuildError, MachineUnavailableError, VMError
+from .guest_writes import GuestWrites
 from .host import ServiceHost
 from .image import GuestImage
 from .machines import ConversationMachines
@@ -14,6 +15,7 @@ from .services import ServicesMachine
 __all__ = [
     "ConversationMachines",
     "GuestImage",
+    "GuestWrites",
     "ImageBuildError",
     "MachineUnavailableError",
     "Platform",

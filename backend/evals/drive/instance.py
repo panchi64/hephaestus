@@ -9,7 +9,7 @@ import secrets
 import shutil
 import sys
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field, TypeAdapter
 from devkit.instance import DevInstance
 from runs.events.approvals import ApprovalRequired, QuestionAsked
 from runs.events.union import EventBody
+from services.settings_store import WORK_SUMMARY_IDLE_MINUTES_MAX
 
 from .client import DevClient, Policy, Settler
 from .proxy import Proxied, RecordingProxy
@@ -142,6 +143,17 @@ async def warm(base_url: str, model: str) -> None:
             print(f"  warm-up failed ({exc}); carrying on", flush=True)
 
 
+async def _commit_fixture(path: Path) -> None:
+    for args in (
+        ("init", "-q"),
+        ("add", "-A"),
+        ("-c", "user.name=eval", "-c", "user.email=eval@localhost", "commit", "-qm", "fixture"),
+    ):
+        process = await asyncio.create_subprocess_exec("git", *args, cwd=path)
+        if await process.wait() != 0:
+            raise RuntimeError(f"git {args[-1]} failed in the fixture copy")
+
+
 def read[T](response: httpx.Response, shape: type[T] | TypeAdapter[T]) -> T:
     _ = response.raise_for_status()
     adapter = shape if isinstance(shape, TypeAdapter) else TypeAdapter(shape)
@@ -230,14 +242,17 @@ class Instance:
         """Every run the instance still holds, finished ones included."""
         return read(await self.http.get("/runs", params={"active": "false"}), _RUNS)
 
-    async def fixture(self, source: Path, into: str) -> Fixture:
-        """A fresh copy of ``source`` under ``<data dir>/<into>``, registered as a project.
+    async def fixture(self, source: Path, into: str, *, git: bool = False) -> Fixture:
+        """A fresh copy of ``source`` under ``<data dir>/<into>``, registered as a project,
+        and committed as a new repository when ``git`` is set.
 
         The copy's directory name is already a valid slug and unique, so the project's
         ``~/projects/<slug>`` is that name."""
         slug = f"{source.name}-{secrets.token_hex(3)}"
         target = self.instance.data_dir / into / slug
         _ = shutil.copytree(source, target)
+        if git:
+            await _commit_fixture(target)
         response = await self.http.post("/projects/ensure", json={"root_path": str(target)})
         return Fixture(read(response, _Project).id, f"~/projects/{slug}", target)
 
@@ -410,12 +425,12 @@ async def session(
     label: str = "voice-eval",
     also: Sequence[str] = (),
     restore: Sequence[str] = ("main", "utility"),
-    idle_minutes: int = 1,
-) -> AsyncIterator[Session]:
+) -> AsyncGenerator[Session]:
     """Proxy the endpoint under test, and each of ``also``, for the length of the block.
 
     The endpoint under test is a temporary one for ``hosted`` or the head of ``main``. The
-    work-summary idle window is set to ``idle_minutes``. On the way out every endpoint is
+    work-summary idle window is set to its maximum, so the sweep spends nothing on the
+    model under test: summaries are evaluated separately. On the way out every endpoint is
     pointed back, each role in ``restore`` rebound as it was (or unbound), the temporary
     endpoint deleted and the idle window restored."""
     original = await driver.bindings()
@@ -443,7 +458,7 @@ async def session(
             # The temporary endpoint is deleted on the way out, so it is never pointed back.
             if not (temporary and target.id == endpoint.id):
                 pointed.append(target)
-        _ = await driver.idle_minutes(idle_minutes)
+        _ = await driver.idle_minutes(WORK_SUMMARY_IDLE_MINUTES_MAX)
         yield Session(endpoint, temporary, stub, original, proxies, window)
     finally:
         for target in pointed:

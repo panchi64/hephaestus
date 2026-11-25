@@ -6,8 +6,8 @@ import { StatRow } from "./StatRow";
 import type { ApprovalGrant } from "../model";
 
 /** The conversation's active auto-approval grants — what the operator allowed to
- *  skip the per-call approval prompt for the rest of this thread, each named by the act it
- *  covers (a command where the tool runs one, else the tool). Renders nothing when
+ *  skip the per-call approval prompt for the rest of this thread, each named by its
+ *  tool. Renders nothing when
  *  there are none, and carries no band of its own: it is one row of the conversation's
  *  stats panel, which owns the layout.
  *
@@ -53,30 +53,9 @@ export function ConversationGrants(props: {
   };
   const items = (): ApprovalGrant[] => current()?.items ?? [];
 
-  // What a grant is *called* — the command it names where it has one, else the tool.
-  // A tool that runs a command holds one grant per act, so the tool name alone would put
-  // two indistinguishable chips side by side and revoke the wrong one. Joining the words
-  // is presentation and stops here: the revoke sends the words themselves.
-  // A scope recorded under a wider reach leads with `@host` / `@network` (the backend's
-  // marker), which reads better as a suffix: "brew install wget (host)".
-  // A whole-tool grant on a command-running tool says so, rather than sitting under a bare
-  // tool name: it is the chip the operator is most likely to want to revoke. Only there,
-  // though — on a tool that runs no command "any command" would name commands it never runs.
-  const wholeTool = (g: ApprovalGrant) =>
-    g.commandScoped && g.commandPrefix.length === 0;
-  const label = (g: ApprovalGrant) => {
-    const [head, ...rest] = g.commandPrefix;
-    if (head?.startsWith("@")) return `${rest.join(" ")} (${head.slice(1)})`;
-    if (g.commandPrefix.length) return g.commandPrefix.join(" ");
-    return wholeTool(g) ? `${g.toolName} · any command` : g.toolName;
-  };
-
-  // Which grant a row *is*, for the optimistic removal below. Compared word by word rather
-  // than through the label, so two scopes cannot collapse into one on the way to a string.
+  const label = (g: ApprovalGrant) => g.toolName;
   const isSame = (a: ApprovalGrant, b: ApprovalGrant) =>
-    a.toolName === b.toolName &&
-    a.commandPrefix.length === b.commandPrefix.length &&
-    a.commandPrefix.every((word, i) => word === b.commandPrefix[i]);
+    a.toolName === b.toolName;
 
   async function revoke(grant: ApprovalGrant) {
     const id = current()?.id;
@@ -84,18 +63,15 @@ export function ConversationGrants(props: {
     const name = label(grant);
     const ok = await confirm({
       title: `Stop auto-approving ${name}?`,
-      detail: grant.commandPrefix.length
-        ? "The agent will pause and ask for approval the next time it runs this command in this conversation."
-        : wholeTool(grant)
-          ? "The agent will pause and ask for approval the next time it runs anything with this tool in this conversation."
-          : "The agent will pause and ask for approval the next time it calls this tool in this conversation.",
+      detail:
+        "The agent will pause and ask for approval the next time it calls this tool in this conversation.",
       confirmLabel: "Revoke",
       cancelLabel: "Cancel",
       tone: "alert",
     });
     if (!ok) return;
     try {
-      await revokeGrant(id, grant.toolName, grant.commandPrefix);
+      await revokeGrant(id, grant.toolName);
       mutate((g) =>
         g
           ? {

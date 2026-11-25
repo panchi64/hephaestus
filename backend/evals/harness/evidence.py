@@ -45,7 +45,7 @@ class Evidence:
     #: Indices into :attr:`turns` of the turns a scenario action cancelled.
     cancelled: frozenset[int] = frozenset()
     #: ``{local}`` and ``{hosted}`` as ``<endpoint name>/<model>``.
-    refs: Mapping[str, str] = field(default_factory=dict)
+    refs: Mapping[str, str] = field(default_factory=dict[str, str])
 
     @property
     def answer(self) -> str:

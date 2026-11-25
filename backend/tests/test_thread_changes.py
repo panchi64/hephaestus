@@ -9,7 +9,7 @@ from core.vault import Vault
 from routes.deps import app_state
 from services.home.backend import Mount
 from services.home.changes import ChangeLog, ThreadChanges
-from services.home.paths import SCRATCH, Place
+from services.home.paths import SESSION, Place
 
 from ._helpers import client_app
 from ._json import arr, json_body, obj, s
@@ -127,7 +127,7 @@ async def test_only_the_operators_own_folder_is_recorded(tmp_path: Path):
     log = ChangeLog(store, owner_id=OWNER, conversation_id="c1")
     project = Mount(Place("projects", "api"), root, writable=True, project_id="p1")
     for unrecorded in (
-        Mount(SCRATCH, root, writable=True),
+        Mount(SESSION, root, writable=True),
         Mount(Place("worktrees", "api"), root, writable=True, project_id="p1"),
         Mount(Place("projects", "api"), root, writable=False, project_id="p1"),
     ):

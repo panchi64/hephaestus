@@ -4,11 +4,13 @@ A worktree conversation gets a **branch** (``heph/<conversation-id>``) checked o
 worktree beside the repository. The agent edits and runs tests there, and only an explicit
 merge the operator asks for touches their own tree.
 
-**The chassis commits, because nothing else does.** The agent has no `git commit`; when
-work becomes a commit is not the model's call. `snapshot` stages and commits the worktree
-onto the conversation's branch, and `diff`/`merge` call it before they read. Without it a
-ref-to-ref diff reports nothing after a session that rewrote ten files, MERGE lands
-nothing, and the delete gate never fires. History is one commit per review, not per turn.
+**The agent commits its own work; the chassis commits what it left.** The agent commits
+checked units of work from its VM shell with messages it writes (the binds that allow
+it are in ``services/home/workspace.py``). `snapshot` stages and
+commits anything still uncommitted onto the conversation's branch, under a message
+naming the files, and `diff`/`merge` call it before they read. Without it a ref-to-ref
+diff reports nothing after a session that never committed, MERGE lands nothing, and the
+delete gate never fires.
 
 **One worktree per project, not per conversation.** A worktree is a full checkout, so
 per-conversation would reinstall ``node_modules`` / ``.venv`` / build caches for every
@@ -342,12 +344,11 @@ class WorktreeManager:
         _ = await run_git_ok(root, "branch", target, branch_for(source_id))
 
     async def snapshot(self, root: Path, project_id: str, *, conversation_id: str) -> bool:
-        """Commit whatever the agent has changed in the worktree onto its branch.
+        """Commit whatever the agent left uncommitted in the worktree onto its branch.
 
-        Nothing else commits (see the module docstring); this runs right before anything
-        reads the branch. Returns whether it committed. Only the conversation holding the
-        checkout may snapshot, or another thread's leftovers would be attributed to this
-        branch.
+        Runs right before anything reads the branch. Returns whether it committed. Only
+        the conversation holding the checkout may snapshot, or another thread's leftovers
+        would be attributed to this branch.
         """
         if self._holders.get(project_id) != conversation_id:
             return False

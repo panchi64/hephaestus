@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import cast
 
 import pytest
-from pydantic_ai import ModelRetry, RunContext
+from pydantic_ai import RunContext, ToolFailed
 from pydantic_ai.messages import (
     ModelMessage,
     ModelRequest,
@@ -30,8 +30,7 @@ from services.registry import ModelRegistry
 from services.settings_store import SettingsStore
 from services.upload_extraction import BasicExtractor
 from services.uploads import UploadStore
-from tools.attachments import attachments_toolset
-from tools.corpus import CorpusPassages, corpus_toolset
+from tools.corpus import CorpusPassages
 from tools.deps import RunDeps
 from tools.platform import PlatformDocument, PlatformResults, platform_toolset
 
@@ -102,19 +101,11 @@ class Env:
     async def retrieve(self, conversation_id: str, upload_id: str) -> list[str]:
         result = cast(
             CorpusPassages,
-            await corpus_toolset()
-            .tools["retrieve"]
-            .function(self.ctx(conversation_id), "zebrafinch", [upload_id]),
+            await platform_toolset()
+            .tools["search"]
+            .function(self.ctx(conversation_id), "zebrafinch", files=[upload_id]),
         )
         return [passage.source for passage in result.passages]
-
-    async def provision(self, conversation_id: str, upload_id: str) -> dict[str, object]:
-        return cast(
-            dict[str, object],
-            await attachments_toolset()
-            .tools["provision"]
-            .function(self.ctx(conversation_id), upload_id),
-        )
 
 
 @pytest.fixture
@@ -218,13 +209,9 @@ async def test_only_a_private_chat_opens_its_private_files_even_while_locked(env
     assert await env.retrieve(ordinary, upload) == []
     assert await env.retrieve(private_chat, upload) == [upload]
 
-    with pytest.raises(ModelRetry, match="no attachment with id"):
-        _ = await env.provision(ordinary, upload)
-    # Past the privacy check, to the missing workspace.
-    assert (await env.provision(private_chat, upload))["ok"] is False
-
     assert isinstance(await env.read(private_chat, upload), PlatformDocument)
-    assert isinstance(await env.read(ordinary, upload), str)
+    with pytest.raises(ToolFailed, match="nothing could be opened"):
+        _ = await env.read(ordinary, upload)
 
 
 async def test_a_private_chat_cannot_open_another_private_chats_file(env: Env):
@@ -232,9 +219,8 @@ async def test_a_private_chat_cannot_open_another_private_chats_file(env: Env):
     _ = await env.chat(upload, private=True)
     other = await env.store.create_conversation(OWNER, private=True)
     assert await env.retrieve(other, upload) == []
-    assert isinstance(await env.read(other, upload), str)
-    with pytest.raises(ModelRetry, match="no attachment with id"):
-        _ = await env.provision(other, upload)
+    with pytest.raises(ToolFailed, match="nothing could be opened"):
+        _ = await env.read(other, upload)
 
 
 async def test_a_spawned_thread_opens_its_parents_private_files(env: Env):

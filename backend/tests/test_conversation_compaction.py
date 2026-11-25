@@ -59,7 +59,8 @@ from agent.summarize import (
 )
 from agent.turn import turn_deps
 from core.config import Settings, get_settings
-from prompts.compaction import COMPACT_CLOSE, COMPACT_PREAMBLE
+from core.parts import summary as summary_part
+from core.parts import summary_of
 from routes.deps import OPERATOR_ID, app_state
 from runs import Run, RunStatus, RunStream, TurnOverhead
 from services.conversation_view import estimate_tokens, project_tree
@@ -427,11 +428,12 @@ async def test_compact_conversation_end_to_end():
             **fold_with("the story so far"),
         )
         assert isinstance(outcome, CompactionOutcome)
-        # The stored summary is labelled, so the model can't read it as the operator's own
-        # words once the provider merges it with the next turn's prompt — and the event
-        # carries the same string the divider renders on a reload.
-        assert outcome.summary.startswith(f"{COMPACT_PREAMBLE}\n\nthe story so far\n")
-        assert outcome.summary.endswith(COMPACT_CLOSE)
+        # The stored summary is a summary part, which the framework frames as written by a
+        # summarization, never as the operator's words once the provider merges it with the
+        # next turn's prompt — and the event carries the same text the divider renders.
+        assert outcome.summary.startswith("the story so far\n")
+        stored = summary_of((await store.model_history(cid))[0])
+        assert stored is not None and stored.content == outcome.summary
         # The operator's own words ride along verbatim, oldest first.
         assert [q in outcome.summary for q in ("q0", "q1", "q2", "q3")] == [True] * 4
         assert outcome.summary.index("q0") < outcome.summary.index("q3")
@@ -459,7 +461,7 @@ async def test_the_outcome_reports_what_the_fold_cost():
         # The fold has to have actually bought room, and the numbers must be real.
         assert outcome.tokens_before > outcome.tokens_after > 0
         assert outcome.tokens_after == estimate_tokens(
-            [ModelRequest(parts=[UserPromptPart(content=outcome.summary)])]
+            [ModelRequest(parts=[summary_part(outcome.summary)])]
         )
 
 
@@ -672,8 +674,7 @@ async def test_a_full_thread_compacts_before_the_turn_and_announces_it():
 
         events = [e.body for e in run.stream.replay() if e.body.type == "conversation.compacted"]
         assert len(events) == 1
-        assert events[0].summary.startswith(f"{COMPACT_PREAMBLE}\n\nFOLDED AWAY\n")
-        assert events[0].summary.endswith(COMPACT_CLOSE)
+        assert events[0].summary.startswith("FOLDED AWAY\n")
         assert events[0].conversation_id == cid
         assert events[0].messages_compacted > 0
         # The event carries the cost of the fold, so the divider can state it without the
@@ -681,7 +682,7 @@ async def test_a_full_thread_compacts_before_the_turn_and_announces_it():
         # usage* over near-empty text, so only the summary's own estimate is meaningful
         # here — the real before/after relationship is covered above, over real text.
         assert events[0].tokens_after == estimate_tokens(
-            [ModelRequest(parts=[UserPromptPart(content=events[0].summary)])]
+            [ModelRequest(parts=[summary_part(events[0].summary)])]
         )
         assert events[0].tokens_before >= 0
 

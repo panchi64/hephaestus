@@ -164,7 +164,8 @@ async def test_create_and_patch_reject_unknown_pre_authorized_scope():
         resp = await _post_task(client, preAuthorized=["not_a_real_scope"])
         assert resp.status_code == 422
 
-        created = await create_task(client, pre_authorized=["agents_write"])
+        assert (await _post_task(client, preAuthorized=["mail_send"])).status_code == 422
+        created = await create_task(client, pre_authorized=["settings_change"])
         bad_patch = await client.patch(f"/tasks/{created['id']}", json={"preAuthorized": ["nope"]})
         assert bad_patch.status_code == 422
 
@@ -208,7 +209,7 @@ async def test_webhook_schedule_has_no_next_run_and_gets_a_url():
 async def test_run_now_creates_conversation_run_and_seeds_grants(monkeypatch: pytest.MonkeyPatch):
     patch_model_resolution(monkeypatch, output_text="All set, nothing else to do.")
     async with client_app() as (client, app):
-        created = await create_task(client, pre_authorized=["platform_search", "agents_write"])
+        created = await create_task(client, pre_authorized=["platform_search", "settings_change"])
         task_id = s(created["id"])
 
         run_now = await client.post(f"/tasks/{task_id}/run_now")
@@ -222,7 +223,7 @@ async def test_run_now_creates_conversation_run_and_seeds_grants(monkeypatch: py
         assert "All set" in s(row["summary"])
 
         granted = await _grants(app).list("operator", s(row["conversationId"]))
-        assert {g.tool_name for g in granted} == {"platform_search", "agents_write"}
+        assert {g.tool_name for g in granted} == {"platform_search", "settings_change"}
 
         refreshed = obj(response_items(await client.get("/tasks"))[0])
         assert refreshed["lastRunAt"] is not None
@@ -240,7 +241,7 @@ async def test_a_fire_drops_a_once_only_pre_authorization(monkeypatch: pytest.Mo
             title="t",
             prompt="p",
             output="chat",
-            pre_authorized=["code_request_egress", "platform_search"],
+            pre_authorized=["shell_request_egress", "platform_search"],
         )
         result = await _scheduler(app).executor(view)
         assert result.outcome == "ok"

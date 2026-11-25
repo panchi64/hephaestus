@@ -24,7 +24,7 @@ export interface BridgeEvent {
 }
 
 export interface BridgeInit {
-  odysseus: "init";
+  hephaestus: "init";
   v: number;
   plugin: string;
   window: string;

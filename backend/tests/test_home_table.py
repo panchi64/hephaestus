@@ -1,4 +1,4 @@
-"""A thread's mounts: its scratch, the operator's projects, and which it may write."""
+"""A thread's mounts: its session folder, the operator's projects, and which it may write."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from pathlib import Path
 from core.db import init_db, make_engine
 from core.vault import Vault
 from services.home.leases import WriteLeases
-from services.home.paths import SCRATCH, Place
+from services.home.paths import SESSION, Place
 from services.home.table import child_worktree_name, default_place, thread_mounts
 from services.projects.store import ProjectStore, ProjectView
 from services.settings_store import SettingsStore
@@ -32,21 +32,21 @@ async def test_a_thread_mounts_only_the_project_it_was_started_in(tmp_path: Path
     unfiled = await thread_mounts(
         owner_id=OWNER,
         lease_holder="c1",
-        scratch=tmp_path / "scratch",
+        session=tmp_path / "session",
         projects=projects,
         leases=leases,
     )
-    assert [(m.place, m.writable) for m in unfiled] == [(SCRATCH, True)]
+    assert [(m.place, m.writable) for m in unfiled] == [(SESSION, True)]
     filed = await thread_mounts(
         owner_id=OWNER,
         lease_holder="c1",
-        scratch=tmp_path / "scratch",
+        session=tmp_path / "session",
         projects=projects,
         leases=leases,
         filed_project_id=created["API"].id,
     )
     assert [(m.place, m.writable) for m in filed] == [
-        (SCRATCH, True),
+        (SESSION, True),
         (Place("projects", "api"), False),
     ]
 
@@ -61,7 +61,7 @@ async def test_a_lease_or_starting_in_a_project_makes_it_writable(tmp_path: Path
     mounts = await thread_mounts(
         owner_id=OWNER,
         lease_holder="c1",
-        scratch=tmp_path / "scratch",
+        session=tmp_path / "session",
         projects=projects,
         leases=leases,
         filed_project_id=api.id,
@@ -72,7 +72,7 @@ async def test_a_lease_or_starting_in_a_project_makes_it_writable(tmp_path: Path
     other = await thread_mounts(
         owner_id=OWNER,
         lease_holder="c2",
-        scratch=tmp_path / "scratch",
+        session=tmp_path / "session",
         projects=projects,
         leases=leases,
     )
@@ -87,7 +87,7 @@ async def test_a_worktree_is_its_own_place_and_leaves_the_folder_alone(tmp_path:
     mounts = await thread_mounts(
         owner_id=OWNER,
         lease_holder="c1",
-        scratch=tmp_path / "scratch",
+        session=tmp_path / "session",
         projects=projects,
         leases=leases,
         filed_project_id=api.id,
@@ -99,7 +99,7 @@ async def test_a_worktree_is_its_own_place_and_leaves_the_folder_alone(tmp_path:
     ]
     assert default_place(mounts, "api") == Place("worktrees", "api")
     assert default_place(mounts[:2], "api") == Place("projects", "api")
-    assert default_place(mounts, None) == SCRATCH
+    assert default_place(mounts, None) == SESSION
 
 
 async def test_a_delegates_worktree_carries_its_given_name_and_the_projects_git_dir(
@@ -112,7 +112,7 @@ async def test_a_delegates_worktree_carries_its_given_name_and_the_projects_git_
     mounts = await thread_mounts(
         owner_id=OWNER,
         lease_holder="c1",
-        scratch=tmp_path / "scratch",
+        session=tmp_path / "session",
         projects=projects,
         leases=leases,
         filed_project_id=api.id,
@@ -133,11 +133,11 @@ async def test_an_archived_project_is_not_in_the_home(tmp_path: Path) -> None:
     mounts = await thread_mounts(
         owner_id=OWNER,
         lease_holder="c1",
-        scratch=tmp_path / "scratch",
+        session=tmp_path / "session",
         projects=projects,
         leases=leases,
     )
-    assert [m.place for m in mounts] == [SCRATCH]
+    assert [m.place for m in mounts] == [SESSION]
 
 
 async def test_a_released_lease_stops_the_writes(tmp_path: Path) -> None:

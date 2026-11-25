@@ -15,24 +15,25 @@ surfaces can never name one block two ways.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-
 from pydantic_ai import InstructionPart, ModelMessage, ModelRequest, ModelResponse, RunContext
 from pydantic_ai.messages import (
     AgentInstructionSource,
     InstructionId,
     TextPart,
-    UserContent,
     UserPromptPart,
 )
 from pydantic_ai.usage import RequestUsage
 
+from agent.history import with_turn_context
 from agent.injections import (
+    LEDGER,
     AnnounceInjections,
+    InjectionLedger,
     announce_injection,
     contributor_id,
     injected_tokens,
 )
+from core.parts import TurnContext, turn_context
 from runs import INJECTED_TEXT_LIMIT, ContextInjected, Run, RunStream
 from services.conversations import last_request_usage
 from tools import PromptContextRequest, RunDeps
@@ -193,6 +194,51 @@ async def test_a_block_inside_the_cap_is_carried_whole_and_says_so():
     assert injected.placement == "instructions"
 
 
+def test_the_ledger_reports_a_block_only_when_its_text_changes():
+    ledger = InjectionLedger()
+    assert ledger.changed("t1", "date", "Saturday") is True
+    assert ledger.changed("t1", "date", "Saturday") is False
+    assert ledger.changed("t2", "date", "Saturday") is True
+    assert ledger.changed("t1", "date", "Sunday") is True
+
+
+def test_the_ledger_forgets_its_oldest_threads_past_its_limit():
+    ledger = InjectionLedger(limit=2)
+    _ = ledger.changed("t1", "date", "x")
+    _ = ledger.changed("t2", "date", "x")
+    _ = ledger.changed("t3", "date", "x")
+    assert ledger.changed("t1", "date", "x") is True
+
+
+async def test_a_standing_block_shows_once_per_thread_until_it_changes():
+    def thread_run() -> Run:
+        return Run(
+            id="r", kind="chat", owner_id="operator", stream=RunStream(), conversation_id="t-led"
+        )
+
+    # A fresh capability per turn, as the factory builds one per agent run.
+    first = AnnounceInjections().announce([_part("date", "Sat")], "t-led")
+    second = AnnounceInjections().announce([_part("date", "Sat")], "t-led")
+    run = thread_run()
+    announce_injection(run, "tasks", "1. a", "prompt", standing=True)
+    announce_injection(run, "tasks", "1. a", "prompt", standing=True)
+    announce_injection(run, "command", "/review", "prompt")
+    announce_injection(run, "command", "/review", "prompt")
+
+    assert [i.contributor for i in first] == ["date"]
+    assert second == []
+    assert [i.contributor for i in _injections(run)] == ["tasks", "command", "command"]
+
+
+async def test_a_forgotten_thread_is_shown_its_standing_blocks_again():
+    _ = AnnounceInjections().announce([_part("date", "Sat")], "t-forget")
+    LEDGER.forget("t-forget")
+
+    again = AnnounceInjections().announce([_part("date", "Sat")], "t-forget")
+
+    assert [i.contributor for i in again] == ["date"]
+
+
 async def test_where_it_landed_travels_with_it():
     """Head and tail cost differently — churn at the head invalidates the prompt-prefix
     cache from byte 0 — so which one it was is not something the client should guess."""
@@ -333,80 +379,62 @@ def test_a_thread_with_no_response_has_no_request_to_report():
 # footprint grows by one stale copy per turn.
 
 
-def _tail_content(view: list[ModelMessage]) -> str | Sequence[UserContent]:
-    last = view[-1]
-    assert isinstance(last, ModelRequest)
-    part = last.parts[-1]
-    assert isinstance(part, UserPromptPart)
-    return part.content
-
-
-def _regenerated(texts: list[str]) -> list[ModelMessage]:
-    from agent.history import with_tail_context
-
+def _regenerated(context: list[TurnContext]) -> list[ModelMessage]:
     history: list[ModelMessage] = [
         ModelRequest(parts=[UserPromptPart(content="the first ask")]),
         ModelResponse(parts=[TextPart(content="the first answer")], usage=RequestUsage()),
         ModelRequest(parts=[UserPromptPart(content="the ask being regenerated")]),
     ]
-    return with_tail_context(history, texts)
+    return with_turn_context(history, context)
 
 
-def test_the_tail_is_the_last_content_in_the_request():
-    """The property Stage 2's whole analysis rests on. Anything appended *after* the tail
+def test_the_context_is_the_last_content_in_the_request():
+    """The property Stage 2's whole analysis rests on. Anything appended *after* the context
     would sit behind a block that changes every turn, so it would be re-read every turn
     rather than shared — which is exactly what putting volatile content in the head does,
     only further down."""
-    view = _regenerated(["## Your task list\n- [ ] one"])
-    content = _tail_content(view)
+    tasks = turn_context("tasks", "## Your task list\n- [ ] one")
+    last = _regenerated([tasks])[-1]
 
-    assert isinstance(content, list)
-    assert content[0] == "the ask being regenerated"
-    last = content[-1]
-    assert isinstance(last, str)
-    assert last.startswith("## Your task list")
+    assert isinstance(last, ModelRequest)
+    words = last.parts[0]
+    assert isinstance(words, UserPromptPart) and words.content == "the ask being regenerated"
+    assert last.parts[-1] is tasks
 
 
-def test_the_tail_never_reaches_the_message_it_was_appended_to():
-    """`with_tail_context` rebuilds rather than mutating, because the store's in-memory tree
+def test_the_context_never_reaches_the_message_it_was_added_to():
+    """`with_turn_context` rebuilds rather than mutating, because the store's in-memory tree
     shares these objects — so a mutation here writes the chassis's own text into the
-    operator's durable transcript, where it reads as something they typed."""
+    operator's durable transcript."""
     original = ModelRequest(parts=[UserPromptPart(content="the ask being regenerated")])
     history: list[ModelMessage] = [original]
 
-    from agent.history import with_tail_context
-
-    view = with_tail_context(history, ["per-turn context"])
+    view = with_turn_context(history, [turn_context("tasks", "per-turn context")])
 
     assert view[-1] is not original
     assert history[-1] is original
-    part = history[-1].parts[0]
-    assert isinstance(part, UserPromptPart)
-    assert part.content == "the ask being regenerated"
+    assert original.parts == [original.parts[0]]
 
 
-def test_a_regenerate_puts_the_tail_where_a_fresh_turn_does():
+def test_a_regenerate_puts_the_context_where_a_fresh_turn_does():
     """The two paths have to agree, or a regenerate diverges from the turn it is
-    regenerating at a different position and pays for the difference. A fresh turn appends
-    the context to the prompt it was handed; a regenerate has no fresh prompt, so it rides
-    the trailing request — and the result is the same shape: the operator's words first, the
-    chassis's after."""
-    texts = ["first block", "second block"]
-    view = _regenerated(texts)
-    content = _tail_content(view)
+    regenerating at a different position and pays for the difference. A fresh turn's
+    opening request is the operator's words, then each provider's part
+    (`agent.prelude.opening_request`); a regenerate keeps the stored words and replaces the
+    context after them, in the same shape."""
+    context = [turn_context("first", "first block"), turn_context("second", "second block")]
+    last = _regenerated(context)[-1]
 
-    # The same list a fresh turn's `user_prompt` would carry: the typed text, then each
-    # provider's block in registration order.
-    assert content == ["the ask being regenerated", *texts]
+    assert isinstance(last, ModelRequest)
+    assert isinstance(last.parts[0], UserPromptPart)
+    assert last.parts[1:] == context
 
 
 def test_a_history_with_no_trailing_request_is_left_alone():
     """Defensive, and it must stay so: a regenerate whose history ends in a response has
-    nowhere to put the tail, and inventing a message for it would put chassis text in the
-    conversation under no author at all."""
-    from agent.history import with_tail_context
-
+    nowhere to put the context, and inventing a message for it would put chassis text in
+    the conversation under no author at all."""
     history: list[ModelMessage] = [
         ModelResponse(parts=[TextPart(content="answer")], usage=RequestUsage())
     ]
-    assert with_tail_context(history, ["context"]) == history
+    assert with_turn_context(history, [turn_context("tasks", "context")]) == history

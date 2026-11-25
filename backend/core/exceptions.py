@@ -63,6 +63,10 @@ class StaleRewindError(HephaestusError):
     """A file rewind was confirmed against a preview that no longer matches the files."""
 
 
+class StaleDraftError(HephaestusError):
+    """A draft was published against a review that no longer matches its files."""
+
+
 class DegradedCapabilityError(HephaestusError):
     """An optional capability is unavailable; the caller should degrade gracefully."""
 

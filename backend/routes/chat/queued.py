@@ -58,6 +58,7 @@ async def submit_queued(
             attachment_ids=list(payload.attachment_ids) or None,
             file_refs=list(payload.file_refs) or None,
             command=command,
+            plugin=taken.sender,
         )
     except BaseException:
         inbox.restore([taken], waiting=False)

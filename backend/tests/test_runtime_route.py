@@ -25,7 +25,7 @@ async def test_runtime_reports_versions_and_unbound_roles():
         body = json_body(await client.get("/runtime"))
 
     assert body["version"] == get_settings().version
-    assert body["pydantic_ai"] == version("pydantic-ai")
+    assert body["pydantic_ai"] == version("pydantic-ai-slim")
     assert body["pydantic_ai_harness"] == version("pydantic-ai-harness")
     assert body["python"] == platform.python_version()
     assert body["tracing"] is True

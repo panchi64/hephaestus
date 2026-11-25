@@ -102,6 +102,20 @@ export function ComparePaneView(props: {
   // control, so it drives the width rather than rendering a dead button.
   const [wide, setWide] = createSignal(false);
 
+  const deleteMessage = async (id: string): Promise<void> => {
+    if (
+      await confirm({
+        title: "Delete this message?",
+        detail: "This removes it and everything after it.",
+        confirmLabel: "Delete",
+        tone: "alert",
+      })
+    ) {
+      await stream().removeMessage(id);
+      toast.success("Message deleted");
+    }
+  };
+
   return (
     <div class="flex min-h-0 min-w-0 flex-1 flex-col border border-line bg-surface">
       <header class="flex items-center justify-between gap-2 p-2">
@@ -132,7 +146,7 @@ export function ComparePaneView(props: {
       <div
         ref={scrollEl}
         onScroll={onScroll}
-        class="min-h-0 flex-1 overflow-y-auto"
+        class="scrollbar-thin min-h-0 flex-1 overflow-y-auto"
       >
         <Show
           when={stream().messages.length}
@@ -162,19 +176,7 @@ export function ComparePaneView(props: {
                 onSwitchVersion={(id, i) => void stream().switchVersion(id, i)}
                 onTogglePin={() => void stream().toggleMessagePin(message.id)}
                 onRewind={() => void stream().rewind(message.id)}
-                onDelete={async () => {
-                  if (
-                    await confirm({
-                      title: "Delete this message?",
-                      detail: "This removes it and everything after it.",
-                      confirmLabel: "Delete",
-                      tone: "alert",
-                    })
-                  ) {
-                    await stream().removeMessage(message.id);
-                    toast.success("Message deleted");
-                  }
-                }}
+                onDelete={() => deleteMessage(message.id)}
               />
             )}
           </For>

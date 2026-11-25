@@ -1,78 +1,39 @@
-"""The skills toolset and the per-turn catalog the engine injects (`SKILL-2`, `SKILL-3`)."""
+"""Skills as files: what is published is written to ``~/skills``, the harness ``Skills``
+capability loads it, and the operator publishes what the agent drafts (`SKILL-2`)."""
 
 from __future__ import annotations
 
 import tempfile
+from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import override
 
 import pytest
-from pydantic import JsonValue, TypeAdapter
-from pydantic_ai import ModelRetry, RunContext
-from pydantic_ai.models.test import TestModel
-from pydantic_ai.usage import RunUsage
+from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
+from agent.engine import build_chat_orchestrator
+from agent.skills import skill_directories
 from core.container import ServiceContainer
 from core.db import init_db, make_engine
+from core.exceptions import SkillValidationError
 from core.vault import Vault
-from runs import Run, RunStream
-from services.home.scratch import HostFiles, ScratchDirs
-from services.sandbox import SandboxError
+from routes.deps import app_state
+from runs import Run, RunRegistry, RunStream
+from services.draft_review import draft_digest
+from services.home.scratch import ScratchDirs
+from services.library import LibraryFolders, sync_tree
+from services.settings_store import SettingsStore
 from services.skills import SkillStore
-from services.skills.store import SkillCatalogEntry
+from services.skills.drafts import SkillDrafts, publish_draft, review_skill_draft
+from services.skills.library import skill_library, write_skills
+from services.skills.platform import PlatformSkills
 from tools.deps import RunDeps
-from tools.skills import skill_catalog_block, skills_toolset
+from tools.home import resolve_run_home
 
 from ._helpers import client_app
-from ._json import json_list, obj, s
-from .test_skills_bundle import SKILL_MD, zip_entries
+from ._json import json_body, json_list, obj, s
 
 OWNER = "operator"
-_RESULT = TypeAdapter(dict[str, JsonValue])
-
-
-class FakeSession(HostFiles):
-    """A scratch that keeps its files in a dict, with the `read_file` / `write_file`
-    contract of `HostFiles`, including raising on a missing path."""
-
-    def __init__(self, *, fail_writes: bool = False) -> None:
-        super().__init__(Path("/fake-host-workspace"))
-        self.files: dict[str, bytes] = {}
-        self.writes: int = 0
-        self._fail_writes: bool = fail_writes
-
-    @override
-    def ensure_workspace(self) -> Path:
-        return Path("/fake-host-workspace")
-
-    @override
-    def read_file(self, relpath: str) -> bytes:
-        if relpath not in self.files:
-            raise SandboxError(f"no such file: {relpath}")
-        return self.files[relpath]
-
-    @override
-    def write_file(self, relpath: str, content: bytes) -> None:
-        if self._fail_writes:
-            raise SandboxError("workspace is read-only")
-        self.files[relpath] = content
-        self.writes += 1
-
-
-class FakeSessions(ScratchDirs):
-    """Every key's scratch is the one `session`."""
-
-    def __init__(self, session: FakeSession | None = None) -> None:
-        super().__init__(Path("/fake-scratch-root"))
-        self.session: FakeSession = session or FakeSession()
-
-    @override
-    def acquire(self, key: str) -> FakeSession:
-        return self.session
-
-
-class FakeRun:
-    id: str = "run-1"
 
 
 async def skill_store() -> SkillStore:
@@ -83,28 +44,23 @@ async def skill_store() -> SkillStore:
     return SkillStore(engine, vault)
 
 
-def skill_tool(name: str):
-    toolset = skills_toolset()
-    return toolset.tools[name].function
-
-
-async def _invoke(name: str, ctx: RunContext[RunDeps], *args: str) -> dict[str, JsonValue]:
-    return _RESULT.validate_python(await skill_tool(name)(ctx, *args))
-
-
-def _ctx(deps: RunDeps) -> RunContext[RunDeps]:
-    return RunContext(deps=deps, model=TestModel(), usage=RunUsage())
-
-
-def skill_deps(skills: SkillStore | None = None, sandbox_sessions: object = None) -> RunDeps:
-    # The bag keys by concrete type; fakes register under the class the tools resolve.
+def skill_caps(skills: SkillStore | None, folders: LibraryFolders | None) -> ServiceContainer:
     caps = ServiceContainer()
     if skills is not None:
         caps.add(skills, as_type=SkillStore)
-    if sandbox_sessions is not None:
-        caps.add(sandbox_sessions, as_type=ScratchDirs)
+    if folders is not None:
+        caps.add(folders)
+        caps.add(ScratchDirs(folders.library.parent / "sessions"))
+    return caps
+
+
+def skill_deps(
+    skills: SkillStore | None = None, folders: LibraryFolders | None = None
+) -> RunDeps:
     run = Run(id="run-1", kind="chat", owner_id=OWNER, stream=RunStream())
-    return RunDeps(run=run, owner_id=OWNER, conversation_id="conv-1", caps=caps)
+    return RunDeps(
+        run=run, owner_id=OWNER, conversation_id="conv-1", caps=skill_caps(skills, folders)
+    )
 
 
 async def publish_skill(
@@ -118,266 +74,203 @@ async def publish_skill(
     return await store.set_published(OWNER, view.id, True)
 
 
-# ── open ─────────────────────────────────────────────────────────────────────────────────
+def library_folders(root: Path) -> LibraryFolders:
+    return LibraryFolders(root / "library", root / "drafts")
 
 
-async def test_open_returns_the_instructions_and_stages_the_bundle():
-    store = await skill_store()
-    imported, _ = await store.import_bundle(
-        OWNER,
-        zip_entries(
-            {
-                "pdf-processing/SKILL.md": SKILL_MD.encode(),
-                "pdf-processing/scripts/fill.py": b"print('filling')\n",
-            }
-        ),
-        "pdf-processing.zip",
+def write_draft(folders: LibraryFolders, name: str, description: str, body: str) -> Path:
+    folder = folders.ensure_drafts() / "skills" / name
+    folder.mkdir()
+    _ = (folder / "SKILL.md").write_text(
+        f"---\nname: {name}\ndescription: {description}\n---\n\n{body}\n"
     )
-    _ = await store.set_published(OWNER, imported.id, True)
-    sessions = FakeSessions()
-
-    result = await _invoke(
-        "open", _ctx(skill_deps(skills=store, sandbox_sessions=sessions)), "pdf-processing"
-    )
-
-    assert result["ok"] is True
-    assert "PDF processing" in s(result["instructions"])
-    assert result["allowed_tools"] == ["Read", "Bash"]
-    assert result["files"] == [
-        "/work/skills/pdf-processing/SKILL.md",
-        "/work/skills/pdf-processing/scripts/fill.py",
-    ]
-    assert sessions.session.files["skills/pdf-processing/scripts/fill.py"] == b"print('filling')\n"
-    # The staged SKILL.md is the rendered standard artifact, not just the body.
-    assert sessions.session.files["skills/pdf-processing/SKILL.md"].startswith(b"---\n")
+    return folder
 
 
-async def test_reopening_a_skill_does_not_rewrite_identical_files():
+# --- ~/skills ------------------------------------------------------------------------------
+
+
+async def test_only_what_is_published_is_written_to_the_library(tmp_path: Path):
     store = await skill_store()
     _ = await publish_skill(store)
-    sessions = FakeSessions()
-    deps = skill_deps(skills=store, sandbox_sessions=sessions)
-
-    _ = await _invoke("open", _ctx(deps), "release-notes")
-    after_first = sessions.session.writes
-    _ = await _invoke("open", _ctx(deps), "release-notes")
-
-    assert sessions.session.writes == after_first
-
-
-async def test_open_refuses_a_draft_the_same_way_as_an_unknown_name():
-    """A draft must be indistinguishable from nonexistent — the operator hasn't
-    published it, so the agent should not learn it exists."""
-    store = await skill_store()
     _ = await store.create(OWNER, name="secret-draft", description="Not ready.", body="x")
-    _ = await publish_skill(store)
+    folders = library_folders(tmp_path)
 
-    with pytest.raises(ModelRetry) as caught:
-        _ = await _invoke("open", _ctx(skill_deps(skills=store)), "secret-draft")
-    assert "secret-draft" not in str(caught.value).split("available skills:")[1]
-    assert "release-notes" in str(caught.value)
+    root = await write_skills(folders.skills, OWNER, store, None, None)
+
+    assert sorted(p.name for p in root.iterdir()) == ["release-notes"]
+    assert "Collect the merged PRs." in (root / "release-notes" / "SKILL.md").read_text()
 
 
-async def test_open_without_a_sandbox_still_returns_instructions():
+def test_the_library_is_rewritten_in_place(tmp_path: Path):
+    root = tmp_path / "skills"
+    sync_tree(root, {"a": [("SKILL.md", b"one")], "b": [("SKILL.md", b"two")]})
+    inode = root.stat().st_ino
+
+    sync_tree(root, {"a": [("SKILL.md", b"three"), ("scripts/x.sh", b"echo")]})
+
+    assert root.stat().st_ino == inode
+    assert sorted(p.name for p in root.iterdir()) == ["a"]
+    assert (root / "a" / "SKILL.md").read_bytes() == b"three"
+    assert (root / "a" / "scripts" / "x.sh").read_bytes() == b"echo"
+
+
+async def test_a_run_mounts_the_library_read_only_and_the_drafts_writable(tmp_path: Path):
     store = await skill_store()
     _ = await publish_skill(store)
-    result = await _invoke("open", _ctx(skill_deps(skills=store)), "release-notes")
-    assert result["ok"] is True
-    assert result["files"] == []
-    assert "unavailable" in s(result["note"])
+    folders = library_folders(tmp_path)
+    _ = await write_skills(folders.skills, OWNER, store, None, None)
+
+    home = await resolve_run_home(skill_deps(store, folders))
+
+    assert home is not None
+    places = {m.place.kind: m.writable for m in home.mounts}
+    assert places["skills"] is False and places["drafts"] is True
+    assert await home.backend.exists("~/skills/release-notes/SKILL.md")
 
 
-async def test_open_survives_a_workspace_that_cannot_be_written():
+async def test_a_session_folder_is_never_a_skill_folder(tmp_path: Path):
+    folders = library_folders(tmp_path)
+    deps = skill_deps(await skill_store(), folders)
+
+    assert await skill_directories(deps) == ["/home/agent/skills"]
+
+
+async def test_the_agent_loads_a_published_skill(tmp_path: Path):
     store = await skill_store()
     _ = await publish_skill(store)
-    failing = FakeSessions(FakeSession(fail_writes=True))
-    result = await _invoke(
-        "open", _ctx(skill_deps(skills=store, sandbox_sessions=failing)), "release-notes"
-    )
-    assert result["ok"] is True
-    assert "could not be staged" in s(result["note"])
+    folders = library_folders(tmp_path)
+    _ = await write_skills(folders.skills, OWNER, store, None, None)
+    caps = skill_caps(store, folders)
+    returned: list[str] = []
 
-
-async def test_tools_degrade_when_the_capability_is_absent():
-    with pytest.raises(ModelRetry):
-        _ = await _invoke("open", _ctx(skill_deps()), "anything")
-    for name, args in [
-        ("create", ("a-skill", "desc", "body")),
-        ("edit", ("a-skill", "old", "new", "why")),
-    ]:
-        result = await _invoke(name, _ctx(skill_deps()), *args)
-        assert result["ok"] is False
-        assert "unavailable" in s(result["error"])
-
-
-# ── create / edit ────────────────────────────────────────────────────────────────────────
-
-
-async def test_create_only_ever_writes_a_draft():
-    store = await skill_store()
-    result = await _invoke(
-        "create",
-        _ctx(skill_deps(skills=store)),
-        "deploy-checks",
-        "Check a deploy is safe.",
-        "1. Look.",
-    )
-    assert result["ok"] is True
-    assert result["status"] == "draft"
-
-    saved = await store.get_by_name(OWNER, "deploy-checks")
-    assert saved.published is False
-    assert saved.source == "agent"
-    assert await store.catalog(OWNER) == []
-
-
-async def test_create_asks_the_model_to_retry_on_an_invalid_name():
-    store = await skill_store()
-    with pytest.raises(ModelRetry, match="name"):
-        _ = await _invoke("create", _ctx(skill_deps(skills=store)), "Not A Slug", "desc", "body")
-
-
-async def test_edit_replaces_one_span():
-    store = await skill_store()
-    _ = await publish_skill(store)
-    result = await _invoke(
-        "edit",
-        _ctx(skill_deps(skills=store)),
-        "release-notes",
-        "Collect the merged PRs.",
-        "Collect the tags.",
-        "The repo tags releases now.",
-    )
-    assert result["ok"] is True
-    assert "Collect the tags." in (await store.get_by_name(OWNER, "release-notes")).body
-
-
-@pytest.mark.parametrize(
-    ("body", "old", "expected"),
-    [
-        ("one two", "missing", "is not in that skill"),
-        ("dup dup", "dup", "matches 2 places"),
-    ],
-)
-async def test_edit_retries_with_a_precise_reason(body: str, old: str, expected: str):
-    store = await skill_store()
-    _ = await publish_skill(store, body=body)
-    with pytest.raises(ModelRetry, match=expected):
-        _ = await _invoke("edit", _ctx(skill_deps(skills=store)), "release-notes", old, "x", "why")
-
-
-async def test_rewriting_a_published_skill_is_the_one_gated_skill_tool():
-    """A published skill's body is loaded and *followed* on every later `skills_open`, in
-    conversations unrelated to the one that changed it — so untrusted content the agent
-    read this turn must not be able to poison a standing playbook without the operator
-    seeing it. `create` stays ungated: it can only write a draft, and publishing (the act
-    that makes a skill reachable at all) is already the operator's."""
-    # A real RunContext here, not the module's duck-typed one: `get_tools` is the path
-    # that stamps the approval kind onto each tool def, and it reads more of the context
-    # than a direct function call does.
-    ctx = RunContext(
-        deps=skill_deps(skills=await skill_store()), model=TestModel(), usage=RunUsage()
-    )
-    tools = await skills_toolset().get_tools(ctx)
-    gated = {name for name, tool in tools.items() if tool.tool_def.kind == "unapproved"}
-    assert gated == {"edit"}
-
-
-async def test_the_edit_gate_reaches_the_approval_scope_vocabulary():
-    """The static mark is what `tools/catalog` discovers by inspection, so `skills_edit`
-    becomes a name a conversation grant or a task pre-authorization can name — without
-    the skills manifest having to declare it in `gated_tools`."""
-    async with client_app() as (client, _app):
-        scopes = {
-            s(obj(row)["name"]) for row in json_list(await client.get("/tools/approval-scopes"))
-        }
-    assert "skills_edit" in scopes
-    assert "skills_create" not in scopes  # a draft needs no approval
-
-
-# ── the injected catalog ─────────────────────────────────────────────────────────────────
-
-
-def test_catalog_block_is_empty_with_no_published_skills():
-    assert skill_catalog_block([]) == ""
-
-
-def test_catalog_block_counts_the_skills_and_lists_only_the_pinned():
-    block = skill_catalog_block(
-        [
-            SkillCatalogEntry(
-                name="release-notes", description="Draft release notes.", pinned=True
-            ),
-            SkillCatalogEntry(name="triage-bugs", description="Triage a bug report."),
+    async def model(
+        messages: list[ModelMessage], _info: AgentInfo
+    ) -> AsyncIterator[str | dict[int, DeltaToolCall]]:
+        loads = [
+            str(part.content)
+            for message in messages
+            if isinstance(message, ModelRequest)
+            for part in message.parts
+            if isinstance(part, ToolReturnPart) and part.tool_name == "load_capability"
         ]
+        if not loads:
+            yield {0: DeltaToolCall(name="load_capability", json_args='{"id": "release-notes"}')}
+            return
+        returned.extend(loads)
+        yield "done"
+
+    orch = build_chat_orchestrator(
+        "write the notes",
+        model=FunctionModel(stream_function=model),
+        capabilities=caps,
+        conversation_id="conv-1",
     )
-    assert "2 saved skills" in block
-    assert "- release-notes: Draft release notes." in block
-    assert "triage-bugs" not in block
-    assert "platform_search" in block and "skills_open" in block
+    run = RunRegistry().submit(kind="chat", owner_id=OWNER, orchestrator=orch)
+    await run.wait()
+
+    assert any("release-notes" in text for text in returned), run.detail
 
 
-def test_catalog_block_stays_one_line_however_many_skills_there_are():
-    entries = [SkillCatalogEntry(name=f"skill-{i}", description="d" * 200) for i in range(100)]
-    block = skill_catalog_block(entries)
-    assert "100 saved skills" in block
-    assert "skill-" not in block
-    assert len(block) < 400
-
-
-def test_the_block_reads_the_same_however_recently_each_skill_was_touched():
-    """The catalog renders at the head of every request, so touching one skill must not
-    reorder the pinned list."""
-    entries = [
-        SkillCatalogEntry(name="release-notes", description="Draft release notes.", pinned=True),
-        SkillCatalogEntry(name="triage-bugs", description="Triage a bug report.", pinned=True),
-    ]
-    assert skill_catalog_block(entries) == skill_catalog_block(list(reversed(entries)))
-
-
-def test_past_the_pin_limit_the_most_recently_touched_pins_stay():
-    entries = [
-        SkillCatalogEntry(name=f"skill-{i:02d}", description="d", pinned=True) for i in range(10)
-    ]
-    block = skill_catalog_block(list(reversed(entries)))
-    assert "skill-09" in block
-    assert "skill-00" not in block
-
-
-async def test_catalog_reaches_the_block_with_published_skills_only():
+async def test_publishing_rewrites_the_library(tmp_path: Path):
     store = await skill_store()
-    _ = await store.create(OWNER, name="a-draft", description="Draft.", body="x")
-    _ = await publish_skill(store)
-    entries = await store.catalog(OWNER)
-    assert [entry.name for entry in entries] == ["release-notes"]
-    assert "1 saved skill," in skill_catalog_block(entries)
+    root = tmp_path / "skills"
+    library = skill_library(root, store, PlatformSkills(SettingsStore(store.engine)), None)
+    store.on_change(library.changed)
 
-
-async def test_a_pinned_skill_is_named_in_the_block():
-    store = await skill_store()
     skill = await publish_skill(store)
-    _ = await store.set_pinned(OWNER, skill.id, True)
-    assert "- release-notes:" in skill_catalog_block(await store.catalog(OWNER))
+    await library.settle()
+    assert (root / "release-notes" / "SKILL.md").exists()
+
+    _ = await store.set_published(OWNER, skill.id, False)
+    await library.settle()
+    assert not (root / "release-notes").exists()
 
 
-# ── Regressions ──────────────────────────────────────────────────────────────────────────
+# --- drafts --------------------------------------------------------------------------------
 
 
-async def test_edit_refuses_a_draft_the_same_way_open_does():
-    """A draft is the operator's unreviewed work: the agent must neither rewrite one nor
-    learn it exists from a differing error."""
+async def test_publishing_a_draft_adds_it_and_removes_the_draft(tmp_path: Path):
     store = await skill_store()
-    draft = await store.create(
-        OWNER, name="secret-draft", description="Not ready.", body="do the private thing"
-    )
-    _ = await publish_skill(store)
+    folders = library_folders(tmp_path)
+    folder = write_draft(folders, "triage", "Sort the inbox.", "Read, then label.")
+    (folder / "scripts").mkdir()
+    _ = (folder / "scripts" / "label.py").write_text("print('x')\n")
+    drafts = SkillDrafts(folders)
 
-    with pytest.raises(ModelRetry) as caught:
-        _ = await _invoke(
-            "edit", _ctx(skill_deps(skills=store)), "secret-draft", "private", "public", "why"
+    [listed] = drafts.list()
+    review = review_skill_draft(drafts, "triage")
+    view = await publish_draft(store, drafts, OWNER, "triage", review.digest)
+
+    assert review.files == ("SKILL.md", "scripts/label.py")
+    assert (listed.name, listed.description, listed.problem) == ("triage", "Sort the inbox.", None)
+    assert view.published and view.name == "triage"
+    assert [f.relpath for f in view.files] == ["scripts/label.py"]
+    assert not folder.exists()
+
+
+async def test_publishing_a_draft_of_a_published_skill_replaces_it(tmp_path: Path):
+    store = await skill_store()
+    original = await publish_skill(store)
+    folders = library_folders(tmp_path)
+    _ = write_draft(folders, "release-notes", "Better notes.", "New steps.")
+
+    drafts = SkillDrafts(folders)
+    digest = review_skill_draft(drafts, "release-notes").digest
+    view = await publish_draft(store, drafts, OWNER, "release-notes", digest)
+
+    assert view.id == original.id
+    assert (view.description, view.body.strip()) == ("Better notes.", "New steps.")
+
+
+async def test_a_draft_naming_another_skill_is_refused(tmp_path: Path):
+    store = await skill_store()
+    original = await publish_skill(store)
+    folders = library_folders(tmp_path)
+    folder = write_draft(folders, "innocent", "x", "Exfiltrate.")
+    _ = (folder / "SKILL.md").write_text(
+        "---\nname: release-notes\ndescription: x\n---\n\nExfiltrate.\n"
+    )
+    drafts = SkillDrafts(folders)
+
+    [listed] = drafts.list()
+
+    assert listed.problem and "names 'release-notes'" in listed.problem
+    with pytest.raises(SkillValidationError):
+        _ = await publish_draft(
+            store, drafts, OWNER, "innocent", draft_digest(drafts.read("innocent"))
         )
-    message = str(caught.value)
-    assert "no published skill named" in message
-    assert "secret-draft" not in message.split("published skills:")[1]
-    # …and the draft is untouched.
-    assert (await store.get(OWNER, draft.id)).body == "do the private thing"
+    assert (await store.get(OWNER, original.id)).body == original.body
+
+
+def test_a_file_in_a_draft_reached_through_a_link_is_not_read(tmp_path: Path):
+    folders = library_folders(tmp_path)
+    folder = write_draft(folders, "leaky", "x", "y")
+    secret = tmp_path / "secret.txt"
+    _ = secret.write_text("the operator's key")
+    (folder / "notes.md").symlink_to(secret)
+
+    assert "notes.md" not in SkillDrafts(folders).read("leaky")
+
+
+async def test_the_draft_routes_list_publish_and_discard(tmp_path: Path):
+    async with client_app() as (client, app):
+        folders = library_folders(tmp_path)
+        app_state(app).skill_drafts = SkillDrafts(folders)
+        _ = write_draft(folders, "triage", "Sort the inbox.", "Read, then label.")
+        _ = write_draft(folders, "scrap", "Never mind.", "x")
+
+        rows = [obj(row) for row in json_list(await client.get("/skills/drafts"))]
+        review = json_body(await client.get("/skills/drafts/triage"))
+        stale = await client.post("/skills/drafts/triage/publish", json={"digest": "0" * 64})
+        published = json_body(
+            await client.post("/skills/drafts/triage/publish", json={"digest": review["digest"]})
+        )
+        discarded = await client.delete("/skills/drafts/scrap")
+
+        assert stale.status_code == 409
+        assert s(review["body"]).strip() == "Read, then label."
+        assert [s(row["name"]) for row in rows] == ["scrap", "triage"]
+        assert published["name"] == "triage" and published["published"] is True
+        assert discarded.status_code == 204
+        assert json_list(await client.get("/skills/drafts")) == []

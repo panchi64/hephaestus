@@ -15,7 +15,7 @@ from typing import Literal
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
-from core.untrusted import PREAMBLE_LINE_CAPTURED
+from core.untrusted import PREAMBLE_LINE_CAPTURED, source_of
 
 #: The key a dict tool result carries a project's instruction brief under.
 BRIEF_KEY = "project_instructions"
@@ -72,7 +72,7 @@ def split_envelopes(text: str, *, vouched_only: bool = False) -> list[ContentPar
                 ContentPart(
                     kind="untrusted",
                     text=match["body"],
-                    source=None if source is None else source.replace("&quot;", '"'),
+                    source=None if source is None else source_of(source),
                 )
             )
         else:

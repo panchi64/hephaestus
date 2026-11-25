@@ -141,12 +141,6 @@ export const TOOLS: Record<string, ToolEntry> = {
     label: "List agents",
     preparing: "Listing the sub-agents",
   },
-  agents_read: {
-    icon: "users",
-    label: "Check agent",
-    keys: ["name"],
-    preparing: "Checking on a sub-agent",
-  },
   agents_stop: {
     icon: "stop",
     label: "Stop agent",
@@ -164,13 +158,6 @@ export const TOOLS: Record<string, ToolEntry> = {
     label: "Discard agent's work",
     keys: ["name"],
     preparing: "Discarding a sub-agent's work",
-  },
-
-  attachments_provision: {
-    icon: "attach",
-    label: "Attach",
-    keys: ["attachment_id"],
-    preparing: "Attaching a file",
   },
 
   browse_navigate: {
@@ -268,15 +255,10 @@ export const TOOLS: Record<string, ToolEntry> = {
 
   // The transcript's record of a question: the call is what remains once the dock has
   // been answered and dismissed, carrying both what was asked and what was said.
-  builtin_ask_user: {
+  ask_user_question: {
     icon: "chat",
     label: "Asked you",
     preparing: "Phrasing a question for you",
-  },
-  builtin_now: {
-    icon: "clock",
-    label: "Clock",
-    preparing: "Checking the clock",
   },
 
   calendar_agenda: {
@@ -286,88 +268,45 @@ export const TOOLS: Record<string, ToolEntry> = {
     noun: ["event", "events"],
     preparing: "Choosing an agenda range",
   },
-  calendar_create_event: {
-    icon: "calendar",
-    label: "New event",
-    keys: ["title"],
-    preparing: "Drafting a calendar event",
-  },
-  calendar_delete_event: {
+  calendar_delete: {
     icon: "calendar",
     label: "Delete event",
     keys: ["event_id"],
     preparing: "Picking an event to delete",
   },
-  calendar_list_calendars: {
+  calendar_save: {
     icon: "calendar",
-    label: "Calendars",
-    noun: ["calendar", "calendars"],
-    preparing: "Listing the calendars",
-  },
-  calendar_update_event: {
-    icon: "calendar",
-    label: "Edit event",
+    label: "Save event",
     keys: ["title", "event_id"],
-    preparing: "Revising a calendar event",
+    preparing: "Drafting a calendar event",
   },
 
-  code_execute: {
-    icon: "code",
-    label: "Run code",
-    keys: ["code"],
-    preparing: "Writing code to run",
-  },
   shell_run_on_host: HOST_COMMAND_ENTRY,
   code_run_host_command: HOST_COMMAND_ENTRY,
 
-  corpus_retrieve: {
-    icon: "library",
-    label: "Retrieve",
-    keys: ["query"],
-    frame: "diamond",
-    noun: ["passage", "passages"],
-    preparing: "Composing a corpus query",
-  },
-
-  files_create_directory: {
-    icon: "file",
-    label: "New folder",
-    preparing: "Naming a new folder",
-  },
   files_edit_file: {
     icon: "edit",
     label: "Edit",
     preparing: "Writing an edit",
   },
-  files_file_info: {
-    icon: "file",
-    label: "File info",
-    preparing: "Asking about a file",
-  },
-  files_find_files: {
+  files_grep: {
     icon: "search",
-    label: "Find files",
-    keys: ["pattern", "glob", "path"],
+    label: "Search files",
+    keys: ["pattern", "path"],
     noun: ["match", "matches"],
-    preparing: "Writing a file pattern",
+    preparing: "Composing a file search",
   },
-  files_list_directory: {
+  files_list_files: {
     icon: "file",
-    label: "List",
-    noun: ["entry", "entries"],
+    label: "List files",
+    keys: ["glob", "path"],
+    noun: ["file", "files"],
     preparing: "Choosing a folder to list",
   },
   files_read_file: {
     icon: "file",
     label: "Read",
     preparing: "Reading a file",
-  },
-  files_search_files: {
-    icon: "search",
-    label: "Search files",
-    keys: ["pattern", "query", "path"],
-    noun: ["match", "matches"],
-    preparing: "Composing a file search",
   },
   files_write_file: {
     icon: "pen",
@@ -429,18 +368,6 @@ export const TOOLS: Record<string, ToolEntry> = {
     preparing: "Merging memories into one",
   },
 
-  tasks_read: {
-    icon: "note",
-    label: "Read tasks",
-    noun: ["task", "tasks"],
-    frame: "diamond",
-    preparing: "Opening the task list",
-  },
-  tasks_update_statuses: {
-    icon: "note",
-    label: "Task statuses",
-    preparing: "Updating task statuses",
-  },
   tasks_write: {
     icon: "note",
     label: "Write tasks",
@@ -450,12 +377,6 @@ export const TOOLS: Record<string, ToolEntry> = {
     icon: "note",
     label: "Enter plan mode",
     preparing: "Entering plan mode",
-  },
-  plan_read: {
-    icon: "note",
-    label: "Read plan",
-    frame: "diamond",
-    preparing: "Opening the plan",
   },
   plan_submit: {
     icon: "note",
@@ -477,16 +398,11 @@ export const TOOLS: Record<string, ToolEntry> = {
     preparing: "Composing a platform search",
   },
 
-  project_active: {
-    icon: "layers",
-    label: "Active project",
-    preparing: "Checking the active project",
-  },
-  project_list: {
-    icon: "layers",
-    label: "Projects",
-    noun: ["project", "projects"],
-    preparing: "Listing the projects",
+  project_commit: {
+    icon: "branch",
+    label: "Committed",
+    keys: ["message"],
+    preparing: "Writing a commit",
   },
   project_open_worktree: {
     icon: "branch",
@@ -526,6 +442,17 @@ export const TOOLS: Record<string, ToolEntry> = {
     preparing: "Asking for more tools",
   },
 
+  settings_read: {
+    icon: "settings",
+    label: "Settings",
+    preparing: "Reading the settings",
+  },
+  settings_change: {
+    icon: "settings",
+    label: "Change settings",
+    preparing: "Writing a settings change",
+  },
+
   shell_check_command: {
     icon: "terminal",
     label: "Check process",
@@ -541,6 +468,12 @@ export const TOOLS: Record<string, ToolEntry> = {
   // Deliberately not a terminal: a background process is a handle the agent checks on
   // later, not a command whose output the operator watches arrive. Its result is that
   // handle, and a terminal showing one would be a terminal that never prints anything.
+  shell_request_egress: {
+    icon: "link",
+    label: "Ask for network",
+    keys: ["domains"],
+    preparing: "Naming the hosts to reach",
+  },
   shell_start_command: {
     icon: "terminal",
     label: "Start process",
@@ -572,26 +505,22 @@ export const TOOLS: Record<string, ToolEntry> = {
     frame: "diamond",
     preparing: "Picking a skill to open",
   },
+  load_capability: {
+    icon: "library",
+    label: "Load skill",
+    keys: ["id"],
+    frame: "diamond",
+    preparing: "Picking a skill to load",
+  },
 
-  vault_get_entry: {
+  vault_get: {
     icon: "key",
-    label: "Secret",
-    keys: ["entry_id"],
+    label: "Vault",
+    keys: ["entry_id", "reason"],
+    noun: ["entry", "entries"],
     preparing: "Asking for a secret",
   },
-  vault_list_entries: {
-    icon: "lock",
-    label: "Vault",
-    keys: ["reason"],
-    noun: ["entry", "entries"],
-    preparing: "Asking to list the vault",
-  },
 
-  view_close: {
-    icon: "close",
-    label: "Close view",
-    preparing: "Closing the view",
-  },
   view_show: {
     icon: "panel-right",
     label: "Show view",

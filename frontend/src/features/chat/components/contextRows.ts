@@ -36,7 +36,7 @@ export interface ContextDetail {
  *  Neutral steps carry the same distinction — and they order the parts by weight while
  *  they do it, since the brightest is the one the operator can actually act on. */
 const GROUPS = [
-  { group: "brief", key: "system", label: "Standing brief", fill: "bg-dim" },
+  { group: "brief", key: "system", label: "Standing brief", fill: "bg-mark" },
   { group: "tools", key: "tools", label: "Tool schemas", fill: "bg-text" },
   { group: "messages", key: "messages", label: "Messages", fill: "bg-bright" },
 ] as const satisfies readonly {

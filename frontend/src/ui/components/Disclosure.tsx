@@ -191,7 +191,7 @@ export function DisclosureToggle(props: DisclosureToggleProps): JSX.Element {
       type="button"
       aria-expanded={props.open}
       aria-label={`${props.open ? "Collapse" : "Expand"} ${props.label}`}
-      onClick={props.onToggle}
+      onClick={() => props.onToggle()}
       class={cx(
         "flex size-7 shrink-0 items-center justify-center text-dim transition-colors hover:bg-raised hover:text-text",
         props.class,

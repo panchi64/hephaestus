@@ -5,7 +5,7 @@ pulls content the operator did not write into the model's context, so it pauses 
 approval: a denial keeps that content out. ``platform_search`` raises it unless the
 search stays within memory and the catalogs.
 
-``memory_recall`` is deliberately **not** gated. Long-term memory holds only what
+A search of memory alone is deliberately **not** gated. Long-term memory holds only what
 this agent was told to remember on the operator's behalf — their own notes, never a
 document someone else wrote — so there is nothing there to keep out, and gating it bought
 a park on the one lookup the agent needs most often to answer in the operator's own terms.
@@ -25,7 +25,7 @@ from __future__ import annotations
 from pydantic_ai import ModelRetry, RunContext
 from pydantic_ai.exceptions import ApprovalRequired
 
-from services.permissions.guards import GUARD_KEY
+from services.exits import ONCE_KEY
 from services.private_area import PrivateArea
 
 from .deps import RunDeps
@@ -39,7 +39,7 @@ async def gate_private_read(ctx: RunContext[RunDeps], ref: str, purpose: str | N
     open. Returns whether the read may include a private thread.
 
     False lets the corpus refuse it as missing, which is also the answer while the area is
-    locked or without a :class:`PrivateArea` to ask. The guard names the asking thread and
+    locked or without a :class:`PrivateArea` to ask. The reason names the asking thread and
     the purpose, never the private thread, since the card outlives the area being open.
     """
     source_id, _, item = ref.partition(":")
@@ -61,7 +61,7 @@ async def gate_private_read(ctx: RunContext[RunDeps], ref: str, purpose: str | N
         caller = (await area.title(ctx.deps.owner_id, asker) if asker else None) or "a chat"
         raise ApprovalRequired(
             metadata={
-                GUARD_KEY: "Reads one of your private chats. Private chats always ask, and "
+                ONCE_KEY: "Reads one of your private chats. Private chats always ask, and "
                 + "no standing approval covers them.",
                 "explanation": f'Asked from "{caller}": {purpose.strip()}',
             }

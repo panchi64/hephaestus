@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import tempfile
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast
 
 import pytest
-from pydantic_ai import ModelRetry, RunContext
+from pydantic_ai import ModelRetry, RunContext, ToolFailed
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.tools import Tool
 from pydantic_ai.usage import RunUsage
@@ -33,6 +34,7 @@ from services.corpus import (
 )
 from services.corpus.chunk_store import stitch
 from services.memory import MemoryStore
+from services.memory_files import MemoryFolder
 from services.plugins import PluginStore
 from services.registry import ModelRegistry
 from services.skills import SkillStore
@@ -116,7 +118,7 @@ async def make_platform() -> Platform:
     """A platform over an in-memory DB; the caller stops ``store``."""
     engine, vault, store, search = await setup_search(DegradedEmbedder())
     embedder = DegradedEmbedder()
-    memory = MemoryStore(engine, vault, embedder)
+    memory = MemoryStore(engine, vault, embedder, MemoryFolder(Path(tempfile.mkdtemp())))
     chunks = CorpusChunkStore(engine, vault, embedder)
     folder = FolderAdapter(engine, chunks, vault.unlocked_event)
     index = CorpusIndex(embedder, ModelRegistry.__new__(ModelRegistry), chunks, folder)
@@ -245,7 +247,7 @@ async def test_the_catalogs_are_searched_by_description(platform: Platform):
     results = await platform.search("changelog", sources=["skills"])
     assert _refs(results) == ["skill:release-notes"]
     assert results.instruction == ""
-    assert "skills_open" in await platform.read_text("skill:release-notes")
+    assert "load_capability" in await platform.read_text("skill:release-notes")
 
     agents = await platform.search("researcher", sources=["agents"])
     assert "agent:researcher" in _refs(agents)
@@ -278,9 +280,23 @@ async def test_a_file_reads_back_whole(platform: Platform, tmp_path: Path):
     assert "word0" in document.text and "word1199" in document.text
 
 
-async def test_an_unknown_ref_says_so(platform: Platform):
-    assert "Nothing found" in await platform.read_text("surf-memory:missing")
-    assert "Nothing found" in await platform.read_text("nonsense")
+async def test_a_ref_that_is_not_one_is_a_retry(platform: Platform):
+    with pytest.raises(ModelRetry, match="is not a ref"):
+        _ = await platform.read_text("nonsense")
+
+
+async def test_a_ref_that_opens_nothing_fails_without_a_retry(platform: Platform):
+    """A private, deleted or out-of-scope item reads as missing, which a corrected ref
+    would not fix, so it spends no retry budget."""
+    with pytest.raises(ToolFailed, match=r"nothing could be opened for ref"):
+        _ = await platform.read_text("surf-memory:missing")
+
+
+async def test_searching_files_without_the_corpus_fails_as_unavailable(platform: Platform):
+    ctx = platform.ctx()
+    ctx.deps.caps = ServiceContainer()
+    with pytest.raises(ToolFailed, match=r"error\[unavailable\]: the knowledge corpus"):
+        _ = cast(object, await platform.tools["search"].function(ctx, "q", files=["upload-1"]))
 
 
 def test_stitching_drops_the_overlap_between_chunks():

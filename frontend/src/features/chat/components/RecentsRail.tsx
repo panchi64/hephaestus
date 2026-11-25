@@ -4,6 +4,7 @@ import {
   createSignal,
   on,
   onCleanup,
+  Show,
   type JSX,
 } from "solid-js";
 import {
@@ -28,7 +29,7 @@ import {
   toast,
   type MenuItem,
 } from "~/ui";
-import { registerKeymap } from "~/lib/keymap";
+import { isMac, useKeymap } from "~/lib/keymap";
 import { useNotifications } from "~/lib/stores/notifications";
 import {
   activeProjectId,
@@ -60,6 +61,7 @@ import { settled } from "~/lib/resource";
 import type { ChatActivity } from "../model";
 import { TURN_LOCK_HINT } from "../turnLock";
 import type { WorkspaceDirectory } from "../sessionGroups";
+import { CollapsedThreads } from "./CollapsedThreads";
 import { SessionList, type WorkspaceStatus } from "./SessionList";
 
 /** How often to re-read the list while a thread is working. A run in a thread the
@@ -86,6 +88,10 @@ export function RecentsRail(props: {
   /** The project filter, at the right end of the list's heading. The shell's to
    *  supply — the project scope is app-wide, not chat's. */
   filter?: JSX.Element;
+  /** Folds the list to the strip of state squares (`CollapsedThreads`). */
+  collapsed?: boolean;
+  /** Asks the shell to unfold the rail, for an act that needs the full list. */
+  onExpand?: () => void;
 }): JSX.Element {
   const sessions = useChatSessions();
   const projects = useProjects();
@@ -263,8 +269,8 @@ export function RecentsRail(props: {
     const id = threadMenu.openKey();
     if (!id) return [];
     // Read once and closed over: these run after the menu has closed.
-    const row = rows()?.find((s) => s.id === id);
-    const title = row?.title ?? "";
+    const staticRow = rows()?.find((s) => s.id === id);
+    const title = staticRow?.title ?? "";
     const pinned = isPinned(id);
     return [
       {
@@ -287,10 +293,10 @@ export function RecentsRail(props: {
         onSelect: () => void retitleConversation(id),
       },
       {
-        label: row?.private ? "Remove from Private" : "Move to Private",
+        label: staticRow?.private ? "Remove from Private" : "Move to Private",
         icon: "lock",
         onSelect: () => {
-          void setConversationPrivate(id, !row?.private).catch(() =>
+          void setConversationPrivate(id, !staticRow?.private).catch(() =>
             toast.error("Couldn't move the chat."),
           );
         },
@@ -302,7 +308,7 @@ export function RecentsRail(props: {
         // A thread with a live run is not deleted: the run would keep generating into
         // a conversation that no longer exists. Nothing stops it on the operator's
         // behalf, so the row says what to do first.
-        disabled: row?.activity !== undefined,
+        disabled: staticRow?.activity !== undefined,
         hint: TURN_LOCK_HINT,
         onSelect: () => {
           void deleteConversationFlow(id).then((deleted) => {
@@ -395,7 +401,40 @@ export function RecentsRail(props: {
   // anywhere a bare key is not typing.
   const [query, setQuery] = createSignal("");
   let searchField: HTMLInputElement | undefined;
-  registerKeymap(() => [{ combo: "/", run: () => searchField?.focus() }]);
+  let list: HTMLDivElement | undefined;
+  const focusSearch = () => {
+    props.onExpand?.();
+    // After the unfold has rendered: a field inside a hidden column takes no focus.
+    queueMicrotask(() => searchField?.focus());
+  };
+  /** Opens the thread drawn above or below the open one. Read off the rendered rows,
+   *  so a collapsed section or a folded agent thread is skipped exactly as shown. */
+  const step = (delta: 1 | -1) => {
+    const ids = Array.from(
+      list?.querySelectorAll<HTMLElement>("[data-row-id]") ?? [],
+      (el) => el.dataset.rowId!,
+    );
+    if (ids.length === 0) return;
+    const at = ids.indexOf(openId() ?? "");
+    const next =
+      at === -1
+        ? delta === 1
+          ? 0
+          : ids.length - 1
+        : Math.min(ids.length - 1, Math.max(0, at + delta));
+    if (ids[next] !== openId()) select(ids[next]);
+  };
+  useKeymap(() => [
+    { combo: "/", run: focusSearch },
+    // On `/chat` the room's own binding answers, which keeps the open thread's project.
+    {
+      combo: "mod+shift+o",
+      when: () => location.pathname !== "/chat",
+      run: () => startNew(),
+    },
+    { combo: "mod+alt+arrowup", run: () => step(-1) },
+    { combo: "mod+alt+arrowdown", run: () => step(1) },
+  ]);
 
   const count = () => rows()?.length ?? 0;
 
@@ -413,56 +452,73 @@ export function RecentsRail(props: {
 
   return (
     <div class="flex min-h-0 flex-1 flex-col">
-      {/* The command strip: the composer's own receded strip turned upside down —
+      <Show when={props.collapsed}>
+        <CollapsedThreads
+          sessions={rows()}
+          currentId={openId()}
+          unread={(id) => unreadIds().has(id)}
+          onSelect={select}
+          onNew={() => startNew()}
+          onSearch={focusSearch}
+        />
+      </Show>
+      {/* Hidden rather than unmounted while folded: the thread shortcuts step
+          through these rows, and the search keeps its query. */}
+      <div class={props.collapsed ? "hidden" : "contents"}>
+        {/* The command strip: the composer's own receded strip turned upside down —
           dim mono cells, no dividers, brightening only under the pointer or focus. */}
-      <StatusBar
-        variant="recede"
-        edge="block"
-        start={
-          <StatusField
-            ref={(el) => {
-              searchField = el;
-            }}
-            leading="search"
-            placeholder="Search"
-            aria-label="Search threads"
-            kbd="/"
-            value={query()}
-            onInput={setQuery}
-            onEscape={() => {
-              setQuery("");
-              searchField?.blur();
-            }}
-          />
-        }
-        end={
-          <>
-            <Tooltip label="New thread (⌘⇧O)" side="bottom" delay={600}>
-              <StatusCell onClick={() => startNew()} class="px-3">
-                <Icon name="plus" size={16} />
-                new
-              </StatusCell>
-            </Tooltip>
-            <Tooltip label="Add directory" side="bottom" delay={600}>
-              <StatusCell
-                aria-label="Add directory"
-                disabled={addDirectory.busy()}
-                onClick={() => void addDirectory.add()}
-                class="px-3"
+        <StatusBar
+          variant="recede"
+          edge="block"
+          start={
+            <StatusField
+              ref={(el) => {
+                searchField = el;
+              }}
+              leading="search"
+              placeholder="Search"
+              aria-label="Search threads"
+              kbd="/"
+              value={query()}
+              onInput={setQuery}
+              onEscape={() => {
+                setQuery("");
+                searchField?.blur();
+              }}
+            />
+          }
+          end={
+            <>
+              <Tooltip
+                label={`New thread (${isMac() ? "⌘⇧O" : "Ctrl+Shift+O"})`}
+                side="bottom"
+                delay={600}
               >
-                <Icon name="library" size={16} />
-              </StatusCell>
-            </Tooltip>
-          </>
-        }
-      />
-      <ListGroupHeader
-        variant="section"
-        label="Recents"
-        count={count()}
-        aside={props.filter}
-      />
-      {/* The list takes whatever height is left rather than a fixed cap. The cap
+                <StatusCell onClick={() => startNew()} class="px-3">
+                  <Icon name="plus" size={16} />
+                  new
+                </StatusCell>
+              </Tooltip>
+              <Tooltip label="Add directory" side="bottom" delay={600}>
+                <StatusCell
+                  aria-label="Add directory"
+                  disabled={addDirectory.busy()}
+                  onClick={() => void addDirectory.add()}
+                  class="px-3"
+                >
+                  <Icon name="library" size={16} />
+                </StatusCell>
+              </Tooltip>
+            </>
+          }
+        />
+        <ListGroupHeader
+          variant="section"
+          label="Recents"
+          count={count()}
+          aside={props.filter}
+        />
+        {/* The list takes whatever height is left rather than a fixed cap. The cap
           was right when six area sections sat beneath it and a long history would
           have pushed them off-screen; the rail is the thread list now, so a cap
           would leave dead space under it instead.
@@ -470,41 +526,47 @@ export function RecentsRail(props: {
           No rule above the list (§7): a hairline here sat directly on top of the
           first row and read as a border belonging to *that item* rather than as
           a divider under the header. The header's own spacing separates them. */}
-      <div class="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
-        <SessionList
-          sessions={rows}
-          // Which row is *marked* open — `openId`, so a thread created by the turn
-          // still running is highlighted the moment it is listed, rather than sitting
-          // unselected under a transcript that is plainly its own.
-          currentId={openId()}
-          menu={threadMenu}
-          onSelect={select}
-          directories={directories()}
-          status={status}
-          actions={actions}
-          onNewThread={startNew}
-          // `openId` for the same reason the selection above uses it: a thread the
-          // running turn has already created is not staged anywhere, and marking its
-          // directory as staging while highlighting its row is the rail naming two
-          // places for the next turn to land.
-          stagedProjectId={
-            openId() === null ? (stagedProjectId() ?? null) : null
-          }
-          query={query}
-          unread={(id) => unreadIds().has(id)}
-          privateArea={{
-            unlocked: privateUnlocked(),
-            onUnlock: () =>
-              void ensureUnlocked().catch(() =>
-                toast.error("Couldn't open private chats."),
-              ),
-            onLock: () =>
-              void lockPrivate().catch(() =>
-                toast.error("Couldn't lock private chats."),
-              ),
-            onNewThread: startPrivate,
+        <div
+          ref={(el) => {
+            list = el;
           }}
-        />
+          class="scrollbar-thin min-h-0 flex-1 overflow-y-auto"
+        >
+          <SessionList
+            sessions={rows}
+            // Which row is *marked* open — `openId`, so a thread created by the turn
+            // still running is highlighted the moment it is listed, rather than sitting
+            // unselected under a transcript that is plainly its own.
+            currentId={openId()}
+            menu={threadMenu}
+            onSelect={select}
+            directories={directories()}
+            status={status}
+            actions={actions}
+            onNewThread={startNew}
+            // `openId` for the same reason the selection above uses it: a thread the
+            // running turn has already created is not staged anywhere, and marking its
+            // directory as staging while highlighting its row is the rail naming two
+            // places for the next turn to land.
+            stagedProjectId={
+              openId() === null ? (stagedProjectId() ?? null) : null
+            }
+            query={query}
+            unread={(id) => unreadIds().has(id)}
+            privateArea={{
+              unlocked: privateUnlocked(),
+              onUnlock: () =>
+                void ensureUnlocked().catch(() =>
+                  toast.error("Couldn't open private chats."),
+                ),
+              onLock: () =>
+                void lockPrivate().catch(() =>
+                  toast.error("Couldn't lock private chats."),
+                ),
+              onNewThread: startPrivate,
+            }}
+          />
+        </div>
       </div>
       {/* Both render nothing where they sit — the panel is portalled and the modal
           opens over the app — so they live at the end of the rail rather than inside

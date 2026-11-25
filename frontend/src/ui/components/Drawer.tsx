@@ -32,7 +32,10 @@ export function Drawer(props: DrawerProps): JSX.Element {
   return (
     <Show when={local.open}>
       <Portal>
-        <div class="fixed inset-0 z-50 flex bg-bg/80" onClick={local.onClose}>
+        <div
+          class="fixed inset-0 z-50 flex bg-bg/80"
+          onClick={() => local.onClose()}
+        >
           <div
             role="dialog"
             aria-modal="true"
@@ -52,7 +55,7 @@ export function Drawer(props: DrawerProps): JSX.Element {
                   <Show when={local.meta}>{local.meta}</Show>
                   <button
                     type="button"
-                    onClick={local.onClose}
+                    onClick={() => local.onClose()}
                     aria-label="Close"
                     class="text-dim transition-colors hover:text-bright"
                   >
@@ -61,7 +64,9 @@ export function Drawer(props: DrawerProps): JSX.Element {
                 </div>
               </header>
             </Show>
-            <div class="min-h-0 flex-1 overflow-auto p-4">{local.children}</div>
+            <div class="scrollbar-thin min-h-0 flex-1 overflow-auto p-4">
+              {local.children}
+            </div>
             <Show when={local.footer}>
               <footer class="flex items-center justify-end gap-2 px-4 pt-2 pb-4">
                 {local.footer}

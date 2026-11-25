@@ -1,5 +1,5 @@
 import { For, Show, type JSX } from "solid-js";
-import { EmptyState, Text } from "~/ui";
+import { EmptyState, LoadingText, Text } from "~/ui";
 import type { Activity } from "../activity";
 import { ActivityRow } from "./ActivityRow";
 
@@ -7,6 +7,8 @@ import { ActivityRow } from "./ActivityRow";
  *  row rules, no frame or fill, so it reads as a readout behind the composer. */
 export function ActivityLedger(props: {
   activity: Activity;
+  /** The thread list has not arrived yet, so "none" would be a guess. */
+  loading: boolean;
   onOpen: (conversationId: string) => void;
 }): JSX.Element {
   return (
@@ -24,11 +26,20 @@ export function ActivityLedger(props: {
       <Show
         when={props.activity.items.length}
         fallback={
-          <EmptyState
-            icon="terminal"
-            message="No conversations yet"
-            hint="Start one above to see it here."
-          />
+          <Show
+            when={!props.loading}
+            fallback={
+              <div class="px-4 py-8 text-center">
+                <LoadingText label="Loading activity" />
+              </div>
+            }
+          >
+            <EmptyState
+              icon="terminal"
+              message="No conversations yet"
+              hint="Start one above to see it here."
+            />
+          </Show>
         }
       >
         <For each={props.activity.items}>

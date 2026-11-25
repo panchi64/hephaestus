@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from typing import Literal
 
 from pydantic_ai import (
     InstructionBaselinePart,
@@ -30,12 +31,15 @@ from pydantic_ai import (
     UserPromptPart,
 )
 from pydantic_ai.messages import (
+    CapabilityPart,
     ModelRequestPart,
     NativeToolSearchReturnPart,
     ToolAvailabilityDeltaPart,
     ToolSearchReturnPart,
 )
 
+from core.diagnostics import render_tool_error
+from core.parts import REREAD_CONTEXT, is_message
 from services.chassis_tail import merge_requests, parts_from, with_tail
 
 #: Parts Pydantic AI adds to an outgoing request after the capability hooks have read it:
@@ -70,18 +74,28 @@ def drop_dangling_tool_calls(messages: list[ModelMessage]) -> list[ModelMessage]
 
 
 #: What a stopped turn's call that never reported back returns, so the next turn checks
-#: before redoing it.
-UNFINISHED_CALL = (
-    "Stopped by the operator before this call reported back. It may or may not have taken "
-    "effect, so look before doing it again."
+#: before redoing it. Field: ``{stopped_by}`` (``runs.stop.describe_stop``).
+UNFINISHED_CALL = render_tool_error(
+    "stopped by {stopped_by} before this call reported back",
+    cause="it may or may not have taken effect",
+    hints=["look before doing it again"],
 )
 
 
+@dataclass(frozen=True, slots=True)
+class CallOutcome:
+    """How a stopped turn's call ended: what it returned or failed with, and which."""
+
+    content: object
+    outcome: Literal["success", "failed", "denied"] = "success"
+
+
 def close_tool_calls(
-    messages: list[ModelMessage], outcomes: Mapping[str, object]
+    messages: list[ModelMessage], outcomes: Mapping[str, CallOutcome], *, stopped_by: str
 ) -> list[ModelMessage]:
     """Answer the last response's open tool calls from ``outcomes`` (by ``tool_call_id``),
-    with :data:`UNFINISHED_CALL` for any it lacks, for a turn stopped mid-batch.
+    as failed with :data:`UNFINISHED_CALL` for any it lacks, for a turn ``stopped_by`` cut
+    short mid-batch.
 
     The history may end on the response itself, or on the library's interrupted request
     holding only the calls that finished. Either way a call left open would otherwise be
@@ -97,16 +111,19 @@ def close_tool_calls(
         response, answered = messages[-2], messages[-1]
     else:
         return messages
+    unfinished = CallOutcome(UNFINISHED_CALL.format(stopped_by=stopped_by), "failed")
     parts: Sequence[ModelRequestPart] = answered.parts if answered is not None else ()
     done = {p.tool_call_id for p in parts if isinstance(p, ToolReturnPart)}
     returns: list[ModelRequestPart] = [
         ToolReturnPart(
             tool_name=call.tool_name,
-            content=outcomes.get(call.tool_call_id, UNFINISHED_CALL),
+            content=ended.content,
             tool_call_id=call.tool_call_id,
+            outcome=ended.outcome,
         )
         for call in response.parts
         if isinstance(call, ToolCallPart) and call.tool_call_id not in done
+        for ended in (outcomes.get(call.tool_call_id, unfinished),)
     ]
     if not returns:
         return messages
@@ -115,16 +132,24 @@ def close_tool_calls(
     return [*messages[:-1], replace(answered, parts=[*answered.parts, *returns])]
 
 
-def with_tail_context(messages: list[ModelMessage], texts: list[str]) -> list[ModelMessage]:
-    """Replace the trailing user request's per-turn context with ``texts`` — the *model's
+def with_turn_context(
+    messages: list[ModelMessage], context: Sequence[CapabilityPart]
+) -> list[ModelMessage]:
+    """Replace the trailing request's per-turn context with ``context`` — the *model's
     view only*, for a regenerate, whose stored prompt still carries the context it was
     first sent with. The swap never reaches the durable history.
 
+    Per-turn context is what a turn reads afresh (``core.parts.REREAD_CONTEXT``), or, in a
+    request stored before typed context, the chassis tail of its prompt
+    (``services/chassis_tail``). The attachment and ``@`` listings and what started the
+    turn (``core.parts.TurnOrigin``) are facts of that turn and stay.
+
     The request is always a copy: the library records its parts on it as it sends, and
     the store's in-memory tree must not pick them up."""
-    if not messages or not isinstance(messages[-1], ModelRequest):
+    if not messages or not isinstance(last := messages[-1], ModelRequest):
         return messages
-    return [*messages[:-1], replace(with_tail(messages[-1], texts))]
+    kept = [p for p in with_tail(last, []).parts if not isinstance(p, REREAD_CONTEXT)]
+    return [*messages[:-1], replace(last, parts=[*kept, *context])]
 
 
 def merge_consecutive_requests(messages: list[ModelMessage]) -> list[ModelMessage]:
@@ -225,8 +250,8 @@ def split_recorded_opening(
     store already holds from the moment the turn began: that prompt as sent, to write back
     over the stored one, and the messages to record after it.
 
-    The sent prompt can differ from the stored one: a regenerate swaps its tail
-    (:func:`with_tail_context`), and the library records parts on it as it sends
+    The sent prompt can differ from the stored one: a regenerate swaps its context
+    (:func:`with_turn_context`), and the library records parts on it as it sends
     (:data:`RECORDED_ON_SEND`; without them the next turn finds no instruction baseline
     and rewrites the cached head). Steering queued before the model's first request
     (`drive_turn`'s ``_inject_queued``) also lands on it; from the first steering message
@@ -237,18 +262,17 @@ def split_recorded_opening(
     opening, rest = turn[0], turn[1:]
     if not isinstance(opening, ModelRequest):
         return None, rest
-    prompt_at = next(
-        (i for i, p in enumerate(opening.parts) if isinstance(p, UserPromptPart)), None
-    )
+    # What the turn opens on: the operator's words, or the part a woken turn opens on.
+    prompt_at = next((i for i, p in enumerate(opening.parts) if is_message(p)), None)
     if prompt_at is None:
         return None, rest
     sent = parts_from(opening, prompt_at)
     after: list[ModelRequestPart] = [
-        p for p in sent.parts[1:] if isinstance(p, (UserPromptPart, *RECORDED_ON_SEND))
+        p
+        for p in sent.parts[1:]
+        if isinstance(p, (UserPromptPart, CapabilityPart, *RECORDED_ON_SEND))
     ]
-    steering_at = next(
-        (i for i, p in enumerate(after) if isinstance(p, UserPromptPart)), len(after)
-    )
+    steering_at = next((i for i, p in enumerate(after) if is_message(p)), len(after))
     prompt = replace(sent, parts=[sent.parts[0], *after[:steering_at]])
     return prompt, [*_in_sent_order(after[steering_at:]), *rest]
 
@@ -266,7 +290,7 @@ def split_injected_requests(messages: list[ModelMessage]) -> list[ModelMessage]:
         if not isinstance(message, ModelRequest):
             out.append(message)
             continue
-        has_user = any(isinstance(p, UserPromptPart) for p in message.parts)
+        has_user = any(is_message(p) for p in message.parts)
         has_return = any(isinstance(p, ToolReturnPart) for p in message.parts)
         if not has_user or not has_return:
             out.append(message)
@@ -277,11 +301,12 @@ def split_injected_requests(messages: list[ModelMessage]) -> list[ModelMessage]:
 
 
 def _in_sent_order(parts: Sequence[ModelRequestPart]) -> list[ModelRequest]:
-    """``parts`` as requests that merge back to them: user parts alone, other runs together."""
+    """``parts`` as requests that merge back to them: each message alone, other runs
+    together."""
     out: list[ModelRequest] = []
     pending: list[ModelRequestPart] = []
     for part in parts:
-        if not isinstance(part, UserPromptPart):
+        if not is_message(part):
             pending.append(part)
             continue
         if pending:

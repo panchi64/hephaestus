@@ -198,6 +198,38 @@ function ordinal(day: number): string {
   }
 }
 
+/** A calendar day written out: `Thu, Sept 10th 2026`. */
+function longDate(d: Date): string {
+  const day = d.getDate();
+  return `${DAYS_SHORT[d.getDay()]}, ${MONTHS_SHORT[d.getMonth()]} ${day}${ordinal(day)} ${d.getFullYear()}`;
+}
+
+/** The local calendar day an instant falls on, as a sortable key; `null` when it does
+ *  not parse. */
+export function localDayKey(iso: string): string | null {
+  const d = new Date(parseInstant(iso));
+  if (Number.isNaN(d.getTime())) return null;
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+/** The day an instant falls on, as a heading over what happened then: `Today`,
+ *  `Yesterday`, otherwise the date written out. Local time, like `longTimestamp`. */
+export function dayLabel(iso: string, now: number): string {
+  const d = new Date(parseInstant(iso));
+  if (Number.isNaN(d.getTime())) return iso;
+  const today = new Date(now);
+  // Built from calendar fields, not by subtracting 24h, so a DST day is still one day.
+  const daysBack = (n: number) =>
+    new Date(today.getFullYear(), today.getMonth(), today.getDate() - n);
+  const same = (a: Date, b: Date) =>
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate();
+  if (same(d, daysBack(0))) return "Today";
+  if (same(d, daysBack(1))) return "Yesterday";
+  return longDate(d);
+}
+
 /** A turn's wall-clock stamp, written out — `Thu, Sept 10th 2026 @ 9:03PM`.
  *
  *  **Local time, unlike `timestamp()` above.** That one is a UTC readout for machine
@@ -219,11 +251,7 @@ export function longTimestamp(iso: string): string {
   const hour = hours24 % 12 === 0 ? 12 : hours24 % 12;
   const minute = d.getMinutes().toString().padStart(2, "0");
   const meridiem = hours24 < 12 ? "AM" : "PM";
-  const day = d.getDate();
-  return (
-    `${DAYS_SHORT[d.getDay()]}, ${MONTHS_SHORT[d.getMonth()]} ${day}${ordinal(day)} ` +
-    `${d.getFullYear()} @ ${hour}:${minute}${meridiem}`
-  );
+  return `${longDate(d)} @ ${hour}:${minute}${meridiem}`;
 }
 
 /** Coarse relative time (e.g. 3M AGO, 2H AGO, IN 5D). Uppercase for labels. */

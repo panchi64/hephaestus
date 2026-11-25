@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from core.api_scopes import ScopeClaim
 from harness.manifest import (
-    DormantCategory,
     FeatureManifest,
     FeatureRuntime,
     HarnessContext,
@@ -64,13 +63,6 @@ MANIFEST = FeatureManifest(
     # By far the most expensive category in the catalog, and the one the average turn
     # never opens — eighteen tools whose schemas would otherwise ride in every request
     # of every conversation, whether or not a page is ever loaded.
-    dormant=(
-        DormantCategory(
-            "browse",
-            "drive a real browser — navigate, click, type, read pages behind logins, "
-            + "inspect network and console",
-        ),
-    ),
     network_tools=NETWORK_TOOLS,
     build=_build,
 )

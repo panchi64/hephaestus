@@ -174,4 +174,4 @@ def _size(raw: object, window_id: str, key: str) -> tuple[int, int]:
     return sides[0], sides[1]
 
 
-WINDOWS = CONTRIBUTIONS.register(Windows("windows", "Windows", PluginWindow, trust="inert"))
+WINDOWS = CONTRIBUTIONS.register(Windows("windows", "Windows", PluginWindow))

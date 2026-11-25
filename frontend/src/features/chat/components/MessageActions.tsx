@@ -45,6 +45,8 @@ export function MessageActions(props: {
   onEdit?: () => void;
   /** Rewind the thread to (and including) this turn. */
   onRewind?: () => void;
+  /** Put back what this turn changed in the project folders. */
+  onPutBack?: () => void;
   /** Open a new conversation carrying history up to this turn. */
   onFork?: () => void;
   /** Delete this turn and everything after it. */
@@ -93,6 +95,16 @@ export function MessageActions(props: {
           } satisfies MenuItem,
         ]
       : []),
+    ...(isAssistant() && props.onPutBack
+      ? [
+          {
+            label: "Put back this turn",
+            icon: "u-turn",
+            ...lock(),
+            onSelect: () => props.onPutBack?.(),
+          } satisfies MenuItem,
+        ]
+      : []),
     // Distinct from REWIND, which moves this thread's tip: a fork leaves this
     // conversation exactly as it is and opens a second one carrying the history
     // up to here, so a promising tangent doesn't cost the thread it came from.
@@ -107,7 +119,7 @@ export function MessageActions(props: {
         ]
       : []),
     {
-      label: m().pinned ? "Unpin" : "PIN",
+      label: m().pinned ? "Unpin" : "Pin",
       icon: "pin",
       onSelect: () => props.onTogglePin?.(),
     },
@@ -138,7 +150,7 @@ export function MessageActions(props: {
             size="sm"
             leading="copy"
             aria-label="Copy message"
-            onClick={() => copyToClipboard(m().content, "Answer")}
+            onClick={() => copyToClipboard(m().content, "Message")}
           >
             Copy
           </Button>
@@ -189,9 +201,13 @@ export function MessageActions(props: {
       <Menu
         align="left"
         trigger={
-          <Button variant="ghost" size="sm" aria-label="Turn actions">
-            ···
-          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            leading="more"
+            iconSize={14}
+            aria-label="Turn actions"
+          />
         }
         items={overflowItems()}
       />

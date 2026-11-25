@@ -108,11 +108,11 @@ export function ApiTokensScreen(): JSX.Element {
                   <Button
                     variant="ghost"
                     size="sm"
-                    onClick={() =>
-                      window.open(credential.docsUrl, "_blank", "noopener")
-                    }
+                    href={credential.docsUrl}
+                    external
+                    title={credential.docsUrl}
                   >
-                    GET KEY ↗
+                    Get key ↗
                   </Button>
                   <Button
                     variant="ghost"

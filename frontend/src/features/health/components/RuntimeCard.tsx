@@ -13,7 +13,7 @@ export function RuntimeCard(props: { runtime: RuntimeInfo }): JSX.Element {
   return (
     <Panel label="Runtime" class="@container">
       <div class="grid grid-cols-2 gap-x-6 gap-y-4 @min-[40rem]:grid-cols-4">
-        <Field label="Odysseus" value={props.runtime.version} />
+        <Field label="Hephaestus" value={props.runtime.version} />
         <Field label="Pydantic AI" value={props.runtime.pydanticAi} />
         <Field label="Harness" value={props.runtime.pydanticAiHarness} />
         <Field label="Python" value={props.runtime.python} />

@@ -13,6 +13,7 @@ import {
   InstrumentBand,
   Input,
   ListRow,
+  Icon,
   LoadingText,
   Menu,
   PageHeader,
@@ -219,7 +220,7 @@ export function RagConfigScreen(): JSX.Element {
               <Menu
                 trigger={
                   <span class="px-1 text-dim hover:text-bright">
-                    <Text variant="micro">···</Text>
+                    <Icon name="more" size={14} />
                   </span>
                 }
                 items={folderMenuItems}

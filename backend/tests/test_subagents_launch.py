@@ -31,6 +31,7 @@ from services.subagents import (
 )
 from services.subagents.callsigns import stem_of
 from tests._helpers import client_app, patch_model_resolution
+from tools.subagent_access import delegation_failure
 
 EXPLORER = builtin_roster()["explorer"]
 WORKER = builtin_roster()["worker"]
@@ -121,18 +122,18 @@ class TestWhatItMayDo:
     async def test_it_never_reaches_further_than_its_parent(self, monkeypatch: pytest.MonkeyPatch):
         async with client_app() as (_client, app):
             patch_model_resolution(monkeypatch, output_text="done")
-            # The worker's own ceiling is the mode default, above the parent's Manual.
+            # The worker's own ceiling is the default, above the parent's Plan.
             started = await launcher_of(app).launch(
                 "operator",
                 WORKER,
                 "rename the thing",
                 handle="renamer",
-                parent=SubagentParent(permission="manual"),
+                parent=SubagentParent(permission="plan"),
             )
             await settle_run(app, started.run_id)
 
             binding = await app_state(app).conversations.binding(started.conversation_id)
-            assert binding.permission == "manual"
+            assert binding.permission == "plan"
 
     async def test_an_agent_that_may_not_delegate_is_not_offered_spawning(
         self, monkeypatch: pytest.MonkeyPatch
@@ -469,9 +470,10 @@ class TestTheCap:
                     parent=SubagentParent(conversation_id=parent),
                 )
 
-            assert "8 agents are already working" in str(refused.value)
-            assert "Wait for a running agent's report" in str(refused.value)
-            assert "do not retry" in str(refused.value)
+            message = delegation_failure(refused.value).message
+            assert message.startswith("error[refused]: 8 agents are already working")
+            assert "wait for a running agent's report" in message
+            assert "do not retry" in message
 
     async def test_the_default_cap_leaves_room_to_split_work(self, monkeypatch: pytest.MonkeyPatch):
         async with client_app() as (_client, app):
@@ -502,7 +504,7 @@ class TestTheCap:
                     "operator", EXPLORER, "look there", handle="there-looker"
                 )
 
-            assert "finishes" in str(refused.value)
+            assert "finishes" in delegation_failure(refused.value).message
             await settle_run(app, first.run_id)
 
     async def test_a_finished_subagent_gives_its_slot_back(self, monkeypatch: pytest.MonkeyPatch):

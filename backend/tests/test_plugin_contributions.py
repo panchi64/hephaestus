@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import cast
 
 import pytest
-from pydantic import TypeAdapter
 from pydantic_ai import RunContext
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
@@ -17,9 +15,9 @@ from plugins.routines.services.contribution import ROUTINES
 from routes.deps import app_state
 from runs import Run, RunStream
 from services.agents import AgentCatalog
-from services.home.scratch import ScratchDirs
 from services.plugins import PluginStore, validate_files
 from services.skills import SkillStore
+from services.skills.library import write_skills
 from tools.deps import RunDeps
 from tools.skills import skill_catalog
 
@@ -28,9 +26,6 @@ from ._helpers import client_app
 from ._json import arr, json_body, obj
 from ._plugin_helpers import OWNER, make_store
 from ._plugin_helpers import make_stores as make_plugin_stores
-from .test_skills_tools import FakeSessions, skill_tool
-
-_PATHS = TypeAdapter(list[str])
 
 MANIFEST = "name: helpers\ndescription: Helpers for release work.\n"
 
@@ -113,15 +108,11 @@ async def test_a_plugin_agent_never_shadows_a_built_in(tmp_path: Path):
     assert (await catalog.agents(OWNER))["researcher"].source == "builtin"
 
 
-def _deps(
-    plugins: PluginStore, skills: SkillStore | None = None, sessions: FakeSessions | None = None
-) -> RunDeps:
+def _deps(plugins: PluginStore, skills: SkillStore | None = None) -> RunDeps:
     caps = ServiceContainer()
     caps.add(plugins)
     if skills is not None:
         caps.add(skills)
-    if sessions is not None:
-        caps.add(sessions, as_type=ScratchDirs)
     run = Run(id="run-1", kind="chat", owner_id=OWNER, stream=RunStream())
     return RunDeps(run=run, owner_id=OWNER, conversation_id="conv-1", caps=caps)
 
@@ -130,21 +121,14 @@ def _ctx(deps: RunDeps) -> RunContext[RunDeps]:
     return RunContext(deps=deps, model=TestModel(), usage=RunUsage())
 
 
-async def test_a_plugin_skill_opens_and_stages_its_files(tmp_path: Path):
+async def test_a_plugin_skill_is_written_out_with_its_files(tmp_path: Path):
     plugins, skills = await make_plugin_stores(tmp_path)
     await _published(plugins, _files())
-    sessions = FakeSessions()
 
-    result = cast(
-        dict[str, object],
-        await skill_tool("open")(_ctx(_deps(plugins, skills, sessions)), "release-checklist"),
-    )
+    root = await write_skills(tmp_path / "skills", OWNER, skills, None, plugins)
 
-    assert result["ok"] is True
-    assert "Run the tests" in str(result["instructions"])
-    assert _PATHS.validate_python(result["files"])[-1] == (
-        "/work/skills/release-checklist/scripts/check.sh"
-    )
+    assert "Run the tests" in (root / "release-checklist" / "SKILL.md").read_text()
+    assert (root / "release-checklist" / "scripts" / "check.sh").exists()
 
 
 async def test_a_stored_skill_shadows_a_plugin_skill_of_the_same_name(tmp_path: Path):

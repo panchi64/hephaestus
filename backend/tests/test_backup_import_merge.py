@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,7 @@ from models.registry import ModelRole
 from models.skill import Skill, SkillFile
 from services.backup import BackupFormatError, BackupSecretError, BackupService
 from services.memory import MemoryStore
+from services.memory_files import MemoryFolder
 from services.registry import ModelRegistry
 from services.settings_store import SettingsStore
 from services.skills import SkillStore
@@ -35,7 +37,8 @@ async def _host(tmp_path: Path, name: str) -> tuple[Engine, Vault, BackupService
 
 
 def _memories(engine: Engine, vault: Vault) -> MemoryStore:
-    return MemoryStore(engine, vault, DegradedEmbedder())
+    folder = MemoryFolder(Path(tempfile.mkdtemp()) / "memory")
+    return MemoryStore(engine, vault, DegradedEmbedder(), folder)
 
 
 def _count(

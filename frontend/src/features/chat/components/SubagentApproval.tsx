@@ -1,4 +1,4 @@
-import { Show, createSignal, onCleanup, type JSX } from "solid-js";
+import { Show, createSignal, onCleanup, untrack, type JSX } from "solid-js";
 import { api } from "~/lib/api";
 import { streamRun, type RunEvent } from "~/lib/stream";
 import { ActionButtons, ActionFrame, LoadingText, toast } from "~/ui";
@@ -23,6 +23,9 @@ import { SubagentDesignation } from "./SubagentDesignation";
  * expanded.
  */
 export function SubagentApproval(props: {
+  /** The run whose requests this panel reads and answers. Fixed for the panel's
+   *  life: the caller mounts a new panel for another run. */
+  runId: string;
   subagent: Subagent;
   /** Called once the run has been resumed, so the panel can re-read its cards. */
   onSettled: () => void;
@@ -32,10 +35,13 @@ export function SubagentApproval(props: {
   const [ready, setReady] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
 
+  // One id for the read and the answer, so a decision can only go to the run whose
+  // requests are on screen.
+  const runId = untrack(() => props.runId);
   const controller = new AbortController();
   onCleanup(() => controller.abort());
 
-  void streamRun(props.subagent.runId, {
+  void streamRun(runId, {
     fromSeq: 0,
     signal: controller.signal,
     onEvent: (event: RunEvent) => {
@@ -46,8 +52,13 @@ export function SubagentApproval(props: {
             : [...prev, approvalFromEvent(event)],
         );
       }
-      // The replay carries both frames for approvals settled in an earlier park of the same run.
-      if (event.type === "tool.completed") {
+      // A decided call is no longer a request, though it may still be running; the replay
+      // also carries these frames for approvals settled in an earlier park of the run.
+      if (
+        event.type === "approval.decided" ||
+        event.type === "tool.completed" ||
+        event.type === "tool.failed"
+      ) {
         setApprovals((prev) =>
           prev.filter((a) => a.toolCallId !== event.tool_call_id),
         );
@@ -61,7 +72,7 @@ export function SubagentApproval(props: {
     if (busy()) return;
     setBusy(true);
     try {
-      await api.post(`/runs/${props.subagent.runId}/approve`, {
+      await api.post(`/runs/${runId}/approve`, {
         decisions: settled ?? decisions(),
         answers: [],
       });

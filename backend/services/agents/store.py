@@ -11,7 +11,7 @@ has not seen.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import fields, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -102,6 +102,16 @@ class AgentStore:
         self._engine: Engine = engine
         self._vault: Vault = vault
         self.revisions: RevisionStore | None = revisions
+        self._listeners: list[Callable[[str], None]] = []
+
+    def on_change(self, listener: Callable[[str], None]) -> None:
+        """Call ``listener`` with the owner whenever a stored agent changes."""
+        self._listeners.append(listener)
+
+    def _changed[T](self, owner_id: str, result: T) -> T:
+        for listener in self._listeners:
+            listener(owner_id)
+        return result
 
     async def list(self, owner_id: str, *, published_only: bool = False) -> list[AgentDefinition]:
         def work(session: Session) -> list[AgentDefinition]:
@@ -150,7 +160,7 @@ class AgentStore:
             session.flush()
             return self._definition(row)
 
-        return await in_session(self._engine, work)
+        return self._changed(owner_id, await in_session(self._engine, work))
 
     @records("edited")
     async def update(
@@ -181,7 +191,7 @@ class AgentStore:
             session.flush()
             return self._definition(row)
 
-        return await in_session(self._engine, work)
+        return self._changed(owner_id, await in_session(self._engine, work))
 
     async def import_file(self, owner_id: str, text: str, *, filename: str) -> AgentDefinition:
         """Store an agent file (``.claude/agents`` format) as a draft."""
@@ -203,7 +213,7 @@ class AgentStore:
             session.flush()
             return self._definition(row)
 
-        return await in_session(self._engine, work)
+        return self._changed(owner_id, await in_session(self._engine, work))
 
     async def delete(self, owner_id: str, agent_id: str) -> None:
         """Delete the agent. Threads that ran it fall back to the default agent."""
@@ -212,6 +222,7 @@ class AgentStore:
             session.delete(_require(session, owner_id, agent_id))
 
         await in_session(self._engine, work)
+        _ = self._changed(owner_id, None)
         if self.revisions is not None:
             await self.revisions.forget(owner_id, self.revision_kind, agent_id)
 

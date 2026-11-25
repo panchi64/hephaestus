@@ -12,6 +12,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
+from core.workspace_envelope import shown_text
 from routes import deps
 from routes.deps import OPERATOR_ID
 from runs import ConversationInbox, QueuedMessage
@@ -56,7 +57,7 @@ class InboxHold(BaseModel):
 def _out(message: QueuedMessage) -> InboxMessageOut:
     return InboxMessageOut(
         id=message.id,
-        text=message.text,
+        text=shown_text(message.text),
         source=message.source,
         sender=message.sender,
         held=message.held,

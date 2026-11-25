@@ -397,7 +397,7 @@ function DirectorySection(props: {
                       // for. Keyboard focus and touch still reach it.
                       class={cx("size-7 shrink-0", REVEAL_ON_GROUP_HOVER)}
                     >
-                      ···
+                      <Icon name="more" size={14} />
                     </Button>
                   }
                 />

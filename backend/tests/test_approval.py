@@ -24,8 +24,8 @@ from core.db import init_db, make_engine
 from core.vault import Vault
 from runs import ApprovalRequired, Run, RunRegistry, RunStatus, ToolCompleted
 from services.conversations import ConversationBinding
+from services.exits import REACH_METADATA_KEY, Reach
 from services.notifications import NotificationService
-from services.tool_sensitivity import SENSITIVITY_METADATA_KEY, Sensitivity
 from tools import RunDeps
 
 from ._helpers import bodies_of, parked_turn, run_bodies
@@ -156,7 +156,7 @@ async def test_park_notifies_approval_needed(tmp_path: Path):
 async def test_a_self_gated_tools_metadata_explanation_reaches_the_card():
     toolset: FunctionToolset[RunDeps] = FunctionToolset()
 
-    @toolset.tool(metadata={SENSITIVITY_METADATA_KEY: Sensitivity.READ.value})
+    @toolset.tool(metadata={REACH_METADATA_KEY: Reach.READ.value})
     def forget(ctx: RunContext[RunDeps], name: str) -> str:
         if not ctx.tool_call_approved:
             raise AskFirst(metadata={"explanation": f"Forget “{name}”"})
@@ -167,7 +167,7 @@ async def test_a_self_gated_tools_metadata_explanation_reaches_the_card():
         "forget it",
         model=TestModel(custom_output_text="done"),
         categories={"danger": toolset},
-        binding=ConversationBinding(permission="edit"),
+        binding=ConversationBinding(permission="auto"),
     )
     run = reg.submit(kind="chat", owner_id="operator", orchestrator=orch)
     await run.wait()
@@ -197,8 +197,7 @@ async def test_grant_short_circuit_resolves_a_dangling_notification(tmp_path: Pa
         categories=_danger_categories(),
         capabilities=ServiceContainer.of(grants, service),
         conversation_id="c1",
-        # Not Auto: there a grant feeds the review, and with no utility model the turn parks.
-        binding=ConversationBinding(permission="edit"),
+        binding=ConversationBinding(permission="auto"),
     )
     run = reg.submit(
         kind="chat",
@@ -251,7 +250,7 @@ async def test_a_parked_call_does_not_hold_back_the_plain_call_beside_it():
         ran.append("delete")
         return f"deleted {name}"
 
-    @toolset.tool_plain(metadata={"sensitivity": "read"})
+    @toolset.tool_plain(metadata={"reach": "read"})
     def look(name: str) -> str:
         ran.append("look")
         return f"saw {name}"

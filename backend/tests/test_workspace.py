@@ -3,7 +3,7 @@
 The bug this file exists to catch is not "the file tools point at the wrong directory" —
 that would be obvious. It is the agent **editing a file it cannot run**: file tools rooted
 at a worktree while attachments stage into a container, or a skill's scripts announced at
-`/work/...` in a conversation whose shell runs on the host. Every subsystem that used to
+`~/session/...` in a conversation whose shell runs on the host. Every subsystem that used to
 assume "the workspace is the sandbox" has to come out of the same resolver, so the tests
 below assert the *agreement* between them rather than each one in isolation.
 
@@ -28,11 +28,11 @@ from pydantic_ai.workspaces import Workspace
 
 from core.container import ServiceContainer
 from runs import Run, RunStream
+from services.home.paths import SESSION
 from services.home.scratch import HostFiles, ScratchDirs
 from services.projects import ProjectStore, WorktreeManager
 from services.sandbox import SandboxError
 from services.workspace import (
-    SANDBOX_MOUNT,
     WORKTREE_SCRATCH,
     RunWorkspace,
     resolve_workspace,
@@ -122,7 +122,7 @@ def _ctx(
     )
 
 
-# --- sandbox: unchanged, and the /work translation is the resolver's --------------
+# --- sandbox: unchanged, and the ~/session translation is the resolver's ----------
 
 
 class TestSandbox:
@@ -148,7 +148,7 @@ class TestSandbox:
         workspace = await run_workspace(ctx)
         assert workspace is not None
         # The host path means nothing on the other side of the bind mount.
-        assert workspace.display("attachments/x.pdf") == f"{SANDBOX_MOUNT}/attachments/x.pdf"
+        assert workspace.display("attachments/x.pdf") == f"{SESSION.path}/attachments/x.pdf"
         assert workspace.stage_prefix == ""
 
     async def test_no_sandbox_means_no_workspace(self):
@@ -196,10 +196,10 @@ class TestWorktree:
         workspace = await run_workspace(ctx)
         assert workspace is not None
         # The worktree's folder in the home, which the file tools and the shell both name
-        # it by — never the host path neither of them can open, nor the scratch's `/work`.
+        # it by — never the host path neither of them can open, nor the session folder.
         shown = workspace.display("src/main.py")
         assert shown == "/home/agent/worktrees/proj-1/src/main.py"
-        assert not shown.startswith(SANDBOX_MOUNT)
+        assert not shown.startswith(SESSION.path)
 
     async def test_staged_files_land_inside_the_worktree_and_out_of_the_diff(self, tmp_path: Path):
         _root, ctx = await self._ctx(tmp_path)
@@ -275,4 +275,4 @@ class TestResolveWorkspace:
 
     def test_display_never_doubles_a_separator(self, tmp_path: Path):
         workspace = RunWorkspace(root=tmp_path, kind="sandbox", files=HostFiles(tmp_path))
-        assert workspace.display("/attachments/a") == f"{SANDBOX_MOUNT}/attachments/a"
+        assert workspace.display("/attachments/a") == f"{SESSION.path}/attachments/a"

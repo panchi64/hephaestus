@@ -8,7 +8,7 @@ from typing import override
 
 import pytest
 from pydantic import JsonValue
-from pydantic_ai import ModelRetry, RunContext
+from pydantic_ai import ModelRetry, RunContext, ToolFailed
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 
@@ -20,7 +20,7 @@ from services.agent_models import ChoosableModel
 from services.agents import AgentDefinition
 from services.home.changes import ThreadChanges
 from services.home.paths import Place
-from services.projects.repo import WorktreeState, run_git, run_git_ok
+from services.projects.repo import WorktreeError, WorktreeState, run_git, run_git_ok
 from services.projects.store import ProjectStore
 from services.projects.worktree import WorktreeManager
 from services.settings_store import SettingsStore
@@ -31,6 +31,7 @@ from services.subagents import (
     Recipient,
     SubagentLauncher,
     SubagentParent,
+    SubagentUnavailableError,
     SubagentView,
 )
 from tools.agents import agents_toolset
@@ -42,6 +43,10 @@ from ._json import JSON, obj
 
 OWNER = "operator"
 PARENT = "parent"
+_TASK = (
+    "Fix the greeting in hello.txt so it says hello, starting from the file itself, "
+    + "and report the diff when the file reads correctly."
+)
 
 
 class _Launcher(SubagentLauncher):
@@ -217,7 +222,8 @@ async def test_merging_into_the_checkout_lands_the_work_and_can_be_put_back(tmp_
 
     result = await merge_child(world.ctx(), "fixer")
 
-    assert result["merged"] is True
+    assert "merged" not in result
+    assert result["name"] == "fixer"
     assert result["files"] == ["added.txt"]
     assert (world.root / "added.txt").read_text() == "the sub-agent's work\n"
     assert not child.path.exists()
@@ -237,7 +243,7 @@ async def test_merging_into_the_parents_worktree_leaves_the_checkout_alone(tmp_p
 
     result = await merge_child(world.ctx(worktree=True), "fixer")
 
-    assert result["merged"] is True
+    assert result["files"] == ["added.txt"]
     assert (parent.path / "added.txt").read_text() == "the sub-agent's work\n"
     assert not (world.root / "added.txt").exists()
 
@@ -248,11 +254,12 @@ async def test_a_clash_changes_nothing_and_keeps_the_child(tmp_path: Path):
     _ = (child.path / "hello.txt").write_text("the sub-agent's version\n")
     _ = (world.root / "hello.txt").write_text("the operator's version\n")
 
-    result = await merge_child(world.ctx(), "fixer")
+    with pytest.raises(ToolFailed) as raised:
+        _ = await merge_child(world.ctx(), "fixer")
 
-    assert result["merged"] is False
-    assert result["conflicts"] == ["hello.txt"]
-    assert "help:" in str(result["detail"])
+    assert raised.value.message.startswith("error: `fixer`'s changes clash with")
+    assert "these files changed on both sides: hello.txt" in raised.value.message
+    assert "help:" in raised.value.message
     assert (world.root / "hello.txt").read_text() == "the operator's version\n"
     assert child.path.exists()
 
@@ -261,17 +268,51 @@ async def test_a_child_still_working_is_not_merged(tmp_path: Path):
     world = await _world(tmp_path)
     _ = await world.cut(None, status="running")
 
-    with pytest.raises(ModelRetry, match="still working"):
+    with pytest.raises(ToolFailed) as raised:
         _ = await merge_child(world.ctx(), "fixer")
+
+    assert raised.value.message.startswith("error[refused]: `fixer` is still working")
+
+
+async def test_a_merge_git_turns_down_fails_without_spending_a_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    world = await _world(tmp_path)
+    child = await world.cut(None)
+
+    async def _refuse(*_args: object, **_kwargs: object) -> object:
+        raise WorktreeError("fatal: index.lock exists")
+
+    monkeypatch.setattr(world.worktrees, "child_changes", _refuse)
+
+    with pytest.raises(ToolFailed) as raised:
+        _ = await merge_child(world.ctx(), "fixer")
+
+    assert raised.value.message.startswith("error: `fixer` could not be merged")
+    assert "index.lock" in raised.value.message
+    assert child.path.exists()
+
+
+async def test_a_child_still_working_is_not_discarded(tmp_path: Path):
+    world = await _world(tmp_path)
+    child = await world.cut(None, status="running")
+
+    with pytest.raises(ToolFailed) as raised:
+        _ = await discard_child(world.ctx(), "fixer")
+
+    assert raised.value.message.startswith("error[refused]: `fixer` is still working")
+    assert child.path.exists()
 
 
 async def test_a_blocked_child_names_how_to_settle_it(tmp_path: Path):
     world = await _world(tmp_path)
     _ = await world.cut(None, status="blocked")
 
-    with pytest.raises(ModelRetry, match="blocked on a question") as raised:
+    with pytest.raises(ToolFailed) as raised:
         _ = await merge_child(world.ctx(), "fixer")
-    assert "agents_stop" in str(raised.value)
+
+    assert raised.value.message.startswith("error[refused]: `fixer` is blocked on a question")
+    assert "agents_stop" in raised.value.message
 
 
 async def test_discarding_drops_the_worktree_and_its_branch(tmp_path: Path):
@@ -280,7 +321,7 @@ async def test_discarding_drops_the_worktree_and_its_branch(tmp_path: Path):
 
     result = await discard_child(world.ctx(), "fixer")
 
-    assert result["discarded"] is True
+    assert result == {"name": "fixer", "branch": child.branch}
     assert not child.path.exists()
     code, _, _ = await run_git(world.root, "rev-parse", "--verify", child.branch)
     assert code != 0
@@ -298,14 +339,11 @@ async def test_a_writing_agent_is_spawned_into_a_worktree_without_asking(tmp_pat
     world = await _world(tmp_path)
     launcher = _Launcher(None)
     world.caps.add(launcher, as_type=SubagentLauncher)
-    task = (
-        "Fix the greeting in hello.txt so it says hello, starting from the file itself, "
-        + "and report the diff when the file reads correctly."
-    )
 
-    result = await _spawn(world, task, worktree=True)
+    result = await _spawn(world, _TASK, worktree=True)
 
-    assert result["spawned"] is True
+    assert "spawned" not in result
+    assert result["agent_name"] == "worker"
     assert launcher.launched == [("worker", True)]
 
 
@@ -317,6 +355,52 @@ async def test_a_task_too_short_to_work_from_is_sent_back(tmp_path: Path):
         _ = await _spawn(world, "fix it")
 
     assert "help:" in str(raised.value)
+
+
+async def test_an_unknown_agent_is_sent_back_with_the_closest_name(tmp_path: Path):
+    world = await _world(tmp_path)
+    world.caps.add(_Launcher(None), as_type=SubagentLauncher)
+
+    with pytest.raises(ModelRetry) as raised:
+        _ = await _spawn(world, _TASK, agent_name="wroker")
+
+    assert str(raised.value).startswith("error: there is no agent called 'wroker'")
+    assert "did you mean `worker`?" in str(raised.value)
+
+
+async def test_spawning_without_delegation_fails_as_unavailable(tmp_path: Path):
+    world = await _world(tmp_path)
+
+    with pytest.raises(ToolFailed) as raised:
+        _ = await _spawn(world, _TASK)
+
+    assert raised.value.message.startswith("error[unavailable]: delegation is unavailable")
+
+
+class _RefusingLauncher(_Launcher):
+    @override
+    async def launch(
+        self,
+        owner_id: str,
+        agent: AgentDefinition,
+        task: str,
+        *,
+        handle: str,
+        parent: SubagentParent | None = None,
+        worktree: bool = False,
+        model: ChoosableModel | None = None,
+    ) -> LaunchedSubagent:
+        raise SubagentUnavailableError("the tree is full", kind="refused", hints=["wait"])
+
+
+async def test_a_launch_the_tree_refuses_fails_rather_than_retries(tmp_path: Path):
+    world = await _world(tmp_path)
+    world.caps.add(_RefusingLauncher(None), as_type=SubagentLauncher)
+
+    with pytest.raises(ToolFailed) as raised:
+        _ = await _spawn(world, _TASK)
+
+    assert raised.value.message == "error[refused]: the tree is full\n  help: wait"
 
 
 async def test_the_child_works_in_its_worktree_and_leaves_the_checkout_alone(tmp_path: Path):

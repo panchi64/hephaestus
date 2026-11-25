@@ -1,7 +1,7 @@
 """The files a worktree thread can name — what the composer's `@` picker browses.
 
 **Operator-facing only, and agent-unreachable by construction.** The agent already reaches
-this filesystem through ``files_list_directory`` and ``files_search_files``, rooted at the
+this filesystem through ``files_list_files`` and ``files_grep``, rooted at the
 workspace its run resolved; nothing under ``tools/`` or ``agent/`` may import this module,
 and ``tests/test_host_surface_guard.py`` fails if anything does. What lives here is the
 *other* direction — the operator picking a path to hand to the agent — which is a listing
@@ -30,7 +30,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from services.sandbox.base import contained_file
+from services.home.within import read_within
 
 from .repo import run_git
 
@@ -93,44 +93,28 @@ async def read_file(root: Path, relpath: str, *, max_bytes: int) -> FileContent 
     """The bytes of ``relpath`` under ``root``, or ``None`` when there is no file to read.
 
     The operator-facing counterpart to :func:`list_files`: they picked a path out of that
-    listing and want to look at it. Reads through :func:`~services.sandbox.base.contained_file`
-    rather than joining the path itself, which is what refuses a traversal, a symlink out of
-    the tree, and a directory — and refuses them as an *answer* rather than an exception,
-    because the operator is browsing and a path that no longer resolves is an ordinary
-    outcome rather than a fault.
+    listing and want to look at it. Reads through
+    :func:`~services.home.within.read_within`, which refuses a traversal, any link and a
+    directory as an *answer* rather than an exception: the agent can swap a folder for a
+    link at any moment, and a path that no longer resolves is ordinary while browsing.
 
     ``None`` covers every one of those cases on purpose. Telling the operator which of
-    "outside the tree", "a symlink", "a directory" or "not there" their path was would be
+    "outside the tree", "a link", "a directory" or "not there" their path was would be
     describing the filesystem around a path they are not allowed to read.
 
     Bounded, because nothing upstream is: ``list_files`` honours ``.gitignore`` and so
     never *offers* a build artifact, but a path can be asked for directly and a worktree
     holds whatever the agent put in it.
     """
-    target = contained_file(root, relpath)
-    if target is None:
-        return None
     # +1 so the ceiling is detected rather than inferred: a file exactly `max_bytes` long
     # would otherwise be indistinguishable from one that was cut at it.
-    data = await asyncio.to_thread(_read_head, target, max_bytes + 1)
-    if data is None:
+    found = await asyncio.to_thread(read_within, root, relpath, limit=max_bytes + 1)
+    if found is None:
         return None
+    data = found[0]
     if len(data) > max_bytes:
         return FileContent(data=data[:max_bytes], truncated=True)
     return FileContent(data=data, truncated=False)
-
-
-def _read_head(target: Path, limit: int) -> bytes | None:
-    """``limit`` bytes off the front of a file, or ``None`` if it cannot be read.
-
-    An unreadable file is the same ordinary outcome a missing one is — a permission bit
-    the operator has not noticed is not worth a 500.
-    """
-    try:
-        with target.open("rb") as handle:
-            return handle.read(limit)
-    except OSError:
-        return None
 
 
 async def _candidates(root: Path, repo_root: Path | None) -> tuple[list[str], bool]:

@@ -1,16 +1,15 @@
-"""Wire shapes of the chat surface: send, regenerate and edit bodies, the created-run reply
-and chat preferences."""
+"""Wire shapes of the chat surface: send, regenerate and edit bodies, and the created-run
+reply. Chat preferences are ``services/chat_preferences.py``."""
 
 from __future__ import annotations
 
-from typing import ClassVar, Literal
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel
 from pydantic_ai.settings import ThinkingEffort
 
 from services.commands import Invocation
 from services.permissions import PermissionLevel
-from services.settings_store import WORK_SUMMARY_IDLE_MINUTES_MAX
 
 
 class CommandInvocation(BaseModel):
@@ -70,6 +69,9 @@ class ChatCreate(BaseModel):
     # `/review the auth route`. Not a pre-expanded prompt: the backend decides what a
     # command means, and a client-sent expansion would be a turn the operator never wrote.
     command: CommandInvocation | None = None
+    # Set by a client showing none of the thread's injection rows (a fresh load), so the
+    # standing context blocks are announced on this turn again.
+    reshow_context: bool = False
 
 
 class RestoreFiles(BaseModel):
@@ -114,45 +116,3 @@ class ChatQueued(BaseModel):
     # The run it queued behind; None when held by something about to start one (a
     # regenerate's claim).
     run_id: str | None = None
-
-
-class ChatSettings(BaseModel):
-    """Operator-tunable chat preferences. The ``auto_compact*`` fields tune conversation
-    compaction, which folds older turns into a summary the thread's own model writes once
-    the window fills. Every field is optional on a PUT (omitted ⇒ unchanged) and populated
-    on a GET; bounds reject nonsensical values. snake_case out, like the rest of ``/chat``.
-
-    On a PUT, ``null`` is a value (not an omission) for ``subagent_max_concurrent``, so the
-    handler reads ``model_fields_set`` for it. On a GET, ``null`` is also meaningful for an
-    ``inactivity_timeout_s`` a deploy disabled."""
-
-    # Forbid extras so a typo'd key is a 422, not a 200 that changed nothing.
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
-
-    # Whether to fold older turns, and how full the window must get first. A fraction, the
-    # same 0–1 quantity the context meter reports, so the wire has one convention. Above 0
-    # (0 would fire on an empty thread) and at most 1 (above it, compaction never fires).
-    auto_compact_enabled: bool | None = None
-    auto_compact_threshold: float | None = Field(default=None, gt=0, le=1)
-    # Minutes a thread must be quiet before the sweep writes its work summary. ``ge=1``:
-    # zero would qualify threads the instant a turn finished, summarizing live
-    # conversations. The ceiling keeps the window inside a day, past which the band would
-    # never appear in a normal week, indistinguishable from the feature being off.
-    work_summary_idle_minutes: int | None = Field(
-        default=None, ge=1, le=WORK_SUMMARY_IDLE_MINUTES_MAX
-    )
-    # Fullness at which the composer's ring turns amber, then red; fractions like the
-    # compaction threshold. The bounds reject only individually nonsensical values; the
-    # `warn` < `alert` ordering is checked against the merged values in the PUT, since
-    # either may be omitted.
-    context_warn_threshold: float | None = Field(default=None, gt=0, lt=1)
-    context_alert_threshold: float | None = Field(default=None, gt=0, le=1)
-    # Seconds a turn waits for the first token (the silent stretch while a local model
-    # reads a long prompt). A deploy-level ``None`` leaves it to the inactivity watchdog.
-    first_token_timeout_s: float | None = Field(default=None, gt=0)
-    # Seconds a run may emit nothing before it is stopped. ``gt=0`` (0 would stop every
-    # turn); the config default applies when unset, and a deploy-level ``None`` disables it.
-    inactivity_timeout_s: float | None = Field(default=None, gt=0)
-    # Sub-agents running at once; ``null`` (the default) is no cap. ``ge=1``: 0 would
-    # disable the feature through a number, which the tool catalog already does honestly.
-    subagent_max_concurrent: int | None = Field(default=None, ge=1)

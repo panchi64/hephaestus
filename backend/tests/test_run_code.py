@@ -19,6 +19,7 @@ from pydantic_ai import (
     FunctionToolset,
     RunContext,
 )
+from pydantic_ai import ToolFailed as PydanticToolFailed
 from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart
 from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
@@ -29,17 +30,22 @@ from pydantic_ai.usage import RunUsage
 from agent import stream_agent_run
 from agent.code_mode import (
     NATIVE_ONLY,
+    UNCAUGHT_NOTE,
     CodeModeLimits,
+    call_directly_message,
     code_mode_capability,
     code_mode_limits,
 )
 from agent.factory import build_agent
 from core.config import Settings
+from core.container import ServiceContainer
 from runs import Run, RunStream, ToolCompleted, ToolFailed, ToolProgress, ToolStarted
 from services.conversation_view import ToolView, project_tree
 from services.permissions import PermissionLevel, blocked_message
+from services.search import SearchResults, SearchService
 from tools import RunDeps, build_agent_toolsets, core_categories
 from tools.code_mode_marks import RUN_CODE
+from tools.search import ALREADY_SEARCHED, web_toolset
 
 from ._json import s
 from .command_workspace import command_workspace
@@ -57,18 +63,18 @@ def _run() -> Run:
 
 
 def _probe_category() -> FunctionToolset[RunDeps]:
-    """One tool per sensitivity class the levels split on."""
+    """One tool per reach the levels split on."""
     toolset: FunctionToolset[RunDeps] = FunctionToolset()
 
-    @toolset.tool_plain(metadata={"sensitivity": "read"})
+    @toolset.tool_plain(metadata={"reach": "read"})
     def look(name: str) -> str:
         return f"saw {name}"
 
-    @toolset.tool_plain(metadata={"sensitivity": "workspace_write"})
+    @toolset.tool_plain(metadata={"reach": "inside"})
     def jot(text: str) -> str:
         return f"wrote {text}"
 
-    @toolset.tool_plain(metadata={"sensitivity": "host_exec"})
+    @toolset.tool_plain(metadata={"reach": "exit"})
     def launch(what: str) -> str:
         return f"ran {what}"
 
@@ -100,32 +106,30 @@ async def _script_catalog(permission: PermissionLevel) -> tuple[set[str], set[st
 
 
 class TestWhatAScriptMayCall:
-    async def test_manual_folds_only_the_reads(self):
-        folded, _ = await _script_catalog("manual")
-        assert {"x_look", "files_read_file", "builtin_now"} <= folded
-        assert not {"x_jot", "x_launch", "files_write_file"} & folded
+    async def test_plan_folds_the_reads_and_the_plan_writer(self):
+        folded, _ = await _script_catalog("plan")
+        assert {"x_look", "files_read_file", "files_grep", "files_write_file"} <= folded
+        assert not {"x_jot", "x_launch"} & folded
 
-    async def test_edit_and_auto_fold_the_workspace_writes_too(self):
-        for level in ("edit", "auto"):
-            folded, _ = await _script_catalog(level)
-            assert {"x_look", "x_jot", "files_write_file"} <= folded, level
-            assert "x_launch" not in folded, level
+    async def test_auto_folds_what_stays_inside_the_computer(self):
+        folded, _ = await _script_catalog("auto")
+        assert {"x_look", "x_jot", "files_write_file"} <= folded
+        assert "x_launch" not in folded
 
-    async def test_yolo_folds_what_it_clears(self):
-        folded, _ = await _script_catalog("yolo")
+    async def test_full_folds_what_it_clears(self):
+        folded, _ = await _script_catalog("full")
         assert {"x_look", "x_jot", "x_launch"} <= folded
 
     async def test_the_turn_shaping_tools_never_fold(self):
-        for level in ("manual", "auto", "yolo"):
+        for level in ("plan", "auto", "full"):
             folded, direct = await _script_catalog(level)
             assert not NATIVE_ONLY & folded, level
             assert "plan_enter" in direct, level
 
     async def test_the_code_runners_stay_direct(self):
-        folded, direct = await _script_catalog("yolo")
+        folded, direct = await _script_catalog("full")
         assert "shell_run_command" in direct and "shell_run_command" not in folded
         assert "shell_start_command" not in folded
-        assert "code_execute" in direct and "code_execute" not in folded
 
     async def test_a_folded_tool_is_still_a_direct_call(self):
         folded, direct = await _script_catalog("auto")
@@ -138,7 +142,7 @@ class TestWhatAScriptMayCall:
         deps = RunDeps(run=_run(), owner_id="operator", permission="auto")
         ctx = RunContext(deps=deps, model=TestModel(), usage=RunUsage())
         assert "x_jot" in _callable(await stack.get_tools(ctx))
-        deps.permission = "manual"
+        deps.permission = "plan"
         assert "x_jot" not in _callable(await stack.get_tools(ctx))
 
     async def test_nothing_is_offered_once_a_report_is_filed(self):
@@ -156,7 +160,7 @@ class TestWhatAScriptMayCall:
             await stack.get_tools(RunContext(deps=deps, model=TestModel(), usage=RunUsage()))
         )[RUN_CODE].tool_def
         assert tool_def.metadata is not None
-        assert tool_def.metadata["sensitivity"] == "read"
+        assert tool_def.metadata["reach"] == "read"
         assert "narration" in tool_def.parameters_json_schema["properties"]
         description = tool_def.description
         assert description is not None
@@ -194,12 +198,12 @@ def _script_then_answer(code: str, *, direct: tuple[str, dict[str, str]] | None 
 
 
 def _gated_categories(calls: list[str]) -> dict[str, AbstractToolset[RunDeps]]:
-    """A catalog read (`corpus_retrieve`) and an unclassified tool; both raise ApprovalRequired
-    until approved."""
-    corpus: FunctionToolset[RunDeps] = FunctionToolset()
+    """A catalog read (`platform_search`) and an unclassified tool; both raise
+    ApprovalRequired until approved."""
+    platform: FunctionToolset[RunDeps] = FunctionToolset()
 
-    @corpus.tool
-    async def retrieve(ctx: RunContext[RunDeps], query: str) -> str:
+    @platform.tool
+    async def search(ctx: RunContext[RunDeps], query: str) -> str:
         if not ctx.tool_call_approved:
             raise ApprovalRequired()
         calls.append("retrieve")
@@ -209,7 +213,7 @@ def _gated_categories(calls: list[str]) -> dict[str, AbstractToolset[RunDeps]]:
 
     # Declared a read so the level folds it, but absent from the shipped catalog, so Auto
     # won't clear it unreviewed.
-    @other.tool(metadata={"sensitivity": "read"})
+    @other.tool(metadata={"reach": "read"})
     async def recall(ctx: RunContext[RunDeps], query: str) -> str:
         _ = query
         if not ctx.tool_call_approved:
@@ -217,17 +221,22 @@ def _gated_categories(calls: list[str]) -> dict[str, AbstractToolset[RunDeps]]:
         calls.append("recall")
         return "secret"
 
-    @other.tool_plain(metadata={"sensitivity": "read"})
+    @other.tool_plain(metadata={"reach": "read"})
     def look(name: str) -> str:
         calls.append(f"look:{name}")
         return f"saw {name}"
 
-    @other.tool_plain(metadata={"sensitivity": "workspace_write"})
+    @other.tool_plain(metadata={"reach": "inside"})
     def jot(text: str) -> str:
         calls.append(f"jot:{text}")
         return f"wrote {text}"
 
-    return {"corpus": corpus, "x": other}
+    @other.tool_plain(metadata={"reach": "exit"})
+    def launch(text: str) -> str:
+        calls.append(f"launch:{text}")
+        return f"sent {text}"
+
+    return {"platform": platform, "x": other}
 
 
 async def _drive(
@@ -236,10 +245,13 @@ async def _drive(
     *,
     permission: PermissionLevel = "auto",
     limits: CodeModeLimits | None = None,
+    caps: ServiceContainer | None = None,
 ) -> tuple[Run, AgentRunResult[DeferredToolRequests | str], RunDeps]:
     agent = build_agent(model, categories=categories, code_mode=limits)
     run = _run()
-    deps = RunDeps(run=run, owner_id="operator", permission=permission)
+    deps = RunDeps(
+        run=run, owner_id="operator", permission=permission, caps=caps or ServiceContainer()
+    )
     async with agent.iter("go", deps=deps) as agent_run:
         await stream_agent_run(agent_run, run)
     assert agent_run.result is not None
@@ -252,14 +264,16 @@ def _frames(run: Run) -> list[ToolStarted | ToolCompleted | ToolFailed]:
     return [b for b in bodies if isinstance(b, ToolStarted | ToolCompleted | ToolFailed)]
 
 
-def _script_result(run: Run) -> ToolCompleted:
-    return next(f for f in _frames(run) if isinstance(f, ToolCompleted) and f.tool_call_id == "s")
+def _script_result(run: Run, call_id: str = "s") -> ToolCompleted:
+    return next(
+        f for f in _frames(run) if isinstance(f, ToolCompleted) and f.tool_call_id == call_id
+    )
 
 
 class TestAScriptsCalls:
     async def test_a_self_gated_read_clears_inline_at_auto(self):
         calls: list[str] = []
-        model, _ = _script_then_answer('r = await corpus_retrieve(query="q")\nr')
+        model, _ = _script_then_answer('r = await platform_search(query="q")\nr')
         run, result, _ = await _drive(model, _gated_categories(calls))
 
         assert calls == ["retrieve"]
@@ -310,14 +324,16 @@ class TestAScriptsCalls:
         assert calls == []
 
     @staticmethod
-    async def _narrowed_to(level: PermissionLevel) -> tuple[list[str], Run]:
-        """A script that narrows the thread to ``level``, then calls a write its earlier
-        catalog offers."""
+    async def _narrowed_to(
+        level: PermissionLevel, *, start: PermissionLevel = "auto", tool: str = "x_jot"
+    ) -> tuple[list[str], Run]:
+        """A script that narrows the thread from ``start`` to ``level``, then calls a tool
+        its earlier catalog offers."""
         calls: list[str] = []
         categories = _gated_categories(calls)
         narrow: FunctionToolset[RunDeps] = FunctionToolset()
 
-        @narrow.tool(metadata={"sensitivity": "read"})
+        @narrow.tool(metadata={"reach": "read"})
         async def down(ctx: RunContext[RunDeps]) -> str:
             ctx.deps.permission = level
             return "narrowed"
@@ -327,22 +343,23 @@ class TestAScriptsCalls:
             "await n_down()\n"
             'out = ""\n'
             "try:\n"
-            '    await x_jot(text="a")\n'
+            f'    await {tool}(text="a")\n'
             "except Exception as e:\n"
             "    out = str(e)\n"
             "out"
         )
         model, _ = _script_then_answer(code)
-        run, _, _ = await _drive(model, categories)
+        run, _, _ = await _drive(model, categories, permission=start)
         return calls, run
 
     async def test_a_level_that_moved_under_the_script_refuses_what_it_no_longer_clears(self):
-        calls, run = await self._narrowed_to("manual")
+        calls, run = await self._narrowed_to("auto", start="full", tool="x_launch")
 
         assert calls == []
         failed = next(f for f in _frames(run) if isinstance(f, ToolFailed))
-        assert failed.name == "x_jot"
-        assert "directly, outside `run_code`" in failed.error
+        assert failed.name == "x_launch"
+        assert failed.error == call_directly_message("x_launch")
+        assert failed.denied
 
     async def test_a_level_that_now_withholds_the_tool_says_so_rather_than_the_way_round(self):
         """At Plan a direct call is refused too, so "call it directly" would mislead the model."""
@@ -352,6 +369,7 @@ class TestAScriptsCalls:
         failed = next(f for f in _frames(run) if isinstance(f, ToolFailed))
         assert failed.name == "x_jot"
         assert failed.error == blocked_message("plan", "x_jot")
+        assert failed.denied
 
     async def test_a_call_deferred_for_someone_else_to_run_fails_with_the_way_round(self):
         """A deferred call can't be awaited in a script: it fails in place and its row settles."""
@@ -359,7 +377,7 @@ class TestAScriptsCalls:
         categories = _gated_categories(calls)
         elsewhere: FunctionToolset[RunDeps] = FunctionToolset()
 
-        @elsewhere.tool_plain(metadata={"sensitivity": "read"})
+        @elsewhere.tool_plain(metadata={"reach": "read"})
         def handoff() -> str:
             raise CallDeferred()
 
@@ -375,7 +393,9 @@ class TestAScriptsCalls:
         assert [f.type for f in nested] == ["tool.started", "tool.failed"]
         nested_failure = nested[1]
         assert isinstance(nested_failure, ToolFailed)
+        assert nested_failure.error.startswith("error[refused]:")
         assert "directly, outside `run_code`" in nested_failure.error
+        assert not nested_failure.denied
         assert "directly, outside `run_code`" in s(_result_of(_script_result(run)))
 
     async def test_the_call_cap_is_enforced(self):
@@ -440,3 +460,182 @@ class TestAScriptsCalls:
         out = message_out(project_tree([(str(i), m) for i, m in enumerate(stored)])[-1], {})
         assert [t.parent_tool_call_id for t in out.tools] == [None, "s", "s", "s"]
         assert out.model_dump()["tools"][1]["parent_tool_call_id"] == "s"
+
+
+_BROKEN = "error[unavailable]: the probe is unavailable\n  help: try later"
+
+
+def _failing_categories(calls: list[str]) -> dict[str, AbstractToolset[RunDeps]]:
+    """A read that works and one that always fails terminally."""
+    probe: FunctionToolset[RunDeps] = FunctionToolset()
+
+    @probe.tool_plain(metadata={"reach": "read"})
+    def look(name: str) -> str:
+        calls.append(f"look:{name}")
+        return f"saw {name}"
+
+    @probe.tool_plain(metadata={"reach": "read"})
+    def broken() -> str:
+        calls.append("broken")
+        raise PydanticToolFailed(_BROKEN)
+
+    return {"x": probe}
+
+
+def _scripts_then_answer(codes: list[str]):
+    """A model that sends each script in turn, ids ``s0``, ``s1``…, then answers."""
+    seen: list[list[ModelMessage]] = []
+
+    async def stream_fn(
+        messages: list[ModelMessage], _info: AgentInfo
+    ) -> AsyncIterator[str | dict[int, DeltaToolCall]]:
+        seen.append(messages)
+        step = len(seen) - 1
+        if step < len(codes):
+            arguments = json.dumps({"code": codes[step]})
+            yield {0: DeltaToolCall(name=RUN_CODE, json_args=arguments, tool_call_id=f"s{step}")}
+        else:
+            yield "done"
+
+    return FunctionModel(stream_function=stream_fn), seen
+
+
+def _script_parts(seen: list[list[ModelMessage]]) -> list[ToolReturnPart]:
+    return [
+        part
+        for message in seen[-1]
+        if isinstance(message, ModelRequest)
+        for part in message.parts
+        if isinstance(part, ToolReturnPart) and part.tool_name == RUN_CODE
+    ]
+
+
+class _FakeSearch:
+    def __init__(self) -> None:
+        self.queries: list[str] = []
+
+    async def search(
+        self, _owner_id: str, query: str, *, limit: int = 10, time_range: str | None = None
+    ) -> SearchResults:
+        _ = (limit, time_range)
+        self.queries.append(query)
+        return SearchResults(instruction="", results=[])
+
+
+class TestAFailingCallInAScript:
+    async def test_an_uncaught_failure_fails_the_script_without_spending_retries(self):
+        """Four scripts in a row that die of the same failure leave the turn running: each
+        fails `run_code` rather than retrying it, and the model reads the call's text."""
+        calls: list[str] = []
+        code = 'print("before")\nawait x_look(name="a")\nawait x_broken()\n"unreached"'
+        model, seen = _scripts_then_answer([code] * 4)
+        run, result, _ = await _drive(model, _failing_categories(calls))
+
+        assert result.output == "done"
+        parts = _script_parts(seen)
+        assert [part.outcome for part in parts] == ["failed"] * 4
+        text = s(_JSON.validate_python(parts[0].content))
+        assert _BROKEN in text
+        assert UNCAUGHT_NOTE in text
+        assert "calls that finished before it: x_look" in text
+        assert "before" in text
+        script_frames = [f for f in _frames(run) if f.tool_call_id == "s0"]
+        assert [f.type for f in script_frames] == ["tool.started", "tool.failed"]
+
+    async def test_an_uncaught_denial_fails_the_script_without_spending_retries(self):
+        """A call the level denies mid-script, left uncaught, fails `run_code` naming the
+        call rather than spending a retry on it."""
+        calls: list[str] = []
+        categories = _gated_categories(calls)
+        narrow: FunctionToolset[RunDeps] = FunctionToolset()
+
+        @narrow.tool(metadata={"reach": "read"})
+        async def down(ctx: RunContext[RunDeps]) -> str:
+            ctx.deps.permission = "plan"
+            return "narrowed"
+
+        categories["n"] = narrow
+        code = 'await n_down()\nawait x_jot(text="a")\n"unreached"'
+        model, seen = _scripts_then_answer([code])
+        run, result, _ = await _drive(model, categories)
+
+        assert calls == []
+        assert result.output == "done"
+        parts = _script_parts(seen)
+        assert [part.outcome for part in parts] == ["failed"]
+        text = s(_JSON.validate_python(parts[0].content))
+        assert text.startswith(blocked_message("plan", "x_jot"))
+        assert UNCAUGHT_NOTE in text
+        assert "the call that was denied: x_jot" in text
+        assert "calls that finished before it: n_down" in text
+        nested = next(
+            f for f in _frames(run) if isinstance(f, ToolFailed) and f.parent_tool_call_id == "s0"
+        )
+        assert nested.denied
+
+    async def test_a_bug_in_the_script_is_still_a_retry(self):
+        model, seen = _scripts_then_answer(["undefined_name"])
+        _ = await _drive(model, _failing_categories([]))
+
+        assert [part.outcome for part in _script_parts(seen)] == ["retried"]
+
+    async def test_a_caught_failure_keeps_the_scripts_other_results(self):
+        """The script catches the failure and returns its other results; a reload shows the
+        failed row with the text the live row had."""
+        calls: list[str] = []
+        code = (
+            'got = [await x_look(name="a")]\n'
+            "try:\n"
+            "    await x_broken()\n"
+            "except Exception as e:\n"
+            "    got.append(str(e))\n"
+            "got"
+        )
+        model, _ = _script_then_answer(code)
+        run, result, _ = await _drive(model, _failing_categories(calls))
+
+        assert calls == ["look:a", "broken"]
+        assert _result_of(_script_result(run)) == ["saw a", _BROKEN]
+        live = next(f for f in _frames(run) if isinstance(f, ToolFailed))
+        assert live.error == _BROKEN
+
+        adapter = TypeAdapter(list[ModelMessage])
+        stored = adapter.validate_json(adapter.dump_json(result.all_messages()))
+        tools = project_tree([(str(i), m) for i, m in enumerate(stored)])[-1].tools
+        assert [(t.name, t.status) for t in tools] == [
+            (RUN_CODE, "ok"),
+            ("x_look", "ok"),
+            ("x_broken", "error"),
+        ]
+        assert tools[2].error == _BROKEN
+
+    async def test_a_repeated_search_is_a_result_the_script_can_use(self):
+        """A script searching ["a", "b", "a"] completes: the repeat is a note, not a failure."""
+        search = _FakeSearch()
+        caps = ServiceContainer()
+        caps.add(search, as_type=SearchService)
+        code = 'out = []\nfor q in ["a", "b", "a"]:\n    out.append(await web_search(query=q))\nout'
+        model, _ = _script_then_answer(code)
+        run, _, _ = await _drive(model, {"web": web_toolset()}, caps=caps)
+
+        assert search.queries == ["a", "b"]
+        returned = _result_of(_script_result(run))
+        assert isinstance(returned, list)
+        assert returned[2] == ALREADY_SEARCHED
+
+    async def test_a_failed_script_leaves_its_searches_askable(self):
+        """The model never saw what a failed script searched, so the next one may search
+        it again rather than being told its results are in context."""
+        search = _FakeSearch()
+        caps = ServiceContainer()
+        caps.add(search, as_type=SearchService)
+        categories = {"web": web_toolset(), **_failing_categories([])}
+        first = 'await web_search(query="a")\nawait x_broken()'
+        second = 'await web_search(query="a")'
+        model, seen = _scripts_then_answer([first, second])
+        run, _, deps = await _drive(model, categories, caps=caps)
+
+        assert search.queries == ["a", "a"]
+        assert [part.outcome for part in _script_parts(seen)] == ["failed", "success"]
+        assert deps.web_dedupe.held == {}
+        assert _result_of(_script_result(run, "s1")) != ALREADY_SEARCHED

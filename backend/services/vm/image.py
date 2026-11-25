@@ -25,7 +25,10 @@ logger = logging.getLogger(__name__)
 
 BUILD_SCRIPT = Path(__file__).resolve().parents[2] / "vm" / "build_image.sh"
 #: Files the script installs into the image, beside it in ``/out``.
-_INSTALLED = (Path(__file__).resolve().parents[2] / "vm" / "portfwd.py",)
+_INSTALLED = tuple(
+    Path(__file__).resolve().parents[2] / "vm" / name
+    for name in ("portfwd.py", "apt-install", "write_watch.py")
+)
 _BUILDER_IMAGE = "ubuntu:24.04"
 _BUILD_TIMEOUT_S = 3600
 _POLL_S = 5.0

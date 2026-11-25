@@ -1,5 +1,5 @@
 import { Router } from "@solidjs/router";
-import { FileRoutes } from "@solidjs/start/router";
+import { Routes } from "./routes";
 import { Suspense } from "solid-js";
 import { ThemeProvider, Toaster, ConfirmHost, DitherField } from "~/ui";
 import { usePageTitle } from "~/app/usePageTitle";
@@ -42,7 +42,7 @@ export default function App() {
         );
       }}
     >
-      <FileRoutes />
+      <Routes />
     </Router>
   );
 }

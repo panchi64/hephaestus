@@ -21,6 +21,12 @@ synchronously and hand it back, and a caller whose call then failed returns it w
 never actually read, and keeping its key would tell the model it has evidence it does not
 have.
 
+**A script's claims are provisional until the script settles.** A ``run_code`` script's
+results reach the model only if the script returns, so its keys dedupe only its own later
+calls until then. Any other call runs its read itself rather than being told the results
+went to a script that may yet fail; a delivered script's keys then join the run's, and a
+failed one's are dropped.
+
 This began as the deep-research pipeline's own bookkeeping, where one orchestrator owned
 the whole gathering loop. Gathering is now something any thread does through the ordinary
 web tools, so the discipline moved down beside the capability it constrains.
@@ -71,24 +77,46 @@ def canonicalize_url(url: str) -> str:
 class DedupeSets:
     """Run-wide seen-keys for searches and URLs."""
 
+    #: Keys whose reads reached the model, or are on their way to it as a direct call's result.
     seen: set[str] = field(default_factory=set)
+    #: Provisional keys by ``run_code`` call id, until the script settles.
+    held: dict[str, set[str]] = field(default_factory=dict)
 
-    def claim_search(self, query: str, *, limit: int, time_range: str | None) -> str | None:
+    def claim_search(
+        self, query: str, *, limit: int, time_range: str | None, script: str | None = None
+    ) -> str | None:
         """Take the key for this search, returning it the first time and None when it is
         already taken (or the query is blank). Hand the key back to :meth:`release` if the
         search then didn't happen."""
-        return self._claim(search_key(query, limit=limit, time_range=time_range))
+        return self._claim(search_key(query, limit=limit, time_range=time_range), script)
 
-    def claim_url(self, url: str) -> str | None:
+    def claim_url(self, url: str, *, script: str | None = None) -> str | None:
         """Take the key for this URL — :meth:`claim_search` for a page."""
-        return self._claim(canonicalize_url(url))
+        return self._claim(canonicalize_url(url), script)
 
-    def release(self, key: str) -> None:
-        """Return a claimed key, so the read that never happened can be tried again."""
-        self.seen.discard(key)
+    def release(self, key: str, *, script: str | None = None) -> None:
+        """Return a key claimed with the same ``script``, so the read that never happened
+        can be tried again."""
+        if script is None:
+            self.seen.discard(key)
+        elif (keys := self.held.get(script)) is not None:
+            keys.discard(key)
 
-    def _claim(self, key: str) -> str | None:
+    def settle_script(self, script: str, *, delivered: bool) -> None:
+        """Commit the keys ``script`` claimed if its result reached the model, else drop
+        them, since the model never read what they fetched."""
+        keys = self.held.pop(script, set())
+        if delivered:
+            self.seen |= keys
+
+    def _claim(self, key: str, script: str | None) -> str | None:
         if not key or key in self.seen:
             return None
-        self.seen.add(key)
+        if script is None:
+            self.seen.add(key)
+            return key
+        keys = self.held.setdefault(script, set())
+        if key in keys:
+            return None
+        keys.add(key)
         return key

@@ -7,23 +7,26 @@ tripped. All three reach the operator verbatim, so the sentences are as much a p
 this module as the classification.
 
 **Why this isn't purely structural.** A cloud provider returns a machine-readable error
-code and that is what we read. A local inference server — llama.cpp, LM Studio, vLLM,
-which is what this host mostly talks to — returns prose, and there is no code to read.
-So the classification is: structured signal first, prose scan second, and the prose scan
-is bounded by what the HTTP status already rules out. That is honest about a heuristic we
-cannot remove while local engines answer in English, and it stops the heuristic being
-consulted where the provider has already told us the answer.
+code, which Pydantic AI reads into an error category and ``provider_error_code``. A local
+inference server — llama.cpp, LM Studio, vLLM, which is what this host mostly talks to —
+returns prose the library does not recognize. So the classification is: the library's
+category first, prose scan second, and the prose scan is bounded by what the HTTP status
+already rules out.
 """
 
 from __future__ import annotations
 
 import httpx
-from pydantic import JsonValue, TypeAdapter, ValidationError
-from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError
+from pydantic_ai.exceptions import (
+    ModelAPIError,
+    ModelContextWindowExceededError,
+    ModelHTTPError,
+    ModelQuotaExceededError,
+    ModelRequestRejectedError,
+    ModelTimeoutError,
+)
 
 from runs import Run
-
-_BODY = TypeAdapter(dict[str, JsonValue])
 
 # --- context-window overflow ------------------------------------------------------
 
@@ -55,48 +58,37 @@ _CONTEXT_OVERFLOW_MARKERS = (
 )
 
 
-def provider_error_code(exc: ModelHTTPError) -> str | None:
-    """The provider's own machine-readable error code, if the response carried one.
-
-    Both the OpenAI-compatible shape (``{"error": {"code": ...}}``) and the Anthropic one
-    (``{"error": {"type": ...}}``) put it in the same place. A body that is a bare string
-    (what most local servers send) has no code, and this returns ``None`` — which is the
-    signal to fall back to reading the prose.
-    """
-    try:
-        body = _BODY.validate_python(exc.body)
-    except ValidationError:
-        return None
-    error = body.get("error")
-    if not isinstance(error, dict):
-        return None
-    code = error.get("code") or error.get("type")
-    return code.lower() if isinstance(code, str) else None
-
-
 def is_transient(exc: Exception) -> bool:
     """Whether sending the same request again could succeed: the server was overloaded or
-    rate-limited, the connection dropped, or the stream was cut short. A refusal of the
-    request itself (bad model, bad auth, a malformed prompt) would only fail again, and so
-    would a tool call cut off at the output-token limit."""
+    rate-limited, the attempt timed out, the connection dropped, or the stream was cut
+    short. A refusal of the request itself (bad model, bad auth, a malformed prompt, an
+    exhausted quota) would only fail again, and so would a tool call cut off at the
+    output-token limit."""
+    if isinstance(exc, ModelQuotaExceededError | ModelRequestRejectedError):
+        return False
+    if isinstance(exc, ModelTimeoutError):
+        return True
+    # The library raises a plain ModelHTTPError for a status it puts in no category.
     if isinstance(exc, ModelHTTPError):
         return exc.status_code == 429 or exc.status_code >= 500
     return isinstance(exc, ModelAPIError | httpx.TransportError)
 
 
-def is_context_overflow(exc: ModelHTTPError) -> bool:
+def is_context_overflow(exc: Exception) -> bool:
     """Whether ``exc`` is the model refusing a prompt that overran its context window.
 
-    A recognized provider code answers on its own. Otherwise the message is scanned, but
-    only for statuses an overflow can actually arrive as — so a 429 or a 500 whose body
-    happens to quote the prompt is never mistaken for one.
+    The library's own category answers first, then a recognized provider code. Otherwise
+    the message is scanned, but only for statuses an overflow can actually arrive as — so
+    a 429 or a 500 whose body happens to quote the prompt is never mistaken for one.
     """
-    if (code := provider_error_code(exc)) is not None:
-        if code in _OVERFLOW_CODES:
-            return True
-        # The provider named its error something else. Trust that over a text scan: a
-        # published code is exactly the structured signal the scan is a substitute for.
+    if isinstance(exc, ModelContextWindowExceededError):
+        return True
+    if not isinstance(exc, ModelHTTPError):
         return False
+    if (named := exc.provider_error_code or exc.provider_error_type) is not None:
+        # A code the provider published decides on its own: it is the structured signal
+        # the text scan is a substitute for.
+        return named.lower() in _OVERFLOW_CODES
     if exc.status_code not in _OVERFLOW_STATUSES:
         return False
     return any(marker in str(exc).lower() for marker in _CONTEXT_OVERFLOW_MARKERS)

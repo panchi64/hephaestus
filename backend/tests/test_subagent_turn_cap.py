@@ -22,7 +22,7 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls
 from agent.turn import TURN_LIMIT_DETAIL
 from routes.deps import app_state
 from runs import Run, RunEnded, RunStatus
-from runs.run import StopCause
+from runs.stop import StopCause
 from services.agents import AgentDefinition
 from services.home.backend import Mount
 from services.home.changes import ThreadChanges
@@ -62,7 +62,7 @@ def _toolset(root: Path) -> FunctionToolset[RunDeps]:
     toolset: FunctionToolset[RunDeps] = FunctionToolset()
     names = itertools.count()
 
-    @toolset.tool(metadata={"sensitivity": "read"})
+    @toolset.tool(metadata={"reach": "read"})
     async def step(ctx: RunContext[RunDeps], n: int) -> str:
         log = change_log(ctx.deps)
         assert log is not None

@@ -10,7 +10,9 @@ import asyncio
 import logging
 from uuid import uuid4
 
+from core import parts
 from core.exceptions import NotFoundError
+from core.parts import TurnOrigin
 from core.serde import as_utc
 from core.untrusted import wrap_untrusted
 from harness.turns import UnattendedTurns
@@ -30,6 +32,23 @@ _TASK_SUMMARY_MAX_CHARS = 280
 
 #: The kind a routine's run is submitted under (``runs/lanes.py``).
 TASK_KIND = "task"
+#: The topics of the context a routine's turn opens with: what started it, and how its
+#: previous run ended.
+ROUTINE_TOPIC = "routine"
+PREVIOUS_RUN_TOPIC = "previous-run"
+
+
+def _routine_turn(view: ScheduledTaskView) -> str:
+    """What the model is told about the turn a routine starts: who is there to read it."""
+    lands = (
+        "opens the notification the operator receives"
+        if view.output == TaskOutput.NOTIFICATION.value
+        else "waits in this thread for the operator to read"
+    )
+    return (
+        f"The operator's routine {view.title!r} started this turn on its schedule. Nobody "
+        + f"is watching it live, and your final answer {lands}."
+    )
 
 # `TaskRun.outcome` by the Run status it settled at.
 _TASK_OUTCOME_BY_RUN_STATUS = {
@@ -143,21 +162,27 @@ class RoutineFires:
         await self._routines.attach_thread(view.id, conversation_id)
         return conversation_id
 
-    async def _with_last_run(self, view: ScheduledTaskView) -> str:
-        """The routine's prompt plus how its previous run ended, so runs continue across threads."""
+    async def _context(self, view: ScheduledTaskView) -> list[TurnOrigin]:
+        """What kind of turn this is, and how the routine's previous run ended, so runs
+        continue across threads."""
+        started = parts.turn_origin(ROUTINE_TOPIC, _routine_turn(view))
         try:
             recent = await self._routines.runs(view.owner_id, view.id, limit=10)
         except NotFoundError:  # deleted since it fired
-            return view.prompt
+            return [started]
         previous = next(
             (run for run in recent if run.finished_at is not None and run.summary), None
         )
         if previous is None:
-            return view.prompt
+            return [started]
         assert previous.finished_at is not None and previous.summary
         stamp = as_utc(previous.finished_at).strftime("%Y-%m-%d %H:%M UTC")
         last = wrap_untrusted(previous.summary, source="the routine's previous run")
-        return f"{view.prompt}\n\nHow the previous run ended ({stamp}, {previous.outcome}):\n{last}"
+        ended = parts.turn_origin(
+            PREVIOUS_RUN_TOPIC,
+            f"How the previous run ended ({stamp}, {previous.outcome}):\n{last}",
+        )
+        return [started, ended]
 
     async def _notify_outcome(
         self, view: ScheduledTaskView, conversation_id: str | None, summary: str | None
@@ -184,7 +209,7 @@ class RoutineFires:
         disabled = await composer.disabled(
             view.owner_id, kind=TASK_KIND, vision=models.vision, applied=applied, depth=0
         )
-        prompt = await self._with_last_run(view)
+        context = await self._context(view)
         waiter: asyncio.Future[Run] = asyncio.get_running_loop().create_future()
         run_id = uuid4().hex
         # Linked first so a restored run always finds its row and a failed link starts nothing.
@@ -195,7 +220,8 @@ class RoutineFires:
         try:
             created = await self._turns.submit(
                 run_id=run_id,
-                prompt=prompt,
+                prompt=view.prompt,
+                context=context,
                 conversation_id=conversation_id,
                 models=models,
                 instruction_providers=thread.instruction_providers,

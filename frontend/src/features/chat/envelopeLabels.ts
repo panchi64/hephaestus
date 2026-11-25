@@ -41,5 +41,9 @@ export function noticeLabel(
       detail: `${n} ${n === 1 ? "task" : "tasks"} open`,
     };
   }
+  if (kind === "files-changed")
+    return { label: "Files changed", detail: "since the agent read them" };
+  if (kind === "reply-check")
+    return { label: "Reply check", detail: "sent back to be completed" };
   return { label: "Notice", detail: kind };
 }

@@ -27,18 +27,37 @@ from pydantic_ai import (
 )
 from pydantic_ai.messages import (
     ERROR_OUTCOMES,
+    CapabilityPart,
     ModelMessage,
     ModelRequestPart,
     ModelResponsePart,
 )
 
 from core.compaction_sections import SummarySection, summary_sections
-from core.diagnostics import is_platform_failure
+from core.diagnostics import is_platform_failure, is_revision
 from core.envelopes import ContentPart, result_parts, split_envelopes
+from core.parts import (
+    OPENING_CONTEXT,
+    AgentMessage,
+    Notice,
+    PluginPost,
+    ReplyCheck,
+    SubagentReport,
+    is_message,
+    summary_of,
+)
 from core.serde import jsonable
 from core.text import chars_to_tokens
 from core.untrusted import strip_envelope_note
-from services.answers import ASK_USER_TOOL, AnsweredQuestion, parse_answer, questions_of
+from core.workspace_envelope import shown_text, split_context
+from services.answers import (
+    ASK_USER_TOOL,
+    LEGACY_ASK_USER_TOOL,
+    AnsweredQuestion,
+    parse_answer,
+    parse_result,
+    questions_of,
+)
 from services.chassis_tail import operator_content
 from services.commands.spec import Invocation
 from services.notices import notice_body
@@ -65,18 +84,8 @@ COMPACTION_RESTORED_KEY = "compaction_restored"
 #: Request-metadata key holding a turn's `@` file references, the structured form the
 #: operator's chips are drawn from.
 FILE_REFS_KEY = "file_refs"
-
-#: How the `@` marker opens. Defined here and imported by its writer
-#: (`agent/file_refs.py`), since `services` sits below `agent`.
-#:
-#: The marker persists so a regenerate still tells the model which files were meant, but is
-#: never rendered because the bubble it lands in is captioned with the operator's name. One
-#: exact sentinel serves both rather than a parser recognising prose.
-FILE_REFS_MARKER_OPEN = "[The operator referenced these files with @:"
-
-#: How the attachment marker opens (`agent/attachments.py`). Same contract as the `@`
-#: marker: it persists for regenerate and is never rendered; the files show as chips.
-ATTACHMENTS_MARKER_OPEN = "[Attached file(s):"
+#: The notice kind a reply check is shown as (``frontend/.../envelopeLabels.ts``).
+REPLY_CHECK_NOTICE = "reply-check"
 
 #: Request-metadata key holding the slash command a turn was sent with; unlike the others,
 #: the backend reads it back.
@@ -85,6 +94,19 @@ ATTACHMENTS_MARKER_OPEN = "[Attached file(s):"
 #: to now, in the chat route (which holds the registry; ``agent/`` resolves no command
 #: names). Read by ``ConversationStore.turn_stamps``.
 COMMAND_KEY = "command"
+
+#: Tool-return metadata key holding a file write's unified diff, written by
+#: ``tools/files.py`` and read here and by the live ``tool.completed`` frame.
+FILE_DIFF_KEY = "file_diff"
+
+
+def file_diff(part: ToolReturnPart) -> str | None:
+    """The diff a file write recorded on its tool part, or None."""
+    raw: object = getattr(part, "metadata", None)
+    recorded = as_dict(raw)
+    diff = recorded.get(FILE_DIFF_KEY) if recorded is not None else None
+    return diff if isinstance(diff, str) else None
+
 
 _NO_IDS: frozenset[str] = frozenset()
 
@@ -114,15 +136,21 @@ class ToolView:
     result_parts: list[ContentPart] | None = None
     error: str | None = None
     images: list[ToolImageView] = field(default_factory=list)
-    # `ask_user` only: the questions asked and the operator's reply to each, parsed from
-    # the returned prose (`services/answers.py`). Matches the live `question.answered`
-    # list. Empty for other tools and for an unanswered call.
+    # `ask_user_question` only: the questions asked and the operator's reply to each, parsed
+    # from the result (`services/answers.py`). Matches the live `question.answered` list.
+    # Empty for other tools and for an unanswered call.
     answers: list[AnsweredQuestion] = field(default_factory=list)
     # The `run_code` call that made this one, rebuilt from its result (`_script_calls`);
     # None for a call the model made directly.
     parent_tool_call_id: str | None = None
     #: The failure was the platform's own fault (``core/diagnostics.py``).
     platform: bool = False
+    #: The call was refused by the operator or the level; ``error`` is what the model read.
+    denied: bool = False
+    #: With ``denied``: the operator sent it back for a revised attempt.
+    revised: bool = False
+    #: A file write's unified diff, for the work log.
+    diff: str | None = None
 
 
 def _field(item: object, name: str) -> object:
@@ -139,9 +167,10 @@ def _script_calls(part: ToolReturnPart) -> list[ToolView]:
 
     A script's calls are not ``ToolCallPart``s in the history; the only record is the
     code-mode capability's metadata on the script's result: ``tool_calls`` in start order and
-    ``tool_returns`` for those that returned or were refused (``pydantic_ai_harness.code_mode``).
-    A call with no return raised, and the record keeps no reason, so a reload shows only
-    that it did not complete.
+    ``tool_returns`` for those that returned or were refused (``pydantic_ai_harness.code_mode``),
+    plus a ``failed`` return carrying each failed call's text (``agent/code_mode.py``). A
+    call with no return at all left no reason, so a reload shows only that it did not
+    complete.
     """
     raw_metadata: object = getattr(part, "metadata", None)
     metadata = as_dict(raw_metadata)
@@ -168,10 +197,11 @@ def _script_calls(part: ToolReturnPart) -> list[ToolView]:
         if returned is None:
             view.status = "error"
             view.error = "The call raised before it returned."
-        elif _field(returned, "outcome") in ("denied", "failed"):
+        elif (outcome := _field(returned, "outcome")) in ("denied", "failed"):
             view.status = "error"
             view.error = flatten_content(_field(returned, "content"))
             view.platform = is_platform_failure(view.error)
+            view.denied = outcome == "denied"
         else:
             view.status = "ok"
             view.result = jsonable(_field(returned, "content"))
@@ -406,6 +436,8 @@ def _part_chars(part: ModelRequestPart | ModelResponsePart) -> tuple[int, int]:
     ``content``, so it is read separately."""
     if isinstance(part, ToolCallPart):
         return 0, len(_content_text(part.args))
+    if isinstance(part, CapabilityPart):
+        return len(_content_text(part.model_content())) + _frame_chars(part), 0
     content: object = getattr(part, "content", None)
     if isinstance(content, str):
         return len(content), 0
@@ -415,6 +447,23 @@ def _part_chars(part: ModelRequestPart | ModelResponsePart) -> tuple[int, int]:
         if len(strings) == len(items):
             return sum(len(item) for item in strings), 0
     return 0, len(_content_text(content))
+
+
+def _frame_chars(part: CapabilityPart) -> int:
+    """What a typed part adds around its content on the wire: its note (which also names
+    who wrote it), and the tag it is framed in, opened with its attributes and closed."""
+    rendering = part.rendering
+    tag = rendering.tag or part.kind.rpartition(".")[2]
+    attributes = sum(
+        len(name) + len(str(getattr(part, name, ""))) + 4 for name in rendering.attributes
+    )
+    # The note names the frame twice, attributes and all, and adds who wrote it.
+    note = len(rendering.note or "") + 2 * (len(tag) + attributes) + _AUTHOR_LINE_CHARS
+    return note + 2 * len(tag) + attributes + 5
+
+
+#: Roughly what the framework adds to a note naming who wrote the part.
+_AUTHOR_LINE_CHARS = 80
 
 
 def message_class_chars(messages: Sequence[ModelMessage]) -> dict[str, ContentChars]:
@@ -532,15 +581,15 @@ def _attach_tool_images(
 
 
 def _attach_answers(tool: ToolView) -> None:
-    """Put a settled ``ask_user`` call's answers back on its row, as structure.
+    """Put a settled ``ask_user_question`` call's answers back on its row, as structure.
 
-    Live, answers arrive on ``question.answered``; cold, the only record is the prose in the
-    call's result, parsed here because this side writes the format. Questions come from the
-    call's arguments and answers from its result, so an unanswered or unreadable exchange
-    leaves the row unchanged."""
-    if tool.name != ASK_USER_TOOL or not isinstance(tool.result, str):
-        return
-    tool.answers = parse_answer(questions_of(tool.args), tool.result)
+    Live, answers arrive on ``question.answered``; cold, the only record is the call's
+    result. Questions come from the call's arguments and answers from its result, so an
+    unanswered or unreadable exchange leaves the row unchanged."""
+    if tool.name == ASK_USER_TOOL and (result := as_dict(tool.result)) is not None:
+        tool.answers = parse_result(questions_of(tool.args), result)
+    elif tool.name == LEGACY_ASK_USER_TOOL and isinstance(tool.result, str):
+        tool.answers = parse_answer(questions_of(tool.args), tool.result)
 
 
 def _compaction_reason(message: object) -> str | None:
@@ -564,16 +613,62 @@ def compaction_restored(message: object) -> list[str]:
     return [item for item in items if isinstance(item, str) and item] if items else []
 
 
-def strip_chassis_markers(text: str) -> str:
-    """The operator's text with the chassis's attachment and `@` blocks taken back off.
+def _fenced_parts(context: Sequence[str]) -> list[ContentPart]:
+    """The vouched fences inside the bodies of a request's ``context``, which render; the
+    context itself does not."""
+    return [
+        part
+        for body in context
+        for part in split_envelopes(body, vouched_only=True)
+        if part.kind != "text"
+    ]
 
-    Both blocks persist on purpose (see ``FILE_REFS_MARKER_OPEN``); the files show as chips
-    from the structured fields. Both close the prompt, so everything from the first exact
-    sentinel on is chassis text.
-    """
-    found = [text.find(marker) for marker in (ATTACHMENTS_MARKER_OPEN, FILE_REFS_MARKER_OPEN)]
-    cut = min((at for at in found if at >= 0), default=-1)
-    return text[:cut].rstrip() if cut >= 0 else text
+
+def _delivered_view(node_id: str, lead: CapabilityPart) -> MessageView:
+    """The turn a message the platform delivered opens: a notice, a sub-agent's report,
+    another agent's message, a plugin's post."""
+    if isinstance(lead, SubagentReport):
+        return MessageView(
+            role="subagent",
+            reporter=lead.handle,
+            content=report_prose(lead.content),
+            timestamp=lead.timestamp,
+            id=node_id,
+        )
+    if isinstance(lead, AgentMessage):
+        return MessageView(
+            role="subagent",
+            author=lead.sender,
+            content=lead.content,
+            timestamp=lead.timestamp,
+            id=node_id,
+        )
+    if isinstance(lead, PluginPost):
+        return MessageView(role="user", content=lead.content, timestamp=lead.timestamp, id=node_id)
+    if isinstance(lead, Notice):
+        return MessageView(
+            role="notice",
+            notice=lead.topic,
+            content=lead.content,
+            timestamp=lead.timestamp,
+            id=node_id,
+        )
+    if isinstance(lead, ReplyCheck):
+        return MessageView(
+            role="notice",
+            notice=REPLY_CHECK_NOTICE,
+            content=lead.content,
+            timestamp=lead.timestamp,
+            id=node_id,
+        )
+    # A kind this projection doesn't know (or that a later version wrote) still shows.
+    return MessageView(
+        role="notice",
+        notice=lead.kind.rpartition(".")[2],
+        content=flatten_content(lead.model_content()),
+        timestamp=lead.timestamp,
+        id=node_id,
+    )
 
 
 def stamped_file_refs(message: object) -> list[str]:
@@ -613,12 +708,16 @@ def stamped_command(message: object) -> Invocation | None:
     return Invocation(name=name, argument=argument if isinstance(argument, str) else "")
 
 
-def _summary_part(message: ModelMessage) -> UserPromptPart | None:
-    """A checkpoint's summary part, the one the divider renders.
+def _summary_text(message: ModelMessage) -> tuple[str, datetime | None]:
+    """A checkpoint's summary, the text the divider renders, and when it was written.
 
     Found by type: a leading ``ToolAvailabilityDeltaPart`` carries revealed tool groups
-    forward, so the summary is not reliably ``parts[0]``."""
-    return next((part for part in message.parts if isinstance(part, UserPromptPart)), None)
+    forward, so the summary is not reliably ``parts[0]``. A checkpoint stored before the
+    summary was a part of its own holds it as its first user part, preamble and all."""
+    if (summary := summary_of(message)) is not None:
+        return summary.content or "", message.timestamp
+    part = next((part for part in message.parts if isinstance(part, UserPromptPart)), None)
+    return (flatten_content(part.content), part.timestamp) if part else ("", None)
 
 
 def project_tree(
@@ -659,14 +758,13 @@ def project_tree(
     for node_id, message in nodes:
         if node_id in compacted_ids:
             assistant = None
-            summary_part = _summary_part(message)
-            summary_text = flatten_content(summary_part.content) if summary_part else ""
+            summary_text, written = _summary_text(message)
             views.append(
                 MessageView(
                     role="compaction",
                     content=summary_text,
                     sections=summary_sections(summary_text),
-                    timestamp=None if summary_part is None else summary_part.timestamp,
+                    timestamp=written,
                     id=node_id,
                     messages_compacted=len(since_checkpoint),
                     tokens_before=estimate_tokens(since_checkpoint),
@@ -681,6 +779,11 @@ def project_tree(
         if isinstance(message, ModelRequest):
             user_parts = [p for p in message.parts if isinstance(p, UserPromptPart)]
             returns = [p for p in message.parts if isinstance(p, ToolReturnPart)]
+            lead = next((p for p in message.parts if is_message(p)), None)
+            if isinstance(lead, CapabilityPart) and not returns:
+                assistant = None
+                views.append(_delivered_view(node_id, lead))
+                continue
             # A request with tool returns is the agent's own round-trip even when it also
             # has a user part (a screenshot's pixels are appended as user content). Reading
             # it as an operator turn would close the assistant turn mid-work and skip the
@@ -724,10 +827,22 @@ def project_tree(
                     )
                     continue
                 body = report if report is not None else direction
-                content = strip_chassis_markers(text if body is None else strip_envelope_note(body))
+                content, context = split_context(
+                    shown_text(text) if body is None else strip_envelope_note(body)
+                )
                 parts: list[ContentPart] | None = None
                 if report is None:
-                    split = split_envelopes(content, vouched_only=True)
+                    split = [
+                        *split_envelopes(content, vouched_only=True),
+                        *_fenced_parts([found.body for found in context]),
+                        *_fenced_parts(
+                            [
+                                p.content
+                                for p in message.parts
+                                if isinstance(p, OPENING_CONTEXT)
+                            ]
+                        ),
+                    ]
                     if any(piece.kind != "text" for piece in split):
                         content = "\n\n".join(p.text for p in split if p.kind == "text")
                         parts = [p for p in split if p.kind != "text"]
@@ -745,19 +860,24 @@ def project_tree(
                 continue
             # A tool-return request: stitch results into the open assistant turn.
             for part in message.parts:
-                if isinstance(part, ToolReturnPart) and part.outcome in ERROR_OUTCOMES:
+                if isinstance(part, ToolReturnPart) and (
+                    part.outcome in ERROR_OUTCOMES or part.outcome == "denied"
+                ):
                     tool = by_call.get(part.tool_call_id)
                     if tool is not None:
                         error = part.model_response_str(wrap_if_error=False)
                         tool.status = "error"
                         tool.error = error
                         tool.platform = is_platform_failure(error)
+                        tool.denied = part.outcome == "denied"
+                        tool.revised = tool.denied and is_revision(error)
                 elif isinstance(part, ToolReturnPart):
                     tool = by_call.get(part.tool_call_id)
                     if tool is not None:
                         tool.status = "ok"
                         tool.result = jsonable(part.content)
                         tool.result_parts = result_parts(tool.result)
+                        tool.diff = file_diff(part)
                         _attach_answers(tool)
                         # A script's calls follow it on the turn, each naming it as parent.
                         owner[part.tool_call_id].tools.extend(_script_calls(part))

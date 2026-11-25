@@ -1,11 +1,11 @@
-"""Oversized tool results go to the thread's scratch; the model gets a preview and the path.
+"""Oversized tool results go to the session folder; the model gets a preview and the path.
 
 A result past ``tool_output_spill_chars`` would flood the context if returned whole, and
 cutting it silently loses what the model may need. The unit is the string leaf: the result
 keeps its type and shape, and each oversized string inside it is saved raw to its own file
 under ``tool-output/`` and replaced by a head-and-tail preview. When what is left is still
-too big, the whole value is saved as one JSON file instead and shape is lost. Scratch is
-mounted at ``~/scratch`` on every thread, project or not, so ``files_read_file`` pages
+too big, the whole value is saved as one JSON file instead and shape is lost. The session
+folder is mounted at ``~/session`` on every thread, project or not, so ``files_read_file`` pages
 through it; a file of untrusted text is read back fenced (``tools/files.py``).
 """
 
@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import posixpath
 import re
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
@@ -29,13 +30,14 @@ from core.config import get_settings
 from core.declarations import DeclaredSet
 from core.text import elide_middle
 from core.untrusted import PREAMBLE_LINE, wrap_untrusted
-from services.home.paths import SCRATCH
+from services.home.paths import SESSION
 from services.home.scratch import ScratchDirs
 from services.tool_policy import permission_disabled_tools
 from services.workspace import sandbox_workspace
 
 from .code_mode_marks import RUN_CODE, script_call_of
 from .deps import RunDeps
+from .shell_output import TRUNCATED
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +81,15 @@ _MARKUP = re.compile(
         )
     )
 )
+#: One fenced block, with the preamble line just before it when that line is its own.
+_SPAN = re.compile(
+    rf'(?:{PREAMBLE_LINE}\n)?<untrusted id="(?P<nonce>[0-9a-f]+)"(?: source="[^"]*")?>\n?'
+    + r'(?P<body>.*?)\n?</untrusted id="(?P=nonce)">',
+    re.DOTALL,
+)
 _UNSAFE_NAME = re.compile(r"[^A-Za-z0-9_.-]")
+#: Between the tool's name and the call's id in a saved file's name.
+_STEM_SEPARATOR = "--"
 
 
 def _category(name: str) -> str:
@@ -87,7 +97,7 @@ def _category(name: str) -> str:
 
 
 def is_untrusted_spill(rel: str) -> bool:
-    """Whether ``rel``, a path inside the scratch, is a saved untrusted result."""
+    """Whether ``rel``, a path inside the session folder, is a saved untrusted result."""
     folder, _, name = rel.rpartition("/")
     return folder == SPILL_DIR and name.endswith(UNTRUSTED_SUFFIX)
 
@@ -98,6 +108,22 @@ def _is_fenced(text: str) -> bool:
         or _FENCE_CLOSE in text
         or _PREAMBLE.search(text) is not None
     )
+
+
+def _dominant_span(leaf: str, budget: int) -> re.Match[str] | None:
+    """The fenced span that makes ``leaf`` too big, when what is left around it fits."""
+    spans = list(_SPAN.finditer(leaf))
+    longest = max(spans, key=lambda span: len(span["body"]), default=None)
+    if longest is None or len(leaf) - len(longest[0]) > budget:
+        return None
+    return longest
+
+
+def holds_untrusted(value: object) -> bool:
+    """Whether any text in ``value`` carries an untrusted fence or its preamble."""
+    leaves: list[str] = []
+    _ = _scan(value, leaves)
+    return any(_is_fenced(leaf) for leaf in leaves)
 
 
 def _attr(value: object, name: str) -> object:
@@ -197,10 +223,12 @@ def _size(value: object, leaves: Sequence[str]) -> int:
         return len(_json(value))
 
 
-def _preview(text: str, *, budget: int, untrusted: bool, note: str) -> str:
+def _preview(text: str, *, budget: int, source: str | None, note: str) -> str:
+    """The head and tail of ``text`` with ``note`` after it, fenced as from ``source`` when
+    it came from outside."""
     shown = elide_middle(text, budget)
-    if untrusted:
-        shown = wrap_untrusted(shown)
+    if source is not None:
+        shown = wrap_untrusted(shown, source=source)
     preview = f"{shown}\n{note}"
     assert len(preview) <= budget + _PREVIEW_OVERHEAD
     return preview
@@ -232,24 +260,40 @@ async def _save(deps: RunDeps, relpath: str, text: str) -> bool:
 
 
 async def _spilled(
-    ctx: RunContext[RunDeps], text: str, *, budget: int, untrusted: bool, stem: str, save: bool
+    ctx: RunContext[RunDeps],
+    text: str,
+    *,
+    budget: int,
+    source: str | None,
+    stem: str,
+    save: bool,
 ) -> str:
     """The preview standing in for ``text``, which is saved first when ``save`` and the agent
-    can read the file back. Untrusted text is saved without its fence, in a file marked for it."""
+    can read the file back. Untrusted text (``source`` set) is saved without its fence, in a
+    file marked for it."""
     if not save:
-        return _preview(text, budget=budget, untrusted=untrusted, note=_NOT_SAVED_NOTE)
+        return _preview(text, budget=budget, source=source, note=_NOT_SAVED_NOTE)
     if not _can_read_back(ctx.deps):
-        return _preview(text, budget=budget, untrusted=untrusted, note="[The middle was left out.]")
-    suffix = UNTRUSTED_SUFFIX if untrusted else ".txt"
+        return _preview(text, budget=budget, source=source, note="[The middle was left out.]")
+    suffix = UNTRUSTED_SUFFIX if source is not None else ".txt"
     relpath = f"{SPILL_DIR}/{stem}-{uuid.uuid4().hex[:8]}{suffix}"
     if await _save(ctx.deps, relpath, text):
+        # A shell keeps only the tail of a long output, so the file holds that much.
+        what = "What was kept of the output" if TRUNCATED.match(text) else "The full text"
         note = (
-            f"[The full text, {len(text):,} characters, is saved at "
-            + f"{SCRATCH.path}/{relpath}; read it in pieces with {READ_BACK_TOOL}.]"
+            f"[{what}, {len(text):,} characters, is saved at "
+            + f"{SESSION.path}/{relpath}; read it in pieces with {READ_BACK_TOOL}.]"
         )
     else:
         note = "[The middle was left out, and the full text could not be saved.]"
-    return _preview(text, budget=budget, untrusted=untrusted, note=note)
+    return _preview(text, budget=budget, source=source, note=note)
+
+
+def spill_source(rel: str) -> str:
+    """The fence source of a saved untrusted output read back, from the tool its name holds."""
+    # A name saved by call id alone carries no tool.
+    tool, named, _ = posixpath.basename(rel).partition(_STEM_SEPARATOR)
+    return f"saved output of {tool}" if named and tool else "saved tool output"
 
 
 def _tool_return(result: object) -> ToolReturn[object] | None:
@@ -300,7 +344,9 @@ async def _spill(ctx: RunContext[RunDeps], name: str, result: object) -> object:
     if size <= limit:
         return result
     budget = min(_PREVIEW_CHARS, limit)
-    stem = _UNSAFE_NAME.sub("_", ctx.tool_call_id or "")[:_STEM_CHARS] or "call"
+    stem = _UNSAFE_NAME.sub("_", f"{name}{_STEM_SEPARATOR}{ctx.tool_call_id or 'call'}")
+    stem = stem[:_STEM_CHARS]
+    source = f"saved output of {name}"
 
     swaps: dict[int, str] = {}
     rebuildable = _rebuildable(value)
@@ -308,12 +354,25 @@ async def _spill(ctx: RunContext[RunDeps], name: str, result: object) -> object:
         leaf = leaves[index]
         if size <= limit or len(leaf) <= budget + _PREVIEW_OVERHEAD or not rebuildable:
             break
-        # Trusted text in a leaf that holds a fence is wrapped too, which fails safe.
         untrusted = _is_fenced(leaf)
-        text = _MARKUP.sub("", leaf) if untrusted else leaf
-        swaps[index] = await _spilled(
-            ctx, text, budget=budget, untrusted=untrusted, stem=stem, save=save
-        )
+        span = _dominant_span(leaf, budget) if untrusted else None
+        if span is not None:
+            # Only the fenced span is previewed, so the platform's lines around it (an exit
+            # code, workspace notes) stay outside the fence, where its content can't forge them.
+            preview = await _spilled(
+                ctx, span["body"], budget=budget, source=source, stem=stem, save=save
+            )
+            swaps[index] = leaf[: span.start()] + preview + leaf[span.end() :]
+        else:
+            # Many small fences: the whole leaf is previewed in one fence, which fails safe.
+            swaps[index] = await _spilled(
+                ctx,
+                _MARKUP.sub("", leaf) if untrusted else leaf,
+                budget=budget,
+                source=source if untrusted else None,
+                stem=stem,
+                save=save,
+            )
         size -= len(leaf) - len(swaps[index])
     if swaps:
         try:
@@ -329,7 +388,9 @@ async def _spill(ctx: RunContext[RunDeps], name: str, result: object) -> object:
         return result
     text = _json(value, indent=2)
     untrusted = any(_is_fenced(leaf) for leaf in leaves) or "<untrusted" in text
-    whole = await _spilled(ctx, text, budget=budget, untrusted=untrusted, stem=stem, save=save)
+    whole = await _spilled(
+        ctx, text, budget=budget, source=source if untrusted else None, stem=stem, save=save
+    )
     return replace(wrapped, return_value=whole) if wrapped is not None else whole
 
 

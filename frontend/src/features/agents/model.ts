@@ -10,7 +10,7 @@ import type { LibraryGroup } from "~/features/library";
 import type { Status } from "~/ui";
 
 export type AgentSource = "builtin" | "project" | "user" | "agent" | "plugin";
-export type PermissionCeiling = "plan" | "manual" | "edit" | "auto" | "yolo";
+export type PermissionCeiling = "plan" | "auto" | "full";
 export type AgentWorkspace = "shared" | "isolated" | "own";
 
 export interface Agent {

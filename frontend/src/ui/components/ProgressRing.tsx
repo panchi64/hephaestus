@@ -30,7 +30,7 @@ export interface ProgressRingProps {
 }
 
 const arcStroke: Record<NonNullable<ProgressRingProps["tone"]>, string> = {
-  dim: "stroke-dim",
+  dim: "stroke-mark",
   nominal: "stroke-nominal",
   warn: "stroke-warn",
   alert: "stroke-alert",

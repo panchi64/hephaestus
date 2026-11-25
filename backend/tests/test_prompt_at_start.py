@@ -55,15 +55,18 @@ from agent.history import (
 )
 from agent.turn import TurnResult
 from core.db import init_db, make_engine
+from core.parts import attached, subagent_report, turn_context, turn_origin
 from core.vault import Vault
 from routes.deps import OPERATOR_ID, app_state
 from runs import Run, RunRegistry, RunStatus, RunStream
+from runs.stop import StopCause
 from services.chassis_tail import operator_content, with_tails
 from services.conversations import ConversationStore
 from tools import RunDeps
 
 from ._helpers import client_app
 from ._json import arr, json_body, obj
+from .legacy_history import tail_stamp
 
 
 async def _fresh_store(tmp_path: Path) -> tuple[ConversationStore, Engine]:
@@ -224,7 +227,7 @@ async def test_a_regenerated_prompt_is_written_back_as_it_was_sent(tmp_path: Pat
     conv = await store.create_conversation("operator")
     first = UserPromptPart(["look at @a.py", "STOP NOTICE"])
     prompt_id = store.record_prompt(
-        conv, ModelRequest(parts=[first]), file_refs=["a.py"], chassis_tail=1
+        conv, ModelRequest(parts=[first], metadata=tail_stamp([first], 1)), file_refs=["a.py"]
     )
     swapped = UserPromptPart(["look at @a.py", "<tasks>open: 2</tasks>"])
     delta = InstructionDeltaPart(id=_ID, content="b")
@@ -240,6 +243,62 @@ async def test_a_regenerated_prompt_is_written_back_as_it_was_sent(tmp_path: Pat
     assert stored.parts[1:] == [delta]
     views = await store.messages_view(conv)
     assert views[0].content == "look at @a.py" and views[0].file_refs == ["a.py"]
+    await store.stop()
+
+
+async def test_a_regenerate_writes_back_its_fresh_context_in_place_of_the_old(tmp_path: Path):
+    store, _ = await _fresh_store(tmp_path)
+    await store.start()
+    conv = await store.create_conversation("operator")
+    words = UserPromptPart("look at it")
+    listing = attached("file-refs", "- a.py")
+    prompt_id = store.record_prompt(
+        conv, ModelRequest(parts=[words, listing, turn_context("tasks", "open: 1")])
+    )
+    fresh = turn_context("tasks", "open: 2")
+    delta = InstructionDeltaPart(id=_ID, content="b")
+    sent = ModelRequest(parts=[words, listing, fresh, delta])
+
+    store.amend_request(conv, prompt_id, sent)
+    store.amend_request(conv, prompt_id, sent)
+
+    [stored] = [m for m in await store.history(conv) if isinstance(m, ModelRequest)]
+    assert stored.parts == [words, listing, fresh, delta]
+    await store.stop()
+
+
+async def test_a_regenerated_routine_turn_keeps_what_started_it(tmp_path: Path):
+    store, _ = await _fresh_store(tmp_path)
+    await store.start()
+    conv = await store.create_conversation("operator")
+    words = UserPromptPart("Summarize my inbox.")
+    origin = turn_origin("routine", "The operator's routine 'Inbox' started this turn.")
+    prompt_id = store.record_prompt(
+        conv, ModelRequest(parts=[words, origin, turn_context("tasks", "open: 1")])
+    )
+    fresh = turn_context("tasks", "open: 2")
+
+    store.amend_request(conv, prompt_id, ModelRequest(parts=[words, origin, fresh]))
+
+    [stored] = [m for m in await store.history(conv) if isinstance(m, ModelRequest)]
+    assert stored.parts == [words, origin, fresh]
+    await store.stop()
+
+
+async def test_a_turn_opened_by_a_report_keeps_what_the_library_recorded_on_it(
+    tmp_path: Path,
+):
+    store, _ = await _fresh_store(tmp_path)
+    await store.start()
+    conv = await store.create_conversation("operator")
+    report = subagent_report("fixer", "`fixer`: done.")
+    prompt_id = store.record_prompt(conv, ModelRequest(parts=[report]))
+    delta = InstructionDeltaPart(id=_ID, content="b")
+
+    store.amend_request(conv, prompt_id, ModelRequest(parts=[report, delta]))
+
+    [stored] = [m for m in await store.history(conv) if isinstance(m, ModelRequest)]
+    assert stored.parts == [report, delta]
     await store.stop()
 
 
@@ -356,7 +415,7 @@ async def test_a_cancel_before_the_first_token_keeps_the_prompt_and_its_marker(t
     run = _submit(reg, store, conv, "never answered", _hanging_model(reached))
     _ = await asyncio.wait_for(reached.wait(), 5)
 
-    assert await reg.cancel(run.id) is True
+    assert await reg.cancel(run.id, cause=StopCause.operator) is True
     await run.wait()
 
     assert run.status is RunStatus.cancelled
@@ -419,7 +478,7 @@ async def test_cancelling_a_parked_run_keeps_the_prompt_and_the_partial_turn(tmp
     await run.wait()
     assert run.status is RunStatus.awaiting_input
 
-    assert await reg.cancel(run.id) is True
+    assert await reg.cancel(run.id, cause=StopCause.operator) is True
 
     assert _requests(store, conv) == ["delete the thing"]
     views = await store.messages_view(conv)
@@ -441,7 +500,7 @@ async def test_a_message_sent_mid_run_persists_behind_the_prompt_and_before_the_
     toolset: FunctionToolset[RunDeps] = FunctionToolset()
     started, proceed = asyncio.Event(), asyncio.Event()
 
-    @toolset.tool_plain(metadata={"sensitivity": "read"})
+    @toolset.tool_plain(metadata={"reach": "read"})
     async def slow(x: int) -> int:
         started.set()
         _ = await proceed.wait()

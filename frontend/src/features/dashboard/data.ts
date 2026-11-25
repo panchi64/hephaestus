@@ -140,8 +140,7 @@ export interface UseOverviewResult {
 }
 
 export function useOverview(): UseOverviewResult {
-  const [data, { refetch }] = createResource(fetchOverview);
-  return { data, refetch };
+  return useLiveResource(fetchOverview);
 }
 
 async function fetchActiveRuns(): Promise<ActiveRun[]> {
@@ -156,20 +155,22 @@ export interface UseActiveRunsResult {
   refetch: () => void;
 }
 
-/** How often to re-poll the IN FLIGHT panel while it's mounted. Active runs are
- *  short-lived by nature (queued → running → terminal, or parked awaiting a
- *  decision), so a modest interval keeps the panel honest without a second SSE
- *  subscription — the run substrate's own stream is per-run, not a list feed. */
+/** How often a mounted dashboard re-polls. Neither runs nor capabilities have a list
+ *  feed to subscribe to (the run stream is per-run), so a modest interval keeps the
+ *  page honest without a second SSE subscription. */
 const POLL_INTERVAL_MS = 15_000;
 
-/** The dashboard's active-runs list, kept fresh three ways: a poll while mounted,
- *  a refetch when the tab regains focus (a run may have started/finished/parked
- *  while the operator was elsewhere), and a refetch nudged by the notification
- *  store — an `approval_needed`/`run_completed`/`run_failed` notification is
- *  exactly the signal that some active run just changed, so this subscribes to
- *  that store rather than opening a second stream. */
 export function useActiveRuns(): UseActiveRunsResult {
-  const [data, { refetch }] = createResource(fetchActiveRuns);
+  return useLiveResource(fetchActiveRuns);
+}
+
+/** A dashboard read kept fresh by a poll while visible, a refetch on focus, and a refetch
+ *  on any notification (a run ending, an approval needed, the VM going down). */
+function useLiveResource<T>(fetcher: () => Promise<T>): {
+  data: Resource<T>;
+  refetch: () => void;
+} {
+  const [data, { refetch }] = createResource(fetcher);
 
   const onFocus = () => refetch();
   window.addEventListener("focus", onFocus);

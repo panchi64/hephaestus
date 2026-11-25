@@ -236,6 +236,35 @@ describe("diagram tokens", () => {
   });
 });
 
+describe("dim tones", () => {
+  // Every ground dim text or a dim mark is drawn on.
+  const GROUNDS = ["bg", "surface", "surface-sunken", "surface-raised"];
+  const FLOORS = [
+    { fg: "text-dim", floor: 4.5 },
+    { fg: "mark-dim", floor: 3 },
+  ];
+
+  for (const mode of ["phosphor", "paper"] as const)
+    for (const { fg, floor } of FLOORS)
+      for (const ground of GROUNDS)
+        test(`${mode} · ${fg} on ${ground} holds ${floor}:1`, () => {
+          const ratio = contrastRatio(token(mode, fg), token(mode, ground))!;
+          expect(
+            ratio,
+            `${fg} on ${ground} is ${ratio.toFixed(2)}:1`,
+          ).toBeGreaterThanOrEqual(floor);
+        });
+
+  test("a mark stays quieter than dim text", () => {
+    for (const mode of ["phosphor", "paper"] as const) {
+      const bg = token(mode, "bg");
+      expect(contrastRatio(token(mode, "mark-dim"), bg)!).toBeLessThan(
+        contrastRatio(token(mode, "text-dim"), bg)!,
+      );
+    }
+  });
+});
+
 describe("severity fills", () => {
   test("a caution tint keeps its label legible in both themes", () => {
     // Caution is a TINT and alert is a solid fill — fill weight, not hue, so the

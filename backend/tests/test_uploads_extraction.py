@@ -1,7 +1,7 @@
 """The upload extraction pipeline (UP-2): native PDF text, vision OCR, text files.
 
-Also the home for the shared upload-test fakes and PDF fixtures (a real text-layer
-PDF via fpdf2, an image-only/scanned PDF via Pillow), imported by the service/route
+Also the home for the shared upload-test fakes and PDF fixtures (a hand-written
+text-layer PDF, an image-only/scanned PDF via Pillow), imported by the service/route
 tests so they aren't redefined."""
 
 from __future__ import annotations
@@ -9,7 +9,6 @@ from __future__ import annotations
 import io
 from typing import final, override
 
-from fpdf import FPDF
 from PIL import Image
 
 from core.exceptions import DegradedCapabilityError
@@ -73,20 +72,41 @@ class FlakyVisionOCR(VisionOCR):
 
 
 def text_pdf(text: str) -> bytes:
-    pdf = FPDF()
-    pdf.add_page()
-    pdf.set_font("Helvetica", size=14)
-    _ = pdf.cell(0, 10, text)
-    return bytes(pdf.output())
+    return multipage_text_pdf(text)
 
 
 def multipage_text_pdf(*pages: str) -> bytes:
-    pdf = FPDF()
-    pdf.set_font("Helvetica", size=14)
-    for text in pages:
-        pdf.add_page()
-        _ = pdf.cell(0, 10, text)
-    return bytes(pdf.output())
+    """A text-layer PDF with one Helvetica line per page. ``pages`` must be plain ASCII
+    without parentheses or backslashes, which a PDF string literal would need escaped."""
+    kids = " ".join(f"{4 + 2 * index} 0 R" for index in range(len(pages)))
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        f"<< /Type /Pages /Kids [{kids}] /Count {len(pages)} >>".encode(),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    for index, text in enumerate(pages):
+        stream = f"BT /F1 14 Tf 72 720 Td ({text}) Tj ET".encode("ascii")
+        objects.append(
+            (
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+                f"/Resources << /Font << /F1 3 0 R >> >> /Contents {5 + 2 * index} 0 R >>"
+            ).encode()
+        )
+        objects.append(b"<< /Length %d >>\nstream\n%s\nendstream" % (len(stream), stream))
+    out = bytearray(b"%PDF-1.4\n")
+    offsets: list[int] = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (number, body)
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    for offset in offsets:
+        out += b"%010d 00000 n \n" % offset
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (
+        len(objects) + 1,
+        xref,
+    )
+    return bytes(out)
 
 
 def image_pdf() -> bytes:

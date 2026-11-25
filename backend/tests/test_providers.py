@@ -11,6 +11,7 @@ from pydantic_ai.models.openai import OpenAIChatModel
 from sqlmodel import Session, text
 
 from core.db import make_engine
+from core.parts import turn_context
 from services import llm
 from services.endpoint_spec import EndpointSpec
 from services.providers import all_providers, get_provider
@@ -99,6 +100,25 @@ async def test_openai_wire_carries_one_leading_system_message(monkeypatch: pytes
     [mapped] = sent
     assert [m["role"] for m in mapped] == ["system", "user"]
     assert mapped[0].get("content") == "IDENTITY\n\nRULES"
+
+    # A typed part's note is the application speaking mid-conversation: on this wire it
+    # rides the user's turn as a `<system>` block, never as a system message of its own.
+    sent.clear()
+    with_context: list[ModelMessage] = [
+        ModelRequest(
+            parts=[
+                SystemPromptPart(content="IDENTITY"),
+                UserPromptPart(content="hi"),
+                turn_context("tasks", "- [ ] ship"),
+            ]
+        )
+    ]
+    prepared = model.prepare_messages(with_context)
+    _ = await model.request(prepared, None, ModelRequestParameters())
+    [mapped] = sent
+    assert [m["role"] for m in mapped][0] == "system"
+    assert all(m["role"] == "user" for m in mapped[1:])
+    assert "<system>" in str(mapped[1:])
 
 
 def test_reasoning_off_is_provider_shaped():

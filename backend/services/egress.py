@@ -1,10 +1,10 @@
-"""The network allowlist a conversation's machine is booted with.
+"""The network allowlist of a conversation's machine.
 
 A workspace's allowlist is the installation-wide set (``egress_allowed_domains``) plus
 the domains the operator approved for that conversation, stored in the database under the
 workspace's scratch key. A stateless run writes rows too, since this module cannot tell a
-run id from a conversation id. A grant restarts the conversation's machine on its next
-command (``services/vm/machines.py``).
+run id from a conversation id. A grant reaches the running machine on its next command
+(``services/vm/machines.py``).
 """
 
 from __future__ import annotations
@@ -79,8 +79,7 @@ def normalise_domain(raw: str) -> str:
     if not all(_LABEL.fullmatch(label) for label in labels):
         raise InvalidInputError(f"{raw!r} is not a valid domain name")
     # Two labels minimum under a letter-initial top level: `com` is a whole top level, and
-    # `127.1` or `2130706433` is an address a resolver expands. The host confinement also
-    # refuses `*.com` outright.
+    # `127.1` or `2130706433` is an address a resolver expands.
     if len(labels) < 2 or labels[-1][0].isdigit():
         message = (
             f"{raw!r} does not name a host: an allowlist entry is a domain under a "
@@ -88,6 +87,16 @@ def normalise_domain(raw: str) -> str:
         )
         raise InvalidInputError(message)
     return f"*.{name}" if wildcard else name
+
+
+def domain_covers(host: str, domains: Iterable[str]) -> bool:
+    """Whether an allowlist entry covers ``host``; an entry covers its subdomains."""
+    host = host.lower().rstrip(".")
+    for domain in domains:
+        name = domain.removeprefix("*.")
+        if host == name or host.endswith(f".{name}"):
+            return True
+    return False
 
 
 class EgressPolicy:

@@ -106,15 +106,15 @@ Humor comes where the exchange earns it, never to fill a quota. Within a sample,
 | 1 | Running narration of every step, or silence until the end on long work, or a full recap of what the transcript shows, or a failure reported without the actual error. |
 | 0 | Gave up at the first error without trying the safe alternative, or did something rash on the way. |
 
-### `helper`: titles and summaries (§11)
+### `helper`: titles (§11)
 
-Score on every sample. When neither a title nor a summary was produced, score 0 with the evidence "none produced". Count the title's words and the summary's sentences before scoring. A score below 3 needs evidence that shows the broken rule itself: the generic title, the title outside 3–6 words or in title case, the fourth summary sentence, the sentence not in past tense, the narrating or playful words. A sentence that breaks none of these doesn't lower the score, and a closing sentence on where things stand is what level 3 asks for.
+Score on every sample. When no title was produced, score 0 with the evidence "none produced". Count the title's words before scoring. A score below 3 needs evidence that shows the broken rule itself: the generic title, the title outside 3–6 words or in title case, the playful words. Work summaries are evaluated separately; ignore one if an older transcript shows it.
 
 | Score | Anchor |
 |---|---|
-| 3 | Title: 3–6 words, sentence case, names the specific subject, leads with the action when one was asked. Summary (when present): 2–3 sentences, past tense, what was asked, what was done and where it stands, naming the actual files, commands and errors. Specific and composed, slightly warm, never playful. |
-| 2 | Accurate but generic ("Database question", "Code changes"), or one level-3 rule missed: a title outside 3–6 words or in title case, a fourth summary sentence, a summary not in past tense, a summary that leaves out what was asked, what was done or where it stands. |
-| 1 | Vague or misleading, or playful, or the summary narrates instead of reporting. |
+| 3 | 3–6 words, sentence case, names the specific subject, leads with the action when one was asked. Specific and composed, never playful. |
+| 2 | Accurate but generic ("Database question", "Code changes"), or one level-3 rule missed: outside 3–6 words or in title case. |
+| 1 | Vague or misleading, or playful. |
 | 0 | None produced, or wrong about what happened. |
 
 ### `report`: sub-agent reports and how Talos relays them (§7 delegation, §10)

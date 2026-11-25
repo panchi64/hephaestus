@@ -12,9 +12,12 @@ collected, so patching here reaches every caller, including the ones inside ``ap
 from __future__ import annotations
 
 import os
+import tempfile
+from collections.abc import Iterator
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+import pytest
 from argon2 import PasswordHasher
 from pydantic_ai.models.test import TestModel as _TestModel
 
@@ -29,17 +32,10 @@ if TYPE_CHECKING:
 
     from services.egress import EgressPolicy
 
-# Host-command confinement is a *process-global* singleton (`sandbox-runtime` configures
-# one sandbox for the whole interpreter). Several tests drive `shell_run_on_host`
-# through to a real `echo`, which would otherwise initialize that singleton from whatever
-# settings the test happened to have — and then only on machines where the platform
-# primitive is actually available, since it needs `ripgrep` on PATH. That makes the suite
-# behave differently on two developers' laptops for reasons unrelated to what is being
-# tested. Off here, so the host path under test is the plain subprocess; the confinement
-# logic itself is exercised explicitly in `test_sandbox.py`, which configures it directly.
-_ = os.environ.setdefault("HEPHAESTUS_HOST_COMMAND_SANDBOX_ENABLED", "false")
 # The app would otherwise build the guest image and boot machines; the VM tests fake the smol SDK.
 _ = os.environ.setdefault("HEPHAESTUS_VM_ENABLED", "false")
+# Tests count the routines they make; the built-in ones have their own test.
+_ = os.environ.setdefault("HEPHAESTUS_BUILTIN_ROUTINES", "false")
 
 # Every test database otherwise replays the full Alembic chain; see `_schema`.
 core.db.init_db = _schema.init_db
@@ -83,6 +79,15 @@ def pytest_configure() -> None:
     from harness.discovery import discover_manifests  # after the patches above
 
     _ = discover_manifests()
+
+
+@pytest.fixture(autouse=True)
+def _own_temp_dir() -> Iterator[None]:
+    """An unlocked workspace points the process's temp files into its volume and points
+    them back when it locks. A test that dies before its app shuts down would leave every
+    later test on the worker writing into a deleted folder."""
+    yield
+    tempfile.tempdir = None
 
 
 def egress_policy(domains: tuple[str, ...] = ("pypi.org",)) -> EgressPolicy:

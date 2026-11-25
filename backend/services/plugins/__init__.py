@@ -2,7 +2,7 @@
 
 from core.exceptions import PluginValidationError
 
-from .calls import argument_problem, plugin_secrets, run_plugin_tool
+from .calls import argument_problem, plugin_secrets
 from .manifest import (
     MANIFEST_FILE,
     PluginManifest,
@@ -32,6 +32,5 @@ __all__ = [
     "argument_problem",
     "parse_manifest",
     "plugin_secrets",
-    "run_plugin_tool",
     "validate_files",
 ]

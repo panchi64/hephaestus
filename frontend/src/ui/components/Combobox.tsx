@@ -205,7 +205,7 @@ export function Combobox(props: ComboboxProps): JSX.Element {
           }
         >
           <Show when={props.leading}>
-            <Icon name={props.leading!} size={12} class="shrink-0 text-dim" />
+            <Icon name={props.leading!} size={12} class="shrink-0 text-mark" />
           </Show>
           <Show
             when={!props.cell}
@@ -238,7 +238,8 @@ export function Combobox(props: ComboboxProps): JSX.Element {
         const onSearchKey = (e: KeyboardEvent) => void listKey(e, pick);
         // With no search field, focus stays on the trigger, so its keys drive the
         // list instead. Bound for as long as the panel is mounted.
-        triggerKey = (e) => listKey(e, pick);
+        const onTriggerKey = (e: KeyboardEvent) => listKey(e, pick);
+        triggerKey = onTriggerKey;
         onCleanup(() => (triggerKey = undefined));
         return (
           <>
@@ -248,7 +249,7 @@ export function Combobox(props: ComboboxProps): JSX.Element {
                   <Icon
                     name="search"
                     size={14}
-                    class="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-dim"
+                    class="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-mark"
                   />
                   <input
                     ref={(el) => queueMicrotask(() => el.focus())}
@@ -269,7 +270,7 @@ export function Combobox(props: ComboboxProps): JSX.Element {
               </div>
             </Show>
 
-            <div class="min-h-0 flex-1 overflow-y-auto py-1">
+            <div class="scrollbar-thin min-h-0 flex-1 overflow-y-auto py-1">
               <Show
                 when={filtered().length > 0}
                 fallback={

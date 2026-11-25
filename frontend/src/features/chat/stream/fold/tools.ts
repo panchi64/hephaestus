@@ -34,15 +34,17 @@ import {
 } from "../patch";
 import type { FoldContext } from "./types";
 
+const SETTINGS_CHANGE_TOOL = "settings_change";
+
 /** Fold one tool, review or park event; false when the event is not in this family. */
 export function foldTools(ev: RunEvent, c: FoldContext): boolean {
   const { deps, assistantId } = c;
   const { patchById, setMessages } = deps;
   switch (ev.type) {
     case "tool.started":
-      // Terminal tools come from the table (`ToolEntry.terminal`). tool.started fires
-      // before approval.required, so this seeds the pending terminal. A script's call
-      // nests on its card as a compact row, never a terminal.
+      // Terminal tools come from the table (`ToolEntry.terminal`); a script's call nests
+      // on its card instead. Seeded running, because a call a grant or the level cleared
+      // gets no `approval.required` to move it on; one that needs the operator does.
       if (!ev.parent_tool_call_id && isTerminalTool(ev.name)) {
         patchById(assistantId, (m) => {
           const at = m.blocks?.findIndex(
@@ -52,6 +54,7 @@ export function foldTools(ev: RunEvent, c: FoldContext): boolean {
               b.tool.id === ev.tool_call_id,
           );
           dropPreparing(m, ev.tool_call_id);
+          const seeded = findHost(m, ev.tool_call_id) !== undefined;
           upsertHost(
             m,
             ev.tool_call_id,
@@ -60,6 +63,7 @@ export function foldTools(ev: RunEvent, c: FoldContext): boolean {
               command:
                 typeof ev.args.command === "string" ? ev.args.command : "",
               explanation: commandReason(ev.args),
+              ...(seeded ? {} : { phase: "running" as const }),
             },
             at === undefined || at < 0 ? undefined : at,
           );
@@ -127,6 +131,7 @@ export function foldTools(ev: RunEvent, c: FoldContext): boolean {
     case "tool.completed": {
       // Retire the prompt the call parked on so a replay doesn't re-ask it.
       patchById(assistantId, (m) => clearPark(m, ev.tool_call_id));
+      if (ev.name === SETTINGS_CHANGE_TOOL) deps.onSettingsChanged?.();
       if (!ev.parent_tool_call_id && isTerminalTool(ev.name)) {
         // The result keeps the streams apart, so the concatenated streamed text is
         // dropped in the same patch.
@@ -154,6 +159,7 @@ export function foldTools(ev: RunEvent, c: FoldContext): boolean {
           t.status = "ok";
           t.result = stringifyResult(ev.result);
           t.resultParts = toContentParts(ev.result_parts);
+          t.diff = ev.diff ?? undefined;
           t.outcome = describeToolResult(ev.name, ev.result);
           t.progress = undefined; // the run is over — drop the spin-up note
           t.images = toolImages(ev.images);
@@ -169,7 +175,7 @@ export function foldTools(ev: RunEvent, c: FoldContext): boolean {
       if (!ev.parent_tool_call_id && isTerminalTool(ev.name)) {
         patchById(assistantId, (m) =>
           upsertHost(m, ev.tool_call_id, ev.name, {
-            phase: "error",
+            phase: ev.denied ? "denied" : "error",
             error: ev.error,
           }),
         );
@@ -181,6 +187,8 @@ export function foldTools(ev: RunEvent, c: FoldContext): boolean {
           t.status = "error";
           t.error = ev.error;
           t.platform = ev.platform || undefined;
+          t.denied = ev.denied || undefined;
+          t.revised = ev.revised || undefined;
           t.progress = undefined; // the run is over — drop the spin-up note
         }
       });
@@ -194,7 +202,6 @@ export function foldTools(ev: RunEvent, c: FoldContext): boolean {
             command: typeof args.command === "string" ? args.command : "",
             explanation: explanationOf(ev),
             guard: ev.guard ?? undefined,
-            unconfined: ev.unconfined ?? undefined,
             autoReason: ev.auto_reason ?? undefined,
             phase: "pending",
           });
@@ -238,6 +245,7 @@ export function foldTools(ev: RunEvent, c: FoldContext): boolean {
           question: {
             toolCallId: ev.tool_call_id,
             questions: (ev.questions ?? []).map((q) => ({
+              header: q.header ?? "",
               question: q.question,
               multiSelect: q.multi_select ?? false,
               options: (q.options ?? []).map((o) => ({

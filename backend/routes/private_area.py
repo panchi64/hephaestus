@@ -84,7 +84,7 @@ async def unlock(body: PinUnlock, request: Request) -> PrivateStatusOut:
 @router.post("/lock", response_model=PrivateStatusOut)
 async def lock(request: Request) -> PrivateStatusOut:
     area = deps.private_area(request)
-    area.lock()
+    await area.relock()
     return _out(await area.status(OPERATOR_ID))
 
 

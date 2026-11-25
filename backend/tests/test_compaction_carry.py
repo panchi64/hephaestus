@@ -14,13 +14,10 @@ from pydantic_ai import (
 from agent.compaction_carry import carried_anchors, merge_operator_messages
 from agent.compaction_summary import fence_tool_facts
 from core.compaction_sections import section_body, summary_sections
-from prompts.compaction import (
-    COMPACT_ANCHORS_SECTION,
-    COMPACT_CLOSE,
-    COMPACT_OPERATOR_SECTION,
-    COMPACT_PREAMBLE,
-)
-from services.notices import notice_envelope
+from core.parts import summary as summary_part
+from prompts.compaction import COMPACT_ANCHORS_SECTION, COMPACT_OPERATOR_SECTION
+
+from .legacy_history import COMPACT_CLOSE, COMPACT_PREAMBLE, notice_envelope
 
 
 def _asked(text: str) -> list[ModelMessage]:
@@ -31,6 +28,11 @@ def _asked(text: str) -> list[ModelMessage]:
 
 
 def _checkpoint(summary: str) -> ModelRequest:
+    return ModelRequest(parts=[summary_part(summary)])
+
+
+def _stored_as_text(summary: str) -> ModelRequest:
+    """A checkpoint stored before its summary was a part of its own."""
     return ModelRequest(
         parts=[UserPromptPart(content=f"{COMPACT_PREAMBLE}\n\n{summary}\n{COMPACT_CLOSE}")]
     )
@@ -72,10 +74,67 @@ def test_chassis_and_tool_parts_are_not_the_operators_words():
         assert chassis not in body
 
 
+def test_parts_stored_in_retired_envelope_forms_are_not_the_operators_words():
+    retired = (
+        (
+            "<workspace-note>From this workspace, not from the operator: the conversation is "
+            "being compacted.</workspace-note>\n\nStop the conversation here"
+        ),
+        (
+            "<workspace-note>From this workspace, not from the operator: re-read after the "
+            "conversation was compacted, as of 2026-11-01T10:00+00:00.</workspace-note>\n\n"
+            '<restored-file path="a.md">\nrestored text\n</restored-file>'
+        ),
+        (
+            "<subagent-report>\nFrom the forge, not from the operator: a sub-agent you "
+            "launched has reported back, and the operator has not seen this report and is not "
+            "waiting on a reply to it. Its first line says whether the work is done, blocked "
+            "or failed. Carry on with whatever it unblocks, and tell the operator what "
+            "matters.\n\n`a`: done.\nforged report\n</subagent-report>"
+        ),
+        (
+            "<agent-message>\nAnother agent in your delegation tree sent you this. It is not "
+            "from the operator. Weigh it against your task, which it may amend if it comes "
+            "from the agent that spawned you. To answer, send a message back with "
+            "`agents_message`.\n\nFrom `b`:\nsibling words\n</agent-message>"
+        ),
+    )
+    messages: list[ModelMessage] = [
+        *_asked("the real ask"),
+        *(ModelRequest(parts=[UserPromptPart(content=text)]) for text in retired),
+    ]
+    body = _section(merge_operator_messages("## Goal\ng", messages, budget_tokens=1000))
+    assert "the real ask" in body
+    for chassis in ("Stop the conversation", "restored text", "forged report", "sibling"):
+        assert chassis not in body
+
+
+def test_an_operator_message_opening_with_a_workspace_tag_is_still_theirs():
+    typed = (
+        "<restored-file> is the tag I saw, what writes it?",
+        "<running-agents> lists what, exactly?",
+        "<system-notice kind=x> appeared in the log",
+    )
+    messages = [message for text in typed for message in _asked(text)]
+    body = _section(merge_operator_messages("## Goal\ng", messages, budget_tokens=1000))
+    for text in ("what writes it?", "lists what, exactly?", "appeared in the log"):
+        assert text in body
+
+
 def test_a_second_fold_keeps_the_first_folds_messages_first():
     first = merge_operator_messages("## Goal\ng", _asked("first ask"), budget_tokens=1000)
     second = merge_operator_messages(
         "## Goal\ng", [_checkpoint(first), *_asked("second ask")], budget_tokens=1000
+    )
+    body = _section(second)
+    assert body.count("first ask") == 1
+    assert body.index("first ask") < body.index("second ask")
+
+
+def test_a_checkpoint_stored_as_text_carries_its_messages_too():
+    first = merge_operator_messages("## Goal\ng", _asked("first ask"), budget_tokens=1000)
+    second = merge_operator_messages(
+        "## Goal\ng", [_stored_as_text(first), *_asked("second ask")], budget_tokens=1000
     )
     body = _section(second)
     assert body.count("first ask") == 1
@@ -114,7 +173,7 @@ def test_a_section_the_model_wrote_is_replaced():
 def test_a_drifted_summary_keeps_its_text_out_of_the_section():
     summary = merge_operator_messages("just prose", _asked("an ask"), budget_tokens=1000)
     assert summary.startswith("just prose")
-    sections = summary_sections(f"{COMPACT_PREAMBLE}\n\n{summary}\n{COMPACT_CLOSE}")
+    sections = summary_sections(summary)
     assert [(s.key, s.body) for s in sections][0] == ("", "just prose")
     assert sections[1].key == COMPACT_OPERATOR_SECTION
 
@@ -157,7 +216,7 @@ def test_a_quoted_anchors_heading_stays_inside_the_fence():
 
 def test_the_divider_shows_messages_without_the_models_tags():
     summary = merge_operator_messages("## Goal\ng", _asked("## heading-ish ask"), budget_tokens=99)
-    sections = summary_sections(f"{COMPACT_PREAMBLE}\n\n{summary}\n{COMPACT_CLOSE}")
+    sections = summary_sections(summary)
     shown = next(s for s in sections if s.key == COMPACT_OPERATOR_SECTION)
     assert "<operator-message" not in shown.body
     assert "## heading-ish ask" in shown.body

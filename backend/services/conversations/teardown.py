@@ -11,9 +11,11 @@ from typing import Protocol
 from core.exceptions import NotFoundError, UnmergedWorkError
 from models.subagent import SubagentRecord
 from runs import ConversationBusyError, InboxDispatch, RunRegistry
+from runs.stop import StopCause
 from services.conversations import ConversationStore
 from services.egress import EgressPolicy
 from services.home.changes import ThreadChanges
+from services.home.checkpoints import Checkpoints
 from services.notifications import NotificationService
 from services.plan_mode import PlanMode
 from services.private_uploads import UploadPrivacy
@@ -70,6 +72,7 @@ class ConversationTeardown:
         sandbox: Purger | None,
         browser: Purger | None,
         machines: Purger | None = None,
+        checkpoints: Checkpoints | None = None,
     ) -> None:
         self._store: ConversationStore = store
         self._registry: RunRegistry = registry
@@ -85,6 +88,7 @@ class ConversationTeardown:
         self._egress: EgressPolicy = egress
         self._subagent_records: SubagentStore | None = subagent_records
         self._changes: ThreadChanges | None = changes
+        self._checkpoints: Checkpoints | None = checkpoints
         self._inbox_dispatcher: InboxDispatch | None = inbox_dispatcher
         self.sandbox: Purger | None = sandbox
         self.browser: Purger | None = browser
@@ -133,6 +137,10 @@ class ConversationTeardown:
                 await self.purge_unreferenced_images(owner_id, attached)
                 await self._upload_privacy.reconcile(owner_id, attached)
             await self._purge_disk_state(conversation_id)
+            if self._checkpoints is not None:
+                # After the purge: a place whose folder is gone has its snapshots dropped.
+                await self._checkpoints.forget(conversation_id)
+                await self._checkpoints.drop_orphans()
             return attached
         finally:
             self._registry.release_and_kick(conversation_id, owner_id, self._inbox_dispatcher)
@@ -252,7 +260,7 @@ class ConversationTeardown:
             return
         for row in rows:
             try:
-                _ = await self._registry.cancel(row.run_id)
+                _ = await self._registry.cancel(row.run_id, cause=StopCause.deleted)
                 run = self._registry.get(row.run_id)
                 if run is not None:
                     # Before its thread is deleted: a run finalising into a gone
@@ -264,6 +272,8 @@ class ConversationTeardown:
         for row in rows:
             try:
                 await self._store.delete_conversation(row.child_conversation_id)
+                # Its stopped turn left a notice in the journal for a turn that won't come.
+                self._registry.inbox(row.child_conversation_id, row.owner_id).clear()
             except Exception:  # one stuck child mustn't strand its siblings
                 logger.warning("could not discard sub-agent %s", row.id, exc_info=True)
         try:

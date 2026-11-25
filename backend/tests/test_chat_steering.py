@@ -54,7 +54,7 @@ def _steering_toolset(queue_text: str) -> FunctionToolset[RunDeps]:
     # catalog, so the name registry has never heard of `t_poke` and would otherwise gate
     # it as the furthest-reaching thing it could be. The steering under test happens at
     # the ordinary level, so the tool has to say it only reads.
-    @toolset.tool(metadata={"sensitivity": "read"})
+    @toolset.tool(metadata={"reach": "read"})
     async def poke(ctx: RunContext[RunDeps]) -> str:
         # Async so it runs on the loop (like the real tools): enqueue emits on the
         # run's stream, which needs the running loop for its activity stamp.
@@ -330,7 +330,7 @@ def _echo_user_texts() -> StreamFunctionDef:
 
 
 async def test_steering_on_a_regenerate_never_mutates_the_stored_user_message(tmp_path: Path):
-    # Guards the invariant `_inject_queued` and `with_tail_context` both document:
+    # Guards the invariant `_inject_queued` and `with_turn_context` both document:
     # never mutate what the store shares. On the regenerate path (`prompt is None`)
     # the library may build the first request by reusing the last history message's
     # own parts list — which the store hands out by reference from its in-memory tree
@@ -405,7 +405,7 @@ async def test_edited_message_is_injected_with_new_text():
     # catalog, so the name registry has never heard of `t_poke` and would otherwise gate
     # it as the furthest-reaching thing it could be. The steering under test happens at
     # the ordinary level, so the tool has to say it only reads.
-    @toolset.tool(metadata={"sensitivity": "read"})
+    @toolset.tool(metadata={"reach": "read"})
     async def poke(ctx: RunContext[RunDeps]) -> str:
         message = ctx.deps.run.enqueue_message("rough draft")
         assert ctx.deps.run.messages.edit(message.id, "polished ask")

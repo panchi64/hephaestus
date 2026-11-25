@@ -19,6 +19,7 @@
  */
 
 import { createEffect, createSignal, on, onCleanup, untrack } from "solid-js";
+import { watchScrollIntent } from "./scrollIntent";
 import { isNamedInPlace } from "./stream/binding";
 import {
   firstReaching,
@@ -33,9 +34,6 @@ import {
 const JUMP_PX = 240;
 /** While a turn streams, this much unseen text below the view raises "New text below". */
 const NEW_BELOW_PX = 24;
-/** A scroll this soon after the operator's last wheel, touch or key is theirs. Covers
- *  smooth keyboard scrolling, which keeps moving after the keydown. */
-const INTENT_MS = 600;
 /** Frames to wait for a just-sent message to render before seating it. */
 const SEAT_ATTEMPTS = 4;
 
@@ -110,8 +108,7 @@ export function createTranscriptFollow(source: {
   // operator's scroll from one this module wrote.
   let lastTop = 0;
   let lastHeight = 0;
-  let lastInput = Number.NEGATIVE_INFINITY;
-  let pointerHeld = false;
+  let operating: () => boolean = () => false;
 
   let anchor: HTMLElement | null = null;
   let anchorTop = 0;
@@ -264,33 +261,6 @@ export function createTranscriptFollow(source: {
     measureBelow(scrollEl, v);
   };
 
-  const watchInput = (el: HTMLElement) => {
-    const noteInput = () => {
-      lastInput = performance.now();
-    };
-    const holdPointer = () => {
-      pointerHeld = true;
-    };
-    const releasePointer = () => {
-      pointerHeld = false;
-    };
-    const passive = { passive: true };
-    el.addEventListener("wheel", noteInput, passive);
-    el.addEventListener("touchmove", noteInput, passive);
-    el.addEventListener("keydown", noteInput);
-    el.addEventListener("pointerdown", holdPointer);
-    window.addEventListener("pointerup", releasePointer);
-    window.addEventListener("pointercancel", releasePointer);
-    onCleanup(() => {
-      el.removeEventListener("wheel", noteInput);
-      el.removeEventListener("touchmove", noteInput);
-      el.removeEventListener("keydown", noteInput);
-      el.removeEventListener("pointerdown", holdPointer);
-      window.removeEventListener("pointerup", releasePointer);
-      window.removeEventListener("pointercancel", releasePointer);
-    });
-  };
-
   /** Reserve the room under the operator's newest message and scroll it to the top.
    *  A send flips `sending` before its turn is in the DOM, so this waits a frame or few. */
   let seatFrame: number | null = null;
@@ -362,7 +332,7 @@ export function createTranscriptFollow(source: {
     const ours = Math.abs(top - lastTop) < 1;
     const keep = nextPinned({
       pinned: untrack(pinned),
-      operator: pointerHeld || performance.now() - lastInput < INTENT_MS,
+      operator: operating(),
       lastTop,
       lastHeight,
       top,
@@ -405,7 +375,7 @@ export function createTranscriptFollow(source: {
   return {
     ref: (el) => {
       scrollEl = el;
-      watchInput(el);
+      operating = watchScrollIntent(el);
       readInsets(el);
       observe(el, () => {
         readInsets(el);

@@ -515,7 +515,7 @@ function WordSpans(props: {
   segs: WordSeg[];
   side: "del" | "add";
 }): JSX.Element {
-  const emphasis =
+  const emphasis = () =>
     props.side === "del"
       ? "bg-alert/30 text-alert"
       : "bg-nominal/30 text-nominal";
@@ -529,7 +529,7 @@ function WordSpans(props: {
         s.kind === "same" ? (
           <>{s.text}</>
         ) : (
-          <span class={emphasis}>{s.text}</span>
+          <span class={emphasis()}>{s.text}</span>
         )
       }
     </For>

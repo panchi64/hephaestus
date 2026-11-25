@@ -3,6 +3,7 @@ import { settled } from "~/lib/resource";
 import {
   Button,
   EmptyState,
+  Icon,
   InfoHint,
   InstrumentBand,
   ListRow,
@@ -227,7 +228,7 @@ export function WorkflowsDirectoryScreen(props: {
                         <Menu
                           trigger={
                             <span class="px-1 text-dim hover:text-bright">
-                              <Text variant="micro">···</Text>
+                              <Icon name="more" size={14} />
                             </span>
                           }
                           items={[

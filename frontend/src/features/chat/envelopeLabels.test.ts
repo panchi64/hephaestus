@@ -48,6 +48,14 @@ describe("noticeLabel", () => {
     expect(noticeLabel("open-tasks", "- a").detail).toBe("1 task open");
   });
 
+  test("files changed under the agent are named as such", () => {
+    expect(noticeLabel("files-changed", "x").label).toBe("Files changed");
+  });
+
+  test("a reply check sent back is named as one", () => {
+    expect(noticeLabel("reply-check", "x").label).toBe("Reply check");
+  });
+
   test("any other kind is a generic notice", () => {
     expect(noticeLabel("something-else", "x")).toEqual({
       label: "Notice",

@@ -93,20 +93,30 @@ class Source:
 #: Prompt strings that live beside the code that sends them rather than in ``prompts/``.
 _EXTRA_STRINGS: Mapping[str, tuple[str, ...]] = {
     "agent.history": ("UNFINISHED_CALL",),
+    "agent.code_mode": ("UNCAUGHT_NOTE",),
+    "agent.file_refs": ("_GUIDANCE",),
+    "core.parts": (
+        "TURN_CONTEXT_NOTE",
+        "TURN_ORIGIN_NOTE",
+        "COMMAND_NOTE",
+        "ATTACHED_NOTE",
+        "NOTICE_NOTE",
+        "REPLY_CHECK_NOTE",
+        "SUBAGENT_REPORT_NOTE",
+        "AGENT_MESSAGE_NOTE",
+        "PLUGIN_POST_NOTE",
+        "RESTORED_NOTE",
+    ),
     "runs.inbox": ("STOP_NOTICE",),
     "services.subagents.briefing": ("_CONTRACT",),
-    "services.subagents.report": (
-        "_REPORT_PREAMBLE",
-        "_DIRECTION_PREAMBLE",
-        "_MESSAGE_PREAMBLE",
-        "FINDINGS_INSTRUCTION",
-    ),
+    "core.workspace_envelope": ("OPENER",),
+    "services.subagents.report": ("_REPORT_ABOUT", "FINDINGS_INSTRUCTION"),
     "harness.manifests._subagent_wake": ("OPERATOR_STOPPED", "RESPAWN_HINT", "GRACE_NOTE"),
     "services.commands.expand": ("_NO_ARGUMENT", "SKILL_INVOKED", "AGENT_INVOKED"),
     "core.untrusted": ("_INSTRUCTION",),
     "plugins.mail.services.style": ("_LEARN_INSTRUCTIONS", "_DRAFT_INSTRUCTIONS"),
     "plugins.mail.services.triage": ("_INSTRUCTIONS",),
-    "plugins.routines.prompts": ("ROUTINE_SCHEDULE_INSTRUCTIONS",),
+    "plugins.routines.prompts": ("ROUTINE_SCHEDULE_INSTRUCTIONS", "MEMORY_TIDY_PROMPT"),
 }
 
 
@@ -143,6 +153,86 @@ def _tool_strings() -> list[Source]:
             if isinstance(value, str) and _PROSE.search(value):
                 sources.append(Source(dotted, value))
     return sources
+
+
+#: Modules outside ``tools`` whose failures reach the model.
+_FAILURE_MODULES = (
+    "plugins.mail.tools",
+    "plugins.routines.tools",
+    "services.subagents.callsigns",
+    "harness.manifests._subagents",
+)
+#: Calls whose literal arguments are a failure the model reads (``tools/failures.py``, and
+#: the delegation error ``tools/subagent_access.py`` turns into one).
+_FAILURE_CALLS = frozenset({"unavailable", "refused", "failed", "SubagentUnavailableError"})
+
+
+def _literal(node: ast.expr, namespace: Mapping[str, object]) -> str | None:
+    """``node`` as text: a string, an f-string with ``{expr}`` holes, a concatenation of
+    those, or a module constant; None for anything computed."""
+    match node:
+        case ast.Constant(value=str() as value):
+            return value
+        case ast.JoinedStr(values=parts):
+            return "".join(
+                part.value
+                if isinstance(part, ast.Constant) and isinstance(part.value, str)
+                else "{" + ast.unparse(cast(ast.FormattedValue, part).value) + "}"
+                for part in parts
+            )
+        case ast.BinOp(left=left, op=ast.Add(), right=right):
+            pieces = (_literal(left, namespace), _literal(right, namespace))
+            return None if None in pieces else "".join(cast(tuple[str, str], pieces))
+        case ast.Name(id=name) if isinstance(value := namespace.get(name), str):
+            return value
+        case _:
+            return None
+
+
+def _failure_texts(call: ast.Call, namespace: Mapping[str, object]) -> list[str]:
+    """The what, cause and hints of one failure call, each its own block."""
+    texts = [_literal(arg, namespace) for arg in call.args[:1]]
+    for keyword in call.keywords:
+        if keyword.arg == "cause":
+            texts.append(_literal(keyword.value, namespace))
+        elif keyword.arg == "hints" and isinstance(keyword.value, ast.List | ast.Tuple):
+            texts += [_literal(hint, namespace) for hint in keyword.value.elts]
+    return [text for text in texts if text]
+
+
+def _failure_strings() -> list[Source]:
+    """What each function's failures tell the model, as ``<module>.<function>``. Failures
+    built at module level are constants, which :func:`_tool_strings` already holds."""
+    modules = [info.name for info in pkgutil.walk_packages(tools.__path__, "tools.")]
+    texts: dict[str, list[str]] = {}
+    for dotted in (*modules, *_FAILURE_MODULES):
+        module = importlib.import_module(dotted)
+        assert module.__file__ is not None
+        namespace: dict[str, object] = vars(module)
+        for function in ast.walk(ast.parse(Path(module.__file__).read_text())):
+            if not isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            for node in _own_nodes(function):
+                callee = node.func if isinstance(node, ast.Call) else None
+                name = callee.id if isinstance(callee, ast.Name) else None
+                if isinstance(node, ast.Call) and name in _FAILURE_CALLS:
+                    texts.setdefault(f"{dotted}.{function.name}", []).extend(
+                        _failure_texts(node, namespace)
+                    )
+    return [Source(name, "\n\n".join(found)) for name, found in texts.items() if found]
+
+
+def _own_nodes(function: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.AST]:
+    """The nodes in ``function``'s body, leaving out those of functions nested in it."""
+    found: list[ast.AST] = []
+    pending: list[ast.AST] = list(function.body)
+    while pending:
+        node = pending.pop()
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
+            continue
+        found.append(node)
+        pending.extend(ast.iter_child_nodes(node))
+    return found
 
 
 def full_tool_categories() -> dict[str, AbstractToolset[RunDeps]]:
@@ -191,7 +281,7 @@ def corpus() -> list[Source]:
         Source(f"tool.{info.name}", info.description)
         for info in tool_catalog(full_tool_categories())
     ]
-    return sources + _tool_strings()
+    return sources + _tool_strings() + _failure_strings()
 
 
 class _Args(argparse.Namespace):

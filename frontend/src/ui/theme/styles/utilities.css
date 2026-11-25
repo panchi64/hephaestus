@@ -44,7 +44,7 @@
     border-radius: var(--radius-full);
   }
   &::-webkit-scrollbar-thumb:hover {
-    background: var(--text-dim);
+    background: var(--mark-dim);
   }
   /* Without this the two bars of a both-axes scroller meet in an opaque square. */
   &::-webkit-scrollbar-corner {

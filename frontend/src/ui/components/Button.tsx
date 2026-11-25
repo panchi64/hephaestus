@@ -4,6 +4,7 @@ import { cx } from "../cx";
 import { Icon, type IconProps } from "../primitives/Icon";
 import { Ellipsis } from "./Ellipsis";
 import { Frames } from "./Frames";
+import { safeHref } from "./markdownLinks";
 
 export type ButtonVariant = "primary" | "default" | "ghost" | "danger";
 export type ButtonSize = "sm" | "md" | "lg";
@@ -21,6 +22,9 @@ export interface ButtonProps extends Omit<
   iconSize?: number;
   /** Renders as an anchor when set (router intercepts for SPA nav). */
   href?: string;
+  /** With `href`: the link leaves the app, so it opens in a new tab. Only `http`,
+   *  `https` and `mailto` addresses are linked. */
+  external?: boolean;
   type?: "button" | "submit" | "reset";
   block?: boolean;
   /** Pressed/toggled state for a `variant="ghost"` control acting as a toggle
@@ -85,6 +89,7 @@ export function Button(props: ButtonProps): JSX.Element {
     "trailing",
     "iconSize",
     "href",
+    "external",
     "type",
     "block",
     "active",
@@ -94,25 +99,31 @@ export function Button(props: ButtonProps): JSX.Element {
     "class",
     "children",
   ]);
-  const variant = local.variant ?? "default";
+  const variant = () => local.variant ?? "default";
   // Pulled out of `rest` on purpose: `rest` is spread *after* these attributes, so a
   // `disabled` left in it would overwrite the one `pending` derives — with `undefined`,
   // re-enabling the control mid-action.
   const disabled = () => local.pending || local.disabled || undefined;
+  // An outbound address may come from data, so it clears the answer links' scheme
+  // allowlist or the control is no link at all. An in-app path is the caller's own.
+  const href = () =>
+    local.external ? (safeHref(local.href) ?? undefined) : local.href;
   return (
     <Dynamic
-      component={local.href ? "a" : "button"}
-      href={local.href}
-      type={local.href ? undefined : (local.type ?? "button")}
-      disabled={local.href ? undefined : disabled()}
-      aria-disabled={local.href && disabled() ? "true" : undefined}
+      component={href() ? "a" : "button"}
+      href={href()}
+      target={href() && local.external ? "_blank" : undefined}
+      rel={href() && local.external ? "noreferrer noopener" : undefined}
+      type={href() ? undefined : (local.type ?? "button")}
+      disabled={href() ? undefined : disabled()}
+      aria-disabled={href() && disabled() ? "true" : undefined}
       aria-busy={local.pending || undefined}
       class={cx(
         "inline-flex items-center justify-center whitespace-nowrap transition-colors",
         "disabled:cursor-not-allowed disabled:opacity-40",
-        local.active && variant === "ghost"
+        local.active && variant() === "ghost"
           ? GHOST_ACTIVE_CLASS
-          : variantClass[variant],
+          : variantClass[variant()],
         sizeClass[local.size ?? "md"],
         local.block && "w-full",
         local.class,

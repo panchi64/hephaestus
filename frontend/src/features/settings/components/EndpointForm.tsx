@@ -88,7 +88,7 @@ export function EndpointForm(props: EndpointFormProps): JSX.Element {
 
   const model = () => (
     <Input
-      label="DEFAULT MODEL (optional)"
+      label="Default model (optional)"
       value={v().model}
       onInput={(e) => props.onChange("model", e.currentTarget.value)}
       placeholder="qwen2.5-coder:32b"
@@ -111,7 +111,7 @@ export function EndpointForm(props: EndpointFormProps): JSX.Element {
   const capabilities = () => (
     <>
       <Input
-        label="CONTEXT WINDOW (optional)"
+        label="Context window (optional)"
         value={v().contextWindow}
         onInput={(e) => props.onChange("contextWindow", e.currentTarget.value)}
         placeholder="32768"

@@ -8,9 +8,8 @@ screen never name a kind.
 Two tiers declare contributions. A **sandboxed** plugin (one the model writes, run in a VM)
 declares them in ``plugin.yaml`` and its files, which :meth:`ContributionType.parse` reads. A
 **built-in** plugin (``backend/plugins/<name>/``) builds them as Python objects at boot. A
-type says which tiers may use it, and whether it can act on anything (``privileged``) or only
-show something to the operator (``inert``): a sandboxed plugin whose every contribution is
-inert goes live without the operator publishing it.
+type says which tiers may use it. Every sandboxed plugin goes live only when the operator
+publishes it.
 """
 
 from __future__ import annotations
@@ -22,7 +21,6 @@ from typing import Literal, override
 from core.exceptions import PluginValidationError
 
 type Tier = Literal["builtin", "sandboxed"]
-type Trust = Literal["inert", "privileged"]
 type Described = dict[str, str | int | bool | list[str] | None]
 
 BOTH_TIERS: frozenset[Tier] = frozenset({"builtin", "sandboxed"})
@@ -50,14 +48,12 @@ class ContributionType:
         key: str,
         label: str,
         *,
-        trust: Trust = "privileged",
         tiers: frozenset[Tier] = BOTH_TIERS,
     ) -> None:
         #: The ``plugin.yaml`` key, and the name the Plugins screen groups items under.
         self.key: str = key
         #: A human label for the group, e.g. "Windows".
         self.label: str = label
-        self.trust: Trust = trust
         self.tiers: frozenset[Tier] = tiers
 
     def parse(self, source: BundleSource) -> tuple[object, ...]:
@@ -94,10 +90,9 @@ class TypedContribution[T](ContributionType):
         label: str,
         item_type: type[T],
         *,
-        trust: Trust = "privileged",
         tiers: frozenset[Tier] = BOTH_TIERS,
     ) -> None:
-        super().__init__(key, label, trust=trust, tiers=tiers)
+        super().__init__(key, label, tiers=tiers)
         self.item_type: type[T] = item_type
 
     @override

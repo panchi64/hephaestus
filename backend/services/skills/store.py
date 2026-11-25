@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import cast
@@ -128,10 +129,21 @@ class SkillStore:
         self._engine: Engine = engine
         self._vault: Vault = vault
         self.revisions: RevisionStore | None = revisions
+        self._listeners: list[Callable[[str], None]] = []
 
     @property
     def engine(self) -> Engine:
         return self._engine
+
+    def on_change(self, listener: Callable[[str], None]) -> None:
+        """Call ``listener`` with the owner whenever what a skill holds, or whether it is
+        published, changes."""
+        self._listeners.append(listener)
+
+    def _changed[T](self, owner_id: str, result: T) -> T:
+        for listener in self._listeners:
+            listener(owner_id)
+        return result
 
     # ── writes ───────────────────────────────────────────────────────────────────────────
 
@@ -236,7 +248,7 @@ class SkillStore:
             session.flush()
             return self._view(session, skill)
 
-        return await in_session(self._engine, work)
+        return self._changed(owner_id, await in_session(self._engine, work))
 
     async def replace_document(self, owner_id: str, skill_id: str, text: str) -> SkillView:
         """Rewrite the skill from a whole ``SKILL.md``. A field the new frontmatter drops is
@@ -275,7 +287,7 @@ class SkillStore:
             session.flush()
             return self._view(session, skill)
 
-        return await in_session(self._engine, work)
+        return self._changed(owner_id, await in_session(self._engine, work))
 
     @records("published")
     async def set_published(self, owner_id: str, skill_id: str, published: bool) -> SkillView:
@@ -297,7 +309,7 @@ class SkillStore:
             session.flush()
             return self._view(session, skill)
 
-        return await in_session(self._engine, work)
+        return self._changed(owner_id, await in_session(self._engine, work))
 
     async def set_pinned(self, owner_id: str, skill_id: str, pinned: bool) -> SkillView:
         def work(session: Session) -> SkillView:
@@ -307,7 +319,7 @@ class SkillStore:
             session.flush()
             return self._view(session, skill)
 
-        return await in_session(self._engine, work)
+        return self._changed(owner_id, await in_session(self._engine, work))
 
     async def delete(self, owner_id: str, skill_id: str) -> None:
         """Delete the skill and its whole bundle — no soft-archive; a skill is a tool, and an
@@ -320,6 +332,7 @@ class SkillStore:
             session.delete(skill)
 
         await in_session(self._engine, work)
+        _ = self._changed(owner_id, None)
         if self.revisions is not None:
             await self.revisions.forget(owner_id, self.revision_kind, skill_id)
 
@@ -354,7 +367,7 @@ class SkillStore:
             session.flush()
             return self._view(session, skill)
 
-        return await in_session(self._engine, work)
+        return self._changed(owner_id, await in_session(self._engine, work))
 
     @records("edited")
     async def delete_file(self, owner_id: str, skill_id: str, relpath: str) -> SkillView:
@@ -373,7 +386,7 @@ class SkillStore:
             session.flush()
             return self._view(session, skill)
 
-        return await in_session(self._engine, work)
+        return self._changed(owner_id, await in_session(self._engine, work))
 
     # ── history ──────────────────────────────────────────────────────────────────────────
 
@@ -405,7 +418,7 @@ class SkillStore:
             session.flush()
             return self._view(session, skill)
 
-        return await in_session(self._engine, work)
+        return self._changed(owner_id, await in_session(self._engine, work))
 
     # ── import / export ──────────────────────────────────────────────────────────────────
 
@@ -638,7 +651,7 @@ def _find_by_name(session: Session, owner_id: str, name: str) -> Skill | None:
 
 def _unique_name(session: Session, owner_id: str, name: str) -> str:
     """``name``, or the first free ``name-2``, ``name-3``… — the same collision walk
-    ``attachments_provision`` uses when staging a file whose path is taken."""
+    attachment staging uses when a file's path is taken."""
     if _find_by_name(session, owner_id, name) is None:
         return name
     for suffix in range(2, 1000):

@@ -126,13 +126,13 @@ export function OverviewTab(props: {
                     {
                       key: "tools",
                       share: ((s().toolMs ?? 0) / (timeTotal(s()) || 1)) * 100,
-                      fill: "bg-dim",
+                      fill: "bg-mark",
                     },
                   ]}
                 />
                 <div class="flex gap-4">
                   <Legend fill="bg-bright" label="Model" value={s().llmMs} />
-                  <Legend fill="bg-dim" label="Tools" value={s().toolMs} />
+                  <Legend fill="bg-mark" label="Tools" value={s().toolMs} />
                 </div>
               </section>
             </Show>

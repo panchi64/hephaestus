@@ -69,8 +69,6 @@ def _sample(sample: Sample) -> list[str]:
         out.append(f"- title: {sample.title!r}{regenerated}")
     else:
         out.append("- title: *(none produced)*")
-    summary = sample.work_summary
-    out.append(f"- work summary: {summary!r}" if summary else "- work summary: *(none produced)*")
     out.append("")
     for agent in sample.subagents:
         out += [
