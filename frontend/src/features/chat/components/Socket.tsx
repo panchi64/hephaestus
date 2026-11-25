@@ -54,7 +54,7 @@ export function Socket(props: {
         size={11}
         class={cx(
           "absolute top-0.5 left-1.5",
-          props.iconClass ?? "text-dim",
+          props.iconClass ?? "text-mark",
           props.charge,
         )}
       />

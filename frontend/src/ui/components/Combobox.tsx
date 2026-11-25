@@ -205,7 +205,7 @@ export function Combobox(props: ComboboxProps): JSX.Element {
           }
         >
           <Show when={props.leading}>
-            <Icon name={props.leading!} size={12} class="shrink-0 text-dim" />
+            <Icon name={props.leading!} size={12} class="shrink-0 text-mark" />
           </Show>
           <Show
             when={!props.cell}
@@ -249,7 +249,7 @@ export function Combobox(props: ComboboxProps): JSX.Element {
                   <Icon
                     name="search"
                     size={14}
-                    class="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-dim"
+                    class="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-mark"
                   />
                   <input
                     ref={(el) => queueMicrotask(() => el.focus())}

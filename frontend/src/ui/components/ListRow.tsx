@@ -143,7 +143,7 @@ export function ListRow(props: ListRowProps): JSX.Element {
           </span>
         </Show>
         <Show when={local.leading && !local.selectable}>
-          <Icon name={local.leading!} class="text-dim" />
+          <Icon name={local.leading!} class="text-mark" />
         </Show>
         <span class="flex min-w-0 flex-col gap-1">
           <Text
@@ -174,7 +174,7 @@ export function ListRow(props: ListRowProps): JSX.Element {
       >
         <Show when={local.right}>{local.right}</Show>
         <Show when={local.locked}>
-          <Icon name="lock" size={12} class="text-dim" />
+          <Icon name="lock" size={12} class="text-mark" />
         </Show>
       </span>
     </Dynamic>

@@ -17,7 +17,7 @@ const WINDOW = 5;
  *  "working now" indicator (§8), so motion carries the state that is about time. */
 const SQUARE: Record<Exclude<TaskItem["status"], "in_progress">, string> = {
   completed: "bg-nominal",
-  pending: "border border-dim",
+  pending: "border border-mark",
   cancelled: "border border-line",
   blocked: "border border-alert",
 };

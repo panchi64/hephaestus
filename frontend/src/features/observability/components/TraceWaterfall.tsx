@@ -18,7 +18,7 @@ import { layoutWaterfall, mergeSpans } from "../waterfall";
 const FILL: Record<TraceSpan["kind"], string> = {
   run: "bg-line",
   model: "bg-bright",
-  tool: "bg-dim",
+  tool: "bg-mark",
 };
 
 function rowLabel(span: TraceSpan): string {

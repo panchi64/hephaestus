@@ -187,7 +187,7 @@ export function McpServerCard(props: McpServerCardProps): JSX.Element {
             <Text variant="micro" tone="nominal">
               {enabledCount()} / {props.server.tools.length}
             </Text>
-            <Text variant="micro" tone="dim">
+            <Text variant="micro" tone="mark">
               ·
             </Text>
             <Text variant="micro" tone="dim">
@@ -279,7 +279,7 @@ export function McpServerCard(props: McpServerCardProps): JSX.Element {
               {props.server.transport.toUpperCase()}
             </Text>
             <InfoHint label={TRANSPORT_HINT} size={12} />
-            <Text variant="micro" tone="dim">
+            <Text variant="micro" tone="mark">
               ·
             </Text>
             <Text variant="micro" tone="bright">

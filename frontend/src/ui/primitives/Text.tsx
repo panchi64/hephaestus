@@ -16,6 +16,8 @@ export type TextVariant =
   | "display";
 
 export type TextTone =
+  /** Punctuation and other glyphs that carry no words (a `·` separator). */
+  | "mark"
   | "dim"
   | "default"
   | "bright"
@@ -74,6 +76,7 @@ const variantClass: Record<TextVariant, string> = {
 };
 
 const toneClass: Record<TextTone, string> = {
+  mark: "text-mark",
   dim: "text-dim",
   default: "text-text",
   bright: "text-bright",

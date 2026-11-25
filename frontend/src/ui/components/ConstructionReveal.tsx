@@ -48,7 +48,7 @@ const OFFSET = {
  *  need `preserveAspectRatio="none"`, which scales the two strokes by different
  *  factors and gives the `+` visibly unequal arms.
  *
- *  `bg-dim`, not `bg-line`: a mark is not a border. `--line` is tuned to be the
+ *  `bg-mark`, not `bg-line`: a mark is not a border. `--line` is tuned to be the
  *  faintest thing that still separates two surfaces, and at 1px on a dark panel
  *  it disappears — a thin stroke reads dimmer than a filled area of the same
  *  colour. These are registration marks and are meant to be seen.
@@ -60,8 +60,8 @@ const OFFSET = {
 function Mark(props: { class?: string }): JSX.Element {
   return (
     <span class={cx("absolute block h-3 w-3", props.class)}>
-      <span class="absolute top-1/2 left-0 h-px w-full -translate-y-1/2 bg-dim" />
-      <span class="absolute top-0 left-1/2 h-full w-px -translate-x-1/2 bg-dim" />
+      <span class="absolute top-1/2 left-0 h-px w-full -translate-y-1/2 bg-mark" />
+      <span class="absolute top-0 left-1/2 h-full w-px -translate-x-1/2 bg-mark" />
     </span>
   );
 }

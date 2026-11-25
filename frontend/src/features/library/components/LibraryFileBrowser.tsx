@@ -129,7 +129,7 @@ export function LibraryFileBrowser(props: {
             selected() === n.path && "bg-raised heph-selected-edge",
           )}
         >
-          <Icon name="file" size={14} class="shrink-0 text-dim" />
+          <Icon name="file" size={14} class="shrink-0 text-mark" />
           <Text
             variant="code"
             tone={selected() === n.path ? "bright" : "default"}

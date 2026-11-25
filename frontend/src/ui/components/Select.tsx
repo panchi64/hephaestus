@@ -210,7 +210,7 @@ export function Select(props: SelectProps): JSX.Element {
             <Icon
               name="chevron-down"
               size={props.cell ? 10 : 12}
-              class={cx("shrink-0", !props.cell && "text-dim")}
+              class={cx("shrink-0", !props.cell && "text-mark")}
             />
           </button>
         )}
@@ -250,7 +250,7 @@ export function Select(props: SelectProps): JSX.Element {
                         opt.value === props.value && "heph-selected-edge",
                       )}
                     >
-                      <Swatch class={opt.swatch ?? "bg-dim"} />
+                      <Swatch class={opt.swatch ?? "bg-mark"} />
                       <Text
                         variant="body"
                         tone={opt.value === props.value ? "bright" : "default"}

@@ -15,8 +15,8 @@ const GLYPH: Record<SubagentStatus, string> = {
   blocked: "bg-warn",
   done: "bg-text",
   failed: "bg-alert",
-  cancelled: "bg-dim",
-  stopped: "bg-dim",
+  cancelled: "bg-mark",
+  stopped: "bg-mark",
 };
 
 /** For the row's accessible name; the glyph is hidden from screen readers. */
@@ -111,7 +111,7 @@ export function SubagentCard(props: {
           style={{ "padding-left": `${level() * 12}px` }}
         >
           <Show when={level() > 0}>
-            <Text variant="micro" tone="dim" aria-hidden="true">
+            <Text variant="micro" tone="mark" aria-hidden="true">
               └
             </Text>
           </Show>

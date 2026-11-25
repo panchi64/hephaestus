@@ -17,7 +17,7 @@ export function SubagentDesignation(props: {
           <Show when={props.subagent.agentClass}>
             {(agentClass) => (
               <>
-                <Text variant="label" tone="dim">
+                <Text variant="label" tone="mark">
                   ·
                 </Text>
                 <Text variant="label" tone="dim">

@@ -46,7 +46,7 @@ export function Input(props: InputProps): JSX.Element {
           <Icon
             name={local.leading!}
             size={12}
-            class="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-dim"
+            class="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-mark"
           />
         </Show>
         <input

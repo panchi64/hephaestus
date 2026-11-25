@@ -11,7 +11,7 @@ import {
  *  nothing asks at all. Keyed by the type, so a further level fails to compile until it
  *  is given one. */
 const SWATCH: Record<PermissionLevel, string> = {
-  plan: "bg-dim",
+  plan: "bg-mark",
   auto: "bg-warn",
   full: "bg-alert",
 };

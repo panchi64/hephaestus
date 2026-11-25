@@ -31,7 +31,7 @@ export function EmptyState(props: EmptyStateProps): JSX.Element {
       )}
     >
       <Show when={local.icon}>
-        <Icon name={local.icon!} size={24} class="text-dim" />
+        <Icon name={local.icon!} size={24} class="text-mark" />
       </Show>
       <Text variant="label" tone="dim">
         {local.message ?? "No data"}

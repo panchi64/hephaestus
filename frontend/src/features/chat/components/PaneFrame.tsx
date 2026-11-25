@@ -67,7 +67,7 @@ export function PaneFrame(props: {
     <div class="@container/pane flex min-h-0 min-w-0 flex-1 flex-col">
       <Show when={props.header !== false}>
         <div class="flex shrink-0 items-center gap-2 px-3 py-2">
-          <Icon name={spec().icon} class="shrink-0 text-dim" />
+          <Icon name={spec().icon} class="shrink-0 text-mark" />
           {/* A plate: it names the region (design §4), in the voice every other
               region name in chat speaks. */}
           <Text variant="plate" tone="default" class="min-w-0 truncate">

@@ -187,7 +187,12 @@
   --dither-tint: 4%;
   --line: #212121;
   --line-strong: #333333;
-  --text-dim: #6e6e6e; /* 3.9:1 on bg */
+  /* Quiet text the operator still reads. Holds 4.5:1 on every ground it sits
+     on (bg, surface, surface-sunken, surface-raised); contrast.test.ts asserts it. */
+  --text-dim: #858585; /* 5.7:1 on bg, 4.9:1 on surface-raised */
+  /* Non-text marks only: icons, glyph squares, separators, rules. Holds the 3:1
+     graphical floor on the same four grounds. Never set letters or digits in it. */
+  --mark-dim: #6e6e6e; /* 4.1:1 on bg, 3.6:1 on surface-raised */
   --text: #a8a8a8; /* 8.3:1 on bg */
   --text-bright: #ffffff; /* 21:1 on bg */
   /* Prose only. See the note beside `--prose-size`: a value tuned for a rail row
@@ -267,7 +272,8 @@
   --dither-tint: 3%;
   --line: #e4e4e1;
   --line-strong: #cfcfcb;
-  --text-dim: #8a8a85; /* 3.5:1 on bg */
+  --text-dim: #6b6b67; /* 5.4:1 on bg, 4.8:1 on surface-sunken */
+  --mark-dim: #8a8a85; /* 3.5:1 on bg, 3.1:1 on surface-sunken */
   --text: #3d3d3a; /* 10.9:1 on bg */
   --text-bright: #000000; /* 21:1 on bg */
   /* Paper's step is small on purpose, and the asymmetry with Ink is the point.

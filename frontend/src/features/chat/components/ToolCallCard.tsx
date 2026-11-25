@@ -31,7 +31,7 @@ import { ToolScreenshots } from "./ToolScreenshots";
 const iconTone: Record<ToolInvocation["status"], string> = {
   preparing: "text-info",
   running: "text-info",
-  ok: "text-dim",
+  ok: "text-mark",
   error: "text-alert",
 };
 

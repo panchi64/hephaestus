@@ -150,7 +150,7 @@
 .heph-prose a[data-link-external]::after {
   content: "\a0↗";
   font-size: 0.85em;
-  color: var(--text-dim);
+  color: var(--mark-dim);
 }
 /* A file the answer pointed at, which opens on the operator's own machine. It is
    a `<button>` and not an anchor (markdownLinks.ts says why), so it inherits none

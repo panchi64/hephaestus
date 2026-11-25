@@ -9,9 +9,7 @@ import { ProcessRow } from "./ProcessRow";
  *  every font, and so it reads as a *mark* — this row's own anchor — rather than
  *  as the punctuation the segments inside a row are separated by. */
 function NodeSep(): JSX.Element {
-  return (
-    <span aria-hidden="true" class="size-1 shrink-0 bg-current text-dim" />
-  );
+  return <span aria-hidden="true" class="size-1 shrink-0 bg-mark" />;
 }
 
 /** The collapsed work log's own line: why the run is doing what it does, and how

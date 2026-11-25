@@ -67,7 +67,7 @@ export function Tile(props: TileProps): JSX.Element {
           </Text>
         </Show>
         <Show when={local.locked}>
-          <Icon name="lock" class="text-dim" />
+          <Icon name="lock" class="text-mark" />
         </Show>
       </div>
       <Text variant="label" tone={local.selected ? "bright" : "dim"}>

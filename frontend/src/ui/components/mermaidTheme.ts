@@ -88,13 +88,13 @@ export interface DiagramTheme {
 }
 
 /**
- * Edges are **1.5px `text-dim`**, and deliberately not the `line` token.
+ * Edges are **1.5px `mark-dim`**, and deliberately not the `line` token.
  *
  * `line` is a hairline *border* — the rule between two rows, the edge of a
  * frame. An edge in a diagram is not a border: it is the content, the thing the
  * diagram is *about*. Drawn at `line` it disappeared into the group's own frame
  * and the arrowheads stopped being legible at all, which is the defect this
- * comment exists to keep fixed. `text-dim` clears 3:1 against both the body
+ * comment exists to keep fixed. `mark-dim` clears 3:1 against both the body
  * ground and a node fill in both themes (pinned in `contrast.test.ts`).
  */
 export const EDGE_WIDTH = "1.5px";
@@ -115,10 +115,10 @@ export interface DiagramContrastPair {
 }
 
 export const DIAGRAM_CONTRAST_PAIRS: readonly DiagramContrastPair[] = [
-  { what: "edge over the group body", fg: "text-dim", bg: "surface", floor: 3 },
+  { what: "edge over the group body", fg: "mark-dim", bg: "surface", floor: 3 },
   {
     what: "edge crossing a node",
-    fg: "text-dim",
+    fg: "mark-dim",
     bg: "surface-raised",
     floor: 3,
   },
@@ -252,7 +252,7 @@ export function readDiagramTheme(): DiagramTheme {
     page,
     node: readHex(styles, "--surface-raised", FALLBACK.node),
     nodeText: readHex(styles, "--text-bright", FALLBACK.nodeText),
-    edge: readHex(styles, "--text-dim", FALLBACK.edge),
+    edge: readHex(styles, "--mark-dim", FALLBACK.edge),
     edgeText: readHex(styles, "--text", FALLBACK.edgeText),
     line: readHex(styles, "--line", FALLBACK.line),
     lineStrong: readHex(styles, "--line-strong", FALLBACK.lineStrong),
@@ -565,7 +565,7 @@ text.actor tspan,
   stroke: none !important;
 }
 
-/* Edges are content. 1.5px text-dim, solid arrowheads. */
+/* Edges are content. 1.5px mark-dim, solid arrowheads. */
 .edgePath .path,
 .edgePath path,
 .flowchart-link,

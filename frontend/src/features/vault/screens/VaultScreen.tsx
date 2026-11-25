@@ -323,7 +323,7 @@ export function VaultScreen(): JSX.Element {
                   <div class="flex items-start justify-between gap-3 px-3 py-3">
                     <Stack gap={1} class="min-w-0 flex-1">
                       <Row gap={2} align="center">
-                        <Icon name="key" size={12} class="text-dim shrink-0" />
+                        <Icon name="key" size={12} class="text-mark shrink-0" />
                         <Text variant="label" tone="bright" class="truncate">
                           {entry.name}
                         </Text>

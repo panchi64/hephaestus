@@ -115,7 +115,7 @@ export function ChatRoomHeader(props: ChatRoomHeaderProps): JSX.Element {
         <Show when={props.workspaceHint()}>
           {(hint) => (
             <span class="flex min-w-0 items-center gap-2">
-              <Icon name="library" size={12} class="shrink-0 text-dim" />
+              <Icon name="library" size={12} class="shrink-0 text-mark" />
               <Text variant="micro" tone="dim" class="min-w-0 truncate">
                 {hint()}
               </Text>

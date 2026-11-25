@@ -45,7 +45,7 @@ export function CostColumns(props: {
                 class="flex w-full flex-col"
                 style={{ height: share(column.totalUsd) }}
               >
-                <span class="w-full flex-1 bg-dim" />
+                <span class="w-full flex-1 bg-mark" />
                 <Show when={column.primaryUsd !== undefined}>
                   <span
                     class="w-full bg-bright"

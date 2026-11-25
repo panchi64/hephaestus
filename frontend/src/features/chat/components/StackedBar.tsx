@@ -5,7 +5,7 @@ export interface BarSegment {
   key: string;
   /** Share of the bar's full width, 0–100. */
   share: number;
-  /** A background utility (`bg-dim` / `bg-text` / `bg-bright` / `bg-line`). */
+  /** A background utility (`bg-mark` / `bg-text` / `bg-bright` / `bg-line`). */
   fill: string;
 }
 

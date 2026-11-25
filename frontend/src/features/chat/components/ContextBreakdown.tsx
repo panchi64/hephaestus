@@ -169,7 +169,7 @@ function Bar(props: {
           <div
             aria-hidden="true"
             class={`absolute -top-0.5 h-2 w-px -translate-x-1/2 ${
-              mark().active ? "bg-bright" : "bg-dim"
+              mark().active ? "bg-bright" : "bg-mark"
             }`}
             style={{ left: `${mark().pct}%` }}
           />

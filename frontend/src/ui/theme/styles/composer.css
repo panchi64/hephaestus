@@ -32,7 +32,7 @@
   width: 7px;
   height: 7px;
   flex: none;
-  background: var(--text-dim);
+  background: var(--mark-dim);
 }
 .heph-composer-plate-end {
   margin-left: auto;
@@ -135,7 +135,6 @@
 }
 .heph-send kbd {
   font: inherit;
-  opacity: 0.6;
 }
 .heph-send:focus-visible {
   outline: 2px solid var(--accent-info);
@@ -229,7 +228,7 @@
   color: var(--text-bright);
 }
 .heph-status-recede .heph-status-cell:disabled {
-  color: var(--line-strong);
+  color: var(--mark-dim);
 }
 .heph-status-recede .heph-status-cell input {
   color: var(--text-bright);
