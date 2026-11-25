@@ -75,6 +75,13 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         description: "Whether the agent's web tools are suspended",
         keywords: ["network", "connectivity", "air-gapped", "web"],
       },
+      {
+        id: "keyboard",
+        label: "Keyboard",
+        icon: "terminal",
+        description: "Every keyboard shortcut, by where it applies",
+        keywords: ["shortcut", "hotkey", "keys", "chord", "keybinding"],
+      },
     ],
   },
   {

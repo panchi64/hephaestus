@@ -10,6 +10,10 @@ export function RailFrame(props: {
   brandHref?: string;
   /** The dim id beside the wordmark. */
   assetId: AssetId;
+  /** A control at the trailing end of the brand row (the app rail's collapse toggle). */
+  brandEnd?: JSX.Element;
+  /** Folds the column to its icon strip: the brand row shows `brandEnd` alone. */
+  collapsed?: boolean;
   children: JSX.Element;
   footer?: JSX.Element;
 }): JSX.Element {
@@ -22,19 +26,32 @@ export function RailFrame(props: {
     </>
   );
   return (
-    <nav class="heph-rail heph-rail-glass flex h-full min-h-0 flex-col">
-      <div class="sticky top-0 z-30">
-        {/* The wordmark in the machine's voice, wide-tracked, with the workspace id
-            dim beside it. It stacks under the brand at the rail's narrowest. */}
-        <Show
-          when={props.brandHref}
-          fallback={<div class="heph-rail-brand">{brand()}</div>}
-        >
-          {(href) => (
-            <a href={href()} class="heph-rail-brand hover:bg-raised">
-              {brand()}
-            </a>
-          )}
+    <nav
+      class="heph-rail heph-rail-glass flex h-full min-h-0 flex-col"
+      data-collapsed={props.collapsed ? "" : undefined}
+    >
+      <div class="sticky top-0 z-30 flex items-center">
+        <Show when={!props.collapsed}>
+          {/* The wordmark in the machine's voice, wide-tracked, with the workspace id
+              dim beside it. It stacks under the brand at the rail's narrowest. */}
+          <Show
+            when={props.brandHref}
+            fallback={
+              <div class="heph-rail-brand min-w-0 flex-1">{brand()}</div>
+            }
+          >
+            {(href) => (
+              <a
+                href={href()}
+                class="heph-rail-brand min-w-0 flex-1 hover:bg-raised"
+              >
+                {brand()}
+              </a>
+            )}
+          </Show>
+        </Show>
+        <Show when={props.brandEnd}>
+          <div class={props.collapsed ? "p-2" : "pr-1"}>{props.brandEnd}</div>
         </Show>
       </div>
       {props.children}

@@ -131,6 +131,14 @@
   background: var(--surface-raised);
   color: var(--text-bright);
 }
+/* The folded rail's row: the glyph alone in a 32px square, with every state above. */
+.heph-rail-row[data-compact] {
+  grid-template-columns: auto;
+  place-content: center;
+  width: calc(var(--space-1) * 8);
+  height: calc(var(--space-1) * 8);
+  padding: 0;
+}
 /* The console's selection edge: a 2px bright inset bar on the leading side (`-b`:
    under the cell, for a tab), which costs no layout. Paired with a raised fill by
    whoever wears it. */

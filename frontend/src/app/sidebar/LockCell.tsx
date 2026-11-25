@@ -1,5 +1,5 @@
 import { Show, type JSX } from "solid-js";
-import { Frames, Icon, StatusCell, toast } from "~/ui";
+import { Frames, Icon, RailIconButton, StatusCell, toast } from "~/ui";
 import { createInFlight } from "~/lib/inFlight";
 import { useSession } from "~/lib/stores/session";
 
@@ -8,7 +8,7 @@ import { useSession } from "~/lib/stores/session";
  *  The call is a round trip, so the cell shows a throbber across it, and a failure is
  *  said out loud: "it didn't lock" is the one outcome no calm-looking screen may hide.
  *  It has no keyboard shortcut, on purpose: ending the session is never a chord away. */
-export function LockCell(): JSX.Element {
+export function LockCell(props: { variant?: "cell" | "square" }): JSX.Element {
   const session = useSession();
   const locking = createInFlight<"lock">();
   const onLock = (): void => {
@@ -27,18 +27,30 @@ export function LockCell(): JSX.Element {
     });
   };
   return (
-    <StatusCell
-      disabled={locking.has("lock")}
-      onClick={onLock}
-      class="border-l border-line px-3"
+    <Show
+      when={props.variant === "square"}
+      fallback={
+        <StatusCell
+          disabled={locking.has("lock")}
+          onClick={onLock}
+          class="border-l border-line px-3"
+        >
+          <Show
+            when={locking.has("lock")}
+            fallback={<Icon name="lock" size={16} />}
+          >
+            <Frames />
+          </Show>
+          {locking.has("lock") ? "locking…" : "lock"}
+        </StatusCell>
+      }
     >
-      <Show
-        when={locking.has("lock")}
-        fallback={<Icon name="lock" size={16} />}
-      >
-        <Frames />
-      </Show>
-      {locking.has("lock") ? "locking…" : "lock"}
-    </StatusCell>
+      <RailIconButton
+        icon="lock"
+        label={locking.has("lock") ? "Locking…" : "Lock"}
+        disabled={locking.has("lock")}
+        onClick={onLock}
+      />
+    </Show>
   );
 }

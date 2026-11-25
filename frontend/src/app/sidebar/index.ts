@@ -1,4 +1,9 @@
 export { LockCell } from "./LockCell";
 export { RailFrame } from "./RailFrame";
 export { Sidebar } from "./Sidebar";
-export { clampWidth, useSidebarWidth } from "./useSidebarWidth";
+export {
+  clampWidth,
+  railCollapsed,
+  toggleRailCollapsed,
+  useSidebarWidth,
+} from "./useSidebarWidth";

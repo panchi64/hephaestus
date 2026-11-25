@@ -1,8 +1,16 @@
-import { createSignal, For, type JSX } from "solid-js";
+import { createSignal, For, Show, type JSX } from "solid-js";
 import { useLocation } from "@solidjs/router";
 import { pluginEnabled } from "~/lib/stores/builtinPlugins";
 import { pluginOfHref } from "~/plugins/registry";
-import { ASSET_IDS, Icon, ListRow, StatusBar, StatusCell, Tooltip } from "~/ui";
+import {
+  ASSET_IDS,
+  Icon,
+  ListRow,
+  RailIconButton,
+  StatusBar,
+  StatusCell,
+  Tooltip,
+} from "~/ui";
 import { useSettingsRoute } from "~/app/settings-dialog";
 import { RecentsRail } from "~/features/chat/components/RecentsRail";
 import {
@@ -12,11 +20,19 @@ import {
   type NavArea,
   type NavItem,
 } from "../nav";
+import { NotificationBell } from "../notifications/NotificationBell";
+import { PluginLauncher } from "../plugin-windows";
 import { AreaSection } from "./AreaSection";
 import { LockCell } from "./LockCell";
 import { navMeta } from "./navMeta";
+import { OfflineCell } from "./OfflineCell";
 import { ProjectSwitcher } from "./ProjectSwitcher";
 import { RailFrame } from "./RailFrame";
+import {
+  railCollapsed,
+  setRailCollapsed,
+  toggleRailCollapsed,
+} from "./useSidebarWidth";
 
 /** A destination kept outside the one area. */
 function PinRow(props: { item: NavItem; active: boolean }): JSX.Element {
@@ -43,7 +59,10 @@ function PinRow(props: { item: NavItem; active: boolean }): JSX.Element {
  *  footer. Configuration lives in the settings dialog, not here.
  *
  *  COMMS sits in the footer because mail and a calendar are things you check, not the
- *  thing you are doing. It is collapsed unless the route is inside it. */
+ *  thing you are doing. It is collapsed unless the route is inside it.
+ *
+ *  Folded, the same rail is a 48px strip: the threads worth a glance as their state
+ *  squares, and every destination as an icon. */
 export function Sidebar(): JSX.Element {
   const location = useLocation();
   const settings = useSettingsRoute();
@@ -65,55 +84,109 @@ export function Sidebar(): JSX.Element {
   const commsOpen = (): boolean =>
     commsOverride() ?? activeArea()?.id === comms().id;
 
+  const destinations = (): NavItem[] => [
+    ...railRows("footer"),
+    ...comms().items,
+  ];
+
   return (
     <RailFrame
       brandHref="/"
       assetId={ASSET_IDS.workspaceRail}
+      collapsed={railCollapsed()}
+      brandEnd={
+        <RailIconButton
+          icon="panel-right"
+          flip
+          label={railCollapsed() ? "Expand the rail" : "Collapse the rail"}
+          aria-expanded={!railCollapsed()}
+          onClick={toggleRailCollapsed}
+        />
+      }
       footer={
-        <>
-          {/* The corpus and the compare bench sit here for the same reason as COMMS:
-              above the threads they would compete with chat for the top of the rail. */}
-          <For each={railRows("footer")}>
-            {(item) => <PinRow item={item} active={isActive(item.href)} />}
-          </For>
+        <Show
+          when={railCollapsed()}
+          fallback={
+            <>
+              {/* The corpus and the compare bench sit here for the same reason as COMMS:
+                  above the threads they would compete with chat for the top of the rail. */}
+              <For each={railRows("footer")}>
+                {(item) => <PinRow item={item} active={isActive(item.href)} />}
+              </For>
 
-          <AreaSection
-            area={comms()}
-            active={activeArea()?.id === comms().id}
-            open={commsOpen}
-            onToggle={() => setCommsOverride(!commsOpen())}
-          />
+              <AreaSection
+                area={comms()}
+                active={activeArea()?.id === comms().id}
+                open={commsOpen}
+                onToggle={() => setCommsOverride(!commsOpen())}
+              />
 
-          {/* The two things you do *to* the workspace rather than in it. Settings
-              opens a dialog and changes no route, so it is a button, not a
-              destination row. */}
-          <StatusBar
-            variant="recede"
-            start={
-              <Tooltip
-                delay={1000}
-                side="right"
-                label="Preferences, connections, and the state of the machine"
-                class="flex flex-1"
-              >
-                <StatusCell
-                  active={settings.open()}
-                  onClick={() => settings.show()}
-                  class="flex-1 px-3"
-                >
-                  <Icon name="settings" size={16} />
-                  settings
-                </StatusCell>
-              </Tooltip>
-            }
-            end={<LockCell />}
-          />
-        </>
+              {/* What you do *to* the workspace rather than in it. Settings opens a
+                  dialog and changes no route, so it is a button, not a destination row. */}
+              <StatusBar
+                variant="recede"
+                start={
+                  <Tooltip
+                    delay={1000}
+                    side="right"
+                    label="Preferences, connections, and the state of the machine"
+                    class="flex flex-1"
+                  >
+                    <StatusCell
+                      active={settings.open()}
+                      onClick={() => settings.show()}
+                      class="flex-1 px-3"
+                    >
+                      <Icon name="settings" size={16} />
+                      settings
+                    </StatusCell>
+                  </Tooltip>
+                }
+                end={
+                  <>
+                    <OfflineCell variant="cell" />
+                    <PluginLauncher variant="cell" />
+                    <NotificationBell variant="cell" />
+                    <LockCell />
+                  </>
+                }
+              />
+            </>
+          }
+        >
+          <div class="flex flex-col items-center gap-0.5 p-2">
+            <For each={destinations()}>
+              {(item) => (
+                <RailIconButton
+                  icon={item.icon}
+                  label={item.label}
+                  href={item.href}
+                  active={isActive(item.href)}
+                />
+              )}
+            </For>
+            <OfflineCell variant="square" />
+            <PluginLauncher variant="square" />
+            <NotificationBell variant="square" />
+            <RailIconButton
+              icon="settings"
+              label="Settings"
+              active={settings.open()}
+              onClick={() => settings.show()}
+            />
+            <LockCell variant="square" />
+          </div>
+        </Show>
       }
     >
       {/* Mounted on every route, not only `/chat`, so the conversation list stays put
-          while you look at anything else. */}
-      <RecentsRail filter={<ProjectSwitcher />} />
+          while you look at anything else. One instance in both shapes: its polling,
+          key bindings and private-lock handling must not stop when the rail folds. */}
+      <RecentsRail
+        filter={<ProjectSwitcher />}
+        collapsed={railCollapsed()}
+        onExpand={() => setRailCollapsed(false)}
+      />
     </RailFrame>
   );
 }

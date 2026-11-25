@@ -86,9 +86,10 @@ function handleKeydown(e: KeyboardEvent): void {
   // engines give.
   if (e.isComposing || e.keyCode === 229) return;
   const combos = combosFor(e, isMac());
-  // A combo with no "+" carries no modifier — ignored while typing.
-  const isModifierless = !combos[0].includes("+");
-  if (isModifierless && isEditableTarget(e.target)) return;
+  // Without ⌘, Ctrl or Alt the key types a character (Shift only picks which one), so
+  // it is ignored while typing.
+  const typesText = !e.metaKey && !e.ctrlKey && !e.altKey;
+  if (typesText && isEditableTarget(e.target)) return;
 
   for (const entry of registry) {
     for (const binding of entry.bindings()) {
