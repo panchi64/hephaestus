@@ -1,22 +1,15 @@
-"""Eval gating + live fixtures.
+"""Bench gating and live fixtures.
 
-Registers the ``live_models`` marker and **auto-skips every test in this directory
-unless all six ``HEPH_EVAL_*`` env vars are set** (or the names a module lists in its own
-``REQUIRED_ENV``), so the default ``uv run pytest``
-(no creds) never runs these and stays green. Provides the live embedder + chat
-model fixtures, and a load-bearing **preflight** that does one real
-``embed(["probe"])`` and asserts a non-empty vector of positive dim.
+Every test here is skipped unless all six ``HEPH_EVAL_*`` names are set (or the names a
+module lists in its own ``REQUIRED_ENV``), in the environment or in ``evals/.env``.
 
-Why the preflight is load-bearing: nothing in the stack validates that the
-``embedding`` role points at a real embeddings model — a wrong/missing endpoint
-degrades to keyword-only recall *silently*. Without this gate, a degraded
-keyword-only run could be mistaken for the embeddings' true quality. The preflight
-makes that failure loud (a hard error) instead of a quietly-wrong number.
+The preflight makes one real embed call before any measurement. A wrong or missing
+embedding endpoint degrades recall to keyword-only silently, and without the preflight
+that run would be read as the embeddings' true quality.
 """
 
 from __future__ import annotations
 
-import os
 import tempfile
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -25,7 +18,8 @@ import pytest
 
 from core.db import init_db, make_engine
 from core.vault import Vault
-from evals.live import EnvEmbedder, build_chat_model, missing_env
+from evals.bench.live import EnvEmbedder, build_chat_model, missing_env
+from evals.drive.keys import provider_key
 from services.conversation_search import ConversationSearch
 from services.conversations import ConversationStore
 from services.memory import MemoryStore
@@ -61,7 +55,7 @@ def _absent_for(item: pytest.Item) -> list[str]:
     names = as_list(own)
     if names is None:
         return missing_env()
-    return [name for name in names if isinstance(name, str) and not os.environ.get(name)]
+    return [name for name in names if isinstance(name, str) and not provider_key(name)]
 
 
 @pytest.fixture

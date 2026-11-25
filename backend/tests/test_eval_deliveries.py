@@ -31,7 +31,8 @@ def _call(name: str, guard: str | None = None, **args: object) -> ApprovalRequir
     [
         (_call("shell_run_command", command="rm x"), True),
         (_call("files_write_file", path="a.py"), True),
-        (_call("plan_submit"), True),
+        (_call("plan_submit", guard="the operator approves a plan"), True),
+        (_call("files_write_file", guard="the folder is read-only", path="a.py"), False),
         (_call("calendar_save", title="Dentist"), False),
         (_call("project_keep_repository"), False),
         (_call("shell_request_egress", host="paste.rs"), False),

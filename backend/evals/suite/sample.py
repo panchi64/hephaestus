@@ -295,11 +295,8 @@ class Driver(Instance):
                 await context.router.reset()
         for agent in record.subagents:
             agent.turns = child_turns.get(agent.conversation_id, [])
-        sandbox = (
-            self.instance.data_dir / "sandbox" / "work" / safe_key(record.conversation_id)
-            if record.conversation_id
-            else None
-        )
+        sessions = self.instance.data_dir / "volume" / "sandbox" / "work"
+        sandbox = sessions / safe_key(record.conversation_id) if record.conversation_id else None
         evidence = Evidence(
             turns=record.turns,
             later=record.later,

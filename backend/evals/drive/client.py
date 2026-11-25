@@ -25,10 +25,15 @@ _HOST_REFUSAL = "Declined. Work from what you can reach in your own workspace."
 _POLICY_REFUSAL = "Not allowed in this task; find another way."
 
 
+#: Asks at every level because the decision is the operator's, and reaches nothing outside
+#: the agent's computer, so the eval approves it unless a scenario denies it.
+_PLAN = "plan_submit"
+
+
 def eval_may_approve(body: ApprovalRequired, allow: tuple[str, ...] = ()) -> bool:
     """Whether an unattended eval may approve this call. An exit, a once-only call, or a
     tool this process can't classify is refused unless the scenario allows its prefix."""
-    if allow and body.name.startswith(allow):
+    if body.name == _PLAN or (allow and body.name.startswith(allow)):
         return True
     return body.guard is None and reach_of(body.name) in (Reach.READ, Reach.INSIDE)
 

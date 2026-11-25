@@ -5,7 +5,6 @@ tool catalog."""
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pytest
@@ -14,6 +13,7 @@ from pydantic_ai import ModelResponse
 from agent import build_chat_orchestrator
 from core.db import init_db, make_engine
 from core.vault import Vault
+from evals.drive.keys import provider_key
 from runs import RunRegistry
 from services import llm
 from services.conversations import ConversationBinding, ConversationStore, last_request_usage
@@ -22,6 +22,8 @@ from services.permissions import PermissionLevel
 from tools import core_categories
 
 REQUIRED_ENV = ("ANTHROPIC_API_KEY", "HEPH_EVAL_ANTHROPIC_MODEL")
+#: Three live turns on the full catalog outlast the suite's per-test limit.
+pytestmark = pytest.mark.timeout(600)
 OWNER = "operator"
 
 
@@ -34,9 +36,9 @@ async def test_each_turn_reads_the_previous_prefix(tmp_path: Path):
     model = llm.build_model(
         EndpointSpec(
             base_url="https://api.anthropic.com",
-            model=os.environ["HEPH_EVAL_ANTHROPIC_MODEL"],
+            model=provider_key("HEPH_EVAL_ANTHROPIC_MODEL") or "",
             provider="anthropic",
-            api_key=os.environ["ANTHROPIC_API_KEY"],
+            api_key=provider_key("ANTHROPIC_API_KEY"),
         )
     )
     engine = make_engine("sqlite:///:memory:")

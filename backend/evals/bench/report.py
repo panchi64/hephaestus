@@ -1,8 +1,8 @@
-"""``python -m evals.report`` — run both consumers' evals and write FINDINGS.md.
+"""``python -m evals.bench.report`` — run both consumers' benches and write FINDINGS.md.
 
-The written deliverable. Runs Part A (retrieval ablation) and Part B (end-to-end
-agent benefit) for both embedding consumers against the live env models, prints
-the metric tables, and writes ``backend/evals/FINDINGS.md`` with:
+Runs Part A (retrieval ablation) and Part B (end-to-end agent benefit) for both
+embedding consumers against the live env models, prints the metric tables, and writes
+``evals/bench/runs/FINDINGS.md`` with:
 
 - retrieval recall@k / MRR per variant + slice, per consumer,
 - trigger precision / recall,
@@ -12,7 +12,7 @@ the metric tables, and writes ``backend/evals/FINDINGS.md`` with:
 
 This entry point reuses the exact functions the tests assert on, so the report and
 the test suite can never drift. It requires the six ``HEPH_EVAL_*`` env vars; run it
-the same way as ``uv run pytest evals/ -m live_models``.
+the same way as ``uv run pytest evals/bench -n0``.
 """
 
 from __future__ import annotations
@@ -28,9 +28,9 @@ from pydantic_ai.models import Model
 from core.container import ServiceContainer
 from core.db import init_db, make_engine
 from core.vault import Vault
-from evals.dataset import conversation_corpus, memory_corpus
-from evals.live import EnvEmbedder, build_chat_model, missing_env
-from evals.test_endtoend import (
+from evals.bench.dataset import conversation_corpus, memory_corpus
+from evals.bench.live import EnvEmbedder, build_chat_model, missing_env
+from evals.bench.test_endtoend import (
     CONVERSATION_RETRIEVAL_TOOL,
     MEMORY_RETRIEVAL_TOOL,
     ConsumerScores,
@@ -39,7 +39,7 @@ from evals.test_endtoend import (
     seed_conversations,
     seed_memory,
 )
-from evals.test_retrieval import (
+from evals.bench.test_retrieval import (
     conversation_hybrid,
     conversation_texts,
     memory_hybrid,
@@ -54,7 +54,9 @@ from services.memory_files import MemoryFolder
 from tools.platform import platform_toolset
 
 OWNER = "operator"
-FINDINGS = Path(__file__).with_name("FINDINGS.md")
+#: Under the ignored ``runs/``: the numbers come from whichever models the operator pointed
+#: the bench at.
+FINDINGS = Path(__file__).with_name("runs") / "FINDINGS.md"
 
 
 async def _unlocked_vault() -> Vault:
@@ -229,8 +231,8 @@ def _render(results: dict[str, tuple[Ablation, ConsumerScores]]) -> str:
     lines = [
         "# Embeddings eval findings",
         "",
-        f"Generated {now} by `python -m evals.report` against the live `HEPH_EVAL_*` "
-        + "models, over synthetic corpora (`evals/dataset.py`).",
+        f"Generated {now} by `python -m evals.bench.report` against the live `HEPH_EVAL_*` "
+        + "models, over synthetic corpora (`evals/bench/dataset.py`).",
         "",
         "Three failure points are scored per consumer: **trigger** (does the agent "
         + "call retrieval?), **retrieval** (do the embeddings beat keyword?), and "
@@ -264,6 +266,7 @@ async def _main() -> int:
     }
 
     report = _render(results)
+    FINDINGS.parent.mkdir(exist_ok=True)
     _ = FINDINGS.write_text(report)
     print(report)
     print(f"\nWrote {FINDINGS}")

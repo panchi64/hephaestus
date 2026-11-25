@@ -1,4 +1,4 @@
-"""The harness suite's checks and the timeline they read — offline, on synthetic evidence."""
+"""The eval suite's checks and the timeline they read — offline, on synthetic evidence."""
 
 from __future__ import annotations
 

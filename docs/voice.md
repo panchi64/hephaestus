@@ -388,24 +388,24 @@ The interface's own copy follows `design-system.md`, but it names the forge's ca
 5. Render it (`cd backend && uv run python -m devkit.prompts <target>`, or `list` for the targets) and read the whole thing as the model will see it.
 6. If it changes how an agent sounds, add or update a calibration sample in §13.
 7. Measure it:
-   - Run `cd backend && uv run python -m evals.voice.collect --models <model>` against the dev instance.
-   - Add `--provider anthropic` to run a Claude model, keyed from `backend/evals/voice/.env`. Start the dev instance with `HEPHAESTUS_ANTHROPIC_CACHE_TTL=5m` first; each run writes its cost breakdown to `cost.md`.
+   - Run `cd backend && uv run python -m evals.suite.run --models <model>` against the dev instance (`docs/dev-instance.md`). `--area chat rapport` keeps it to the conversational scenarios when only the voice changed.
+   - Add `--provider anthropic` to run a Claude model, keyed from `backend/evals/.env`. Start the dev instance with `HEPHAESTUS_ANTHROPIC_CACHE_TTL=5m` first; each run writes its cost breakdown to `cost.md`.
    - Add `--profile lived-in` to check the voice holds with a full workspace around it.
-   - Grade the run with the two-pass flow in `backend/evals/voice/GRADING.md`.
-   - Run `evals.voice.compare` against the last graded run, and `evals.voice.history` for the trend.
+   - Grade the run with the two-pass flow in `backend/evals/suite/GRADING.md`.
+   - Read the scorecard's Voice score, in conversation and while working, against the baseline's. `evals.suite.compare` sets two runs side by side, and `evals.suite.history` shows the trend.
 
 ## 16. Fixing a behavior
 
 An eval or the operator shows a model doing the wrong thing. A sentence that forbids that one thing fixes the instance and leaves the class: the next variant slips past it, and the prompt grows a rule nobody can trace. Fix it at the reasoning instead:
 
 1. **Name the class.** State the failure without the scenario's specifics: not "ran no task list for docstrings, tests and a report" but "didn't make multi-part work visible while the operator waited".
-2. **Name the need it fails.** Which §7 question would have led the model right? Every behavior issue the harness files carries this as `principle`, and the reasoning the model skipped as `gap` (`backend/evals/harness/GRADING.md`).
+2. **Name the need it fails.** Which §7 question would have led the model right? Every behavior issue the eval suite files carries this as `principle`, and the reasoning the model skipped as `gap` (`backend/evals/suite/GRADING.md`).
 3. **Find why the principle didn't fire.** Usually its reason is missing (the model knew the rule but not what it protects), its threshold is stated as a count rather than as the need ("three or more steps" against "work the operator waits through"), or another sentence pulls the other way. Read the rendered prompt (§15) for the conflict.
 4. **Strengthen the principle**, in its own words and in its illustrations. Delete any narrow rule it now covers rather than keeping both.
 5. **Check recurrence.** A behavior issue that comes back after a fix is filed against the original entry (`recurs`), which reopens as `regressed`. What the regression earns depends on what the fix was:
    - After a principle-only fix, it earns a boundary: a hard line in the principle's own block, with its reason, registered as `earned` with the backlog ids as `evidence`. The principle pulled the right way and the model still crossed; a threshold it can't argue past is the next lever.
    - After a boundary, prose is the wrong lever. The next fix is a mechanism: a tool's affordance, a judge, a check. More emphasis on the same sentence is not a fix.
-6. **Settle a contested boundary by trial, not argument.** Write a variant that removes or adds it (`backend/evals/harness/variants/`) and run the scenarios that exercise it with `--arms base <variant>`; `evals.harness.compare` reads the arms side by side. A boundary that changes nothing goes, and the fix moves to a mechanism. Wording can't reach a decision the model makes before any result arrives (calls issued in parallel), or a fact the platform withholds (a stopped turn's calls): the 2026-11-02 trial found all three restored boundaries inert for those reasons.
+6. **Settle a contested boundary by trial, not argument.** Write a variant that removes or adds it (a `<name>.toml` in `backend/evals/suite/variants/`, in the form `variants.py` documents) and run the scenarios that exercise it with `--arms base <variant>`; `evals.suite.compare` reads the arms side by side. A boundary that changes nothing goes, and the fix moves to a mechanism. Wording can't reach a decision the model makes before any result arrives (calls issued in parallel), or a fact the platform withholds (a stopped turn's calls): the 2026-11-02 trial found all three restored boundaries inert for those reasons.
 
 ### The register
 

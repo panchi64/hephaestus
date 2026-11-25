@@ -315,7 +315,7 @@ async def main(argv: list[str]) -> int:
             live.watch(watched)
             if profile:
                 print(f"Applying the {profile.name} profile …", flush=True)
-                await apply_profile(driver.http, instance.data_dir, profile, applied)
+                await apply_profile(driver.http, instance.root, profile, applied)
             missing = await unavailable(driver, stub=live.stub)
             for letter, (model, arm) in letters.items():
                 print(f"→ run {letter}", flush=True)

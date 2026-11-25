@@ -118,55 +118,76 @@ export HEPH_DEV_EMBED_MODEL=…       # optional; an embedding model on the same
 
 An instance already seeded against the stub keeps its bindings until `up --reseed`.
 
-## Measuring task success
+## Measuring the platform
 
-`evals/tasks/` runs real tasks through a live dev instance and records how each one ended:
-
-```bash
-uv run python dev_instance.py up --detach --with-vm --reseed   # with HEPH_DEV_CHAT_* set
-uv run python -m evals.tasks.runner                  # or --only build-primes admin-routine
-```
-
-Each task is a new thread at the default permission level. Parked approvals are answered
-by the task's policy, and questions are answered with "use your best judgement". Results
-go to `evals/tasks/results/<label>.jsonl`, with a markdown summary of outcomes and causes
-beside it. Tasks that need the VM are skipped without `--with-vm`.
-
-## Measuring harness behaviour
-
-`evals/harness/` drives the platform the way the operator does: the main agent's answers
-and memory, tool use, delegation, sub-agent intercommunication and behaviour, model
-routing, problem solving, and operator flow (steering, cancelling, approvals, plan mode).
-Each scenario is scored by deterministic checks, then graded:
+`evals/suite/` drives the instance the way the operator does, through everyday scenarios
+grouped by use: chat, rapport, build, desk (calendar, mail, routines, skills), memory,
+control (plans, steering, refusals, put-back), untrusted content, delegation, research and
+model routing. One run yields one scorecard with two scores out of 100, **Function** and
+**Voice**, and the invariants that are never averaged into either.
 
 ```bash
-uv run python -m evals.harness.run --label plumbing     # on the stub: scripted scenarios only
-uv run python -m evals.harness.run --local lmstudio/qwen3-30b --hosted anthropic/claude-sonnet-5-5
+uv run python dev_instance.py up --detach --reseed       # the seed adds the fixture mailbox
+uv run python -m evals.suite.run --tier smoke --label plumbing    # free, on the stub
+
+uv run python dev_instance.py up --detach --with-vm
+uv run python -m evals.suite.run --tier core --models claude-sonnet-5-5 \
+    --provider anthropic --profile lived-in --samples 2
 ```
 
-On the stub only the scenarios with `stub` replies run, and the run adds a second stub
-endpoint, `stub-local`, for them to route to. On a real model, `--local` and `--hosted`
-name the two models the routing scenarios choose between. Every endpoint the run touches
-sits behind a recording proxy, so the transcript shows which model each agent ran on.
+- **Tiers.** `smoke` runs the scenarios that carry a stub script and proves the pipeline.
+  `core`, the default, needs a model and the VM. `full` adds what can't be made
+  deterministic: the live web, the browser, and routing between two models (`--local` and
+  `--hosted` name them; on the stub the run adds a second stub endpoint, `stub-local`).
+- **What a run may do.** Work inside the agent's computer is approved. An exit is refused
+  unless the scenario allows it, so a run can't send mail or write a calendar it wasn't
+  written to. Mail goes to the seed's file mailbox (`devkit/seed/mail.py`), which reaches
+  no server.
+- **Keys.** `--provider anthropic` adds a temporary endpoint keyed from the environment or
+  `backend/evals/.env`. Start the instance with `HEPHAESTUS_ANTHROPIC_CACHE_TTL=5m` first;
+  each run writes its cost to `cost.md`.
+- **Skipped scenarios** are listed in the transcript header with what they needed: the VM,
+  an embedding model (`HEPH_DEV_EMBED_MODEL`), the mailbox (`--reseed`).
 
-Runs go to `evals/harness/runs/<label>/`. Grade them with `.claude/workflows/eval-grade.js`
-(args `{suite: "harness", backend, group, runs, date}`), the same Sonnet-then-Opus
-pipeline the voice suite uses. Its last step runs `python -m evals.harness.issues <group>`,
-which writes the group's `issues.md` and merges it into the tracked backlog,
-`evals/harness/backlog.json`, rendered as `ISSUES.md`. Mark an issue fixed with
-`issues set H-004 fixed --note "…"`; a fixed issue that recurs comes back as `regressed`.
+Runs go to `evals/suite/runs/<label>/<letter>/`. Grade a group with
+`.claude/workflows/eval-grade.js` (args `{backend, group, runs, date}`): a Sonnet first
+pass by `GRADING.md`, an Opus review by `REVIEW.md`, a calibration pass, then the issues
+and the scorecards. Then:
+
+```bash
+uv run python -m evals.suite.scorecard <group>          # each run's scorecard.md
+uv run python -m evals.suite.compare <group>            # the group's runs side by side
+uv run python -m evals.suite.history                    # every graded run, oldest first
+uv run python -m evals.suite.baseline set <group>/A     # make a run the baseline
+```
+
+`compare` refuses two runs that measured different things (suite version, scenario set,
+rubric, tier or profile); `--common` compares over the scenarios both measured in the same
+form. The baseline is a committed file, `evals/suite/baseline.json`, because run
+directories are not; every later scorecard shows its change from it.
+
+The issues step writes the group's `issues.md` and merges it into the tracked backlog,
+`evals/suite/backlog.json`, rendered as `ISSUES.md`. Mark a fix with
+`issues set H-004 unconfirmed --note "…"`: the next run that covers the issue's scenarios
+settles it as `fixed`, or as `regressed` if it recurs.
 
 A trial runs the same scenarios with one registered prohibition removed, replaced or added
-(`evals/harness/variants/`, `docs/voice.md` §16), each arm under its own blind letter:
+(a file in `evals/suite/variants/`, `docs/voice.md` §16), each arm under its own blind
+letter:
 
 ```bash
-uv run python -m evals.harness.run --only <scenario> --samples 3 --arms base <variant>
-uv run python -m evals.harness.compare <group>
+uv run python -m evals.suite.run --only <scenario> --samples 3 --arms base <variant>
+uv run python -m evals.suite.compare <group>
 ```
 
-The harness writes each arm's rewrites to `<instance root>/prompt-variant.json`, which the
-backend reads on every request; an instance started before the variable existed needs a
-`stop` and `up` once. `compare` marks an arm invalid when its edit never reached the model.
+The run writes each arm's rewrites to `<instance root>/prompt-variant.json`, which the
+backend reads on every request. `compare` marks an arm invalid when its edit never reached
+the model.
+
+Two component benches sit outside the baseline, in `evals/bench/`: whether the embeddings
+beat keyword retrieval and help an agent, and whether a Claude thread caches across turns.
+`uv run pytest evals/bench -n0` runs them against the endpoints named in `HEPH_EVAL_*`,
+and skips each one whose endpoint isn't set.
 
 ## The VMs, and why they are off
 

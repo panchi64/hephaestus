@@ -1,27 +1,14 @@
-"""Env-backed live handles — a real embedder and a real chat model, no registry/DB.
+"""A real embedder and a real chat model, built from the environment.
 
-The model registry stores endpoints encrypted under ``data/`` (off limits to this
-suite), so the evals do **not** read the operator's registry. Instead they build
-their handles directly from eval-only env vars, fully decoupled from ``data/``:
+The operator's registry is sealed under ``data/``, which the benches never read, so the
+handles come from bench-only names instead:
 
 - ``HEPH_EVAL_EMBED_BASE_URL`` / ``HEPH_EVAL_EMBED_MODEL`` / ``HEPH_EVAL_EMBED_KEY``
 - ``HEPH_EVAL_CHAT_BASE_URL`` / ``HEPH_EVAL_CHAT_MODEL`` / ``HEPH_EVAL_CHAT_KEY``
 
-``EnvEmbedder`` satisfies the :class:`~services.embeddings.Embedder` protocol and
-calls the exact same OpenAI-compatible ``/embeddings`` path as
-``RegistryEmbedder.embed`` — the retrieval quality under test lives in
-``memory._rank`` + ``services.ranking``, which is identical regardless of which
-embedder object feeds it, so this thin adapter is faithful and avoids the DB.
-
-``build_chat_model`` constructs a single Pydantic AI model from an env
-:class:`~services.llm.EndpointSpec` via ``services.llm.build_model`` (the same
-builder the registry uses), passed as the ``model=`` override to
-``build_chat_orchestrator``.
-
-Note: ``services/embeddings.py`` imports ``ModelRegistry`` at module top today.
-We import only the protocol/dataclass (``Embedder``, ``EmbeddingBatch``) from it,
-which resolves regardless of whether that import is later moved under
-``TYPE_CHECKING``.
+``EnvEmbedder`` makes the same ``/embeddings`` call as ``RegistryEmbedder``; the ranking
+under test (``services.ranking``) is the same whichever embedder feeds it.
+``build_chat_model`` uses ``services.llm.build_model``, the registry's own builder.
 """
 
 from __future__ import annotations

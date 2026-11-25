@@ -21,15 +21,19 @@ regress below sparse (the keyword path still carries exact ids/codes).
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
-from evals.dataset import Corpus, RetrievalQuery, conversation_corpus, memory_corpus
-from evals.live import EnvEmbedder
+from evals.bench.dataset import Corpus, RetrievalQuery, conversation_corpus, memory_corpus
+from evals.bench.live import EMBED_ENV, EnvEmbedder
 from services import ranking
 from services.conversation_search import ConversationSearch
 from services.conversations import ConversationStore
 from services.memory import MemoryStore
 
 OWNER = "operator"
+#: No chat model is called here, so the embedding endpoint alone gates it.
+REQUIRED_ENV = EMBED_ENV
+pytestmark = pytest.mark.timeout(600)
 
 
 # --- ranking variants (all over the one embedded set, via services.ranking) ----

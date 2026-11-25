@@ -1,27 +1,15 @@
-"""Part B — end-to-end agent benefit, capability-on vs -off, for both consumers.
+"""Part B: whether an agent benefits, with the capability on against off.
 
-The truest "does the LLM actually benefit?" signal. For each consumer we seed its
-corpus into a live-embedder store, then run every question through a real agent
-turn twice:
+Each consumer's corpus is seeded into a live-embedder store, and every question runs
+through a real agent turn twice: once with the consumer's toolset, once without it.
+Scored three ways per consumer:
 
-- **capability-on** — ``build_chat_orchestrator(q, model=chat, categories={the
-  consumer's toolset}, capabilities=ServiceContainer.of(...))``,
-- **capability-off** — the same turn with the consumer omitted (the baseline).
-
-Each turn is submitted via ``RunRegistry().submit(...)`` + ``await run.wait()``;
-its event stream is read with ``run.stream.replay()`` to (a) detect whether the
-retrieval tool fired (``platform_search``, from the
-``tool.*`` events) and (b) capture the final answer text. Scored three ways per
-consumer:
-
-- **trigger precision/recall** — fired on should-trigger Qs, silent on controls,
-- **grounding (deterministic)** — the on-answer contains the gold fact, the off
-  one does not (the anchor),
-- **grounding (judged)** — a small-rubric judge on the utility model (or the live
-  chat model) scores the on/off pair; the deterministic check anchors the judge.
-
-The assertions: high trigger precision/recall, and capability-on materially
-outscores capability-off on should-trigger questions.
+- **trigger**: ``platform_search`` fired on the questions that need it and stayed silent
+  on the controls;
+- **grounding, deterministic**: the on-answer contains the gold fact and the off one
+  does not;
+- **grounding, judged**: a rubric judge on the live chat model scores the pair, anchored
+  by the deterministic check.
 """
 
 from __future__ import annotations
@@ -31,6 +19,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+import pytest
 from pydantic_ai import ModelRequest, ModelResponse, TextPart, UserPromptPart
 from pydantic_ai.models import Model
 from pydantic_ai.toolsets import AbstractToolset
@@ -39,14 +28,14 @@ from agent import build_chat_orchestrator
 from core.container import ServiceContainer
 from core.db import init_db, make_engine
 from core.vault import Vault
-from evals.dataset import (
+from evals.bench.dataset import (
     Corpus,
     EndToEndQuestion,
     conversation_corpus,
     memory_corpus,
 )
-from evals.judge import judge_answer
-from evals.live import EnvEmbedder
+from evals.bench.judge import judge_answer
+from evals.bench.live import EnvEmbedder
 from runs import RunRegistry, RunStatus
 from runs.events import AnswerDelta, ToolStarted
 from services.conversation_search import ConversationSearch
@@ -66,6 +55,8 @@ from tools.deps import RunDeps
 from tools.platform import platform_toolset
 
 OWNER = "operator"
+#: Twenty agent turns and their judge calls outlast the suite's per-test limit.
+pytestmark = pytest.mark.timeout(1800)
 
 # The namespaced retrieval tool each consumer's category exposes (the category name
 # prefixes the tool, per tools/toolsets.py). Memory is files the agent can also grep; the
@@ -265,7 +256,7 @@ def platform_over(source: SourceAdapter, embedder: Embedder) -> CorpusIndex:
     vault = Vault(Path(tempfile.mkdtemp()) / "keyfile.json")
     chunks = CorpusChunkStore(engine, vault, embedder)
     folder = FolderAdapter(engine, chunks, vault.unlocked_event)
-    index = CorpusIndex(embedder, ModelRegistry.__new__(ModelRegistry), chunks, folder)
+    index = CorpusIndex(embedder, ModelRegistry(engine, vault), chunks, folder)
     index.register(source)
     return index
 

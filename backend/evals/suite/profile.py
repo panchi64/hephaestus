@@ -89,9 +89,7 @@ async def _create(http: httpx.AsyncClient, path: str, body: dict[str, object]) -
     return _Created.model_validate_json(response.content).id
 
 
-async def apply(
-    http: httpx.AsyncClient, data_dir: Path, profile: Profile, applied: Applied
-) -> None:
+async def apply(http: httpx.AsyncClient, root: Path, profile: Profile, applied: Applied) -> None:
     """Create the profile's workspace, recording each row in ``applied`` as it lands, so a
     failure partway still leaves :func:`remove` everything to undo."""
     response = await http.get("/plugins/builtin")
@@ -115,7 +113,7 @@ async def apply(
             await _create(http, "/integrations", connector.model_dump(exclude_none=True))
         )
     # A random parent keeps each project's own folder name, which becomes its name.
-    applied.folder = data_dir / "eval-profile" / secrets.token_hex(3)
+    applied.folder = root / "eval-profile" / secrets.token_hex(3)
     for project in profile.projects:
         root = applied.folder / project.name
         root.mkdir(parents=True)

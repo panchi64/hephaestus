@@ -1,4 +1,4 @@
-"""The model settings a harness run puts around its scenarios: the choosable list, the
+"""The model settings a run puts around its scenarios: the choosable list, the
 ``subagent`` role and per-agent pins, each named by ``<endpoint name>/<model>``."""
 
 from __future__ import annotations

@@ -120,6 +120,9 @@ class Settings(BaseSettings):
     vm_enabled: bool = True
     #: Add the platform's own routines (``plugins/routines/services/builtin.py``) once.
     builtin_routines: bool = True
+    #: Allow mail accounts read from a file (``plugins/mail/services/fixture.py``). The dev
+    #: instance sets it; an installation with real mail never should.
+    mail_fixture: bool = False
     vm_image: str | None = None
     vm_ca_bundle: str | None = None
     vm_services_cpus: int = 2

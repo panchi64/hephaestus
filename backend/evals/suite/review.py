@@ -1,4 +1,4 @@
-"""Apply a reviewer's corrections to a harness run's first-pass grades and measure how much
+"""Apply a reviewer's corrections to a run's first-pass grades and measure how much
 the first pass got right.
 
     uv run python -m evals.suite.review <group>/<letter> [...]

@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
@@ -52,6 +53,7 @@ from ..models import (
 from .cache import MailCache, MessageDetail, MessageView
 from .drafts import KIND_SUGGESTED, DraftStore, DraftView, StyleProfileStore
 from .errors import MailError, MailUnavailableError
+from .fixture import PROVIDER_FIXTURE, FixtureTransport
 from .gmail import GmailTransport
 from .graph import GraphTransport
 from .imap import ImapTransport
@@ -66,7 +68,7 @@ from .triage import MailTriage
 
 logger = logging.getLogger(__name__)
 
-_TRANSPORTS = {
+_TRANSPORTS: dict[str, Callable[[AccountSpec], MailTransport]] = {
     PROVIDER_IMAP: ImapTransport,
     PROVIDER_JMAP: JmapTransport,
     PROVIDER_GMAIL: GmailTransport,
@@ -132,7 +134,13 @@ class MailService:
         notifications: Notifier | None = None,
         cache_ttl_s: float = CACHE_TTL_S,
         sync_interval_s: float = SYNC_INTERVAL_S,
+        fixture_mailboxes: bool = False,
     ) -> None:
+        #: ``fixture_mailboxes`` adds the file-backed provider, for the dev instance only.
+        self._providers: dict[str, Callable[[AccountSpec], MailTransport]] = {
+            **_TRANSPORTS,
+            **({PROVIDER_FIXTURE: FixtureTransport} if fixture_mailboxes else {}),
+        }
         self._engine: Engine = engine
         self._vault: Vault = vault
         self._secrets: MailSecrets = MailSecrets(engine, vault, credentials)
@@ -210,7 +218,7 @@ class MailService:
     ) -> AccountView:
         """Connect a mailbox. Exactly one of ``password``/``tokens`` supplies the secret,
         which is sealed here and never read back out to a caller."""
-        if provider not in _TRANSPORTS:
+        if provider not in self._providers:
             raise MailError(f"unsupported mail provider: {provider!r}")
         account = MailAccount(
             owner_id=owner_id,
@@ -611,7 +619,7 @@ class MailService:
                 password=password,
                 access_token=access_token,
             )
-            transport = _TRANSPORTS[account.provider](spec)
+            transport = self._providers[account.provider](spec)
             self._transports[account.id] = LiveTransport(transport, credentials)
             return transport
 

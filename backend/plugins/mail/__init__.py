@@ -69,6 +69,7 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
         ctx.services.get(CredentialStore),
         ctx.services.get(ModelRegistry),
         notifications=notifications,
+        fixture_mailboxes=ctx.settings.mail_fixture,
     )
     email = EmailChannel(mail, ctx.services.get(SettingsStore), ctx.vault)
     return FeatureRuntime(

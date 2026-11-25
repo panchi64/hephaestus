@@ -131,7 +131,7 @@ def render(
     ]
     if run.stub:
         out += ["**Recorded on the dev stub: a plumbing check, not a measurement.**", ""]
-    reasons = baseline_ready(result, backlog)
+    reasons = [*(["a stub run"] if run.stub else []), *baseline_ready(result, backlog)]
     why = f" ({', '.join(reasons)})" if reasons else ""
     out += [f"Baseline-ready: **{'no' if reasons else 'yes'}**{why}", ""]
     against: Baseline | None = None

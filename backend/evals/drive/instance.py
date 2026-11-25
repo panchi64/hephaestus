@@ -243,13 +243,14 @@ class Instance:
         return read(await self.http.get("/runs", params={"active": "false"}), _RUNS)
 
     async def fixture(self, source: Path, into: str, *, git: bool = False) -> Fixture:
-        """A fresh copy of ``source`` under ``<data dir>/<into>``, registered as a project,
-        and committed as a new repository when ``git`` is set.
+        """A fresh copy of ``source`` under ``<instance root>/<into>``, registered as a
+        project, and committed as a new repository when ``git`` is set.
 
-        The copy's directory name is already a valid slug and unique, so the project's
-        ``~/projects/<slug>`` is that name."""
+        Beside the data directory, never inside it: the platform refuses a project that
+        holds its own data. The copy's directory name is already a valid slug and unique,
+        so the project's ``~/projects/<slug>`` is that name."""
         slug = f"{source.name}-{secrets.token_hex(3)}"
-        target = self.instance.data_dir / into / slug
+        target = self.instance.root / into / slug
         _ = shutil.copytree(source, target)
         if git:
             await _commit_fixture(target)

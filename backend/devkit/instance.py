@@ -151,6 +151,8 @@ class DevInstance:
             # connection, and an instance that exists to be screenshotted should not
             # reach the network to decide whether to start.
             "HEPHAESTUS_OFFLINE_CHECK_ENABLED": "false",
+            # Lets the seed give the instance a mailbox that is a file (`devkit/seed/mail.py`).
+            "HEPHAESTUS_MAIL_FIXTURE": "true",
             # The file a harness trial writes each arm's prompt rewrites to (`agent/variant.py`).
             "HEPHAESTUS_PROMPT_VARIANT": str(self.prompt_variant_file),
         }
