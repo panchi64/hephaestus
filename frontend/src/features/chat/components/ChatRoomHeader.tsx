@@ -142,7 +142,7 @@ export function ChatRoomHeader(props: ChatRoomHeaderProps): JSX.Element {
               onClick={() => props.viewport.toggleSurface("diff")}
               aria-label={`Review ${count()} file${count() === 1 ? "" : "s"} this conversation changed in your projects`}
             >
-              {count()} CHANGED
+              {count()} changed
             </Button>
           )}
         </Show>
@@ -152,9 +152,12 @@ export function ChatRoomHeader(props: ChatRoomHeaderProps): JSX.Element {
         <ViewportSurfaceBar viewport={props.viewport} />
         <Menu
           trigger={
-            <Button variant="ghost" aria-label="Session actions">
-              ···
-            </Button>
+            <Button
+              variant="ghost"
+              leading="more"
+              iconSize={16}
+              aria-label="Session actions"
+            />
           }
           items={
             [

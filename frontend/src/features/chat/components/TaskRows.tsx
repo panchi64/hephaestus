@@ -165,7 +165,7 @@ export function TaskRows(props: {
               class="text-dim"
             />
             <Text variant="label" tone="dim">
-              {expanded() ? "Collapse" : `+${hidden()} MORE`}
+              {expanded() ? "Collapse" : `+${hidden()} more`}
             </Text>
           </button>
         </Show>

@@ -291,7 +291,7 @@ export function SearchProvidersPanel(): JSX.Element {
               placeholder="http://localhost:8080"
             />
             <Input
-              label="ENGINES (optional, comma-separated)"
+              label="Engines (optional, comma-separated)"
               value={engines()}
               onInput={(e) => setEngines(e.currentTarget.value)}
               placeholder="google, duckduckgo"
@@ -308,7 +308,7 @@ export function SearchProvidersPanel(): JSX.Element {
               hint="Only for a guarded instance; most SearXNG setups need none."
             />
             <Textarea
-              label="ADVANCED PARAMS (optional, JSON)"
+              label="Advanced params (optional, JSON)"
               value={params()}
               onInput={(e) => setParams(e.currentTarget.value)}
               placeholder={'{ "language": "en" }'}

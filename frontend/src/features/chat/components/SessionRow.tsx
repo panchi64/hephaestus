@@ -162,7 +162,7 @@ export function SessionRow(props: SessionRowProps): JSX.Element {
           aria-label="Thread actions"
           class="px-0.5 text-dim hover:text-bright"
         >
-          ···
+          <Icon name="more" size={14} />
         </button>
       }
       menuOpen={props.menuOpen}

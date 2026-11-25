@@ -62,7 +62,7 @@ export function IdListField(props: {
           }}
         />
         <Button size="sm" leading="plus" disabled={!valid()} onClick={add}>
-          ADD
+          Add
         </Button>
       </Row>
     </Stack>

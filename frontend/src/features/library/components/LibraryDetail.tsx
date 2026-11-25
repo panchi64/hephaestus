@@ -244,7 +244,7 @@ export function LibraryDetail(props: {
                         aria-label="More actions"
                         class="flex size-8 items-center justify-center border border-line text-dim hover:bg-raised hover:text-bright"
                       >
-                        <Text variant="micro">···</Text>
+                        <Icon name="more" size={16} />
                       </span>
                     }
                     items={props.menuItems}

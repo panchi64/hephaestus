@@ -119,7 +119,7 @@ export function MessageActions(props: {
         ]
       : []),
     {
-      label: m().pinned ? "Unpin" : "PIN",
+      label: m().pinned ? "Unpin" : "Pin",
       icon: "pin",
       onSelect: () => props.onTogglePin?.(),
     },
@@ -201,9 +201,13 @@ export function MessageActions(props: {
       <Menu
         align="left"
         trigger={
-          <Button variant="ghost" size="sm" aria-label="Turn actions">
-            ···
-          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            leading="more"
+            iconSize={14}
+            aria-label="Turn actions"
+          />
         }
         items={overflowItems()}
       />

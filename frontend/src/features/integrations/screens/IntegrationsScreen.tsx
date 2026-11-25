@@ -7,6 +7,7 @@ import {
   Field,
   InfoHint,
   Input,
+  Icon,
   ListRow,
   LoadingText,
   Menu,
@@ -127,7 +128,7 @@ function ConnectorCard(props: {
           <Menu
             trigger={
               <span class="px-1 text-dim hover:text-bright">
-                <Text variant="micro">···</Text>
+                <Icon name="more" size={14} />
               </span>
             }
             items={[

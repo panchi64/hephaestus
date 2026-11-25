@@ -332,7 +332,7 @@ export function TaskFormModal(props: {
         />
         <Stack gap={1}>
           <Input
-            label="TITLE *"
+            label="Title *"
             value={form.title}
             onInput={(e) => {
               setForm("title", e.currentTarget.value);
@@ -419,7 +419,7 @@ export function TaskFormModal(props: {
           <Stack gap={1}>
             <Input
               type="datetime-local"
-              label="RUN AT *"
+              label="Run at *"
               value={form.runAtLocal}
               onInput={(e) => {
                 setForm("runAtLocal", e.currentTarget.value);
@@ -468,7 +468,7 @@ export function TaskFormModal(props: {
         <Show when={form.scheduleType === "cron"}>
           <Stack gap={1}>
             <Input
-              label="CRON *"
+              label="Cron *"
               value={form.cron}
               onInput={(e) => {
                 setForm("cron", e.currentTarget.value);
@@ -487,7 +487,7 @@ export function TaskFormModal(props: {
 
         <Show when={form.scheduleType === "cron"}>
           <Input
-            label="TIMEZONE"
+            label="Timezone"
             value={form.timezone}
             onInput={(e) => setForm("timezone", e.currentTarget.value)}
             placeholder="Europe/Paris"

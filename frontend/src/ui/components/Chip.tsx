@@ -2,6 +2,7 @@ import { Show, splitProps, type JSX } from "solid-js";
 import { cx } from "../cx";
 import { Icon } from "../primitives/Icon";
 import { type IconName } from "../icons/registry";
+import { safeHref } from "./markdownLinks";
 
 export interface ChipProps {
   children: JSX.Element;
@@ -9,7 +10,8 @@ export interface ChipProps {
    *  suggestion pills, removable tags). Omit for a static token. */
   onClick?: () => void;
   /** When set, the chip is a link that opens in a new tab, so it can be
-   *  modifier-clicked and shows its address on hover. Wins over `onClick`. */
+   *  modifier-clicked and shows its address on hover. Wins over `onClick`. Only
+   *  `http`, `https` and `mailto` addresses are linked. */
   href?: string;
   /** Hover text; for a link, where it goes. */
   title?: string;
@@ -48,9 +50,12 @@ export function Chip(props: ChipProps): JSX.Element {
       {local.children}
     </>
   );
+  // A chip's address is often something a tool read off the web, so it goes through
+  // the answer links' scheme allowlist; a rejected one leaves a static chip.
+  const href = () => safeHref(local.href);
   return (
     <Show
-      when={local.href}
+      when={href()}
       fallback={
         <Show
           when={local.onClick}
@@ -72,7 +77,7 @@ export function Chip(props: ChipProps): JSX.Element {
       }
     >
       <a
-        href={local.href}
+        href={href()!}
         target="_blank"
         rel="noreferrer noopener"
         title={local.title}

@@ -2,6 +2,7 @@ import { createSignal, For, Show, type JSX } from "solid-js";
 import {
   Button,
   ExpandableText,
+  Icon,
   InfoHint,
   ListRow,
   Menu,
@@ -145,7 +146,7 @@ export function McpServerCard(props: McpServerCardProps): JSX.Element {
           <Menu
             trigger={
               <span class="px-1 text-dim hover:text-bright">
-                <Text variant="micro">···</Text>
+                <Icon name="more" size={14} />
               </span>
             }
             items={[

@@ -6,6 +6,7 @@ import {
   Divider,
   EmptyState,
   InstrumentBand,
+  Icon,
   ListRow,
   ListToolbar,
   LoadingText,
@@ -285,12 +286,12 @@ export function MemoryTimelineScreen(): JSX.Element {
                       <Menu
                         trigger={
                           <span class="px-1 text-dim hover:text-bright">
-                            <Text variant="micro">···</Text>
+                            <Icon name="more" size={14} />
                           </span>
                         }
                         items={[
                           {
-                            label: mem.pinned ? "Unpin" : "PIN",
+                            label: mem.pinned ? "Unpin" : "Pin",
                             icon: "lock",
                             onSelect: () => handlePin(mem),
                           },

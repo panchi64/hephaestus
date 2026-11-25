@@ -158,7 +158,7 @@ export function TaskRunHistory(props: { taskId: string }): JSX.Element {
               onClick={() => setLimit((n) => n + RUNS_PAGE)}
               class="mt-1 self-start"
             >
-              SHOW MORE ({hidden()})
+              Show more ({hidden()})
             </Button>
           </Show>
         </Stack>
