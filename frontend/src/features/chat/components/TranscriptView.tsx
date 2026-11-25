@@ -91,7 +91,7 @@ export function TranscriptView(props: TranscriptViewProps): JSX.Element {
         <div
           ref={props.scroll.ref}
           tabindex={-1}
-          onScroll={props.scroll.onScroll}
+          onScroll={() => props.scroll.onScroll()}
           /* Both ends dissolve through a mask rather than an overlay, so the text fades
            over the ambient field without blurring or tinting it. The vertical insets are
            exactly the mask's: the title block's measured height plus one fade band at the

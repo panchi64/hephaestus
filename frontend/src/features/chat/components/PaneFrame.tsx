@@ -146,15 +146,18 @@ const PaneToolbarContext = createContext<Accessor<HTMLElement | undefined>>();
  */
 export function PaneToolbar(props: { children: JSX.Element }): JSX.Element {
   const mount = useContext(PaneToolbarContext);
-  if (!mount) return <>{props.children}</>;
   return (
-    <Show when={mount()}>
-      {(el) => (
-        // Portal wraps its children in a `div`; `contents` takes that box out of
-        // the header's flex row so the controls lay out as its own items.
-        <Portal mount={el()} ref={(box) => (box.className = "contents")}>
-          {props.children}
-        </Portal>
+    <Show when={mount} fallback={props.children}>
+      {(inPane) => (
+        <Show when={inPane()()}>
+          {(el) => (
+            // Portal wraps its children in a `div`; `contents` takes that box out of
+            // the header's flex row so the controls lay out as its own items.
+            <Portal mount={el()} ref={(box) => (box.className = "contents")}>
+              {props.children}
+            </Portal>
+          )}
+        </Show>
       )}
     </Show>
   );

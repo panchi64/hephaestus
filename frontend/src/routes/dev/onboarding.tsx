@@ -24,8 +24,17 @@ import { Text } from "~/ui";
  * it has a key. State lives in the page, so a reload starts the scenario over.
  */
 export default function OnboardingBench(): JSX.Element {
-  if (!import.meta.env.DEV) return <div>the onboarding bench is dev-only</div>;
+  return (
+    <Show
+      when={import.meta.env.DEV}
+      fallback={<div>the onboarding bench is dev-only</div>}
+    >
+      <OnboardingBenchPage />
+    </Show>
+  );
+}
 
+function OnboardingBenchPage(): JSX.Element {
   const params = new URLSearchParams(window.location.search);
   const scenario = scenarioById(params.get("scenario"));
   // Installed during setup, before any child creates a resource that would fetch.

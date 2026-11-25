@@ -91,7 +91,7 @@ export function FramedOverlay(props: FramedOverlayProps): JSX.Element {
         <div
           class="heph-fade-in fixed inset-0 z-50 bg-bg/70"
           aria-hidden="true"
-          onClick={local.onClose}
+          onClick={() => local.onClose()}
         />
       </Show>
       {/* Centering happens HERE, on a viewport-sized layer, and never on the

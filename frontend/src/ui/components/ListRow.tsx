@@ -58,30 +58,29 @@ export function ListRow(props: ListRowProps): JSX.Element {
   const interactive = () => !local.locked && (local.href || local.onClick);
   // The rail's footer destination: a 16px icon, the label, its meta, on a ruled row
   // whose selection is the raised fill plus a 2px bright inset edge (`.heph-rail-nav`).
-  if (local.variant === "nav")
-    return (
-      <Dynamic
-        component={local.href ? "a" : local.onClick ? "button" : "div"}
-        id={local.id}
-        href={local.href}
-        onClick={local.onClick}
-        aria-current={local.selected && local.href ? "page" : undefined}
-        data-selected={local.selected ? "" : undefined}
-        class={cx("heph-rail-nav w-full text-left", local.class)}
+  const navRow = (): JSX.Element => (
+    <Dynamic
+      component={local.href ? "a" : local.onClick ? "button" : "div"}
+      id={local.id}
+      href={local.href}
+      onClick={local.onClick}
+      aria-current={local.selected && local.href ? "page" : undefined}
+      data-selected={local.selected ? "" : undefined}
+      class={cx("heph-rail-nav w-full text-left", local.class)}
+    >
+      <Show when={local.leading} fallback={<span />}>
+        <Icon name={local.leading!} size={16} />
+      </Show>
+      <Text
+        variant="body"
+        tone={local.selected ? "bright" : "default"}
+        class="truncate"
       >
-        <Show when={local.leading} fallback={<span />}>
-          <Icon name={local.leading!} size={16} />
-        </Show>
-        <Text
-          variant="body"
-          tone={local.selected ? "bright" : "default"}
-          class="truncate"
-        >
-          {local.label}
-        </Text>
-        <span class="flex shrink-0 items-center gap-2">{local.right}</span>
-      </Dynamic>
-    );
+        {local.label}
+      </Text>
+      <span class="flex shrink-0 items-center gap-2">{local.right}</span>
+    </Dynamic>
+  );
   // Selectable rows stay a <div> (with the matching semantics) so their `right`
   // slot can hold real interactive content — a Menu, a copy button — without
   // nesting a <button> inside a <button> (invalid HTML / hydration warnings).
@@ -93,7 +92,7 @@ export function ListRow(props: ListRowProps): JSX.Element {
         : local.onClick
           ? "button"
           : "div";
-  return (
+  const row = (): JSX.Element => (
     <Dynamic
       component={tag()}
       id={local.id}
@@ -163,18 +162,15 @@ export function ListRow(props: ListRowProps): JSX.Element {
       </span>
       <span
         class="flex shrink-0 items-center gap-2"
-        onClick={
+        onClick={(e) => {
           // The right slot can hold its own controls (Menu, copy). On any
           // interactive row their clicks must not trigger the row itself —
           // stop the bubble so a selectable row doesn't toggle, and cancel the
           // default so a link row doesn't navigate out from under an open menu.
-          interactive()
-            ? (e) => {
-                e.stopPropagation();
-                if (local.href) e.preventDefault();
-              }
-            : undefined
-        }
+          if (!interactive()) return;
+          e.stopPropagation();
+          if (local.href) e.preventDefault();
+        }}
       >
         <Show when={local.right}>{local.right}</Show>
         <Show when={local.locked}>
@@ -182,5 +178,10 @@ export function ListRow(props: ListRowProps): JSX.Element {
         </Show>
       </span>
     </Dynamic>
+  );
+  return (
+    <Show when={local.variant === "nav"} fallback={row()}>
+      {navRow()}
+    </Show>
   );
 }

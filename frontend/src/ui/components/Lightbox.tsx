@@ -97,7 +97,7 @@ export function Lightbox(props: LightboxProps): JSX.Element {
                 </Text>
                 <button
                   type="button"
-                  onClick={local.onClose}
+                  onClick={() => local.onClose()}
                   aria-label="Close"
                   class="text-dim transition-colors hover:text-bright"
                 >

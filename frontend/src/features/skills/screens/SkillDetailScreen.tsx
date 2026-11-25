@@ -1,4 +1,4 @@
-import { Show, Suspense, type JSX } from "solid-js";
+import { For, Show, Suspense, type JSX } from "solid-js";
 import {
   StatusFlag,
   Chip,
@@ -72,9 +72,7 @@ function propertiesOf(skill: Skill): LibraryProperty[] {
       label: "Allowed tools",
       value: (
         <span class="flex flex-wrap gap-1">
-          {skill.allowedTools.map((tool) => (
-            <Chip>{tool}</Chip>
-          ))}
+          <For each={skill.allowedTools}>{(tool) => <Chip>{tool}</Chip>}</For>
         </span>
       ),
     });

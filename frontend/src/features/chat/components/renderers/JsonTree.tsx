@@ -58,33 +58,48 @@ function PrimitiveValue(props: {
  *  own expand/collapse + "show more" state. Every node is its own component
  *  instance keyed by its position in the (immutable, post-parse) tree, so
  *  state never leaks across values. */
-function JsonNode(props: {
+function JsonNode(props: NodeProps): JSX.Element {
+  return (
+    <Show when={isContainer(props.value)} fallback={<JsonLeaf {...props} />}>
+      <JsonContainer {...props} />
+    </Show>
+  );
+}
+
+interface NodeProps {
   value: JsonValue;
   depth: number;
   label?: string;
   trailingComma: boolean;
-}): JSX.Element {
-  const indent = { "padding-left": `${props.depth * INDENT_PX}px` };
+}
 
-  const keyPrefix = (): JSX.Element => (
+const indentOf = (depth: number): JSX.CSSProperties => ({
+  "padding-left": `${depth * INDENT_PX}px`,
+});
+
+function KeyPrefix(props: { label?: string }): JSX.Element {
+  return (
     <Show when={props.label !== undefined}>
       <Text tone="bright">{JSON.stringify(props.label)}</Text>
       <Text tone="dim">{": "}</Text>
     </Show>
   );
+}
 
-  if (!isContainer(props.value)) {
-    return (
-      <div class="whitespace-pre" style={indent}>
-        {keyPrefix()}
-        <PrimitiveValue value={props.value} />
-        <Show when={props.trailingComma}>
-          <Text tone="dim">,</Text>
-        </Show>
-      </div>
-    );
-  }
+function JsonLeaf(props: NodeProps): JSX.Element {
+  const primitive = () => (isContainer(props.value) ? null : props.value);
+  return (
+    <div class="whitespace-pre" style={indentOf(props.depth)}>
+      <KeyPrefix label={props.label} />
+      <PrimitiveValue value={primitive()} />
+      <Show when={props.trailingComma}>
+        <Text tone="dim">,</Text>
+      </Show>
+    </div>
+  );
+}
 
+function JsonContainer(props: NodeProps): JSX.Element {
   const value = props.value;
   const isArray = Array.isArray(value);
   const entries = createMemo<Array<readonly [string, JsonValue]>>(() =>
@@ -110,7 +125,10 @@ function JsonNode(props: {
 
   return (
     <div>
-      <div class="flex items-start gap-1 whitespace-pre" style={indent}>
+      <div
+        class="flex items-start gap-1 whitespace-pre"
+        style={indentOf(props.depth)}
+      >
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
@@ -123,7 +141,7 @@ function JsonNode(props: {
             size={10}
           />
         </button>
-        {keyPrefix()}
+        <KeyPrefix label={props.label} />
         <Show
           when={expanded()}
           fallback={
@@ -150,10 +168,7 @@ function JsonNode(props: {
           )}
         </For>
         <Show when={isArray && visibleCount() < count()}>
-          <div
-            class="whitespace-pre"
-            style={{ "padding-left": `${(props.depth + 1) * INDENT_PX}px` }}
-          >
+          <div class="whitespace-pre" style={indentOf(props.depth + 1)}>
             <button
               type="button"
               onClick={() =>
@@ -167,7 +182,7 @@ function JsonNode(props: {
             </button>
           </div>
         </Show>
-        <div class="whitespace-pre" style={indent}>
+        <div class="whitespace-pre" style={indentOf(props.depth)}>
           <Text tone="dim">{closeBrace}</Text>
           <Show when={props.trailingComma}>
             <Text tone="dim">,</Text>

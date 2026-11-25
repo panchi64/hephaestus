@@ -244,8 +244,14 @@ const CHUNK = 60;
 const DEFAULT_CPS = 300;
 
 export default function Bench(): JSX.Element {
-  if (!import.meta.env.DEV) return <div>bench is dev-only</div>;
+  return (
+    <Show when={import.meta.env.DEV} fallback={<div>bench is dev-only</div>}>
+      <BenchPage />
+    </Show>
+  );
+}
 
+function BenchPage(): JSX.Element {
   const params = new URLSearchParams(
     typeof window === "undefined" ? "" : window.location.search,
   );

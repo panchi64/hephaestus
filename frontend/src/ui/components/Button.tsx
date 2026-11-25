@@ -94,7 +94,7 @@ export function Button(props: ButtonProps): JSX.Element {
     "class",
     "children",
   ]);
-  const variant = local.variant ?? "default";
+  const variant = () => local.variant ?? "default";
   // Pulled out of `rest` on purpose: `rest` is spread *after* these attributes, so a
   // `disabled` left in it would overwrite the one `pending` derives — with `undefined`,
   // re-enabling the control mid-action.
@@ -110,9 +110,9 @@ export function Button(props: ButtonProps): JSX.Element {
       class={cx(
         "inline-flex items-center justify-center whitespace-nowrap transition-colors",
         "disabled:cursor-not-allowed disabled:opacity-40",
-        local.active && variant === "ghost"
+        local.active && variant() === "ghost"
           ? GHOST_ACTIVE_CLASS
-          : variantClass[variant],
+          : variantClass[variant()],
         sizeClass[local.size ?? "md"],
         local.block && "w-full",
         local.class,
