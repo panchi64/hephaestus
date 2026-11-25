@@ -6,14 +6,14 @@
     "build": "vite build",
     "start": "node .output/server/index.mjs",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "bun check",
     "test": "bun test --path-ignore-patterns \"**/*.smoke.test.ts\"",
     "test:smoke": "bun test smoke",
     "test:changed": "bun test --changed --path-ignore-patterns \"**/*.smoke.test.ts\"",
     "lint": "bun run --parallel --no-exit-on-error \"lint:*\"",
     "lint:es": "eslint .",
-    "lint:fmt": "prettier --check \"src/**/*.{ts,tsx,css}\"",
-    "format": "prettier --write \"src/**/*.{ts,tsx,css}\"",
+    "lint:fmt": "bun fmt --check \"src/**/*.{ts,tsx,css}\"",
+    "format": "bun fmt \"src/**/*.{ts,tsx,css}\"",
     "build:fonts": "python3 scripts/build-mono-font.py"
   },
   "dependencies": {
@@ -22,7 +22,6 @@
     "highlight.js": "^11.12.0",
     "katex": "^0.19.1",
     "marked": "^18.3.0",
-    "marked-highlight": "^2.2.4",
     "mermaid": "^12.3.0",
     "nitro": "^3.0.261029-rc",
     "pdfjs-dist": "^6.5.438",
@@ -37,13 +36,8 @@
     "babel-preset-solid": "^1.9.19",
     "eslint": "^10.15.0",
     "eslint-plugin-solid": "^0.18.1",
-    "prettier": "^3.10.1",
     "tailwindcss": "^4.3.5",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "typescript-eslint": "^8.74.0",
-    "typescript7": "npm:typescript@^7.0.2"
-  },
-  "engines": {
-    "node": ">=22"
+    "typescript-eslint": "^8.74.0"
   }
 }
