@@ -12,8 +12,12 @@ import {
   EmptyState,
   ErrorBoundary,
   ErrorState,
+  ListGroupHeader,
   LoadingText,
 } from "~/ui";
+import { dayLabel } from "~/lib/format";
+import { useNow } from "~/lib/useNow";
+import { dayBreaks } from "../dayBreaks";
 import type { HistoryStatus } from "../historyStatus";
 import { consumeFoldAnchor, pendingFoldAnchor } from "../foldAnchor";
 import type { ConversationActions } from "../conversationActions";
@@ -41,6 +45,8 @@ export interface TranscriptViewProps {
   /** Height of what the room lays over the top of this scroll region (the title
    *  block), in px — the first turn starts beneath it and its fade. */
   insetTop: () => number;
+  /** What a thread with nothing said yet shows, in place of the generic empty state. */
+  empty?: JSX.Element;
 }
 
 /**
@@ -54,6 +60,10 @@ const ARRIVING_TAIL = 8;
 
 export function TranscriptView(props: TranscriptViewProps): JSX.Element {
   const screenshots = createMemo(() => screenshotIndex(props.stream.messages));
+
+  // A minute is fine enough for "today" to roll over on a thread left open overnight.
+  const now = useNow(60_000);
+  const breaks = createMemo(() => dayBreaks(props.stream.messages, now()));
 
   // Turns before the newest compaction turn are dimmed (still shown, no longer replayed).
   // A fold still in flight is skipped: the live turn sits at the tail, so counting it
@@ -133,11 +143,13 @@ export function TranscriptView(props: TranscriptViewProps): JSX.Element {
                   fallback={
                     <Switch
                       fallback={
-                        <EmptyState
-                          icon="chat"
-                          message="Start a conversation"
-                          hint="Ask a question, request a summary, or describe a task to begin."
-                        />
+                        props.empty ?? (
+                          <EmptyState
+                            icon="chat"
+                            message="Start a conversation"
+                            hint="Ask a question, request a summary, or describe a task to begin."
+                          />
+                        )
                       }
                     >
                       <Match when={props.history() === "loading"}>
@@ -157,60 +169,77 @@ export function TranscriptView(props: TranscriptViewProps): JSX.Element {
                 >
                   <For each={props.stream.messages}>
                     {(message, index) => (
-                      <MessageItem
-                        message={message}
-                        arriving={
-                          index() >=
-                          props.stream.messages.length - ARRIVING_TAIL
-                        }
-                        dimmed={index() < foldedThrough()}
-                        subagentCallsign={
-                          message.role === "subagent"
-                            ? props.viewport
-                                .subagents()
-                                .find(
-                                  (s) =>
-                                    s.handle ===
-                                    (message.author ?? message.reporter),
-                                )?.callsign
-                            : undefined
-                        }
-                        onResolveHostCommands={props.stream.resolveHostCommands}
-                        onRegenerate={() =>
-                          void props.stream.regenerate(message.id)
-                        }
-                        onContinue={() =>
-                          void props.stream.continueTurn(message.id)
-                        }
-                        onCompactAndRetry={() =>
-                          void props.stream.compactAndContinue(message.id)
-                        }
-                        compacting={props.stream.compacting()}
-                        onEditMessage={(id, text) =>
-                          props.stream.edit(id, text)
-                        }
-                        onSwitchVersion={(id, i) =>
-                          void props.stream.switchVersion(id, i)
-                        }
-                        onTogglePin={() =>
-                          void props.stream.toggleMessagePin(message.id)
-                        }
-                        onOpenInView={props.viewport.openViewTo}
-                        viewItems={props.viewport.items}
-                        seenKey={() => props.viewport.state().seen.view ?? null}
-                        onReattach={() => {
-                          if (message.runId)
-                            void props.stream.reattachRun(message.runId, {
-                              fromSeq: props.stream.lastSeq(),
-                            });
-                        }}
-                        onRewind={() => void props.stream.rewind(message.id)}
-                        onPutBack={() => void props.actions.putBack(message.id)}
-                        onFork={() => void props.actions.fork(message.id)}
-                        onDelete={() =>
-                          void props.actions.removeMessage(message.id)
-                        }
-                      />
+                      <>
+                        {/* A sibling of the turn, never a wrapper around it: the scroll
+                          code reads turns as direct children of the content node. */}
+                        <Show when={breaks().has(message.id)}>
+                          <ListGroupHeader
+                            variant="plate"
+                            label={dayLabel(message.createdAt, now())}
+                            class="px-4"
+                          />
+                        </Show>
+                        <MessageItem
+                          message={message}
+                          arriving={
+                            index() >=
+                            props.stream.messages.length - ARRIVING_TAIL
+                          }
+                          dimmed={index() < foldedThrough()}
+                          subagentCallsign={
+                            message.role === "subagent"
+                              ? props.viewport
+                                  .subagents()
+                                  .find(
+                                    (s) =>
+                                      s.handle ===
+                                      (message.author ?? message.reporter),
+                                  )?.callsign
+                              : undefined
+                          }
+                          onResolveHostCommands={
+                            props.stream.resolveHostCommands
+                          }
+                          onRegenerate={() =>
+                            void props.stream.regenerate(message.id)
+                          }
+                          onContinue={() =>
+                            void props.stream.continueTurn(message.id)
+                          }
+                          onCompactAndRetry={() =>
+                            void props.stream.compactAndContinue(message.id)
+                          }
+                          compacting={props.stream.compacting()}
+                          onEditMessage={(id, text) =>
+                            props.stream.edit(id, text)
+                          }
+                          onSwitchVersion={(id, i) =>
+                            void props.stream.switchVersion(id, i)
+                          }
+                          onTogglePin={() =>
+                            void props.stream.toggleMessagePin(message.id)
+                          }
+                          onOpenInView={props.viewport.openViewTo}
+                          viewItems={props.viewport.items}
+                          seenKey={() =>
+                            props.viewport.state().seen.view ?? null
+                          }
+                          onReattach={() => {
+                            if (message.runId)
+                              void props.stream.reattachRun(message.runId, {
+                                fromSeq: props.stream.lastSeq(),
+                              });
+                          }}
+                          onRewind={() => void props.stream.rewind(message.id)}
+                          onPutBack={() =>
+                            void props.actions.putBack(message.id)
+                          }
+                          onFork={() => void props.actions.fork(message.id)}
+                          onDelete={() =>
+                            void props.actions.removeMessage(message.id)
+                          }
+                        />
+                      </>
                     )}
                   </For>
                 </Show>

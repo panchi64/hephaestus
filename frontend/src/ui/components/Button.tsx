@@ -21,6 +21,8 @@ export interface ButtonProps extends Omit<
   iconSize?: number;
   /** Renders as an anchor when set (router intercepts for SPA nav). */
   href?: string;
+  /** With `href`: the link leaves the app, so it opens in a new tab. */
+  external?: boolean;
   type?: "button" | "submit" | "reset";
   block?: boolean;
   /** Pressed/toggled state for a `variant="ghost"` control acting as a toggle
@@ -85,6 +87,7 @@ export function Button(props: ButtonProps): JSX.Element {
     "trailing",
     "iconSize",
     "href",
+    "external",
     "type",
     "block",
     "active",
@@ -103,6 +106,8 @@ export function Button(props: ButtonProps): JSX.Element {
     <Dynamic
       component={local.href ? "a" : "button"}
       href={local.href}
+      target={local.href && local.external ? "_blank" : undefined}
+      rel={local.href && local.external ? "noreferrer noopener" : undefined}
       type={local.href ? undefined : (local.type ?? "button")}
       disabled={local.href ? undefined : disabled()}
       aria-disabled={local.href && disabled() ? "true" : undefined}

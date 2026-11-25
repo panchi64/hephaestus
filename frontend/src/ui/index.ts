@@ -174,10 +174,6 @@ export {
 export { Input, type InputProps } from "./components/Input";
 export { PathInput, type PathInputProps } from "./components/PathInput";
 export { Textarea, type TextareaProps } from "./components/Textarea";
-export {
-  ExternalLink,
-  type ExternalLinkProps,
-} from "./components/ExternalLink";
 export { Composer } from "./components/composer/Composer";
 export type {
   ComposerProps,

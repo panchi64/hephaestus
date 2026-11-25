@@ -150,7 +150,7 @@ export function MessageActions(props: {
             size="sm"
             leading="copy"
             aria-label="Copy message"
-            onClick={() => copyToClipboard(m().content, "Answer")}
+            onClick={() => copyToClipboard(m().content, "Message")}
           >
             Copy
           </Button>

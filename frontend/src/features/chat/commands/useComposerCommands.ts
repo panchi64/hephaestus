@@ -71,6 +71,8 @@ export interface ComposerCommands {
   consume: (text: string) => SendIntent;
   /** Drop a staged command — the operator edited the token away. */
   clear: () => void;
+  /** Every command on offer here, unranked; empty until the catalog has loaded. */
+  all: () => readonly Command[];
 }
 
 /** Row id: the qualified name, which is unique across the whole catalog by
@@ -230,5 +232,6 @@ export function createComposerCommands(
       return { kind: "message", command: { name: staged.name, argument } };
     },
     clear: () => setPending(null),
+    all: () => settled(catalog)?.commands ?? [],
   };
 }

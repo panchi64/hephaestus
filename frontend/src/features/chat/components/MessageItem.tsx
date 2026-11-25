@@ -97,10 +97,15 @@ export function MessageItem(props: MessageItemProps): JSX.Element {
   return (
     // Two nodes: the entry's animated opacity (`heph-message-in`) outranks the `dimmed`
     // utility while it runs, so the outer node owns the dim and the inner one the movement.
-    // `data-message-id` is how the transcript finds a turn to scroll to.
+    // `data-message-id` is how the transcript finds a turn to scroll to. A turn under
+    // the pointer or holding focus is raised, so an answer's control row, which hangs
+    // into the gap below it, is not covered by the next turn's padding.
     <div
       data-message-id={props.message.id}
-      class={cx(props.dimmed && "opacity-50")}
+      class={cx(
+        "relative hover:z-10 focus-within:z-10",
+        props.dimmed && "opacity-50",
+      )}
     >
       {/* Fires once per mounted turn, so a streaming turn never re-animates mid-delta. */}
       <div class={arriving ? "heph-message-in" : undefined}>
@@ -485,11 +490,10 @@ function SourcesRow(props: { citations: Citation[] }): JSX.Element {
       <For each={shown()}>
         {(c, i) => (
           <Chip
-            // A corpus passage has a locator, not an address; a chip opening `about:blank` reads as a broken link.
-            onClick={
-              c.url
-                ? () => window.open(c.url!, "_blank", "noopener,noreferrer")
-                : undefined
+            // A corpus passage has a locator, not an address, so it stays a static chip.
+            href={c.url ?? undefined}
+            title={
+              c.url ? [c.title, c.url].filter(Boolean).join("\n") : c.title
             }
           >
             [{i() + 1}] {c.url ? hostLabel(c.url) : (c.ref ?? c.title ?? "")}
@@ -503,7 +507,7 @@ function SourcesRow(props: { citations: Citation[] }): JSX.Element {
           leading={expanded() ? "chevron-up" : "chevron-down"}
           onClick={() => setExpanded((v) => !v)}
         >
-          {expanded() ? "Show less" : `+${hidden()} MORE`}
+          {expanded() ? "Show less" : `+${hidden()} more`}
         </Button>
       </Show>
     </div>
@@ -538,45 +542,7 @@ function AssistantTurn(props: {
 
   return (
     // `py-3` is the whole gap between turns; no list gap sits between them.
-    <div class="group px-4 py-3">
-      <div class="mb-1 flex items-center gap-2">
-        {/* Revealed on hover or focus; the row is a fixed 24px (the actions' height) so
-            revealing moves nothing. Absolute rather than relative (`5D AGO`) because a
-            scrolled-back transcript makes relative stamps arithmetic. */}
-        <span
-          class={cx(TURN_REVEAL_CLASS, "group-focus-within:opacity-100")}
-          title={longTimestamp(m().createdAt)}
-        >
-          <Text variant="micro" tone="dim">
-            <time dateTime={m().createdAt}>{longTimestamp(m().createdAt)}</time>
-          </Text>
-        </span>
-        <PinMarker message={m()} />
-        <VersionCycler message={m()} onSwitchVersion={props.onSwitchVersion} />
-        <span class="ml-auto">
-          <MessageActions
-            message={m()}
-            onRegenerate={props.onRegenerate}
-            onRewind={props.onRewind}
-            onPutBack={props.onPutBack}
-            onFork={props.onFork}
-            onDelete={props.onDelete}
-            onTogglePin={props.onTogglePin}
-            extraItems={
-              hasLayers()
-                ? [
-                    {
-                      label: forceOpen() ? "Collapse all" : "Expand all",
-                      icon: "layers",
-                      onSelect: toggleAll,
-                    },
-                  ]
-                : undefined
-            }
-          />
-        </span>
-      </div>
-
+    <div class="group relative px-4 py-3">
       <Stack gap={TURN_GAP}>
         {/* Live state only; once settled, the work log's header (`WorkLogHeader`) says what it took. */}
         <TurnProgressRail
@@ -628,6 +594,44 @@ function AssistantTurn(props: {
           </div>
         </Show>
       </Stack>
+      {/* The turn's controls and stamp, in the 24px gap under the answer: out of flow,
+          so the gap above an answer equals the gap below it and revealing moves
+          nothing. Half the row lies over the next turn's top padding, which is why
+          `MessageItem` raises a hovered turn. With no hover the row is always shown,
+          so it takes its own line instead. The stamp is absolute rather than relative
+          (`5D AGO`) because a scrolled-back transcript makes relative stamps arithmetic. */}
+      <div class="absolute inset-x-4 top-full -mt-3 flex h-6 items-center gap-2 no-hover:static no-hover:mt-2">
+        <MessageActions
+          message={m()}
+          onRegenerate={props.onRegenerate}
+          onRewind={props.onRewind}
+          onPutBack={props.onPutBack}
+          onFork={props.onFork}
+          onDelete={props.onDelete}
+          onTogglePin={props.onTogglePin}
+          extraItems={
+            hasLayers()
+              ? [
+                  {
+                    label: forceOpen() ? "Collapse all" : "Expand all",
+                    icon: "layers",
+                    onSelect: toggleAll,
+                  },
+                ]
+              : undefined
+          }
+        />
+        <PinMarker message={m()} />
+        <VersionCycler message={m()} onSwitchVersion={props.onSwitchVersion} />
+        <span
+          class={cx(TURN_REVEAL_CLASS, "group-focus-within:opacity-100")}
+          title={longTimestamp(m().createdAt)}
+        >
+          <Text variant="micro" tone="dim">
+            <time dateTime={m().createdAt}>{longTimestamp(m().createdAt)}</time>
+          </Text>
+        </span>
+      </div>
     </div>
   );
 }

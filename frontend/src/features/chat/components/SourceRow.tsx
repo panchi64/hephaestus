@@ -113,10 +113,7 @@ function SourceAddress(props: { item: SourceItem }): JSX.Element {
           </Show>
         }
       >
-        <Chip
-          leading="link"
-          onClick={() => window.open(s().url!, "_blank", "noopener,noreferrer")}
-        >
+        <Chip leading="link" href={s().url!} title={s().url!}>
           {hostLabel(s().url!)}
         </Chip>
       </Show>

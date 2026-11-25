@@ -35,6 +35,7 @@ import { DEFAULT_EFFORT } from "~/lib/effort";
 import {
   effectiveEndpoint,
   effectiveUsesEffort,
+  selectedModelLabel,
   sendBlockedReason,
   setSelectedModel,
 } from "~/lib/stores/models";
@@ -81,7 +82,12 @@ import { createComposerCommands } from "../commands/useComposerCommands";
 import { createComposerFileRefs } from "../files/useFileRefs";
 import { InboxDock } from "../components/InboxDock";
 import { createComposerRecall } from "../composerRecall";
-import { nextPermissionLevel, parsePermissionLevel } from "../model";
+import {
+  PERMISSION_LEVELS,
+  nextPermissionLevel,
+  parsePermissionLevel,
+} from "../model";
+import { NewThreadPlate } from "../components/NewThreadPlate";
 
 /** One reading measure shared by the transcript's content and the composer dock so the
  *  input matches the column above it. Only contents are centred; the scroll container
@@ -469,6 +475,9 @@ export function ChatRoomScreen(): JSX.Element {
     grantsRevalidate: conversationGrantsRevision,
   });
 
+  /** A command picked on the empty thread's plate, on its way into the composer. */
+  const [commandPrefill, setCommandPrefill] = createSignal<string | null>(null);
+
   /** No-op while pending: the level in hand is a placeholder to step from. */
   const cyclePermission = () => {
     if (permissionPending()) return;
@@ -504,6 +513,26 @@ export function ChatRoomScreen(): JSX.Element {
               onRetryHistory={reloadHistory}
               measure={MEASURE}
               insetTop={overlayHeight}
+              empty={
+                <NewThreadPlate
+                  speaker={
+                    agentChoice() === undefined
+                      ? speaker()
+                      : agentDisplayName(agentValue())
+                  }
+                  project={workspaceHint() ?? savedProjectLabel()}
+                  model={selectedModelLabel()}
+                  level={
+                    permissionPending()
+                      ? "Reading…"
+                      : (PERMISSION_LEVELS.find((l) => l.id === permission())
+                          ?.label ?? permission())
+                  }
+                  private={stagedPrivate()}
+                  commands={commands.all()}
+                  onCommand={(name) => setCommandPrefill(`/${name} `)}
+                />
+              }
             />
             {/* After the transcript in the DOM and with no `z-*`: paint order is DOM order,
               so it stays on top without a stacking context. */}
@@ -594,8 +623,11 @@ export function ChatRoomScreen(): JSX.Element {
                   sendBlocked={sendBlockedReason()}
                   attachments={attachments}
                   storageKey={composerKey()}
-                  prefill={stream.undeliveredDraft()}
-                  onPrefillConsumed={stream.clearUndeliveredDraft}
+                  prefill={stream.undeliveredDraft() ?? commandPrefill()}
+                  onPrefillConsumed={() => {
+                    stream.clearUndeliveredDraft();
+                    setCommandPrefill(null);
+                  }}
                   onShiftTab={cyclePermission}
                   headerStart={
                     <ComposerHeaderStatus

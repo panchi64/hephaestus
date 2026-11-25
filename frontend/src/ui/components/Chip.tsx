@@ -8,9 +8,16 @@ export interface ChipProps {
   /** When set, the chip is a button that fires this on click (example queries,
    *  suggestion pills, removable tags). Omit for a static token. */
   onClick?: () => void;
+  /** When set, the chip is a link that opens in a new tab, so it can be
+   *  modifier-clicked and shows its address on hover. Wins over `onClick`. */
+  href?: string;
+  /** Hover text; for a link, where it goes. */
+  title?: string;
   leading?: IconName;
   class?: string;
 }
+
+const INTERACTIVE = "text-left transition-colors hover:text-bright";
 
 /** The micro-pill base — the single source of truth for the chip look. Shared
  *  so richer chip-shaped components (e.g. `AttachmentChip`) inherit a design
@@ -28,6 +35,8 @@ export function Chip(props: ChipProps): JSX.Element {
   const [local] = splitProps(props, [
     "children",
     "onClick",
+    "href",
+    "title",
     "leading",
     "class",
   ]);
@@ -41,20 +50,36 @@ export function Chip(props: ChipProps): JSX.Element {
   );
   return (
     <Show
-      when={local.onClick}
-      fallback={<span class={cx(CHIP_BASE, local.class)}>{body}</span>}
+      when={local.href}
+      fallback={
+        <Show
+          when={local.onClick}
+          fallback={
+            <span class={cx(CHIP_BASE, local.class)} title={local.title}>
+              {body}
+            </span>
+          }
+        >
+          <button
+            type="button"
+            title={local.title}
+            onClick={() => local.onClick!()}
+            class={cx(CHIP_BASE, INTERACTIVE, local.class)}
+          >
+            {body}
+          </button>
+        </Show>
+      }
     >
-      <button
-        type="button"
-        onClick={() => local.onClick!()}
-        class={cx(
-          CHIP_BASE,
-          "text-left transition-colors hover:text-bright",
-          local.class,
-        )}
+      <a
+        href={local.href}
+        target="_blank"
+        rel="noreferrer noopener"
+        title={local.title}
+        class={cx(CHIP_BASE, INTERACTIVE, local.class)}
       >
         {body}
-      </button>
+      </a>
     </Show>
   );
 }
