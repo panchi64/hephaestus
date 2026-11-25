@@ -35,7 +35,7 @@ from pydantic_ai import (
     ModelResponse,
     RunContext,
 )
-from pydantic_ai.exceptions import ModelHTTPError
+from pydantic_ai.exceptions import ModelContextWindowExceededError, ModelHTTPError
 from pydantic_ai.messages import TextPart, UserPromptPart
 from pydantic_ai.models import Model, ModelRequestParameters, StreamedResponse
 from pydantic_ai.models.function import AgentInfo, FunctionModel
@@ -82,12 +82,14 @@ _POLICY = AutoCompactPolicy(enabled=True, threshold=0.80)
 
 
 def _ctx_error() -> ModelHTTPError:
-    """A provider refusing an over-long prompt, in the shape that answers on its own code
-    rather than on a prose scan."""
-    return ModelHTTPError(
+    """A provider refusing an over-long prompt, in the category the library's adapters
+    raise it in."""
+    return ModelHTTPError.for_category(
+        ModelContextWindowExceededError,
         status_code=400,
         model_name="m",
         body={"error": {"code": "context_length_exceeded", "message": "too long"}},
+        provider_error_code="context_length_exceeded",
     )
 
 

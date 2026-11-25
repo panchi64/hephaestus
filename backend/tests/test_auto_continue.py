@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator
 
 import pytest
 from pydantic_ai import FunctionToolset
-from pydantic_ai.exceptions import ModelHTTPError
+from pydantic_ai.exceptions import ModelHTTPError, ModelQuotaExceededError, ModelTimeoutError
 from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
@@ -80,7 +80,7 @@ async def test_a_long_turn_runs_past_the_library_default_request_cap(
     assert bodies_of(run, LimitNotice) == []
 
 
-def _fails_first(status: int) -> FunctionModel:
+def _raises_first(error: Exception) -> FunctionModel:
     attempts = 0
 
     async def stream_fn(
@@ -89,10 +89,14 @@ def _fails_first(status: int) -> FunctionModel:
         nonlocal attempts
         attempts += 1
         if attempts == 1:
-            raise ModelHTTPError(status_code=status, model_name="m", body="overloaded")
+            raise error
         yield "answered"
 
     return FunctionModel(stream_function=stream_fn)
+
+
+def _fails_first(status: int) -> FunctionModel:
+    return _raises_first(ModelHTTPError(status_code=status, model_name="m", body="overloaded"))
 
 
 async def test_an_overloaded_server_is_asked_again(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -133,3 +137,26 @@ async def test_a_refused_request_is_not_sent_again(monkeypatch: pytest.MonkeyPat
     run = await _run(_fails_first(401), _work_toolset())
     assert run.status is RunStatus.error
     assert not bodies_of(run, LimitNotice)
+
+
+async def test_an_exhausted_quota_is_not_sent_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    # It arrives as a 429 like a rate limit, but waiting does not refill an account.
+    _settings(monkeypatch, Settings(auto_continue_transient_max=2))
+    monkeypatch.setattr(turn, "TRANSIENT_BACKOFF_S", (0.0,))
+    quota = ModelHTTPError.for_category(
+        ModelQuotaExceededError, status_code=429, model_name="m", body="insufficient_quota"
+    )
+    run = await _run(_raises_first(quota), _work_toolset())
+    assert run.status is RunStatus.error
+    assert not bodies_of(run, LimitNotice)
+
+
+async def test_a_provider_timeout_is_asked_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    _settings(monkeypatch, Settings(auto_continue_transient_max=2))
+    monkeypatch.setattr(turn, "TRANSIENT_BACKOFF_S", (0.0,))
+    timed_out = ModelHTTPError.for_category(
+        ModelTimeoutError, status_code=408, model_name="m", body="timed out"
+    )
+    run = await _run(_raises_first(timed_out), _work_toolset())
+    assert run.status is RunStatus.done
+    assert [n.limit for n in bodies_of(run, LimitNotice)] == ["continue"]

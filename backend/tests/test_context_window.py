@@ -15,7 +15,7 @@ from pydantic_ai import (
     ModelResponse,
     RunContext,
 )
-from pydantic_ai.exceptions import ModelHTTPError
+from pydantic_ai.exceptions import ModelContextWindowExceededError, ModelHTTPError
 from pydantic_ai.messages import ModelMessage, TextPart, UserPromptPart
 from pydantic_ai.models import ModelRequestParameters, StreamedResponse
 from pydantic_ai.models.test import TestModel
@@ -228,23 +228,38 @@ def test_a_provider_error_code_decides_without_consulting_the_prose():
     coded = ModelHTTPError(
         status_code=400,
         model_name="m",
-        body={"error": {"code": "context_length_exceeded", "message": "nothing familiar here"}},
+        body={"error": {"code": "string_above_max_length", "message": "nothing familiar here"}},
+        provider_error_code="string_above_max_length",
     )
     assert is_context_overflow(coded)
 
     # And the converse: a provider that named its error something else has answered the
     # question, even when its prose happens to carry one of our markers.
-    other = ModelHTTPError(
+    for code, kind in (("invalid_prompt", None), (None, "invalid_request_error")):
+        other = ModelHTTPError(
+            status_code=400,
+            model_name="m",
+            body="maximum context length is mentioned here but that isn't the fault",
+            provider_error_code=code,
+            provider_error_type=kind,
+        )
+        assert not is_context_overflow(other)
+
+
+def test_the_librarys_own_category_answers_whatever_the_error_says():
+    # Anthropic names every refused request `invalid_request_error`; the adapter reads the
+    # overflow out of the message and raises it in this category.
+    categorized = ModelHTTPError.for_category(
+        ModelContextWindowExceededError,
         status_code=400,
         model_name="m",
-        body={
-            "error": {
-                "code": "invalid_prompt",
-                "message": "maximum context length is mentioned here but that isn't the fault",
-            }
-        },
+        body="nothing familiar here",
+        provider_error_type="invalid_request_error",
     )
-    assert not is_context_overflow(other)
+    assert is_context_overflow(categorized)
+    # One reported inside an open stream carries no HTTP status at all.
+    assert is_context_overflow(ModelContextWindowExceededError("m", "nothing familiar here"))
+    assert not is_context_overflow(RuntimeError("maximum context length"))
 
 
 @pytest.mark.parametrize("status", [401, 403, 404, 429, 500, 503])

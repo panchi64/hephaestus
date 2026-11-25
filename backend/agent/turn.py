@@ -15,14 +15,11 @@ frame measures against the same values.
 from __future__ import annotations
 
 import asyncio
-import math
 import random
 import re
 from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
-from email.utils import parsedate_to_datetime
 
 import httpx
 from pydantic_ai import (
@@ -159,34 +156,12 @@ TURN_LIMIT_DETAIL = "stopped: reached the agent's request limit"
 _RETRIES_EXHAUSTED = re.compile(r"Tool '(?P<tool>[^']+)' exceeded max retries count")
 
 
-def _retry_after_s(exc: Exception) -> float | None:
-    """The provider's Retry-After in seconds (or HTTP date), or None if absent or unreadable."""
-    headers = exc.headers if isinstance(exc, ModelHTTPError) else None
-    raw = headers.get("retry-after") if headers else None
-    if raw is None:
-        return None
-    raw = raw.strip()
-    try:
-        seconds = float(raw)
-    except ValueError:
-        pass
-    else:
-        return None if math.isnan(seconds) else max(seconds, 0.0)
-    try:
-        when = parsedate_to_datetime(raw)
-    except TypeError, ValueError:
-        return None
-    if when.tzinfo is None:
-        when = when.replace(tzinfo=UTC)
-    return max((when - datetime.now(UTC)).total_seconds(), 0.0)
-
-
 def transient_wait_s(exc: Exception, retries: int) -> float:
     """Wait before resend number ``retries`` (1-based): Retry-After floored at the backoff
     step and capped, else the step with ±20% jitter."""
     step = TRANSIENT_BACKOFF_S[min(retries, len(TRANSIENT_BACKOFF_S)) - 1]
     step *= random.uniform(1 - _JITTER, 1 + _JITTER)
-    advised = _retry_after_s(exc)
+    advised = exc.retry_after if isinstance(exc, ModelAPIError) else None
     if advised is None:
         return step
     return min(max(advised, step), RETRY_AFTER_CAP_S)
@@ -401,7 +376,7 @@ async def drive_turn(
             # replay every later turn, so fold once and re-send it against the summary. If
             # nothing folds, folding is refused, or the retry overruns, it is a definitive
             # ceiling: stop and name it rather than silently dropping content.
-            if isinstance(exc, ModelHTTPError) and is_context_overflow(exc):
+            if is_context_overflow(exc):
                 rebuilt = (
                     None
                     if compacted or correcting or compaction is None or turn_start is None

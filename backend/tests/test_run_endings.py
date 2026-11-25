@@ -345,12 +345,12 @@ def test_a_date_in_the_past_still_backs_off_the_step() -> None:
     assert 1.6 <= transient_wait_s(_http({"retry-after": past}), 1) <= 2.4
 
 
-def test_an_infinite_retry_after_is_capped() -> None:
-    assert transient_wait_s(_http({"retry-after": "inf"}), 1) == 60.0
+def test_retry_after_in_milliseconds_is_the_wait() -> None:
+    assert transient_wait_s(_http({"retry-after-ms": "7500"}), 1) == 7.5
 
 
-@pytest.mark.parametrize("raw", ["nan", "NaN", "-nan"])
-def test_a_nan_retry_after_is_treated_as_absent(raw: str) -> None:
+@pytest.mark.parametrize("raw", ["nan", "NaN", "-nan", "inf", "7.5"])
+def test_a_retry_after_that_is_not_whole_seconds_or_a_date_is_treated_as_absent(raw: str) -> None:
     waits = [transient_wait_s(_http({"retry-after": raw}), 1) for _ in range(100)]
     assert all(1.6 <= wait <= 2.4 for wait in waits)
 
