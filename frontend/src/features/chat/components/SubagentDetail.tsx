@@ -77,13 +77,21 @@ export function SubagentDetail(props: {
         </div>
       </div>
 
-      <Show when={props.subagent.status === "blocked"}>
-        <div class="shrink-0">
-          <SubagentApproval
-            subagent={props.subagent}
-            onSettled={() => props.onSettled?.()}
-          />
-        </div>
+      {/* Keyed by run: the panel's requests and picks belong to one run, so another
+          run gets a new panel and never the previous one's cards. */}
+      <Show
+        when={props.subagent.status === "blocked" && props.subagent.runId}
+        keyed
+      >
+        {(runId) => (
+          <div class="shrink-0">
+            <SubagentApproval
+              runId={runId}
+              subagent={props.subagent}
+              onSettled={() => props.onSettled?.()}
+            />
+          </div>
+        )}
       </Show>
 
       <div class="relative flex min-h-0 flex-1 flex-col">
