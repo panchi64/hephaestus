@@ -1,8 +1,8 @@
 """Turn a graded run group's failed checks and grader issues into an issues list, and keep
 the tracked backlog every run group feeds.
 
-    uv run python -m evals.harness.issues <group>
-    uv run python -m evals.harness.issues set H-004 fixed --note "fixed in a1b2c3d"
+    uv run python -m evals.suite.issues <group>
+    uv run python -m evals.suite.issues set H-004 fixed --note "fixed in a1b2c3d"
 
 The first form writes ``runs/<group>/issues.md`` and merges the group into
 ``backlog.json``, re-rendering ``ISSUES.md``. A group recorded on the dev stub, or not yet
@@ -254,7 +254,7 @@ def render_backlog(backlog: Backlog) -> str:
     out = [
         "# Harness issues backlog",
         "",
-        "Generated from `backlog.json` by `python -m evals.harness.issues`; edit status with",
+        "Generated from `backlog.json` by `python -m evals.suite.issues`; edit status with",
         "`issues set`, not by hand.",
         "",
     ]

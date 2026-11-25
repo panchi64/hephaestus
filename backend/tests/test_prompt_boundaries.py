@@ -12,7 +12,7 @@ from functools import cache
 import pytest
 
 from devkit.prompts import Source, corpus
-from evals.harness.backlog import read_backlog
+from evals.suite.backlog import read_backlog
 from prompts.boundaries import Boundary, normalized, prohibitions, register
 
 

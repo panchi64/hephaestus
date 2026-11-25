@@ -1,6 +1,6 @@
 """Validate a harness run's ``grades.json`` against the schema and the scenarios it grades.
 
-uv run python -m evals.harness.check <group>/<letter> [...]
+uv run python -m evals.suite.check <group>/<letter> [...]
 """
 
 from __future__ import annotations

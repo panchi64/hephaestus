@@ -149,7 +149,7 @@ def render(run: Run, scenarios: list[Scenario]) -> str:
         out.append("- **model: the dev stub. Plumbing check only; do not grade.**")
     if run.skipped:
         out.append(f"- skipped: {', '.join(f'`{k}` ({v})' for k, v in run.skipped.items())}")
-    out += ["", "Grade this document by `backend/evals/harness/GRADING.md`.", ""]
+    out += ["", "Grade this document by `backend/evals/suite/GRADING.md`.", ""]
     seen: set[str] = set()
     for sample in run.samples:
         if sample.scenario not in seen:

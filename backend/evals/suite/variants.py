@@ -12,7 +12,7 @@ A variant file (``variants/<name>.toml``) names its edits by register id
     after = "B-084"            # inserted after that entry's sentence
 
 Each op resolves to the rewrites the backend applies (``agent/variant.py``) and to the probes
-:mod:`evals.harness.compare` checks in the recorded requests: a probe that should be absent
+:mod:`evals.suite.compare` checks in the recorded requests: a probe that should be absent
 from an arm and present in another is what shows the trial tested anything. Probes are
 matched in the system prompt, the instructions and the tool definitions only, so an edit to
 a skill's text can't be shown to have landed.

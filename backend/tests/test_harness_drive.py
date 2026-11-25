@@ -13,8 +13,8 @@ from core.serde import parse_json
 from devkit.instance import DevInstance
 from evals.drive.client import DevClient, Policy, Queued, Started, policy_refusal
 from evals.drive.instance import Instance
-from evals.harness.sample import Actor, Watcher
-from evals.harness.spec import Action
+from evals.suite.sample import Actor, Watcher
+from evals.suite.spec import Action
 from runs.events.approvals import ApprovalRequired
 from runs.events.lifecycle import AnswerDelta, RunEnded
 from runs.events.tools import ToolStarted

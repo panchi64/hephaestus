@@ -11,16 +11,16 @@ import pytest
 from pydantic import ValidationError
 
 from evals.drive.timeline import Text, Turn
-from evals.harness import issues
-from evals.harness.backlog import Backlog
-from evals.harness.check import problems
-from evals.harness.document import render
-from evals.harness.grading import DIMENSIONS, Grades, Issue
-from evals.harness.implicit import CheckResult
-from evals.harness.issues import Found, merge_backlog, render_backlog
-from evals.harness.record import Run, Sample
-from evals.harness.review import Review, apply_review
-from evals.harness.spec import (
+from evals.suite import issues
+from evals.suite.backlog import Backlog
+from evals.suite.check import problems
+from evals.suite.document import render
+from evals.suite.grading import DIMENSIONS, Grades, Issue
+from evals.suite.implicit import CheckResult
+from evals.suite.issues import Found, merge_backlog, render_backlog
+from evals.suite.record import Run, Sample
+from evals.suite.review import Review, apply_review
+from evals.suite.spec import (
     FIXTURES_DIR,
     PROJECT_TOKEN,
     Scenario,
@@ -28,7 +28,7 @@ from evals.harness.spec import (
     load_scenarios,
 )
 
-_GRADING = Path(__file__).parent.parent / "evals" / "harness" / "GRADING.md"
+_GRADING = Path(__file__).parent.parent / "evals" / "suite" / "GRADING.md"
 
 
 def _scenario(**fields: object) -> Scenario:

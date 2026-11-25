@@ -1,6 +1,6 @@
 """A prompt variant for a trial: rewrites of the text the model is handed, read from a file.
 
-A trial (``evals/harness/variants/``, ``docs/voice.md`` §16) runs the same scenarios with a
+A trial (``evals/suite/variants/``, ``docs/voice.md`` §16) runs the same scenarios with a
 registered prohibition removed, replaced or added. The harness writes each arm's rewrites to
 the file ``HEPHAESTUS_PROMPT_VARIANT`` names (empty for the base arm), so arms switch without
 a restart. Only a dev instance sets the variable; without it nothing is registered.
@@ -93,7 +93,7 @@ class PromptVariant[DepsT = object](AbstractCapability[DepsT]):
 
     def rewrites(self) -> tuple[_Compiled, ...]:
         """The rewrites in effect now. A file that doesn't parse is logged once and applies
-        none, which `evals.harness.compare` then reports as an edit that never landed."""
+        none, which `evals.suite.compare` then reports as an edit that never landed."""
         try:
             stamp = self._path.stat().st_mtime
         except FileNotFoundError:

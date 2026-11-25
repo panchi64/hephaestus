@@ -1,4 +1,4 @@
-"""The arms of a trial side by side: ``uv run python -m evals.harness.compare <group>``.
+"""The arms of a trial side by side: ``uv run python -m evals.suite.compare <group>``.
 
 For each scenario and arm: the share of checks that passed, the mean grader score once the
 group is graded, and the issues filed. Above that, whether each variant arm's edit landed: a
@@ -116,7 +116,7 @@ def report(arms: list[Arm]) -> str:
 
 def main(argv: list[str]) -> int:
     if len(argv) != 1:
-        print("usage: python -m evals.harness.compare <group>")
+        print("usage: python -m evals.suite.compare <group>")
         return 2
     group_dir = RUNS_DIR / argv[0]
     if not group_dir.is_dir():

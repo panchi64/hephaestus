@@ -10,13 +10,13 @@ from pydantic import ValidationError
 
 from agent.variant import PromptVariant
 from evals.drive.proxy import RequestBody, parse_request, watched_in
-from evals.harness.compare import Arm, landing
-from evals.harness.evidence import ProxiedRequest
-from evals.harness.implicit import CheckResult
-from evals.harness.issues import collect
-from evals.harness.record import Run, Sample
-from evals.harness.run import main as run_main
-from evals.harness.variants import (
+from evals.suite.compare import Arm, landing
+from evals.suite.evidence import ProxiedRequest
+from evals.suite.implicit import CheckResult
+from evals.suite.issues import collect
+from evals.suite.record import Run, Sample
+from evals.suite.run import main as run_main
+from evals.suite.variants import (
     BASE,
     VARIANTS_DIR,
     ArmKey,

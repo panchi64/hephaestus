@@ -1,6 +1,6 @@
 """Run the harness scenarios against the dev instance and write one transcript per model.
 
-    uv run python -m evals.harness.run [--models M ...] [--only ID ...] [--area AREA ...]
+    uv run python -m evals.suite.run [--models M ...] [--only ID ...] [--area AREA ...]
         [--label NAME] [--samples N] [--provider anthropic] [--tpm N]
         [--local ENDPOINT/MODEL] [--hosted ENDPOINT/MODEL]
         [--subagent-model ENDPOINT/MODEL] [--choosable ENDPOINT/MODEL[=NOTE] ...]
@@ -17,9 +17,9 @@ binds the ``subagent`` role and ``--choosable`` sets the choosable list for ever
 scenario that doesn't set its own; everything is restored at the end.
 
 On the stub only the scenarios that carry ``stub`` replies run. Output lands in
-``evals/harness/runs/<label>/<letter>/``: ``run.json``, ``transcript.md``, ``cost.md`` and
+``evals/suite/runs/<label>/<letter>/``: ``run.json``, ``transcript.md``, ``cost.md`` and
 ``context/``, with ``key.json`` in the group. Grade with ``.claude/workflows/eval-grade.js``
-(``suite: "harness"``), then file the issues with ``python -m evals.harness.issues``.
+(``suite: "harness"``), then file the issues with ``python -m evals.suite.issues``.
 """
 
 from __future__ import annotations
@@ -85,7 +85,7 @@ class _Args(argparse.Namespace):
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="evals.harness.run")
+    parser = argparse.ArgumentParser(prog="evals.suite.run")
     add = parser.add_argument
     _ = add("--models", nargs="+", help="model ids on the main endpoint, one pass each")
     _ = add("--only", nargs="*", help="scenario ids to run")
@@ -103,7 +103,7 @@ def _parser() -> argparse.ArgumentParser:
     _ = add(
         "--arms",
         nargs="+",
-        help=f"trial arms: `{BASE}` or a name in evals/harness/variants/, one pass each",
+        help=f"trial arms: `{BASE}` or a name in evals/suite/variants/, one pass each",
     )
     return parser
 

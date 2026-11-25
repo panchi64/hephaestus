@@ -76,7 +76,7 @@ target-version = "py314"
 extend-exclude = [
   "migrations/versions",
   "evals/voice/fixtures",
-  "evals/harness/fixtures",
+  "evals/suite/fixtures",
   "evals/tasks/fixtures",
 ]
 # Runs inside the guest image, whose Python is Ubuntu 24.04's 3.12.

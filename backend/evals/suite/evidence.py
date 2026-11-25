@@ -21,7 +21,7 @@ class ProxiedRequest(BaseModel):
     endpoint: str
     model: str
     tools: bool
-    #: The trial probes this request carried (`evals/harness/variants.py`).
+    #: The trial probes this request carried (`evals/suite/variants.py`).
     seen: tuple[str, ...] = ()
 
 

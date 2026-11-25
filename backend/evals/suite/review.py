@@ -1,7 +1,7 @@
 """Apply a reviewer's corrections to a harness run's first-pass grades and measure how much
 the first pass got right.
 
-    uv run python -m evals.harness.review <group>/<letter> [...]
+    uv run python -m evals.suite.review <group>/<letter> [...]
 
 The reviewer writes ``review.json`` (``REVIEW.md`` is its standard). The first run keeps
 the grader's ``grades.json`` as ``grades.first.json``; every run applies the review to

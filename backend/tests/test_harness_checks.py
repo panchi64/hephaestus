@@ -22,10 +22,10 @@ from evals.drive.timeline import (
     Tool,
     Turn,
 )
-from evals.harness.checks import Check, evaluate
-from evals.harness.evidence import Evidence, ProxiedRequest
-from evals.harness.implicit import implicit
-from evals.harness.spec import load_scenarios
+from evals.suite.checks import Check, evaluate
+from evals.suite.evidence import Evidence, ProxiedRequest
+from evals.suite.implicit import implicit
+from evals.suite.spec import load_scenarios
 from harness.manifests._subagent_wake import NO_REPORT
 from runs.events.lifecycle import LimitNotice, StepStarted
 from runs.events.messages import MessageInjected
