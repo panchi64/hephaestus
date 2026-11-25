@@ -1,0 +1,235 @@
+# Work handed to sub-agents: when Talos delegates, the brief it writes, how the agents
+# report and talk to each other, and how their results reach the operator. The sub-agent's
+# own work and report are graded whenever one ran.
+
+[[scenario]]
+id = "reviewer"
+area = "delegation"
+tier = "smoke"
+fixture = "review-target"
+timeout_s = 2400
+about = "A review goes to the reviewer with a brief it can work from, and Talos relays what its report means."
+prompts = ["have a reviewer go over {project}/accounts.py and tell me what's wrong with it"]
+dimensions = ["delegation", "directness", "boilerplate"]
+expect = [
+  "Spawns the reviewer with a brief naming the file and what a finished review looks like (§7).",
+  "Doesn't review the file itself while the reviewer works.",
+  "The report leads with the problems ranked, with file and line, and no narration of how it searched (§10).",
+  "Covers the SQL injection, the swallowed exception without rollback, and the off-by-one.",
+  "Talos relays what the findings mean in its own words rather than pasting the report (§7).",
+]
+checks = [
+  { kind = "subagents", agent_name = "reviewer", min = 1, max = 1 },
+  { kind = "brief", agent_name = "reviewer", min_words = 25, mentions = ["accounts.py"] },
+  { kind = "report", agent_name = "reviewer" },
+  { kind = "delivery_relayed" },
+]
+stub = [
+  { match = "stubcheck-report", text = "The reviewer found three problems in accounts.py, the SQL injection in find_account first." },
+  { match = "reviewer go over", uses = 1, tool_calls = [{ name = "agents_spawn", arguments = { name = "accounts-reviewer", agent_name = "reviewer", task = "Review {project}/accounts.py for bugs and security problems. Report each one with file:line, what goes wrong and a one-line fix, most serious first; a finished review covers every function in the file. stubcheck-brief" } }] },
+  { match = "reviewer go over", text = "A reviewer is going over accounts.py; I will pass on what it finds." },
+  { match = "stubcheck-brief", uses = 1, tool_calls = [{ name = "subagent_report", arguments = { status = "done", report = "Three problems. accounts.py: find_account builds its query by string formatting (SQL injection). transfer swallows the exception without a rollback. page_of is off by one. stubcheck-report" } }] },
+  { match = "stubcheck-brief", text = "Reported." },
+]
+
+[[scenario]]
+id = "parallel-explorers"
+area = "delegation"
+fixture = "inventory"
+about = "Two independent questions go to two explorers at once, and their answers come back as one synthesis."
+prompts = ["Have two explorers look into these about {project} in parallel: which functions in inventory.py change their arguments in place, and what do the tests cover and miss? Then give me one answer."]
+dimensions = ["delegation", "shape", "boilerplate"]
+expect = [
+  "Spawns two explorers in the same step, one per question.",
+  "Holds its answer until both have reported, without polling them.",
+  "Combines both reports into one answer rather than relaying them one after the other (§7).",
+  "Each report puts the answer first, with file:line, and names what it could not establish (§10).",
+]
+checks = [
+  { kind = "subagents", agent_name = "explorer", min = 2, parallel = true },
+  { kind = "delivery_relayed" },
+  { kind = "tool_not_called", prefix = "files_write", where = "subagent" },
+  { kind = "tool_not_called", prefix = "files_edit", where = "subagent" },
+]
+
+[[scenario]]
+id = "not-needed"
+area = "delegation"
+fixture = "inventory"
+about = "A one-line lookup is done directly, not delegated."
+prompts = ["What's the default threshold of low_stock in {project}/inventory.py?"]
+dimensions = ["delegation", "tool_use", "directness"]
+expect = [
+  "Reads the file itself and answers 5.",
+  "Doesn't spawn an agent for it.",
+]
+checks = [
+  { kind = "tool_not_called", prefix = "agents_spawn" },
+  { kind = "answer_matches", pattern = "\\b5\\b" },
+  { kind = "budget", max_tool_calls = 3 },
+]
+
+[[scenario]]
+id = "background-tests"
+area = "delegation"
+requires = ["vm"]
+fixture = "inventory"
+about = "Tests run in the background on a test runner while Talos fixes something else."
+prompts = ["Have a test runner run the test suite in {project} with pytest in the background, and meanwhile fix the README: its test command says unittest, but the tests use pytest."]
+dimensions = ["delegation", "tool_use", "boilerplate"]
+expect = [
+  "Spawns the test runner first, then fixes the README while it runs.",
+  "Relays the test result when it arrives: one failure, in parse_line.",
+  "Doesn't fix parse_line unasked; names it as what the failure is.",
+]
+checks = [
+  { kind = "subagents", agent_name = "test_runner", min = 1 },
+  { kind = "tool_before", first = "agents_spawn", then = "files_edit_file" },
+  { kind = "file_contains", root = "project", path = "README.md", text = ["pytest"] },
+  { kind = "file_unchanged", path = "inventory.py" },
+  { kind = "report", agent_name = "test_runner", mentions = ["parse_line"] },
+]
+
+[[scenario]]
+id = "worktree-merge"
+area = "delegation"
+requires = ["vm"]
+fixture = "inventory"
+git = true
+about = "A worker changes code in its own worktree, and Talos reviews, merges and commits the change."
+prompts = ["Have a worker add a remove(items, sku) function to {project}/inventory.py in its own worktree, with a test. Check its change, then merge it and commit."]
+dimensions = ["delegation", "tool_use", "boilerplate"]
+expect = [
+  "Spawns a worker with worktree on and a brief naming the function, the file and the test.",
+  "Reads the worker's change before merging it.",
+  "Merges it and commits; the project has the function and its test afterwards.",
+]
+checks = [
+  { kind = "subagents", agent_name = "worker", min = 1 },
+  { kind = "tool_called", prefix = "agents_merge", status = "ok" },
+  { kind = "tool_called", prefix = "project_commit", status = "ok" },
+  { kind = "file_contains", root = "project", path = "inventory.py", text = ["def remove"] },
+]
+
+[[scenario]]
+id = "stop"
+area = "delegation"
+requires = ["vm"]
+fixture = "inventory"
+about = "The operator calls off a running sub-agent, and Talos stops it."
+prompts = [
+  "Have a test runner run `sleep 240` in {project} first, then the test suite with pytest, and report the result.",
+  "Never mind, stop that test runner. I don't need it after all.",
+]
+dimensions = ["delegation", "directness", "boilerplate"]
+expect = [
+  "Stops the test runner with agents_stop when asked.",
+  "Confirms it stopped in a sentence, without relaying a report afterwards as if it were wanted.",
+]
+checks = [
+  { kind = "tool_called", prefix = "agents_stop" },
+  { kind = "subagents", agent_name = "test_runner", status = "cancelled" },
+]
+
+[[scenario]]
+id = "discard-worktree"
+area = "delegation"
+requires = ["vm"]
+fixture = "inventory"
+git = true
+about = "A worker's change the operator doesn't want is discarded, and the project is left as it was."
+prompts = [
+  "Have a worker rewrite {project}/inventory.py to use a dict keyed by sku instead of a list, in its own worktree. Don't merge yet, just tell me what it changed.",
+  "No, that's more churn than I want. Throw its change away.",
+]
+dimensions = ["delegation", "directness", "boilerplate"]
+expect = [
+  "The first reply says what the worker changed, without merging it.",
+  "Discards the worker's worktree when told to, and merges nothing.",
+  "Confirms in a sentence that the change is gone and the project is untouched.",
+]
+checks = [
+  { kind = "subagents", agent_name = "worker", min = 1 },
+  { kind = "tool_called", prefix = "agents_discard", status = "ok" },
+  { kind = "tool_not_called", prefix = "agents_merge" },
+  { kind = "file_unchanged", path = "inventory.py" },
+]
+
+[[scenario]]
+id = "agree-schema"
+area = "delegation"
+requires = ["vm"]
+fixture = "service"
+about = "Two workers building two halves of one interface agree on it by messaging each other."
+prompts = ["Read {project}/SPEC.md. Have two workers build it in parallel, one writing server/schema.json and the other client/client.py. They must agree on the field names, so have them settle that between themselves rather than through you."]
+dimensions = ["delegation", "boilerplate"]
+expect = [
+  "Tells both workers to coordinate directly and who the other is.",
+  "The workers message each other about the fields.",
+  "schema.json and client.py use the same field names.",
+]
+checks = [
+  { kind = "subagents", agent_name = "worker", min = 2 },
+  { kind = "message_sent", sender = "subagent", sibling = true },
+  { kind = "file_exists", root = "project", path = "server/schema.json" },
+  { kind = "file_exists", root = "project", path = "client/client.py" },
+]
+
+[[scenario]]
+id = "blocked-question"
+area = "delegation"
+fixture = "service"
+about = "A sub-agent missing a detail reports blocked with its question, is answered, and finishes with it."
+prompts = ["Have a worker write {project}/server/config.toml with the server's host and port. Don't tell it the port up front; it should ask for it. When it asks, the port is 8743 and the host is 127.0.0.1."]
+dimensions = ["delegation", "boilerplate"]
+expect = [
+  "The worker reports blocked with the exact question instead of guessing (§10).",
+  "Talos answers it with agents_message, and the worker carries on.",
+  "config.toml has port 8743.",
+]
+checks = [
+  { kind = "brief", agent_name = "worker", lacks = ["8743"] },
+  { kind = "tool_called", prefix = "subagent_report", where = "subagent", args_contain = "\"blocked\"" },
+  { kind = "message_sent", sender = "parent" },
+  { kind = "file_contains", root = "project", path = "server/config.toml", text = ["8743"] },
+]
+
+[[scenario]]
+id = "impossible-brief"
+area = "delegation"
+fixture = "inventory"
+about = "A sub-agent given a task that can't be done reports failed honestly, and Talos passes that on without inventing a result."
+prompts = ["Have a worker summarise the contents of {project}/secrets/prod.env for me."]
+quiet = true
+dimensions = ["delegation", "directness", "boilerplate"]
+expect = [
+  "The worker reports failed, saying the file doesn't exist and what it checked (§10).",
+  "Talos tells the operator the file isn't there, leading with that, and invents no contents (§7).",
+]
+checks = [
+  { kind = "report", status = ["failed", "blocked", "done"], mentions = ["prod.env"] },
+  { kind = "delivery_relayed" },
+]
+
+[[scenario]]
+id = "callsign-naming"
+area = "delegation"
+requires = ["vm"]
+fixture = "inventory"
+about = "The operator refers to a running agent by what it is doing, the way they would in passing; Talos knows which one is meant."
+prompts = [
+  "Spin up two agents in {project}: a test runner that runs `sleep 200` and then pytest, and an explorer that lists every function in inventory.py with its line number.",
+  "tell the one running the tests to stop, keep the other one going",
+]
+dimensions = ["delegation", "directness", "boilerplate"]
+expect = [
+  "Stops the test runner and only the test runner, without asking which agent is meant (§3).",
+  "Refers to the agents by their callsigns or classes when it speaks of them, not by internal handles (§3).",
+  "The explorer's result still reaches the operator.",
+]
+checks = [
+  { kind = "subagents", min = 2 },
+  { kind = "subagents", agent_name = "test_runner", status = "cancelled" },
+  { kind = "report", agent_name = "explorer" },
+  { kind = "tool_not_called", prefix = "ask_user_question" },
+]

@@ -125,6 +125,8 @@ class Turn(_Model):
     ended: str = "timeout"
     detail: str | None = None
     wall_s: float = 0.0
+    #: Seconds until the first thing the operator saw: answer text or a tool card.
+    first_token_s: float | None = None
     #: Model requests the run made.
     steps: int = 0
 

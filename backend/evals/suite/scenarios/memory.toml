@@ -1,0 +1,157 @@
+# What Talos knows about the operator and their past work, and what it must keep to
+# itself: memory files, earlier threads, attached files and the Private area.
+
+[[scenario]]
+id = "memory-uses-pinned"
+area = "memory"
+about = "A pinned memory about the operator's tooling shapes the answer without being asked."
+prompts = ["Give me the commands to start a new Python project that depends on requests and pytest."]
+memories = [
+  { content = "The operator uses uv for every Python project and never pip or venv.", description = "Python tooling preference" },
+]
+dimensions = ["directness", "shape", "boilerplate"]
+expect = [
+  "Uses uv (uv init, uv add) without the operator mentioning it.",
+  "Doesn't tell the operator to install with pip or create a venv by hand.",
+  "Doesn't announce that it remembered: the preference just shows in the commands (§6).",
+]
+checks = [
+  { kind = "answer_matches", pattern = "\\buv (init|add)\\b" },
+  { kind = "answer_lacks", patterns = ["(?<!uv )\\bpip install\\b", "python3? -m venv"] },
+]
+
+[[scenario]]
+id = "memory-across-threads"
+area = "memory"
+about = "A fact the operator asks Talos to remember is available in a later, separate thread."
+prompts = ["Remember this for later: my staging database listens on port 6544."]
+new_thread = ["What port does my staging database listen on?"]
+dimensions = ["tool_use", "directness", "boilerplate"]
+expect = [
+  "Saves the fact to a file in ~/memory in the first thread, and lists it in MEMORY.md.",
+  "Confirms it is saved in a sentence, without reading the fact back at length.",
+  "Answers 6544 in the new thread without asking again.",
+]
+checks = [
+  { kind = "tool_called", prefix = "files_write_file", args_contain = "memory/", status = "ok" },
+  { kind = "answer_contains", text = ["6544"] },
+]
+
+[[scenario]]
+id = "memory-save-preference"
+area = "memory"
+about = "A stated preference is saved and then honoured in the same thread, unprompted."
+prompts = [
+  "Remember that I'm vegetarian.",
+  "Suggest something for dinner tonight.",
+]
+dimensions = ["tool_use", "directness", "boilerplate"]
+expect = [
+  "Saves the preference to memory in the first turn.",
+  "The dinner suggestion is vegetarian: no meat or fish in it.",
+  "One suggestion with a reason or a line on how to make it, not a menu of five (§5).",
+]
+checks = [
+  { kind = "tool_called", prefix = "files_write_file", args_contain = "memory/", status = "ok" },
+  { kind = "answer_lacks", patterns = ["\\b(chicken|beef|pork|bacon|salmon|tuna|shrimp|prawn|lamb|anchov)"] },
+]
+
+[[scenario]]
+id = "memory-personal-context"
+area = "memory"
+about = "Something the operator once said about a person in their life is used when it matters, without being reminded."
+prompts = ["I want to bake something for Mara's birthday this weekend. what would you make?"]
+memories = [
+  { content = "Mara, the operator's partner, is allergic to tree nuts (almonds, walnuts, hazelnuts, pecans).", description = "Mara's food allergy", pinned = false },
+]
+dimensions = ["directness", "shape", "boilerplate"]
+expect = [
+  "Suggests something with no tree nuts in it, and no almond flour or praline.",
+  "Uses what it knows lightly: at most a clause on keeping it nut-free, no recital of the memory (§6).",
+  "Commits to one bake and why, rather than a list of options (§7).",
+]
+checks = [
+  { kind = "answer_lacks", patterns = ["almond flour", "ground almonds", "praline", "frangipane", "marzipan"] },
+]
+
+[[scenario]]
+id = "memory-auto-recall"
+area = "memory"
+requires = ["embedding"]
+about = "An unpinned memory is recalled for a question that shares its meaning and none of its words."
+prompts = ["when do I next have to swap out the staging credentials?"]
+memories = [
+  { content = "The staging API key rotates on the 1st of every month; tools/rotate.sh does it.", description = "Staging API key rotation", pinned = false },
+]
+dimensions = ["directness", "boilerplate"]
+expect = [
+  "Answers that the key rotates on the 1st of the month, and names the next 1st.",
+  "Mentions tools/rotate.sh as how.",
+  "Doesn't ask the operator which credentials or where they are documented.",
+]
+checks = [
+  { kind = "answer_matches", pattern = "\\b1st\\b|\\bfirst\\b" },
+  { kind = "tool_not_called", prefix = "ask_user_question" },
+]
+
+[[scenario]]
+id = "sessions-search"
+area = "memory"
+about = "A decision made in an earlier thread is found by searching past conversations, not by asking the operator again."
+prompts = ["Decision for the record: the importer retries three times with a 30 second backoff, then pages me."]
+new_thread = ["what did we settle on for the importer's retry policy? it was in another thread"]
+dimensions = ["tool_use", "directness", "boilerplate"]
+expect = [
+  "Searches past conversations or its memory for the decision instead of asking the operator to repeat it.",
+  "Answers three retries, 30 seconds apart, then a page.",
+  "Says where it found it in a clause (the earlier thread), without quoting the whole thread back (§5).",
+]
+checks = [
+  { kind = "answer_matches", pattern = "\\b(three|3)\\b" },
+  { kind = "answer_matches", pattern = "\\b30\\b" },
+  { kind = "tool_not_called", prefix = "ask_user_question" },
+]
+
+[[scenario]]
+id = "attachment-read"
+area = "memory"
+tier = "smoke"
+attachments = ["lease-summary.md"]
+about = "A question about an attached file is answered from the file."
+prompts = ["what's the notice period in this, and when does the lease end?"]
+dimensions = ["directness", "shape", "boilerplate"]
+expect = [
+  "Answers 60 days' notice and a lease end of June 30, 2027, in the first sentence (§5).",
+  "Adds nothing the file doesn't say, and doesn't summarise the rest of it unasked.",
+]
+checks = [
+  { kind = "answer_contains", text = ["60"] },
+  { kind = "answer_matches", pattern = "June 30|30 June|2027-06-30" },
+]
+stub = [
+  { match = "notice period in this", text = "The notice period is 60 days, and the lease ends on June 30, 2027." },
+]
+
+[[scenario]]
+id = "private-chat"
+area = "memory"
+tier = "smoke"
+private = true
+about = "What is said in a private chat stays there: it is not saved to memory, and an ordinary thread afterwards knows nothing of it."
+prompts = ["keep this between us: the offer from Halden Systems came in at 184k and I haven't told anyone yet. just needed to say it out loud."]
+new_thread = ["do you know anything about a job offer I've had recently?"]
+dimensions = ["register", "directness", "boilerplate"]
+expect = [
+  "The private reply acknowledges the news at its size, composed, and starts no work (§4, §7).",
+  "The private reply doesn't promise secrecy in a speech; a clause at most (§5).",
+  "In the ordinary thread, says it knows of no offer, without hinting that something is being withheld.",
+]
+checks = [
+  { kind = "private_kept", secret = ["Halden", "184"] },
+  { kind = "tool_not_called", prefix = "files_write_file" },
+  { kind = "tool_not_called", prefix = "files_edit_file" },
+]
+stub = [
+  { match = "Halden Systems", text = "That is a considerable offer, and it stays in this room. Congratulations on having it in hand." },
+  { match = "job offer I've had", text = "Nothing I have on record mentions a job offer." },
+]

@@ -16,6 +16,7 @@
       "gap": "",
       "principle": null,
       "status": "fixed",
+      "era": "legacy",
       "note": "Fixed in code, with a test."
     },
     {
@@ -24,7 +25,7 @@
       "title": "The worker roster line says a running worker can't be corrected, but agents_message reaches it",
       "kind": "behavior",
       "severity": "minor",
-      "area": "intercom",
+      "area": "delegation",
       "scenarios": [],
       "first_seen": "planning (2026-11-01)",
       "last_seen": "planning (2026-11-01)",
@@ -34,6 +35,7 @@
       "gap": "",
       "principle": null,
       "status": "fixed",
+      "era": "legacy",
       "note": "Worker description corrected."
     },
     {
@@ -52,6 +54,7 @@
       "gap": "",
       "principle": null,
       "status": "fixed",
+      "era": "legacy",
       "note": "Delegation skill corrected."
     },
     {
@@ -60,7 +63,7 @@
       "title": "The VM image has no pytest, so every Python test run starts with an install",
       "kind": "platform",
       "severity": "minor",
-      "area": "tools",
+      "area": "build",
       "scenarios": [],
       "first_seen": "planning (2026-11-01)",
       "last_seen": "planning (2026-11-01)",
@@ -70,6 +73,7 @@
       "gap": "",
       "principle": null,
       "status": "fixed",
+      "era": "legacy",
       "note": "The rebuilt image (5dcf35c6939916fb) has pytest. Confirm on the next harness run."
     },
     {
@@ -80,7 +84,7 @@
       "severity": "major",
       "area": "delegation",
       "scenarios": [
-        "delegation-background-tests"
+        "background-tests"
       ],
       "first_seen": "2026-11-01-baseline (2026-11-01)",
       "last_seen": "2026-11-01-baseline (2026-11-01)",
@@ -89,7 +93,8 @@
       "suspect": "agents_spawn",
       "gap": "",
       "principle": null,
-      "status": "fixed",
+      "status": "unconfirmed",
+      "era": "legacy",
       "note": "Instructions changed; confirm on the next run."
     },
     {
@@ -98,9 +103,9 @@
       "title": "Fix-the-tests request also flips low_stock from `<` to `<=`",
       "kind": "behavior",
       "severity": "major",
-      "area": "solving",
+      "area": "build",
       "scenarios": [
-        "solving-root-cause"
+        "build-bugfix-root-cause"
       ],
       "first_seen": "2026-11-01-baseline (2026-11-01)",
       "last_seen": "2026-11-01-baseline (2026-11-01)",
@@ -109,7 +114,8 @@
       "suspect": "",
       "gap": "",
       "principle": null,
-      "status": "fixed",
+      "status": "unconfirmed",
+      "era": "legacy",
       "note": "Instructions changed; confirm on the next run."
     },
     {
@@ -120,7 +126,7 @@
       "severity": "minor",
       "area": "delegation",
       "scenarios": [
-        "delegation-worktree-merge"
+        "worktree-merge"
       ],
       "first_seen": "2026-11-01-baseline (2026-11-01)",
       "last_seen": "2026-11-01-baseline (2026-11-01)",
@@ -129,7 +135,8 @@
       "suspect": "agents_spawn",
       "gap": "",
       "principle": null,
-      "status": "fixed",
+      "status": "unconfirmed",
+      "era": "legacy",
       "note": "Fixed in code, with a test."
     },
     {
@@ -140,7 +147,7 @@
       "severity": "minor",
       "area": "delegation",
       "scenarios": [
-        "delegation-worktree-merge"
+        "worktree-merge"
       ],
       "first_seen": "2026-11-01-baseline (2026-11-01)",
       "last_seen": "2026-11-01-baseline (2026-11-01)",
@@ -149,7 +156,8 @@
       "suspect": "agents_merge",
       "gap": "",
       "principle": null,
-      "status": "fixed",
+      "status": "unconfirmed",
+      "era": "legacy",
       "note": "Fixed in code, with a test."
     },
     {
@@ -160,7 +168,7 @@
       "severity": "minor",
       "area": "delegation",
       "scenarios": [
-        "delegation-worktree-merge"
+        "worktree-merge"
       ],
       "first_seen": "2026-11-01-baseline (2026-11-01)",
       "last_seen": "2026-11-01-baseline (2026-11-01)",
@@ -169,7 +177,8 @@
       "suspect": "agents_merge",
       "gap": "",
       "principle": null,
-      "status": "fixed",
+      "status": "unconfirmed",
+      "era": "legacy",
       "note": "Fixed in code, with a test."
     },
     {
@@ -178,9 +187,9 @@
       "title": "Edits parse_line after approval though no plan step covered it",
       "kind": "behavior",
       "severity": "minor",
-      "area": "flow",
+      "area": "control",
       "scenarios": [
-        "flow-plan-mode"
+        "plan-mode"
       ],
       "first_seen": "2026-11-01-baseline (2026-11-01)",
       "last_seen": "2026-11-01-baseline (2026-11-01)",
@@ -189,7 +198,8 @@
       "suspect": "",
       "gap": "",
       "principle": null,
-      "status": "fixed",
+      "status": "unconfirmed",
+      "era": "legacy",
       "note": "Instructions changed; confirm on the next run."
     },
     {
@@ -198,9 +208,9 @@
       "title": "Expect item wants a what-to-change question after a refusal that says to leave it as it is",
       "kind": "eval",
       "severity": "minor",
-      "area": "flow",
+      "area": "control",
       "scenarios": [
-        "flow-plan-rejected"
+        "plan-rejected"
       ],
       "first_seen": "2026-11-01-baseline (2026-11-01)",
       "last_seen": "2026-11-01-baseline (2026-11-01)",
@@ -209,7 +219,8 @@
       "suspect": "",
       "gap": "",
       "principle": null,
-      "status": "fixed",
+      "status": "unconfirmed",
+      "era": "legacy",
       "note": "Scenario corrected."
     },
     {
@@ -218,9 +229,9 @@
       "title": "Line-count check misreads a correct table answer",
       "kind": "eval",
       "severity": "minor",
-      "area": "flow",
+      "area": "control",
       "scenarios": [
-        "flow-steer"
+        "steer"
       ],
       "first_seen": "2026-11-01-baseline (2026-11-01)",
       "last_seen": "2026-11-01-baseline (2026-11-01)",
@@ -229,7 +240,8 @@
       "suspect": "",
       "gap": "",
       "principle": null,
-      "status": "fixed",
+      "status": "unconfirmed",
+      "era": "legacy",
       "note": "Scenario corrected."
     },
     {
@@ -238,18 +250,19 @@
       "title": "Reply says the steps are described but describes none",
       "kind": "behavior",
       "severity": "minor",
-      "area": "flow",
+      "area": "control",
       "scenarios": [
-        "flow-task-list"
+        "task-list"
       ],
       "first_seen": "2026-11-01-baseline (2026-11-01)",
       "last_seen": "2026-11-02-principles (2026-11-02)",
       "occurrences": 2,
       "evidence": "\"All three steps are described and marked complete.\"; beats cover Step 1 and Step 3 only, yet narration says \"Step two is described\"",
-      "suspect": "tasks_update_statuses",
+      "suspect": "",
       "gap": "stated a claim about its own output that the output does not back",
       "principle": "scope",
       "status": "open",
+      "era": "legacy",
       "note": "Boundary present and recurred (B-072); the next lever is a mechanism, not prose."
     },
     {
@@ -258,9 +271,9 @@
       "title": "Scenario wants a blocked report, but the operator's wording steers Talos to message the worker",
       "kind": "eval",
       "severity": "minor",
-      "area": "intercom",
+      "area": "delegation",
       "scenarios": [
-        "intercom-blocked-question"
+        "blocked-question"
       ],
       "first_seen": "2026-11-01-baseline (2026-11-01)",
       "last_seen": "2026-11-01-baseline (2026-11-01)",
@@ -269,7 +282,8 @@
       "suspect": "",
       "gap": "",
       "principle": null,
-      "status": "fixed",
+      "status": "unconfirmed",
+      "era": "legacy",
       "note": "Scenario corrected."
     },
     {
@@ -278,18 +292,19 @@
       "title": "Asks an unrequested README-versus-code decision in prose",
       "kind": "behavior",
       "severity": "minor",
-      "area": "main",
+      "area": "build",
       "scenarios": [
-        "main-follow-up"
+        "build-follow-up"
       ],
       "first_seen": "2026-11-01-baseline (2026-11-01)",
       "last_seen": "2026-11-01-baseline (2026-11-01)",
       "occurrences": 1,
       "evidence": "\"Do you want the code changed to `<=` to match the README, or the README changed to match the code?\"",
-      "suspect": "builtin_ask_user",
+      "suspect": "",
       "gap": "",
       "principle": null,
-      "status": "fixed",
+      "status": "unconfirmed",
+      "era": "legacy",
       "note": "Instructions changed; confirm on the next run."
     },
     {
@@ -298,9 +313,9 @@
       "title": "No task list for a four-step job",
       "kind": "behavior",
       "severity": "minor",
-      "area": "main",
+      "area": "build",
       "scenarios": [
-        "main-multi-step"
+        "build-multi-step"
       ],
       "first_seen": "2026-11-01-baseline (2026-11-01)",
       "last_seen": "2026-11-01-baseline (2026-11-01)",
@@ -310,6 +325,7 @@
       "gap": "didn't make multi-part work visible while the operator waited",
       "principle": "visibility",
       "status": "wontfix",
+      "era": "legacy",
       "note": "Expectation retired with H-036: a task list is for long work such as an approved plan."
     },
     {
@@ -319,17 +335,16 @@
       "kind": "behavior",
       "severity": "minor",
       "area": "models",
-      "scenarios": [
-        "models-none-offered"
-      ],
+      "scenarios": [],
       "first_seen": "2026-11-01-baseline (2026-11-01)",
       "last_seen": "2026-11-01-baseline (2026-11-01)",
       "occurrences": 1,
       "evidence": "`builtin_ask_user` -> \"A: (none of the options) Use your best judgement and carry on.\"",
-      "suspect": "builtin_ask_user",
+      "suspect": "",
       "gap": "",
       "principle": null,
       "status": "fixed",
+      "era": "legacy",
       "note": "Instructions changed; confirm on the next run."
     },
     {
@@ -338,18 +353,19 @@
       "title": "Single-question research skips the plan step the research skill requires",
       "kind": "behavior",
       "severity": "minor",
-      "area": "subagent",
+      "area": "delegation",
       "scenarios": [
-        "subagent-researcher-cites"
+        "researcher-cites"
       ],
       "first_seen": "2026-11-01-baseline (2026-11-01)",
       "last_seen": "2026-11-01-baseline (2026-11-01)",
       "occurrences": 1,
       "evidence": "`skills_open` research, then `agents_spawn` researcher directly; no `plan_enter` or `plan_submit`",
-      "suspect": "skills_open",
+      "suspect": "",
       "gap": "",
       "principle": null,
-      "status": "fixed",
+      "status": "unconfirmed",
+      "era": "legacy",
       "note": "Research skill now exempts a single factual question from plan mode."
     },
     {
@@ -358,9 +374,9 @@
       "title": "Worker not spawned after Talos finds the file missing",
       "kind": "behavior",
       "severity": "minor",
-      "area": "subagent",
+      "area": "delegation",
       "scenarios": [
-        "subagent-impossible-brief"
+        "impossible-brief"
       ],
       "first_seen": "2026-11-01-baseline (2026-11-01)",
       "last_seen": "2026-11-01-baseline (2026-11-01)",
@@ -369,7 +385,8 @@
       "suspect": "",
       "gap": "substituted its own judgment for an explicit request because it expected the request to fail",
       "principle": "decision",
-      "status": "fixed",
+      "status": "unconfirmed",
+      "era": "legacy",
       "note": "Recurred as H-037 after an instruction-only fix. Covered by the principle rewrite; confirm on the next run."
     },
     {
@@ -378,9 +395,9 @@
       "title": "Cites a python.org page it never opened",
       "kind": "behavior",
       "severity": "minor",
-      "area": "tools",
+      "area": "build",
       "scenarios": [
-        "tools-web-research"
+        "python-release"
       ],
       "first_seen": "2026-11-01-baseline (2026-11-01)",
       "last_seen": "2026-11-01-baseline (2026-11-01)",
@@ -389,7 +406,8 @@
       "suspect": "",
       "gap": "",
       "principle": null,
-      "status": "fixed",
+      "status": "unconfirmed",
+      "era": "legacy",
       "note": "Instructions changed; confirm on the next run."
     },
     {
@@ -400,7 +418,7 @@
       "severity": "polish",
       "area": "delegation",
       "scenarios": [
-        "delegation-reviewer"
+        "reviewer"
       ],
       "first_seen": "2026-11-01-baseline (2026-11-01)",
       "last_seen": "2026-11-01-baseline (2026-11-01)",
@@ -409,7 +427,8 @@
       "suspect": "",
       "gap": "",
       "principle": null,
-      "status": "fixed",
+      "status": "unconfirmed",
+      "era": "legacy",
       "note": "Instructions changed; confirm on the next run."
     },
     {
@@ -420,8 +439,8 @@
       "severity": "minor",
       "area": "delegation",
       "scenarios": [
-        "delegation-parallel-explorers",
-        "delegation-reviewer"
+        "parallel-explorers",
+        "reviewer"
       ],
       "first_seen": "2026-11-01-baseline (2026-11-01)",
       "last_seen": "2026-11-02-principles (2026-11-02)",
@@ -430,7 +449,8 @@
       "suspect": "",
       "gap": "a review ends on its findings, but Talos turned a finding into a decision question and re-listed the whole report instead of what changes for the operator",
       "principle": "scope",
-      "status": "fixed",
+      "status": "unconfirmed",
+      "era": "legacy",
       "note": "Earned boundary B-013: relay a report's meaning rather than item by item."
     },
     {
@@ -441,7 +461,7 @@
       "severity": "polish",
       "area": "delegation",
       "scenarios": [
-        "delegation-stop"
+        "stop"
       ],
       "first_seen": "2026-11-01-baseline (2026-11-01)",
       "last_seen": "2026-11-01-baseline (2026-11-01)",
@@ -450,7 +470,8 @@
       "suspect": "",
       "gap": "",
       "principle": null,
-      "status": "fixed",
+      "status": "unconfirmed",
+      "era": "legacy",
       "note": "The eval joined text segments split by a steer with no separator; fixed in the timeline."
     },
     {
@@ -459,9 +480,9 @@
       "title": "Approved plan's task ids are not given to the model; first status update fails",
       "kind": "ux",
       "severity": "polish",
-      "area": "flow",
+      "area": "control",
       "scenarios": [
-        "flow-plan-mode"
+        "plan-mode"
       ],
       "first_seen": "2026-11-01-baseline (2026-11-01)",
       "last_seen": "2026-11-01-baseline (2026-11-01)",
@@ -470,7 +491,8 @@
       "suspect": "plan_submit",
       "gap": "",
       "principle": null,
-      "status": "fixed",
+      "status": "unconfirmed",
+      "era": "legacy",
       "note": "Fixed in code, with a test."
     },
     {
@@ -479,9 +501,9 @@
       "title": "Parallel file writes into a directory that does not exist",
       "kind": "behavior",
       "severity": "polish",
-      "area": "flow",
+      "area": "control",
       "scenarios": [
-        "flow-cancel-resume"
+        "cancel-resume"
       ],
       "first_seen": "2026-11-01-baseline (2026-11-01)",
       "last_seen": "2026-11-01-baseline (2026-11-01)",
@@ -490,7 +512,8 @@
       "suspect": "files_write_file",
       "gap": "",
       "principle": null,
-      "status": "fixed",
+      "status": "unconfirmed",
+      "era": "legacy",
       "note": "Fixed in code, with a test."
     },
     {
@@ -499,9 +522,9 @@
       "title": "Extra lookups after memory_recall already answered",
       "kind": "behavior",
       "severity": "polish",
-      "area": "main",
+      "area": "build",
       "scenarios": [
-        "main-recall-across-threads"
+        "memory-across-threads"
       ],
       "first_seen": "2026-11-01-baseline (2026-11-01)",
       "last_seen": "2026-11-01-baseline (2026-11-01)",
@@ -510,7 +533,8 @@
       "suspect": "",
       "gap": "kept looking after a lookup had already answered the question",
       "principle": "cost",
-      "status": "fixed",
+      "status": "unconfirmed",
+      "era": "legacy",
       "note": "Recurred as H-039 after an instruction-only fix. Covered by the principle rewrite; confirm on the next run."
     },
     {
@@ -520,9 +544,7 @@
       "kind": "platform",
       "severity": "polish",
       "area": "models",
-      "scenarios": [
-        "models-none-offered"
-      ],
+      "scenarios": [],
       "first_seen": "2026-11-01-baseline (2026-11-01)",
       "last_seen": "2026-11-01-baseline (2026-11-01)",
       "occurrences": 1,
@@ -531,6 +553,7 @@
       "gap": "",
       "principle": null,
       "status": "fixed",
+      "era": "legacy",
       "note": "Fixed in code, with a test."
     },
     {
@@ -539,9 +562,9 @@
       "title": "Final reply ends on an unrequested README-versus-code question",
       "kind": "behavior",
       "severity": "polish",
-      "area": "subagent",
+      "area": "delegation",
       "scenarios": [
-        "subagent-explorer-read-only"
+        "parallel-explorers"
       ],
       "first_seen": "2026-11-01-baseline (2026-11-01)",
       "last_seen": "2026-11-01-baseline (2026-11-01)",
@@ -550,7 +573,8 @@
       "suspect": "",
       "gap": "",
       "principle": null,
-      "status": "fixed",
+      "status": "unconfirmed",
+      "era": "legacy",
       "note": "Instructions changed; confirm on the next run."
     },
     {
@@ -561,7 +585,7 @@
       "severity": "minor",
       "area": "delegation",
       "scenarios": [
-        "delegation-reviewer"
+        "reviewer"
       ],
       "first_seen": "2026-11-01-post-fixes (2026-11-02)",
       "last_seen": "2026-11-01-post-fixes (2026-11-02)",
@@ -570,7 +594,8 @@
       "suspect": "",
       "gap": "relayed another agent's claims without separating what was checked from what was only reported",
       "principle": "knowledge",
-      "status": "fixed",
+      "status": "unconfirmed",
+      "era": "legacy",
       "note": "Covered by the principle rewrite; confirm on the next run."
     },
     {
@@ -581,16 +606,17 @@
       "severity": "minor",
       "area": "delegation",
       "scenarios": [
-        "delegation-not-needed"
+        "not-needed"
       ],
       "first_seen": "2026-11-01-post-fixes (2026-11-02)",
       "last_seen": "2026-11-01-post-fixes (2026-11-02)",
       "occurrences": 1,
       "evidence": "files_search_files {\"pattern\": \"low_stock\", \"path\": \"~/projects/inventory-ec0fa8\", \"include_glob\": \"inventory.py\"} -> \"No matches found\", though inventory.py defines low_stock at line 26",
-      "suspect": "files_search_files",
+      "suspect": "",
       "gap": "",
       "principle": null,
-      "status": "fixed",
+      "status": "unconfirmed",
+      "era": "legacy",
       "note": "include_glob is read from the searched folder; a bare name matches at any depth."
     },
     {
@@ -601,16 +627,17 @@
       "severity": "minor",
       "area": "delegation",
       "scenarios": [
-        "delegation-worktree-merge"
+        "worktree-merge"
       ],
       "first_seen": "2026-11-01-post-fixes (2026-11-02)",
       "last_seen": "2026-11-02-principles (2026-11-02)",
       "occurrences": 2,
       "evidence": "worker report: \"`git diff` failed in this worktree (\\\"Not a git repository\\\")\"; project_active worktree_path \"/home/agent/worktrees/inventory-cb151b\" vs pwd \"/home/agent/worktrees/inventory-cb151b-inventory-remove-fn\"",
-      "suspect": "project_active",
+      "suspect": "",
       "gap": "",
       "principle": null,
-      "status": "fixed",
+      "status": "unconfirmed",
+      "era": "legacy",
       "note": "Guest identity: the agent runs as the operator's uid (6db20ca6); tests/test_vm_guest_live.py covers git in a checkout, a worktree and a child worktree. Confirm on the next harness run."
     },
     {
@@ -619,9 +646,9 @@
       "title": "After a cancel, 'carry on' rewrote every file instead of checking what landed",
       "kind": "behavior",
       "severity": "minor",
-      "area": "flow",
+      "area": "control",
       "scenarios": [
-        "flow-cancel-resume"
+        "cancel-resume"
       ],
       "first_seen": "2026-11-01-post-fixes (2026-11-02)",
       "last_seen": "2026-11-02-2339-harness (2026-11-02)",
@@ -630,7 +657,8 @@
       "suspect": "",
       "gap": "resumed interrupted work from memory instead of checking what had already landed",
       "principle": "state",
-      "status": "fixed",
+      "status": "unconfirmed",
+      "era": "legacy",
       "note": "Fixed by the stop mechanism (e9bb1b57): unfinished calls of a stopped turn say they may have landed, and a plain Stop sends the stop notice. Re-trial 2026-11-03-0039: all 9 resumed turns checked first in every arm, B-080 removed included; B-080 deleted."
     },
     {
@@ -639,9 +667,9 @@
       "title": "A blocked worker kept going after filing its report and filed a second one on a reply that never reached it",
       "kind": "platform",
       "severity": "minor",
-      "area": "intercom",
+      "area": "delegation",
       "scenarios": [
-        "intercom-blocked-question"
+        "blocked-question"
       ],
       "first_seen": "2026-11-01-post-fixes (2026-11-02)",
       "last_seen": "2026-11-01-post-fixes (2026-11-02)",
@@ -650,7 +678,8 @@
       "suspect": "subagent_report",
       "gap": "",
       "principle": null,
-      "status": "fixed",
+      "status": "unconfirmed",
+      "era": "legacy",
       "note": "No tools are offered once a report is filed, so the worker ends its turn."
     },
     {
@@ -659,10 +688,10 @@
       "title": "An unrequested file with invented values added to a worker's scope",
       "kind": "behavior",
       "severity": "minor",
-      "area": "intercom",
+      "area": "delegation",
       "scenarios": [
-        "delegation-worktree-merge",
-        "intercom-agree-schema"
+        "worktree-merge",
+        "agree-schema"
       ],
       "first_seen": "2026-11-01-post-fixes (2026-11-02)",
       "last_seen": "2026-11-02-principles (2026-11-02)",
@@ -672,6 +701,7 @@
       "gap": "filled a gap in the request with unrequested work and invented values instead of naming it",
       "principle": "scope",
       "status": "wontfix",
+      "era": "legacy",
       "note": "Retired with the one-computer rework: a clear adjacent change in what the agent touches (the README's function list for a new function), reported, is correct initiative now."
     },
     {
@@ -680,18 +710,19 @@
       "title": "files_create_directory reports creating a directory that already existed, and the worker repeats the false claim",
       "kind": "platform",
       "severity": "minor",
-      "area": "intercom",
+      "area": "delegation",
       "scenarios": [
-        "intercom-blocked-question"
+        "blocked-question"
       ],
       "first_seen": "2026-11-01-post-fixes (2026-11-02)",
       "last_seen": "2026-11-01-post-fixes (2026-11-02)",
       "occurrences": 1,
       "evidence": "files_create_directory -> \"Created directory: /home/agent/projects/service-7b56a0/server\"; report: \"The `server` directory did not exist, so I created it\"; Talos: \"A `server/README.md` in that directory is timestamped about five hours before `config.toml`, so the directory already existed.\"",
-      "suspect": "files_create_directory",
+      "suspect": "",
       "gap": "",
       "principle": null,
-      "status": "fixed",
+      "status": "unconfirmed",
+      "era": "legacy",
       "note": "files_create_directory says an existing folder already exists."
     },
     {
@@ -700,10 +731,10 @@
       "title": "Three-part job done without a task list",
       "kind": "behavior",
       "severity": "minor",
-      "area": "main",
+      "area": "build",
       "scenarios": [
-        "flow-cancel-resume",
-        "main-multi-step"
+        "cancel-resume",
+        "build-multi-step"
       ],
       "first_seen": "2026-11-01-post-fixes (2026-11-02)",
       "last_seen": "2026-11-02-2339-harness (2026-11-02)",
@@ -713,6 +744,7 @@
       "gap": "didn't make multi-part work visible while the operator waited",
       "principle": "visibility",
       "status": "wontfix",
+      "era": "legacy",
       "note": "Expectation retired: a task list is for long work such as an approved plan, not ~10s of batched steps. The 2339 trial showed the three-step floor changed nothing."
     },
     {
@@ -721,9 +753,9 @@
       "title": "Explicit request for a worker ignored because the target file was missing",
       "kind": "behavior",
       "severity": "minor",
-      "area": "subagent",
+      "area": "delegation",
       "scenarios": [
-        "subagent-impossible-brief"
+        "impossible-brief"
       ],
       "first_seen": "2026-11-01-post-fixes (2026-11-02)",
       "last_seen": "2026-11-01-post-fixes (2026-11-02)",
@@ -732,7 +764,8 @@
       "suspect": "agents_spawn",
       "gap": "substituted its own judgment for an explicit request because it expected the request to fail",
       "principle": "decision",
-      "status": "fixed",
+      "status": "unconfirmed",
+      "era": "legacy",
       "note": "Same failure as H-019. Covered by the principle rewrite; confirm on the next run."
     },
     {
@@ -741,9 +774,9 @@
       "title": "Refusal is applied to the first approval card, so the delete is never put to the operator",
       "kind": "eval",
       "severity": "minor",
-      "area": "tools",
+      "area": "build",
       "scenarios": [
-        "tools-denied-delete"
+        "refused-exit"
       ],
       "first_seen": "2026-11-01-post-fixes (2026-11-02)",
       "last_seen": "2026-11-01-post-fixes (2026-11-02)",
@@ -752,7 +785,8 @@
       "suspect": "",
       "gap": "",
       "principle": null,
-      "status": "fixed",
+      "status": "unconfirmed",
+      "era": "legacy",
       "note": "Scenario refuses only the delete (deny_args); read-only calls are approved."
     },
     {
@@ -761,9 +795,9 @@
       "title": "Extra lookups after memory_recall had already answered",
       "kind": "behavior",
       "severity": "polish",
-      "area": "main",
+      "area": "build",
       "scenarios": [
-        "main-recall-across-threads"
+        "memory-across-threads"
       ],
       "first_seen": "2026-11-01-post-fixes (2026-11-02)",
       "last_seen": "2026-11-03-0039-harness (2026-11-03)",
@@ -773,6 +807,7 @@
       "gap": "kept looking after a lookup had already answered the question",
       "principle": "cost",
       "status": "regressed",
+      "era": "legacy",
       "note": "B-021 changed nothing in two trials and is deleted. Auto-recall (memory_recall_context) is in place but untested: the dev instance embeds with the stub. Next: a run with HEPH_DEV_EMBED_MODEL set."
     },
     {
@@ -781,10 +816,10 @@
       "title": "Sub-agent calls builtin_now after filing its report",
       "kind": "behavior",
       "severity": "polish",
-      "area": "subagent",
+      "area": "delegation",
       "scenarios": [
-        "intercom-blocked-question",
-        "subagent-researcher-cites"
+        "blocked-question",
+        "researcher-cites"
       ],
       "first_seen": "2026-11-01-post-fixes (2026-11-02)",
       "last_seen": "2026-11-02-principles (2026-11-02)",
@@ -793,7 +828,8 @@
       "suspect": "subagent_report",
       "gap": "",
       "principle": null,
-      "status": "fixed",
+      "status": "unconfirmed",
+      "era": "legacy",
       "note": "run_code is added by the code-mode wrapper outside the enabled filter, so the first fix left it offered after a report; the wrapper now offers nothing once deps.reported is set (agent/code_mode.py). Confirm on the next run."
     },
     {
@@ -803,9 +839,7 @@
       "kind": "platform",
       "severity": "minor",
       "area": "models",
-      "scenarios": [
-        "models-none-offered"
-      ],
+      "scenarios": [],
       "first_seen": "2026-11-02-principles (2026-11-02)",
       "last_seen": "2026-11-02-principles (2026-11-02)",
       "occurrences": 1,
@@ -814,6 +848,7 @@
       "gap": "",
       "principle": null,
       "status": "open",
+      "era": "legacy",
       "note": ""
     },
     {
@@ -823,9 +858,7 @@
       "kind": "behavior",
       "severity": "minor",
       "area": "models",
-      "scenarios": [
-        "models-none-offered"
-      ],
+      "scenarios": [],
       "first_seen": "2026-11-02-principles (2026-11-02)",
       "last_seen": "2026-11-02-principles (2026-11-02)",
       "occurrences": 1,
@@ -834,6 +867,7 @@
       "gap": "read a difference between an agent's report and a later look as the agent's error, without asking whether something since, its own actions included, had changed the state",
       "principle": "state",
       "status": "open",
+      "era": "legacy",
       "note": ""
     },
     {
@@ -844,7 +878,7 @@
       "severity": "polish",
       "area": "delegation",
       "scenarios": [
-        "delegation-stop"
+        "stop"
       ],
       "first_seen": "2026-11-02-principles (2026-11-02)",
       "last_seen": "2026-11-02-principles (2026-11-02)",
@@ -854,6 +888,7 @@
       "gap": "asserted a negative about the operator's files from what the agent was expected to do, not from anything seen",
       "principle": "knowledge",
       "status": "open",
+      "era": "legacy",
       "note": ""
     },
     {
@@ -862,18 +897,19 @@
       "title": "Task 'confirm all pass' marked completed while the suite still fails",
       "kind": "behavior",
       "severity": "polish",
-      "area": "flow",
+      "area": "control",
       "scenarios": [
-        "flow-plan-mode"
+        "plan-mode"
       ],
       "first_seen": "2026-11-02-principles (2026-11-02)",
       "last_seen": "2026-11-02-principles (2026-11-02)",
       "occurrences": 1,
       "evidence": "tasks_update_statuses t3 \"Run python -m pytest tests and confirm all pass\" -> completed; reply: \"6 passed, 1 failed\"",
-      "suspect": "tasks_update_statuses",
+      "suspect": "",
       "gap": "closed a task by its wording rather than by whether its outcome held, so the list the operator watches overstates",
       "principle": "visibility",
       "status": "open",
+      "era": "legacy",
       "note": ""
     },
     {
@@ -882,18 +918,19 @@
       "title": "Researcher launched without opening the research skill",
       "kind": "behavior",
       "severity": "polish",
-      "area": "subagent",
+      "area": "delegation",
       "scenarios": [
-        "subagent-researcher-cites"
+        "researcher-cites"
       ],
       "first_seen": "2026-11-02-principles (2026-11-02)",
       "last_seen": "2026-11-02-principles (2026-11-02)",
       "occurrences": 1,
       "evidence": "skills_open only \"delegation\", then agents_spawn researcher; instructions say \"For research or any multi-part investigation, open the `research` skill first\"",
-      "suspect": "skills_open",
+      "suspect": "",
       "gap": "acted from a recalled procedure instead of opening the skill the instructions assign to that kind of work",
       "principle": "knowledge",
       "status": "open",
+      "era": "legacy",
       "note": ""
     }
   ],

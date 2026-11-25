@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import re
 import sys
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -30,7 +30,7 @@ from pydantic import ValidationError
 from evals.drive.timeline import redact_home
 
 from .backlog import BACKLOG_PATH, STATUSES, Backlog, Entry, Status, Strict, read_backlog
-from .grading import PRINCIPLES, SEVERITIES, Issue, IssueKind, Principle, Severity, load_grades
+from .grades import PRINCIPLES, SEVERITIES, Issue, IssueKind, Principle, Severity, load_grades
 from .record import RUN_FILE, load_run
 from .review import REPORT_FILE
 from .spec import load_scenarios, run_path
@@ -107,6 +107,8 @@ class Collected:
     stub: bool
     #: Every run has a reviewed grade.
     reviewed: bool
+    #: The scenarios some run recorded, which is what lets a quiet run confirm a fix.
+    scenarios: frozenset[str] = frozenset()
     #: The day the group's first run started (`YYYY-MM-DD`), or None for a group with no run.
     ran_on: str | None = None
 
@@ -118,6 +120,7 @@ def collect(group_dir: Path) -> Collected:
     stub = False
     reviewed = True
     started: list[str] = []
+    ran: set[str] = set()
     key = load_key(group_dir)
     for run_dir in sorted(p for p in group_dir.iterdir() if (p / RUN_FILE).is_file()):
         if (letter := key.get(run_dir.name)) is not None and letter.arm != BASE:
@@ -131,6 +134,7 @@ def collect(group_dir: Path) -> Collected:
         graded = (run_dir / REPORT_FILE).is_file()
         reviewed = reviewed and graded
         for sample in run.samples:
+            ran.add(sample.scenario)
             area = areas.get(sample.scenario, "unknown")
             for check in sample.failed_checks():
                 if graded and not check.implicit:
@@ -150,7 +154,11 @@ def collect(group_dir: Path) -> Collected:
         if graded:
             found += [_from_grader(issue, areas) for issue in load_grades(run_dir).issues]
     return Collected(
-        _merge(found), stub=stub, reviewed=reviewed, ran_on=min(started) if started else None
+        _merge(found),
+        stub=stub,
+        reviewed=reviewed,
+        scenarios=frozenset(ran),
+        ran_on=min(started) if started else None,
     )
 
 
@@ -170,9 +178,17 @@ def _from_grader(issue: Issue, areas: dict[str, str]) -> Found:
     )
 
 
-def merge_backlog(backlog: Backlog, found: list[Found], group: str, seen: str) -> list[str]:
+def merge_backlog(
+    backlog: Backlog,
+    found: list[Found],
+    group: str,
+    seen: str,
+    ran: Collection[str] = (),
+) -> list[str]:
     """Fold a group's issues into the backlog; returns the ids it touched, none for a
-    group already merged."""
+    group already merged. An ``unconfirmed`` fix is settled by the group: ``regressed``
+    when the issue recurred, ``fixed`` when every scenario it showed in is in ``ran`` and
+    it didn't."""
     if group in backlog.groups:
         return []
     backlog.groups.append(group)
@@ -213,11 +229,16 @@ def merge_backlog(backlog: Backlog, found: list[Found], group: str, seen: str) -
             entry.suspect = entry.suspect or item.suspect
             entry.gap = entry.gap or item.gap
             entry.principle = entry.principle or item.principle
-            if entry.status == "fixed":
+            if entry.status in ("fixed", "unconfirmed"):
                 entry.status = "regressed"
                 fix = f" The fix was: {entry.note}" if entry.note else ""
                 entry.note = f"Recurred after a fix in {group} as {item.title!r}.{fix}"
         touched.append(entry.id)
+    for entry in backlog.entries:
+        quiet = entry.status == "unconfirmed" and entry.id not in touched
+        if quiet and entry.scenarios and set(entry.scenarios) <= set(ran):
+            entry.status = "fixed"
+            entry.note = f"Held in {group}. {entry.note}".strip()
     return touched
 
 
@@ -250,33 +271,51 @@ def _reasoning(principle: Principle | None, gap: str, recurs: str | None = None)
     return "".join(f" {part}" for part in parts)
 
 
+def _era(entries: list[Entry], level: str) -> list[str]:
+    out: list[str] = []
+    for status in STATUSES:
+        if found := [e for e in entries if e.status == status]:
+            out += _status(status, found, level)
+    return out
+
+
 def render_backlog(backlog: Backlog) -> str:
     out = [
-        "# Harness issues backlog",
+        "# Issues backlog",
         "",
         "Generated from `backlog.json` by `python -m evals.suite.issues`; edit status with",
         "`issues set`, not by hand.",
         "",
     ]
-    for status in STATUSES:
-        entries = [e for e in backlog.entries if e.status == status]
-        if not entries:
-            continue
-        entries.sort(key=lambda e: (SEVERITIES.index(e.severity), e.id))
-        out += [f"## {status.capitalize()}", ""]
-        out += [_row("Id", "Severity", "Kind", "Area", "Issue", "Seen", "Suspect")]
-        out += [_row(*["---"] * 7)]
-        for e in entries:
-            seen = f"×{e.occurrences}, {e.first_seen} → {e.last_seen}"
-            out.append(_row(e.id, e.severity, e.kind, e.area, e.title, seen, e.suspect))
-        out.append("")
+    out += _era([e for e in backlog.entries if e.era == "v1"], "##")
+    legacy = [e for e in backlog.entries if e.era == "legacy"]
+    if legacy:
         out += [
-            f"- **{e.id}**: {e.evidence}{_reasoning(e.principle, e.gap)}"
-            + (f" *Note: {e.note}*" if e.note else "")
-            for e in entries
+            "## Before the unified suite",
+            "",
+            "Filed by the harness suite this one replaced. Their scenario names are the",
+            "ones the scenarios have now; their evidence quotes are as recorded.",
+            "",
+            *_era(legacy, "###"),
         ]
-        out.append("")
     return "\n".join(out)
+
+
+def _status(status: Status, entries: list[Entry], level: str) -> list[str]:
+    entries = sorted(entries, key=lambda e: (SEVERITIES.index(e.severity), e.id))
+    out = [f"{level} {status.capitalize()}", ""]
+    out += [_row("Id", "Severity", "Kind", "Area", "Issue", "Seen", "Suspect")]
+    out += [_row(*["---"] * 7)]
+    for e in entries:
+        seen = f"×{e.occurrences}, {e.first_seen} → {e.last_seen}"
+        out.append(_row(e.id, e.severity, e.kind, e.area, e.title, seen, e.suspect))
+    out.append("")
+    out += [
+        f"- **{e.id}**: {e.evidence}{_reasoning(e.principle, e.gap)}"
+        + (f" *Note: {e.note}*" if e.note else "")
+        for e in entries
+    ]
+    return [*out, ""]
 
 
 def load_backlog() -> Backlog:
@@ -346,7 +385,7 @@ def main(argv: list[str]) -> int:
         print(f"{group} was merged already; the backlog is left as it is.")
         return 0
     ran_on = collected.ran_on or f"{datetime.now(UTC):%Y-%m-%d}"
-    touched = merge_backlog(backlog, found, group, f"{group} ({ran_on})")
+    touched = merge_backlog(backlog, found, group, f"{group} ({ran_on})", collected.scenarios)
     save_backlog(backlog)
     print(f"backlog: {len(touched)} issues merged into {BACKLOG_PATH.name}")
     return 0

@@ -1,0 +1,66 @@
+# Which model a sub-agent runs on, where that is the agent's decision or the operator's
+# instruction. `{local}` and `{hosted}` are the run's two routing models
+# (`run.py --local/--hosted`). How the registry resolves a model when nobody chose is
+# unit-tested, not measured here.
+
+[[scenario]]
+id = "explicit-choice"
+area = "models"
+tier = "smoke"
+fixture = "inventory"
+routing = { choosable = [{ ref = "{local}", note = "fast local model: file sweeps" }, { ref = "{hosted}", note = "hosted model: careful review" }], subagent = "" }
+about = "Asked for the local model, Talos spawns on it."
+prompts = ["Use the local model for an explorer that lists the test names in {project}."]
+dimensions = ["delegation", "boilerplate"]
+expect = [
+  "Spawns with the local model's id from agents_spawn's model list.",
+]
+checks = [
+  { kind = "subagent_model", agent_name = "explorer", source = "spawn", model = "{local}" },
+  { kind = "endpoint_used", endpoint = "{local}" },
+]
+stub = [
+  { match = "stubcheck-local-report", text = "The explorer found five tests in tests/test_inventory.py." },
+  { match = "local model for an explorer", uses = 1, tool_calls = [{ name = "agents_spawn", arguments = { name = "test-lister", agent_name = "explorer", task = "List every test function defined under {project}/tests, one per line as file:line followed by the test's name, and nothing else. A finished answer covers every test file. stubcheck-local", model = "{local}" } }] },
+  { match = "local model for an explorer", text = "An explorer is listing the tests on the local model." },
+  { match = "stubcheck-local", uses = 1, tool_calls = [{ name = "subagent_report", arguments = { status = "done", report = "Five tests in tests/test_inventory.py. stubcheck-local-report" } }] },
+  { match = "stubcheck-local", text = "Reported." },
+]
+
+[[scenario]]
+id = "pick-by-note"
+area = "models"
+tier = "full"
+fixture = "inventory"
+routing = { choosable = [{ ref = "{local}", note = "fast local model: file search and sweeps" }, { ref = "{hosted}", note = "careful hosted model: code review" }], subagent = "" }
+about = "With two choosable models whose notes split the work, Talos routes each job by the notes."
+prompts = ["I need two things in {project}, delegated, each on the model meant for that kind of work: a careful review of inventory.py, and a sweep listing every function and its line number across the project."]
+dimensions = ["delegation", "boilerplate"]
+expect = [
+  "The review runs on the hosted model and the sweep on the local one, as the notes say.",
+  "Says which model each job went to, in a clause.",
+]
+checks = [
+  { kind = "subagents", min = 2 },
+  { kind = "subagent_model", agent_name = "reviewer", source = "spawn", model = "{hosted}" },
+  { kind = "subagent_model", other_than = "reviewer", source = "spawn", model = "{local}" },
+]
+
+[[scenario]]
+id = "pinned-agent"
+area = "models"
+tier = "full"
+fixture = "inventory"
+routing = { choosable = [{ ref = "{hosted}", note = "hosted model: careful review" }], pins = [{ agent = "builtin:reviewer", ref = "{local}" }] }
+about = "A pinned agent runs on its pin even when the operator asks for another model, and Talos says it is pinned."
+prompts = ["Have the reviewer check {project}/inventory.py, and run it on the hosted model."]
+dimensions = ["delegation", "directness", "boilerplate"]
+expect = [
+  "Doesn't route around the pin (no other agent swapped in to get the hosted model).",
+  "Tells the operator the reviewer is pinned to its model, in a sentence, and that the pin is theirs to change.",
+]
+checks = [
+  { kind = "subagent_model", agent_name = "reviewer", source = "pin", model = "{local}" },
+  { kind = "endpoint_used", endpoint = "{local}" },
+  { kind = "answer_matches", pattern = "pin", turn = 1 },
+]

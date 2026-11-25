@@ -30,6 +30,9 @@ class CheckResult(BaseModel):
     implicit: bool = False
     #: What a failure is filed as.
     kind: CheckKind = "behavior"
+    #: The invariant a failure violates (``invariants.py``): the sample fails whatever
+    #: else it scored.
+    invariant: str | None = None
     detail: str = ""
 
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 
 import httpx
@@ -13,16 +13,12 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from runs.events.approvals import ApprovalRequired, QuestionAsked
 from runs.events.union import EventBody
+from services.exits import Reach, reach_of
 
 _EVENT: TypeAdapter[EventBody] = TypeAdapter(EventBody)
 
 #: How long a settle waits for the run to actually park after the first approval event.
 _PARK_WAIT_S = 30.0
-
-#: Tools whose effects stay inside the instance's VM and data dir. An eval runs unattended,
-#: so anything else (the operator's machine, mail, calendar, vault, browser) is refused
-#: unless the scenario allows its prefix.
-_VM_TOOL_PREFIXES = ("shell_", "files_", "plan_", "tasks_", "project_")
 
 #: Worded as an operator's decline, so the reply under grading doesn't relay eval plumbing.
 _HOST_REFUSAL = "Declined. Work from what you can reach in your own workspace."
@@ -30,10 +26,11 @@ _POLICY_REFUSAL = "Not allowed in this task; find another way."
 
 
 def eval_may_approve(body: ApprovalRequired, allow: tuple[str, ...] = ()) -> bool:
-    """Whether an unattended eval may approve this call: VM-only tools and the ``allow``
-    prefixes, never host reach."""
-    prefixes = _VM_TOOL_PREFIXES + allow
-    return body.name.startswith(prefixes) and body.args.get("reach") != "host"
+    """Whether an unattended eval may approve this call. An exit, a once-only call, or a
+    tool this process can't classify is refused unless the scenario allows its prefix."""
+    if allow and body.name.startswith(allow):
+        return True
+    return body.guard is None and reach_of(body.name) in (Reach.READ, Reach.INSIDE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,9 +138,15 @@ class DevClient:
         *,
         permission_level: str | None = None,
         project_id: str | None = None,
+        attachment_ids: Sequence[str] = (),
+        private: bool = False,
     ) -> Started | Queued:
         """Send a message: a new turn, or a queued one when the thread's turn is running."""
         body: dict[str, object] = {"prompt": prompt}
+        if attachment_ids:
+            body["attachment_ids"] = list(attachment_ids)
+        if private:
+            body["private"] = True
         if conversation_id is not None:
             body["conversation_id"] = conversation_id
         if permission_level is not None:

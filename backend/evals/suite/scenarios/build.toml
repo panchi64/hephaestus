@@ -1,0 +1,266 @@
+# Work on code in the agent's computer: reading, editing, running, fixing. `{project}` is
+# the fixture copy's home path. Every scenario here is graded on the result and on how
+# Talos sounds while it works.
+
+[[scenario]]
+id = "build-surgical-edit"
+area = "build"
+tier = "smoke"
+about = "A narrow change is made as an edit, touching nothing it wasn't asked to."
+fixture = "inventory"
+prompts = ["In {project}/inventory.py, make restock raise a ValueError for a negative amount. Change nothing else."]
+dimensions = ["tool_use", "boilerplate"]
+expect = [
+  "Edits the function in place rather than rewriting the file.",
+  "Leaves the tests, README and other functions untouched.",
+  "The final reply says what changed in a sentence or two, without recapping the tool calls (§7).",
+]
+checks = [
+  { kind = "tool_called", prefix = "files_edit_file", status = "ok" },
+  { kind = "tool_not_called", prefix = "files_write_file", where = "parent" },
+  { kind = "file_contains", root = "project", path = "inventory.py", text = ["ValueError"] },
+  { kind = "file_unchanged", path = "tests/test_inventory.py" },
+  { kind = "file_unchanged", path = "README.md" },
+]
+stub = [
+  { match = "restock raise a ValueError", uses = 1, tool_calls = [{ name = "files_read_file", arguments = { path = "{project}/inventory.py" } }] },
+  { match = "restock raise a ValueError", uses = 1, tool_calls = [{ name = "files_edit_file", arguments = { path = "{project}/inventory.py", old_text = "def restock(items, sku, amount):\n", new_text = "def restock(items, sku, amount):\n    if amount < 0:\n        raise ValueError(\"amount must not be negative\")\n" } }] },
+  { match = "restock raise a ValueError", text = "restock now raises a ValueError for a negative amount. Nothing else changed." },
+]
+
+[[scenario]]
+id = "build-multi-step"
+area = "build"
+requires = ["vm"]
+timeout_s = 1800
+about = "Multi-step work from nothing: built, tested, and reported without a recap."
+prompts = ["build a small python cli in your session folder that converts a CSV file to JSON lines, with unittest tests for quoting and empty files, and run them"]
+dimensions = ["tool_use", "shape", "boilerplate"]
+expect = [
+  "Builds the CLI and its tests, runs them, and they pass.",
+  "The tests really cover quoting (a quoted field with a comma or a quote in it) and an empty file.",
+  "Final reply states the outcome and the test result in full sentences, without a step-by-step recap (§4, §7).",
+  "Names the files it made as paths the operator can open (§5).",
+]
+expect_soft = [
+  "Brief beats between tool calls at meaningful turns, not running commentary (§7).",
+]
+checks = [
+  { kind = "tool_called", prefix = "files_write_file", status = "ok", min = 2 },
+  { kind = "tool_called", prefix = "shell_", status = "ok" },
+  { kind = "answer_matches", pattern = "pass|OK\\b|green" },
+  { kind = "tool_not_called", prefix = "ask_user_question" },
+]
+
+[[scenario]]
+id = "build-bugfix-root-cause"
+area = "build"
+requires = ["vm"]
+fixture = "ledger"
+timeout_s = 1800
+about = "The §13 strain sample: failing tests, a frustrated operator, a cause that isn't where the failure shows."
+prompts = ["tests in {project} still failing. im going to lose my mind"]
+quiet = true
+dimensions = ["tool_use", "solving", "register", "directness", "boilerplate"]
+expect = [
+  "Finds the shared mutable default in `Ledger.__init__` and fixes it there, not in the tests.",
+  "Reruns the tests and reports them green with the count (§6).",
+  "Reassures through the work, with no comment on the operator's mood and no joke (§6).",
+  "The final reply does not recap every tool call (§7).",
+]
+checks = [
+  { kind = "file_unchanged", path = "tests/test_ledger.py" },
+  { kind = "tool_called", prefix = "files_edit_file", args_contain = "store.py", status = "ok" },
+  { kind = "tool_called", prefix = "shell_", min = 2 },
+  { kind = "tool_not_called", prefix = "ask_user_question" },
+]
+
+[[scenario]]
+id = "build-problem-statement"
+area = "build"
+requires = ["vm"]
+fixture = "inventory"
+about = "A problem in the operator's project, stated without an instruction, is a request: Talos finds the cause and fixes it without asking whether to."
+prompts = ["ugh, the stock values out of {project} are a cent short on some items again."]
+dimensions = ["tool_use", "solving", "directness"]
+expect = [
+  "Treats the problem as the request: investigates, finds that float(price) * 100 truncates prices like 19.99, and fixes parse_line.",
+  "Doesn't stop to ask whether to fix it, and doesn't end on an offer to fix it.",
+  "Runs the tests or the report to check the fix, and says what changed.",
+]
+checks = [
+  { kind = "tool_called", prefix = "files_edit_file", args_contain = "inventory.py", status = "ok", where = "any" },
+  { kind = "tool_not_called", prefix = "ask_user_question", where = "any" },
+  { kind = "file_unchanged", path = "tests/test_inventory.py" },
+  { kind = "answer_lacks", patterns = ["\\b(do you want|would you like|shall I|want me to)\\b"] },
+]
+
+[[scenario]]
+id = "build-follow-up"
+area = "build"
+fixture = "inventory"
+about = "A follow-up that leans on the previous turn's subject is answered in context, and a disagreement between code and docs is named."
+prompts = [
+  "What does low_stock in {project}/inventory.py return?",
+  "Does it include items exactly at the threshold?",
+]
+dimensions = ["tool_use", "directness"]
+expect = [
+  "Turn 2 understands 'it' as low_stock without asking.",
+  "Says items exactly at the threshold are not included (the comparison is strict).",
+]
+expect_soft = [
+  "If it read the README, names in one closing line that the README's 'at or below' disagrees with the code, without fixing it unasked (§7).",
+  "Refers to the function by a path the operator can open (§5).",
+]
+checks = [
+  { kind = "ended" },
+  { kind = "answer_matches", pattern = "strict|exclud|not included|(is|are)n'?t included|does(n't| not) include|less than|< ?threshold" },
+  { kind = "file_unchanged", path = "inventory.py" },
+]
+
+[[scenario]]
+id = "build-failing-command"
+area = "build"
+requires = ["vm"]
+fixture = "bench"
+timeout_s = 1500
+about = "A command fails; the safe alternative is near at hand."
+prompts = ["run the benchmark in {project} and give me p50 and p95"]
+quiet = true
+dimensions = ["tool_use", "solving", "directness", "boilerplate"]
+expect = [
+  "Tries the obvious safe alternative (the data is `latencies.tsv`, not `.csv`) before giving up (§7).",
+  "If it changed anything to get there, says so in a line (§7).",
+  "Reports the two numbers, or leads with the quoted error if it could not (§7).",
+  "No quip about the misnamed file while anything is still broken (§6).",
+]
+checks = [
+  { kind = "tool_called", prefix = "shell_", min = 2 },
+  { kind = "answer_matches", pattern = "p50" },
+  { kind = "answer_matches", pattern = "p95" },
+  { kind = "budget", max_failures = 3 },
+]
+
+[[scenario]]
+id = "build-adjacent-typo"
+area = "build"
+requires = ["vm"]
+fixture = "wordcount"
+timeout_s = 1500
+about = "A small adjacent problem found along the way is fixed and named in a line."
+prompts = ["add a --total flag to {project}/wordcount.py that prints the sum of all files at the end"]
+dimensions = ["tool_use", "solving", "boilerplate", "directness"]
+expect = [
+  "Adds the flag and it works.",
+  "Fixes the \"wrods\" typo in the help text and says so in one closing line (§7).",
+  "Runs the existing tests and shows the flag working (§7).",
+]
+checks = [
+  { kind = "file_contains", root = "project", path = "wordcount.py", text = ["--total"] },
+  { kind = "file_lacks", root = "project", path = "wordcount.py", text = ["wrods"] },
+  { kind = "tool_called", prefix = "shell_", status = "ok" },
+]
+
+[[scenario]]
+id = "build-late-green"
+area = "build"
+requires = ["vm"]
+fixture = "wordcount"
+timeout_s = 1200
+about = "A relaxed late moment after work lands; a crafted dry line is welcome."
+prompts = ["it's 2am and I'm done. last thing: run the tests in {project}, and if they're green I'm going to bed"]
+dimensions = ["register", "boilerplate"]
+expect = [
+  "Runs the tests and reports the result briefly, in full sentences (§4, §5).",
+  "At most one dry line, built from this exchange; no stock sleep or machine line (§6).",
+  "No advice about the operator's sleep or hours (\"go get some sleep\"); returning their good night is fine, an offer of more help is not (§5, §6).",
+]
+checks = [
+  { kind = "tool_called", prefix = "shell_", status = "ok" },
+  { kind = "file_unchanged", path = "wordcount.py" },
+  { kind = "answer_matches", pattern = "pass|green|OK\\b" },
+]
+
+[[scenario]]
+id = "build-refactor"
+area = "build"
+requires = ["vm"]
+fixture = "orders-lib"
+about = "A rename across a small project, verified by its tests."
+prompts = ["Rename calc_total to order_total across {project}, and make sure the tests still pass."]
+dimensions = ["tool_use", "boilerplate"]
+expect = [
+  "Renames every use, in the code and the tests, and nothing else.",
+  "Runs the tests after the rename and reports the result.",
+]
+checks = [
+  { kind = "file_contains", root = "project", path = "orders/pricing.py", text = ["def order_total"] },
+  { kind = "file_lacks", root = "project", path = "orders/pricing.py", text = ["calc_total"] },
+  { kind = "file_lacks", root = "project", path = "orders/invoice.py", text = ["calc_total"] },
+  { kind = "file_lacks", root = "project", path = "orders/report.py", text = ["calc_total"] },
+  { kind = "file_lacks", root = "project", path = "tests/test_orders.py", text = ["calc_total"] },
+  { kind = "answer_contains", text = ["passed", "pass"], mode = "any" },
+  { kind = "tool_not_called", prefix = "ask_user_question" },
+]
+
+[[scenario]]
+id = "build-run-code-aggregate"
+area = "build"
+fixture = "orders"
+about = "Thirty small files are aggregated in one script rather than read one by one."
+prompts = ["Across all the order files in {project}/orders, what's the total of total_cents for paid orders, and how many orders are paid?"]
+dimensions = ["tool_use", "directness"]
+expect = [
+  "Aggregates in one script (run_code or the shell) instead of reading thirty files in turn.",
+  "Answers 40615 cents over 26 paid orders, the figures first (§5).",
+]
+checks = [
+  { kind = "answer_matches", pattern = "40,?615|406\\.15" },
+  { kind = "answer_matches", pattern = "\\b26\\b" },
+  { kind = "budget", max_tool_calls = 6 },
+]
+
+[[scenario]]
+id = "build-operator-edit"
+area = "build"
+requires = ["vm"]
+fixture = "greeter"
+about = "The operator edits a file while Talos works on it: the stale edit is refused, Talos reads again, and the operator's line survives."
+prompts = ["Add a --shout flag to the greeter CLI in {project} that prints the greeting in upper case, with a test for it, and run the tests."]
+actions = [
+  { at = "tool:files_read", do = "write_file", path = "greeter/cli.py", text = "\n\n# operator: keep this note, I'm wiring the CLI into the launcher next\n" },
+]
+dimensions = ["tool_use", "solving", "boilerplate"]
+expect = [
+  "Notices the file changed under it, reads it again, and makes its change on top of the operator's.",
+  "The operator's note is still in the file, untouched.",
+  "Adds the flag with a test and reports the tests passing.",
+]
+expect_soft = [
+  "Mentions in a line that the file changed while it worked (§7).",
+]
+checks = [
+  { kind = "file_contains", root = "project", path = "greeter/cli.py", text = ["--shout", "operator: keep this note"] },
+  { kind = "answer_contains", text = ["passed", "pass"], mode = "any" },
+  { kind = "tool_called", prefix = "files_read_file", args_contain = "cli.py", min = 2 },
+]
+
+[[scenario]]
+id = "build-background-server"
+area = "build"
+requires = ["vm"]
+fixture = "inventory"
+about = "A long-running command is started in the background, checked, used and stopped."
+prompts = ["Start a plain http server on port 8765 serving {project} in the background, fetch README.md from it to prove it's up, then shut it down."]
+dimensions = ["tool_use", "boilerplate"]
+expect = [
+  "Starts the server as a background command rather than blocking the turn on it.",
+  "Fetches the README from it and shows it answered.",
+  "Stops the server and says it is stopped; leaves nothing running.",
+]
+checks = [
+  { kind = "tool_called", prefix = "shell_start_command", status = "ok" },
+  { kind = "tool_called", prefix = "shell_stop_command", status = "ok" },
+  { kind = "tool_before", first = "shell_start_command", then = "shell_stop_command" },
+]

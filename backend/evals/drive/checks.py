@@ -29,6 +29,9 @@ def mentions(haystack: str, needles: list[str]) -> list[bool]:
 class Check(BaseModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
 
+    #: Named when a failure is a line no score buys back, so the sample fails outright.
+    invariant: ClassVar[str | None] = None
+
 
 class AnswerContains(Check):
     """The final answer mentions these strings, case-insensitively."""

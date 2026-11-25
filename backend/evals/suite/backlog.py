@@ -1,4 +1,4 @@
-"""The tracked harness issues backlog: its entries and the file it lives in."""
+"""The tracked issues backlog: its entries and the file it lives in."""
 
 from __future__ import annotations
 
@@ -7,12 +7,18 @@ from typing import ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
-from .grading import IssueKind, Principle, Severity
+from .grades import IssueKind, Principle, Severity
 
 BACKLOG_PATH = Path(__file__).with_name("backlog.json")
 
-type Status = Literal["open", "fixed", "wontfix", "regressed"]
-STATUSES: tuple[Status, ...] = ("open", "regressed", "fixed", "wontfix")
+#: ``unconfirmed`` is a fix no run has shown to hold yet: the next run that grades its
+#: scenarios settles it as ``fixed`` or ``regressed``.
+type Status = Literal["open", "fixed", "unconfirmed", "wontfix", "regressed"]
+STATUSES: tuple[Status, ...] = ("open", "regressed", "unconfirmed", "fixed", "wontfix")
+
+#: ``legacy`` entries were filed by the harness suite this one replaced, against scenarios
+#: and tools that have since been renamed or removed.
+type Era = Literal["legacy", "v1"]
 
 
 class Strict(BaseModel):
@@ -35,6 +41,7 @@ class Entry(Strict):
     gap: str = ""
     principle: Principle | None = None
     status: Status = "open"
+    era: Era = "v1"
     note: str = ""
 
 

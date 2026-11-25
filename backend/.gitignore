@@ -12,11 +12,14 @@ data/
 *.db-wal
 .env
 
-# The voice suite's sample projects: their data/ and logs/ are fixture source.
-!evals/voice/fixtures/**/data/
-!evals/voice/fixtures/**/logs/
-!evals/voice/fixtures/**/*.log
+# The eval suite's sample projects: their data/ and logs/ are fixture source.
+!evals/suite/fixtures/**/data/
+!evals/suite/fixtures/**/logs/
+!evals/suite/fixtures/**/*.log
 
 # Eval runs hold full transcripts and tool output from the operator's machine.
+evals/suite/runs/
+evals/bench/runs/
+# Run output recorded by the suites that evals/suite replaced.
 evals/voice/runs/
 evals/harness/runs/

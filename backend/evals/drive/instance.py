@@ -21,6 +21,8 @@ from pydantic import BaseModel, Field, TypeAdapter
 
 from devkit.instance import DevInstance
 from runs.events.approvals import ApprovalRequired, QuestionAsked
+from runs.events.lifecycle import AnswerDelta
+from runs.events.tools import ToolStarted
 from runs.events.union import EventBody
 from services.settings_store import WORK_SUMMARY_IDLE_MINUTES_MAX
 
@@ -203,9 +205,7 @@ class Instance:
     async def endpoints(self) -> list[Endpoint]:
         return read(await self.http.get("/models/endpoints"), _ENDPOINTS)
 
-    async def add_endpoint(
-        self, hosted: Hosted, api_key: str, *, label: str = "voice-eval"
-    ) -> Endpoint:
+    async def add_endpoint(self, hosted: Hosted, api_key: str, *, label: str = "eval") -> Endpoint:
         body = {
             "name": f"{label} {hosted.provider}",
             "provider": hosted.provider,
@@ -256,6 +256,15 @@ class Instance:
         response = await self.http.post("/projects/ensure", json={"root_path": str(target)})
         return Fixture(read(response, _Project).id, f"~/projects/{slug}", target)
 
+    async def upload(self, path: Path, *, private: bool = False) -> str:
+        """Store ``path`` as an upload and return its id, for a turn to attach."""
+        response = await self.http.post(
+            "/uploads",
+            files={"file": (path.name, path.read_bytes())},
+            data={"private": "true" if private else "false"},
+        )
+        return read(response, _Project).id
+
     async def follow(
         self,
         run_id: str,
@@ -274,6 +283,8 @@ class Instance:
         async def follow() -> None:
             async for frame in self.client.frames(run_id):
                 timeline.feed(frame.body)
+                if turn.first_token_s is None and isinstance(frame.body, AnswerDelta | ToolStarted):
+                    turn.first_token_s = round(time.monotonic() - started, 2)
                 if isinstance(frame.body, ApprovalRequired | QuestionAsked):
                     settler.park(frame.body)
                 if on_frame is not None:
@@ -422,7 +433,7 @@ async def session(
     hosted: Hosted | None = None,
     api_key: str | None = None,
     tokens_per_minute: int | None = None,
-    label: str = "voice-eval",
+    label: str = "eval",
     also: Sequence[str] = (),
     restore: Sequence[str] = ("main", "utility"),
 ) -> AsyncGenerator[Session]:

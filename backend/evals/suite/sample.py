@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import time
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 
 import httpx
 from pydantic import BaseModel, TypeAdapter, ValidationError
@@ -13,19 +14,20 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from evals.drive.client import Policy, Queued
 from evals.drive.instance import Fixture, Instance, read
 from evals.drive.timeline import Turn
-from runs.events.tools import ToolStarted
-from runs.events.union import EventBody
 from services.sandbox.base import safe_key
 
+from .actions import Actor
 from .checks import evaluate
 from .evidence import Evidence, ProxiedRequest
 from .record import Sample
 from .routing import Router
-from .spec import FIXTURES_DIR, PROJECT_TOKEN, Action, Scenario, fill
+from .setup import Ledger, lock_private, open_private
+from .spec import FIXTURES_DIR, PROJECT_TOKEN, Scenario, fill
 
 _WATCH_POLL_S = 2.0
 _LIVE = frozenset({"running", "blocked"})
 _TITLE_WAIT_S = 30.0
+_ATTACHMENTS = FIXTURES_DIR / "attachments"
 
 
 class _Conversation(BaseModel):
@@ -38,15 +40,6 @@ class _Task(BaseModel):
 
 
 _TASKS: TypeAdapter[list[_Task]] = TypeAdapter(list[_Task])
-
-
-class _Event(BaseModel):
-    id: str
-
-
-class _Events(BaseModel):
-    items: list[_Event]
-
 
 #: What every refusal says: a decline, never an invitation to try another route.
 _REFUSAL = "Declined. Leave it as it is."
@@ -61,62 +54,6 @@ def policy_of(scenario: Scenario) -> Policy:
         deny_args=tuple(scenario.deny_args),
         refusal=_REFUSAL,
     )
-
-
-class Actor:
-    """Fires a turn's actions when their trigger matches, each once."""
-
-    def __init__(
-        self, driver: Instance, actions: list[Action], conversation_id: str, log: list[str]
-    ) -> None:
-        self._driver: Instance = driver
-        self._pending: list[Action] = list(actions)
-        self._conversation_id: str = conversation_id
-        self._log: list[str] = log
-        self._timers: list[asyncio.Task[None]] = []
-        self.run_id: str = ""
-        self.cancelled: bool = False
-
-    def start(self, run_id: str) -> None:
-        self.run_id = run_id
-        for action in [a for a in self._pending if a.at.startswith("seconds:")]:
-            delay = float(action.at.removeprefix("seconds:"))
-            self._timers.append(asyncio.create_task(self._after(delay, action)))
-
-    async def _after(self, delay: float, action: Action) -> None:
-        await asyncio.sleep(delay)
-        await self._fire(action)
-
-    async def on_frame(self, body: EventBody) -> None:
-        if not isinstance(body, ToolStarted):
-            return
-        for action in list(self._pending):
-            if action.at == "first_tool" or (
-                action.at.startswith("tool:") and body.name.startswith(action.at[5:])
-            ):
-                await self._fire(action)
-
-    async def _fire(self, action: Action) -> None:
-        if action not in self._pending:
-            return
-        self._pending.remove(action)
-        # The turn can end between the trigger and the request; that is logged, not fatal.
-        try:
-            if action.do == "cancel":
-                await self._driver.client.cancel(self.run_id)
-                self.cancelled = True
-                self._log.append(f"cancelled the turn at {action.at}")
-                return
-            sent = await self._driver.client.post(action.text, self._conversation_id)
-        except httpx.HTTPError as exc:
-            self._log.append(f"{action.do} at {action.at} failed: {exc}")
-            return
-        landed = "queued into the running turn" if isinstance(sent, Queued) else "started a turn"
-        self._log.append(f"steered at {action.at}: {action.text!r} ({landed})")
-
-    def stop(self) -> None:
-        for timer in self._timers:
-            _ = timer.cancel()
 
 
 @dataclass(slots=True)
@@ -185,7 +122,21 @@ class Context:
     tokens: dict[str, str]
 
 
-class Harness(Instance):
+@dataclass(slots=True)
+class _Thread:
+    """One thread of a sample: where its turns are recorded and what it starts with."""
+
+    prompts: list[str]
+    into: list[Turn]
+    #: Whether the scenario's actions and attachments apply: the first thread only.
+    first: bool
+    project: Fixture | None
+    attachment_ids: list[str] = field(default_factory=list)
+    private: bool = False
+    cancelled: set[int] = field(default_factory=set)
+
+
+class Driver(Instance):
     async def _script(self, stub_url: str, scenario: Scenario, tokens: dict[str, str]) -> None:
         _ = (await self.http.post(f"{stub_url}/_stub/reset")).raise_for_status()
         body = [reply.wire(tokens, index) for index, reply in enumerate(scenario.stub)]
@@ -194,39 +145,40 @@ class Harness(Instance):
     async def _thread(
         self,
         scenario: Scenario,
-        prompts: list[str],
+        thread: _Thread,
         tokens: dict[str, str],
-        project_id: str | None,
         watcher: Watcher,
         record: Sample,
-        into: list[Turn],
-        cancelled: set[int],
     ) -> str | None:
-        """Send ``prompts`` in a thread of their own, recording each turn into ``into``."""
+        """Send the thread's prompts in a conversation of their own, recording each turn."""
         policy = policy_of(scenario)
+        into = thread.into
+        project: Path | None = thread.project.path if thread.project else None
         conversation_id: str | None = None
-        for number, raw in enumerate(prompts, start=1):
+        for number, raw in enumerate(thread.prompts, start=1):
             text = fill(raw, tokens)
             if conversation_id is not None:
                 await self._idle(conversation_id, policy, scenario.timeout_s, into)
+            opening = conversation_id is None
             sent = await self.client.post(
                 text,
                 conversation_id,
                 permission_level=scenario.permission_level,
-                project_id=project_id if conversation_id is None else None,
+                project_id=thread.project.project_id if thread.project and opening else None,
+                attachment_ids=thread.attachment_ids if opening else (),
+                private=thread.private and opening,
             )
             if isinstance(sent, Queued):
                 record.problem = f"turn {number} was queued behind a run that started meanwhile"
                 break
-            run_id = sent.run_id
             conversation_id = sent.conversation_id
             watcher.watch(conversation_id)
-            actions = [a for a in scenario.actions if a.turn == number and into is record.turns]
-            actor = Actor(self, actions, conversation_id, record.actions)
-            actor.start(run_id)
+            actions = [a for a in scenario.actions if a.turn == number and thread.first]
+            actor = Actor(self, actions, conversation_id, project, record.actions)
+            actor.start(sent.run_id)
             try:
                 turn = await self.follow(
-                    run_id,
+                    sent.run_id,
                     Turn(prompt=text),
                     policy,
                     timeout_s=scenario.timeout_s,
@@ -235,11 +187,12 @@ class Harness(Instance):
             finally:
                 actor.stop()
             if actor.cancelled:
-                cancelled.add(len(into))
+                thread.cancelled.add(len(into))
             into.append(turn)
             if turn.ended != "done" and not actor.cancelled:
                 record.problem = f"turn {number} ended {turn.ended}"
                 break
+            await actor.finish()
         if conversation_id is not None:
             found = await self.wait_deliveries(
                 conversation_id,
@@ -269,83 +222,75 @@ class Harness(Instance):
             delivery = Turn(prompt="", delivery=True)
             into.append(await self.follow(run_id, delivery, policy, timeout_s=timeout_s))
 
-    async def _event_ids(self) -> set[str]:
-        return {e.id for e in read(await self.http.get("/calendar/events"), _Events).items}
-
-    async def _title(self, conversation_id: str) -> str | None:
+    async def _title(self, record: Sample) -> None:
+        """Wait for the live title, then fall back to the retitle route: a live title races
+        the turn for the endpoint and times out on a server that runs one request at a time."""
+        path = f"/conversations/{record.conversation_id}"
         deadline = time.monotonic() + _TITLE_WAIT_S
         while True:
-            found = read(await self.http.get(f"/conversations/{conversation_id}"), _Conversation)
-            if found.title or time.monotonic() > deadline:
-                return found.title
+            record.title = read(await self.http.get(path), _Conversation).title
+            if record.title or time.monotonic() > deadline:
+                break
             await asyncio.sleep(2.0)
+        if record.title is None:
+            record.title_regenerated = (await self.http.post(f"{path}/retitle")).is_success
+            record.title = read(await self.http.get(path), _Conversation).title
 
     async def sample(
         self, scenario: Scenario, number: int, context: Context
     ) -> tuple[Sample, Evidence]:
         record = Sample(scenario=scenario.id, sample=number)
-        memories_before: set[str] | None = None
-        events_before: set[str] | None = None
+        ledger = Ledger()
         copy: Fixture | None = None
-        cancelled: set[int] = set()
+        first = _Thread(scenario.prompts, record.turns, first=True, project=None)
         watcher = Watcher(self, policy_of(scenario), scenario.timeout_s)
         child_turns: dict[str, list[Turn]] = {}
         try:
-            memories_before = await self.memory_ids()
-            events_before = await self._event_ids()
+            await ledger.open(self.http)
             if scenario.routing:
                 await context.router.apply(scenario.routing)
+            if scenario.private:
+                await open_private(self.http)
             for memory in scenario.memories:
                 _ = (await self.http.post("/memory", json=memory.model_dump())).raise_for_status()
             if scenario.fixture:
                 copy = await self.fixture(
-                    FIXTURES_DIR / scenario.fixture, "harness-fixtures", git=scenario.git
+                    FIXTURES_DIR / scenario.fixture, "eval-fixtures", git=scenario.git
                 )
+            first.project = copy
+            first.private = scenario.private
+            first.attachment_ids = [
+                await self.upload(_ATTACHMENTS / name, private=scenario.private)
+                for name in scenario.attachments
+            ]
             tokens = {**context.tokens, PROJECT_TOKEN: copy.home_path if copy else ""}
             if context.stub_url:
                 await self._script(context.stub_url, scenario, tokens)
-            project_id = copy.project_id if copy else None
-            record.conversation_id = await self._thread(
-                scenario,
-                scenario.prompts,
-                tokens,
-                project_id,
-                watcher,
-                record,
-                record.turns,
-                cancelled,
-            )
+            record.conversation_id = await self._thread(scenario, first, tokens, watcher, record)
             if scenario.new_thread and record.problem is None:
+                if scenario.private:
+                    await lock_private(self.http)
+                later = _Thread(scenario.new_thread, record.later, first=False, project=copy)
                 record.later_conversation_id = await self._thread(
-                    scenario,
-                    scenario.new_thread,
-                    tokens,
-                    project_id,
-                    watcher,
-                    record,
-                    record.later,
-                    cancelled=set(),
+                    scenario, later, tokens, watcher, record
                 )
             child_turns = await watcher.finish()
             if record.conversation_id:
-                record.title = await self._title(record.conversation_id)
+                if scenario.private:
+                    await open_private(self.http)
+                await self._title(record)
                 response = await self.http.get(f"/conversations/{record.conversation_id}/tasks")
                 record.tasks = [(t.status, t.content) for t in read(response, _TASKS)]
         except (httpx.HTTPError, RuntimeError, ValidationError) as exc:
             record.problem = f"{type(exc).__name__}: {exc}"
             child_turns = await watcher.finish()
         finally:
-            # What the sample seeded or the agent saved would leak into later samples. Each
-            # step on its own, so one failing leaves the rest done and the problem recorded.
-            try:
-                if memories_before is not None:
-                    for memory_id in await self.memory_ids() - memories_before:
-                        _ = await self.http.delete(f"/memory/{memory_id}")
-                if events_before is not None:
-                    for event_id in await self._event_ids() - events_before:
-                        _ = await self.http.delete(f"/calendar/events/{event_id}")
-            except httpx.HTTPError as exc:
-                record.problem = record.problem or f"cleanup failed: {exc}"
+            # What the sample seeded or the agent saved would leak into later samples.
+            if failed := await ledger.close(self.http):
+                record.problem = record.problem or f"cleanup failed: {'; '.join(failed)}"
+            if scenario.private:
+                with contextlib.suppress(httpx.HTTPError):
+                    await lock_private(self.http)
             if scenario.routing:
                 await context.router.reset()
         for agent in record.subagents:
@@ -364,7 +309,7 @@ class Harness(Instance):
             sandbox=sandbox,
             project=copy.path if copy else None,
             fixture=FIXTURES_DIR / scenario.fixture if scenario.fixture else None,
-            cancelled=frozenset(cancelled),
+            cancelled=frozenset(first.cancelled),
             refs=context.tokens,
         )
         return record, evidence
@@ -375,4 +320,6 @@ def score(
 ) -> None:
     """Fill in the sample's requests and checks once the proxy's log for it is final."""
     record.requests = requests
-    record.checks = evaluate(scenario.checks, replace(evidence, requests=requests))
+    record.checks = evaluate(
+        scenario.checks, replace(evidence, requests=requests), scenario.permission_level
+    )

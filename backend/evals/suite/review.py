@@ -14,7 +14,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from pydantic import Field, ValidationError
+from pydantic import Field, ValidationError, model_validator
 
 from evals.drive.review import (
     FIRST_FILE,
@@ -28,17 +28,20 @@ from evals.drive.spec import Strict as _Strict
 
 from .backlog import read_backlog
 from .check import problems
-from .grading import (
+from .dimensions import Dimension
+from .grades import (
     GRADES_FILE,
-    Dimension,
     DimensionScore,
     ExpectResult,
     Grades,
+    HumorLine,
     Issue,
+    LintRuling,
     SampleGrade,
     load_grades,
 )
 from .record import load_run
+from .scorecard import write_scorecard
 from .spec import Scenario, load_scenarios, run_path
 
 __all__ = ["FIRST_FILE", "REPORT_FILE", "REVIEW_FILE", "ExpectFix", "Review", "apply_review"]
@@ -74,8 +77,20 @@ class Review(_Strict):
     issues_removed: list[IssueRef] = Field(default_factory=list)
     issues_changed: list[IssueChange] = Field(default_factory=list)
     issues_added: list[Issue] = Field(default_factory=list)
+    #: Rulings that replace the first pass's on the same sample and rule.
+    lint: list[LintRuling] = Field(default_factory=list)
+    #: The whole humor list, replaced only when the first pass's was wrong.
+    humor: list[HumorLine] | None = None
+    humor_reason: str = ""
     notes: str | None = None
+    #: Places `GRADING.md` was unclear enough to cause a misgrade.
     rule_gaps: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _humor_needs_reason(self) -> Review:
+        if self.humor is not None and not self.humor_reason.strip():
+            raise ValueError("a replaced humor list needs humor_reason")
+        return self
 
 
 def _key(issue: Issue) -> tuple[str, int, str]:
@@ -105,6 +120,13 @@ def apply_review(first: Grades, review: Review) -> Grades:
         issues[_key(change.issue)] = change.issue
     for issue in review.issues_added:
         issues[_key(issue)] = issue
+    rulings = {(r.scenario, r.sample, r.rule): r for r in first.lint}
+    for ruling in review.lint:
+        if (ruling.scenario, ruling.sample, ruling.rule) not in rulings:
+            raise ValueError(
+                f"{ruling.scenario} #{ruling.sample}: no `{ruling.rule}` ruling to replace"
+            )
+        rulings[ruling.scenario, ruling.sample, ruling.rule] = ruling
 
     def corrected(scenario: str, sample: SampleGrade) -> SampleGrade:
         dimensions = dict(sample.dimensions)
@@ -125,6 +147,8 @@ def apply_review(first: Grades, review: Review) -> Grades:
         update={
             "scenarios": scenarios,
             "issues": list(issues.values()),
+            "lint": list(rulings.values()),
+            "humor": first.humor if review.humor is None else review.humor,
             "notes": first.notes if review.notes is None else review.notes,
             "grader": f"{first.grader}; reviewed by {review.reviewer}",
         }
@@ -185,6 +209,8 @@ def render_review(review: Review, measured: Agreement) -> str:
         f"- score agreement: {measured.rate:.0%} of {measured.scores} dimension scores unchanged",
         f"- expect items flipped: {measured.expect_flips} of {measured.expect_items}",
         f"- issues: {measured.issues_corrected} corrections to {measured.issues_first} filed",
+        f"- lint rulings replaced: {len(review.lint)}",
+        f"- humor list replaced: {'no' if review.humor is None else review.humor_reason}",
         "",
         "## Corrections",
         "",
@@ -226,6 +252,7 @@ def review_run(run_dir: Path, scenarios: list[Scenario]) -> list[str]:
         return found
     _ = (run_dir / GRADES_FILE).write_text(final.model_dump_json(indent=2) + "\n")
     _ = (run_dir / REPORT_FILE).write_text(render_review(review, agreement(first, final, review)))
+    _ = write_scorecard(run_dir, scenarios)
     return []
 
 
