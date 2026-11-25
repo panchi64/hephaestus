@@ -1,4 +1,4 @@
-import { For, Index, Show, Suspense, type JSX } from "solid-js";
+import { For, Index, Show, Suspense, untrack, type JSX } from "solid-js";
 import { createListView, type SortDef, type SortDir } from "~/lib/list";
 import { useTabParam } from "~/lib/useTabParam";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
@@ -92,7 +92,7 @@ export function LibraryDirectory<T extends LibraryEntry>(
     source: () => filterByTab(props.items, tab()),
     search: (item) =>
       searchText({ name: label(item), description: item.description }),
-    sorts: props.sorts,
+    sorts: untrack(() => props.sorts),
     initialSort: props.initialSort,
     initialDir: props.initialDir,
   });

@@ -55,6 +55,7 @@ export function PaneFrame(props: {
   const [ownMount, setOwnMount] = createSignal<HTMLElement>();
   const mount = (): HTMLElement | undefined =>
     props.header === false ? props.toolbarMount?.() : ownMount();
+  const fill = () => props.fill === true;
   // No height of its own: the frame is a flex child of the box the host lays panes out
   // in, so it stretches to that. An `h-full` here would be a percentage of a strip's
   // content-sized parent — the one case where it means nothing.
@@ -107,7 +108,7 @@ export function PaneFrame(props: {
           surface cannot forget it and a new one gets it for nothing. */}
       <div class="@container flex min-h-0 min-w-0 flex-1 flex-col">
         <PaneToolbarContext.Provider value={mount}>
-          <PaneFillContext.Provider value={() => props.fill === true}>
+          <PaneFillContext.Provider value={fill}>
             <Suspense fallback={<LoadingText class="px-3 py-2" />}>
               {props.children}
             </Suspense>

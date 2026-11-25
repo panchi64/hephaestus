@@ -164,6 +164,19 @@ export function SkillDetailScreen(props: {
     }
   }
 
+  async function saveFile(s: Skill, path: string, text: string): Promise<void> {
+    if (path === MAIN_FILE) {
+      await putSkillDocument(s.id, text);
+    } else {
+      await putSkillFile(s.id, path, new File([text], baseName(path)));
+    }
+    refreshRevisions();
+  }
+
+  async function addFile(s: Skill, relpath: string): Promise<void> {
+    await putSkillFile(s.id, relpath, new File([""], baseName(relpath)));
+  }
+
   async function removeFile(s: Skill, path: string): Promise<void> {
     const ok = await confirm({
       title: `Delete ${path}?`,
@@ -248,31 +261,14 @@ export function SkillDetailScreen(props: {
             description={s().description}
             properties={() => propertiesOf(s())}
             files={filesOf(s())}
-            saveFile={async (path, text) => {
-              if (path === MAIN_FILE) {
-                await putSkillDocument(s().id, text);
-              } else {
-                await putSkillFile(
-                  s().id,
-                  path,
-                  new File([text], baseName(path)),
-                );
-              }
-              refreshRevisions();
-            }}
+            saveFile={(path, text) => saveFile(s(), path, text)}
             history={
               <RevisionHistory
                 base={revisionsBase("skills", s().id)}
                 onRestored={refreshSkillDetail}
               />
             }
-            onAddFile={async (relpath) => {
-              await putSkillFile(
-                s().id,
-                relpath,
-                new File([""], baseName(relpath)),
-              );
-            }}
+            onAddFile={(relpath) => addFile(s(), relpath)}
             onDeleteFile={(path) => removeFile(s(), path)}
           />
         )}

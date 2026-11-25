@@ -1,4 +1,4 @@
-import { For, Show, createMemo, type JSX } from "solid-js";
+import { For, Show, createMemo, untrack, type JSX } from "solid-js";
 import {
   CodeBlock,
   Collapse,
@@ -80,7 +80,7 @@ export function ToolCallCard(props: {
   // Only a platform failure opens itself; ordinary failures are routine and stay shut.
   const { open, toggle } = createAdoptedOpen(
     props,
-    props.tool.status === "error" && !!props.tool.platform,
+    untrack(() => props.tool.status === "error" && !!props.tool.platform),
   );
   const shown = createMemo(() => toolEntry(props.tool.name));
   const preparing = (): boolean => props.tool.status === "preparing";

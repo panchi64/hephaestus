@@ -1,4 +1,4 @@
-import type { JSX } from "solid-js";
+import { untrack, type JSX } from "solid-js";
 import { cx } from "~/ui";
 import { ArrivalContext } from "./arrival";
 
@@ -96,7 +96,7 @@ export function Branch(props: {
           props.trace && "heph-trace-across",
         )}
       />
-      <ArrivalContext.Provider value={props.trace === true}>
+      <ArrivalContext.Provider value={untrack(() => props.trace === true)}>
         {props.children}
       </ArrivalContext.Provider>
     </div>

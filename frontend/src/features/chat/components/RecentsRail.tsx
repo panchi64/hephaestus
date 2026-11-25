@@ -28,7 +28,7 @@ import {
   toast,
   type MenuItem,
 } from "~/ui";
-import { registerKeymap } from "~/lib/keymap";
+import { useKeymap } from "~/lib/keymap";
 import { useNotifications } from "~/lib/stores/notifications";
 import {
   activeProjectId,
@@ -263,8 +263,8 @@ export function RecentsRail(props: {
     const id = threadMenu.openKey();
     if (!id) return [];
     // Read once and closed over: these run after the menu has closed.
-    const row = rows()?.find((s) => s.id === id);
-    const title = row?.title ?? "";
+    const staticRow = rows()?.find((s) => s.id === id);
+    const title = staticRow?.title ?? "";
     const pinned = isPinned(id);
     return [
       {
@@ -287,10 +287,10 @@ export function RecentsRail(props: {
         onSelect: () => void retitleConversation(id),
       },
       {
-        label: row?.private ? "Remove from Private" : "Move to Private",
+        label: staticRow?.private ? "Remove from Private" : "Move to Private",
         icon: "lock",
         onSelect: () => {
-          void setConversationPrivate(id, !row?.private).catch(() =>
+          void setConversationPrivate(id, !staticRow?.private).catch(() =>
             toast.error("Couldn't move the chat."),
           );
         },
@@ -302,7 +302,7 @@ export function RecentsRail(props: {
         // A thread with a live run is not deleted: the run would keep generating into
         // a conversation that no longer exists. Nothing stops it on the operator's
         // behalf, so the row says what to do first.
-        disabled: row?.activity !== undefined,
+        disabled: staticRow?.activity !== undefined,
         hint: TURN_LOCK_HINT,
         onSelect: () => {
           void deleteConversationFlow(id).then((deleted) => {
@@ -395,7 +395,7 @@ export function RecentsRail(props: {
   // anywhere a bare key is not typing.
   const [query, setQuery] = createSignal("");
   let searchField: HTMLInputElement | undefined;
-  registerKeymap(() => [{ combo: "/", run: () => searchField?.focus() }]);
+  useKeymap(() => [{ combo: "/", run: () => searchField?.focus() }]);
 
   const count = () => rows()?.length ?? 0;
 

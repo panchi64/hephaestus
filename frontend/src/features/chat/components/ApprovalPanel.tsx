@@ -15,7 +15,7 @@ import {
   settlesImmediately,
   type Answer,
 } from "../approvalDecisions";
-import { registerKeymap } from "~/lib/keymap";
+import { useKeymap } from "~/lib/keymap";
 import { formatArgs } from "../data";
 import type { Approval, ApprovalDecision } from "../model";
 import { PLAN_SUBMIT_TOOL } from "../stream/approvals";
@@ -102,7 +102,7 @@ export function ApprovalPanel(props: {
   };
 
   // Unmodified keys, which the keymap ignores while a field has focus.
-  registerKeymap(() => {
+  useKeymap(() => {
     const only = props.approvals[0];
     if (!props.keys || !props.onSettle || props.approvals.length !== 1 || !only)
       return [];

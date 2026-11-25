@@ -9,6 +9,7 @@ import {
   createSignal,
   For,
   Show,
+  untrack,
   type JSX,
 } from "solid-js";
 import { cx, ErrorState, Icon, LoadingText, Text } from "~/ui";
@@ -100,7 +101,7 @@ function JsonLeaf(props: NodeProps): JSX.Element {
 }
 
 function JsonContainer(props: NodeProps): JSX.Element {
-  const value = props.value;
+  const value = untrack(() => props.value);
   const isArray = Array.isArray(value);
   const entries = createMemo<Array<readonly [string, JsonValue]>>(() =>
     isArray
@@ -110,7 +111,7 @@ function JsonContainer(props: NodeProps): JSX.Element {
   const count = (): number => entries().length;
 
   const [expanded, setExpanded] = createSignal(
-    props.depth < DEFAULT_EXPAND_DEPTH,
+    untrack(() => props.depth < DEFAULT_EXPAND_DEPTH),
   );
   const [visibleCount, setVisibleCount] = createSignal(
     isArray ? Math.min(count(), ARRAY_PAGE) : count(),

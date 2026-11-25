@@ -1,4 +1,4 @@
-import { Show, createSignal, onCleanup, type JSX } from "solid-js";
+import { Show, createSignal, onCleanup, untrack, type JSX } from "solid-js";
 import { api } from "~/lib/api";
 import { streamRun, type RunEvent } from "~/lib/stream";
 import { ActionButtons, ActionFrame, LoadingText, toast } from "~/ui";
@@ -35,30 +35,33 @@ export function SubagentApproval(props: {
   const controller = new AbortController();
   onCleanup(() => controller.abort());
 
-  void streamRun(props.subagent.runId, {
-    fromSeq: 0,
-    signal: controller.signal,
-    onEvent: (event: RunEvent) => {
-      if (event.type === "approval.required") {
-        setApprovals((prev) =>
-          prev.some((a) => a.toolCallId === event.tool_call_id)
-            ? prev
-            : [...prev, approvalFromEvent(event)],
-        );
-      }
-      // A decided call is no longer a request, though it may still be running; the replay
-      // also carries these frames for approvals settled in an earlier park of the run.
-      if (
-        event.type === "approval.decided" ||
-        event.type === "tool.completed" ||
-        event.type === "tool.failed"
-      ) {
-        setApprovals((prev) =>
-          prev.filter((a) => a.toolCallId !== event.tool_call_id),
-        );
-      }
+  void streamRun(
+    untrack(() => props.subagent.runId),
+    {
+      fromSeq: 0,
+      signal: controller.signal,
+      onEvent: (event: RunEvent) => {
+        if (event.type === "approval.required") {
+          setApprovals((prev) =>
+            prev.some((a) => a.toolCallId === event.tool_call_id)
+              ? prev
+              : [...prev, approvalFromEvent(event)],
+          );
+        }
+        // A decided call is no longer a request, though it may still be running; the replay
+        // also carries these frames for approvals settled in an earlier park of the run.
+        if (
+          event.type === "approval.decided" ||
+          event.type === "tool.completed" ||
+          event.type === "tool.failed"
+        ) {
+          setApprovals((prev) =>
+            prev.filter((a) => a.toolCallId !== event.tool_call_id),
+          );
+        }
+      },
     },
-  }).catch(() => {
+  ).catch(() => {
     // Not reported: the card still says blocked, and the next poll re-opens this.
   });
 

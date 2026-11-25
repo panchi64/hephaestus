@@ -1,4 +1,4 @@
-import { onCleanup, onMount, type JSX } from "solid-js";
+import { onCleanup, onMount, untrack, type JSX } from "solid-js";
 import { applyTheme, preference, syncSystemTheme } from "./theme-store";
 
 /**
@@ -19,5 +19,5 @@ export function ThemeProvider(props: { children: JSX.Element }): JSX.Element {
     mq.addEventListener("change", onChange);
     onCleanup(() => mq.removeEventListener("change", onChange));
   });
-  return props.children;
+  return untrack(() => props.children);
 }

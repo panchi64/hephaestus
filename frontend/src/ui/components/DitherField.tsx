@@ -233,7 +233,7 @@ export function DitherField(props: DitherFieldProps): JSX.Element {
   });
   // Read before the `?.`: an optional call skips its arguments while there's no
   // sink yet, and an effect that read nothing never runs again.
-  const forward = <K extends keyof FieldState>(
+  const createForward = <K extends keyof FieldState>(
     key: K,
     read: () => FieldState[K],
   ) =>
@@ -241,10 +241,10 @@ export function DitherField(props: DitherFieldProps): JSX.Element {
       const value = read();
       sink?.state({ [key]: value });
     });
-  forward("load", () => props.load());
-  forward("aurora", () => props.aurora());
-  forward("strikes", () => props.strikes());
-  forward("reduced", reduced);
+  createForward("load", () => props.load());
+  createForward("aurora", () => props.aurora());
+  createForward("strikes", () => props.strikes());
+  createForward("reduced", reduced);
 
   return (
     <Show when={where()} keyed>

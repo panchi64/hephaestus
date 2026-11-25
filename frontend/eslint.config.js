@@ -13,6 +13,7 @@ export default defineConfig(
     rules: {
       ...solid.rules,
       "solid/components-return-once": "error",
+      "solid/reactivity": "error",
       // Underscore-prefixed args/vars are intentional placeholders.
       "@typescript-eslint/no-unused-vars": [
         "warn",
@@ -28,5 +29,10 @@ export default defineConfig(
       "src/ui/components/CodeBlock.tsx",
     ],
     rules: { "solid/no-innerhtml": "off" },
+  },
+  {
+    // Tests read stores and signals directly to assert on them; there is no owner to track.
+    files: ["src/**/*.test.ts"],
+    rules: { "solid/reactivity": "off" },
   },
 );

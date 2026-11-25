@@ -31,6 +31,11 @@ export function PrivateChatsSection(): JSX.Element {
     }
   };
 
+  const saveRelock = async (minutes: number): Promise<number | null> => {
+    await setRelockMinutes(minutes);
+    return privateStatus()?.relock_minutes ?? null;
+  };
+
   return (
     <Stack gap={6}>
       <SettingsPageHeader section="private-chats" />
@@ -79,10 +84,7 @@ export function PrivateChatsSection(): JSX.Element {
           max={RELOCK_MAX}
           invalid={`Enter a number of minutes from 1 to ${RELOCK_MAX}.`}
           noun="the relock time"
-          save={async (minutes) => {
-            await setRelockMinutes(minutes);
-            return privateStatus()?.relock_minutes ?? null;
-          }}
+          save={saveRelock}
         >
           Minutes with no private chat opened or read before the area locks
           itself. It also locks when you lock the app or sign out.

@@ -44,7 +44,8 @@ export interface CollapseProps {
 export function Collapse(props: CollapseProps): JSX.Element {
   // Mount on first open and stay mounted through the close, so the closing
   // transition has something to run on.
-  const [mounted, setMounted] = createSignal(props.open);
+  const initialOpen = untrack(() => props.open);
+  const [mounted, setMounted] = createSignal(initialOpen);
 
   /* What the DOM currently reflects, which lags `props.open` on the opening
      edge — and that lag is the entire reason opening animates at all.
@@ -65,7 +66,7 @@ export function Collapse(props: CollapseProps): JSX.Element {
      that must NOT animate, and it doesn't: `shown` starts at `props.open`, so
      there is no edge to cross. That is what keeps a transcript of collapsed
      regions still on load. */
-  const [shown, setShown] = createSignal(props.open);
+  const [shown, setShown] = createSignal(initialOpen);
 
   /* Whether the region has *arrived* — open and no longer travelling.
 
@@ -80,7 +81,7 @@ export function Collapse(props: CollapseProps): JSX.Element {
      So the clip lifts here and nowhere else. Mounting already open never
      transitions, so this starts at `props.open` for the same reason `shown`
      does; closing drops it synchronously, before the height starts moving. */
-  const [settled, setSettled] = createSignal(props.open);
+  const [settled, setSettled] = createSignal(initialOpen);
   let host: HTMLDivElement | undefined;
   createEffect(() => {
     if (!props.open) {

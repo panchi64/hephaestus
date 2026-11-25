@@ -19,7 +19,7 @@
  * `data-view-sheet` so it is not counted as one of those others.
  */
 
-import { registerKeymap, type KeyBinding } from "~/lib/keymap";
+import { useKeymap, type KeyBinding } from "~/lib/keymap";
 import { triggerDownload } from "./viewport/downloadRegistry";
 import { SURFACE_IDS } from "./viewport/surfaces";
 import type { ChatViewport } from "./useChatViewport";
@@ -58,7 +58,7 @@ export function registerChatRoomKeymap(deps: ChatRoomKeymapDeps): void {
       },
     }));
 
-  registerKeymap(() => [
+  useKeymap(() => [
     // ⌘/Ctrl+Shift+O starts a new conversation from anywhere, even mid-thread.
     { combo: "mod+shift+o", run: deps.startNew },
     { combo: "mod+shift+v", run: viewport.toggle },

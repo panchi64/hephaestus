@@ -102,9 +102,9 @@ function handleKeydown(e: KeyboardEvent): void {
 }
 
 /** Registers a reactive list of bindings. First match, in registration order
- *  (across all `registerKeymap` callers, then within one caller's list), wins and
+ *  (across all `useKeymap` callers, then within one caller's list), wins and
  *  preventDefaults. Unregisters automatically on the calling owner's cleanup. */
-export function registerKeymap(bindings: () => KeyBinding[]): void {
+export function useKeymap(bindings: () => KeyBinding[]): void {
   const entry: KeymapEntry = { bindings };
   registry.push(entry);
 

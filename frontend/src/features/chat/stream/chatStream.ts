@@ -375,36 +375,37 @@ export function createChatStream(
 
     let created: ChatSendDTO;
     const agent = options.agent?.(wasNew);
+    const body = {
+      prompt: text.trim(),
+      conversation_id: activeConversationId ?? undefined,
+      endpoint_id: override?.endpointId,
+      model: override?.model,
+      attachment_ids: attachmentIds,
+      // Only meaningful on the send that creates the conversation.
+      ephemeral: wasNew && options.ephemeral ? true : undefined,
+      // Set once at creation; the backend re-reads it off the conversation after.
+      project_id: wasNew ? options.projectId?.() : undefined,
+      private: wasNew && options.private?.() ? true : undefined,
+      // Sent every time; the composer's control takes effect by being read here.
+      permission_level: options.permission?.(),
+      effort: options.effort?.(),
+      agent,
+      continues_message_id: continuesMessageId,
+      // Never an expansion: the backend decides what a command means.
+      command: command ?? undefined,
+      file_refs: fileRefs?.length ? fileRefs : undefined,
+      // Injection rows ride only the live stream, so a view holding none (a fresh
+      // load) asks for the thread's standing blocks again.
+      reshow_context:
+        !wasNew &&
+        !messages.some((m) => m.blocks?.some((b) => b.kind === "context"))
+          ? true
+          : undefined,
+    };
     try {
       // A private thread asks for the PIN if the area has locked since it was opened.
       created = await withPrivateAccess(() =>
-        api.post<ChatSendDTO>("/chat", {
-          prompt: text.trim(),
-          conversation_id: activeConversationId ?? undefined,
-          endpoint_id: override?.endpointId,
-          model: override?.model,
-          attachment_ids: attachmentIds,
-          // Only meaningful on the send that creates the conversation.
-          ephemeral: wasNew && options.ephemeral ? true : undefined,
-          // Set once at creation; the backend re-reads it off the conversation after.
-          project_id: wasNew ? options.projectId?.() : undefined,
-          private: wasNew && options.private?.() ? true : undefined,
-          // Sent every time; the composer's control takes effect by being read here.
-          permission_level: options.permission?.(),
-          effort: options.effort?.(),
-          agent,
-          continues_message_id: continuesMessageId,
-          // Never an expansion: the backend decides what a command means.
-          command: command ?? undefined,
-          file_refs: fileRefs?.length ? fileRefs : undefined,
-          // Injection rows ride only the live stream, so a view holding none (a fresh
-          // load) asks for the thread's standing blocks again.
-          reshow_context:
-            !wasNew &&
-            !messages.some((m) => m.blocks?.some((b) => b.kind === "context"))
-              ? true
-              : undefined,
-        }),
+        api.post<ChatSendDTO>("/chat", body),
       );
     } catch (err) {
       // A queued send drew nothing, and the live run is not ours to end.

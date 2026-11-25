@@ -200,7 +200,8 @@ export function ViewportHost(props: {
     const mountOf = (s: SurfaceId): Signal<HTMLElement | undefined> => {
       let m = mounts.get(s);
       if (!m) {
-        m = createSignal<HTMLElement>();
+        const [mount, setMount] = createSignal<HTMLElement>();
+        m = [mount, setMount];
         mounts.set(s, m);
       }
       return m;

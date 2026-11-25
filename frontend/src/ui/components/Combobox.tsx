@@ -238,7 +238,8 @@ export function Combobox(props: ComboboxProps): JSX.Element {
         const onSearchKey = (e: KeyboardEvent) => void listKey(e, pick);
         // With no search field, focus stays on the trigger, so its keys drive the
         // list instead. Bound for as long as the panel is mounted.
-        triggerKey = (e) => listKey(e, pick);
+        const onTriggerKey = (e: KeyboardEvent) => listKey(e, pick);
+        triggerKey = onTriggerKey;
         onCleanup(() => (triggerKey = undefined));
         return (
           <>

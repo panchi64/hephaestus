@@ -1,6 +1,6 @@
 import { Show, type JSX } from "solid-js";
 import { Button, Row, StatusFlag, Text } from "~/ui";
-import { AllowHostContext } from "../allowHostContext";
+import { AllowHostContext, type AllowHost } from "../allowHostContext";
 import { allowDomain } from "../data/egress";
 import type { Subagent, SubagentStatus } from "../data";
 import { createStickToBottom } from "../stickToBottom";
@@ -43,6 +43,9 @@ export function SubagentDetail(props: {
   onSettled?: () => void;
 }): JSX.Element {
   const follow = createStickToBottom();
+  const allowHost: AllowHost = async (host) => {
+    await allowDomain(props.subagent.conversationId, host);
+  };
   return (
     <div class="flex h-full min-h-0 flex-col gap-2">
       <div class="flex shrink-0 flex-col gap-1">
@@ -91,11 +94,7 @@ export function SubagentDetail(props: {
         >
           <div ref={follow.contentRef}>
             {/* Its commands run in its own thread, so an allowed host applies to that thread. */}
-            <AllowHostContext.Provider
-              value={async (host) => {
-                await allowDomain(props.subagent.conversationId, host);
-              }}
-            >
+            <AllowHostContext.Provider value={allowHost}>
               <SubagentTranscript subagent={props.subagent} />
             </AllowHostContext.Provider>
           </div>
