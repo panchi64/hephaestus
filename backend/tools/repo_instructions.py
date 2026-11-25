@@ -30,7 +30,8 @@ from dataclasses import replace
 from pathlib import Path
 
 # The `<context-file>` framing is the capability's own; restating it here would drift.
-from pydantic_ai_harness.repo_context._loader import ContextFile, render_context_files
+from pydantic_ai_harness.repo_context import ContextFile
+from pydantic_ai_harness.repo_context._loader import render_context_files
 
 from services.home.within import link_text, parts_of, read_within, stat_within
 

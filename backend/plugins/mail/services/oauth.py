@@ -16,24 +16,23 @@ access token is about to expire, refreshing it, and **re-sealing the result befo
 returning it** — so a provider that rotates the refresh token (Google does) never leaves
 the new one unsealed or, worse, only in memory to be lost on restart.
 
-The exchange itself is ``authlib``'s async OAuth2 client, which since authlib 1.8 is an
-``httpx2.AsyncClient`` subclass rather than an ``httpx`` one — a **different** client stack
-from the pooled ``httpx`` client the rest of this app shares (``core/net.py``), and one it
-builds for itself per exchange. That costs nothing here: an OAuth exchange is rare, brief,
-and to a fixed, well-known token endpoint rather than operator input, so it is neither worth
-pooling nor an SSRF surface the way a JMAP server URL is. Nothing is passed to the
-constructor, which is what keeps this indifferent to which generation authlib rides.
+The exchange is one form POST on a client built for it, not the pooled ``httpx`` client
+the rest of this app shares (``core/net.py``): an OAuth exchange is rare, brief, and to a
+fixed, well-known token endpoint rather than operator input, so it is neither worth pooling
+nor an SSRF surface the way a JMAP server URL is.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import timedelta
+from urllib.parse import urlencode
 
-from authlib.integrations.httpx_client import AsyncOAuth2Client
+import httpx
 from sqlalchemy import Engine
 from sqlmodel import Session
 
@@ -51,6 +50,12 @@ logger = logging.getLogger(__name__)
 
 # Refresh this far ahead of expiry, so a token can't lapse mid-request.
 _REFRESH_MARGIN = timedelta(minutes=5)
+
+_TIMEOUT_S = 30.0
+
+#: Token-endpoint error codes (RFC 6749 §5.2) that mean the grant or the client is dead,
+#: as opposed to the provider being unreachable or broken.
+_REFUSED = frozenset({"invalid_grant", "invalid_client", "unauthorized_client"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,13 +169,18 @@ def authorization_url(
     """The consent URL to send the operator to. ``access_type``/``prompt`` are Google's
     levers for actually issuing a refresh token — without them a re-consent returns an
     access token only and the account silently stops syncing a week later."""
-    client = AsyncOAuth2Client(
-        client_id=client_id, scope=" ".join(provider.scopes), redirect_uri=redirect_uri
+    query = urlencode(
+        {
+            "response_type": "code",
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "scope": " ".join(provider.scopes),
+            "state": state,
+            "access_type": "offline",
+            "prompt": "consent",
+        }
     )
-    url, _state = client.create_authorization_url(
-        provider.authorize_url, state=state, access_type="offline", prompt="consent"
-    )
-    return str(url)
+    return f"{provider.authorize_url}?{query}"
 
 
 async def exchange_code(
@@ -180,6 +190,7 @@ async def exchange_code(
     client_secret: str,
     code: str,
     redirect_uri: str,
+    client: httpx.AsyncClient | None = None,
 ) -> TokenBundle:
     """Trade an authorization code for the first token bundle."""
     return await _token_request(
@@ -187,13 +198,19 @@ async def exchange_code(
         client_id=client_id,
         client_secret=client_secret,
         redirect_uri=redirect_uri,
+        client=client,
         grant="authorization_code",
         code=code,
     )
 
 
 async def refresh_tokens(
-    provider: OAuthProvider, *, client_id: str, client_secret: str, refresh_token: str
+    provider: OAuthProvider,
+    *,
+    client_id: str,
+    client_secret: str,
+    refresh_token: str,
+    client: httpx.AsyncClient | None = None,
 ) -> TokenBundle:
     """Exchange a refresh token for a fresh access token (and possibly a rotated
     refresh token — Google rotates, Microsoft usually doesn't, so the old one is kept
@@ -202,6 +219,7 @@ async def refresh_tokens(
         provider,
         client_id=client_id,
         client_secret=client_secret,
+        client=client,
         grant="refresh_token",
         refresh_token=refresh_token,
     )
@@ -217,24 +235,40 @@ async def _token_request(
     client_secret: str,
     grant: str,
     redirect_uri: str | None = None,
+    client: httpx.AsyncClient | None = None,
     **params: str,
 ) -> TokenBundle:
-    client = AsyncOAuth2Client(
-        client_id=client_id, client_secret=client_secret, redirect_uri=redirect_uri
-    )
+    form = {"grant_type": grant, **params}
+    if redirect_uri is not None:
+        form["redirect_uri"] = redirect_uri
+    http = client or httpx.AsyncClient(timeout=_TIMEOUT_S)
     try:
-        async with client:
-            token = await client.fetch_token(provider.token_url, grant_type=grant, **params)
-    except Exception as exc:  # authlib raises a wide family of errors
-        # A refused grant and an unreachable identity provider are different problems for
-        # the operator: one needs a reconnect, the other needs waiting.
-        message = str(exc).lower()
-        if "invalid_grant" in message or "invalid_client" in message or "unauthorized" in message:
-            raise MailAuthError(
-                "the provider rejected this account's authorization — reconnect it"
-            ) from exc
+        response = await http.post(
+            provider.token_url,
+            data=form,
+            auth=httpx.BasicAuth(client_id, client_secret),
+            headers={"Accept": "application/json"},
+        )
+    except httpx.HTTPError as exc:
         raise MailUnavailableError(f"could not reach the identity provider: {exc}") from exc
-    return TokenBundle.from_fields(token)
+    finally:
+        if client is None:
+            await http.aclose()
+    try:
+        fields = as_dict(parse_json(response.content)) or {}
+    except ValueError:
+        fields = {}
+    # A refused grant and a broken identity provider are different problems for the
+    # operator: one needs a reconnect, the other needs waiting.
+    if fields.get("error") in _REFUSED or response.status_code == 401:
+        raise MailAuthError("the provider rejected this account's authorization — reconnect it")
+    if response.is_error or not fields.get("access_token"):
+        detail = as_str(fields.get("error")) or f"HTTP {response.status_code}"
+        raise MailUnavailableError(f"the identity provider could not issue a token: {detail}")
+    expires_in = as_number(fields.get("expires_in"))
+    if expires_in is not None:
+        fields["expires_at"] = time.time() + expires_in
+    return TokenBundle.from_fields(fields)
 
 
 class MailSecrets:
