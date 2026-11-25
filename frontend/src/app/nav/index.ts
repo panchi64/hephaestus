@@ -1,3 +1,4 @@
+import { DEV } from "~/lib/config";
 import { AREAS, LOOSE_SURFACES, RAIL_ROWS } from "./areas";
 import type { NavArea, NavItem, NavMatch } from "./types";
 
@@ -68,7 +69,7 @@ export function areaForPath(
   areas: NavArea[] = AREAS,
 ): NavArea | undefined {
   const match = longestMatch(pathname, areas);
-  if (!match && pathname !== "/" && import.meta.env.DEV) {
+  if (!match && pathname !== "/" && DEV) {
     console.warn(`[nav] no area claims "${pathname}"`);
   }
   return match?.area;

@@ -4,8 +4,8 @@
  * Every other test here is a pure function. This one spawns the real dev server
  * and loads the real page in a headless WebView, which is the only thing that
  * catches the class of break no unit test can see: a module that fails to
- * resolve, a Vite plugin that stops emitting, a worker whose dynamic import
- * can't be bundled, a top-level throw during mount. All of those leave #app
+ * resolve, a bundler plugin that stops emitting, a worker that is not served,
+ * a top-level throw during mount. All of those leave #app
  * empty while every unit test still passes.
  *
  * It runs without the Python backend. With nothing to talk to, RequireAuth's
@@ -18,7 +18,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { join } from "node:path";
 
 const PORT = 39_881;
-const ORIGIN = `http://localhost:${PORT}`;
+const ORIGIN = `http://127.0.0.1:${PORT}`;
 const FRONTEND_ROOT = join(import.meta.dir, "..", "..");
 
 let dev: ReturnType<typeof Bun.spawn> | undefined;
@@ -47,15 +47,12 @@ async function waitFor(
 }
 
 beforeAll(async () => {
-  dev = Bun.spawn(
-    ["bun", "run", "dev", "--port", String(PORT), "--strictPort"],
-    {
-      cwd: FRONTEND_ROOT,
-      stdout: "pipe",
-      stderr: "pipe",
-      env: { ...process.env, BROWSER: "none" },
-    },
-  );
+  dev = Bun.spawn(["bun", "run", "dev", "--port", String(PORT)], {
+    cwd: FRONTEND_ROOT,
+    stdout: "pipe",
+    stderr: "pipe",
+    env: { ...process.env, BROWSER: "none" },
+  });
   await waitFor(
     "the dev server to serve",
     async () => (await fetch(ORIGIN)).ok,

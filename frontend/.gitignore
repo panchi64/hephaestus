@@ -1,9 +1,5 @@
 dist
-.wrangler
-.output
-.nitro
-.vercel
-.netlify
+.build
 
 # Environment
 .env

@@ -7,6 +7,7 @@ import {
   type JSX,
 } from "solid-js";
 import { createStore, produce } from "solid-js/store";
+import { DEV } from "~/lib/config";
 import { MessageItem } from "~/features/chat/components/MessageItem";
 import type { ChatMessage, TextBlock } from "~/features/chat/model";
 
@@ -245,7 +246,7 @@ const DEFAULT_CPS = 300;
 
 export default function Bench(): JSX.Element {
   return (
-    <Show when={import.meta.env.DEV} fallback={<div>bench is dev-only</div>}>
+    <Show when={DEV} fallback={<div>bench is dev-only</div>}>
       <BenchPage />
     </Show>
   );

@@ -29,10 +29,9 @@ export function PdfViewer(props: {
     () => props.data,
     async (data) => {
       const pdfjs = await import("pdfjs-dist");
-      pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-        "pdfjs-dist/build/pdf.worker.min.mjs",
-        import.meta.url,
-      ).toString();
+      // Served from a fixed URL (`tooling/paths.ts`); Bun's bundler does not emit a
+      // file for `new URL(..., import.meta.url)`.
+      pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
       const buffer = await data.arrayBuffer();
       loadingTask = pdfjs.getDocument({ data: buffer });
       return loadingTask.promise;

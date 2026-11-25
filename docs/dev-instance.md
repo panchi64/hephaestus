@@ -45,8 +45,7 @@ uv run python dev_instance.py stop            # stop what `up` started
 running it again is safe and cheap. Without `--detach` it stays in the foreground and
 Ctrl-C takes the services down with it.
 
-On a first run in a fresh worktree it also installs the frontend's dependencies and warms
-vite's dependency optimizer, so the first page you open is the app and not a blank screen.
+On a first run in a fresh worktree it also installs the frontend's dependencies.
 
 ## Looking at it
 

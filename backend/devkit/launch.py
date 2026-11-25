@@ -14,7 +14,6 @@ data directory and would otherwise restart the server underneath its own work.
 
 from __future__ import annotations
 
-import contextlib
 import shutil
 import signal
 import subprocess
@@ -110,8 +109,8 @@ def ensure_frontend_deps(instance: DevInstance) -> bool:
     """Install the frontend's dependencies if they are not there. Returns whether it ran.
 
     A fresh git worktree has no ``node_modules`` — that is the *ordinary* first run here,
-    not an edge case — and without this the failure is ``vite: command not found`` behind
-    a 127 exit code in a log file, which says nothing about what to do. Running the
+    not an edge case — and without this the failure is an unresolved import behind
+    an exit code in a log file, which says nothing about what to do. Running the
     install is better than reporting it: there is exactly one correct response, and
     making a session read a log to discover it wastes the turn.
     """
@@ -131,7 +130,7 @@ def ensure_frontend_deps(instance: DevInstance) -> bool:
 
 
 def ensure_frontend(instance: DevInstance, supervisor: Supervisor) -> str:
-    """Start the vite dev server unless it is already up."""
+    """Start the frontend dev server unless it is already up."""
     if listening(instance.frontend_port):
         return "already running"
     if shutil.which("bun") is None:
@@ -140,41 +139,15 @@ def ensure_frontend(instance: DevInstance, supervisor: Supervisor) -> str:
     _ = supervisor.start(
         "frontend",
         # `--host 127.0.0.1`, because that is the address every URL this instance hands
-        # out is spelled with. Vite's default is to bind whatever `localhost` resolves
-        # to, which on a host that answers it with `::1` means the dev server comes up
-        # perfectly and nothing at `http://127.0.0.1:<port>` ever answers — a frontend
-        # that "did not start" with a log showing it ready.
-        [
-            "bun",
-            "run",
-            "dev",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(instance.frontend_port),
-            "--strictPort",
-        ],
+        # out is spelled with. The dev server refuses a taken port rather than moving.
+        ["bun", "run", "dev", "--host", "127.0.0.1", "--port", str(instance.frontend_port)],
         cwd=repo.FRONTEND,
         env=dict(instance.frontend_env()),
         log_dir=instance.logs_dir,
     )
     if not await_listening(instance.frontend_port):
         raise LaunchError(f"the frontend did not start — see {instance.logs_dir / 'frontend.log'}")
-    _warm_frontend(instance)
     return "started (installed dependencies)" if installed else "started"
-
-
-def _warm_frontend(instance: DevInstance) -> None:
-    """Fetch the page once so vite's dependency optimizer runs before anyone looks.
-
-    On a first start the optimizer re-runs mid-request and the browser gets a 504 with a
-    blank page, which reads as a broken app rather than as a build step. Best-effort: a
-    warm-up that fails has cost a request, while a session that opens a blank page and
-    concludes the change is broken has cost a turn.
-    """
-    with contextlib.suppress(urllib.error.URLError, OSError, ValueError):
-        with _open(instance.frontend_url, timeout_s=60.0) as reply:
-            _ = reply.read()
 
 
 def ensure_seeded(instance: DevInstance, *, force: bool = False) -> tuple[DevInstance, str]:

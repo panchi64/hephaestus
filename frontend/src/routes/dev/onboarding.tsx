@@ -1,4 +1,5 @@
 import { createSignal, For, onCleanup, Show, type JSX } from "solid-js";
+import { DEV } from "~/lib/config";
 import { refresh } from "~/lib/stores/session";
 import { OnboardingGate } from "~/features/onboarding";
 import { installFakeBackend } from "~/dev/onboarding/fakeBackend";
@@ -25,10 +26,7 @@ import { Text } from "~/ui";
  */
 export default function OnboardingBench(): JSX.Element {
   return (
-    <Show
-      when={import.meta.env.DEV}
-      fallback={<div>the onboarding bench is dev-only</div>}
-    >
+    <Show when={DEV} fallback={<div>the onboarding bench is dev-only</div>}>
       <OnboardingBenchPage />
     </Show>
   );

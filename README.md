@@ -51,7 +51,7 @@ A self-hosted agent platform: you hand it work, agents plan it, split it between
 Pydantic AI runs the agent loop; the code around it makes each run durable, resumable and governed. Every chat turn, sub-agent turn and routine run is a **Run**, and all logic lives in the backend.
 
 ```
-frontend/   SolidStart · TypeScript · Tailwind v4
+frontend/   Solid · TypeScript · Tailwind v4, built with Bun
 backend/    Pydantic AI + FastAPI (Python 3.14, uv)
   agent/ runs/ tools/ services/ harness/ skills/ vm/
 docs/       architecture, design system

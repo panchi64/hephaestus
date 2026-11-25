@@ -3,9 +3,8 @@ import { applyTheme, preference, syncSystemTheme } from "./theme-store";
 
 /**
  * Reconciles the `data-theme` attribute with the stored preference on mount.
- * In SPA mode the no-flash inline script in entry-server.tsx sets the
- * attribute before first paint; this keeps it authoritative after hydration
- * and, while the preference is "system", re-resolves it when the OS palette
+ * The no-flash inline script (`no-flash.ts`) sets the attribute before first
+ * paint; this keeps it authoritative after mount and, while the preference is "system", re-resolves it when the OS palette
  * changes.
  */
 export function ThemeProvider(props: { children: JSX.Element }): JSX.Element {

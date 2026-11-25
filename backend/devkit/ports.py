@@ -45,8 +45,9 @@ def slot_ports(slot: int) -> tuple[int, int, int]:
 
 #: The loopback addresses a local server can be reached on. Both are checked everywhere
 #: a port is probed, because which one a server picks is the runtime's choice and not
-#: ours: uvicorn and vite are each told ``127.0.0.1`` explicitly, but a server left to
-#: the name ``localhost`` takes whatever it resolves to first — ``::1`` on a stock macOS.
+#: ours: uvicorn and the frontend dev server are each told ``127.0.0.1`` explicitly, but a
+#: server left to the name ``localhost`` takes whatever it resolves to first — ``::1`` on
+#: a stock macOS.
 LOOPBACKS: tuple[tuple[int, str], ...] = (
     (socket.AF_INET, "127.0.0.1"),
     (socket.AF_INET6, "::1"),
@@ -72,9 +73,9 @@ def is_free(port: int) -> bool:
     port", not "can I momentarily bind it", and the reuse flag would answer yes over a
     socket another process is still holding.
 
-    **Both loopback families, because a server may be on either.** Vite binds
-    ``localhost``, which on this host resolves to ``::1`` — so an IPv4-only bind test
-    succeeds over a running dev server and reports its port free. That reads as "the
+    **Both loopback families, because a server may be on either.** One bound to
+    ``localhost`` may be on ``::1`` — so an IPv4-only bind test succeeds over a running
+    dev server and reports its port free. That reads as "the
     frontend is down" in ``status`` and as a free slot in ``allocate``, which is how a
     second instance ends up handed a port the first is already serving on.
     """

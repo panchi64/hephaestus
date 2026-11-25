@@ -23,7 +23,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { join } from "node:path";
 
 const PORT = 39_884;
-const ORIGIN = `http://localhost:${PORT}`;
+const ORIGIN = `http://127.0.0.1:${PORT}`;
 const FRONTEND_ROOT = join(import.meta.dir, "..", "..", "..");
 
 let dev: ReturnType<typeof Bun.spawn> | undefined;
@@ -50,15 +50,12 @@ async function waitFor(
 }
 
 beforeAll(async () => {
-  dev = Bun.spawn(
-    ["bun", "run", "dev", "--port", String(PORT), "--strictPort"],
-    {
-      cwd: FRONTEND_ROOT,
-      stdout: "pipe",
-      stderr: "pipe",
-      env: { ...process.env, BROWSER: "none" },
-    },
-  );
+  dev = Bun.spawn(["bun", "run", "dev", "--port", String(PORT)], {
+    cwd: FRONTEND_ROOT,
+    stdout: "pipe",
+    stderr: "pipe",
+    env: { ...process.env, BROWSER: "none" },
+  });
   await waitFor(
     "the dev server to serve",
     async () => (await fetch(ORIGIN)).ok,

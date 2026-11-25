@@ -1,1 +1,2 @@
-/// <reference types="@solidjs/start/env" />
+// Stylesheets are imported for their side effect; the bundler collects them.
+declare module "*.css";

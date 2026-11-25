@@ -4,13 +4,7 @@ import solid from "eslint-plugin-solid/configs/typescript";
 
 export default defineConfig(
   {
-    ignores: [
-      "node_modules/**",
-      ".nitro/**",
-      ".output/**",
-      "dist/**",
-      "public/**",
-    ],
+    ignores: ["node_modules/**", ".build/**", "dist/**", "public/**"],
   },
   ...tseslint.configs.recommended,
   {
@@ -27,12 +21,11 @@ export default defineConfig(
     },
   },
   {
-    // Markdown and CodeBlock render HTML the pipeline has already sanitized, and the
-    // document entry inlines the constant pre-paint script; none can avoid `innerHTML`.
+    // These two render markdown and highlighted code that the pipeline has already
+    // sanitized; there is no way to mount that HTML without `innerHTML`.
     files: [
       "src/ui/components/Markdown.tsx",
       "src/ui/components/CodeBlock.tsx",
-      "src/entry-server.tsx",
     ],
     rules: { "solid/no-innerhtml": "off" },
   },

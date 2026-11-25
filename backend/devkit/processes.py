@@ -28,7 +28,7 @@ from devkit import ports
 
 #: Where a running instance records the process groups it started, so a later, unrelated
 #: command can stop them. Process *groups* rather than pids: both services spawn (the
-#: backend's reloader runs the app in a child, `bun run dev` wraps vite), and signalling
+#: backend's reloader runs the app in a child, and so does `bun run dev`), and signalling
 #: only the handle we hold would leave the real server running with the port still taken.
 PIDFILE = "pids.json"
 
@@ -52,15 +52,12 @@ class Service:
 def listening(port: int) -> bool:
     """Whether something accepts connections on this port right now.
 
-    **Every loopback address, because a server picks its own.** Uvicorn is told
-    ``127.0.0.1``; vite, left to itself, binds the *name* ``localhost`` and takes whatever
-    it resolves to first, which on a stock macOS is ``::1``. Probing v4 alone therefore
-    never saw a frontend that had started in 200ms and was serving perfectly — ``up``
-    waited out its ninety seconds and then tore the whole instance down, with a log showing
-    a healthy server that had been sent SIGTERM for no stated reason. The frontend is now
-    pinned to the address its URLs are spelled with (``launch.ensure_frontend``); this is
-    the belt-and-braces half, so the next service to bind something else is merely noticed
-    rather than declared dead.
+    **Every loopback address, because a server picks its own.** A server bound to the
+    *name* ``localhost`` takes whatever it resolves to first, which on a stock macOS is
+    ``::1``; probing v4 alone never sees it, and ``up`` would wait out its ninety seconds
+    and tear down a healthy instance. Both services are pinned to ``127.0.0.1``
+    (``launch.ensure_frontend``); this is the belt-and-braces half, so a service that
+    binds something else is merely noticed rather than declared dead.
     """
     for family, host in ports.LOOPBACKS:
         try:
@@ -90,7 +87,7 @@ class Supervisor:
 
     Children are started in their own process group so that stopping one stops what it
     spawned. Both of ours spawn: the backend's reloader runs the app in a child of its
-    own, and ``bun run dev`` is a wrapper around vite. Signalling only the process we
+    own, and ``bun run dev`` is a wrapper around the dev server. Signalling only the process we
     hold a handle to would leave the actual server running and the port still taken —
     which reads, on the next ``up``, as an instance that is already healthy.
     """

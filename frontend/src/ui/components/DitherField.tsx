@@ -118,10 +118,9 @@ export function DitherField(props: DitherFieldProps): JSX.Element {
   };
 
   const inWorker = (canvas: HTMLCanvasElement): Sink => {
-    const worker = new Worker(
-      new URL("../theme/dither.worker.ts", import.meta.url),
-      { type: "module" },
-    );
+    // A fixed URL, not `new URL(..., import.meta.url)`: Bun's bundler does not follow
+    // that form, so the worker is built and served on its own (`tooling/paths.ts`).
+    const worker = new Worker("/dither.worker.js", { type: "module" });
     const post = (m: ToWorker, transfer: Transferable[] = []) =>
       worker.postMessage(m, transfer);
     // The worker's clock starts with it, so strike times travel absolute.
