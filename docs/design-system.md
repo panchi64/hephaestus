@@ -260,7 +260,8 @@ The base is pure neutral. Both modes are built on true black and true white — 
 | `surface-sunken` | `#0F0F0F` | A fill *set into* the page, not lifted off it — one speaker's turn in a transcript. Nowhere below black to go, so it steps up. **Matched to Paper perceptually, not by hex delta:** the same raw step off `#000` carries far less perceived lightness than off `#FFF`, so a mirrored value read visibly fainter than its Paper twin. ΔL\* ≈ 4.3 from `bg`, against Paper's ≈ 4.2 |
 | `line` | `#212121` | Hairline borders (the default rule) |
 | `line-strong` | `#333333` | Emphasized borders, active control outlines |
-| `text-dim` | `#6E6E6E` | Ambient telemetry, inactive labels (3.9:1) |
+| `text-dim` | `#858585` | Quiet text that is still read: telemetry, hints, inactive labels (5.7:1 on `bg`, 4.9:1 on `surface-raised`) |
+| `mark-dim` | `#6E6E6E` | Non-text marks only: icons, glyph squares, separators, diagram edges (4.1:1 on `bg`, 3.6:1 on `surface-raised`). Never letters or digits |
 | `text` | `#A8A8A8` | Default text (8.3:1) |
 | `text-bright` | `#FFFFFF` | Primary values, active state — pure white |
 
@@ -283,7 +284,8 @@ The base is pure neutral. Both modes are built on true black and true white — 
 | `surface-sunken` | `#F4F3F0` | **The one place Paper cannot hold "panels sit level with the page."** A transcript alternates two voices and tells them apart by fill; with `surface` = `bg` = white, that distinction vanishes. So it steps *down* — but only to a tint. Push it further (`#F0EFEC` was tried) and it crosses into a visible panel behind every operator turn, which is the thing this must not become |
 | `line` | `#E4E4E1` | Hairline borders |
 | `line-strong` | `#CFCFCB` | Emphasized borders |
-| `text-dim` | `#8A8A85` | Ambient telemetry (3.5:1) |
+| `text-dim` | `#6B6B67` | Quiet text that is still read (5.4:1 on `bg`, 4.8:1 on `surface-sunken`) |
+| `mark-dim` | `#8A8A85` | Non-text marks only (3.5:1 on `bg`, 3.1:1 on `surface-sunken`) |
 | `text` | `#3D3D3A` | Default text (10.9:1) |
 | `text-bright` | `#000000` | Primary values — pure black |
 
@@ -364,7 +366,7 @@ Hierarchy comes from brightness, and hue is reserved for meaning (§1.3, §5). T
 
 Corners are **square.** The 1.0 system rounded controls to 3px and containers to 6px; the console register (1.2) resolved that contradiction in favour of the machined edge, and the two radius tokens are gone. Nothing takes a radius: buttons, inputs, chips, checkboxes, tabs, menus, panels, modals, popovers, toasts, rows, cells, state marks (square, not round dots) and count badges. Square is the absence of a radius, so it has no token. Outside icon glyphs (§9) and the work log's socket outlines (§8), the one curve left in the product is the scrollbar thumb.
 
-Every scroll container takes the `scrollbar-thin` utility (`ui/theme/styles/utilities.css`): a 6px bar, a `--line-strong` thumb that turns `--text-dim` on hover, and a transparent track. A scroller without it shows the platform's default bar.
+Every scroll container takes the `scrollbar-thin` utility (`ui/theme/styles/utilities.css`): a 6px bar, a `--line-strong` thumb that turns `--mark-dim` on hover, and a transparent track. A scroller without it shows the platform's default bar.
 
 **Selection and hover are fills, not shapes.** Hover is the `surface-raised` fill and nothing else — no outline box, no radius, no accent. A selected row is `surface-raised` plus a 2px bright inset edge on its leading side (a tab: under it); a selected segmented cell is inverted. The edge is an inset shadow, so it costs no layout.
 
@@ -696,7 +698,9 @@ The operator's own message is **a square block anchored right, shrink-to-fit, ca
 
 **The block.** `surface-raised` fill, square corners, no shadow. Its edge is one **1px `line-strong` border on all four sides** — the console's ordinary ruled cell. A heavier 3px `text-bright` edge on the right was tried and dropped in favour of the plain border: the block's side of the column and its fill already say whose it is. **It carries no speaker label.** A `YOU` tag was tried in the top-right corner and removed: the row it needed left an empty band over every message. A header row appears only when the turn has state to show (queued, held, pinned, a version cycler). The body is `text-bright` at the **same size as an answer** (the reading scale — a larger operator size was tried and rejected), left-aligned, padded 10px / 14px.
 
-**Time is a hover reveal, on every turn.** No message prints a timestamp at rest. Hovering or focusing inside a turn shows its written-out time in dim mono: on the operator's block it appears in the margin to the block's left, level with its first line; on an answer, where the date line was. It is taken out of flow (absolutely placed on the operator's block; an answer's header row is already its fixed 24px), so showing it moves nothing. The reveal is the turn controls' own (`REVEAL_ON_GROUP_HOVER`): on a device with no hover it stays shown rather than vanishing, and the full date also rides in the block's `title`. The operator block's Copy / `···` sit in the margin to the left of its foot, so they never meet the stamp.
+**Time is a hover reveal, on every turn.** No message prints a timestamp at rest. Hovering or focusing inside a turn shows its written-out time in dim mono: on the operator's block it appears in the margin to the block's left, level with its first line; on an answer, in the control row under it. It is taken out of flow on both, so showing it moves nothing. **An answer's control row (Copy, the turn menu, a pin, a version cycler, the stamp) hangs in the 24px gap below the answer**, half in the turn's own bottom padding and half over the next turn's top padding, which is why a hovered or focused turn is raised above its neighbours. It used to be a 24px row above the answer, which put a question 52px from its own answer and 24px from the one before. With no hover the row is always shown and takes its own line.
+
+**Day dividers.** Where the local day changes between two turns, a plate names the new day (`Today`, `Yesterday`, otherwise the date written out) with a hairline running out from it. A thread's first turn gets one only when it is not from today. The divider is a sibling of the turns, never a wrapper, because the scroll code reads turns as direct children. The reveal is the turn controls' own (`REVEAL_ON_GROUP_HOVER`): on a device with no hover it stays shown rather than vanishing, and the full date also rides in the block's `title`. The operator block's Copy / `···` sit in the margin to the left of its foot, so they never meet the stamp.
 
 Width follows content: a three-word prompt is a three-word bubble. A fixed-width block would leave a short turn floating in the middle of an empty region, which reads as a layout error rather than as a message. The cap is what keeps a long paste from spanning the full measure.
 
@@ -704,11 +708,21 @@ Alignment of the *block* and alignment of the *words* are separate decisions: th
 
 **It is rendered, not printed.** The turn goes through `Markdown` — `.heph-prose`, the reading scale, the answer's own colour — so a prompt carrying a list, a fence or a `>` quote is set the way the answer beside it is. Printing the operator's source beside the model's rendered prose read as the product taking one speaker less seriously than the other. The block's edge and tag are what mark the turn as theirs; the text takes `text-bright` (the one colour difference from the answer). A long turn clamps with a `ScrollFade variant="clamp"` over its foot and a Show more/less toggle beneath.
 
-**The transcript's chrome runs at the composer's density; its prose does not.** Every row that isn't reading text — a work log's header and rows, a View chip, a turn's identity row — is 24px, the height of the composer's status cells, and a work log's socket takes a 16px-tall box so a schematic row is no taller than a plain one; the outlines wider than that spill into the row's padding. Turns are separated by 24px (12px of padding above and below each), and the parts inside an assistant turn sit 8px apart. The reading scale is untouched by any of it: density is taken out of the furniture around the words, never out of the words.
+**The transcript's chrome runs at the composer's density; its prose does not.** Every row that isn't reading text — a work log's header and rows, a View chip, a turn's control row — is 24px, the height of the composer's status cells, and a work log's socket takes a 16px-tall box so a schematic row is no taller than a plain one; the outlines wider than that spill into the row's padding. Turns are separated by 24px (12px of padding above and below each), and the parts inside an assistant turn sit 8px apart. The reading scale is untouched by any of it: density is taken out of the furniture around the words, never out of the words.
 
 **Turns glide in.** Every turn — the operator's on send, the assistant's as it opens — fades up 10px over 200ms in the human register. Fast enough to read as a response rather than a reveal, and it fires once on mount, so a streaming turn never re-animates as deltas land. Opening a thread mounts its turns together, so the transcript settles in as one movement rather than a staggered cascade.
 
 One implementation note that is easy to get wrong: the entry animation runs with `animation-fill-mode: both`, and an animated `opacity` outranks a utility class. A turn that is also *dimmed* (above a compaction divider) therefore needs two nodes — one owning the dim, one owning the movement — or the animation silently cancels the dim.
+
+### 10.13a The shell and the rail
+
+**There is no top bar.** The content region runs to the window's top edge. What a bar would hold lives in the rail's footer strip, a receded `StatusBar`: settings, the plugin launcher, the notification bell, lock. An `offline` cell in the alert tone joins them only while the backend is not answering; at rest the strip says nothing about the connection, because a status that never changes is not a status.
+
+**The rail folds** to a 48px strip (its own toggle, or ⌘B): new thread and search, then the threads that are open, live, waiting, failed or unread as their state squares, then every destination as a 32px icon button with its name in a tip to the right (`RailIconButton`). The squares take the same states as a full row, so a wait on the operator still shows from across the room.
+
+**A thread with nothing said yet** shows what the first message will run with (project, model, permission level) and a few commands that fill the composer, left-aligned on the turns' text edge. It replaces the generic empty state there because every value on it is live.
+
+**Keyboard shortcuts are listed in Settings → Keyboard**, grouped by where they apply, and `?` opens the list. A binding added to a surface needs its row in `lib/shortcuts.ts`. A key without ⌘, Ctrl or Alt never fires while a field has focus.
 
 ### 10.14 Console group
 
@@ -844,7 +858,7 @@ Everything above is texture the eye skips. The field behind every page is textur
 ## 12. Accessibility
 
 - **Never encode meaning in hue alone.** Every accent is paired with a label, glyph, or position change — already required by §5.
-- **Contrast floors:** `text` on `bg` ≥ 7:1, `text-bright` on `bg` ≥ 15:1, `text-dim` on `bg` ≥ 3:1, every accent on `bg` ≥ 4.5:1. The tokens in §5 are tuned to pass; re-verify after any hue change. The accent half of that is now automated — `ui/theme/contrast.test.ts` asserts every shipped accent clears 4.5:1 in its own mode, so retuning one and forgetting to check fails the suite. **A user-set accent (§5) is warned about, never blocked**, and the warning is judged on the *displayed* (one-decimal) ratio so the verdict and the figure beside it can never contradict each other.
+- **Contrast floors:** `text` on `bg` ≥ 7:1, `text-bright` on `bg` ≥ 15:1, `text-dim` ≥ 4.5:1 and `mark-dim` ≥ 3:1 on every ground they are drawn on (`bg`, `surface`, `surface-sunken`, `surface-raised`), every accent on `bg` ≥ 4.5:1. Dim text is small, so it takes the small-text floor on its worst ground, not only on the page; a mark carries no words and takes the graphical floor. `contrast.test.ts` asserts both. Nothing lowers dim text further: no opacity on a key hint, and a disabled cell drops to `mark-dim`, not to a line colour. The tokens in §5 are tuned to pass; re-verify after any hue change. The accent half of that is now automated — `ui/theme/contrast.test.ts` asserts every shipped accent clears 4.5:1 in its own mode, so retuning one and forgetting to check fails the suite. **A user-set accent (§5) is warned about, never blocked**, and the warning is judged on the *displayed* (one-decimal) ratio so the verdict and the figure beside it can never contradict each other.
 - **Focus is always visible.** `shadow-focus` is neutral and high-contrast in both modes; never suppress the ring without an equally visible replacement.
 - **Mono is small by design** — so it is never the only carrier of essential information. Anything the operator must read to act is sans at `body` or larger.
 - **Reduced motion** collapses the human register (§8).
@@ -894,7 +908,8 @@ Everything above is texture the eye skips. The field behind every page is textur
   --bg: #000000;         --surface: #0a0a0a;      --surface-raised: #161616;
   --surface-sunken: #0f0f0f;
   --line: #212121;       --line-strong: #333333;
-  --text-dim: #6e6e6e;   --text: #a8a8a8;         --text-bright: #ffffff;
+  --text-dim: #858585;   --text: #a8a8a8;         --text-bright: #ffffff;
+  --mark-dim: #6e6e6e;           /* non-text marks only */
   --text-reading: #d2d2d2;       /* prose only — 13.9:1 */
   --accent: #34d67f;
   --accent-nominal: #34d67f;  --accent-warn: #f2a93b;
@@ -911,7 +926,8 @@ Everything above is texture the eye skips. The field behind every page is textur
   --bg: #ffffff;         --surface: #ffffff;      --surface-raised: #f5f5f4;
   --surface-sunken: #f4f3f0;
   --line: #e4e4e1;       --line-strong: #cfcfcb;
-  --text-dim: #8a8a85;   --text: #3d3d3a;         --text-bright: #000000;
+  --text-dim: #6b6b67;   --text: #3d3d3a;         --text-bright: #000000;
+  --mark-dim: #8a8a85;           /* non-text marks only */
   --text-reading: #343431;       /* prose only — 12.5:1 */
   --accent: #0b3d91;
   --accent-nominal: #0e7a46;  --accent-warn: #9a6510;

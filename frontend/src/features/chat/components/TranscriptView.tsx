@@ -173,11 +173,15 @@ export function TranscriptView(props: TranscriptViewProps): JSX.Element {
                         {/* A sibling of the turn, never a wrapper around it: the scroll
                           code reads turns as direct children of the content node. */}
                         <Show when={breaks().has(message.id)}>
-                          <ListGroupHeader
-                            variant="plate"
-                            label={dayLabel(message.createdAt, now())}
-                            class="px-4"
-                          />
+                          {/* The plate pads itself 12px; the wrapper brings it to the
+                              turns' 16px text edge and clears the control row that
+                              hangs 12px under the answer above. */}
+                          <div class="px-1 pt-3">
+                            <ListGroupHeader
+                              variant="plate"
+                              label={dayLabel(message.createdAt, now())}
+                            />
+                          </div>
                         </Show>
                         <MessageItem
                           message={message}

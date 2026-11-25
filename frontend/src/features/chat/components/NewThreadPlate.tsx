@@ -1,5 +1,5 @@
 import { For, Show, type JSX } from "solid-js";
-import { ListGroupHeader, Text } from "~/ui";
+import { Text } from "~/ui";
 import type { Command } from "../commands/model";
 
 /** How many commands the plate offers; the rest are a `/` away in the composer. */
@@ -57,7 +57,9 @@ export function NewThreadPlate(props: NewThreadPlateProps): JSX.Element {
         </Show>
       </div>
       <Show when={offered().length > 0}>
-        <ListGroupHeader variant="plate" label="Commands" class="px-0" />
+        <Text variant="plate" tone="dim" class="mt-4 mb-1">
+          Commands
+        </Text>
         <For each={offered()}>
           {(command) => (
             <button
