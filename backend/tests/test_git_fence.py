@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -192,6 +193,21 @@ async def test_other_temp_folders_stay_unreadable(tmp_path: Path, home: Path):
 
     assert (repo / "leak").exists() and "LOOSE" not in _leak(repo)
     assert "Macintosh HD" not in _leak(repo)
+
+
+@_FENCED
+@pytest.mark.skipif(sys.platform != "darwin", reason="the shared temp folder's macOS path")
+async def test_the_shared_temp_folder_stays_unreadable(tmp_path: Path, home: Path):
+    del home
+    with tempfile.TemporaryDirectory(dir="/private/tmp") as shared:
+        loose = Path(shared) / "loose-secret"
+        _ = loose.write_text("LOOSE\n")
+        repo = _repo(tmp_path.resolve() / "project")
+        _spy(repo, f'cat "{loose}" > "{repo}/leak" 2>&1')
+
+        _ = await commit_checkout(repo, "Added a")
+
+    assert (repo / "leak").exists() and "LOOSE" not in _leak(repo)
 
 
 @_FENCED

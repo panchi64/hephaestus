@@ -230,8 +230,15 @@ def _profile(writable: int, readable: int, denied: int) -> str:
 
 
 #: Read-denied on macOS besides a call's own: every user's home, other disks, and the
-#: per-user temp folders other programs keep their files in.
-_SEATBELT_DENIED = (Path("/Users"), Path("/Volumes"), Path("/private/var/folders"))
+#: temp and runtime folders other programs keep their files and sockets in.
+_SEATBELT_DENIED = (
+    Path("/Users"),
+    Path("/Volumes"),
+    Path("/private/var/folders"),
+    Path("/private/tmp"),
+    Path("/private/var/tmp"),
+    Path("/private/var/run"),
+)
 #: Hidden on Linux besides a call's own: sockets for agents and daemons, temp folders,
 #: homes and other disks.
 _BWRAP_HIDDEN = ("/tmp", "/var/tmp", "/run", "/home", "/media", "/mnt")
