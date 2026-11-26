@@ -112,6 +112,48 @@ async def test_the_first_write_of_a_turn_sets_before_and_each_run_moves_after(tm
     assert (root / "main.py").read_text() == "print('one')\n"
 
 
+async def test_an_ended_run_is_put_back_before_its_finish_runs(tmp_path: Path):
+    root = _checkout(tmp_path)
+    store = Checkpoints(tmp_path / "checkpoints")
+    await store.begin("run-1", TURN, PROJECT, root)
+    _ = (root / "main.py").write_text("print('two')\n")
+    store.mark_ended("run-1")
+
+    assert await store.changes(TURN, PROJECT, root) == [TurnChange("main.py", "modified")]
+    report = await store.put_back(TURN, PROJECT, root)
+    assert report.reverted == ["main.py"]
+    # A finish arriving late leaves the snapshot the put-back read alone.
+    await store.finish("run-1")
+    assert await store.changes(TURN, PROJECT, root) == [TurnChange("main.py", "modified")]
+    assert (root / "main.py").read_text() == "print('one')\n"
+
+
+async def test_a_turn_still_running_is_skipped_not_put_back(tmp_path: Path):
+    root = _checkout(tmp_path)
+    store = Checkpoints(tmp_path / "checkpoints")
+    await store.begin("run-1", TURN, PROJECT, root)
+    _ = (root / "main.py").write_text("print('two')\n")
+
+    report = await store.put_back(TURN, PROJECT, root)
+    assert (report.reverted, report.skipped) == ([], [("*", "this turn is still running")])
+    assert (root / "main.py").read_text() == "print('two')\n"
+
+
+async def test_a_before_without_an_after_is_skipped_with_a_reason(tmp_path: Path):
+    root = _checkout(tmp_path)
+    store = Checkpoints(tmp_path / "checkpoints")
+    await store.begin("run-1", TURN, PROJECT, root)
+    _ = (root / "main.py").write_text("print('two')\n")
+    # A restart loses the run's pending finish; only the `before` ref is on disk.
+    restarted = Checkpoints(tmp_path / "checkpoints")
+
+    report = await restarted.put_back(TURN, PROJECT, root)
+    assert report.reverted == []
+    assert report.skipped == [("*", "this turn has no snapshot of how it left these files")]
+    untouched = Turn("conv-1", "other-prompt")
+    assert (await restarted.put_back(untouched, PROJECT, root)).skipped == []
+
+
 async def test_an_oversize_file_is_never_deleted(tmp_path: Path):
     root = _checkout(tmp_path)
     store = Checkpoints(tmp_path / "checkpoints", max_file_bytes=16)

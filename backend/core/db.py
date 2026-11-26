@@ -55,10 +55,9 @@ BUSY_TIMEOUT_MS = 5000
 # Retries for a write that still lost the lock after that budget, with linearly growing delay.
 #
 # The busy handler parks a threadpool thread for the full wait and then hard-errors on what
-# is transient. Concurrent agent turns (ordinary now that agents launch sub-agents) plus the
-# drainers can hold the writer lock past it. Retried here rather than per store because this
-# module owns how work reaches SQLite. Only lock failures retry: any other `OperationalError`
-# (missing column, broken file) is a real fault.
+# is transient: concurrent agent turns plus the drainers can hold the writer lock past it.
+# Only lock failures retry: any other `OperationalError` (missing column, broken file) is a
+# real fault.
 #
 # The work callable is re-run from the top, so it must be idempotent; every caller's is
 # (`session.get` plus mutate, or an `add` of a row built outside).
@@ -187,9 +186,10 @@ def _stamped_revisions(engine: Engine) -> tuple[str, ...]:
 
 
 def _schema_drift(engine: Engine) -> list[str]:
-    """Tables and columns the models declare that the live DB lacks, meaning the recorded
-    revision and physical schema disagree. Only missing ones, never type or extra-column
-    differences, which can read benignly across SQLite round-trips."""
+    """Tables and columns the models declare that the live DB lacks, and primary keys that
+    differ from the models', meaning the recorded revision and physical schema disagree.
+    Never type or extra-column differences, which can read benignly across SQLite
+    round-trips."""
     inspector = inspect(engine)
     existing = set(inspector.get_table_names())
     problems: list[str] = []
@@ -201,6 +201,13 @@ def _schema_drift(engine: Engine) -> list[str]:
         missing = [c.name for c in table.columns if c.name not in actual]
         if missing:
             problems.append(f"table {table.name!r} is missing column(s): {', '.join(missing)}")
+        declared = sorted(c.name for c in table.primary_key.columns)
+        found = sorted(inspector.get_pk_constraint(table.name)["constrained_columns"])
+        if declared != found:
+            problems.append(
+                f"table {table.name!r} has primary key ({', '.join(found) or 'none'}), "
+                + f"the models declare ({', '.join(declared) or 'none'})"
+            )
     return problems
 
 

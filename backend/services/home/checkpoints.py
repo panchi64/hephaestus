@@ -180,6 +180,8 @@ class Checkpoints:
         self._pending_forgets: set[str] = set()
         self._locks: dict[str, asyncio.Lock] = {}
         self._begun: dict[str, set[_Begun]] = {}
+        #: Runs that have ended with their ``after`` snapshots not yet all taken.
+        self._ended: set[str] = set()
 
     def is_private(self, root: Path) -> bool:
         """Whether ``root`` is a place in the Private area's container."""
@@ -199,14 +201,41 @@ class Checkpoints:
                 _ = await self._git(store, root, "update-ref", turn.ref("before"), commit)
         runs.add(begun)
 
+    def mark_ended(self, run_id: str) -> None:
+        """Note that ``run_id`` has ended, so a reader may take its ``after`` snapshots
+        before :meth:`finish` gets to them."""
+        if run_id in self._begun:
+            self._ended.add(run_id)
+
     async def finish(self, run_id: str) -> None:
-        """Take the ``after`` snapshot of everything ``run_id`` began."""
-        for begun in self._begun.pop(run_id, set()):
-            async with self._lock(begun.project_id):
-                store = await self._store(begun.project_id)
-                commit = await self._snapshot(store, begun.root, begun.turn)
-                after = begun.turn.ref("after")
-                _ = await self._git(store, begun.root, "update-ref", after, commit)
+        """Take the ``after`` snapshot of everything ``run_id`` began that no reader took."""
+        pending = self._begun.get(run_id, set())
+        try:
+            for begun in list(pending):
+                async with self._lock(begun.project_id):
+                    if begun in pending:
+                        pending.discard(begun)
+                        await self._take_after(await self._store(begun.project_id), begun)
+        finally:
+            _ = self._begun.pop(run_id, None)
+            self._ended.discard(run_id)
+
+    async def _take_after(self, store: Path, begun: _Begun) -> None:
+        commit = await self._snapshot(store, begun.root, begun.turn)
+        _ = await self._git(store, begun.root, "update-ref", begun.turn.ref("after"), commit)
+
+    async def _settle(self, store: Path, turn: Turn, project_id: str) -> bool:
+        """Take the pending ``after`` snapshots of ``turn``'s ended runs in the project, under
+        its lock; whether one of the turn's runs there is still running."""
+        running = False
+        for run_id, pending in list(self._begun.items()):
+            for begun in [b for b in pending if b.turn == turn and b.project_id == project_id]:
+                if run_id not in self._ended:
+                    running = True
+                    continue
+                pending.discard(begun)
+                await self._take_after(store, begun)
+        return running
 
     async def changes(self, turn: Turn, project_id: str, root: Path) -> list[TurnChange]:
         """What ``turn`` changed in the project, by path."""
@@ -214,6 +243,7 @@ class Checkpoints:
             return []
         async with self._lock(project_id):
             store = await self._store(project_id)
+            _ = await self._settle(store, turn, project_id)
             pair = await self._pair(store, root, turn)
             if pair is None:
                 return []
@@ -221,13 +251,22 @@ class Checkpoints:
         return [TurnChange(path, status) for path, status, _, _ in rows]
 
     async def put_back(self, turn: Turn, project_id: str, root: Path) -> RevertReport:
-        """Restore every path ``turn`` changed that still holds what the turn left."""
+        """Restore every path ``turn`` changed that still holds what the turn left. A turn
+        that never wrote to the project reports nothing; one whose snapshot of how it left
+        the project is missing, or that is still running there, is skipped as ``*``."""
         report = RevertReport()
+        if not (self._path(project_id) / "HEAD").is_file():
+            return report
         async with self._lock(project_id):
             store = await self._store(project_id)
+            if await self._settle(store, turn, project_id):
+                report.skipped.append(("*", "this turn is still running"))
+                return report
             pair = await self._pair(store, root, turn)
             if pair is None:
-                report.skipped.append(("*", "this turn has no complete snapshot"))
+                if await self._resolve(store, root, turn.ref("before")) is not None:
+                    reason = "this turn has no snapshot of how it left these files"
+                    report.skipped.append(("*", reason))
                 return report
             before, _ = pair
             oversize = await self._oversize(store, root, before)

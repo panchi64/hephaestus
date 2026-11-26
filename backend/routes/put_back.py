@@ -79,19 +79,19 @@ def _shared_roots(request: Request) -> dict[str, Path]:
     return roots
 
 
-async def _changed(request: Request, turn: Turn) -> dict[str, tuple[Path, list[TurnFileOut]]]:
-    """Each project, and the memory and drafts, the turn changed: its folder, and the files."""
+async def _roots(request: Request) -> dict[str, Path]:
+    """Each project's folder, and the memory's and drafts'."""
+    return {**(await deps.projects(request).workspace_roots(OPERATOR_ID)), **_shared_roots(request)}
+
+
+async def _changed(request: Request, turn: Turn) -> dict[str, list[TurnFileOut]]:
+    """The files the turn changed in each project, and in the memory and drafts."""
     checkpoints = deps.capabilities(request).get(Checkpoints)
-    found: dict[str, tuple[Path, list[TurnFileOut]]] = {}
-    roots = {
-        **(await deps.projects(request).workspace_roots(OPERATOR_ID)),
-        **_shared_roots(request),
-    }
-    for project_id, root in roots.items():
+    found: dict[str, list[TurnFileOut]] = {}
+    for project_id, root in (await _roots(request)).items():
         changes = await checkpoints.changes(turn, project_id, root)
         if changes:
-            files = [TurnFileOut(path=c.path, status=c.status) for c in changes]
-            found[project_id] = (root, files)
+            found[project_id] = [TurnFileOut(path=c.path, status=c.status) for c in changes]
     return found
 
 
@@ -112,7 +112,7 @@ async def preview_put_back(
     return TurnChangesOut(
         projects=[
             TurnProjectOut(project_id=pid, name=names.get(pid, pid), files=files)
-            for pid, (_, files) in changed.items()
+            for pid, files in changed.items()
         ]
     )
 
@@ -127,7 +127,7 @@ async def put_back_turn(request: Request, conversation_id: str, body: PutBackIn)
     reverted = 0
     skipped: list[PutBackSkippedOut] = []
     try:
-        for project_id, (root, _) in (await _changed(request, turn)).items():
+        for project_id, root in (await _roots(request)).items():
             report = await checkpoints.put_back(turn, project_id, root)
             reverted += len(report.reverted)
             skipped.extend(

@@ -53,6 +53,9 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     reads = FileReads()
     baselines = CommandBaselines()
 
+    def turn_ended(run: Run) -> None:
+        checkpoints.mark_ended(run.id)
+
     async def finish_turn(run: Run, _watched: bool) -> None:
         await checkpoints.finish(run.id)
 
@@ -62,6 +65,9 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
         services=(store, worktrees, leases, changes, checkpoints, reads, baselines),
         capabilities=(store, worktrees, leases, changes, checkpoints, reads, baselines),
         state={"projects": store, "worktrees": worktrees},
+        # Marked inline, before the run's stream closes: a put-back sent the moment the
+        # stream ends then takes the snapshot `finish_turn` has not reached yet.
+        run_terminal_sync=(turn_ended,),
         run_terminal=(finish_turn,),
     )
 

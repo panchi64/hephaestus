@@ -7,7 +7,7 @@ from typing import cast
 import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from sqlalchemy import inspect, text
+from sqlalchemy import Engine, inspect, text
 from sqlmodel import Session
 
 from core.db import ALEMBIC_INI, make_engine
@@ -90,3 +90,69 @@ def test_init_db_reports_schema_drift():
     message = str(exc_info.value)
     assert "uploads" in message
     assert "note" in message
+
+
+_ROWS = [
+    ("/a/CLAUDE.md", "aa", "2026-11-20 00:00:00"),
+    ("/b/CLAUDE.md", "bb", "2026-11-21 00:00:00"),
+]
+
+
+def _standing_changes(engine: Engine, *, key: str, stamp: str | None = None) -> None:
+    """Recreate ``standing_changes`` with ``key`` and two rows, optionally re-stamped."""
+    with Session(engine) as session:
+        connection = session.connection()
+        _ = connection.exec_driver_sql("DROP TABLE standing_changes")
+        _ = connection.exec_driver_sql(
+            "CREATE TABLE standing_changes (host_path VARCHAR NOT NULL, "
+            + "sha256 VARCHAR NOT NULL, changed_at DATETIME NOT NULL, "
+            + f"PRIMARY KEY ({key}))"
+        )
+        for row in _ROWS:
+            _ = connection.exec_driver_sql("INSERT INTO standing_changes VALUES (?, ?, ?)", row)
+        if stamp is not None:
+            _ = connection.execute(
+                text("UPDATE alembic_version SET version_num = :stamp"), {"stamp": stamp}
+            )
+        session.commit()
+
+
+def _standing_rows(engine: Engine) -> list[tuple[str, str]]:
+    with Session(engine) as session:
+        rows = session.connection().exec_driver_sql(
+            "SELECT host_path, sha256 FROM standing_changes ORDER BY host_path"
+        )
+        return [(cast(str, row[0]), cast(str, row[1])) for row in rows]
+
+
+def _standing_key(engine: Engine) -> list[str]:
+    return sorted(inspect(engine).get_pk_constraint("standing_changes")["constrained_columns"])
+
+
+@pytest.mark.parametrize("key", ["host_path", "host_path, sha256"])
+def test_a_standing_changes_key_is_made_whole_at_startup(key: str):
+    # Revision 08512e6b54d2 could be stamped while its body was still empty, leaving the
+    # single-column key; the revision after it repairs that and leaves a sound table alone.
+    engine = make_engine("sqlite:///:memory:")
+    init_db(engine)
+    _standing_changes(engine, key=key, stamp="08512e6b54d2")
+
+    init_db(engine)
+
+    assert _standing_key(engine) == ["host_path", "sha256"]
+    assert _standing_rows(engine) == [(path, sha) for path, sha, _ in _ROWS]
+
+
+def test_init_db_reports_a_primary_key_that_differs_from_the_models():
+    # Stamped at head, nothing re-runs to repair the key; the drift check refuses the boot.
+    engine = make_engine("sqlite:///:memory:")
+    init_db(engine)
+    _standing_changes(engine, key="host_path")
+
+    with pytest.raises(SchemaMigrationError) as exc_info:
+        init_db(engine)
+    message = str(exc_info.value)
+    assert "standing_changes" in message
+    assert "primary key (host_path)" in message
+    assert "(host_path, sha256)" in message
+    assert _head_revision() in message
