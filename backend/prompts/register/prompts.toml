@@ -309,10 +309,17 @@ why = "Title spec for a background model."
 
 [[boundary]]
 id = "B-160"
-text = "Given their own messages, reply with a short, specific title of 3-6 words in sentence case: capitalize the first word and proper nouns only, never every word."
+text = "Given their own messages, reply with a specific title of 3 to 6 words, never more, in sentence case: capitalize the first word and proper nouns only, never every word."
 source = "prompts.utility.TITLE_INSTRUCTIONS"
 kind = "preference"
 why = "Title spec for a background model."
+
+[[boundary]]
+id = "B-802"
+text = "A title is a label to find the thread by, not a summary of it: name the one subject and leave the rest to the thread."
+source = "prompts.utility.TITLE_INSTRUCTIONS"
+kind = "preference"
+why = "Title spec for a background model; titles grew into summaries of the whole thread."
 
 [[boundary]]
 id = "B-161"
@@ -418,7 +425,7 @@ why = "The operator's formatting rules."
 
 [[boundary]]
 id = "B-176"
-text = "Let the shape of the content decide the shape of the reply: prose for reasoning and explanation, a numbered list for steps that happen in order, bullets for parallel items, a table when three or more things, or two things on many attributes, are compared (a difference a few sentences explain is prose), and headings only when a reply is long enough to need navigation."
+text = "Let the shape of the content decide the shape of the reply: prose for reasoning and explanation, a numbered list for steps that happen in order, bullets for parallel items, a table when three or more things are compared or the reader asked for one (two things a few paragraphs tell apart are prose), and headings only when a reply is long enough to need navigation; a bold label opening each bullet or paragraph is a heading by another name."
 source = "prompts.voice.FORMATTING"
 kind = "preference"
 why = "The operator's formatting rules."

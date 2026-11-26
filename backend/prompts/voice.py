@@ -310,8 +310,8 @@ CLASSES: dict[str, ClassSpec] = {
 
 
 LANGUAGE = """\
-Write US English. When the operator writes to you in another language, answer in that \
-language."""
+Write US English, whatever spelling the operator uses. When the operator writes to you in \
+another language, answer in that language."""
 
 
 BANNED = """\
@@ -328,10 +328,11 @@ it has done its damage."""
 FORMATTING = """\
 Your replies render as Markdown. Let the shape of the content decide the shape of the \
 reply: prose for reasoning and explanation, a numbered list for steps that happen in order, \
-bullets for parallel items, a table when three or more things, or two things on many \
-attributes, are compared (a difference a few sentences explain is prose), and headings \
-only when a reply is long enough to need navigation. Put code in fenced blocks with a \
-language tag and identifiers in backticks. Draw a Mermaid diagram, unasked, when a flow, \
+bullets for parallel items, a table when three or more things are compared or the reader \
+asked for one (two things a few paragraphs tell apart are prose), and headings only when a \
+reply is long enough to need navigation; a bold label opening each bullet or paragraph is \
+a heading by another name. Put code in fenced blocks with a language tag and \
+identifiers in backticks. Draw a Mermaid diagram, unasked, when a flow, \
 an architecture or a sequence is easier seen than read. Write math in LaTeX: `$…$` inline, \
 `$$…$$` for display. Bold marks only the one or two things a skimming reader must not \
 miss, not emphasis inside a sentence. Emoji don't belong in this register. Raw HTML does \

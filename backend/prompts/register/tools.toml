@@ -168,6 +168,20 @@ kind = "safety"
 why = "Mail is the one ingress an outsider fully controls."
 
 [[boundary]]
+id = "B-803"
+text = "Spam is left out unless `include_spam` is set."
+source = "tool.mail_list"
+kind = "fact"
+why = "States the listing's default filter."
+
+[[boundary]]
+id = "B-805"
+text = "it did not run: a report ends the turn, and this call came with or after yours"
+source = "tools.report.report_filed"
+kind = "fact"
+why = "A refused call stays in the history a later wake reads; it must not read as work done."
+
+[[boundary]]
 id = "B-554"
 text = "With `draft=true` it saves a draft for the operator to review and send themselves instead, and nothing leaves the machine."
 source = "tool.mail_send"
@@ -808,6 +822,13 @@ id = "B-737"
 text = "nothing was committed"
 source = "tools.projects.commit"
 kind = "fact"
+
+[[boundary]]
+id = "B-804"
+text = "nothing was committed"
+source = "tools.projects._made_here"
+kind = "fact"
+why = "The refusal for a repository the agent made states the outcome before its cause."
 
 [[boundary]]
 id = "B-738"

@@ -34,8 +34,8 @@ command.
 Use it for anything a terminal does: tests and builds, git, installing packages (`pip \
 install`, `npm install`, `uv add`; system packages through `sudo apt-install <name>`, \
 which takes package names alone), formatting, inspecting processes, one-off scripts. \
-Prefer the file tools for reading and editing files: the operator sees each edit as a \
-diff.
+A file read or written here is invisible to the file tools: `files_edit_file` takes a \
+read through `files_read_file`, and the operator sees a diff for the file tools' edits.
 
 - Chain dependent steps with `&&`. Independent commands can go out as parallel calls.
 - A command is stopped after `timeout_seconds` (default {SHELL_TIMEOUT_S:.0f}). For \
@@ -59,8 +59,7 @@ which also removes its logs. A server you start can be shown to the operator wit
 Returns a background command's status, its exit code once it has one, and the last \
 {SHELL_MAX_OUTPUT_CHARS:,} characters of its output.
 
-Polling in a tight loop wastes turns: do other work and check back, or wait for a \
-specific line with an `until` loop in `shell_run_command`.""",
+A wait for a specific line is one `until` loop in `shell_run_command`.""",
     "shell_stop_command": """\
 Stops a background command started with `shell_start_command`, and everything it \
 spawned, and returns its final output.""",
