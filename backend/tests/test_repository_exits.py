@@ -15,13 +15,20 @@ from pydantic_ai import RunContext, ToolFailed
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 
+from core.container import ServiceContainer
 from runs import Run, RunStream
 from services.approval_grants import grantable
 from services.exits import Reach, reach_of
+from services.home.backend import Mount
 from services.home.git_watch import NestedRepoGuard, Quarantined
+from services.home.paths import Place
+from services.home.table import RunHome
 from services.projects.hooks import HookError, write_hook
+from services.projects.own_git import OWN_GITS
 from tools.deps import RunDeps
 from tools.projects import project_toolset
+
+_DEMO = Place("projects", "demo")
 
 
 def _git(cwd: Path, *args: str) -> None:
@@ -105,6 +112,61 @@ async def test_a_kept_repository_comes_back_and_stays(tmp_path: Path):
     assert (root / "vendor" / ".git" / "HEAD").is_file()
     assert (root / "lib" / ".git" / "HEAD").is_file()
     assert len(heard) == 1
+
+
+def _project_ctx(root: Path, guard: NestedRepoGuard) -> RunContext[RunDeps]:
+    caps = ServiceContainer()
+    caps.add(guard)
+    run = Run(id="r", kind="chat", owner_id="operator", stream=RunStream())
+    deps = RunDeps(run=run, owner_id="operator", caps=caps, conversation_id="conv-1")
+    deps.home = RunHome(
+        mounts=(Mount(_DEMO, root, writable=True, project_id="p1"),), default=_DEMO, key="k"
+    )
+    return RunContext(deps=deps, model=TestModel(), usage=RunUsage())
+
+
+async def _commit_refusal(ctx: RunContext[RunDeps]) -> str:
+    commit = project_toolset().tools["commit"]
+    with pytest.raises(ToolFailed) as raised:
+        _ = cast(object, await commit.function(ctx, "Added the ledger"))
+    return raised.value.message
+
+
+async def test_a_repository_kept_before_it_is_made_at_the_root_is_committed_in_the_shell(
+    tmp_path: Path,
+):
+    root = tmp_path.resolve() / "app"
+    root.mkdir()
+    guard = NestedRepoGuard(tmp_path / "quarantine", debounce_ms=50)
+    ctx = _project_ctx(root, guard)
+    guard.watch(ctx.deps.workspace_key, [root])
+    try:
+        keep = project_toolset().tools["keep_repository"]
+        _ = cast(object, await keep.function(ctx, "~/projects/demo", "the task needs a repo"))
+        _git(root, "init", "-q", "-b", "main")
+        await asyncio.sleep(0.5)
+        assert (root / ".git" / "HEAD").is_file()
+
+        refusal = await _commit_refusal(ctx)
+    finally:
+        await guard.stop()
+        OWN_GITS.forget(root)
+    assert "made inside your computer" in refusal
+    assert "commit with `git` in the shell" in refusal
+    assert "keeps it" not in refusal and "project_keep_repository" not in refusal
+
+
+async def test_a_repository_made_at_the_root_and_not_kept_is_kept_first(tmp_path: Path):
+    root = tmp_path / "app"
+    root.mkdir()
+    _ = OWN_GITS.record(root)
+    try:
+        _git(root, "init", "-q")
+        refusal = await _commit_refusal(_project_ctx(root, NestedRepoGuard(tmp_path / "q")))
+    finally:
+        OWN_GITS.forget(root)
+    assert "call `project_keep_repository` for /home/agent/projects/demo" in refusal
+    assert "commit with `git` in the shell" in refusal
 
 
 async def test_keeping_a_repository_without_the_watch_fails_without_spending_a_retry():

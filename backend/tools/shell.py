@@ -45,6 +45,7 @@ from services.home.command_changes import (
     snapshot,
 )
 from services.home.git_watch import NestedRepoGuard
+from services.home.paths import SESSION
 from services.home.reads import FileReads, content_hash
 from services.home.workspace import HomeWorkspace
 from services.projects.worktree import WorktreeBusyError
@@ -61,6 +62,10 @@ from .workspace import not_in_vm
 #: A background command's log is emptied past this, so one that logs without end cannot
 #: fill the disk it shares with the thread's files.
 _MAX_LOG_BYTES = 100_000_000
+
+#: Where the shell keeps a run's working directory and background jobs. The harness's own
+#: folder name, which the file tools hide and checkpoints skip.
+SHELL_STATE = f"{SESSION.path}/.pydantic-ai-harness/shell"
 
 #: The tools that start something new, so a checkpoint is taken first.
 _STARTING_TOOLS = frozenset({"run_command", "start_command"})
@@ -89,12 +94,30 @@ class ShellCategory(ShellToolset[RunDeps]):
             denied_env_patterns=LLM_API_KEY_ENV_PATTERNS,
             id="shell",
         )
+        #: Workspaces whose state folder this run already made, saving a VM round trip.
+        self._state_made: set[object] = set()
         _ = self.add_function(
             request_egress,
             name="request_egress",
             requires_approval=True,
             prepare=_only_where_there_is_someone_to_ask,
         )
+
+    @override
+    async def _jobs_base(self, ctx: RunContext[RunDeps]) -> str:
+        # The harness keeps its state under the working directory, which is often the
+        # operator's project; this conversation's session folder holds it instead.
+        if isinstance(ctx.workspace.backend, HomeWorkspace):
+            try:
+                home = await resolve_run_home(ctx.deps)
+            except WorktreeBusyError:
+                home = None
+            if home is not None and home.mount(SESSION) is not None:
+                if ctx.workspace not in self._state_made:
+                    await ctx.workspace.make_dir(SHELL_STATE)
+                    self._state_made.add(ctx.workspace)
+                return SHELL_STATE
+        return await super()._jobs_base(ctx)
 
     @override
     async def for_run(self, ctx: RunContext[RunDeps]) -> AbstractToolset[RunDeps]:

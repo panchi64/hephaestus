@@ -16,7 +16,9 @@ the operator switches away mid-turn.
 
 from __future__ import annotations
 
-from pydantic_ai import FunctionToolset, ModelRetry, RunContext
+from pathlib import Path
+
+from pydantic_ai import FunctionToolset, ModelRetry, RunContext, ToolFailed
 
 from core.diagnostics import render_tool_error
 from services.home.git_watch import NestedRepoGuard
@@ -24,7 +26,7 @@ from services.home.paths import Place, parse
 from services.projects import ProjectStore
 from services.projects.commit import commit_checkout
 from services.projects.hooks import HookError, write_hook
-from services.projects.repo import WorktreeError
+from services.projects.repo import WorktreeError, agent_made_repository
 from services.projects.worktree import WorktreeBusyError
 from services.worktree_switch import WorktreeSwitch
 from tools.deps import PromptContextRequest, RunDeps
@@ -126,7 +128,8 @@ def project_toolset() -> FunctionToolset[RunDeps]:
         """Commits changes in this conversation's project folder, the operator's own
         checkout, whose `.git` your computer's git reads but can't write. Commit there when
         the operator asks you to; their commits are otherwise theirs to make. In a
-        worktree, `git commit` in the shell does it.
+        worktree, or in a repository you made in the folder yourself, `git commit` in the
+        shell does it.
 
         Stages `paths`, or every change in the folder when none are given, so name the
         files when the operator has changes of their own. The commit is theirs, under
@@ -163,6 +166,8 @@ def project_toolset() -> FunctionToolset[RunDeps]:
                     )
                 )
             rels.append(located[1] or ".")
+        if agent_made_repository(mount.root):
+            raise _made_here(ctx.deps, mount.root, mount.place.path)
         await checkpoint(ctx.deps, [mount])
         try:
             done = await commit_checkout(mount.root, message, paths=rels, branch=branch)
@@ -179,7 +184,7 @@ def project_toolset() -> FunctionToolset[RunDeps]:
         operator's own git and editor would run its config and hooks. Call this when the
         task needs one in place, such as a vendored clone the build expects. Once
         approved it is moved back if it was moved out, and left alone for the rest of this
-        conversation.
+        conversation. Commit in it with `git` in the shell.
 
         Args:
             path: The repository, or the folder holding its `.git`
@@ -240,3 +245,25 @@ def project_toolset() -> FunctionToolset[RunDeps]:
         return f"Installed the {hook} hook at {target}."
 
     return toolset
+
+
+def _made_here(deps: RunDeps, root: Path, where: str) -> ToolFailed:
+    """The refusal for a project whose `.git` the agent made: the backend's git would run
+    the filters its config names, so that repository is committed from the shell."""
+    guard = deps.caps.get_optional(NestedRepoGuard)
+    kept = guard is None or guard.is_kept(deps.workspace_key, root / ".git")
+    cause = (
+        f"the git repository at {where} was made inside your computer, and this tool's git "
+        + "never runs on one made there"
+    )
+    if kept:
+        return refused(
+            "nothing was committed",
+            cause=cause,
+            hints=[f"commit with `git` in the shell, in {where}"],
+        )
+    return refused(
+        "nothing was committed",
+        cause=cause + "; until the operator keeps it, it is moved out of the project",
+        hints=[f"call `project_keep_repository` for {where}, then commit with `git` in the shell"],
+    )

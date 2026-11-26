@@ -18,13 +18,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import BaseModel, TypeAdapter
 
 from services.home.within import read_within
 
 logger = logging.getLogger(__name__)
 
-type Kind = Literal["none", "dir", "file", "other"]
+#: "kept" is a root that had no `.git` at mount, whose agent-made one the operator let
+#: stay: the watch leaves it in place, and the backend's git still never runs on it.
+type Kind = Literal["none", "kept", "dir", "file", "other"]
+
+#: The records of a root that had no `.git` of the operator's when a machine mounted it.
+NO_OWN_GIT: frozenset[Kind] = frozenset({"none", "kept"})
 
 #: More than a gitlink file ever holds.
 _GITLINK_MAX_BYTES = 4096
@@ -61,32 +66,73 @@ class OwnGits:
 
     Kept on disk too (:meth:`persist_at`): a machine can outlive a backend crash, and a
     `.git` it plants meanwhile must not become the baseline the next process records. A
-    clean stop ends every watch, which forgets its records, so the file is empty after one.
+    clean stop forgets each record that still matches, so what survives one is a `.git`
+    that changed, the agent's included.
+
+    A file that is there but can't be read leaves every root untrusted (:attr:`unreadable`)
+    until the operator repairs it: rebuilding the records would trust whatever `.git` is
+    there now.
     """
 
     def __init__(self) -> None:
         self._recorded: dict[Path, OwnGit] = {}
         self._file: Path | None = None
+        self._unreadable: str | None = None
+
+    @property
+    def unreadable(self) -> str | None:
+        """Why the records on disk could not be read, or None when they could."""
+        return self._unreadable
 
     def persist_at(self, file: Path | None) -> None:
         """Keep the records in ``file`` from now on, taking over any it holds."""
         self._file = file
-        if file is not None:
+        self._unreadable = None
+        if file is None:
+            return
+        self._recorded = {}
+        try:
             self._recorded = _load(file)
+        except (OSError, ValueError) as exc:
+            self._unreadable = (
+                f"the record of each project's own git repository at {file} could not be "
+                + f"read ({exc.__class__.__name__}); the backend's git stays off until the "
+                + "operator repairs or deletes that file and restarts Hephaestus"
+            )
+            logger.error("git trust records unreadable: %s", self._unreadable, exc_info=True)
 
     def record(self, root: Path) -> OwnGit:
         now = own_git_now(root)
-        self._recorded[root.resolve()] = now
-        self._save()
+        if self._unreadable is None:
+            self._recorded[root.resolve()] = now
+            self._save()
         return now
 
     def recorded(self, root: Path) -> OwnGit | None:
         return self._recorded.get(root.resolve())
 
-    def intact(self, root: Path) -> bool:
-        """Whether ``root``'s `.git` is the one recorded; True for a root not recorded."""
+    def keep(self, root: Path) -> bool:
+        """Mark the `.git` the agent made at ``root``, a root recorded with none, as kept;
+        False when the root has no such record."""
         recorded = self._recorded.get(root.resolve())
-        return recorded is None or own_git_now(root) == recorded
+        if self._unreadable is not None or recorded is None or recorded.kind not in NO_OWN_GIT:
+            return False
+        self._recorded[root.resolve()] = OwnGit("kept")
+        self._save()
+        return True
+
+    def intact(self, root: Path) -> bool:
+        """Whether ``root``'s `.git` is the one recorded; True for a root not recorded,
+        False for every root while the records are unreadable. A kept root is intact only
+        while it holds no `.git`, as it was at mount."""
+        if self._unreadable is not None:
+            return False
+        recorded = self._recorded.get(root.resolve())
+        if recorded is None:
+            return True
+        if recorded.kind == "kept":
+            return own_git_now(root).kind == "none"
+        return own_git_now(root) == recorded
 
     def forget(self, root: Path) -> None:
         if self._recorded.pop(root.resolve(), None) is not None:
@@ -124,12 +170,15 @@ _ROWS = TypeAdapter(list[_Row])
 
 
 def _load(file: Path) -> dict[Path, OwnGit]:
+    """The records in ``file``; none when it doesn't exist yet.
+
+    Raises:
+        OSError: The file is there but can't be read.
+        ValueError: Its contents are not records.
+    """
     try:
         rows = _ROWS.validate_json(file.read_bytes())
     except FileNotFoundError:
-        return {}
-    except (OSError, ValidationError):
-        logger.warning("could not read the recorded .git identities", exc_info=True)
         return {}
     return {
         Path(row.root): OwnGit(

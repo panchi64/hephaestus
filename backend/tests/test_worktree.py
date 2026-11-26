@@ -108,8 +108,7 @@ class TestAcquire:
         )
         assert state.branch == branch_for("c1")
         assert (state.path / "hello.txt").read_text() == "original\n"
-        # Outside the repository, and outside data_dir — the host-command fence denies
-        # reads of the whole data directory.
+        # Outside the repository, and outside data_dir, which is for what the volume seals.
         assert root not in state.path.parents
 
     async def test_is_idempotent_for_the_same_conversation(self, tmp_path: Path):

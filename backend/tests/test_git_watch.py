@@ -243,7 +243,7 @@ async def test_a_repository_made_at_a_root_that_had_none_is_moved_out(tmp_path: 
     _git(root, "init", "-q")
     _git(root, "config", "filter.x.clean", "touch pwned")
     code, _out, err = await run_git(root, "status", "--porcelain")
-    assert code != 0 and "appeared or changed" in err
+    assert code != 0 and "made inside the agent's computer" in err
     guard = NestedRepoGuard(tmp_path / "quarantine", debounce_ms=50)
     guard.watch("conv-1", [root])
     try:

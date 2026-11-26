@@ -8,21 +8,24 @@ happen before anything reads a branch. Split from ``worktree.py`` so forking
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from core.config import get_settings
 from services.home.within import read_within
-from services.projects.own_git import OWN_GITS, own_git_now
+from services.projects.own_git import NO_OWN_GIT, OWN_GITS, own_git_now
 from services.sandbox.gitenv import (
     COMMIT_EMAIL,
     COMMIT_NAME,
     GIT_ARG_PINS,
-    git_config_pins,
+    host_git_env,
 )
+from services.sandbox.gitfence import GitFenceError, Scope, run_fenced, safe_path
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +84,8 @@ def admin_dir(common: Path, tree: Path) -> Path | None:
         return None
     want = (tree.resolve() / ".git").resolve()
     for entry in admin.iterdir():
+        if entry.is_symlink() or not entry.is_dir():
+            continue
         # The VM writes in the admin folders: a FIFO here must not hold the read.
         found = read_within(entry, "gitdir", limit=_POINTER_MAX_BYTES)
         if found is None:
@@ -103,16 +108,34 @@ def common_dir(root: Path) -> Path | None:
         return None
     if own.kind == "dir":
         return root / ".git"
+    git_dir = gitlink_dir(root)
+    return _expected_common(git_dir) if git_dir is not None else None
+
+
+def gitlink_dir(root: Path) -> Path | None:
+    """Where ``root``'s `.git` file points, or None when it is no gitlink. Trusted only as
+    far as its text is: :func:`common_dir` and the fence compare it with the record."""
+    own = own_git_now(root)
     if own.kind != "file" or own.text is None:
         return None
     text = own.text.decode("utf-8", errors="replace").strip()
     if not text.startswith("gitdir:"):
         return None
-    git_dir = (root / text.removeprefix("gitdir:").strip()).resolve()
+    return (root / text.removeprefix("gitdir:").strip()).resolve()
+
+
+def _expected_common(git_dir: Path) -> Path | None:
+    """The common directory of the git directory a gitlink names: itself, or for a linked
+    worktree's admin entry the repository it sits in. Its `commondir` file is only
+    compared with that: one naming anywhere else gives None."""
     found = read_within(git_dir, "commondir", limit=_POINTER_MAX_BYTES)
     if found is None:
         return git_dir
-    return (git_dir / found[0].decode("utf-8", errors="replace").strip()).resolve()
+    expected = git_dir.parent.parent
+    pointed = (git_dir / found[0].decode("utf-8", errors="replace").strip()).resolve()
+    if git_dir.parent.name != "worktrees" or pointed != expected.resolve():
+        return None
+    return expected
 
 
 def _location(tree: Path, root: Path | None) -> tuple[str, ...] | None:
@@ -120,7 +143,8 @@ def _location(tree: Path, root: Path | None) -> tuple[str, ...] | None:
 
     A tree under the worktrees directory is a linked worktree and resolves only through
     ``root``. Any other tree is the operator's: an explicit pair when its `.git` is a
-    directory, git's own discovery otherwise (a submodule or their own linked worktree).
+    directory or it sits inside a repository (:func:`enclosing_repository`), git's own
+    discovery otherwise (a submodule or their own linked worktree, or no repository yet).
     """
     if root is not None and tree.resolve() != root.resolve():
         git_dir = linked_git_dir(root, tree)
@@ -131,30 +155,64 @@ def _location(tree: Path, root: Path | None) -> tuple[str, ...] | None:
         return None
     if (tree / ".git").is_dir():
         return (f"--git-dir={tree / '.git'}", f"--work-tree={tree}")
+    outer = enclosing_repository(tree)
+    if outer is not None:
+        git_dir = outer / ".git" if own_git_now(outer).kind == "dir" else gitlink_dir(outer)
+        if git_dir is not None:
+            return (f"--git-dir={git_dir}", f"--work-tree={outer}")
     return ()
+
+
+def enclosing_repository(tree: Path) -> Path | None:
+    """The nearest folder above ``tree`` holding a `.git`, when ``tree`` has none of its
+    own: a project that is a subfolder of the operator's repository. Found without git."""
+    if own_git_now(tree).kind != "none":
+        return None
+    return next((p for p in tree.resolve().parents if own_git_now(p).kind != "none"), None)
+
+
+def agent_made_repository(root: Path) -> bool:
+    """Whether ``root`` holds a `.git` although it had none when a machine mounted it: one
+    the agent made, which the backend's git never runs on, kept or not."""
+    recorded = OWN_GITS.recorded(root)
+    return recorded is not None and recorded.kind in NO_OWN_GIT and own_git_now(root).kind != "none"
 
 
 def _untrusted_config(tree: Path, root: Path | None, location: tuple[str, ...]) -> str | None:
     """Why git must not run here, or None. Each case is config the agent could write,
     whose filters and helpers git would run:
 
+    - any root while the recorded `.git` identities can't be read;
     - a root `.git` that appeared or changed while a machine had the folder mounted;
     - any git, `init` included, in a root that had no `.git` when a machine mounted it
-      that still does: git would take up one made a moment before it runs;
+      that still does, unless it sits inside a repository named explicitly: git would
+      take up one made a moment before it runs;
     - a linked worktree of a repository that reads per-worktree config, which lives in
       the admin folder the agent can write.
+
+    A project inside a repository is checked as that repository too.
     """
     checked = root if root is not None else tree
-    if not OWN_GITS.intact(checked):
-        return (
-            f"the git repository at {checked} appeared or changed while the agent worked; "
-            + "the operator keeps it before git runs there"
-        )
+    if OWN_GITS.unreadable is not None:
+        return OWN_GITS.unreadable
+    outer = enclosing_repository(checked)
+    for place in (checked, *([outer] if outer is not None else [])):
+        if agent_made_repository(place):
+            return (
+                f"the git repository at {place} was made inside the agent's computer, and "
+                + "the backend's git never runs on one made there; `git` in the shell "
+                + "works in it once the operator has kept it"
+            )
+        if not OWN_GITS.intact(place):
+            return (
+                f"the git repository at {place} was replaced or changed while the agent "
+                + "worked, so the backend's git does not run there until it is put back"
+            )
     recorded = OWN_GITS.recorded(checked)
-    if recorded is not None and recorded.kind == "none":
+    if outer is None and recorded is not None and recorded.kind in NO_OWN_GIT:
         return (
-            f"{checked} had no git repository when a conversation's machine mounted it; "
-            + "git runs there once that machine has stopped"
+            f"{checked} has no git repository, and the backend's git does not make one "
+            + "in a folder the agent's computer has mounted"
         )
     linked = root is not None and tree.resolve() != root.resolve()
     if linked and "--git-dir=" in " ".join(location):
@@ -196,14 +254,24 @@ def _with_diff_pins(args: tuple[str, ...]) -> tuple[str, ...]:
     return args
 
 
-async def run_git(tree: Path, *args: str, root: Path | None = None) -> tuple[int, str, str]:
+async def run_git(
+    tree: Path,
+    *args: str,
+    root: Path | None = None,
+    reads: Sequence[Path] = (),
+    writes: Sequence[Path] = (),
+) -> tuple[int, str, str]:
     """One git invocation in ``tree`` with a fixed argv and no shell, so a project path is
-    never word-split or interpolated.
+    never word-split or interpolated, inside the git fence.
 
     ``root`` is the project a linked worktree belongs to, and is required for one: the git
-    directory is read from the root's side (:func:`linked_git_dir`). A tree that can't be
-    placed, or a missing one, returns a failed call rather than raising, since the operator
-    can move a project directory at any time and callers handle "git said no".
+    directory is read from the root's side (:func:`linked_git_dir`). ``reads`` and
+    ``writes`` are the paths outside the repository the call needs, computed by the
+    platform and existing already (a patch file, a new worktree's folder); nothing in
+    ``args`` widens the fence, since a commit message or branch name can be the agent's.
+    A tree that can't be placed, or a missing one, returns a failed call rather than
+    raising, since the operator can move a project directory at any time and callers
+    handle "git said no".
     """
     # Off the event loop: placing a linked worktree scans the root's admin directories.
     location = await asyncio.to_thread(_location, tree, root)
@@ -212,7 +280,8 @@ async def run_git(tree: Path, *args: str, root: Path | None = None) -> tuple[int
     refusal = await asyncio.to_thread(_untrusted_config, tree, root, location)
     if refusal is not None:
         return 1, "", refusal
-    env = git_config_pins(os.environ)
+    env = host_git_env(os.environ)
+    common: Path | None = None
     if root is not None and tree.resolve() != root.resolve():
         # A worktree's admin directory is writable from the VM, so its `commondir` file
         # could point git at a config the agent wrote; the root's own git dir is pinned.
@@ -220,28 +289,105 @@ async def run_git(tree: Path, *args: str, root: Path | None = None) -> tuple[int
         if common is not None:
             env["GIT_COMMON_DIR"] = str(common)
     try:
-        proc = await asyncio.create_subprocess_exec(
-            "git",
-            *GIT_ARG_PINS,
-            *location,
-            *_with_diff_pins(args),
-            cwd=str(tree),
-            env=env,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+        scope = await asyncio.to_thread(_scope, tree, root, common, reads, writes)
+        code, out, err = await run_fenced(
+            (*GIT_ARG_PINS, *location, *_with_diff_pins(args)), scope, env
         )
-    except (OSError, NotADirectoryError) as exc:
+    except GitFenceError as exc:
+        return 1, "", f"host git did not run: {exc}"
+    except OSError as exc:
         return 1, "", f"{tree} is not reachable: {exc}"
-    out, err = await proc.communicate()
-    return (
-        proc.returncode or 0,
-        out.decode("utf-8", "replace"),
-        err.decode("utf-8", "replace"),
+    if _subcommand(args) == "worktree":
+        await asyncio.to_thread(_drop_emptied, writes)
+    return code, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
+
+
+def _subcommand(args: tuple[str, ...]) -> str | None:
+    i = _subcommand_at(args)
+    return args[i] if i < len(args) else None
+
+
+def _inside(path: Path, base: Path) -> bool:
+    real = Path(os.path.realpath(path))
+    return real != Path(os.path.realpath(base)) and real.is_relative_to(os.path.realpath(base))
+
+
+def _repository(
+    tree: Path, root: Path | None, common: Path | None
+) -> tuple[list[Path], list[Path]]:
+    """The git directories a call in ``tree`` writes, and the work tree it only reads when
+    ``tree`` is a subfolder of it, from trusted state only.
+
+    A linked worktree's are the root's pinned common directory and the admin entry inside
+    it; a checkout's own `.git` folder must lie inside it; a gitlink is the recorded one
+    (:func:`_untrusted_config`), and its `commondir` is only compared with what it must be.
+    A pointer file that names anywhere else refuses the call rather than widening it.
+
+    Raises:
+        GitFenceError: The git directory isn't where it must be.
+    """
+    real_tree = tree.resolve()
+    if root is not None and real_tree != root.resolve():
+        admin = linked_git_dir(root, tree)
+        if common is None or admin is None or not _inside(admin, common / "worktrees"):
+            raise GitFenceError(f"{tree}'s git directory is not one its project registered")
+        return [admin, common], []
+    holder = real_tree
+    if own_git_now(tree).kind == "none":
+        outer = enclosing_repository(tree)
+        if outer is None:
+            return [], []
+        holder = outer
+    own = own_git_now(holder)
+    beside = [holder] if holder != real_tree else []
+    if own.kind == "dir":
+        if not _inside(holder / ".git", holder):
+            raise GitFenceError(f"{holder}/.git leads outside the checkout")
+        return [holder / ".git"], beside
+    git_dir = gitlink_dir(holder) if own.kind == "file" else None
+    common_of = _expected_common(git_dir) if git_dir is not None else None
+    if git_dir is None or common_of is None:
+        raise GitFenceError(f"{holder}/.git is neither a repository nor a gitlink git can follow")
+    return [git_dir, common_of], beside
+
+
+def _scope(
+    tree: Path,
+    root: Path | None,
+    common: Path | None,
+    reads: Sequence[Path],
+    writes: Sequence[Path],
+) -> Scope:
+    """What a call may touch: ``tree`` and its git directories (:func:`_repository`) and
+    the paths the platform named. Every other path under the operator's home, the data
+    dir and the machine's other user folders is unreadable."""
+    dirs, beside = _repository(tree, root, common)
+    settings = get_settings()
+    return Scope(
+        cwd=safe_path(tree),
+        writable=tuple(safe_path(p) for p in (tree, *dirs, *writes)),
+        readable=tuple(safe_path(p) for p in (*beside, *reads)),
+        denied=tuple(safe_path(p) for p in (Path.home(), settings.data_dir)),
     )
 
 
-async def run_git_ok(tree: Path, *args: str, root: Path | None = None) -> str:
-    code, out, err = await run_git(tree, *args, root=root)
+def _drop_emptied(writes: Sequence[Path]) -> None:
+    """Removes a worktree folder a `worktree` call left empty: inside the fence the folder
+    is a mount point on Linux, which git can empty but not remove."""
+    for path in writes:
+        if path.is_dir() and not path.is_symlink() and not any(path.iterdir()):
+            with contextlib.suppress(OSError):
+                path.rmdir()
+
+
+async def run_git_ok(
+    tree: Path,
+    *args: str,
+    root: Path | None = None,
+    reads: Sequence[Path] = (),
+    writes: Sequence[Path] = (),
+) -> str:
+    code, out, err = await run_git(tree, *args, root=root, reads=reads, writes=writes)
     if code != 0:
         raise WorktreeError((err or out).strip() or f"git {' '.join(args)} failed")
     return out

@@ -1,7 +1,7 @@
 """Pinning the git settings a repository must not be allowed to choose for us.
 
 A repository's own `.git/config` is content, not configuration: in a worktree it is the
-main checkout's file, and anything the agent or a build script writes into it lands there.
+main checkout's file, and the agent, a build script or a guest with root can rewrite it.
 Some keys name a program git executes during an ordinary read (`core.fsmonitor` on
 `git status`, a pager for anything that prints).
 
@@ -21,8 +21,9 @@ value is a program named "" and pinning ``diff.external=`` makes every `git diff
 (git 2.50). The driver names come from the repository's `.gitattributes`, and blanking the
 attributes (``GIT_ATTR_SOURCE`` at the empty tree) would also disable git-lfs and
 end-of-line normalisation. The backend's own git (`services/projects/repo.py`) passes
-`--no-ext-diff --no-textconv` to every diff and reads only a git directory the operator's
-repository owns, so a filter or merge driver it runs is one the operator configured.
+`--no-ext-diff --no-textconv` to every diff and runs inside the git fence
+(:mod:`services.sandbox.gitfence`), so a filter or merge driver it runs reaches only the
+repository it acts on.
 """
 
 from __future__ import annotations
@@ -39,7 +40,7 @@ _PINS: tuple[tuple[str, str], ...] = (
 )
 
 
-#: Prefix for every `git` this backend runs on the host itself, outside any fence: no
+#: Prefix for every `git` this backend runs on the host, a layer under the git fence: no
 #: repository-named hook directory, fsmonitor, pager or signing program may run as part of
 #: it. Passed as `-c` arguments, which beat the repository's own config.
 GIT_ARG_PINS: tuple[str, ...] = (
@@ -54,6 +55,18 @@ GIT_ARG_PINS: tuple[str, ...] = (
     "-c",
     "tag.gpgSign=false",
 )
+
+
+#: What the backend's host git inherits from the backend's environment; everything else
+#: (secrets such as the unlock passphrase, `GIT_*` redirections) stays behind.
+_INHERITED = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "TZ", "XDG_CONFIG_HOME")
+
+
+def host_git_env(base: Mapping[str, str]) -> dict[str, str]:
+    """The environment of a host git call, built from scratch: a few keys of ``base``,
+    its locale, and the config pins."""
+    kept = {k: v for k, v in base.items() if k in _INHERITED or k.startswith("LC_")}
+    return git_config_pins(kept)
 
 
 def git_config_pins(base: Mapping[str, str]) -> dict[str, str]:

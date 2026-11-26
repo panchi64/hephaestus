@@ -18,10 +18,9 @@ thread. The cost is that one coding conversation holds a project at a time, whic
 enforced. A delegated child of the holder is the exception: it gets its own checkout
 beside the parent's, owned by the same conversation (:mod:`services.projects.fork`).
 
-**Worktrees live outside ``data_dir``.** Approved host commands are fenced by
-``services/sandbox/fence.py``, which denies reads of the whole data directory, so a
-worktree beneath it would be unreadable by the shell that builds it. A worktree is
-plaintext on disk, a checkout of the operator's already-plaintext repository.
+**Worktrees live outside ``data_dir``.** A worktree is plaintext on disk, a checkout of
+the operator's already-plaintext repository, and the data directory is for what the
+volume seals.
 
 **``git init`` is never implicit.** `ensure_repo` runs it only on the operator's explicit
 confirmation, asked by the Projects UI at project creation, never by the agent mid-turn.
@@ -187,7 +186,8 @@ class WorktreeManager:
             else:
                 # A leftover directory with no .git is not a worktree: prune and re-add.
                 _ = await run_git(root, "worktree", "prune")
-                _ = await run_git_ok(root, "worktree", "add", str(path), branch)
+                path.mkdir(parents=True, exist_ok=True)
+                _ = await run_git_ok(root, "worktree", "add", str(path), branch, writes=(path,))
 
             self._holders[project_id] = conversation_id
             return WorktreeState(path=path, branch=branch, base_ref=base_ref)

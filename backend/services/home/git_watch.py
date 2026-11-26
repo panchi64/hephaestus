@@ -318,17 +318,23 @@ class NestedRepoGuard:
     async def keep(self, key: str, nested: Path) -> Quarantined | None:
         """Let ``key``'s conversation keep the repository at ``nested`` (a host path): it is
         left alone from now on, and moved back if it was moved out. Returns what was moved
-        back, or None when nothing was waiting in quarantine for that place."""
+        back, or None when nothing was waiting in quarantine for that place.
+
+        A root's own `.git` is kept in its record, so a restart or another conversation
+        leaves it too. Keeping is not trusting: the backend's git still refuses it."""
         self._kept.setdefault(key, set()).add(nested)
+        if is_git_dir_name(nested.name):
+            _ = OWN_GITS.keep(nested.parent)
         moved = self._moved.pop((key, nested), None)
         if moved is None or not moved.kept_at.exists() or nested.exists():
             return None
         await asyncio.to_thread(move_in, moved.kept_at, moved.root, moved.rel.as_posix())
-        if len(moved.rel.parts) == 1 and is_git_dir_name(moved.rel.name):
-            _ = OWN_GITS.record(moved.root)
         return moved
 
-    def _is_kept(self, key: str, nested: Path) -> bool:
+    def is_kept(self, key: str, nested: Path) -> bool:
+        recorded = OWN_GITS.recorded(nested.parent) if is_git_dir_name(nested.name) else None
+        if recorded is not None and recorded.kind == "kept":
+            return True
         return any(
             nested == kept or nested.is_relative_to(kept) for kept in self._kept.get(key, ())
         )
@@ -391,7 +397,7 @@ class NestedRepoGuard:
         """Puts a worktree's gitlink file back as it was, or moves out a `.git` that
         appeared at a root that had none (or replaced the one it had)."""
         recorded = OWN_GITS.recorded(root)
-        if recorded is None:
+        if recorded is None or recorded.kind == "kept":
             return
         if recorded.kind == "file" and recorded.text is not None:
             text = recorded.text
@@ -426,7 +432,7 @@ class NestedRepoGuard:
         submodule rule covers."""
         if not os.path.lexists(nested):
             return None
-        if self._is_kept(key, nested) or (not own and is_own_submodule(root, nested)):
+        if self.is_kept(key, nested) or (not own and is_own_submodule(root, nested)):
             return None
         stamp = f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
         rel = nested.relative_to(root)

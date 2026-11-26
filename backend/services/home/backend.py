@@ -25,6 +25,7 @@ from pydantic_ai.workspaces.protocol import WorkspaceReadOnlyError
 
 from core.diagnostics import render_tool_error
 
+from .git_watch import is_git_dir_name
 from .paths import GROUPS, HOME, SESSION, SINGLE, HomePath, HomePathError, Place, absolute, parse
 from .within import (
     exists_within,
@@ -129,6 +130,14 @@ class HomeBackend:
         if target.place == SESSION and target.rel.split("/", 1)[0].lower() == HISTORY:
             raise WorkspaceReadOnlyError(
                 f"{SESSION.path}/{HISTORY} is the platform's record of this conversation"
+            )
+        # The backend's own git runs on the host and would run filters a written config
+        # names; a `.git` file would point it at such a config. No operation follows a
+        # link, so a link can't reach one under another name.
+        if any(is_git_dir_name(part) for part in target.rel.split("/")):
+            raise WorkspaceReadOnlyError(
+                f"{target.path} is git's own state, which the file tools don't change; "
+                + "change it with `git` in the shell"
             )
         return mount, target
 

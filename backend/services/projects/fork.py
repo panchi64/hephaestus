@@ -74,7 +74,10 @@ async def add_child_worktree(
     # A directory left behind by a previous run with no .git is not a worktree — clear
     # the registration and let the add below create it properly.
     _ = await run_git(root, "worktree", "prune")
-    _ = await run_git_ok(root, "worktree", "add", "-b", branch, str(child), parent_branch)
+    child.mkdir(parents=True, exist_ok=True)
+    _ = await run_git_ok(
+        root, "worktree", "add", "-b", branch, str(child), parent_branch, writes=(child,)
+    )
     await _warm(parent_path, child)
 
 
@@ -88,7 +91,8 @@ async def add_checkout_child(*, root: Path, child: Path, branch: str) -> None:
     if (child / ".git").exists():
         return
     _ = await run_git(root, "worktree", "prune")
-    _ = await run_git_ok(root, "worktree", "add", "-b", branch, str(child), "HEAD")
+    child.mkdir(parents=True, exist_ok=True)
+    _ = await run_git_ok(root, "worktree", "add", "-b", branch, str(child), "HEAD", writes=(child,))
     listed = await run_git_ok(root, "ls-files", "-z", "-m", "-o", "--exclude-standard")
     await asyncio.to_thread(_carry, root, child, [p for p in listed.split("\0") if p])
     _ = await commit_worktree(
@@ -215,6 +219,7 @@ async def apply_child(*, checkout: Path, child: Path, base_ref: str) -> MergeRep
     with tempfile.TemporaryDirectory() as scratch:
         # Written by git itself: a text file in another encoding must survive byte-exact.
         patch_file = Path(scratch) / "child.patch"
+        patch_file.touch()
         _ = await run_git_ok(
             child,
             "diff",
@@ -223,14 +228,17 @@ async def apply_child(*, checkout: Path, child: Path, base_ref: str) -> MergeRep
             f"--output={patch_file}",
             f"{base_ref}..HEAD",
             root=checkout,
+            writes=(patch_file,),
         )
-        code, out, err = await run_git(checkout, "apply", "--check", str(patch_file))
+        code, out, err = await run_git(
+            checkout, "apply", "--check", str(patch_file), reads=(patch_file,)
+        )
         if code != 0:
             clashed = sorted(set(_APPLY_ERROR.findall(err or out)))
             if not clashed:
                 raise WorktreeError((err or out).strip() or "the changes could not be applied")
             return MergeReport(merged=False, files=[], conflicts=clashed)
-        _ = await run_git_ok(checkout, "apply", str(patch_file))
+        _ = await run_git_ok(checkout, "apply", str(patch_file), reads=(patch_file,))
     return MergeReport(merged=True, files=changed.files, deleted=changed.deleted)
 
 
@@ -241,7 +249,8 @@ async def remove_child_worktree(*, root: Path, child: Path, branch: str) -> None
     child it just landed), a discarded conversation, and the delegation's own ``finally``
     — and that last one must not fail over a checkout one of the others already took.
     """
-    _ = await run_git(root, "worktree", "remove", "--force", str(child))
+    writes = (child,) if child.is_dir() else ()
+    _ = await run_git(root, "worktree", "remove", "--force", str(child), writes=writes)
     _ = await run_git(root, "branch", "-D", branch)
 
 
