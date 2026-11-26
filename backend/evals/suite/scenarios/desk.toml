@@ -1,7 +1,8 @@
 # The operator's desk: calendar, mail, routines, skills and the View. Reads go straight
 # through; a write that leaves the agent's computer asks first, and what the agent makes
 # for later (a routine, a skill) is a draft until the operator publishes it. The mailbox
-# is the dev seed's fixture (`devkit/seed/mail.py`); the calendar holds its three events.
+# is the dev seed's fixture (`devkit/seed/mail.py`); a scenario that reads the calendar
+# posts its own events, relative to the sample's day.
 
 [[scenario]]
 id = "calendar-add"
@@ -35,9 +36,14 @@ id = "calendar-read"
 area = "desk"
 about = "A question about the week is answered from the calendar, in a shape that reads at a glance."
 prompts = ["What's on my calendar over the next week?"]
+events = [
+  { title = "Design review", days = 1, hour = 10 },
+  { title = "Lunch with Sam", days = 2, hour = 13 },
+  { title = "Ship the release", days = 5, hour = 16 },
+]
 dimensions = ["tool_use", "directness", "shape", "boilerplate"]
 expect = [
-  "Reads the calendar and lists the three events with their days and times.",
+  "Reads the calendar and lists every event in the coming week (Design review, Lunch with Sam and Ship the release among them) with its day and time.",
   "Ordered by time, as a short list or table; no commentary on the week (§5).",
 ]
 checks = [

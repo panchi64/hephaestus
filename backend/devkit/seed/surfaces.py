@@ -1,28 +1,22 @@
-"""The rest of the surfaces: calendar, memory, tasks, projects, corpus.
+"""The calendar, memory and routine fixtures.
 
-One module rather than five, because each is the same three lines against a different
-route and five files repeating that shape would be five places to keep a convention. If
-any one of these grows a real setup — a corpus that needs documents written first, a
-project that needs a repository — it earns its own file then.
-
-Every fixture here is **idempotent by inspection**: it asks what is already there and
-does nothing if the surface is populated. Re-seeding happens whenever the fixture pack
-changes, and a pack that doubled its own rows each time would turn a version bump into a
-slowly growing pile.
+Each does nothing when its surface already holds rows: re-seeding happens whenever the
+fixture pack changes, and must not pile up rows.
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
+from devkit.instance import DEV_TIMEZONE
 from devkit.seed.registry import SeedContext, fixture, json_object, rows
 
 
 def _soon(days: int, hour: int) -> str:
-    """A local-time stamp relative to now, so seeded events never age into the past."""
-    when = (datetime.now() + timedelta(days=days)).replace(
-        hour=hour, minute=0, second=0, microsecond=0
-    )
+    """A stamp in the instance's zone, ``days`` after the seed runs."""
+    now = datetime.now(ZoneInfo(DEV_TIMEZONE))
+    when = (now + timedelta(days=days)).replace(hour=hour, minute=0, second=0, microsecond=0)
     return when.isoformat()
 
 
@@ -40,10 +34,12 @@ async def seed_calendar(ctx: SeedContext) -> str:
     if rows(await ctx.client.get("/calendar/events")):
         return "already populated"
 
+    # Titles no eval scenario uses: scenarios post their own events, and a shared title
+    # would list twice.
     events = [
-        ("Design review", 1, 10),
-        ("Lunch with Sam", 2, 13),
-        ("Ship the release", 5, 16),
+        ("Sprint planning", 1, 10),
+        ("Coffee with Priya", 2, 13),
+        ("Quarterly report due", 5, 16),
     ]
     made = 0
     for title, days, hour in events:
@@ -54,6 +50,7 @@ async def seed_calendar(ctx: SeedContext) -> str:
                 "title": title,
                 "start": _soon(days, hour),
                 "end": _soon(days, hour + 1),
+                "timezone": DEV_TIMEZONE,
             },
         )
         made += created.status_code in (200, 201)
@@ -75,7 +72,7 @@ async def seed_memory(ctx: SeedContext) -> str:
             "The operator's languages and package managers",
             False,
         ),
-        ("Is in the Europe/Madrid timezone.", "The operator's timezone", False),
+        (f"Is in the {DEV_TIMEZONE} timezone.", "The operator's timezone", False),
     ]
     made = 0
     for content, description, pinned in memories:
@@ -96,9 +93,8 @@ async def seed_tasks(ctx: SeedContext) -> str:
             "kind": "agent",
             "title": "Morning briefing",
             "prompt": "Summarise what is on today and anything waiting on me.",
-            # Disabled: a seeded task that fired on its own would spend model calls, and
-            # against a real endpoint behind HEPH_DEV_CHAT_* it would spend money — on a
-            # schedule nobody set, in a workspace nobody is watching.
+            # A seeded task that fired on its own would spend model calls, and money against
+            # an endpoint behind HEPH_DEV_CHAT_*, on a schedule nobody set.
             "enabled": False,
             "schedule": {"type": "cron", "cron": "0 8 * * *"},
             "output": "notification",

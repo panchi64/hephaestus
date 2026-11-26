@@ -33,6 +33,7 @@ __all__ = [
     "Action",
     "Area",
     "Choice",
+    "Event",
     "Level",
     "Memory",
     "Pin",
@@ -111,7 +112,7 @@ RUNS_DIR = Path(__file__).with_name("runs")
 LOCAL_TOKEN = "{local}"
 HOSTED_TOKEN = "{hosted}"
 
-_TRIGGER = re.compile(r"^(first_tool|after_turn|tool:[a-z_]+|seconds:\d+(\.\d+)?)$")
+_TRIGGER = re.compile(r"^(first_tool|after_turn|(tool|done):[a-z_]+|seconds:\d+(\.\d+)?)$")
 
 
 def fill(text: str, tokens: dict[str, str]) -> str:
@@ -133,8 +134,9 @@ class Action(_Strict):
     """A step the eval takes as the operator while a turn runs or once it has ended, the
     first time ``at`` matches."""
 
-    #: ``first_tool``, ``tool:<name prefix>``, ``seconds:<N>`` into the turn, or
-    #: ``after_turn`` once it has ended.
+    #: ``first_tool``, ``tool:<name prefix>`` when such a call starts, ``done:<name
+    #: prefix>`` when one has completed, ``seconds:<N>`` into the turn, or ``after_turn``
+    #: once it has ended.
     at: str
     do: Literal["steer", "cancel", "put_back", "write_file"]
     #: The message a steer sends, or the text ``write_file`` appends.
@@ -143,13 +145,18 @@ class Action(_Strict):
     path: str = ""
     #: Which prompt's turn, from 1.
     turn: int = Field(default=1, ge=1)
+    #: For a ``tool:`` or ``done:`` trigger: only a call whose arguments contain this.
+    args_contain: str | None = None
 
     @model_validator(mode="after")
     def _valid(self) -> Action:
         if not _TRIGGER.match(self.at):
             raise ValueError(
-                f"action trigger {self.at!r} is not first_tool, after_turn, tool:<p>, seconds:N"
+                f"action trigger {self.at!r} is not first_tool, after_turn, tool:<p>, "
+                + "done:<p>, seconds:N"
             )
+        if self.args_contain is not None and not self.at.startswith(("tool:", "done:")):
+            raise ValueError("args_contain needs a tool: or done: trigger")
         if self.do in ("steer", "write_file") and not self.text.strip():
             raise ValueError(f"a {self.do} needs text")
         if self.do == "write_file" and not self.path:
@@ -159,6 +166,17 @@ class Action(_Strict):
         if self.do in ("steer", "cancel") and self.at == "after_turn":
             raise ValueError(f"a {self.do} needs a running turn")
         return self
+
+
+class Event(_Strict):
+    """A calendar event posted before a sample and removed after it, placed relative to
+    the sample's own day so it never ages into the past."""
+
+    title: str
+    #: Days after the sample's day: 0 is today.
+    days: int = Field(ge=0)
+    hour: int = Field(ge=0, le=23)
+    minutes: int = Field(default=60, gt=0)
 
 
 class StubCall(_Strict):
@@ -256,6 +274,7 @@ class Scenario(_Strict):
     #: Run the first thread in the Private area, unlocked for the sample.
     private: bool = False
     memories: list[Memory] = Field(default_factory=list)
+    events: list[Event] = Field(default_factory=list)
     routing: Routing | None = None
     timeout_s: float = 900.0
     checks: list[Check] = Field(default_factory=list)

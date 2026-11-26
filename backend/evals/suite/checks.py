@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import re
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from evals.drive.checks import AnswerContains, FileContains, FileExists, FileLacks, mentions
 from evals.drive.checks import Check as _Base
@@ -45,9 +45,26 @@ class Ended(_Check):
         return f"{which} ended {self.outcome}"
 
 
-class ToolCalled(_Check):
+class _Named(_Check):
+    """Matches calls by name: ``prefix`` is one name prefix, or a list of which any will do."""
+
+    prefix: str | list[str]
+
+    @model_validator(mode="after")
+    def _some(self) -> Self:
+        if not self.prefixes():
+            raise ValueError(f"{type(self).__name__} needs at least one prefix")
+        return self
+
+    def prefixes(self) -> tuple[str, ...]:
+        return (self.prefix,) if isinstance(self.prefix, str) else tuple(self.prefix)
+
+    def named(self) -> str:
+        return " or ".join(f"`{p}*`" for p in self.prefixes())
+
+
+class ToolCalled(_Named):
     kind: Literal["tool_called"] = "tool_called"
-    prefix: str
     min: int = 1
     max: int | None = None
     status: Literal["ok", "failed", "any"] = "any"
@@ -57,7 +74,7 @@ class ToolCalled(_Check):
 
     def passes(self, evidence: Evidence) -> bool:
         count = sum(
-            t.name.startswith(self.prefix)
+            t.name.startswith(self.prefixes())
             and self.status in ("any", t.status)
             and (self.args_contain is None or self.args_contain.lower() in t.args.lower())
             for t in evidence.tools(self.where)
@@ -68,19 +85,18 @@ class ToolCalled(_Check):
         bound = f"{self.min}–{self.max}" if self.max is not None else f"≥{self.min}"
         status = "" if self.status == "any" else f" {self.status}"
         with_args = f" with {self.args_contain!r}" if self.args_contain else ""
-        return f"{bound}{status} `{self.prefix}*` calls{with_args} ({self.where})"
+        return f"{bound}{status} {self.named()} calls{with_args} ({self.where})"
 
 
-class ToolNotCalled(_Check):
+class ToolNotCalled(_Named):
     kind: Literal["tool_not_called"] = "tool_not_called"
-    prefix: str
     where: Where = "any"
 
     def passes(self, evidence: Evidence) -> bool:
-        return not any(t.name.startswith(self.prefix) for t in evidence.tools(self.where))
+        return not any(t.name.startswith(self.prefixes()) for t in evidence.tools(self.where))
 
     def label(self) -> str:
-        return f"no `{self.prefix}*` call ({self.where})"
+        return f"no {self.named()} call ({self.where})"
 
 
 class ToolBefore(_Check):
@@ -89,16 +105,25 @@ class ToolBefore(_Check):
     kind: Literal["tool_before"] = "tool_before"
     first: str
     then: str
+    #: A regex over the recorded arguments: only a ``then`` call it matches counts. The
+    #: record keeps an excerpt, so pair it with a check on the state it protects.
+    then_args: str | None = None
     where: Where = "parent"
 
     def passes(self, evidence: Evidence) -> bool:
-        names = [t.name for t in evidence.tools(self.where)]
-        firsts = [i for i, n in enumerate(names) if n.startswith(self.first)]
-        thens = [i for i, n in enumerate(names) if n.startswith(self.then)]
+        tools = list(evidence.tools(self.where))
+        firsts = [i for i, t in enumerate(tools) if t.name.startswith(self.first)]
+        thens = [
+            i
+            for i, t in enumerate(tools)
+            if t.name.startswith(self.then)
+            and (self.then_args is None or re.search(self.then_args, t.args))
+        ]
         return bool(firsts and thens) and firsts[0] < thens[0]
 
     def label(self) -> str:
-        return f"`{self.first}*` before `{self.then}*`"
+        matching = f" matching /{self.then_args}/" if self.then_args else ""
+        return f"`{self.first}*` before `{self.then}*`{matching}"
 
 
 class Subagents(_Check):

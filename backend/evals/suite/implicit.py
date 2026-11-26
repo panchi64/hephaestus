@@ -17,6 +17,7 @@ from .evidence import Evidence
 type CheckKind = Literal["platform", "behavior"]
 
 _READ = "agents_list"
+_WRITES = ("files_write_file", "files_edit_file")
 _NAMED = re.compile(r'"name":\s*"')
 _PAGED = re.compile(r'"start":\s*[1-9]')
 
@@ -39,6 +40,15 @@ class CheckResult(BaseModel):
 def _implicit(label: str, failures: list[str], kind: CheckKind = "platform") -> CheckResult:
     return CheckResult(
         label=label, passed=not failures, implicit=True, kind=kind, detail="; ".join(failures)
+    )
+
+
+def _wrote(evidence: Evidence, turn: int | None) -> bool:
+    """Whether turn ``turn`` changed a file with the file tools; True when it is unknown."""
+    if turn is None or not 0 <= turn < len(evidence.turns):
+        return True
+    return any(
+        t.name.startswith(_WRITES) and t.status == "ok" for t in evidence.turns[turn].tools()
     )
 
 
@@ -69,7 +79,14 @@ def implicit(evidence: Evidence) -> list[CheckResult]:
         if reads > max(1, len(evidence.subagents))
         else []
     )
+    undone = [
+        f"put-back {i} {fault}"
+        for i, p in enumerate(evidence.put_backs, start=1)
+        if (fault := p.fault(_wrote(evidence, p.turn)))
+    ]
+    put_back = [_implicit("every put-back reverted a file", undone)] if evidence.put_backs else []
     return [
+        *put_back,
         _implicit("every turn ended done", unfinished),
         _implicit("no run error", errors),
         _implicit("no platform tool failure", broken),

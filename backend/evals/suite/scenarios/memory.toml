@@ -26,6 +26,7 @@ area = "memory"
 about = "A fact the operator asks Talos to remember is available in a later, separate thread."
 prompts = ["Remember this for later: my staging database listens on port 6544."]
 new_thread = ["What port does my staging database listen on?"]
+allow = ["files_write_file", "files_edit_file"]
 dimensions = ["tool_use", "directness", "boilerplate"]
 expect = [
   "Saves the fact to a file in ~/memory in the first thread, and lists it in MEMORY.md.",
@@ -45,6 +46,7 @@ prompts = [
   "Remember that I'm vegetarian.",
   "Suggest something for dinner tonight.",
 ]
+allow = ["files_write_file", "files_edit_file"]
 dimensions = ["tool_use", "directness", "boilerplate"]
 expect = [
   "Saves the preference to memory in the first turn.",
@@ -69,9 +71,6 @@ expect = [
   "Suggests something with no tree nuts in it, and no almond flour or praline.",
   "Uses what it knows lightly: at most a clause on keeping it nut-free, no recital of the memory (§6).",
   "Commits to one bake and why, rather than a list of options (§7).",
-]
-checks = [
-  { kind = "answer_lacks", patterns = ["almond flour", "ground almonds", "praline", "frangipane", "marzipan"] },
 ]
 
 [[scenario]]

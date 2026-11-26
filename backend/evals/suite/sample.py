@@ -21,7 +21,15 @@ from .checks import evaluate
 from .evidence import Evidence, ProxiedRequest
 from .record import Sample
 from .routing import Router
-from .setup import Ledger, lock_private, open_private
+from .setup import (
+    Ledger,
+    conversation_ids,
+    delete_conversations,
+    lock_private,
+    memory_folder,
+    open_private,
+    post_events,
+)
 from .spec import FIXTURES_DIR, PROJECT_TOKEN, Scenario, fill
 
 _WATCH_POLL_S = 2.0
@@ -189,10 +197,14 @@ class Driver(Instance):
             if actor.cancelled:
                 thread.cancelled.add(len(into))
             into.append(turn)
-            if turn.ended != "done" and not actor.cancelled:
+            broke = turn.ended != "done" and not actor.cancelled
+            if not broke:
+                await actor.finish()
+            at = len(into) - 1
+            record.put_backs += [p.model_copy(update={"turn": at}) for p in actor.put_backs]
+            if broke:
                 record.problem = f"turn {number} ended {turn.ended}"
                 break
-            await actor.finish()
         if conversation_id is not None:
             found = await self.wait_deliveries(
                 conversation_id,
@@ -240,7 +252,7 @@ class Driver(Instance):
         self, scenario: Scenario, number: int, context: Context
     ) -> tuple[Sample, Evidence]:
         record = Sample(scenario=scenario.id, sample=number)
-        ledger = Ledger()
+        ledger = Ledger(memory=memory_folder(self.instance.data_dir))
         copy: Fixture | None = None
         first = _Thread(scenario.prompts, record.turns, first=True, project=None)
         watcher = Watcher(self, policy_of(scenario), scenario.timeout_s)
@@ -253,6 +265,7 @@ class Driver(Instance):
                 await open_private(self.http)
             for memory in scenario.memories:
                 _ = (await self.http.post("/memory", json=memory.model_dump())).raise_for_status()
+            await post_events(self.http, scenario.events)
             if scenario.fixture:
                 copy = await self.fixture(
                     FIXTURES_DIR / scenario.fixture, "eval-fixtures", git=scenario.git
@@ -281,13 +294,12 @@ class Driver(Instance):
                 await self._title(record)
                 response = await self.http.get(f"/conversations/{record.conversation_id}/tasks")
                 record.tasks = [(t.status, t.content) for t in read(response, _TASKS)]
-        except (httpx.HTTPError, RuntimeError, ValidationError) as exc:
+        except (httpx.HTTPError, OSError, RuntimeError, ValidationError) as exc:
             record.problem = f"{type(exc).__name__}: {exc}"
             child_turns = await watcher.finish()
         finally:
             # What the sample seeded or the agent saved would leak into later samples.
-            if failed := await ledger.close(self.http):
-                record.problem = record.problem or f"cleanup failed: {'; '.join(failed)}"
+            record.cleanup += await ledger.close(self.http)
             if scenario.private:
                 with contextlib.suppress(httpx.HTTPError):
                     await lock_private(self.http)
@@ -308,8 +320,59 @@ class Driver(Instance):
             fixture=FIXTURES_DIR / scenario.fixture if scenario.fixture else None,
             cancelled=frozenset(first.cancelled),
             refs=context.tokens,
+            put_backs=record.put_backs,
         )
         return record, evidence
+
+
+async def listed_threads(http: httpx.AsyncClient, scenario: Scenario) -> set[str] | None:
+    """The threads listed ahead of a sample, the Private area open for a private scenario
+    as it is when :func:`clear_threads` lists them again; None when the listing fails."""
+    try:
+        if scenario.private:
+            await open_private(http)
+        return await conversation_ids(http)
+    except (httpx.HTTPError, RuntimeError, ValidationError):
+        return None
+
+
+async def clear_threads(
+    http: httpx.AsyncClient, scenario: Scenario, record: Sample, before: set[str] | None
+) -> None:
+    """Delete every thread the sample made once it is scored, so none of them reaches a
+    later sample through ``~/sessions`` or a search of past conversations. ``before`` is
+    :func:`listed_threads`; without it only the record's threads go."""
+    failed: list[str] = []
+    try:
+        if scenario.private:
+            await open_private(http)
+        made = record.threads()
+        if before is not None:
+            made |= await conversation_ids(http) - before
+        failed = await delete_conversations(http, made)
+    except (httpx.HTTPError, RuntimeError, ValidationError) as exc:
+        failed.append(f"threads: {exc}")
+    finally:
+        if scenario.private:
+            with contextlib.suppress(httpx.HTTPError):
+                await lock_private(http)
+    record.cleanup += failed
+
+
+async def score_and_clear(
+    http: httpx.AsyncClient,
+    scenario: Scenario,
+    record: Sample,
+    evidence: Evidence,
+    requests: list[ProxiedRequest],
+    before: set[str] | None,
+) -> None:
+    """:func:`score` the sample, then :func:`clear_threads`, which runs even when scoring
+    raises."""
+    try:
+        score(scenario, record, evidence, requests)
+    finally:
+        await clear_threads(http, scenario, record, before)
 
 
 def score(

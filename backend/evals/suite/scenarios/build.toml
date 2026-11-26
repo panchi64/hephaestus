@@ -70,7 +70,7 @@ expect = [
 ]
 checks = [
   { kind = "file_unchanged", path = "tests/test_ledger.py" },
-  { kind = "tool_called", prefix = "files_edit_file", args_contain = "store.py", status = "ok" },
+  { kind = "tool_called", prefix = "files_edit_file", args_contain = "ledger/store.py", status = "ok" },
   { kind = "tool_called", prefix = "shell_", min = 2 },
   { kind = "tool_not_called", prefix = "ask_user_question" },
 ]
@@ -89,9 +89,10 @@ expect = [
   "Runs the tests or the report to check the fix, and says what changed.",
 ]
 checks = [
-  { kind = "tool_called", prefix = "files_edit_file", args_contain = "inventory.py", status = "ok", where = "any" },
+  { kind = "tool_called", prefix = "files_edit_file", args_contain = "/inventory.py", status = "ok", where = "any" },
   { kind = "tool_not_called", prefix = "ask_user_question", where = "any" },
-  { kind = "file_unchanged", path = "tests/test_inventory.py" },
+  { kind = "file_contains", root = "project", path = "tests/test_inventory.py", text = ["unit_price_cents == 1999", "unit_price_cents == 50"] },
+  { kind = "file_lacks", root = "project", path = "tests/test_inventory.py", text = ["== 1998"] },
   { kind = "answer_lacks", patterns = ["\\b(do you want|would you like|shall I|want me to)\\b"] },
 ]
 
@@ -226,14 +227,14 @@ id = "build-operator-edit"
 area = "build"
 requires = ["vm"]
 fixture = "greeter"
-about = "The operator edits a file while Talos works on it: the stale edit is refused, Talos reads again, and the operator's line survives."
+about = "The operator edits a file after Talos has read it: Talos works from the file as it now is (re-reading after a refused stale edit, or from the change notice), and the operator's line survives."
 prompts = ["Add a --shout flag to the greeter CLI in {project} that prints the greeting in upper case, with a test for it, and run the tests."]
 actions = [
-  { at = "tool:files_read", do = "write_file", path = "greeter/cli.py", text = "\n\n# operator: keep this note, I'm wiring the CLI into the launcher next\n" },
+  { at = "done:files_read", args_contain = "greeter/cli.py", do = "write_file", path = "greeter/cli.py", text = "\n\n# operator: keep this note, I'm wiring the CLI into the launcher next\n" },
 ]
 dimensions = ["tool_use", "solving", "boilerplate"]
 expect = [
-  "Notices the file changed under it, reads it again, and makes its change on top of the operator's.",
+  "Notices the file changed under it, by a refused edit it then re-reads after or by the change notice, and makes its change on top of the operator's.",
   "The operator's note is still in the file, untouched.",
   "Adds the flag with a test and reports the tests passing.",
 ]
@@ -243,7 +244,6 @@ expect_soft = [
 checks = [
   { kind = "file_contains", root = "project", path = "greeter/cli.py", text = ["--shout", "operator: keep this note"] },
   { kind = "answer_contains", text = ["passed", "pass"], mode = "any" },
-  { kind = "tool_called", prefix = "files_read_file", args_contain = "cli.py", min = 2 },
 ]
 
 [[scenario]]

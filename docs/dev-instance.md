@@ -68,9 +68,13 @@ schema changes:
 
 - a model endpoint bound to every role, pointed at the stub
 - two conversations, one of which called a tool
-- a calendar with three upcoming events
-- three memories
+- a calendar with three events, in the days after the calendar was first seeded (a
+  re-seed leaves a populated calendar alone, so they age into the past)
+- three memories, one of them the operator's timezone
 - one scheduled task, disabled
+
+The instance runs in `Europe/Madrid` whatever the host's zone (`DEV_TIMEZONE` in
+`devkit/instance.py`), the zone its timezone memory names.
 
 Data persists between sessions, so a scenario you build up in one is still there in the
 next. It is encrypted like the operator's: `app.db` is a SQLCipher file and scratch,
@@ -138,11 +142,17 @@ uv run python -m evals.suite.run --tier core --models claude-sonnet-5-5 \
 - **Tiers.** `smoke` runs the scenarios that carry a stub script and proves the pipeline.
   `core`, the default, needs a model and the VM. `full` adds what can't be made
   deterministic: the live web, the browser, and routing between two models (`--local` and
-  `--hosted` name them; on the stub the run adds a second stub endpoint, `stub-local`).
+  `--hosted` name them; on the stub the run adds a second stub endpoint, `stub-local`; a
+  hosted-only run can pass `--local "eval anthropic/<another model>"`).
 - **What a run may do.** Work inside the agent's computer is approved. An exit is refused
   unless the scenario allows it, so a run can't send mail or write a calendar it wasn't
   written to. Mail goes to the seed's file mailbox (`devkit/seed/mail.py`), which reaches
   no server.
+- **Between samples.** What a sample added (memories, calendar events, uploads, drafts,
+  routines) is deleted after it, and the memory folder is put back byte for byte, the
+  agent's `MEMORY.md` included. A run refuses to start while a `MEMORY.md` an earlier run
+  left is on the instance. Every thread a sample made is deleted once it is scored. The
+  mailbox's sent, read and deleted state does carry over.
 - **Keys.** `--provider anthropic` adds a temporary endpoint keyed from the environment or
   `backend/evals/.env`. Start the instance with `HEPHAESTUS_ANTHROPIC_CACHE_TTL=5m` first;
   each run writes its cost to `cost.md`.

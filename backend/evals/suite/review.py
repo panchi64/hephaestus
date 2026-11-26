@@ -206,7 +206,8 @@ def render_review(review: Review, measured: Agreement) -> str:
         "# Review",
         "",
         f"- reviewer: {review.reviewer}",
-        f"- score agreement: {measured.rate:.0%} of {measured.scores} dimension scores unchanged",
+        f"- score agreement: {measured.scores - measured.changed} of {measured.scores} "
+        + f"dimension scores unchanged ({measured.changed} changed)",
         f"- expect items flipped: {measured.expect_flips} of {measured.expect_items}",
         f"- issues: {measured.issues_corrected} corrections to {measured.issues_first} filed",
         f"- lint rulings replaced: {len(review.lint)}",

@@ -1,16 +1,39 @@
 """What a sample puts around its turns and takes away again: the rows it or the agent
-created, and the Private area held open for a private scenario."""
+created, the memory folder as it was, the calendar events it needs, and the Private area
+held open for a private scenario."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import httpx
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
+
+from devkit.instance import DEV_TIMEZONE
+from services.home.within import exists_within
+from services.memory_files import INDEX
+
+from .folder import Saved, is_real_dir, restore, snapshot
+from .spec import Event
 
 #: The dev instance's Private-area PIN for eval runs. The instance is disposable and local.
 EVAL_PIN = "271828"
 _NOT_FOUND = 404
+
+
+def memory_folder(data_dir: Path) -> Path:
+    """The instance's memory folder on the host, ``~/memory`` to the agent."""
+    return data_dir / "volume" / "memory"
+
+
+def stray_index(data_dir: Path) -> Path | None:
+    """The agent's ``MEMORY.md``, or a link in its place, when the instance holds one. The
+    seed writes none, so one found before a run was left by an earlier run."""
+    folder = memory_folder(data_dir)
+    return folder / INDEX if is_real_dir(folder) and exists_within(folder, INDEX) else None
 
 
 class _Row(BaseModel):
@@ -40,6 +63,8 @@ _KINDS = (
     _Kind("skill drafts", "/skills/drafts"),
     _Kind("routine drafts", "/tasks/drafts"),
     _Kind("routines", "/tasks"),
+    _Kind("plugin drafts", "/plugins/drafts"),
+    _Kind("agent drafts", "/agents/drafts"),
 )
 
 
@@ -56,11 +81,21 @@ async def _keys(http: httpx.AsyncClient, kind: _Kind) -> set[str] | None:
 
 @dataclass(slots=True)
 class Ledger:
-    """What existed before a sample, so only what it added is removed after it."""
+    """What existed before a sample, so only what it added is removed after it.
 
+    ``memory`` is the instance's memory folder: its files, the agent's ``MEMORY.md`` among
+    them, are put back byte for byte, whatever wrote them."""
+
+    memory: Path | None = None
     before: dict[str, set[str]] = field(default_factory=dict)
+    #: None until the folder has been read, so a failed read never empties it on close.
+    files: dict[str, Saved] | None = None
 
     async def open(self, http: httpx.AsyncClient) -> None:
+        if self.memory is not None:
+            if self.memory.is_symlink():
+                raise OSError(f"{self.memory} is a link, which is not followed")
+            self.files = snapshot(self.memory) if is_real_dir(self.memory) else {}
         for kind in _KINDS:
             if (keys := await _keys(http, kind)) is not None:
                 self.before[kind.path] = keys
@@ -80,7 +115,89 @@ class Ledger:
                         failed.append(f"{kind.label} {key}: {response.status_code}")
             except (httpx.HTTPError, ValidationError) as exc:
                 failed.append(f"{kind.label}: {exc}")
+        try:
+            self._restore_memory()
+        except OSError as exc:
+            failed.append(f"memory folder: {exc}")
         return failed
+
+    def _restore_memory(self) -> None:
+        if self.memory is None or self.files is None:
+            return
+        if not is_real_dir(self.memory):
+            if self.memory.is_symlink():
+                raise OSError(f"{self.memory} is a link, which is not followed")
+            return
+        restore(self.memory, self.files)
+
+
+class _Calendar(BaseModel):
+    id: str
+    read_only: bool = Field(default=False, alias="readOnly")
+
+
+class _Calendars(BaseModel):
+    items: list[_Calendar]
+
+
+async def post_events(
+    http: httpx.AsyncClient, events: list[Event], now: datetime | None = None
+) -> None:
+    """Put a scenario's events on the first writable calendar, each ``days`` after ``now``
+    in the instance's zone, the zone its platform clock runs in."""
+    if not events:
+        return
+    zone = ZoneInfo(DEV_TIMEZONE)
+    today = (now or datetime.now(zone)).astimezone(zone)
+    response = await http.get("/calendar/calendars")
+    _ = response.raise_for_status()
+    calendars = _Calendars.model_validate_json(response.content).items
+    writable = next((c.id for c in calendars if not c.read_only), None)
+    if writable is None:
+        raise RuntimeError("the instance has no writable calendar; reseed it")
+    for event in events:
+        start = (today + timedelta(days=event.days)).replace(
+            hour=event.hour, minute=0, second=0, microsecond=0
+        )
+        body = {
+            "calendar_id": writable,
+            "title": event.title,
+            "start": start.isoformat(),
+            "end": (start + timedelta(minutes=event.minutes)).isoformat(),
+            "timezone": DEV_TIMEZONE,
+        }
+        _ = (await http.post("/calendar/events", json=body)).raise_for_status()
+
+
+class _Conversation(BaseModel):
+    id: str
+
+
+_CONVERSATIONS: TypeAdapter[list[_Conversation]] = TypeAdapter(list[_Conversation])
+
+
+async def conversation_ids(http: httpx.AsyncClient) -> set[str]:
+    """Every listed thread: a sub-agent's or a locked private one may not be among them."""
+    response = await http.get("/conversations")
+    _ = response.raise_for_status()
+    return {c.id for c in _CONVERSATIONS.validate_json(response.content)}
+
+
+async def delete_conversations(http: httpx.AsyncClient, ids: set[str]) -> list[str]:
+    """Delete each thread, its branch with it; returns what couldn't be, instead of raising.
+    One already gone, with the parent that held it, is not a failure."""
+    failed: list[str] = []
+    for conversation_id in sorted(ids):
+        try:
+            response = await http.delete(
+                f"/conversations/{conversation_id}", params={"discardBranch": "true"}
+            )
+        except httpx.HTTPError as exc:
+            failed.append(f"thread {conversation_id}: {exc}")
+            continue
+        if response.is_error and response.status_code != _NOT_FOUND:
+            failed.append(f"thread {conversation_id}: {response.status_code}")
+    return failed
 
 
 class _PrivateStatus(BaseModel):

@@ -13,9 +13,10 @@ from typing import ClassVar
 
 import pytest
 
+from core.timezone import local_zone_key
 from devkit import live, ports
 from devkit.cli import status_payload
-from devkit.instance import DevInstance, claimed_slots, resolve
+from devkit.instance import DEV_TIMEZONE, DevInstance, claimed_slots, resolve
 
 from ._json import arr, obj, parse_json
 
@@ -132,6 +133,16 @@ def test_the_environment_isolates_every_piece_of_state(tmp_path: Path):
     assert env["HEPHAESTUS_WORKTREES_DIR"].startswith(root)
     assert root in env["HEPHAESTUS_DB_URL"]
     assert env["HEPHAESTUS_OFFLINE_CHECK_ENABLED"] == "false"
+
+
+def test_the_instance_runs_in_the_zone_its_memory_names_whatever_the_host_says(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("TZ", "America/Puerto_Rico")
+    env = resolve(root=tmp_path, name="alpha").env()
+    assert env["TZ"] == DEV_TIMEZONE
+    monkeypatch.setenv("TZ", env["TZ"])
+    assert local_zone_key() == DEV_TIMEZONE
 
 
 def test_the_cors_origins_are_json_the_settings_layer_can_parse(tmp_path: Path):

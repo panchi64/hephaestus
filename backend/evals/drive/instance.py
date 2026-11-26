@@ -13,6 +13,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Seque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -65,6 +66,11 @@ HOSTED = {
         provider="anthropic", base_url="https://api.anthropic.com", key="ANTHROPIC_API_KEY"
     )
 }
+
+
+def temporary_name(hosted: Hosted, label: str = "eval") -> str:
+    """The name of the endpoint a session adds for ``hosted``."""
+    return f"{label} {hosted.provider}"
 
 
 class _Memory(BaseModel):
@@ -207,7 +213,7 @@ class Instance:
 
     async def add_endpoint(self, hosted: Hosted, api_key: str, *, label: str = "eval") -> Endpoint:
         body = {
-            "name": f"{label} {hosted.provider}",
+            "name": temporary_name(hosted, label),
             "provider": hosted.provider,
             "base_url": hosted.base_url,
             "api_key": api_key,
@@ -444,45 +450,54 @@ async def session(
     work-summary idle window is set to its maximum, so the sweep spends nothing on the
     model under test: summaries are evaluated separately. On the way out every endpoint is
     pointed back, each role in ``restore`` rebound as it was (or unbound), the temporary
-    endpoint deleted and the idle window restored."""
+    endpoint deleted and the idle window restored. Each of those steps runs whatever
+    happened to the one before; a failed one is printed rather than raised, so it can't
+    hide the block's own error."""
     original = await driver.bindings()
     if not hosted and ("main" not in original or not original["main"].endpoint_ids):
         raise NoMainBinding("The instance has no main binding to run on.")
     idle_before = await driver.idle_minutes()
-    if hosted and api_key:
-        endpoint = await driver.add_endpoint(hosted, api_key, label=label)
-        temporary = True
-    else:
-        endpoint = await driver.endpoint(original["main"].endpoint_ids[0])
-        temporary = False
-    window = TokenWindow(tokens_per_minute or sys.maxsize)
-    targets = [endpoint]
-    for endpoint_id in also:
-        if endpoint_id not in {e.id for e in targets}:
-            targets.append(await driver.endpoint(endpoint_id))
-    proxies = {e.id: RecordingProxy(e.base_url, tag=e.name or e.id, window=window) for e in targets}
-    stub = urlparse(endpoint.base_url).port == driver.instance.stub_port
+    added: Endpoint | None = None
+    proxies: dict[str, RecordingProxy] = {}
     pointed: list[Endpoint] = []
     try:
+        if hosted and api_key:
+            endpoint = added = await driver.add_endpoint(hosted, api_key, label=label)
+        else:
+            endpoint = await driver.endpoint(original["main"].endpoint_ids[0])
+        window = TokenWindow(tokens_per_minute or sys.maxsize)
+        targets = [endpoint]
+        for endpoint_id in also:
+            if endpoint_id not in {e.id for e in targets}:
+                targets.append(await driver.endpoint(endpoint_id))
+        stub = urlparse(endpoint.base_url).port == driver.instance.stub_port
         for target in targets:
-            await proxies[target.id].start()
-            await driver.point(target.id, proxies[target.id].base_url)
+            proxy = RecordingProxy(target.base_url, tag=target.name or target.id, window=window)
+            proxies[target.id] = proxy
+            await proxy.start()
+            await driver.point(target.id, proxy.base_url)
             # The temporary endpoint is deleted on the way out, so it is never pointed back.
-            if not (temporary and target.id == endpoint.id):
+            if target is not added:
                 pointed.append(target)
         _ = await driver.idle_minutes(WORK_SUMMARY_IDLE_MINUTES_MAX)
-        yield Session(endpoint, temporary, stub, original, proxies, window)
+        yield Session(endpoint, added is not None, stub, original, proxies, window)
     finally:
-        for target in pointed:
-            await driver.point(target.id, target.base_url)
-        for proxy in proxies.values():
-            await proxy.stop()
+        steps: list[tuple[str, Callable[[], Awaitable[object]]]] = [
+            (f"point {t.name or t.id} back", partial(driver.point, t.id, t.base_url))
+            for t in pointed
+        ]
+        steps += [(f"stop the proxy for {key}", p.stop) for key, p in proxies.items()]
         for role in restore:
             was = original.get(role)
             # An implicit binding is the backend's default; rebinding it would pin it.
             if was is None or was.implicit:
                 was = Binding(endpoint_ids=[])
-            await driver.bind(role, was)
-        if temporary:
-            await driver.remove_endpoint(endpoint.id)
-        _ = await driver.idle_minutes(idle_before)
+            steps.append((f"rebind {role}", partial(driver.bind, role, was)))
+        if added is not None:
+            steps.append((f"remove {added.name}", partial(driver.remove_endpoint, added.id)))
+        steps.append(("restore the idle window", partial(driver.idle_minutes, idle_before)))
+        for what, step in steps:
+            try:
+                _ = await step()
+            except (httpx.HTTPError, OSError) as exc:
+                print(f"Could not {what}: {exc}", file=sys.stderr)

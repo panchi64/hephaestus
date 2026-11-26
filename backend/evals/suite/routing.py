@@ -45,6 +45,12 @@ def split_ref(ref: str) -> tuple[str, str]:
     return name, model
 
 
+def deferred(ref: str, temporary: str | None) -> bool:
+    """Whether ``ref`` names ``temporary``, the endpoint a session adds: it can only be
+    resolved once the session is open."""
+    return temporary is not None and split_ref(ref)[0] == temporary
+
+
 @dataclass(slots=True)
 class Router:
     """Applies routing to the instance and puts the run's own back after each scenario."""

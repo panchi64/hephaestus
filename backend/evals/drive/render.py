@@ -16,6 +16,8 @@ def tool_line(tool: Tool) -> str:
     mark = {"ok": "ok", "failed": "FAILED", "running": "no result"}[tool.status]
     if tool.platform:
         mark += ", platform fault"
+    if tool.step and not tool.nested:
+        mark += f" · step {tool.step}"
     lines = [f"{indent}- **tool** `{tool.name}` ({mark})"]
     if tool.narration:
         lines.append(f"{indent}  - narration: {tool.narration}")

@@ -12,7 +12,7 @@ from evals.drive.timeline import SubagentRecord, Text, Turn
 from evals.drive.usage import Kind, Usage, total
 
 from .dimensions import Dimension, graded
-from .evidence import ProxiedRequest
+from .evidence import ProxiedRequest, PutBack
 from .implicit import CheckResult
 from .lint import Rule, lint_reply
 
@@ -43,14 +43,26 @@ class Sample(_Model):
     tasks: list[tuple[str, str]] = Field(default_factory=list)
     #: The actions that fired during or between turns, in order, as one line each.
     actions: list[str] = Field(default_factory=list)
+    put_backs: list[PutBack] = Field(default_factory=list)
     requests: list[ProxiedRequest] = Field(default_factory=list)
     checks: list[CheckResult] = Field(default_factory=list)
     #: Why the sample is incomplete, when it is.
     problem: str | None = None
+    #: What couldn't be taken away after the sample; a risk to later samples, not this one.
+    cleanup: list[str] = Field(default_factory=list)
     usage: dict[Kind, Usage] = Field(default_factory=dict)
 
     def failed_checks(self) -> list[CheckResult]:
         return [c for c in self.checks if not c.passed]
+
+    def threads(self) -> set[str]:
+        """Every thread the sample is known to have made: its own two and its agents'."""
+        ids = [
+            self.conversation_id,
+            self.later_conversation_id,
+            *(a.conversation_id for a in self.subagents),
+        ]
+        return {i for i in ids if i}
 
     def talos_turns(self) -> list[Turn]:
         return [*self.turns, *self.later]

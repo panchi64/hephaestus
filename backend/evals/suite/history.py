@@ -102,8 +102,8 @@ def _num(value: float | None) -> str:
     return "–" if value is None else f"{value:.0f}"
 
 
-def _pct(value: float | None) -> str:
-    return "–" if value is None else f"{value:.0%}"
+def _pct(value: float | None, digits: int = 0) -> str:
+    return "–" if value is None else f"{value:.{digits}%}"
 
 
 def render_history(history: History) -> str:
@@ -121,7 +121,7 @@ def render_history(history: History) -> str:
         for row in (r for r in history.rows if r.measured == measured):
             cells = [row.started, row.run, row.model, row.arm, f"`{row.fingerprint}`"]
             cells += [_num(row.function), _num(row.voice), _pct(row.stability)]
-            cells += [str(row.violations), str(row.void), _pct(row.agreement)]
+            cells += [str(row.violations), str(row.void), _pct(row.agreement, digits=1)]
             cells.append("–" if row.cost_usd is None else f"${row.cost_usd:.2f}")
             out.append(f"| {' | '.join(cells)} |")
         out.append("")

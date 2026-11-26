@@ -25,11 +25,12 @@ import uvicorn
 from pydantic import JsonValue
 
 from devkit import ports
-from devkit.instance import DevInstance
+from devkit.instance import DEV_TIMEZONE, DevInstance
 from devkit.seed import registry, seed_version
 from devkit.seed.base import ENDPOINT_NAME, ROLES, seed_model
 from devkit.seed.surfaces import seed_calendar, seed_memory, seed_tasks
 from devkit.stub import create_stub
+from evals.suite.spec import load_scenarios
 
 from ._helpers import client_app
 from ._json import json_body, json_list, n, obj
@@ -118,8 +119,14 @@ async def test_every_surface_fixture_populates_and_then_leaves_itself_alone(
         # each time would turn a bump into a slowly growing pile.
         assert "already populated" in await populate(seeding)
 
-    assert len(registry.rows(await seeding.client.get("/calendar/events"))) == 3
-    assert len(registry.rows(await seeding.client.get("/memory"))) == 3
+    events = registry.rows(await seeding.client.get("/calendar/events"))
+    assert len(events) == 3
+    # Scenarios post their own events; a seeded one of the same title would list twice.
+    scenario_titles = {e.title for s in load_scenarios() for e in s.events}
+    assert not {str(e["title"]) for e in events} & scenario_titles
+    memories = registry.rows(await seeding.client.get("/memory"))
+    assert len(memories) == 3
+    assert any(DEV_TIMEZONE in str(m["content"]) for m in memories)
 
 
 async def test_a_seeded_task_never_fires_on_its_own(seeding: registry.SeedContext):

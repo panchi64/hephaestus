@@ -4,16 +4,19 @@ a project file under the agent, put a finished turn back."""
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
+from typing import ClassVar
 
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from evals.drive.client import Queued
 from evals.drive.instance import Instance, read
-from runs.events.tools import ToolStarted
+from runs.events.tools import ToolCompleted, ToolStarted
 from runs.events.union import EventBody
 
+from .evidence import PutBack, Skipped
 from .spec import Action
 
 _AFTER = "after_turn"
@@ -26,6 +29,17 @@ class _Message(BaseModel):
 
 class _Thread(BaseModel):
     messages: list[_Message]
+
+
+class _SkippedIn(Skipped):
+    """A skip as the route sends it, ``projectId`` and any later field ignored."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="ignore", frozen=True)
+
+
+class _PutBackOut(BaseModel):
+    reverted: int
+    skipped: list[_SkippedIn]
 
 
 class Actor:
@@ -46,8 +60,10 @@ class Actor:
         self._project: Path | None = project
         self._log: list[str] = log
         self._timers: list[asyncio.Task[None]] = []
+        self._args: dict[str, str] = {}
         self.run_id: str = ""
         self.cancelled: bool = False
+        self.put_backs: list[PutBack] = []
 
     def start(self, run_id: str) -> None:
         self.run_id = run_id
@@ -60,11 +76,19 @@ class Actor:
         await self._fire(action)
 
     async def on_frame(self, body: EventBody) -> None:
-        if not isinstance(body, ToolStarted):
+        if isinstance(body, ToolStarted):
+            self._args[body.tool_call_id] = json.dumps(body.args)
+            trigger = "tool:"
+        elif isinstance(body, ToolCompleted):
+            trigger = "done:"
+        else:
             return
+        args = self._args.get(body.tool_call_id, "")
         for action in list(self._pending):
-            if action.at == "first_tool" or (
-                action.at.startswith("tool:") and body.name.startswith(action.at[5:])
+            if (trigger == "tool:" and action.at == "first_tool") or (
+                action.at.startswith(trigger)
+                and body.name.startswith(action.at.removeprefix(trigger))
+                and (action.args_contain is None or action.args_contain in args)
             ):
                 await self._fire(action)
 
@@ -75,7 +99,7 @@ class Actor:
         # The turn can end between the trigger and the request; that is logged, not fatal.
         try:
             await self._do(action)
-        except (httpx.HTTPError, OSError) as exc:
+        except (httpx.HTTPError, OSError, ValidationError) as exc:
             self._log.append(f"{action.do} at {action.at} failed: {exc}")
 
     async def _do(self, action: Action) -> None:
@@ -101,6 +125,18 @@ class Actor:
 
     async def _put_back(self) -> None:
         """Put back the turn that just ended, named by the operator message that opened it."""
+        try:
+            result = await self._request_put_back()
+        except (httpx.HTTPError, OSError, ValidationError) as exc:
+            self.put_backs.append(PutBack(reverted=0, error=str(exc)))
+            raise
+        skipped = [Skipped(path=s.path, reason=s.reason) for s in result.skipped]
+        self.put_backs.append(PutBack(reverted=result.reverted, skipped=skipped))
+        named = [f"{s.path}: {s.reason}" for s in skipped]
+        note = f"; skipped {'; '.join(named)}" if named else ""
+        self._log.append(f"put the turn back: {result.reverted} files reverted{note}")
+
+    async def _request_put_back(self) -> _PutBackOut:
         path = f"/conversations/{self._conversation_id}"
         thread = read(await self._driver.http.get(path), _Thread)
         prompts = [m.id for m in thread.messages if m.role == "user"]
@@ -109,8 +145,7 @@ class Actor:
         response = await self._driver.http.post(
             f"{path}/turns/put-back", json={"messageId": prompts[-1]}
         )
-        _ = response.raise_for_status()
-        self._log.append("put the turn back")
+        return read(response, _PutBackOut)
 
     def stop(self) -> None:
         for timer in self._timers:
@@ -121,5 +156,5 @@ class Actor:
         for action in self._after:
             try:
                 await self._do(action)
-            except (httpx.HTTPError, OSError) as exc:
+            except (httpx.HTTPError, OSError, ValidationError) as exc:
                 self._log.append(f"{action.do} after the turn failed: {exc}")

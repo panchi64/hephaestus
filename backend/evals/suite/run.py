@@ -18,7 +18,13 @@ adds a temporary hosted endpoint, keyed from the environment or ``evals/.env``.
 ``--hosted`` defaults to the model under test. On the dev stub, a second stub endpoint,
 ``stub-local``, is added for the run and ``--local`` defaults to it. ``--subagent-model``
 binds the ``subagent`` role and ``--choosable`` sets the choosable list for every
-scenario that doesn't set its own; everything is restored at the end.
+scenario that doesn't set its own; everything is restored at the end. Any of these may
+name the ``--provider`` endpoint, ``"eval anthropic/<model>"``, so a hosted-only run can
+route between two of its models.
+
+A run refuses to start while the instance holds a ``~/memory/MEMORY.md`` an earlier run
+left; each sample puts the memory folder back as it found it, and its threads are deleted
+once it is scored.
 
 On the stub only the scenarios that carry ``stub`` replies run. Output lands in
 ``evals/suite/runs/<label>/<letter>/``: ``run.json``, ``transcript.md``, ``cost.md`` and
@@ -32,6 +38,7 @@ import argparse
 import asyncio
 import json
 import random
+import shlex
 import string
 import sys
 import tomllib
@@ -55,6 +62,7 @@ from evals.drive.instance import (
     prompt_fingerprint,
     read,
     session,
+    temporary_name,
     warm,
 )
 from evals.drive.keys import ENV_FILE, provider_key
@@ -66,10 +74,11 @@ from .profile import Applied, available, load_profile
 from .profile import apply as apply_profile
 from .profile import remove as remove_profile
 from .record import BARE, CONTEXT_DIR, RUN_FILE, TRANSCRIPT_FILE, Routing, Run
-from .routing import RefError, Router, split_ref
-from .sample import Context, Driver, score
+from .routing import RefError, Router, deferred, split_ref
+from .sample import Context, Driver, listed_threads, score_and_clear
 from .selection import available as unavailable
 from .selection import manifest, select, skip_reason
+from .setup import stray_index
 from .spec import (
     HOSTED_TOKEN,
     KEY_FILE,
@@ -86,6 +95,7 @@ from .variants import BASE, VARIANTS_DIR, ArmKey, Variant, load_variant, write_a
 
 #: The stub endpoint a stub run adds so routing scenarios have a second model to pick.
 STUB_LOCAL = "stub-local"
+_LABEL = "eval"
 _DEFAULT_TPM = 1_600_000
 
 
@@ -201,17 +211,20 @@ async def _pass(
                 live.proxy.arm(run_dir / CONTEXT_DIR / f"{scenario.id}.json")
             bucket = f"{scenario.id}#{number}"
             live.attribute(bucket)
+            before = await listed_threads(driver.http, scenario)
             record, evidence = await driver.sample(scenario, number, context)
             record.usage = live.take(bucket)
             requests = [
                 ProxiedRequest(endpoint=r.endpoint, model=r.model, tools=r.tools, seen=r.seen)
                 for r in live.take_requests(bucket)
             ]
-            score(scenario, record, evidence, requests)
+            await score_and_clear(driver.http, scenario, record, evidence, requests, before)
             run.samples.append(record)
             _save(run, run_dir, scenarios)
             failed = [c.label for c in record.failed_checks()]
             print(f"    {record.problem or 'ok'}; {len(failed)} checks failed", flush=True)
+            if record.cleanup:
+                print(f"    cleanup failed: {'; '.join(record.cleanup)}", flush=True)
             for label in failed:
                 print(f"      - {label}", flush=True)
     run.peak_tokens_per_minute = live.window.peak
@@ -242,6 +255,13 @@ async def main(argv: list[str]) -> int:
         return 2
     profile_name = profile.name if profile else BARE
     instance = resolve()
+    if (index := stray_index(instance.data_dir)) is not None:
+        print(
+            f"{index} exists: an earlier run left the agent's memory index, and it would "
+            + f"reach every sample's prompt. Delete it (rm {shlex.quote(str(index))}) and "
+            + "start again."
+        )
+        return 2
     selected = select(load_scenarios(), tier=args.tier, only=args.only, areas=args.area)
     if isinstance(selected, str):
         print(selected)
@@ -286,10 +306,15 @@ async def main(argv: list[str]) -> int:
         endpoints = {e.name: e for e in await driver.endpoints()}
         router = Router(driver, endpoints, choosable=choosable, subagent=args.subagent_model)
         referenced = [args.local or "", args.subagent_model, *(c.ref for c in choosable)]
+        temporary = temporary_name(hosted, _LABEL) if hosted else None
         also = [added.id] if added else []
+        later: list[str] = []
         for ref in filter(None, referenced):
             try:
-                also.append(router.endpoint_id(ref)[0])
+                if deferred(ref, temporary):
+                    later.append(ref)
+                else:
+                    also.append(router.endpoint_id(ref)[0])
             except RefError as exc:
                 print(exc)
                 return 2
@@ -299,11 +324,17 @@ async def main(argv: list[str]) -> int:
             hosted=hosted,
             api_key=api_key,
             tokens_per_minute=tpm,
-            label="eval",
+            label=_LABEL,
             also=also,
             restore=("main", "utility", "subagent"),
         ) as live:
             router.endpoints = {e.name: e for e in await driver.endpoints()}
+            for ref in later:
+                try:
+                    _ = router.endpoint_id(ref)
+                except RefError as exc:
+                    print(exc)
+                    return 2
             group_dir.mkdir(parents=True)
             _ = (group_dir / "prompt.md").write_text(f"`{fingerprint}`\n\n{prompt}\n")
             key = {

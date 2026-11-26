@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import ClassVar, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from evals.drive.checks import Root
 from evals.drive.timeline import SubagentRecord, Tool, Turn
@@ -23,6 +23,41 @@ class ProxiedRequest(BaseModel):
     tools: bool
     #: The trial probes this request carried (`evals/suite/variants.py`).
     seen: tuple[str, ...] = ()
+
+
+#: A skip's path when the put-back left a whole project as it was.
+WHOLE_PROJECT = "*"
+
+
+class Skipped(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+    path: str
+    reason: str
+
+
+class PutBack(BaseModel):
+    """What one ``put_back`` action got from the instance."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+    reverted: int
+    #: Each file, or whole project, left as it was, with why.
+    skipped: list[Skipped] = Field(default_factory=list)
+    #: Why the request itself failed, when it did.
+    error: str | None = None
+    #: Index into the sample's first-thread turns of the turn it put back.
+    turn: int | None = None
+
+    def fault(self, wrote: bool) -> str | None:
+        """Why this put-back didn't do its job, or None when it did. ``wrote`` is whether
+        the turn changed a file with the file tools: with nothing written there is nothing
+        to revert."""
+        if self.error:
+            return f"failed: {self.error}"
+        if whole := [s.reason for s in self.skipped if s.path == WHOLE_PROJECT]:
+            return f"skipped a whole project: {'; '.join(whole)}"
+        return "reverted nothing" if self.reverted == 0 and wrote else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,6 +81,7 @@ class Evidence:
     cancelled: frozenset[int] = frozenset()
     #: ``{local}`` and ``{hosted}`` as ``<endpoint name>/<model>``.
     refs: Mapping[str, str] = field(default_factory=dict[str, str])
+    put_backs: list[PutBack] = field(default_factory=list)
 
     @property
     def answer(self) -> str:

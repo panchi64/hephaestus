@@ -38,6 +38,10 @@ ROOT = Path("~/.hephaestus/dev").expanduser()
 #: because it holds the vault passphrase.
 STATE_FILE = "instance.json"
 
+#: The zone every dev instance runs in, whatever the host's clock says. The seeded
+#: timezone memory names it too, so the prompt's zone and the operator's agree.
+DEV_TIMEZONE = "Europe/Madrid"
+
 
 class _SlotRecord(BaseModel):
     slot: int
@@ -155,6 +159,7 @@ class DevInstance:
             "HEPHAESTUS_MAIL_FIXTURE": "true",
             # The file a harness trial writes each arm's prompt rewrites to (`agent/variant.py`).
             "HEPHAESTUS_PROMPT_VARIANT": str(self.prompt_variant_file),
+            "TZ": DEV_TIMEZONE,
         }
 
     @property

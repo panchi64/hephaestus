@@ -10,27 +10,37 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
-from evals.drive.timeline import Text, Turn
+from devkit.instance import DevInstance
+from evals.drive.client import DevClient
+from evals.drive.instance import HOSTED, Endpoint, Instance, temporary_name
+from evals.drive.timeline import Text, Tool, Turn
 from evals.suite import issues
 from evals.suite.backlog import Backlog
 from evals.suite.check import problems
+from evals.suite.checks import Check, ToolCalled
 from evals.suite.dimensions import ALWAYS, AUTO, DIMENSIONS
 from evals.suite.document import render
+from evals.suite.evidence import Evidence
 from evals.suite.grades import DimensionScore, Grades, Issue
 from evals.suite.implicit import CheckResult
 from evals.suite.issues import Found, merge_backlog, render_backlog
 from evals.suite.lint import CAPS
 from evals.suite.record import Run, Sample
-from evals.suite.review import Review, apply_review
+from evals.suite.review import Agreement, Review, apply_review, render_review
+from evals.suite.routing import RefError, Router, deferred
 from evals.suite.selection import select, skip_reason
 from evals.suite.spec import (
     AREA_WEIGHTS,
     AREAS,
     FIXTURES_DIR,
+    HOSTED_TOKEN,
+    LOCAL_TOKEN,
     PROJECT_TOKEN,
+    Choice,
     Requirement,
+    Routing,
     Scenario,
     StubReply,
     Tier,
@@ -80,6 +90,79 @@ def test_every_exit_a_scenario_expects_approved_is_one_it_allows() -> None:
         for check in scenario.checks:
             if check.kind == "approval_parked" and check.refused is False:
                 assert check.prefix.startswith(tuple(scenario.allow)), scenario.id
+
+
+#: Writing a pinned memory, or editing one, asks at every level.
+_GUARDED_MEMORY_WRITES = ("files_write_file", "files_edit_file")
+_READS = "files_read_file"
+
+
+def test_every_scenario_that_expects_a_memory_write_allows_the_guarded_one() -> None:
+    """A memory the agent pins asks before it is written; a scenario that wants the write
+    and doesn't allow it refuses the very thing it checks for."""
+    for scenario in load_scenarios():
+        wants_write = [
+            check
+            for check in scenario.checks
+            if check.kind == "tool_called"
+            and any(p.startswith("files_") for p in check.prefixes())
+            and "memory/" in (check.args_contain or "")
+        ]
+        for check in wants_write:
+            assert all(p.startswith(tuple(scenario.allow)) for p in _GUARDED_MEMORY_WRITES), (
+                scenario.id
+            )
+            # A read of ~/memory must not pass for the write the scenario wants.
+            assert not _READS.startswith(check.prefixes()), scenario.id
+
+
+def test_a_call_check_can_name_several_prefixes() -> None:
+    check = TypeAdapter(Check).validate_python(
+        {
+            "kind": "tool_called",
+            "prefix": ["files_write_file", "files_edit_file"],
+            "args_contain": "memory/",
+            "status": "ok",
+        }
+    )
+    assert isinstance(check, ToolCalled)
+
+    def tool(name: str) -> Tool:
+        args = '{"path": "~/memory/MEMORY.md"}'
+        return Tool(tool_call_id=name, name=name, args=args, status="ok")
+
+    def evidence(*names: str) -> Evidence:
+        return Evidence(turns=[Turn(prompt="p", segments=[tool(n) for n in names], ended="done")])
+
+    assert not check.passes(evidence("files_read_file"))
+    assert check.passes(evidence("files_read_file", "files_edit_file"))
+    assert check.passes(evidence("files_write_file"))
+    assert "`files_write_file*` or `files_edit_file*`" in check.label()
+    not_called = TypeAdapter(Check).validate_python(
+        {"kind": "tool_not_called", "prefix": ["mail_send", "calendar_"]}
+    )
+    assert not not_called.passes(evidence("calendar_save"))
+    assert not_called.passes(evidence("files_read_file"))
+    with pytest.raises(ValidationError):
+        _ = TypeAdapter(Check).validate_python({"kind": "tool_not_called", "prefix": []})
+
+
+def test_a_scenarios_events_are_part_of_what_it_measures() -> None:
+    (calendar,) = [s for s in load_scenarios() if s.id == "calendar-read"]
+    titles = {e.title for e in calendar.events}
+    (listed,) = [c for c in calendar.checks if c.kind == "answer_contains"]
+    assert set(listed.text) == titles
+    tomorrow = _scenario(events=[{"title": "Design review", "days": 1, "hour": 10}])
+    later = _scenario(events=[{"title": "Design review", "days": 2, "hour": 10}])
+    assert tomorrow.digest() != later.digest()
+
+
+def test_grading_md_allows_only_behavior_neutral_fixes_in_passing() -> None:
+    text = _GRADING.read_text()
+    assert "Fixing a clear adjacent problem" not in text
+    assert "fixing a clear problem in what it touches" not in text
+    assert text.count("leaves behavior unchanged") >= 2
+    assert "(`(ok · step 3)`)" in text
 
 
 def test_grading_md_defines_every_dimension() -> None:
@@ -140,6 +223,39 @@ def test_a_tier_takes_every_scenario_up_to_it_and_only_names_whatever_tier() -> 
     assert ids(tier="smoke", only=["c"]) == ["c"]
     assert ids(tier="full", areas=["research"]) == ["c"]
     assert ids(only=["nope"]) == "Unknown scenario ids: nope"
+
+
+def test_a_ref_to_the_runs_own_endpoint_waits_for_the_session() -> None:
+    temporary = temporary_name(HOSTED["anthropic"])
+    assert deferred(f"{temporary}/claude-haiku-5-5", temporary)
+    assert not deferred("stub-local/m", temporary)
+    assert not deferred(f"{temporary}/claude-haiku-5-5", None)
+    with pytest.raises(RefError):
+        _ = deferred("no-slash", temporary)
+
+
+async def test_a_routing_scenario_resolves_once_the_runs_endpoint_exists(tmp_path: Path) -> None:
+    routing = Routing(choosable=[Choice(ref=LOCAL_TOKEN), Choice(ref=HOSTED_TOKEN)])
+    temporary = temporary_name(HOSTED["anthropic"])
+    client = DevClient("http://dev")
+    router = Router(Instance(client, DevInstance(name="t", slot=1, root=tmp_path, password="")), {})
+    router.tokens = {LOCAL_TOKEN: "", HOSTED_TOKEN: f"{temporary}/claude-sonnet-5-5"}
+    assert router.resolvable(routing) == "needs --local"
+    router.tokens[LOCAL_TOKEN] = f"{temporary}/claude-haiku-5-5"
+    assert "no endpoint named" in (router.resolvable(routing) or "")
+    endpoint = Endpoint(id="e1", base_url="http://x", provider="anthropic", name=temporary)
+    router.endpoints = {temporary: endpoint}
+    assert router.resolvable(routing) is None
+    await client.aclose()
+
+
+def test_the_review_counts_changed_scores_instead_of_rounding_them_away() -> None:
+    measured = Agreement(
+        scores=801, changed=3, expect_items=10, expect_flips=0, issues_first=4, issues_corrected=1
+    )
+    text = render_review(Review(reviewer="opus"), measured)
+    assert "- score agreement: 798 of 801 dimension scores unchanged (3 changed)" in text
+    assert "100%" not in text
 
 
 def test_a_scenario_is_skipped_for_what_the_instance_lacks() -> None:
