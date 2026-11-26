@@ -172,6 +172,27 @@ async def test_a_listing_is_fenced_once_per_batch(wired: _Wired):
     assert "untrusted" not in s(obj(row)["id"]) + s(obj(row)["received"])
 
 
+async def test_spam_is_listed_only_on_request_flagged_and_fenced_and_still_reads(wired: _Wired):
+    service, account, _transport = wired
+    [view] = await service.list_messages("operator", account_id=account.id)
+    await service.cache.apply_triage(view.id, summary="", urgency="low", tags=[], spam=True)
+
+    plain = await _call(mail_toolset(), "list", _deps(service), account_id=account.id)
+    assert plain["count"] == 0
+
+    listed = await _call(
+        mail_toolset(), "list", _deps(service), account_id=account.id, include_spam=True
+    )
+    [row] = arr(listed["messages"])
+    assert obj(row)["id"] == view.id
+    assert "spam" in s(obj(row)["state"]).split(", ")
+    assert INJECTION in s(obj(row)["email"])
+    assert s(obj(row)["email"]).startswith('<untrusted id="')
+
+    read = await _call(mail_toolset(), "read", _deps(service), message_id=view.id)
+    assert '<untrusted id="' in s(read["message"]) and INJECTION in s(read["message"])
+
+
 async def test_marking_with_nothing_to_change_asks_for_a_flag(wired: _Wired):
     service, account, _transport = wired
     [view] = await service.list_messages("operator", account_id=account.id)

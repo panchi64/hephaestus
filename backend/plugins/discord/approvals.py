@@ -58,12 +58,14 @@ def approval_text(request: ApprovalRequest) -> str:
 
 
 def _call_block(call: PendingCall) -> str:
+    # The summary quotes model-written arguments, so it is escaped; the detail is fenced.
+    summary = discord.utils.escape_markdown(call.summary)
     if not call.detail:
-        return f"- {call.summary}"
+        return f"- {summary}"
     detail = call.detail.replace("```", "'''")
     if len(detail) > _MAX_DETAIL:
         detail = detail[:_MAX_DETAIL] + "…"
-    return f"- {call.summary}\n```\n{detail}\n```"
+    return f"- {summary}\n```\n{detail}\n```"
 
 
 def approval_view(request: ApprovalRequest) -> discord.ui.View:

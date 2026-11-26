@@ -39,7 +39,9 @@ class _Client(discord.Client):
         intents = discord.Intents.default()
         intents.message_content = True
         intents.dm_messages = True
-        super().__init__(intents=intents)
+        # Every send, reply, edit and follow-up carries model- or outside-written text, so
+        # nothing this bot posts may ping anyone.
+        super().__init__(intents=intents, allowed_mentions=discord.AllowedMentions.none())
         self._owner: DiscordChannel = owner
 
     async def on_message(self, message: discord.Message) -> None:

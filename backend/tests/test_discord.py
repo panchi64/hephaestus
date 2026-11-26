@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 from typing import ClassVar
 
+import discord
 import pytest
 
 from plugins.discord import channel as channel_module
@@ -218,6 +219,40 @@ async def test_overlapping_token_changes_leave_one_bot_running(
         assert len(running) == 1
         _ = await client.put("/plugins/builtin/discord", json={"enabled": False})
         assert all(c.closed for c in FakeClient.made)
+
+
+async def test_nothing_the_bot_posts_can_ping_anyone(monkeypatch: pytest.MonkeyPatch):
+    started: list[discord.Client] = []
+
+    async def start(self: discord.Client, token: str) -> None:
+        del token
+        started.append(self)
+        _ = await asyncio.Event().wait()
+
+    monkeypatch.setattr(discord.Client, "start", start)
+    async with client_app() as (client, app):
+        await deps.service(app, CredentialStore).set_key(OPERATOR_ID, TOKEN_SERVICE, "tok")
+        _ = await client.put("/plugins/builtin/discord", json={"enabled": True})
+        await asyncio.sleep(0)
+        [bot] = started
+        mentions = bot.allowed_mentions
+        assert mentions is not None
+        assert mentions.to_dict() == {"parse": []}
+        assert not mentions.replied_user
+        _ = await client.put("/plugins/builtin/discord", json={"enabled": False})
+
+
+def test_an_approval_summary_cannot_format_the_message():
+    request = ApprovalRequest(
+        run_id="r",
+        conversation_id="c",
+        calls=(PendingCall("1", "calendar_save", "Saves · title: **Car** _x_ @everyone", None),),
+        token="t",
+        questions=0,
+    )
+    text = approval_text(request)
+    assert r"\*\*Car\*\* \_x\_" in text
+    assert "**Car**" not in text
 
 
 async def test_the_bot_token_is_a_declared_service_key():

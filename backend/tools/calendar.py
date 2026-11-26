@@ -10,15 +10,19 @@ If the calendar isn't wired into the run, each tool fails as unavailable.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 
 from pydantic_ai import FunctionToolset, ModelRetry, RunContext
+from pydantic_ai.exceptions import ApprovalRequired
 
 from core.diagnostics import render_tool_error
 from core.exceptions import NotFoundError
+from core.text import clip
 from core.untrusted import new_nonce, untrusted_fence, untrusted_preamble, wrap_untrusted
 from models.calendar import DEFAULT_TIMEZONE
 from services.calendar import CalendarService, EventView, OccurrenceView
+from services.calendar.recurrence import parse_zone
+from services.permissions import asks
 
 from .deps import RunDeps
 from .failures import unavailable
@@ -28,6 +32,7 @@ _UNAVAILABLE = "the calendar is unavailable in this run"
 # coming up" without expanding a decade of a daily rule.
 _DEFAULT_AGENDA_DAYS = 14
 _MAX_AGENDA_DAYS = 366
+_TITLE_CHARS = 80
 
 
 def calendar_toolset() -> FunctionToolset[RunDeps]:
@@ -99,6 +104,10 @@ def calendar_toolset() -> FunctionToolset[RunDeps]:
         """Creates an event, or updates one when `event_id` is given (the whole series, or
         one occurrence with `occurrence_start`). Returns the event as stored, with its
         `event_id`.
+
+        An event is an entry on the operator's calendar; something the platform itself
+        should do on a schedule, such as sending a reminder or running a check, is a
+        routine, drafted in `~/drafts/routines`.
 
         Resolve relative dates ("next Tuesday") against today's date in the operator's
         zone, and state the date and time you chose in your reply so a misreading shows.
@@ -194,7 +203,7 @@ def calendar_toolset() -> FunctionToolset[RunDeps]:
             ) from exc
         return _event(created)
 
-    @toolset.tool
+    @toolset.tool(args_validator=_name_the_deletion)
     async def delete(
         ctx: RunContext[RunDeps], event_id: str, occurrence_start: str | None = None
     ) -> str:
@@ -314,6 +323,57 @@ def _no_such_event(exc: NotFoundError) -> ModelRetry:
             hints=["take an `event_id` from `calendar_agenda`"],
         )
     )
+
+
+async def _name_the_deletion(
+    ctx: RunContext[RunDeps], event_id: str, occurrence_start: str | None = None
+) -> None:
+    """At a level that asks, name the event on the operator's card; a missing event fails here.
+
+    Runs as argument validation because the reach gate's deferral still passes through it.
+    """
+    if ctx.tool_call_approved or not asks(ctx.deps.permission, ctx.tool_name or ""):
+        return
+    service = ctx.deps.caps.get_optional(CalendarService)
+    if service is None:
+        raise unavailable(_UNAVAILABLE)
+    try:
+        event = await service.get_event(ctx.deps.owner_id, event_id)
+    except NotFoundError as exc:
+        raise _no_such_event(exc) from exc
+    occurrence = _moment(occurrence_start) if occurrence_start else None
+    raise ApprovalRequired(metadata={"explanation": _deletion_line(event, occurrence)})
+
+
+def _deletion_line(event: EventView, occurrence: datetime | None) -> str:
+    """One line naming the event a delete removes; the title is quoted on one line so it
+    reads as the event's words, not the card's."""
+    title = f"“{clip(' '.join(event.title.split()), _TITLE_CHARS)}”"
+    if occurrence is not None:
+        when = _when(event, occurrence, occurrence + (event.ends_at - event.starts_at))
+        return f"Cancels the {when} occurrence of {title}; the rest of the series stays."
+    when = _when(event, event.starts_at, event.ends_at)
+    if event.rrule:
+        return f"Deletes every occurrence of {title}, a series starting {when}."
+    return f"Deletes {title}, {when}."
+
+
+def _when(event: EventView, start: datetime, end: datetime) -> str:
+    if event.all_day:
+        day = start.astimezone(UTC)
+        return f"{day:%a} {day.day} {day:%b %Y}, all day"
+    zone: tzinfo
+    try:
+        zone = parse_zone(event.timezone)
+    except ValueError:
+        zone = UTC
+    local_start, local_end = start.astimezone(zone), end.astimezone(zone)
+    day = f"{local_start:%a} {local_start.day} {local_start:%b %Y}"
+    if local_end.date() == local_start.date():
+        span = f"{local_start:%H:%M}–{local_end:%H:%M}"
+    else:
+        span = f"{local_start:%H:%M} to {local_end:%a} {local_end.day} {local_end:%b %H:%M}"
+    return f"{day} {span} ({zone})"
 
 
 async def _default_calendar(ctx: RunContext[RunDeps]) -> str | None:

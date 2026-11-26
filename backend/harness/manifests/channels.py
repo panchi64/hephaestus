@@ -81,7 +81,12 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
         if not isinstance(parked, ParkedTurn):
             return None
         calls = tuple(
-            _pending_call(call.tool_call_id, call.tool_name, call.args_as_dict())
+            pending_call(
+                call.tool_call_id,
+                call.tool_name,
+                call.args_as_dict(),
+                parked.requests.metadata.get(call.tool_call_id, {}).get("explanation"),
+            )
             for call in parked.requests.approvals
             if call.tool_call_id not in parked.settled
         )
@@ -110,8 +115,18 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     return FeatureRuntime(services=(hub, links), run_terminal=(hub.on_run_terminal,))
 
 
-def _pending_call(tool_call_id: str, tool: str, args: Mapping[str, object]) -> PendingCall:
+def pending_call(
+    tool_call_id: str, tool: str, args: Mapping[str, object], explanation: object = None
+) -> PendingCall:
+    """One undecided call as a channel shows it.
+
+    A tool's own ``explanation`` (written from stored state, such as a calendar event's
+    title) leads the detail: a channel renders the detail as a code block, so outside words
+    there can't format the message or mention anyone.
+    """
     summary, detail = describe(tool, args, fallback=f"run {tool}")
+    if isinstance(explanation, str) and explanation:
+        detail = f"{explanation}\n\n{detail}" if detail else explanation
     return PendingCall(tool_call_id, tool, summary, detail)
 
 

@@ -14,6 +14,8 @@ from pydantic_ai import ModelMessage
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from core.exceptions import PermissionDeniedError
+from harness.manifests.channels import pending_call
+from plugins.discord.approvals import approval_text
 from routes import deps
 from services.channels import (
     ApprovalRequest,
@@ -219,6 +221,24 @@ async def test_a_stale_or_foreign_button_decides_nothing():
         refused = await hub.decide("fake", "stranger", "run-1", "tok", approve=True)
         assert not refused.settled and "can't" in refused.message
         assert answers.decided == []
+
+
+def test_a_tools_own_explanation_rides_a_channel_approval_inside_the_fence():
+    title = "“@everyone **Car service**”"
+    call = pending_call(
+        "call-1", "calendar_delete", {"event_id": "e1"}, f"Deletes {title}, Wed 2 Dec 2026."
+    )
+    assert call.detail == f"Deletes {title}, Wed 2 Dec 2026."
+    assert "Deletes a calendar event" in call.summary
+    request = ApprovalRequest(
+        run_id="run-1", conversation_id="c1", calls=(call,), token="tok", questions=0
+    )
+    text = approval_text(request)
+    fence_open = text.index("```\n")
+    assert fence_open < text.index("@everyone") < text.rindex("\n```")
+
+    bare = pending_call("call-1", "calendar_delete", {"event_id": "e1"})
+    assert bare.detail is None
 
 
 async def test_a_guarded_call_points_to_the_app():

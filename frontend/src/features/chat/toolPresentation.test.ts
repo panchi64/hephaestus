@@ -174,6 +174,12 @@ describe("the phrase shown while a call's arguments are being written", () => {
   });
 });
 
+describe("calendar delete", () => {
+  test("the row leads with the occurrence, never the opaque event id", () => {
+    expect(toolEntry("calendar_delete").keys).toEqual(["occurrence_start"]);
+  });
+});
+
 describe("platform search and read", () => {
   test("search leads with its query and counts hits", () => {
     expect(toolPresentation("platform_search")).toEqual({

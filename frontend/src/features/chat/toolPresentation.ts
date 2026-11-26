@@ -271,7 +271,8 @@ export const TOOLS: Record<string, ToolEntry> = {
   calendar_delete: {
     icon: "calendar",
     label: "Delete event",
-    keys: ["event_id"],
+    // The approval line names the event; a bare id would only crowd it.
+    keys: ["occurrence_start"],
     preparing: "Picking an event to delete",
   },
   calendar_save: {
