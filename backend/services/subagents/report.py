@@ -36,10 +36,10 @@ logger = logging.getLogger(__name__)
 #: Explicit that the operator has not seen the report; stripped before the transcript
 #: shows it.
 _REPORT_ABOUT = (
-    "a sub-agent you launched has reported back, and the operator has not seen this report "
-    "and is not waiting on a reply to it. Its first line says whether the work is done, "
-    "blocked or failed. Carry on with whatever it unblocks, and tell the operator what "
-    "matters."
+    "this is how a sub-agent you launched ended, and the operator has not seen it and is not "
+    "waiting on a reply to it. Its first line says whether the work is done, blocked or "
+    "failed, or that the agent was stopped and whether it filed a report first. Carry on "
+    "with whatever it unblocks, and tell the operator what matters."
 )
 
 _SENDER_LINE = re.compile(r"From `(?P<sender>[^`\n]+)`:\n")

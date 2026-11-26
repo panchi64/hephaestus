@@ -75,10 +75,10 @@ REPLY_CHECK_NOTE = (
     + "your corrected reply goes to them."
 )
 SUBAGENT_REPORT_NOTE = (
-    "A sub-agent you launched reported back in the {frame}. The operator has not seen it and "
+    "The {frame} says how a sub-agent you launched ended. The operator has not seen it and "
     + "is not waiting on a reply to it. Its first line says whether the work is done, "
-    + "blocked or failed; carry on with whatever it unblocks, and tell the operator what "
-    + "matters."
+    + "blocked or failed, or that the agent was stopped and whether it filed a report first; "
+    + "carry on with whatever it unblocks, and tell the operator what matters."
 )
 AGENT_MESSAGE_NOTE = (
     "Another agent in your delegation tree sent the {frame}. Weigh it against your task, "

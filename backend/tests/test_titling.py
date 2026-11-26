@@ -117,6 +117,30 @@ def test_clean_truncates_on_a_word_boundary():
     assert title.split() == long.split()[: len(title.split())]
 
 
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        # 47 characters, seven words: under the character cap, over the word budget.
+        ("Compare SQLite, Postgres and DuckDB for desktop", "Compare SQLite, Postgres and DuckDB"),
+        ("Plan the move from Heroku to Fly", "Plan the move from Heroku"),
+        ("Fix Postgres pool leak, retries, and timeouts", "Fix Postgres pool leak, retries"),
+    ],
+)
+def test_clean_holds_a_title_to_six_words_without_a_dangling_end(raw: str, expected: str):
+    assert clean_title(raw) == expected
+
+
+@pytest.mark.parametrize("raw", ["— and the of a to in for", "& & & & & & & &"])
+def test_clean_returns_none_when_the_cut_leaves_nothing(raw: str):
+    assert clean_title(raw) is None
+
+
+def test_clean_leaves_a_six_word_title_untouched():
+    assert clean_title("Mock asyncio timers in pytest fixtures") == (
+        "Mock asyncio timers in pytest fixtures"
+    )
+
+
 def test_clean_hard_cuts_a_single_word_longer_than_the_cap():
     # No boundary to fall back to, so the cap still holds.
     title = clean_title("x" * 200)

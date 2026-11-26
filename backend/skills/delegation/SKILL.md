@@ -34,7 +34,7 @@ Use `worktree` when the agent will edit a project while you keep editing it your
 
 ## 4. Let them work
 
-Issue every spawn together in one step, then carry on or end your turn. Reports arrive on their own and wake you, so polling or waiting in a loop spends calls without learning anything.
+Issue every spawn together in one step, then carry on or end your turn.
 
 - When what you need from an agent changes, `agents_message` it with the amended brief rather than spawning a second one.
 - Agents in one tree can message each other: tell an agent the handle of a sibling whose result it needs. Any agent, read-only ones included, can message `parent` or `main` at any time to pass something on early. A question an agent needs answered goes in its `blocked` report instead.

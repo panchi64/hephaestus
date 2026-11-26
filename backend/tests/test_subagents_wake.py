@@ -29,9 +29,15 @@ from pydantic_ai.models.test import TestModel
 from agent import turn as turn_module
 from agent.injected import injected_part
 from core.container import ServiceContainer
-from core.parts import AgentMessage, SubagentReport, agent_message, subagent_report
+from core.parts import (
+    SUBAGENT_REPORT_NOTE,
+    AgentMessage,
+    SubagentReport,
+    agent_message,
+    subagent_report,
+)
 from harness.manifests._inbox_dispatch import GRACE_REQUESTS, InboxDispatcher
-from harness.manifests._subagent_wake import SubagentWake, report_text
+from harness.manifests._subagent_wake import STOPPED_LAST_REPLY, SubagentWake, report_text
 from routes.chat import compose_turn
 from routes.deps import app_state
 from runs import QueuedMessage, Run, RunStatus, RunStream
@@ -515,10 +521,11 @@ class TestTheReportContract:
             composed = _woken(monkeypatch)
             run = _ended(conversation_id, RunStatus.cancelled)
 
-            _wake(app).file(run.id, FiledReport(status="done", text="all good"))
+            _wake(app).file(run.id, FiledReport(status="blocked", text="all good"))
             await _wake(app).settled(run, False)
 
-            assert "): cancelled." in _prompt(composed[0])
+            prompt = _prompt(composed[0])
+            assert prompt.endswith("): stopped, after filing a blocked report.\n\nall good")
             await _drain(app)
 
     async def test_the_agent_is_sent_back_once_before_its_answer_stands(self):
@@ -554,7 +561,7 @@ class TestTheReportContract:
                 tools["subagent_report"],
             )
 
-        assert raised.value.message.startswith("error[refused]: your report is already filed")
+        assert raised.value.message.startswith("error[refused]: it did not run: a report ends")
 
     async def test_parallel_reports_in_one_response_file_once(self):
         filed: list[FiledReport] = []
@@ -606,13 +613,14 @@ class TestWhoIsOfferedTheReportTool:
 
         assert await _offered(ctx)
 
-    async def test_nothing_is_offered_once_the_report_is_filed(self):
+    async def test_a_filed_report_leaves_the_offer_unchanged(self):
         ctx = _validator_ctx("wake", reports=True)
-        ctx.deps.reported = True
         categories = {"subagent": report_toolset(), "ask": ask_toolset()}
         (stack,) = build_agent_toolsets(categories)
+        before = set(await stack.get_tools(ctx))
+        ctx.deps.reported = True
 
-        assert await stack.get_tools(ctx) == {}
+        assert set(await stack.get_tools(ctx)) == before
 
 
 async def _offered(ctx: RunContext[RunDeps]) -> bool:
@@ -630,8 +638,8 @@ class TestWhoStoppedIt:
     @pytest.mark.parametrize(
         ("status", "cause", "heading"),
         [
-            ("cancelled", StopCause.operator, "cancelled (stopped by the operator)"),
-            ("cancelled", StopCause.parent, "cancelled (stopped by its parent)"),
+            ("cancelled", StopCause.operator, "stopped by the operator, before filing a report"),
+            ("cancelled", StopCause.parent, "stopped by its parent, before filing a report"),
             ("blocked", StopCause.time_limit, "blocked (stalled)"),
             ("blocked", StopCause.turn_limit, "blocked (turn limit)"),
         ],
@@ -655,6 +663,44 @@ class TestWhoStoppedIt:
 
         assert "operator asks" not in text
 
+    def test_a_stop_without_a_report_labels_the_last_reply_as_no_report(self):
+        text = report_text(
+            "cancelled",
+            "migrate",
+            "worker",
+            "half way",
+            "stopped by its parent",
+            None,
+            cause=StopCause.parent,
+        )
+
+        assert text.startswith("`migrate` (worker): stopped by its parent, before filing a report.")
+        assert f"{STOPPED_LAST_REPLY}\n\nhalf way" in text
+        assert "error:" not in text
+
+    async def test_a_parent_stop_reaches_the_parent_as_a_stop_not_a_report(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        async with client_app() as (_client, app):
+            patch_model_resolution(monkeypatch, output_text="ok")
+            _, conversation_id = await _spawned(app)
+            composed = _woken(monkeypatch)
+            run = _ended(conversation_id, RunStatus.cancelled)
+            run.stop_cause = StopCause.parent
+
+            await _wake(app).settled(run, False)
+
+            (to_parent,) = [c for c in composed if c["conversation_id"] == "parent-1"]
+            prompt = _prompt(to_parent)
+            assert "stopped by its parent, before filing a report." in prompt
+            assert "error: it did not finish" not in prompt
+            assert f"{STOPPED_LAST_REPLY}\n\nok" in prompt
+            await _drain(app)
+
+    def test_the_frame_does_not_call_a_stop_a_report(self):
+        assert "reported back" not in SUBAGENT_REPORT_NOTE
+        assert "stopped" in SUBAGENT_REPORT_NOTE
+
     def test_a_stall_says_the_work_is_partial_not_that_it_awaits_an_answer(self):
         text = report_text(
             "blocked", "migrate", "worker", "half", None, None, cause=StopCause.time_limit
@@ -674,8 +720,16 @@ class TestWhoStoppedIt:
     @pytest.mark.parametrize(
         ("status", "cause", "heading"),
         [
-            (RunStatus.cancelled, StopCause.operator, "cancelled (stopped by the operator)"),
-            (RunStatus.cancelled, StopCause.parent, "cancelled (stopped by its parent)"),
+            (
+                RunStatus.cancelled,
+                StopCause.operator,
+                "stopped by the operator, before filing a report",
+            ),
+            (
+                RunStatus.cancelled,
+                StopCause.parent,
+                "stopped by its parent, before filing a report",
+            ),
             (RunStatus.blocked, StopCause.time_limit, "blocked (stalled)"),
             (RunStatus.blocked, StopCause.turn_limit, "blocked (turn limit)"),
         ],
@@ -786,7 +840,7 @@ class TestTheReportTurnAfterALimit:
             await wake.settled(grace, False)
 
             (report,) = app_state(app).runs.inbox("parent-1", "operator").messages
-            assert "): cancelled (stopped by the operator)." in report.text
+            assert "): stopped by the operator, before filing a report." in report.text
             row = await _records(app).get(subagent_id, "operator")
             assert row is not None and row.status == "cancelled"
 
@@ -944,6 +998,44 @@ class TestLargeReports:
             prompt = _prompt(composed[0])
             assert "short and complete" in prompt
             assert "read the full report" not in prompt
+            await _drain(app)
+
+    @pytest.mark.parametrize(
+        ("status", "detail"),
+        [
+            ("running", "its report will reach you"),
+            ("blocked", "Waiting on an answer"),
+            ("done", None),
+        ],
+    )
+    async def test_a_live_agent_is_listed_as_nothing_to_poll(
+        self, monkeypatch: pytest.MonkeyPatch, status: str, detail: str | None
+    ):
+        async with client_app() as (_client, app):
+            patch_model_resolution(monkeypatch, output_text="ok")
+            subagent_id, _ = await _spawned(app)
+            await _records(app).settle(subagent_id, status=status)
+            toolset = FunctionToolset[RunDeps]()
+            add_delegation_tools(toolset)
+            function = cast(
+                Callable[..., Awaitable[dict[str, object]]], toolset.tools["list"].function
+            )
+            run = Run(id="r", kind="chat", owner_id="operator", stream=RunStream())
+            deps = RunDeps(
+                run=run,
+                owner_id="operator",
+                caps=app_state(app).capabilities,
+                conversation_id="parent-1",
+            )
+            ctx = RunContext(deps=deps, model=TestModel(), usage=RunUsage())
+
+            listed = await function(ctx)
+            one = await function(ctx, "migrate-schema")
+
+            rows = cast(list[dict[str, object]], listed["agents"])
+            for row in (rows[0], one):
+                found = row.get("detail")
+                assert found is None if detail is None else detail in str(found)
             await _drain(app)
 
     async def test_a_blocked_agents_question_reads_back_as_its_report(

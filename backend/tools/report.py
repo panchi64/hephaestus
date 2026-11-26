@@ -12,7 +12,8 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic_ai import AbstractToolset, FunctionToolset, ModelRetry, RunContext
+from pydantic_ai import AbstractToolset, FunctionToolset, ModelRetry, RunContext, ToolFailed
+from pydantic_ai.messages import ModelResponse, ToolCallPart
 
 from core.diagnostics import render_tool_error
 from runs.lanes import is_attended
@@ -24,6 +25,25 @@ from .subagent_access import delegation_failure, require_launcher
 
 #: The tool's namespaced name, which the enabled gate offers to spawned threads alone.
 REPORT_TOOL = "subagent_report"
+
+
+def report_filed() -> ToolFailed:
+    """What a call beside or after a report fails with: the report is the turn's last act."""
+    return refused(
+        "it did not run: a report ends the turn, and this call came with or after yours",
+        hints=["call what the work still needs before the report"],
+    )
+
+
+def beside_a_report(ctx: RunContext[RunDeps]) -> bool:
+    """Whether the response this call came in also calls `subagent_report`, in a spawned
+    thread. Its siblings never run, whatever order the library runs them in."""
+    if not ctx.deps.reports_to_parent:
+        return False
+    response = next((m for m in reversed(ctx.messages) if isinstance(m, ModelResponse)), None)
+    return response is not None and any(
+        isinstance(part, ToolCallPart) and part.tool_name == REPORT_TOOL for part in response.parts
+    )
 
 
 def report_toolset() -> AbstractToolset[RunDeps]:
@@ -48,10 +68,7 @@ def report_toolset() -> AbstractToolset[RunDeps]:
         For `failed`, say what broke and what you tried.
         """
         if ctx.deps.reported:
-            raise refused(
-                "your report is already filed, and a turn carries one",
-                hints=["end your turn"],
-            )
+            raise report_filed()
         text = report.strip()
         if not text:
             raise ModelRetry(

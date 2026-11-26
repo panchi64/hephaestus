@@ -67,12 +67,23 @@ its first message and stands alone: the agent never sees this conversation, so s
 do, where to start, and what a finished answer looks like.
 
 `worktree` gives it its own branch and worktree of your project; its work waits there for
-you to review, fix, and `agents_merge` or discard.
+you to review and fix with the file tools, then `agents_merge` or discard. That worktree
+lies outside your shell's reach, so a command that must run there, such as its tests, is
+the agent's: message it to run one.
 
 `model` runs it on another model. {models} Leave it unset unless the brief clearly calls
 for a model the operator meant for such work: unset, it runs on its default. An agent the
 operator pinned to a model always runs on that one.
 """
+
+#: What a live agent's row says, so neither a spawn nor a listing reads as something to poll.
+#: ``blocked`` covers both a blocked report and a turn parked on the operator's approval,
+#: which the view does not tell apart.
+_LIVE_DETAIL = {
+    "running": "Running on its own; its report will reach you.",
+    "blocked": "Waiting on an answer: yours to its question, sent with `agents_message`, or "
+    + "the operator's to an approval; its next report will reach you.",
+}
 
 #: The models sentence when nothing is offered, the static catalog's wording too.
 _NO_MODELS = "Only the default is available."
@@ -144,7 +155,7 @@ def add_delegation_tools(toolset: FunctionToolset[RunDeps]) -> None:
             "callsign": started.callsign,
             "class": class_display(started.agent_class),
             "agent_name": started.name,
-            "detail": "Running on its own; its report will reach you." + renamed,
+            "detail": _LIVE_DETAIL["running"] + renamed,
         }
 
     spawn.__doc__ = spawn_description(delegable(builtin_roster()), _NO_MODELS)
@@ -175,7 +186,8 @@ def add_delegation_tools(toolset: FunctionToolset[RunDeps]) -> None:
     @toolset.tool(name="merge")
     async def merge(ctx: RunContext[RunDeps], name: str) -> dict[str, object]:
         """Land the work of an agent you spawned with `worktree` where you work. Review and
-        fix it in its worktree first. A clash changes nothing and names the files."""
+        fix it in its worktree with the file tools first. A clash changes nothing and names
+        the files."""
         return await merge_child(ctx, name)
 
     @toolset.tool(name="discard")
@@ -222,6 +234,7 @@ def add_delegation_tools(toolset: FunctionToolset[RunDeps]) -> None:
                     "parent": handles.get(view.parent_conversation_id, ROOT_HANDLE),
                     "task": view.task,
                     "status": view.status,
+                    **_live(view),
                     **opened.get(view.handle, {}),
                 }
                 for view in views
@@ -230,8 +243,9 @@ def add_delegation_tools(toolset: FunctionToolset[RunDeps]) -> None:
 
     @toolset.tool(name="stop")
     async def stop(ctx: RunContext[RunDeps], name: str) -> dict[str, object]:
-        """Stop an agent you spawned, or one below it, and everything it spawned. Each
-        reports what it got through."""
+        """Stop an agent you spawned, or one below it, and everything it spawned.
+        Each stopped agent's parent hears of the stop, with any report it filed first and
+        where a worktree agent's work was left."""
         launcher = require_launcher(ctx)
         try:
             stopped = await launcher.stop(ctx.deps.owner_id, ctx.deps.conversation_id or "", name)
@@ -325,6 +339,11 @@ def _page_end(report: str, start: int, page: int) -> int:
     return end
 
 
+def _live(view: SubagentView) -> dict[str, object]:
+    detail = _LIVE_DETAIL.get(view.status)
+    return {} if detail is None else {"detail": detail}
+
+
 def _read_out(view: SubagentView) -> dict[str, object]:
     """One agent's row. What an agent handed back comes in the envelope a delivered report
     does, whatever its status; an answer it has not handed back is labelled unfinished."""
@@ -335,6 +354,7 @@ def _read_out(view: SubagentView) -> dict[str, object]:
         "agent_name": view.name,
         "model": view.model_label,
         "status": view.status,
+        **_live(view),
     }
     if view.summary:
         out["report"] = report_envelope(view.summary)

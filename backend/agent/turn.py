@@ -15,6 +15,7 @@ frame measures against the same values.
 from __future__ import annotations
 
 import asyncio
+import logging
 import random
 import re
 from collections.abc import Callable, Sequence
@@ -31,21 +32,25 @@ from pydantic_ai import (
     ModelRequestNode,
     ModelResponse,
     RunUsage,
+    ToolDenied,
     UsageLimits,
 )
 from pydantic_ai.exceptions import (
+    ContentFilterError,
     ModelAPIError,
     ModelHTTPError,
     UnexpectedModelBehavior,
     UsageLimitExceeded,
 )
-from pydantic_ai.messages import UserContent
+from pydantic_ai.messages import TextPart, ThinkingPart, UserContent
 from pydantic_ai.tools import DeferredToolApprovalResult
 
 from core.config import Settings
 from core.container import ServiceContainer
 from core.exceptions import ModelLoadError
 from runs import AnswerRetracted, LimitNotice, QueuedMessage, Run
+from runs.events.lifecycle import EndCode
+from runs.lanes import is_attended
 from runs.stop import StopCause
 from services.conversations import ConversationBinding, ConversationStore
 from services.home.reads import FileReads
@@ -54,6 +59,7 @@ from services.vm.guest_writes import GuestWrites
 from tools import NO_DISABLED_TOOLS, RunDeps
 from tools.home import reads_key
 from tools.provenance import observe_operator
+from tools.report import report_filed
 from tools.standing_files import watch_standing
 
 from .compaction_context import CompactionContext
@@ -76,6 +82,8 @@ from .open_tasks import open_tasks_notice
 from .park_notice import ParkNotices
 from .parking import DEFAULT_BINDING, park_for_input
 from .translate import stream_agent_run
+
+logger = logging.getLogger(__name__)
 
 # Shared empty bag for the no-capabilities default; never mutated, so safe to share.
 NO_CAPS = ServiceContainer()
@@ -151,6 +159,11 @@ _JITTER = 0.2
 RETRY_AFTER_CAP_S = 60.0
 
 TURN_LIMIT_DETAIL = "stopped: reached the agent's request limit"
+#: Read after the stop cause ("stopped by a refusal: …"), so it doesn't repeat it.
+REFUSAL_DETAIL = "the model's provider declined the request{policy}"
+REFUSAL_MESSAGE = "The model's provider declined the request{policy}, so nothing was answered."
+#: A provider's category is echoed only when it is a bare word, never its free text.
+_REFUSAL_CATEGORY = re.compile(r"[a-z][a-z_-]{0,31}")
 
 #: The message pydantic-ai's tool manager raises when a tool spends its retries.
 _RETRIES_EXHAUSTED = re.compile(r"Tool '(?P<tool>[^']+)' exceeded max retries count")
@@ -165,6 +178,31 @@ def transient_wait_s(exc: Exception, retries: int) -> float:
     if advised is None:
         return step
     return min(max(advised, step), RETRY_AFTER_CAP_S)
+
+
+def refused_response(history: Sequence[ModelMessage]) -> ModelResponse | None:
+    """The history's last response when the provider's content filter ended it."""
+    tail = history[-1] if history else None
+    if isinstance(tail, ModelResponse) and tail.finish_reason == "content_filter":
+        return tail
+    return None
+
+
+def refusal_policy(refused: ModelResponse | None) -> str:
+    """The provider's refusal category as a phrase for the templates, or empty."""
+    details = refused.provider_details if refused is not None else None
+    category = details.get("refusal_category") if details else None
+    if not isinstance(category, str) or _REFUSAL_CATEGORY.fullmatch(category) is None:
+        return ""
+    return f" under its {category.replace('_', ' ').replace('-', ' ')} policy"
+
+
+class _ReportFiled(Exception):
+    """Raised at the request that would follow a filed report, which is never sent."""
+
+    def __init__(self, request: ModelRequest) -> None:
+        super().__init__("report filed")
+        self.request: ModelRequest = request
 
 
 def _request_limits(max_requests: int | None) -> UsageLimits:
@@ -282,7 +320,48 @@ async def drive_turn(
     def _partial_history() -> list[ModelMessage]:
         return list(agent_run.ctx.state.message_history) if agent_run is not None else []
 
+    def _stop(
+        notice: LimitNotice,
+        detail: str,
+        code: EndCode,
+        cause: StopCause,
+        history: list[ModelMessage] | None = None,
+    ) -> TurnResult:
+        _ = run.emit(notice)
+        run.block(detail)
+        run.end_code = code
+        run.stop_cause = cause
+        kept = _partial_history() if history is None else history
+        return TurnResult(answer=None, messages=kept, blocked_reason=detail)
+
+    def _refusal_stop(history: list[ModelMessage]) -> TurnResult:
+        # The refused response is dropped, so the provider's refusal text (it can carry
+        # links) and any text streamed before the refusal never reach history.
+        refused = refused_response(history)
+        if refused is not None:
+            history = history[:-1]
+            text = sum(len(p.content) for p in refused.parts if isinstance(p, TextPart))
+            thinking = sum(len(p.content) for p in refused.parts if isinstance(p, ThinkingPart))
+            if text or thinking:
+                _ = run.emit(AnswerRetracted(text_chars=text, thinking_chars=thinking))
+        policy = refusal_policy(refused)
+        return _stop(
+            LimitNotice(limit="refusal", message=REFUSAL_MESSAGE.format(policy=policy)),
+            REFUSAL_DETAIL.format(policy=policy),
+            "refusal",
+            StopCause.refusal,
+            history,
+        )
+
+    def ends_on_report() -> bool:
+        """A report filed in this drive is an unattended agent's last act. One carried in (a
+        verifier re-attempt) leaves the after-validate refusal as the guard, and an operator
+        typing in the thread still gets the answer they are reading."""
+        return deps.reported and not reported and not is_attended(run.kind)
+
     async def _inject_queued(node: ModelRequestNode[RunDeps, object]) -> None:
+        if ends_on_report():
+            raise _ReportFiled(node.request)
         # Mid-run steering: amend the not-yet-sent request with the messages queued since
         # the last one. The node is yielded before streaming, so no in-flight stream is
         # touched; a request mixing tool returns with these messages is split on persist
@@ -333,43 +412,56 @@ async def drive_turn(
                 )
                 result = agent_run.result
                 assert result is not None
+        except _ReportFiled as filed:
+            # The unsent request holds the calls' returns; kept, so no call dangles and the
+            # next turn's prompt merges into it.
+            history = _partial_history()
+            if not history or history[-1] is not filed.request:
+                history.append(filed.request)
+            run.set_metrics(turn_metrics(run, history, settings=settings))
+            # "" rather than None: `finalize` records a turn with an answer, and there is
+            # nothing to verify.
+            return TurnResult(
+                answer="",
+                messages=history,
+                binding=replace(binding, permission=deps.permission),
+                reported=True,
+                requests_used=usage.requests,
+            )
         except FirstTokenTimeout as exc:
             detail = f"stopped: {exc}"
-            _ = run.emit(LimitNotice(limit="time", message=detail))
-            run.block(detail)
-            run.end_code = "first_token"
-            run.stop_cause = StopCause.time_limit
-            return TurnResult(answer=None, messages=_partial_history(), blocked_reason=detail)
-        except UsageLimitExceeded:
-            _ = run.emit(LimitNotice(limit="turn_limit", message=TURN_LIMIT_DETAIL))
-            run.block(TURN_LIMIT_DETAIL)
-            run.end_code = "turn_limit"
-            run.stop_cause = StopCause.turn_limit
-            return TurnResult(
-                answer=None, messages=_partial_history(), blocked_reason=TURN_LIMIT_DETAIL
+            return _stop(
+                LimitNotice(limit="time", message=detail),
+                detail,
+                "first_token",
+                StopCause.time_limit,
             )
+        except UsageLimitExceeded:
+            return _stop(
+                LimitNotice(limit="turn_limit", message=TURN_LIMIT_DETAIL),
+                TURN_LIMIT_DETAIL,
+                "turn_limit",
+                StopCause.turn_limit,
+            )
+        except ContentFilterError as exc:
+            logger.warning("provider refused the request: %s", exc)
+            return _refusal_stop(_partial_history())
         except UnexpectedModelBehavior as exc:
             # Only the library's tool-retry ceiling is a bound; anything else it raises
-            # under this type (a content filter, a cut-off tool call) stays an error.
+            # under this type (a cut-off tool call) stays an error.
             exhausted = _RETRIES_EXHAUSTED.match(exc.message)
             if exhausted is None:
                 raise
             detail = f"stopped: `{exhausted['tool']}` kept failing past its retry limit"
-            _ = run.emit(LimitNotice(limit="retries", message=detail))
-            run.block(detail)
-            run.end_code = "retries"
-            run.stop_cause = StopCause.error
-            return TurnResult(answer=None, messages=_partial_history(), blocked_reason=detail)
+            return _stop(
+                LimitNotice(limit="retries", message=detail), detail, "retries", StopCause.error
+            )
         except LoopDetected as exc:
-            _ = run.emit(LimitNotice(limit="loop", message=str(exc)))
-            detail = "stopped: repeated an action without making progress"
-            run.block(detail)
-            run.end_code = "loop"
-            run.stop_cause = StopCause.loop
-            return TurnResult(
-                answer=None,
-                messages=_partial_history(),
-                blocked_reason=detail,
+            return _stop(
+                LimitNotice(limit="loop", message=str(exc)),
+                "stopped: repeated an action without making progress",
+                "loop",
+                StopCause.loop,
             )
         except (ModelAPIError, httpx.TransportError) as exc:
             # Context overflow: the overrunning request is still the history's tail and would
@@ -402,20 +494,15 @@ async def drive_turn(
                 detail = (
                     CONTEXT_OVERFLOW_AFTER_FOLD_DETAIL if compacted else CONTEXT_OVERFLOW_DETAIL
                 )
-                _ = run.emit(
+                return _stop(
                     LimitNotice(
                         limit="context",
                         message=context_limit_message(run, compacted=compacted),
                         detail=detail,
-                    )
-                )
-                run.block(detail)
-                run.end_code = "context_overflow"
-                run.stop_cause = StopCause.context_full
-                return TurnResult(
-                    answer=None,
-                    messages=_partial_history(),
-                    blocked_reason=detail,
+                    ),
+                    detail,
+                    "context_overflow",
+                    StopCause.context_full,
                 )
             hint = model_load_hint(exc) if isinstance(exc, ModelHTTPError) else None
             if hint is not None:
@@ -456,6 +543,11 @@ async def drive_turn(
         messages = result.all_messages()
         # Counted off the full replayed history, so segments need no accumulator.
         run.set_metrics(turn_metrics(run, messages, settings=settings))
+        # The library raises only for a refusal with nothing to show; one after some text
+        # arrives here as an answer.
+        if (refused := refused_response(messages)) is not None:
+            logger.warning("provider refused the request: %s", refused.provider_details)
+            return _refusal_stop(messages)
         # A turn is unfinished while a call awaits permission or an answer (`ask_user`);
         # both arrive on the same object.
         if not (isinstance(output, DeferredToolRequests) and (output.approvals or output.calls)):
@@ -498,6 +590,19 @@ async def drive_turn(
                 requests_used=usage.requests,
             )
 
+        if ends_on_report():
+            # A call that deferred from its own body beside the report is answered refused
+            # rather than parked; the next request node then ends the turn.
+            refusal = report_filed()
+            prompt = None
+            message_history = messages
+            deferred_results = DeferredToolResults(
+                approvals={
+                    c.tool_call_id: ToolDenied(message=refusal.message) for c in output.approvals
+                },
+                calls={c.tool_call_id: refusal for c in output.calls},
+            )
+            continue
         # Rule on each deferred approval (level, grants) in `gating.py`. Questions
         # (`output.calls`) skip it: those rulings answer "may this run".
         settled, manual = await settle_deferred(

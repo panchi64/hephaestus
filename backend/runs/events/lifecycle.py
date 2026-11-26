@@ -7,7 +7,7 @@ from typing import Literal
 from .base import PROTOCOL_VERSION, Body
 
 EndCode = Literal[
-    "inactivity", "first_token", "loop", "context_overflow", "turn_limit", "retries"
+    "inactivity", "first_token", "loop", "context_overflow", "turn_limit", "retries", "refusal"
 ]
 
 
@@ -83,10 +83,11 @@ class AnswerRetracted(Body):
 
 class LimitNotice(Body):
     type: Literal["limit.notice"] = "limit.notice"
-    # "time" | "loop" | "verify" | "context" | "turn_limit" | "retries" | "continue" (not a
-    # stop: a transient model error is being retried). "context" means the context window was
-    # exceeded; "turn_limit" that the agent's request cap was reached; "retries" that a tool
-    # kept failing past its retry budget.
+    # "time" | "loop" | "verify" | "context" | "turn_limit" | "retries" | "refusal" |
+    # "continue" (not a stop: a transient model error is being retried). "context" means the
+    # context window was exceeded; "turn_limit" that the agent's request cap was reached;
+    # "retries" that a tool kept failing past its retry budget; "refusal" that the model's
+    # provider declined the request.
     limit: str
     message: str
     # The stop marker this notice announces when the bound also blocked the turn, the same

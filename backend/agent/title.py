@@ -60,11 +60,13 @@ _EXCERPT = 600
 # A manual re-title feeds every operator turn (not just the opening), so it needs a
 # wider budget to span the conversation's arc — still bounded so the call stays cheap.
 FULL_EXCERPT = 2400
-# The hard ceiling on a stored title. The prompt asks for 3-6 words, so this is the
-# backstop for a model that ignored the budget rather than the normal path — and it
-# sits at the width the sidebar can actually show, because a name that renders
-# ellipsized is a name the operator has to hover to read.
+# The width the sidebar shows without ellipsizing.
 MAX_TITLE_LEN = 48
+# The prompt's word budget, held here too: a 48-character title can still run seven words.
+MAX_TITLE_WORDS = 6
+# Words a cut title can't end on without reading as unfinished.
+_DANGLING = frozenset("a an and as at by for from in into of on or the to vs with &".split())
+_TRAILING_PUNCT = ",;:-–—/&"
 
 _USER_PARTS = frozenset({"UserPromptPart"})
 
@@ -129,17 +131,12 @@ def clean_title(raw: str) -> str | None:
     runtime didn't keep off prepends a ``<think>…</think>`` block — drop it first so
     the title is read from the words after it, not from the reasoning.
 
-    An over-long reply is cut at the last word boundary that fits rather than at the
-    character cap: a name is read at a glance in a list, and a chopped-off word reads
-    as a bug in a way a shorter name never does. A single word longer than the cap has
-    no boundary to fall back to, so that one is cut hard.
+    A reply over six words or 48 characters is cut at a word boundary, never inside a
+    word, and loses any connective or punctuation the cut left at its end. A single word
+    longer than the cap has no boundary to fall back to, so that one is cut hard.
 
-    The three strips run **to a fixed point**, because they feed each other and a
-    single pass leaves the combinations behind. ``Title: "Some Thread".`` is the one
-    that showed up: the quote strip runs first and finds a ``T`` and a ``.`` at the
-    ends, the prefix strip then exposes the quotes it would have taken, and the title
-    reaches the sidebar still wearing them. Looping costs one extra pass on the
-    ordinary reply, which already has nothing to strip."""
+    The three strips run to a fixed point because each can expose work for another:
+    ``Title: "Some Thread".`` keeps its quotes after a single pass."""
     raw = strip_think_blocks(raw)
     line = next((ln.strip() for ln in raw.splitlines() if ln.strip()), "")
     while True:
@@ -153,12 +150,19 @@ def clean_title(raw: str) -> str | None:
             break
     if not line:
         return None
-    if len(line) <= MAX_TITLE_LEN:
+    words = line.split()
+    if len(words) <= MAX_TITLE_WORDS and len(line) <= MAX_TITLE_LEN:
         return line
-    # One char past the cap, so a boundary landing exactly on it still counts.
-    head = line[: MAX_TITLE_LEN + 1]
-    cut = head.rfind(" ")
-    return (head[:cut] if cut > 0 else line[:MAX_TITLE_LEN]).strip()
+    if len(words[0]) > MAX_TITLE_LEN:
+        return words[0][:MAX_TITLE_LEN]
+    words = words[:MAX_TITLE_WORDS]
+    while len(" ".join(words)) > MAX_TITLE_LEN:
+        _ = words.pop()
+    while len(words) > 1 and (
+        (tail := words[-1].rstrip(_TRAILING_PUNCT).lower()) in _DANGLING or not tail
+    ):
+        _ = words.pop()
+    return " ".join(words).rstrip(_TRAILING_PUNCT) or None
 
 
 async def generate_title(

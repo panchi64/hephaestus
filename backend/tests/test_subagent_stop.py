@@ -122,7 +122,7 @@ async def _stopped_cleanly(app: FastAPI, root: str, child: LaunchedSubagent) -> 
     inbox = app_state(app).runs.inbox(root, "operator")
     assert inbox.waiting_for_operator
     [report] = inbox.messages
-    assert "cancelled (stopped by the operator)" in report.text
+    assert "stopped by the operator, before filing a report" in report.text
     assert "Don't relaunch it" in report.text
     # Nothing woke the thread: the only run it ever had is the probe, if any.
     assert [r.kind for r in app_state(app).runs.list() if r.conversation_id == root] in (

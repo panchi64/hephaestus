@@ -75,6 +75,7 @@ from tools.describe import NARRATION_ARG, NARRATION_PROPERTY, add_property, drop
 from tools.failures import invalid_arguments
 from tools.fenced import fenced_result
 from tools.recover import describe_failure
+from tools.report import REPORT_TOOL, beside_a_report, report_filed
 from tools.spill import holds_untrusted, spill_large
 
 from .emit import NestedToolFinished, NestedToolStarted
@@ -108,9 +109,7 @@ _PRINTED_CLOSE = "\n[/stdout before error]"
 _BUILT_FROM_UNTRUSTED = "run_code, from tool results that were untrusted"
 
 #: What a script that returned and printed nothing reads as.
-NOTHING_RETURNED = (
-    "The script finished, printing nothing and returning nothing or an empty object."
-)
+NOTHING_RETURNED = "The script finished, printing nothing and returning nothing or an empty object."
 
 
 def _said_something(result: object) -> object:
@@ -349,9 +348,6 @@ class _NarratedCodeModeToolset(CodeModeToolset[RunDeps]):
 
     @override
     async def get_tools(self, ctx: RunContext[RunDeps]) -> dict[str, ToolsetTool[RunDeps]]:
-        if ctx.deps.reported:
-            # `run_code` joins outside the enabled filter, which offers nothing after a report.
-            return {}
         tools = await super().get_tools(ctx)
         run_code = tools.pop(RUN_CODE, None)
         if run_code is None:
@@ -387,8 +383,9 @@ class _NarratedCodeModeToolset(CodeModeToolset[RunDeps]):
 @dataclass
 class CodeModeCapability(CodeMode[RunDeps]):
     """``CodeMode`` configured for this chassis, plus the rulings and frames nested calls
-    need. Every hook acts only on a script's call and passes direct calls through; a
-    top-level batch still goes to ``settle_deferred`` and the park."""
+    need. The script hooks act only on a script's call and pass direct calls through; a
+    top-level batch still goes to ``settle_deferred`` and the park. Two hooks rule on every
+    call: argument errors are worded, and a call beside or after a report fails."""
 
     _scripts: dict[str, _ScriptRecord] = field(
         default_factory=dict[str, _ScriptRecord], init=False, repr=False
@@ -438,6 +435,22 @@ class CodeModeCapability(CodeMode[RunDeps]):
                     tool_name=call.tool_name,
                 )
             )
+        return args
+
+    @override
+    async def after_tool_validate(
+        self,
+        ctx: RunContext[RunDeps],
+        *,
+        call: ToolCallPart,
+        tool_def: ToolDefinition,
+        args: ValidatedToolArgs,
+    ) -> ValidatedToolArgs:
+        """Fail every call beside or after a report, before an approval could defer it. The
+        tools stay offered so the request prefix and the capability catalog, which reads
+        them, are the bytes the report's own request carried."""
+        if call.tool_name != REPORT_TOOL and (ctx.deps.reported or beside_a_report(ctx)):
+            raise report_filed()
         return args
 
     @override

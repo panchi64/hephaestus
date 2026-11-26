@@ -12,6 +12,7 @@ class StopCause(StrEnum):
     turn_limit = "turn_limit"
     loop = "loop"
     context_full = "context_full"
+    refusal = "refusal"
     shutdown = "shutdown"
     deleted = "deleted"
     restart = "restart"
@@ -25,6 +26,7 @@ _STOPPED_BY: dict[StopCause, str] = {
     StopCause.turn_limit: "the platform's request limit for one turn",
     StopCause.loop: "the platform, after the same action repeated without progress",
     StopCause.context_full: "the platform, when the conversation outgrew the context window",
+    StopCause.refusal: "a refusal",
     StopCause.shutdown: "the platform shutting down",
     StopCause.deleted: "the conversation being deleted",
     StopCause.restart: "a restart of the platform",
@@ -44,6 +46,7 @@ _STOPPED: dict[StopCause, str] = {
     StopCause.turn_limit: "stopped at its turn limit",
     StopCause.loop: "stopped for repeating an action without progress",
     StopCause.context_full: "stopped when its context filled",
+    StopCause.refusal: "stopped by a refusal",
     StopCause.shutdown: "stopped when the platform shut down",
     StopCause.deleted: "stopped when its conversation was deleted",
     StopCause.restart: "stopped by a restart",

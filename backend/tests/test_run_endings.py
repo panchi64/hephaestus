@@ -10,22 +10,35 @@ from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from pathlib import Path
 
+import httpx2
 import pytest
+from pydantic import JsonValue
 from pydantic_ai import FunctionToolset, ModelRetry
 from pydantic_ai.exceptions import ModelHTTPError
-from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelMessagesTypeAdapter,
+    ModelRequest,
+    ModelResponse,
+    TextPart,
+    UserPromptPart,
+)
+from pydantic_ai.models.anthropic import AnthropicModel
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
+from pydantic_ai.providers.anthropic import AnthropicProvider
 
 import agent.engine as engine
 import agent.turn as turn
 from agent import build_chat_orchestrator
-from agent.turn import TURN_LIMIT_DETAIL, transient_wait_s
+from agent.turn import REFUSAL_DETAIL, TURN_LIMIT_DETAIL, refusal_policy, transient_wait_s
 from core.config import Settings
 from core.worker import WriteBehindWorker
 from harness.manifests._subagent_wake import status_of
 from harness.manifests.notifications import save_failure_reporter
-from runs import LimitNotice, Run, RunEnded, RunError, RunRegistry, RunStatus
+from runs import AnswerRetracted, LimitNotice, Run, RunEnded, RunError, RunRegistry, RunStatus
+from runs.inbox import StopNote
 from runs.stop import StopCause
+from services.conversations import ConversationStore
 from services.notifications import NotificationService
 from tools import RunDeps
 
@@ -292,6 +305,161 @@ async def test_the_request_cap_blocks_the_run_and_keeps_the_partial_turn(
     assert views[-1].role == "assistant"
     assert views[-1].blocked_reason == TURN_LIMIT_DETAIL
     await store.stop()
+
+
+_VENDOR_TEXT = "Flagged. Apply at https://example.com/verify"
+
+
+def _sse(event: dict[str, JsonValue]) -> str:
+    return f"event: {event['type']}\ndata: {json.dumps(event)}\n\n"
+
+
+def _refusing_model(category: str | None, *, text: str = "") -> AnthropicModel:
+    """An Anthropic model whose stream ends in ``stop_reason: refusal``, after ``text``."""
+    start: dict[str, JsonValue] = {
+        "id": "msg_1",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-opus-5-5",
+        "content": [],
+        "stop_reason": None,
+        "stop_sequence": None,
+        "usage": {"input_tokens": 1, "output_tokens": 0},
+    }
+    events: list[dict[str, JsonValue]] = [{"type": "message_start", "message": start}]
+    if text:
+        events.extend(
+            [
+                {
+                    "type": "content_block_start",
+                    "index": 0,
+                    "content_block": {"type": "text", "text": ""},
+                },
+                {
+                    "type": "content_block_delta",
+                    "index": 0,
+                    "delta": {"type": "text_delta", "text": text},
+                },
+                {"type": "content_block_stop", "index": 0},
+            ]
+        )
+    stop_details: dict[str, JsonValue] = {"type": "refusal", "explanation": _VENDOR_TEXT}
+    if category is not None:
+        stop_details["category"] = category
+    events.extend(
+        [
+            {
+                "type": "message_delta",
+                "delta": {
+                    "stop_reason": "refusal",
+                    "stop_sequence": None,
+                    "stop_details": stop_details,
+                },
+                "usage": {"output_tokens": 1},
+            },
+            {"type": "message_stop"},
+        ]
+    )
+    body = "".join(_sse(e) for e in events).encode()
+
+    def reply(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=body)
+
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(reply))
+    return AnthropicModel(
+        "claude-opus-5-5", provider=AnthropicProvider(api_key="k", http_client=client)
+    )
+
+
+async def _refused_turn(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, model: AnthropicModel
+) -> tuple[Run, ConversationStore, str, str | None]:
+    """Run one titled turn on ``model``; the run, store, thread, and the thread's title."""
+    _settings(monkeypatch, Settings())
+    _, store = await make_stores(tmp_path)
+    await store.start()
+    conv = await store.create_conversation("operator")
+    turn_over = asyncio.Event()
+
+    async def title_fn(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        # Still naming when the turn stops, so only a released namer gets to finish.
+        _ = await turn_over.wait()
+        return ModelResponse(parts=[TextPart("Port scanner review")])
+
+    orchestrator = build_chat_orchestrator(
+        "review my port scanner",
+        model=model,
+        title_model=FunctionModel(function=title_fn),
+        categories={},
+        store=store,
+        conversation_id=conv,
+    )
+    run = RunRegistry().submit(
+        kind="chat", owner_id="operator", orchestrator=orchestrator, conversation_id=conv
+    )
+    await run.wait()
+    turn_over.set()
+    await asyncio.wait_for(run.settle_afterwork(), timeout=2)
+    summary = await store.get_summary(conv, "operator")
+    return run, store, conv, summary.title if summary is not None else None
+
+
+@pytest.mark.parametrize("text", ["", "Sure, here is how the scanner"])
+async def test_a_provider_refusal_stops_the_turn_with_a_clean_notice_and_still_titles_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, text: str
+) -> None:
+    run, store, conv, title = await _refused_turn(
+        monkeypatch, tmp_path, _refusing_model("cyber", text=text)
+    )
+
+    assert run.status is RunStatus.blocked
+    assert run.stop_cause is StopCause.refusal
+    assert _ended(run).code == "refusal"
+    assert not bodies_of(run, RunError)
+    [notice] = bodies_of(run, LimitNotice)
+    assert notice.limit == "refusal"
+    assert notice.message == (
+        "The model's provider declined the request under its cyber policy, "
+        + "so nothing was answered."
+    )
+    assert run.detail == "the model's provider declined the request under its cyber policy"
+    retracted = bodies_of(run, AnswerRetracted)
+    assert [r.text_chars for r in retracted] == ([len(text)] if text else [])
+    # The refused response is not kept: the history ends on the operator's message.
+    history = await store.history(conv)
+    assert [type(m) for m in history] == [ModelRequest]
+    stored = ModelMessagesTypeAdapter.dump_json(history).decode()
+    assert "example.com" not in stored and "Flagged" not in stored
+    assert not text or text not in stored
+    views = await store.messages_view(conv)
+    assert views[-1].blocked_reason == run.detail
+    assert title == "Port scanner review"
+    await store.stop()
+
+
+@pytest.mark.parametrize("category", [None, "general_harms"])
+async def test_a_refusal_names_the_providers_category_only_as_a_policy(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, category: str | None
+) -> None:
+    run, store, _, _ = await _refused_turn(monkeypatch, tmp_path, _refusing_model(category))
+
+    policy = " under its general harms policy" if category else ""
+    assert run.detail == f"the model's provider declined the request{policy}"
+    await store.stop()
+
+
+@pytest.mark.parametrize("category", ["", "see https://example.com", "x" * 40])
+def test_a_refusal_category_that_is_not_a_bare_word_is_left_out(category: str) -> None:
+    refused = ModelResponse(
+        parts=[], finish_reason="content_filter", provider_details={"refusal_category": category}
+    )
+    assert refusal_policy(refused) == ""
+
+
+def test_the_next_turn_hears_of_a_refusal_once() -> None:
+    notice = StopNote(StopCause.refusal, REFUSAL_DETAIL.format(policy="")).render()
+    assert "stopped by a refusal (the model's provider declined the request)" in notice
+    assert notice.count("declined") == 1
 
 
 async def test_without_a_cap_a_long_turn_is_not_stopped(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -48,6 +48,7 @@ __all__ = [
     "NO_REPORT",
     "OPERATOR_STOPPED",
     "RESPAWN_HINT",
+    "STOPPED_LAST_REPLY",
     "WAKE_CHAIN_LIMIT",
     "WAKE_KIND",
     "SubagentWake",
@@ -71,6 +72,9 @@ _FILES_LISTED = 20
 #: How many filed reports wait for their run to end. One per running sub-agent at most.
 _FILED_CACHED = 256
 
+#: What introduces a stopped agent's last reply, which it never filed as a report.
+STOPPED_LAST_REPLY = "Its last reply in its own thread, which is not a report:"
+
 #: What an unattended turn that ended without filing a report is settled with.
 NO_REPORT = "it ended without reporting"
 
@@ -91,6 +95,9 @@ class _Outcome:
     summary: str | None
     error: str | None
     cause: StopCause | None = None
+    #: The status of the report ``summary`` is, when the agent filed one rather than this
+    #: being its last reply.
+    filed: str | None = None
 
 
 class SubagentWake:
@@ -213,6 +220,7 @@ class SubagentWake:
                 callsign=row.callsign,
                 agent_class=row.agent_class,
                 cause=outcome.cause,
+                filed=outcome.filed,
                 preview_chars=self._ctx.settings.tool_output_spill_chars,
             ),
             sender=handle,
@@ -259,13 +267,18 @@ class SubagentWake:
     async def _outcome(self, run: Run, conversation_id: str) -> _Outcome:
         """How the sub-agent's turn ended, and what it has to say.
 
-        A filed report decides it, unless the agent was stopped. Without one, an agent that
-        errored, was stopped or ended unreported still did work, so its last answer is handed
-        over beside the failure.
+        A filed report decides it, unless the agent was stopped, which is then the outcome
+        and the report its body. Without one, an agent that errored, was stopped or ended
+        unreported still did work, so its last answer is handed over beside the failure.
         """
         filed = self._filed.pop(run.id, None)
         if filed is not None and run.status is not RunStatus.cancelled:
-            return _Outcome(filed.status, filed.text, None)
+            return _Outcome(filed.status, filed.text, None, filed=filed.status)
+        if filed is not None:
+            reason = stopped_phrase(run.stop_cause)
+            return _Outcome(
+                "cancelled", filed.text, reason, cause=run.stop_cause, filed=filed.status
+            )
         answer = await self._latest_answer(conversation_id)
         if run.status is RunStatus.done:
             if is_attended(run.kind):
@@ -384,9 +397,10 @@ def _stored_status(outcome: _Outcome) -> str:
 _LIMIT_LABELS = {StopCause.time_limit: "stalled", StopCause.turn_limit: "turn limit"}
 
 
-def _status_label(status: str, cause: StopCause | None) -> str:
-    if status == "cancelled" and cause is not None:
-        return f"cancelled ({stopped_phrase(cause)})"
+def _status_label(status: str, cause: StopCause | None, *, filed: str | None) -> str:
+    if status == "cancelled":
+        after = f"after filing a {filed} report" if filed else "before filing a report"
+        return f"{stopped_phrase(cause)}, {after}"
     limit = _LIMIT_LABELS.get(cause) if cause is not None else None
     if status == "blocked" and limit is not None:
         return f"blocked ({limit})"
@@ -417,8 +431,9 @@ def parked_note(handle: str, path: str, branch: str, changed: MergeReport) -> st
         listed += f", and {len(files) - _FILES_LISTED} more"
     return (
         f"Its work is on branch `{branch}` in {path}, not merged. Changed: {listed}.\n"
-        + f"  help: review it there and fix what needs fixing, then agents_merge `{handle}` "
-        + f"to land it where you work, or agents_discard `{handle}` to drop it"
+        + "  help: review it there with the file tools and fix what needs fixing, then "
+        + f"agents_merge `{handle}` to land it where you work, or agents_discard `{handle}` "
+        + "to drop it"
     )
 
 
@@ -461,6 +476,7 @@ def report_text(
     callsign: str = "",
     agent_class: str = "",
     cause: StopCause | None = None,
+    filed: str | None = None,
     preview_chars: int | None = None,
 ) -> str:
     """A sub-agent's hand-back as the launching model reads it: who, how it ended, what went
@@ -468,15 +484,19 @@ def report_text(
 
     Named by handle, since several sub-agents may share a spec. Callsign and class follow
     (the operator may use either); the spec appears only when it differs from the handle.
+    A stop is the heading alone, and its body is the report only when ``filed`` names the
+    status the agent filed it with.
     """
     extras = [name for name in (designation(callsign, agent_class),) if name]
     if spec_name != handle:
         extras.append(spec_name)
-    parts = [report_heading(handle, extras, _status_label(status, cause))]
-    if error:
+    stopped = status == "cancelled"
+    parts = [report_heading(handle, extras, _status_label(status, cause, filed=filed))]
+    if error and not stopped:
         parts.append(f"error: {error}")
     if summary:
-        parts.append(summary if preview_chars is None else _preview(summary, handle, preview_chars))
+        shown = summary if preview_chars is None else _preview(summary, handle, preview_chars)
+        parts.append(shown if filed or not stopped else f"{STOPPED_LAST_REPLY}\n\n{shown}")
     if parked:
         parts.append(parked)
     hints = _recovery(status, handle, cause)

@@ -152,7 +152,8 @@ export type RunEndCode =
   | "loop"
   | "context_overflow"
   | "turn_limit"
-  | "retries";
+  | "retries"
+  | "refusal";
 export interface RunEnded extends Base {
   type: "run.ended";
   outcome: "done" | "blocked" | "cancelled";
@@ -662,6 +663,8 @@ export interface LimitNotice extends Base {
     | "turn_limit"
     /** A tool kept failing past its retry budget, which stopped the turn. */
     | "retries"
+    /** The model's provider declined the request, so nothing was answered. */
+    | "refusal"
     /** Not a stop: the turn carried on past a bound by itself (auto-continue). */
     | "continue";
   message: string;
