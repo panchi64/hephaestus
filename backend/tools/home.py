@@ -70,7 +70,7 @@ async def resolve_run_home(deps: RunDeps) -> RunHome | None:
                 worktree_root = workspace.root
                 if workspace.home_path:
                     worktree_name = posixpath.basename(workspace.home_path)
-    mounts = await thread_mounts(
+    held = await thread_mounts(
         owner_id=deps.owner_id,
         session=scratch,
         shared=await _shared_mounts(deps),
@@ -85,20 +85,25 @@ async def resolve_run_home(deps: RunDeps) -> RunHome | None:
         worktree_name=worktree_name,
         child_worktrees=await _child_worktrees(deps),
     )
-    default = default_place(mounts, slug, worktree_name)
+    default = default_place(held.mounts, slug, worktree_name)
     if default is None:
         return None
-    deps.home = RunHome(mounts=tuple(mounts), default=default, key=deps.workspace_key)
+    deps.home = RunHome(
+        mounts=tuple(held.mounts),
+        default=default,
+        key=deps.workspace_key,
+        host_only=held.host_only | {SESSIONS},
+    )
     return deps.home
 
 
 async def _shared_mounts(deps: RunDeps) -> list[Mount]:
-    """The folders every thread holds: the ordinary sessions' folders, read-only (never the
-    private ones, not even to a private chat: one private chat reads another only through
-    `platform_read`, which asks each time); memory and the drafts, which a private chat may
-    read but not write, since every chat reads them; and the published skills, agents,
-    plugins and routines, read-only, as their stores last wrote them out
-    (``services/library.py``)."""
+    """The folders every thread holds: the ordinary sessions' folders, read-only and to the
+    file tools only (never the private ones, not even to a private chat: one private chat
+    reads another only through `platform_read`, which asks each time); memory and the
+    drafts, which a private chat may read but not write, since every chat reads them; and
+    the published skills, agents, plugins and routines, read-only, as their stores last
+    wrote them out (``services/library.py``)."""
     private = await _is_private(deps)
     writable = not private
     mounts: list[Mount] = []

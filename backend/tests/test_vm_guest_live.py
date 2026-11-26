@@ -17,11 +17,23 @@ import pytest
 from pydantic_ai.workspaces import CommandResult
 
 from services.home.backend import Mount
-from services.home.paths import SESSION, Place
+from services.home.paths import (
+    AGENTS,
+    DRAFTS,
+    MEMORY,
+    PLUGINS,
+    ROUTINES,
+    SESSION,
+    SESSIONS,
+    SKILLS,
+    Place,
+)
 from services.home.table import RunHome
 from services.home.workspace import machine_spec
+from services.projects.own_git import OWN_GITS
 from services.projects.repo import common_dir
 from services.vm import ConversationMachines, GuestImage, GuestWrites, Platform
+from services.vm.mounts import plan
 
 _IMAGES = os.environ.get("HEPHAESTUS_VM_LIVE_IMAGES")
 _IMAGE = GuestImage(Path(_IMAGES)).path if _IMAGES else None
@@ -93,8 +105,14 @@ async def machines() -> AsyncGenerator[ConversationMachines]:
         await pool.release_all()
 
 
-async def _sh(pool: ConversationMachines, home: RunHome, place: Place, line: str) -> CommandResult:
-    async with pool.use("live", machine_spec(home, None), working_dir=place.path) as vm:
+async def _sh(
+    pool: ConversationMachines,
+    home: RunHome,
+    place: Place,
+    line: str,
+    hosts: tuple[str, ...] | None = None,
+) -> CommandResult:
+    async with pool.use("live", machine_spec(home, hosts), working_dir=place.path) as vm:
         return await vm.run(line, shell=True, timeout=120)
 
 
@@ -175,6 +193,7 @@ async def test_the_write_watch_tells_the_machines_writes_from_the_operators(tmp_
     mount = home.mount(SESSION)
     assert mount is not None
     root = mount.root
+
     def wrote(name: str, since: int, until: int) -> bool | None:
         inode = (root / name).stat().st_ino
         return writes.wrote(root / name, since, until, inode=inode, replaced=False)
@@ -228,6 +247,171 @@ async def test_a_write_reaches_the_host_before_the_command_returns(
 async def test_the_agent_has_no_root(machines: ConversationMachines, tmp_path: Path):
     result = await _sh(machines, _home(tmp_path), SESSION, "sudo -n id -u")
     assert result.exit_code != 0
+
+
+def _full_home(tmp_path: Path, children: int) -> RunHome:
+    """Every folder a thread's home holds, at dev-instance path lengths: the shared folders,
+    the project read-only, the thread's worktree and ``children`` sub-agents' worktrees,
+    each named as ``services/projects/fork.py`` names them."""
+    volume = tmp_path / "volume"
+    library = volume / "library"
+    for name in ("skills", "agents", "plugins", "routines"):
+        (library / name).mkdir(parents=True)
+    for name in ("memory", "drafts", "browser", "sandbox/work/" + "c" * 32):
+        (volume / name).mkdir(parents=True)
+    sessions = volume / "sandbox" / "work"
+    root = (tmp_path / "eval-fixtures" / "worktree-merge-scenario" / "app").resolve()
+    root.mkdir(parents=True)
+    _git(root, "init", "-q", "-b", "main")
+    _ = (root / "a.txt").write_text("a\n")
+    _git(root, "add", ".")
+    _git(root, "commit", "-qm", "init")
+    trees = tmp_path / "worktrees"
+    own = trees / f"{'p' * 32}-{'c' * 32}"
+    _git(root, "worktree", "add", "-q", "-b", "heph/own", str(own), "HEAD")
+    git_dir = common_dir(root)
+    mounts = [
+        Mount(SESSION, sessions / ("c" * 32), writable=True),
+        Mount(SESSIONS, sessions, writable=False),
+        Mount(MEMORY, volume / "memory", writable=True),
+        *(Mount(p, library / p.kind, writable=False) for p in (SKILLS, AGENTS, PLUGINS, ROUTINES)),
+        Mount(DRAFTS, volume / "drafts", writable=True),
+        Mount(CHECKOUT, root, writable=False, project_id="p"),
+        Mount(WORKTREE, own.resolve(), writable=True, project_id="p", git_dir=git_dir),
+    ]
+    children_places: set[Place] = set()
+    for i in range(children):
+        child = trees / f"{'p' * 32}-{'c' * 32}-s-{i:08x}"
+        _git(root, "worktree", "add", "-q", "-b", f"heph/s-{i}", str(child), "heph/own")
+        place = Place("worktrees", f"app-s-{i}")
+        children_places.add(place)
+        mounts.append(Mount(place, child.resolve(), True, project_id="p", git_dir=git_dir))
+    host_only = frozenset({SESSIONS, *children_places})
+    return RunHome(mounts=tuple(mounts), default=WORKTREE, key="live", host_only=host_only)
+
+
+def _child_home(parent: RunHome, place: Place) -> RunHome:
+    """The sub-agent's own home: the parent's shared folders and the child's worktree."""
+    child = parent.mount(place)
+    assert child is not None
+    shared = tuple(m for m in parent.mounts if m.place.kind not in ("projects", "worktrees"))
+    project = parent.mount(CHECKOUT)
+    assert project is not None
+    return RunHome(mounts=(*shared, project, child), default=place, key="live-child")
+
+
+COMMIT = "echo b >> a.txt && git -c user.name=t -c user.email=t@t commit -qam t"
+
+
+ONLINE = ("example.com",)
+
+
+async def test_a_networked_worktree_thread_with_sub_agents_boots_and_commits(
+    machines: ConversationMachines, tmp_path: Path
+):
+    home = _full_home(tmp_path, children=3)
+    assert len(plan(machine_spec(home, ONLINE).binds).shares) == 10
+    _ = _ok(await _sh(machines, home, WORKTREE, COMMIT, ONLINE))
+    child = Place("worktrees", "app-s-2")
+    missing = await _sh(machines, home, WORKTREE, f"ls {child.path} ~/sessions", ONLINE)
+    assert missing.stderr.count("No such file or directory") == 2
+    # The parent's file tools still reach the child's tree, on the host.
+    assert await home.backend.read_bytes(f"{child.path}/a.txt") == b"a\n"
+    _ = _ok(await _sh(machines, home, SKILLS, "ls ~/skills ~/routines ~/memory", ONLINE))
+    denied = await _sh(machines, home, SKILLS, "touch ~/skills/x", ONLINE)
+    assert "Read-only file system" in denied.stderr
+
+
+async def test_the_transcript_is_covered_from_the_shell_and_kept_by_the_host(
+    machines: ConversationMachines, tmp_path: Path
+):
+    home = _full_home(tmp_path, children=0)
+    session = home.mount(SESSION)
+    assert session is not None
+    history = session.root / ".history"
+    history.mkdir()
+    _ = (history / "transcript.md").write_text("# the conversation\n")
+    cover = "~/session/.history"
+    note = _ok(await _sh(machines, home, SESSION, f"cat {cover}/transcript.md", ONLINE))
+    assert "files_read_file" in note
+    for attempt in (
+        f"echo x > {cover}/transcript.md",
+        f"touch {cover}/new",
+        f"umount {cover}",
+        f"unshare -Urm sh -c 'umount {cover}'",
+        f"unshare -Urm sh -c 'mount -o remount,rw {cover}'",
+        f"unshare -Urm sh -c 'echo x > {cover}/transcript.md'",
+    ):
+        result = await _sh(machines, home, SESSION, attempt, ONLINE)
+        assert result.exit_code != 0, attempt
+    _ = (history / "transcript.md").write_text("# the conversation, a turn later\n")
+    assert await home.backend.read_bytes(f"{SESSION.path}/.history/transcript.md") == (
+        b"# the conversation, a turn later\n"
+    )
+
+
+async def test_a_sub_agent_commits_in_its_own_machine(
+    machines: ConversationMachines, tmp_path: Path
+):
+    place = Place("worktrees", "app-s-1")
+    home = _child_home(_full_home(tmp_path, children=2), place)
+    async with machines.use("live-child", machine_spec(home, None), working_dir=place.path) as vm:
+        _ = _ok(await vm.run(COMMIT, shell=True, timeout=120))
+        branch = _ok(await vm.run("git branch --show-current", shell=True, timeout=60))
+    assert branch == "heph/s-1"
+
+
+def _project_home(tmp_path: Path, name: str) -> tuple[RunHome, Mount]:
+    """Every shared folder and one writable project, as an ordinary thread holds them."""
+    shared = tuple(
+        m
+        for m in _full_home(tmp_path, children=0).mounts
+        if m.place.kind not in ("projects", "worktrees")
+    )
+    project = Mount(Place("projects", name), tmp_path / name, writable=True, project_id="q")
+    project.root.mkdir()
+    host_only = frozenset({SESSIONS})
+    home = RunHome(
+        mounts=(*shared, project), default=project.place, key="live", host_only=host_only
+    )
+    return home, project
+
+
+async def _online_sh(
+    machines: ConversationMachines, home: RunHome, project: Mount, line: str
+) -> CommandResult:
+    spec = machine_spec(home, ("example.com",))
+    async with machines.use("live", spec, working_dir=project.place.path) as vm:
+        return await vm.run(line, shell=True, timeout=120)
+
+
+async def test_the_agent_commits_in_a_repository_it_made_without_a_restart(
+    machines: ConversationMachines, tmp_path: Path
+):
+    home, project = _project_home(tmp_path, "fresh")
+    # As the git watch records the folder when the machine mounts it.
+    _ = OWN_GITS.record(project.root)
+    try:
+        _ = _ok(await _online_sh(machines, home, project, "git init -q -b main && echo a > a"))
+        first = machines.machine("live")
+        commit = (
+            "git add a && git -c user.name=t -c user.email=t@t commit -qm a && git log --oneline"
+        )
+        assert " a" in _ok(await _online_sh(machines, home, project, commit))
+        assert machines.machine("live") is first
+    finally:
+        OWN_GITS.forget(project.root)
+
+
+async def test_the_operators_repository_in_a_networked_machine_stays_read_only(
+    machines: ConversationMachines, tmp_path: Path
+):
+    home, project = _project_home(tmp_path, "theirs")
+    _git(project.root, "init", "-q", "-b", "main")
+    _ = _ok(await _online_sh(machines, home, project, "echo a > a && git status --short"))
+    for planted in ("git config core.fsmonitor 'touch /tmp/pwned'", "touch .git/hooks/x"):
+        denied = await _online_sh(machines, home, project, planted)
+        assert "Read-only file system" in denied.stderr, planted
 
 
 @pytest.mark.parametrize(

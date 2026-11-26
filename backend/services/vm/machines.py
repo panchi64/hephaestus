@@ -32,6 +32,7 @@ from .egress import EgressGate, EgressRules
 from .errors import MachineUnavailableError
 from .guest import GUEST_ENV, AgentBackend, GuestOwner, account_setup
 from .guest_writes import GuestWrites
+from .mounts import Layout, plan
 from .platform import Platform
 from .spec import MachineSpec
 from .target import LOCAL
@@ -44,15 +45,6 @@ _SAFE = re.compile(r"[^a-z0-9-]")
 #: is told to retry rather than held behind the key's lock.
 _RESTART_WAIT_S = 60.0
 _SETUP_TIMEOUT_S = 30.0
-
-
-def mount_specs(spec: MachineSpec) -> list[smol.MountSpec]:
-    """The machine's mounts, each live: a staged mount would be a guest-local copy, so the
-    operator's editor would not see a write until the machine synced it back."""
-    return [
-        smol.MountSpec(source=b.source, target=b.target, read_only=b.read_only, staged=False)
-        for b in spec.binds
-    ]
 
 
 @dataclass
@@ -214,6 +206,9 @@ class ConversationMachines:
                 if rules is not None and self._gate is not None:
                     self._gate.update(key, rules)
                 return slot
+            # Before a restart ends the running machine, which the new spec could not replace.
+            layout = await asyncio.to_thread(plan, spec.binds, spec.covers)
+            layout.check(online=spec.allow_hosts is not None, name=self._machine_name(key))
             if slot is not None:
                 # A restart waits for the commands in flight rather than ending them.
                 try:
@@ -227,7 +222,7 @@ class ConversationMachines:
                 del self._slots[key]
                 await self._end(key, slot)
             await self._make_room()
-            machine = await self._create(key, spec, rules)
+            machine = await self._create(key, spec, layout, rules)
             slot = _Slot(spec=spec, machine=machine, last_used=time.monotonic())
             slot.idle.set()
             self._slots[key] = slot
@@ -292,11 +287,14 @@ class ConversationMachines:
         """Every conversation machine's name starts so; the services machine's does not."""
         return f"{self._prefix}-c-"
 
+    def _machine_name(self, key: str) -> str:
+        return _SAFE.sub("-", f"{self._name_prefix}{key}".lower())[:63]
+
     async def _create(
-        self, key: str, spec: MachineSpec, rules: EgressRules | None
+        self, key: str, spec: MachineSpec, layout: Layout, rules: EgressRules | None
     ) -> smol.AsyncMachine:
         image = self._platform.require()
-        name = _SAFE.sub("-", f"{self._name_prefix}{key}".lower())[:63]
+        name = self._machine_name(key)
         # A machine left by a process that died keeps the name; it is ours to replace.
         with suppress(smol.SmolError):
             await smol.AsyncMachine.delete_by_name(name, LOCAL)
@@ -311,7 +309,7 @@ class ConversationMachines:
         config = smol.MachineConfig(
             name=name,
             image=image,
-            mounts=mount_specs(spec),
+            mounts=layout.mounts(),
             resources=resources,
             persistent=True,
             workdir="/home/agent",
@@ -325,21 +323,27 @@ class ConversationMachines:
                 await self._gate.close(key)
             raise MachineUnavailableError(f"the VM did not start: {exc}") from exc
         ca = self._gate.ca_pem if binding is not None and self._gate is not None else None
-        try:
-            result = await machine.exec(
-                account_setup(self._owner, ca),
-                smol.ExecOptions(user="0", timeout=_SETUP_TIMEOUT_S),
-            )
-            failure = result.stderr.strip() if result.exit_code != 0 else None
-        except smol.SmolError as exc:
-            failure = str(exc)
-        if failure is not None:
-            with suppress(smol.SmolError):
-                _ = await machine.delete()
-            if self._gate is not None:
-                await self._gate.close(key)
-            raise MachineUnavailableError(f"the VM's agent account could not be made: {failure}")
+        for setup, what in (
+            (account_setup(self._owner, ca), "the VM's agent account could not be made"),
+            (layout.script(), "the VM could not mount the conversation's folders"),
+        ):
+            failure = await _run_setup(machine, setup)
+            if failure is not None:
+                with suppress(smol.SmolError):
+                    _ = await machine.delete()
+                if self._gate is not None:
+                    await self._gate.close(key)
+                raise MachineUnavailableError(f"{what}: {failure}")
         if self._writes is not None:
             # Before any command of the agent's runs, so none of its writes go unseen.
             await self._writes.watch(key, machine, spec.binds)
         return machine
+
+
+async def _run_setup(machine: smol.AsyncMachine, command: list[str]) -> str | None:
+    """Run a boot step as root; why it failed, or None."""
+    try:
+        result = await machine.exec(command, smol.ExecOptions(user="0", timeout=_SETUP_TIMEOUT_S))
+    except smol.SmolError as exc:
+        return str(exc)
+    return (result.stderr.strip() or f"exit {result.exit_code}") if result.exit_code != 0 else None

@@ -18,10 +18,21 @@ from core.container import ServiceContainer
 from runs import Run, RunStream
 from services.egress import EgressPolicy
 from services.home.backend import Mount
-from services.home.paths import SESSION, Place
+from services.home.paths import (
+    AGENTS,
+    DRAFTS,
+    MEMORY,
+    PLUGINS,
+    ROUTINES,
+    SESSION,
+    SESSIONS,
+    SKILLS,
+    Place,
+)
 from services.home.table import RunHome
 from services.home.workspace import machine_spec
 from services.offline import OfflineModeService
+from services.projects.own_git import OWN_GITS
 from services.vm import (
     ConversationMachines,
     GuestImage,
@@ -32,9 +43,16 @@ from services.vm import (
 from services.vm import machines as machines_module
 from services.vm.egress import EgressGate, UploadGrants
 from services.vm.guest import AS_AGENT, AgentBackend, GuestOwner, account_setup
-from services.vm.machines import mount_specs
+from services.vm.mounts import (
+    CMDLINE_MAX,
+    MAX_SHARES_OFFLINE,
+    MAX_SHARES_ONLINE,
+    STAGING,
+    Share,
+    plan,
+)
 from services.vm.services import public_cidrs
-from services.vm.spec import Bind, MachineSpec
+from services.vm.spec import Bind, Cover, MachineSpec
 from tools import RunDeps
 from tools.home_workspace import allowed_hosts
 
@@ -46,14 +64,252 @@ SPEC_B = MachineSpec(
 )
 
 
-def test_every_mount_is_live_never_a_staged_copy():
-    spec = MachineSpec(
-        binds=(Bind("/host/p", "/home/agent/projects/p", False), Bind("/host/r", "/r", True)),
-        allow_hosts=None,
-    )
-    mounts = mount_specs(spec)
-    assert [m.target for m in mounts] == ["/home/agent/projects/p", "/r"]
+def test_every_share_is_live_never_a_staged_copy():
+    binds = (Bind("/host/p", "/home/agent/projects/p", False), Bind("/host/r", "/r", True))
+    mounts = plan(binds).mounts()
+    assert [m.target for m in mounts] == [f"{STAGING}/0", f"{STAGING}/1"]
+    assert [(m.source, m.read_only) for m in mounts] == [("/host/p", False), ("/host/r", True)]
     assert not any(m.staged for m in mounts)
+
+
+class TestTheShareLayout:
+    """Binds reach the guest as few shares as expose nothing more (``services/vm/mounts``)."""
+
+    def test_a_nested_bind_rides_the_share_of_its_mode_that_holds_it(self, tmp_path: Path):
+        project = tmp_path / "app"
+        (project / ".git").mkdir(parents=True)
+        layout = plan(
+            (
+                Bind(str(project), "/home/agent/projects/app", True),
+                Bind(str(project / ".git"), str(project / ".git"), True),
+            )
+        )
+        assert layout.shares == (Share(str(project), True),)
+        assert [p.staged for p in layout.placed] == [f"{STAGING}/0", f"{STAGING}/0/.git"]
+
+    def test_a_read_only_hole_in_a_writable_folder_is_its_own_read_only_share(self, tmp_path: Path):
+        project = tmp_path / "app"
+        (project / ".git").mkdir(parents=True)
+        layout = plan(
+            (
+                Bind(str(project), "/home/agent/projects/app", False),
+                Bind(str(project / ".git"), "/home/agent/projects/app/.git", True),
+            )
+        )
+        assert layout.shares == (Share(str(project), False), Share(str(project / ".git"), True))
+
+    def test_a_writable_bind_never_rides_a_read_only_share(self, tmp_path: Path):
+        git_dir = tmp_path / "repo" / ".git"
+        (git_dir / "objects").mkdir(parents=True)
+        layout = plan(
+            (
+                Bind(str(git_dir), str(git_dir), True),
+                Bind(str(git_dir / "objects"), str(git_dir / "objects"), False),
+            )
+        )
+        assert layout.shares == (Share(str(git_dir), True), Share(str(git_dir / "objects"), False))
+
+    def test_a_bind_reached_through_a_link_gets_its_own_share(self, tmp_path: Path):
+        project, elsewhere = tmp_path / "app", tmp_path / "elsewhere"
+        project.mkdir()
+        elsewhere.mkdir()
+        (project / ".git").symlink_to(elsewhere)
+        layout = plan(
+            (
+                Bind(str(project), "/p", False),
+                Bind(str(project / ".git"), "/p/.git", True),
+            )
+        )
+        assert len(layout.shares) == 2
+
+    def test_read_only_folders_that_fill_their_parent_share_it(self, tmp_path: Path):
+        library = tmp_path / "library"
+        names = ("skills", "agents", "plugins", "routines")
+        for name in names:
+            (library / name).mkdir(parents=True)
+        binds = tuple(Bind(str(library / n), f"/home/agent/{n}", True) for n in names)
+
+        assert plan(binds).shares == (Share(str(library), True),)
+
+        # Anything else in the parent would be exposed with them, so they stay apart.
+        (library / "keys").mkdir()
+        assert len(plan(binds).shares) == len(names)
+
+    def test_the_script_binds_outer_folders_first_and_closes_the_staging(self):
+        layout = plan(
+            (
+                Bind("/host/p/.git", "/home/agent/projects/p/.git", True),
+                Bind("/host/p", "/home/agent/projects/p", False),
+            )
+        )
+        script = layout.script()[-1].splitlines()
+        assert script[1] == f"chmod 700 {STAGING}"
+        binds = [line for line in script if line.startswith("bind ")]
+        assert binds == [
+            f"bind {STAGING}/0 /home/agent/projects/p rw",
+            f"bind {STAGING}/1 /home/agent/projects/p/.git ro",
+        ]
+
+    def test_a_worktree_thread_fits_a_networked_machine_whatever_its_sub_agents(
+        self, tmp_path: Path
+    ):
+        for children in (0, 1, 2, 5):
+            home = _thread_home(tmp_path / str(children), children)
+            layout = plan(machine_spec(home, None).binds)
+            assert len(layout.shares) == MAX_SHARES_ONLINE == 10
+            layout.check(online=True, name="n" * 63)
+
+    def test_a_project_costs_one_share_and_one_for_the_operators_git(self, tmp_path: Path):
+        for made_by_agent, shares in ((False, 6), (True, 5)):
+            root = tmp_path / str(made_by_agent)
+            home = _project_home(root)
+            project = root / "project"
+            # As the git watch records the folder when the machine mounts it.
+            if made_by_agent:
+                (project / ".git").rmdir()
+                _ = OWN_GITS.record(project)
+                (project / ".git").mkdir()
+            try:
+                assert len(plan(machine_spec(home, None).binds).shares) == shares
+            finally:
+                OWN_GITS.forget(project)
+
+    def test_each_further_project_it_may_write_costs_two(self, tmp_path: Path):
+        home = _thread_home(tmp_path, 0, leased=1)
+        assert len(plan(machine_spec(home, None).binds).shares) == 12
+
+    def test_the_transcript_is_covered_not_shared(self, tmp_path: Path):
+        spec = machine_spec(_project_home(tmp_path), None)
+        assert spec.covers == (Cover("/home/agent/session/.history", ("transcript.md",)),)
+        assert not any(".history" in b.target for b in spec.binds)
+        assert not any(b.target == "/home/agent/sessions" for b in spec.binds)
+        script = plan(spec.binds, spec.covers).script()[-1]
+        cover = "/home/agent/session/.history"
+        assert f"tmpfs {cover}" in script and script.rstrip().endswith(f"ro {cover}")
+        assert f"> {cover}/transcript.md" in script
+
+    def test_the_line_estimate_covers_a_measured_boot(self):
+        """Measured offline with one share at `/mnt/xyz`: 683 bytes, for an 18-character
+        machine name and an 11-character DNS server."""
+        layout = plan((Bind("/h", "/mnt/xyz", True),))
+        assert layout.line_length(online=False, name="n" * 18) >= 683
+
+    def test_the_command_line_fits_at_either_share_cap(self):
+        for online, cap in ((False, MAX_SHARES_OFFLINE), (True, MAX_SHARES_ONLINE)):
+            layout = plan(tuple(Bind(f"/h/{i}", f"/t/{i}", False) for i in range(cap)))
+            assert layout.line_length(online=online, name="n" * 63) < CMDLINE_MAX
+            layout.check(online=online, name="n" * 63)
+
+
+def _thread_home(root: Path, children: int, leased: int = 0) -> RunHome:
+    """A worktree thread's home as ``tools/home.py`` builds it, with ``children`` sub-agent
+    worktrees at the length ``services/projects/fork.py`` names them, and ``leased`` more
+    projects with a repository that it holds write leases on."""
+    project = root / "project"
+    git_dir = project / ".git"
+    for name in ("objects", "refs", "logs"):
+        (git_dir / name).mkdir(parents=True)
+    trees = [
+        (f"wt-{i}", root / "worktrees" / f"{'p' * 32}-{'c' * 32}-s-{i:08x}")
+        for i in range(children)
+    ]
+    trees.insert(0, ("app", root / "worktrees" / f"{'p' * 32}-{'c' * 32}"))
+    mounts = [*_shared(root), Mount(Place("projects", "app"), project, False)]
+    for name, tree in trees:
+        tree.mkdir(parents=True)
+        admin = git_dir / "worktrees" / tree.name
+        admin.mkdir(parents=True)
+        _ = (admin / "gitdir").write_text(str(tree / ".git"))
+        mounts.append(Mount(Place("worktrees", name), tree, True, git_dir=git_dir))
+    for i in range(leased):
+        other = root / f"lib-{i}"
+        (other / ".git").mkdir(parents=True)
+        mounts.append(Mount(Place("projects", f"lib-{i}"), other, True))
+    host_only = frozenset({SESSIONS, *(Place("worktrees", name) for name, _ in trees[1:])})
+    return RunHome(mounts=tuple(mounts), default=SESSION, key="t", host_only=host_only)
+
+
+def _shared(root: Path) -> list[Mount]:
+    """The folders every thread holds, laid out as on the host."""
+    volume = root / "volume"
+    library = volume / "library"
+    for name in ("skills", "agents", "plugins", "routines"):
+        (library / name).mkdir(parents=True)
+    sessions = volume / "sandbox" / "work"
+    for folder in (volume / "memory", volume / "drafts", volume / "browser", sessions / "s"):
+        folder.mkdir(parents=True)
+    return [
+        Mount(SESSION, sessions / "s", True),
+        Mount(SESSIONS, sessions, False),
+        Mount(MEMORY, volume / "memory", True),
+        *(Mount(p, library / p.kind, False) for p in (SKILLS, AGENTS, PLUGINS, ROUTINES)),
+        Mount(DRAFTS, volume / "drafts", True),
+    ]
+
+
+def _project_home(root: Path) -> RunHome:
+    """A thread started in a project with the operator's repository, which it may write."""
+    project = root / "project"
+    (project / ".git").mkdir(parents=True)
+    mounts = (*_shared(root), Mount(Place("projects", "app"), project, True))
+    return RunHome(mounts=mounts, default=SESSION, key="t", host_only=frozenset({SESSIONS}))
+
+
+class TestThePreflight:
+    async def test_a_home_past_the_networked_cap_is_refused_in_plain_words(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        pool, fake = await _pool(tmp_path, monkeypatch)
+        spec = machine_spec(_thread_home(tmp_path / "h", 0, leased=1), ("pypi.org",))
+
+        with pytest.raises(MachineUnavailableError, match="too many folders to mount"):
+            await _touch_use(pool, "conv-1", spec)
+
+        assert fake.machines == []
+
+    async def test_the_same_home_boots_offline(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        pool, fake = await _pool(tmp_path, monkeypatch)
+        spec = machine_spec(_thread_home(tmp_path / "h", 2, leased=4), None)
+
+        await _touch_use(pool, "conv-1", spec)
+
+        assert len(fake.machines[0].config.mounts or []) == MAX_SHARES_OFFLINE
+
+    async def test_a_refused_restart_keeps_the_running_machine(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        pool, fake = await _pool(tmp_path, monkeypatch)
+        await _touch_use(pool, "conv-1", SPEC_B)
+        spec = machine_spec(_thread_home(tmp_path / "h", 0, leased=1), ("pypi.org",))
+
+        with pytest.raises(MachineUnavailableError, match="too many folders"):
+            await _touch_use(pool, "conv-1", spec)
+
+        assert pool.running("conv-1") and not fake.machines[0].deleted
+
+    async def test_a_failed_bind_deletes_the_machine_and_says_so(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        pool, fake = await _pool(tmp_path, monkeypatch)
+        real_exec = FakeMachine.exec
+
+        async def failing_binds(
+            self: FakeMachine, command: list[str], opts: smol.ExecOptions | None = None
+        ) -> smol.ExecResult:
+            if command[-1].startswith("set -eu"):
+                return smol.ExecResult(
+                    exit_code=1, stdout="", stderr="/p is reached through a link"
+                )
+            return await real_exec(self, command, opts)
+
+        monkeypatch.setattr(FakeMachine, "exec", failing_binds)
+
+        with pytest.raises(MachineUnavailableError, match="could not mount.*through a link"):
+            await _touch_use(pool, "conv-1")
+
+        assert fake.machines[0].deleted and not pool.running("conv-1")
 
 
 async def _pool(
@@ -171,14 +427,15 @@ class TestCreateAndReuse:
         assert config.name == "heph-test-c-conv-1"
         assert config.mounts is not None
         [mount] = config.mounts
-        assert (mount.source, mount.target, mount.read_only) == (
-            "/host/a",
-            "/home/agent/session",
-            False,
-        )
+        assert (mount.source, mount.target, mount.read_only) == ("/host/a", f"{STAGING}/0", False)
         assert config.resources is not None
         assert config.resources.allow_hosts == ["pypi.org"]
         assert "heph-test-c-conv-1" in fake.deleted_names
+        machine = fake.machines[0]
+        line = f"bind {STAGING}/0 /home/agent/session rw"
+        [at] = [i for i, c in enumerate(machine.commands) if c[-1].endswith(line)]
+        opts = machine.options[at]
+        assert opts is not None and opts.user == "0"
 
     async def test_no_allowlist_means_no_network_rule_is_set(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -333,7 +590,8 @@ class TestEgress:
         (machine,) = fake.machines
         binding = machine.config.egress_interceptor
         assert binding is not None and binding.address.startswith("127.0.0.1:")
-        assert gate.ca_pem.strip().splitlines()[1] in machine.commands[0][-1]
+        [account] = [c for c in machine.commands if "useradd" in c[-1]]
+        assert gate.ca_pem.strip().splitlines()[1] in account[-1]
         await pool.stop()
         await gate.stop()
 
@@ -345,7 +603,7 @@ class TestEgress:
         await _touch_use(pool, "conv-1", SPEC_A)
 
         assert fake.machines[0].config.egress_interceptor is None
-        assert "ca-certificates" not in fake.machines[0].commands[0][-1]
+        assert not any("ca-certificates" in c[-1] for c in fake.machines[0].commands)
         await gate.stop()
 
     async def test_a_changed_allowlist_reaches_the_running_machine(
@@ -769,6 +1027,40 @@ class TestMachineSpec:
             ("/home/agent/projects/lib", True),
         ]
 
+    def test_the_operators_repository_stays_bound_read_only(self, tmp_path: Path):
+        project = Place("projects", "app")
+        home = _home(tmp_path, [(project, True)])
+        root = tmp_path / "home/agent/projects/app"
+        (root / ".git").mkdir(parents=True)
+        _ = OWN_GITS.record(root)
+        try:
+            binds = [(b.target, b.read_only) for b in machine_spec(home, None).binds]
+        finally:
+            OWN_GITS.forget(root)
+
+        assert binds == [
+            ("/home/agent/projects/app", False),
+            ("/home/agent/projects/app/.git", True),
+        ]
+
+    def test_a_repository_the_agent_made_is_left_writable_and_restarts_nothing(
+        self, tmp_path: Path
+    ):
+        home = _home(tmp_path, [(Place("projects", "app"), True)])
+        root = tmp_path / "home/agent/projects/app"
+        root.mkdir(parents=True)
+        # As the git watch records it when the machine mounts the folder.
+        _ = OWN_GITS.record(root)
+        try:
+            before = machine_spec(home, None)
+            (root / ".git").mkdir()
+            after = machine_spec(home, None)
+        finally:
+            OWN_GITS.forget(root)
+
+        assert after == before
+        assert [b.target for b in after.binds] == ["/home/agent/projects/app"]
+
     def test_a_worktree_may_write_only_what_a_commit_writes(self, tmp_path: Path):
         git_dir = tmp_path / "repo" / ".git"
         tree = tmp_path / "app"
@@ -797,6 +1089,19 @@ class TestMachineSpec:
         home = _home(tmp_path, [(SESSION, True), (project, False)])
 
         assert machine_spec(home, None) != machine_spec(home.with_writable(project), None)
+
+    def test_a_change_of_covers_restarts_rather_than_applying_live(self):
+        bare = MachineSpec(binds=SPEC_B.binds, allow_hosts=("pypi.org",))
+        covered = MachineSpec(
+            binds=SPEC_B.binds, allow_hosts=("example.com",), covers=(Cover("/c", ("n",)),)
+        )
+        assert not bare.same_but_hosts(covered)
+
+    def test_the_covers_are_the_same_from_the_first_boot(self, tmp_path: Path):
+        home = _project_home(tmp_path)
+        first = machine_spec(home, None)
+        _ = (tmp_path / "volume/sandbox/work/s/.history/transcript.md").write_text("# t\n")
+        assert machine_spec(home, None).covers == first.covers != ()
 
 
 @dataclass

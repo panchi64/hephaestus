@@ -69,15 +69,18 @@ Tool output past the spill threshold is saved under `~/session/tool-output/` and
 
 | Place | Holds | Agent's access |
 |---|---|---|
-| `~/session` | this conversation's folder: `plan.md`, attachments, reports, `tool-output/`, sub-agents' folders, `.history/transcript.md` (written by the platform) | writable; `.history` read-only |
-| `~/sessions` | every other conversation's folder (`s<id>`) with its transcript | read-only |
+| `~/session` | this conversation's folder: `plan.md`, attachments, reports, `tool-output/`, sub-agents' folders, `.history/transcript.md` (written by the platform) | writable; `.history` read-only to the file tools and covered in the machine, where it holds only a note to use them |
+| `~/sessions` | every other conversation's folder (`s<id>`) with its transcript | read-only to the file tools; not mounted in the machine |
 | `~/memory` | the operator's memory as Markdown files, and `MEMORY.md`, the index | writable; read-only in a private chat |
 | `~/skills`, `~/agents`, `~/plugins`, `~/routines` | what the operator published, written out from the sealed stores on each change (`services/library.py`) | read-only |
 | `~/drafts/{skills,agents,plugins,routines}` | what the agent drafts for the operator to publish | writable |
 | `~/projects/<slug>` | each project the operator registered: their own folder, mounted live | writable for the thread's own project |
 | `~/worktrees/<name>` | a worktree the agent opened | writable |
+| `~/worktrees/<slug>-<handle>` | a sub-agent's worktree, in its parent's home | writable to the parent's file tools; not mounted in the parent's machine, only in the sub-agent's own |
 
 A mount is the operator's folder itself, never a copy (`staged=False`, pinned by a test), so a file the agent writes is in their editor as it lands, and an edit they make is in the guest's files as it lands. The file tools act on the same host folders without the VM.
+
+**How the folders reach the guest** (`services/vm/mounts.py`). smol passes each virtio-fs share to the guest kernel as one command-line environment variable. The kernel accepts 32 such variables and smol needs most of them for its own, so a machine boots with at most 18 shares offline and 10 with a network; the command line itself is capped at 2048 bytes (both measured on smolmachines 1.36.1). The binds therefore share devices: each share is mounted under a root-only `/run/hm`, and a root script at boot bind-mounts every folder to its path. A bind shares a share only when both are read-only or both writable, so the host itself exports every read-only folder read-only. A checkout's `.git` inside a writable checkout is the exception: the writable share above it exports it too, so only a guest without root keeps it read-only. `~/session/.history` needs no share: the script covers it with an empty read-only tmpfs holding a note, which, like a bind, holds against an agent without root. A spec past either cap is refused before a running machine is ended. A worktree thread needs 10 shares, whatever number of sub-agents it has; a thread in a project needs 6 (5 when the agent made its repository), and each further project it may write needs 2.
 
 Guest inotify sees host edits only partly (virtio-fs reports them as creates and deletes when the guest revalidates, and not always), so a watcher in the guest that polls is the reliable one.
 
@@ -126,7 +129,7 @@ Every tool has one reach (`services/exits.py`; a feature declares its own on its
 - **inside** changes what the agent's computer holds: files, a command, the plan, a draft, a spawned agent.
 - **exit** acts outside it: `browse_click`, `browse_type_text`, `browse_press_key`, `browse_select_option`, `browse_execute_js`, `browse_handle_next_dialog`, `calendar_save`, `calendar_delete`, `mail_mark`, `routines_run_now`, `settings_change`, `vault_get`, `plugins_test`, `shell_request_egress`, `project_keep_repository`, `project_set_hook`.
 
-An unknown name is an exit. An `external_` tool (the operator's MCP servers) asks unless the operator put it on the trust list (`services/external_tools.py`).
+The chassis tools are reads: `run_code`'s nested calls keep their own reach, and `load_capability` only adds a published skill's instructions. An unknown name is an exit. An `external_` tool (the operator's MCP servers) asks unless the operator put it on the trust list (`services/external_tools.py`).
 
 A tool can also stop itself from inside the call (`ApprovalRequired`) for a reason only its arguments show:
 
@@ -165,6 +168,8 @@ A call the level asks about is deferred by Pydantic AI before it runs. `agent/ga
 ## 7. Delegation
 
 `agents_spawn` starts an agent on a self-contained task and returns at once; its report arrives as a wake, so a parent never blocks on its child. The roster in its description is built per run from built-ins, the project's agent files (`.claude/agents/`, `.agents/`) and the published agents. A spawned agent works in its parent's files by default; `worktree=true` gives it its own branch, which the parent merges with `agents_merge` or drops with `agents_discard`. Its model is, first match wins: the agent's pin, the model the spawner chose from the operator's choosable list, the `subagent` role, the spawner's own (`services/subagents/models.py`).
+
+A filed `subagent_report` ends the agent's turn: no model request follows it (`agent/turn.py`). Where a request still runs with a report already filed (a verifier re-attempt), it is offered the same tools, so its prefix and capability catalog don't change, and every call in it fails (`agent/code_mode.py`). A stopped agent reaches its parent as a stop, saying who stopped it, whether it filed a report first, and where a worktree agent's work was left (`harness/manifests/_subagent_wake.py`). `agents_list` marks a running or blocked agent as one whose report will arrive, so there is nothing to poll.
 
 ---
 

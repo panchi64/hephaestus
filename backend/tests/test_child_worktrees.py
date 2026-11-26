@@ -19,7 +19,8 @@ from runs import Run, RunStream
 from services.agent_models import ChoosableModel
 from services.agents import AgentDefinition
 from services.home.changes import ThreadChanges
-from services.home.paths import Place
+from services.home.paths import SESSIONS, Place
+from services.home.workspace import machine_spec
 from services.projects.repo import WorktreeError, WorktreeState, run_git, run_git_ok
 from services.projects.store import ProjectStore
 from services.projects.worktree import WorktreeManager
@@ -213,6 +214,11 @@ async def test_the_parent_sees_the_childs_worktree_in_its_home(tmp_path: Path):
     assert home is not None
     mount = home.mount(Place("worktrees", "api-fixer"))
     assert mount is not None and mount.root == child.path and mount.writable
+    # Its file tools reach the child's tree; its machine doesn't, nor `~/sessions`.
+    assert {Place("worktrees", "api-fixer"), SESSIONS} <= home.host_only
+    targets = {b.target for b in machine_spec(home, None).binds}
+    assert "/home/agent/worktrees/api-fixer" not in targets
+    assert "/home/agent/sessions" not in targets
 
 
 async def test_merging_into_the_checkout_lands_the_work_and_can_be_put_back(tmp_path: Path):

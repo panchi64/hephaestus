@@ -36,7 +36,7 @@ async def test_a_thread_mounts_only_the_project_it_was_started_in(tmp_path: Path
         projects=projects,
         leases=leases,
     )
-    assert [(m.place, m.writable) for m in unfiled] == [(SESSION, True)]
+    assert [(m.place, m.writable) for m in unfiled.mounts] == [(SESSION, True)]
     filed = await thread_mounts(
         owner_id=OWNER,
         lease_holder="c1",
@@ -45,7 +45,7 @@ async def test_a_thread_mounts_only_the_project_it_was_started_in(tmp_path: Path
         leases=leases,
         filed_project_id=created["API"].id,
     )
-    assert [(m.place, m.writable) for m in filed] == [
+    assert [(m.place, m.writable) for m in filed.mounts] == [
         (SESSION, True),
         (Place("projects", "api"), False),
     ]
@@ -58,15 +58,17 @@ async def test_a_lease_or_starting_in_a_project_makes_it_writable(tmp_path: Path
     api = await projects.create(OWNER, "api", str(tmp_path / "api"))
     _ = await projects.create(OWNER, "web", str(tmp_path / "web"))
     await leases.lease(OWNER, "c1", Place("projects", "web"))
-    mounts = await thread_mounts(
-        owner_id=OWNER,
-        lease_holder="c1",
-        session=tmp_path / "session",
-        projects=projects,
-        leases=leases,
-        filed_project_id=api.id,
-        filed_writable=True,
-    )
+    mounts = (
+        await thread_mounts(
+            owner_id=OWNER,
+            lease_holder="c1",
+            session=tmp_path / "session",
+            projects=projects,
+            leases=leases,
+            filed_project_id=api.id,
+            filed_writable=True,
+        )
+    ).mounts
     assert {m.place.name: m.writable for m in mounts[1:]} == {"api": True, "web": True}
     # The lease is this conversation's alone.
     other = await thread_mounts(
@@ -76,7 +78,7 @@ async def test_a_lease_or_starting_in_a_project_makes_it_writable(tmp_path: Path
         projects=projects,
         leases=leases,
     )
-    assert {m.place.name: m.writable for m in other[1:]} == {}
+    assert {m.place.name: m.writable for m in other.mounts[1:]} == {}
 
 
 async def test_a_worktree_is_its_own_place_and_leaves_the_folder_alone(tmp_path: Path) -> None:
@@ -84,15 +86,17 @@ async def test_a_worktree_is_its_own_place_and_leaves_the_folder_alone(tmp_path:
     (tmp_path / "api").mkdir()
     (tmp_path / "wt").mkdir()
     api = await projects.create(OWNER, "api", str(tmp_path / "api"))
-    mounts = await thread_mounts(
-        owner_id=OWNER,
-        lease_holder="c1",
-        session=tmp_path / "session",
-        projects=projects,
-        leases=leases,
-        filed_project_id=api.id,
-        worktree_root=tmp_path / "wt",
-    )
+    mounts = (
+        await thread_mounts(
+            owner_id=OWNER,
+            lease_holder="c1",
+            session=tmp_path / "session",
+            projects=projects,
+            leases=leases,
+            filed_project_id=api.id,
+            worktree_root=tmp_path / "wt",
+        )
+    ).mounts
     assert [(m.place, m.root.name, m.writable) for m in mounts[1:]] == [
         (Place("projects", "api"), "api", False),
         (Place("worktrees", "api"), "wt", True),
@@ -109,16 +113,18 @@ async def test_a_delegates_worktree_carries_its_given_name_and_the_projects_git_
     (tmp_path / "api" / ".git").mkdir(parents=True)
     (tmp_path / "wt").mkdir()
     api = await projects.create(OWNER, "api", str(tmp_path / "api"))
-    mounts = await thread_mounts(
-        owner_id=OWNER,
-        lease_holder="c1",
-        session=tmp_path / "session",
-        projects=projects,
-        leases=leases,
-        filed_project_id=api.id,
-        worktree_root=tmp_path / "wt",
-        worktree_name=child_worktree_name("api", "fixer"),
-    )
+    mounts = (
+        await thread_mounts(
+            owner_id=OWNER,
+            lease_holder="c1",
+            session=tmp_path / "session",
+            projects=projects,
+            leases=leases,
+            filed_project_id=api.id,
+            worktree_root=tmp_path / "wt",
+            worktree_name=child_worktree_name("api", "fixer"),
+        )
+    ).mounts
     own = mounts[-1]
     assert own.place == Place("worktrees", "api-fixer")
     assert own.git_dir == (tmp_path / "api" / ".git").resolve()
@@ -130,14 +136,34 @@ async def test_an_archived_project_is_not_in_the_home(tmp_path: Path) -> None:
     (tmp_path / "old").mkdir()
     old = await projects.create(OWNER, "old", str(tmp_path / "old"))
     _ = await projects.update(OWNER, old.id, archived=True)
-    mounts = await thread_mounts(
+    held = await thread_mounts(
         owner_id=OWNER,
         lease_holder="c1",
         session=tmp_path / "session",
         projects=projects,
         leases=leases,
     )
-    assert [m.place for m in mounts] == [SESSION]
+    assert [m.place for m in held.mounts] == [SESSION]
+
+
+async def test_a_sub_agents_worktree_is_read_from_the_host_only(tmp_path: Path) -> None:
+    projects, leases = await _stores(tmp_path)
+    for name in ("api", "wt", "child"):
+        (tmp_path / name).mkdir()
+    api = await projects.create(OWNER, "api", str(tmp_path / "api"))
+    held = await thread_mounts(
+        owner_id=OWNER,
+        lease_holder="c1",
+        session=tmp_path / "session",
+        projects=projects,
+        leases=leases,
+        filed_project_id=api.id,
+        worktree_root=tmp_path / "wt",
+        child_worktrees=[(api.id, "fixer", tmp_path / "child")],
+    )
+    child = Place("worktrees", child_worktree_name("api", "fixer"))
+    assert child in {m.place for m in held.mounts}
+    assert held.host_only == {child}
 
 
 async def test_a_released_lease_stops_the_writes(tmp_path: Path) -> None:

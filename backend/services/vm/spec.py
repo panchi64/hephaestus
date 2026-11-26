@@ -15,17 +15,28 @@ class Bind:
 
 
 @dataclass(frozen=True, slots=True)
+class Cover:
+    """A folder in the machine hidden behind an empty read-only one, which holds, under
+    each of ``names``, a note that the file tools read the folder."""
+
+    target: str
+    names: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class MachineSpec:
     """What a machine mounts and reaches; a change of anything but the hosts restarts it."""
 
     binds: tuple[Bind, ...]
     #: The hosts it may reach, or None for no network.
     allow_hosts: tuple[str, ...] | None
+    covers: tuple[Cover, ...] = ()
 
     def same_but_hosts(self, other: MachineSpec) -> bool:
         """Whether only the allowlist differs, which a running machine can take live."""
         return (
             self.binds == other.binds
+            and self.covers == other.covers
             and self.allow_hosts is not None
             and other.allow_hosts is not None
         )

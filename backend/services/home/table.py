@@ -21,6 +21,8 @@ class RunHome:
     mounts: tuple[Mount, ...]
     default: Place
     key: str
+    #: Places the file tools reach on the host that the conversation's machine doesn't mount.
+    host_only: frozenset[Place] = frozenset()
     backend: HomeBackend = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -54,6 +56,14 @@ class RunHome:
         return replace(self, mounts=mounts)
 
 
+@dataclass(frozen=True)
+class ThreadMounts:
+    mounts: list[Mount]
+    #: The sub-agents' worktrees: the parent reads them with its file tools, and only each
+    #: sub-agent's own machine mounts one.
+    host_only: frozenset[Place]
+
+
 async def thread_mounts(
     *,
     owner_id: str,
@@ -67,7 +77,7 @@ async def thread_mounts(
     worktree_root: Path | None = None,
     worktree_name: str | None = None,
     child_worktrees: Sequence[tuple[str, str, Path]] = (),
-) -> list[Mount]:
+) -> ThreadMounts:
     """The thread's session folder, writable, the ``shared`` folders every thread has (its
     memory, the published library, the drafts), then its filed project and any project its
     ``lease_holder`` holds a lease on, the thread's worktree of its filed project at
@@ -81,8 +91,9 @@ async def thread_mounts(
     """
     mounts = [] if session is None else [Mount(SESSION, session, writable=True)]
     mounts.extend(shared)
+    children: set[Place] = set()
     if projects is None:
-        return mounts
+        return ThreadMounts(mounts, frozenset())
     slugs = await projects.slugs(owner_id)
     roots = await projects.workspace_roots(owner_id)
     held = (
@@ -111,10 +122,11 @@ async def thread_mounts(
         for child_project, handle, folder in child_worktrees:
             if child_project == project_id:
                 place = Place("worktrees", child_worktree_name(slug, handle))
+                children.add(place)
                 mounts.append(
                     Mount(place, folder, writable=True, project_id=project_id, git_dir=git_dir)
                 )
-    return mounts
+    return ThreadMounts(mounts, frozenset(children))
 
 
 def child_worktree_name(slug: str, handle: str) -> str:
