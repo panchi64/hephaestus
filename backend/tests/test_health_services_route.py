@@ -3,7 +3,7 @@ last stored connection test."""
 
 from __future__ import annotations
 
-import httpx
+import httpx2
 import pytest
 from pydantic import JsonValue
 
@@ -14,7 +14,7 @@ from ._helpers import client_app
 from ._json import arr, json_body, obj, parse_json, s
 
 
-def _rows(resp: httpx.Response) -> dict[str, dict[str, JsonValue]]:
+def _rows(resp: httpx2.Response) -> dict[str, dict[str, JsonValue]]:
     assert resp.status_code == 200
     return {s(obj(r)["key"]): obj(r) for r in arr(parse_json(resp.content))}
 
@@ -49,7 +49,7 @@ async def test_endpoint_rows_follow_the_stored_connection_test(
         _ = await models.test_endpoint("operator", ok.id)
 
         async def _refused(*_args: object, **_kwargs: object) -> None:
-            raise httpx.ConnectError("refused")
+            raise httpx2.ConnectError("refused")
 
         monkeypatch.setattr(llm, "probe_openai_endpoint", _refused)
         _ = await models.test_endpoint("operator", bad.id)

@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from typing import Protocol
 from urllib.parse import urlsplit
 
-import httpx
+import httpx2
 
 from core.declarations import DeclaredSet
 from core.health import HealthStatus
@@ -111,11 +111,11 @@ class PushChannel:
         settings: SettingsStore,
         vault: Vault,
         *,
-        client: httpx.AsyncClient | None = None,
+        client: httpx2.AsyncClient | None = None,
     ) -> None:
         self._settings: SettingsStore = settings
         self._vault: Vault = vault
-        self._client: httpx.AsyncClient | None = client
+        self._client: httpx2.AsyncClient | None = client
         self._owns_client: bool = client is None
 
     async def health(self, owner_id: str) -> ChannelHealth:
@@ -175,9 +175,9 @@ class PushChannel:
             raise ValueError("a push endpoint must not embed credentials in the URL")
         await self._settings.set(owner_id, PUSH_ENDPOINT_KEY, self._vault.encrypt_str(endpoint))
 
-    def _http(self) -> httpx.AsyncClient:
+    def _http(self) -> httpx2.AsyncClient:
         if self._client is None:
-            self._client = httpx.AsyncClient(timeout=_PUSH_TIMEOUT_S)
+            self._client = httpx2.AsyncClient(timeout=_PUSH_TIMEOUT_S)
             self._owns_client = True
         return self._client
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Literal, override
 from urllib.parse import quote, urlparse
 
-import httpx
+import httpx2
 from pydantic import JsonValue
 from pydantic_ai.models import Model
 from pydantic_ai.models.anthropic import AnthropicModel, AnthropicModelSettings
@@ -20,6 +20,7 @@ from pydantic_ai.settings import ModelSettings, ThinkingEffort
 
 from core.config import get_settings
 from core.exceptions import DegradedCapabilityError
+from core.net import DISCOVERY_TIMEOUT, borrowed_client
 from core.serde import parse_json
 from services.endpoint_spec import EndpointSpec
 from services.llm import descriptor_of, positive_int
@@ -36,7 +37,6 @@ _BACKGROUND_EFFORT: ThinkingEffort = "medium"
 _BACKGROUND_MAX_TOKENS = 16_384
 # The Messages API demands a pinned version header on every request.
 _API_VERSION = "2023-06-01"
-_TIMEOUT = httpx.Timeout(8.0, connect=3.0)
 
 
 def _headers(api_key: str | None) -> dict[str, str]:
@@ -88,11 +88,11 @@ class AnthropicNativeProvider(Provider):
 
     @override
     async def discover(
-        self, base_url: str, api_key: str | None, *, client: httpx.AsyncClient | None = None
+        self, base_url: str, api_key: str | None, *, client: httpx2.AsyncClient | None = None
     ) -> list[str]:
         try:
             payload = await self._list_models(base_url, api_key, client=client)
-        except (httpx.HTTPError, ValueError) as exc:
+        except (httpx2.HTTPError, ValueError) as exc:
             raise DegradedCapabilityError(
                 f"could not list models from {base_url!r}: {exc}"
             ) from exc
@@ -109,7 +109,7 @@ class AnthropicNativeProvider(Provider):
 
     @override
     async def probe(
-        self, base_url: str, api_key: str | None, *, client: httpx.AsyncClient | None = None
+        self, base_url: str, api_key: str | None, *, client: httpx2.AsyncClient | None = None
     ) -> None:
         _ = await self._list_models(base_url, api_key, client=client)
 
@@ -120,7 +120,7 @@ class AnthropicNativeProvider(Provider):
         api_key: str | None,
         model: str,
         *,
-        client: httpx.AsyncClient | None = None,
+        client: httpx2.AsyncClient | None = None,
     ) -> int | None:
         """The model's ``max_input_tokens``, read off its models-API entry."""
         return (await self.model_limits(base_url, api_key, model, client=client)).context_window
@@ -132,7 +132,7 @@ class AnthropicNativeProvider(Provider):
         api_key: str | None,
         model: str,
         *,
-        client: httpx.AsyncClient | None = None,
+        client: httpx2.AsyncClient | None = None,
     ) -> ModelLimits:
         """Both limits from the model's own ``GET /v1/models/{id}`` entry:
         ``max_input_tokens`` is the context window, ``max_tokens`` the largest output
@@ -149,7 +149,7 @@ class AnthropicNativeProvider(Provider):
             row = await self._get(
                 f"{_models_url(base_url)}/{quote(model, safe='')}", api_key, client=client
             )
-        except httpx.HTTPError, ValueError:
+        except httpx2.HTTPError, ValueError:
             return ModelLimits()
         if not isinstance(row, dict):
             return ModelLimits()
@@ -159,21 +159,17 @@ class AnthropicNativeProvider(Provider):
         )
 
     async def _list_models(
-        self, base_url: str, api_key: str | None, *, client: httpx.AsyncClient | None = None
+        self, base_url: str, api_key: str | None, *, client: httpx2.AsyncClient | None = None
     ) -> JsonValue:
         return await self._get(_models_url(base_url), api_key, client=client)
 
     async def _get(
-        self, url: str, api_key: str | None, *, client: httpx.AsyncClient | None = None
+        self, url: str, api_key: str | None, *, client: httpx2.AsyncClient | None = None
     ) -> JsonValue:
-        http = client or httpx.AsyncClient(follow_redirects=True)
-        try:
-            response = await http.get(url, headers=_headers(api_key), timeout=_TIMEOUT)
-            _ = response.raise_for_status()
-            return parse_json(response.content)
-        finally:
-            if client is None:
-                await http.aclose()
+        async with borrowed_client(client) as http:
+            response = await http.get(url, headers=_headers(api_key), timeout=DISCOVERY_TIMEOUT)
+        _ = response.raise_for_status()
+        return parse_json(response.content)
 
     @override
     def reasoning_off(self, descriptor: ModelDescriptor) -> ModelSettings:

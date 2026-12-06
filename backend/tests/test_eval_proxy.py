@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import cast
 
-import httpx
+import httpx2
 import uvicorn
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -59,7 +59,7 @@ async def test_the_proxy_forwards_and_captures_once(tmp_path: Path) -> None:
     leaky = {**turn, "messages": [{"role": "tool", "content": f"open {Path.home()}/.docker"}]}
     async with (
         _proxied(app, "/v1") as proxy,
-        httpx.AsyncClient(headers={"Authorization": "Bearer secret"}) as client,
+        httpx2.AsyncClient(headers={"Authorization": "Bearer secret"}) as client,
     ):
         proxy.arm(target)
         url = f"{proxy.base_url}/chat/completions"
@@ -105,7 +105,7 @@ async def test_the_proxy_tallies_usage_under_the_request_bucket() -> None:
         return StreamingResponse(stream(), media_type="text/event-stream")
 
     app = Starlette(routes=[Route("/v1/messages", messages, methods=["POST"])])
-    async with _proxied(app, "", tpm=1_000) as proxy, httpx.AsyncClient() as client:
+    async with _proxied(app, "", tpm=1_000) as proxy, httpx2.AsyncClient() as client:
         proxy.attribute("banter#1")
         url = f"{proxy.base_url}/v1/messages"
         _ = await client.post(url, json={"tools": [{"x": 1}]})

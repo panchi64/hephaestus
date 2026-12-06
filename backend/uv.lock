@@ -972,7 +972,7 @@ dependencies = [
     { name = "email-reply-parser" },
     { name = "fastapi" },
     { name = "genai-prices" },
-    { name = "httpx" },
+    { name = "httpx2" },
     { name = "icalendar" },
     { name = "jsonschema" },
     { name = "lxml" },
@@ -1004,7 +1004,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "httpx2" },
     { name = "mcp" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -1025,7 +1024,7 @@ requires-dist = [
     { name = "email-reply-parser", specifier = ">=0.5.12" },
     { name = "fastapi", specifier = ">=0.165.2" },
     { name = "genai-prices", specifier = ">=0.3.0" },
-    { name = "httpx", specifier = ">=0.28.1" },
+    { name = "httpx2", specifier = ">=2.18.0" },
     { name = "icalendar", specifier = ">=7.3.0" },
     { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "lxml", specifier = ">=6.2.1" },
@@ -1057,7 +1056,6 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "httpx2", specifier = ">=2.16.0" },
     { name = "mcp", specifier = ">=2.1" },
     { name = "pytest", specifier = ">=8.3" },
     { name = "pytest-asyncio", specifier = ">=0.24" },

@@ -84,7 +84,7 @@ class RegistryEmbedder:
         # placeholder header it ignores (same adapter-boundary quirk as the chat path).
         #
         # `async with`, like `probe_embedding` below and every other transient client in
-        # the services layer, because a client that isn't closed strands its httpx
+        # the services layer, because a client that isn't closed strands its httpx2
         # connection pool and sockets — on the *failure* path most of all, which is the
         # one that repeats. It stays per-call rather than becoming one pooled client even
         # though this is hot (once per stored item and once per recall): the spec is

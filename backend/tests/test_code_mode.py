@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 
@@ -53,7 +53,7 @@ async def _settled(app: FastAPI, run_id: str) -> None:
 
 
 async def create_project(
-    client: httpx.AsyncClient, tmp_path: Path, name: str = "work"
+    client: httpx2.AsyncClient, tmp_path: Path, name: str = "work"
 ) -> dict[str, str]:
     """The created project's text fields (`id`, `rootPath`, `baseRef`, …)."""
     root = await _repo(tmp_path / name)
@@ -164,7 +164,7 @@ class TestTheBranchSurface:
 class TestDeletingAThread:
     async def _with_work(
         self,
-        client: httpx.AsyncClient,
+        client: httpx2.AsyncClient,
         app: FastAPI,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,

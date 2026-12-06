@@ -11,7 +11,7 @@ from __future__ import annotations
 import socket
 from collections.abc import Callable
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 
@@ -32,10 +32,10 @@ def _resolves_to(monkeypatch: pytest.MonkeyPatch, ip: str) -> None:
     monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
 
 
-def _serve(app: FastAPI, handler: Callable[[httpx.Request], httpx.Response]) -> None:
+def _serve(app: FastAPI, handler: Callable[[httpx2.Request], httpx2.Response]) -> None:
     """Swap the web feature's outbound client for a mocked transport."""
-    app_state(app).web_client = httpx.AsyncClient(
-        transport=httpx.MockTransport(handler), follow_redirects=False
+    app_state(app).web_client = httpx2.AsyncClient(
+        transport=httpx2.MockTransport(handler), follow_redirects=False
     )
 
 
@@ -44,7 +44,7 @@ async def test_serves_the_image_inert(monkeypatch: pytest.MonkeyPatch):
     async with client_app() as (client, app):
         _serve(
             app,
-            lambda r: httpx.Response(200, content=PNG, headers={"content-type": "image/png"}),
+            lambda r: httpx2.Response(200, content=PNG, headers={"content-type": "image/png"}),
         )
         resp = await client.get("/media/remote-image", params={"url": "https://pics.example/c.png"})
         assert resp.status_code == 200
@@ -60,7 +60,7 @@ async def test_serves_the_image_inert(monkeypatch: pytest.MonkeyPatch):
 async def test_a_refused_target_is_distinct_from_a_failed_fetch(monkeypatch: pytest.MonkeyPatch):
     _resolves_to(monkeypatch, "127.0.0.1")
     async with client_app() as (client, app):
-        _serve(app, lambda r: httpx.Response(200, content=PNG))
+        _serve(app, lambda r: httpx2.Response(200, content=PNG))
         resp = await client.get(
             "/media/remote-image", params={"url": "http://localhost/secret.png"}
         )
@@ -73,7 +73,7 @@ async def test_a_non_image_response_is_a_bad_gateway(monkeypatch: pytest.MonkeyP
     async with client_app() as (client, app):
         _serve(
             app,
-            lambda r: httpx.Response(
+            lambda r: httpx2.Response(
                 200, content=b"<html></html>", headers={"content-type": "text/html"}
             ),
         )
@@ -87,6 +87,6 @@ async def test_rejects_a_url_that_is_not_a_fetchable_address(
 ):
     _resolves_to(monkeypatch, "93.184.216.34")
     async with client_app() as (client, app):
-        _serve(app, lambda r: httpx.Response(200, content=PNG))
+        _serve(app, lambda r: httpx2.Response(200, content=PNG))
         resp = await client.get("/media/remote-image", params={"url": url})
         assert resp.status_code in (403, 422)

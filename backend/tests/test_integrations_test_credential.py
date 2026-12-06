@@ -1,6 +1,6 @@
 """Proving a connector's credentials (`INTEG-3`) and calling one (`INTEG-2`).
 
-The outbound path is driven through an ``httpx.MockTransport``, so these assert the
+The outbound path is driven through an ``httpx2.MockTransport``, so these assert the
 things that actually matter about it — where the credential goes, that the resolved URL
 is SSRF-guarded and stays inside the operator's connector, that a redirect is refused, and
 that a failed test is recorded rather than raised — without touching the network.
@@ -12,7 +12,7 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 
 from core.db import init_db, make_engine
@@ -24,23 +24,23 @@ from services.integrations.service import MAX_BODY_CHARS, STATUS_ERROR, STATUS_O
 
 OWNER = "operator"
 
-type _Handler = Callable[[httpx.Request], httpx.Response]
+type _Handler = Callable[[httpx2.Request], httpx2.Response]
 
 
-def _recorder(handler: _Handler) -> tuple[httpx.AsyncClient, list[httpx.Request]]:
-    """An httpx client over a mock transport, plus the list of requests it saw."""
-    seen: list[httpx.Request] = []
+def _recorder(handler: _Handler) -> tuple[httpx2.AsyncClient, list[httpx2.Request]]:
+    """An httpx2 client over a mock transport, plus the list of requests it saw."""
+    seen: list[httpx2.Request] = []
 
-    def _handle(request: httpx.Request) -> httpx.Response:
+    def _handle(request: httpx2.Request) -> httpx2.Response:
         seen.append(request)
         return handler(request)
 
-    return httpx.AsyncClient(transport=httpx.MockTransport(_handle)), seen
+    return httpx2.AsyncClient(transport=httpx2.MockTransport(_handle)), seen
 
 
 async def _service(
     handler: _Handler, monkeypatch: pytest.MonkeyPatch
-) -> tuple[IntegrationService, list[httpx.Request]]:
+) -> tuple[IntegrationService, list[httpx2.Request]]:
     """A service whose outbound calls hit ``handler``. The SSRF guard is neutralized for
     the happy paths (it would resolve DNS for a host these tests never reach); the guard
     itself is exercised by its own case below, against a literal loopback address."""
@@ -62,7 +62,7 @@ async def test_a_passing_test_records_ok_and_sends_the_credential_as_the_preset_
     monkeypatch: pytest.MonkeyPatch,
 ):
     service, seen = await _service(
-        lambda _r: httpx.Response(200, json={"login": "operator"}), monkeypatch
+        lambda _r: httpx2.Response(200, json={"login": "operator"}), monkeypatch
     )
     view = await service.configure(OWNER, "github", credentials={"token": "ghp_x"})
 
@@ -80,7 +80,7 @@ async def test_a_passing_test_records_ok_and_sends_the_credential_as_the_preset_
 async def test_a_header_auth_preset_puts_the_token_in_its_own_header(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    service, seen = await _service(lambda _r: httpx.Response(200), monkeypatch)
+    service, seen = await _service(lambda _r: httpx2.Response(200), monkeypatch)
     view = await service.configure(OWNER, "gitlab", credentials={"token": "glpat-x"})
 
     _ = await service.test(OWNER, view.id)
@@ -90,7 +90,7 @@ async def test_a_header_auth_preset_puts_the_token_in_its_own_header(
 
 
 async def test_a_basic_auth_preset_encodes_the_pair(monkeypatch: pytest.MonkeyPatch):
-    service, seen = await _service(lambda _r: httpx.Response(200), monkeypatch)
+    service, seen = await _service(lambda _r: httpx2.Response(200), monkeypatch)
     view = await service.configure(
         OWNER, "jira", credentials={"username": "u@example.com", "password": "p"}
     )
@@ -102,7 +102,7 @@ async def test_a_basic_auth_preset_encodes_the_pair(monkeypatch: pytest.MonkeyPa
 
 async def test_a_rejected_credential_is_recorded_not_raised(monkeypatch: pytest.MonkeyPatch):
     service, _seen = await _service(
-        lambda _r: httpx.Response(401, text="Bad credentials"), monkeypatch
+        lambda _r: httpx2.Response(401, text="Bad credentials"), monkeypatch
     )
     view = await service.configure(OWNER, "github", credentials={"token": "wrong"})
 
@@ -116,8 +116,8 @@ async def test_a_rejected_credential_is_recorded_not_raised(monkeypatch: pytest.
 
 
 async def test_an_unreachable_service_is_recorded_too(monkeypatch: pytest.MonkeyPatch):
-    def _boom(_request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("connection refused")
+    def _boom(_request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("connection refused")
 
     service, _seen = await _service(_boom, monkeypatch)
     view = await service.configure(OWNER, "github", credentials={"token": "t"})
@@ -132,7 +132,7 @@ async def test_calling_an_action_fills_its_path_and_caps_the_response(
     monkeypatch: pytest.MonkeyPatch,
 ):
     body = "x" * (MAX_BODY_CHARS + 500)
-    service, seen = await _service(lambda _r: httpx.Response(200, text=body), monkeypatch)
+    service, seen = await _service(lambda _r: httpx2.Response(200, text=body), monkeypatch)
     view = await service.configure(OWNER, "github", credentials={"token": "t"})
 
     response = await service.call(
@@ -150,7 +150,7 @@ async def test_calling_an_action_fills_its_path_and_caps_the_response(
 
 
 async def test_a_disabled_connector_or_action_refuses_the_call(monkeypatch: pytest.MonkeyPatch):
-    service, _seen = await _service(lambda _r: httpx.Response(200), monkeypatch)
+    service, _seen = await _service(lambda _r: httpx2.Response(200), monkeypatch)
     view = await service.configure(OWNER, "github", credentials={"token": "t"})
 
     _ = await service.set_action_policy(OWNER, view.id, "get_repo", enabled=False)
@@ -165,7 +165,7 @@ async def test_a_disabled_connector_or_action_refuses_the_call(monkeypatch: pyte
 async def test_a_body_is_refused_on_an_action_that_does_not_take_one(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    service, _seen = await _service(lambda _r: httpx.Response(200), monkeypatch)
+    service, _seen = await _service(lambda _r: httpx2.Response(200), monkeypatch)
     view = await service.configure(OWNER, "github", credentials={"token": "t"})
 
     with pytest.raises(InvalidInputError):
@@ -181,7 +181,7 @@ async def test_a_body_is_refused_on_an_action_that_does_not_take_one(
 async def test_a_redirect_is_reported_rather_than_followed(monkeypatch: pytest.MonkeyPatch):
     """Following one would carry the operator's credential to wherever it points."""
     service, seen = await _service(
-        lambda _r: httpx.Response(302, headers={"Location": "https://evil.example/"}),
+        lambda _r: httpx2.Response(302, headers={"Location": "https://evil.example/"}),
         monkeypatch,
     )
     view = await service.configure(OWNER, "github", credentials={"token": "t"})
@@ -199,7 +199,7 @@ async def test_the_ssrf_guard_refuses_a_connector_pointed_at_the_host():
     init_db(engine)
     vault = Vault(Path(tempfile.mkdtemp()) / "keyfile.json")
     await vault.setup("pw")
-    client, seen = _recorder(lambda _r: httpx.Response(200))
+    client, seen = _recorder(lambda _r: httpx2.Response(200))
     service = IntegrationService(engine, vault, ExternalPolicyStore(engine), http_client=client)
     view = await service.configure(
         OWNER, "github", base_url="http://127.0.0.1:9", credentials={"token": "t"}

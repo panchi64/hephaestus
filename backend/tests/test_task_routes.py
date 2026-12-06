@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from pydantic import JsonValue
@@ -39,7 +39,7 @@ _FAR_FUTURE = "2999-01-01T00:00:00Z"
 
 
 async def create_task(
-    client: httpx.AsyncClient,
+    client: httpx2.AsyncClient,
     *,
     kind: str = "agent",
     title: str = "a task",
@@ -65,12 +65,12 @@ async def create_task(
     return json_body(resp)
 
 
-def response_items(resp: httpx.Response) -> list[JsonValue]:
+def response_items(resp: httpx2.Response) -> list[JsonValue]:
     return arr(json_body(resp)["items"])
 
 
 async def await_task_run_finalized(
-    client: httpx.AsyncClient, task_id: str, task_run_id: str, *, timeout: float = 2.0
+    client: httpx2.AsyncClient, task_id: str, task_run_id: str, *, timeout: float = 2.0
 ) -> dict[str, JsonValue]:
     loop_budget = int(timeout / 0.01)
     for _ in range(loop_budget):
@@ -146,7 +146,7 @@ async def test_create_rejects_unknown_kind_output_and_bad_schedule():
         assert (await _post_task(client, prompt="")).status_code == 422
 
 
-async def _post_task(client: httpx.AsyncClient, **overrides: JsonValue) -> httpx.Response:
+async def _post_task(client: httpx2.AsyncClient, **overrides: JsonValue) -> httpx2.Response:
     body: dict[str, JsonValue] = {
         "kind": "agent",
         "title": "t",
@@ -286,7 +286,7 @@ async def test_run_now_starts_alongside_a_still_live_execution():
 
 
 async def _wait_finished(
-    client: httpx.AsyncClient, task_id: str, task_run_id: str
+    client: httpx2.AsyncClient, task_id: str, task_run_id: str
 ) -> dict[str, JsonValue]:
     while True:
         items = response_items(await client.get(f"/tasks/{task_id}/runs"))

@@ -1,4 +1,4 @@
-"""JMAP (RFC 8620/8621) over ``httpx`` — the modern, batched mail protocol.
+"""JMAP (RFC 8620/8621) over ``httpx2`` — the modern, batched mail protocol.
 
 JMAP is a single JSON-RPC-ish endpoint: one POST carries an ordered list of method calls
 and comes back with a matching list of responses, with **back-references** (``#ids``) so a
@@ -18,7 +18,7 @@ import logging
 from collections.abc import Mapping
 from typing import override
 
-import httpx
+import httpx2
 
 from core.exceptions import SSRFError
 from core.serde import parse_json
@@ -87,9 +87,9 @@ _EMAIL_PROPERTIES = [
 class JmapTransport(MailTransport):
     """A :class:`~plugins.mail.services.transport.MailTransport` over JMAP."""
 
-    def __init__(self, spec: AccountSpec, *, client: httpx.AsyncClient | None = None) -> None:
+    def __init__(self, spec: AccountSpec, *, client: httpx2.AsyncClient | None = None) -> None:
         self._spec: AccountSpec = spec
-        self._client: httpx.AsyncClient | None = client
+        self._client: httpx2.AsyncClient | None = client
         self._owns_client: bool = client is None
         self._session: dict[str, str] | None = None
 
@@ -236,9 +236,9 @@ class JmapTransport(MailTransport):
 
     # --- internals -------------------------------------------------------------
 
-    async def _http(self) -> httpx.AsyncClient:
+    async def _http(self) -> httpx2.AsyncClient:
         if self._client is None:
-            self._client = httpx.AsyncClient(timeout=_TIMEOUT_S, follow_redirects=False)
+            self._client = httpx2.AsyncClient(timeout=_TIMEOUT_S, follow_redirects=False)
             self._owns_client = True
         return self._client
 
@@ -303,7 +303,7 @@ class JmapTransport(MailTransport):
             response = await client.request(
                 method, url, headers={"Authorization": f"Bearer {self._token()}"}, json=json
             )
-        except httpx.HTTPError as exc:
+        except httpx2.HTTPError as exc:
             raise MailUnavailableError(f"could not reach the mail server: {exc}") from exc
         if response.status_code in (401, 403):
             raise MailAuthError("the mail server rejected this account's credentials")

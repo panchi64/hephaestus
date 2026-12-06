@@ -11,7 +11,7 @@ import logging
 from functools import partial
 from typing import cast
 
-import httpx
+import httpx2
 from fastapi import FastAPI
 from sqlalchemy import Engine
 
@@ -85,7 +85,7 @@ async def wire_workspace(
     engine: Engine,
     vault: Vault,
     platform: Platform,
-    discovery_client: httpx.AsyncClient,
+    discovery_client: httpx2.AsyncClient,
 ) -> None:
     """Build, wire, and start every unit over the open database, in dependency order.
 

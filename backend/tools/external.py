@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from types import TracebackType
 from typing import cast, override
 
-import httpx
+import httpx2
 from pydantic_ai import AbstractToolset, CombinedToolset, FunctionToolset, RunContext
 from pydantic_ai.exceptions import ApprovalRequired, ModelRetry
 from pydantic_ai.toolsets import ToolsetTool
@@ -307,7 +307,7 @@ def _connector_call(
             ) from exc
         except SSRFError as exc:
             raise refused(f"{connector.name} may not be called there", cause=str(exc)) from exc
-        except httpx.HTTPError as exc:
+        except httpx2.HTTPError as exc:
             raise failed(
                 f"{connector.name} could not be reached",
                 cause=str(exc),

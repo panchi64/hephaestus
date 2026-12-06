@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import override
 
-import httpx
+import httpx2
 from pydantic import JsonValue
 from pydantic_ai.models import Model
 from pydantic_ai.models.google import GoogleModel, GoogleModelSettings
@@ -17,13 +17,13 @@ from pydantic_ai.profiles import ModelProfile
 from pydantic_ai.providers.google import GoogleProvider as _SdkProvider
 
 from core.exceptions import DegradedCapabilityError
+from core.net import DISCOVERY_TIMEOUT, borrowed_client
 from core.serde import parse_json
 from services.endpoint_spec import EndpointSpec
 from services.providers.base import ModelLimits, Provider, ProviderPreset
 from services.reasoning import ModelDescriptor
 
 _DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
-_TIMEOUT = httpx.Timeout(8.0, connect=3.0)
 
 
 def _models_url(base_url: str) -> str:
@@ -63,11 +63,11 @@ class GoogleNativeProvider(Provider):
 
     @override
     async def discover(
-        self, base_url: str, api_key: str | None, *, client: httpx.AsyncClient | None = None
+        self, base_url: str, api_key: str | None, *, client: httpx2.AsyncClient | None = None
     ) -> list[str]:
         try:
             payload = await self._list_models(base_url, api_key, client=client)
-        except (httpx.HTTPError, ValueError) as exc:
+        except (httpx2.HTTPError, ValueError) as exc:
             raise DegradedCapabilityError(
                 f"could not list models from {base_url!r}: {exc}"
             ) from exc
@@ -85,7 +85,7 @@ class GoogleNativeProvider(Provider):
 
     @override
     async def probe(
-        self, base_url: str, api_key: str | None, *, client: httpx.AsyncClient | None = None
+        self, base_url: str, api_key: str | None, *, client: httpx2.AsyncClient | None = None
     ) -> None:
         _ = await self._list_models(base_url, api_key, client=client)
 
@@ -96,7 +96,7 @@ class GoogleNativeProvider(Provider):
         api_key: str | None,
         model: str,
         *,
-        client: httpx.AsyncClient | None = None,
+        client: httpx2.AsyncClient | None = None,
     ) -> int | None:
         """Gemini states this outright — ``inputTokenLimit`` on each listing entry —
         so no key-guessing is needed here, unlike the OpenAI-wire adapter.
@@ -105,7 +105,7 @@ class GoogleNativeProvider(Provider):
         must fit into its prompt, which is exactly the input ceiling."""
         try:
             payload = await self._list_models(base_url, api_key, client=client)
-        except httpx.HTTPError, ValueError:
+        except httpx2.HTTPError, ValueError:
             return None
         models = payload.get("models") if isinstance(payload, dict) else None
         if not isinstance(models, list):
@@ -128,7 +128,7 @@ class GoogleNativeProvider(Provider):
         api_key: str | None,
         model: str,
         *,
-        client: httpx.AsyncClient | None = None,
+        client: httpx2.AsyncClient | None = None,
     ) -> ModelLimits:
         # The window only: `GoogleModel` leaves an absent output cap off the request, so
         # the server's own limit already applies and there is nothing to replace.
@@ -137,17 +137,15 @@ class GoogleNativeProvider(Provider):
         )
 
     async def _list_models(
-        self, base_url: str, api_key: str | None, *, client: httpx.AsyncClient | None = None
+        self, base_url: str, api_key: str | None, *, client: httpx2.AsyncClient | None = None
     ) -> JsonValue:
         headers = {"x-goog-api-key": api_key} if api_key else {}
-        http = client or httpx.AsyncClient(follow_redirects=True)
-        try:
-            response = await http.get(_models_url(base_url), headers=headers, timeout=_TIMEOUT)
-            _ = response.raise_for_status()
-            return parse_json(response.content)
-        finally:
-            if client is None:
-                await http.aclose()
+        async with borrowed_client(client) as http:
+            response = await http.get(
+                _models_url(base_url), headers=headers, timeout=DISCOVERY_TIMEOUT
+            )
+        _ = response.raise_for_status()
+        return parse_json(response.content)
 
     @override
     def reasoning_off(self, descriptor: ModelDescriptor) -> GoogleModelSettings:

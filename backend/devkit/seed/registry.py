@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import httpx
+import httpx2
 from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
 
 if TYPE_CHECKING:
@@ -38,7 +38,7 @@ class SeedContext:
     """What a fixture is given: a client already pointed at the instance, and the
     instance itself (for the stub's URL, and for writing files it needs on disk)."""
 
-    client: httpx.AsyncClient
+    client: httpx2.AsyncClient
     instance: DevInstance
 
 
@@ -69,12 +69,12 @@ _LISTING = TypeAdapter[list[dict[str, object]] | _Wrapped](list[dict[str, object
 _OBJECT = TypeAdapter(dict[str, JsonValue])
 
 
-def json_object(response: httpx.Response) -> dict[str, JsonValue]:
+def json_object(response: httpx2.Response) -> dict[str, JsonValue]:
     """The response body as a JSON object."""
     return _OBJECT.validate_json(response.content)
 
 
-def rows(response: httpx.Response) -> list[dict[str, object]]:
+def rows(response: httpx2.Response) -> list[dict[str, object]]:
     """The rows in a listing, whichever shape the surface returns.
 
     Some listings are a bare JSON array and others wrap one in ``items`` — a difference

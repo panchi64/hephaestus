@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 from pydantic import JsonValue
 
@@ -31,7 +31,7 @@ def _message(detail: dict[str, JsonValue], role: str) -> dict[str, JsonValue]:
 
 
 async def _project_turn(
-    client: httpx.AsyncClient, project_id: str, refs: list[str]
+    client: httpx2.AsyncClient, project_id: str, refs: list[str]
 ) -> list[dict[str, JsonValue]]:
     resp = await client.post(
         "/chat",
@@ -114,7 +114,7 @@ class TestWhatIsWrittenDown:
     """
 
     async def _turn_with_refs(
-        self, client: httpx.AsyncClient, tmp_path: Path
+        self, client: httpx2.AsyncClient, tmp_path: Path
     ) -> tuple[str, dict[str, JsonValue]]:
         project = await create_project(client, tmp_path)
         resp = await client.post(

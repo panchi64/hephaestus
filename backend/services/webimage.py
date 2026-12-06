@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-import httpx
+import httpx2
 
 from core.exceptions import HephaestusError
 from core.net import ResponseTooLarge, header, iter_capped
@@ -70,7 +70,7 @@ def _sniff(data: bytes) -> str | None:
 async def fetch_image(
     url: str,
     *,
-    client: httpx.AsyncClient,
+    client: httpx2.AsyncClient,
     timeout_s: float,
     max_bytes: int,
 ) -> FetchedImage:
@@ -94,7 +94,7 @@ async def fetch_image(
                     location = header(resp.headers, "location")
                     if not location:
                         raise ImageFetchError("redirect without a destination")
-                    seen = str(httpx.URL(seen).join(location))
+                    seen = str(httpx2.URL(seen).join(location))
                     continue
                 if resp.status_code >= 400:
                     raise ImageFetchError(f"remote returned HTTP {resp.status_code}")
@@ -106,7 +106,7 @@ async def fetch_image(
                 data = b"".join([chunk async for chunk in iter_capped(resp, max_bytes)])
         except ResponseTooLarge:
             raise ImageFetchError(f"image exceeds {max_bytes} bytes") from None
-        except httpx.HTTPError as exc:
+        except httpx2.HTTPError as exc:
             raise ImageFetchError(f"could not be fetched: {exc}") from exc
 
         sniffed = _sniff(data)

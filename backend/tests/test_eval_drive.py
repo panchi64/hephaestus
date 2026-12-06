@@ -7,7 +7,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 from pydantic import JsonValue
 
@@ -56,15 +56,15 @@ def _run(run_id: str, conversation_id: str, kind: str = "linked") -> dict[str, o
 
 
 async def test_a_send_into_a_busy_thread_comes_back_queued() -> None:
-    def handle(request: httpx.Request) -> httpx.Response:
+    def handle(request: httpx2.Request) -> httpx2.Response:
         body = obj(parse_json(request.content))
         if body.get("conversation_id"):
-            return httpx.Response(
+            return httpx2.Response(
                 202, json={"conversation_id": "c1", "queued_message_id": "m1", "run_id": "r1"}
             )
-        return httpx.Response(202, json={"run_id": "r1", "conversation_id": "c1"})
+        return httpx2.Response(202, json={"run_id": "r1", "conversation_id": "c1"})
 
-    client = DevClient("http://dev", transport=httpx.MockTransport(handle))
+    client = DevClient("http://dev", transport=httpx2.MockTransport(handle))
     assert await client.post("hi", None) == Started("r1", "c1")
     assert await client.post("also this", "c1") == Queued("c1", "m1", "r1")
     with pytest.raises(RuntimeError, match="queued"):
@@ -75,13 +75,13 @@ async def test_a_send_into_a_busy_thread_comes_back_queued() -> None:
 async def test_actions_fire_once_on_their_trigger(tmp_path: Path) -> None:
     sent: list[str] = []
 
-    def handle(request: httpx.Request) -> httpx.Response:
+    def handle(request: httpx2.Request) -> httpx2.Response:
         sent.append(f"{request.method} {request.url.path}")
         if request.url.path == "/chat":
-            return httpx.Response(202, json={"conversation_id": "c1", "queued_message_id": "m1"})
-        return httpx.Response(202, json={})
+            return httpx2.Response(202, json={"conversation_id": "c1", "queued_message_id": "m1"})
+        return httpx2.Response(202, json={})
 
-    client = DevClient("http://dev", transport=httpx.MockTransport(handle))
+    client = DevClient("http://dev", transport=httpx2.MockTransport(handle))
     driver = Instance(client, DevInstance(name="t", slot=1, root=tmp_path, password=""))
     log: list[str] = []
     actions = [
@@ -107,10 +107,10 @@ async def test_actions_fire_once_on_their_trigger(tmp_path: Path) -> None:
 async def test_an_action_on_a_turn_that_already_ended_is_logged_not_raised(
     tmp_path: Path,
 ) -> None:
-    def handle(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(409, json={"detail": "run already done"})
+    def handle(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(409, json={"detail": "run already done"})
 
-    client = DevClient("http://dev", transport=httpx.MockTransport(handle))
+    client = DevClient("http://dev", transport=httpx2.MockTransport(handle))
     driver = Instance(client, DevInstance(name="t", slot=1, root=tmp_path, password=""))
     log: list[str] = []
     actor = Actor(driver, [Action(at="first_tool", do="cancel")], "c1", None, log)
@@ -128,19 +128,19 @@ def _no_poll_delay(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def test_a_blocked_child_with_nothing_due_doesnt_hold_the_wait(tmp_path: Path) -> None:
-    def handle(request: httpx.Request) -> httpx.Response:
+    def handle(request: httpx2.Request) -> httpx2.Response:
         match request.url.path:
             case "/conversations/c1/subagents":
                 card = {"handle": "w", "task": "t", "status": "blocked"}
-                return httpx.Response(200, json={"subagents": [card]})
+                return httpx2.Response(200, json={"subagents": [card]})
             case "/conversations/c1/inbox":
-                return httpx.Response(200, json={"messages": [], "agents_paused": False})
+                return httpx2.Response(200, json={"messages": [], "agents_paused": False})
             case "/runs":
-                return httpx.Response(200, json=[])
+                return httpx2.Response(200, json=[])
             case _:
-                return httpx.Response(404)
+                return httpx2.Response(404)
 
-    client = DevClient("http://dev", transport=httpx.MockTransport(handle))
+    client = DevClient("http://dev", transport=httpx2.MockTransport(handle))
     driver = Instance(client, DevInstance(name="t", slot=1, root=tmp_path, password=""))
     found = await driver.wait_deliveries("c1", Policy(), timeout_s=10)
     await client.aclose()
@@ -152,27 +152,27 @@ async def test_the_delivery_wait_holds_while_the_inbox_has_a_report(tmp_path: Pa
     inbox_reads = 0
     wake_listed = False
 
-    def handle(request: httpx.Request) -> httpx.Response:
+    def handle(request: httpx2.Request) -> httpx2.Response:
         nonlocal inbox_reads, wake_listed
         match request.url.path:
             case "/conversations/c1/subagents":
                 card = {"handle": "rev", "task": "review", "status": "done", "summary": "Two."}
-                return httpx.Response(200, json={"subagents": [card]})
+                return httpx2.Response(200, json={"subagents": [card]})
             case "/conversations/c1/inbox":
                 inbox_reads += 1
                 # The report waits in the inbox on the first read; the wake has it by the second.
                 pending = [{"held": False}] if inbox_reads == 1 else []
                 wake_listed = inbox_reads > 1
-                return httpx.Response(200, json={"messages": pending, "agents_paused": False})
+                return httpx2.Response(200, json={"messages": pending, "agents_paused": False})
             case "/runs":
-                return httpx.Response(200, json=[_run("w1", "c1", "wake")] if wake_listed else [])
+                return httpx2.Response(200, json=[_run("w1", "c1", "wake")] if wake_listed else [])
             case "/runs/w1/events":
                 reply = AnswerDelta(text="The reviewer found two bugs.")
-                return httpx.Response(200, text=_sse(reply, RunEnded(outcome="done")))
+                return httpx2.Response(200, text=_sse(reply, RunEnded(outcome="done")))
             case _:
-                return httpx.Response(404)
+                return httpx2.Response(404)
 
-    client = DevClient("http://dev", transport=httpx.MockTransport(handle))
+    client = DevClient("http://dev", transport=httpx2.MockTransport(handle))
     driver = Instance(client, DevInstance(name="t", slot=1, root=tmp_path, password=""))
     found = await driver.wait_deliveries("c1", Policy(), timeout_s=10)
     await client.aclose()
@@ -182,21 +182,21 @@ async def test_the_delivery_wait_holds_while_the_inbox_has_a_report(tmp_path: Pa
 
 
 async def test_the_watcher_records_each_sub_agents_own_runs(tmp_path: Path) -> None:
-    def handle(request: httpx.Request) -> httpx.Response:
+    def handle(request: httpx2.Request) -> httpx2.Response:
         match request.url.path:
             case "/conversations/c1/subagents":
                 card = {"handle": "rev", "task": "t", "status": "done", "conversation_id": "child"}
-                return httpx.Response(200, json={"subagents": [card]})
+                return httpx2.Response(200, json={"subagents": [card]})
             case "/runs":
-                return httpx.Response(200, json=[_run("k1", "child"), _run("p1", "c1", "chat")])
+                return httpx2.Response(200, json=[_run("k1", "child"), _run("p1", "c1", "chat")])
             case "/runs/k1/events":
-                return httpx.Response(
+                return httpx2.Response(
                     200, text=_sse(AnswerDelta(text="Reported."), RunEnded(outcome="done"))
                 )
             case _:
-                return httpx.Response(404)
+                return httpx2.Response(404)
 
-    client = DevClient("http://dev", transport=httpx.MockTransport(handle))
+    client = DevClient("http://dev", transport=httpx2.MockTransport(handle))
     driver = Instance(client, DevInstance(name="t", slot=1, root=tmp_path, password=""))
     watcher = Watcher(driver, Policy(), timeout_s=10)
     watcher.watch("c1")
@@ -241,24 +241,24 @@ class _Rows:
         self.deleted: list[str] = []
         self.posted: list[dict[str, JsonValue]] = []
 
-    def handle(self, request: httpx.Request) -> httpx.Response:
+    def handle(self, request: httpx2.Request) -> httpx2.Response:
         path = request.url.path
         if path == "/calendar/calendars":
             calendars = [{"id": "shared", "readOnly": True}, {"id": "cal"}]
-            return httpx.Response(200, json={"items": calendars})
+            return httpx2.Response(200, json={"items": calendars})
         if request.method == "POST" and path == "/calendar/events":
             self.posted.append(obj(parse_json(request.content)))
             self.kinds[path].append(f"e{len(self.posted)}")
-            return httpx.Response(201, json={})
+            return httpx2.Response(201, json={})
         if request.method == "GET" and path in self.kinds:
             rows = [{"id": key} for key in self.kinds[path]]
-            return httpx.Response(200, json={"items": rows} if "calendar" in path else rows)
+            return httpx2.Response(200, json={"items": rows} if "calendar" in path else rows)
         kind, _, key = path.rpartition("/")
         if request.method == "DELETE" and key in self.kinds.get(kind, []):
             self.kinds[kind].remove(key)
             self.deleted.append(path)
-            return httpx.Response(204)
-        return httpx.Response(404)
+            return httpx2.Response(204)
+        return httpx2.Response(404)
 
 
 def _folder(root: Path) -> dict[str, bytes]:
@@ -273,8 +273,8 @@ async def test_the_ledger_removes_what_a_sample_added_and_puts_the_memory_folder
     memory.mkdir(parents=True)
     _ = (memory / "tz.md").write_bytes(b"Europe/Madrid")
     ledger = Ledger(memory=memory)
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(rows.handle), base_url="http://dev"
+    async with httpx2.AsyncClient(
+        transport=httpx2.MockTransport(rows.handle), base_url="http://dev"
     ) as http:
         await ledger.open(http)
         rows.kinds["/memory"].append("vegetarian.md")
@@ -295,8 +295,8 @@ async def test_the_ledger_restores_an_index_that_was_there_before(tmp_path: Path
     memory.mkdir(parents=True)
     _ = (memory / "MEMORY.md").write_text("- [Tooling](tooling.md)\n")
     ledger = Ledger(memory=memory)
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(_Rows().handle), base_url="http://dev"
+    async with httpx2.AsyncClient(
+        transport=httpx2.MockTransport(_Rows().handle), base_url="http://dev"
     ) as http:
         await ledger.open(http)
         _ = (memory / "MEMORY.md").write_text("- [Tooling](tooling.md)\n- half marathon\n")
@@ -317,8 +317,8 @@ async def test_putting_the_memory_folder_back_never_follows_a_link(tmp_path: Pat
     # Present before the sample: never read through, and gone after it.
     (memory / "planted.md").symlink_to(target)
     ledger = Ledger(memory=memory)
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(_Rows().handle), base_url="http://dev"
+    async with httpx2.AsyncClient(
+        transport=httpx2.MockTransport(_Rows().handle), base_url="http://dev"
     ) as http:
         await ledger.open(http)
         assert ledger.files is not None and "planted.md" not in ledger.files
@@ -344,8 +344,8 @@ async def test_a_ledger_on_a_linked_memory_folder_refuses_it(tmp_path: Path) -> 
     real.mkdir()
     linked = tmp_path / "memory"
     linked.symlink_to(real)
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(_Rows().handle), base_url="http://dev"
+    async with httpx2.AsyncClient(
+        transport=httpx2.MockTransport(_Rows().handle), base_url="http://dev"
     ) as http:
         with pytest.raises(OSError, match="is a link"):
             await Ledger(memory=linked).open(http)
@@ -354,26 +354,26 @@ async def test_a_ledger_on_a_linked_memory_folder_refuses_it(tmp_path: Path) -> 
 async def test_a_session_undoes_every_step_when_one_fails(tmp_path: Path) -> None:
     calls: list[str] = []
 
-    def handle(request: httpx.Request) -> httpx.Response:
+    def handle(request: httpx2.Request) -> httpx2.Response:
         call = f"{request.method} {request.url.path}"
         calls.append(call)
         match call:
             case "GET /models/roles":
-                return httpx.Response(200, json={"main": {"endpoint_ids": ["m"]}})
+                return httpx2.Response(200, json={"main": {"endpoint_ids": ["m"]}})
             case "GET /chat/settings" | "PUT /chat/settings":
-                return httpx.Response(200, json={"work_summary_idle_minutes": 30})
+                return httpx2.Response(200, json={"work_summary_idle_minutes": 30})
             case "POST /models/endpoints":
                 body = {"id": "tmp", "base_url": "https://api.anthropic.com", "provider": "x"}
-                return httpx.Response(201, json={**body, "name": "eval anthropic"})
+                return httpx2.Response(201, json={**body, "name": "eval anthropic"})
             case "DELETE /models/endpoints/tmp":
-                return httpx.Response(204)
+                return httpx2.Response(204)
             case _:
                 # Pointing the endpoint at its proxy fails, and so does a rebind.
-                return httpx.Response(500, json={})
+                return httpx2.Response(500, json={})
 
-    client = DevClient("http://dev", transport=httpx.MockTransport(handle))
+    client = DevClient("http://dev", transport=httpx2.MockTransport(handle))
     driver = Instance(client, DevInstance(name="t", slot=1, root=tmp_path, password=""))
-    with pytest.raises(httpx.HTTPStatusError):
+    with pytest.raises(httpx2.HTTPStatusError):
         async with session(driver, hosted=HOSTED["anthropic"], api_key="k"):
             pass
     await client.aclose()
@@ -387,8 +387,8 @@ async def test_a_ledger_that_never_read_the_folder_leaves_it_alone(tmp_path: Pat
     memory = memory_folder(tmp_path)
     memory.mkdir(parents=True)
     _ = (memory / "tz.md").write_text("Europe/Madrid")
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(_Rows().handle), base_url="http://dev"
+    async with httpx2.AsyncClient(
+        transport=httpx2.MockTransport(_Rows().handle), base_url="http://dev"
     ) as http:
         assert await Ledger(memory=memory).close(http) == []
     assert _folder(memory) == {"tz.md": b"Europe/Madrid"}
@@ -400,8 +400,8 @@ async def test_a_scenarios_events_land_relative_to_the_sample_and_go_after_it() 
     # 23:30 UTC is already the next day in Madrid, the zone the instance runs in.
     now = datetime(2026, 11, 25, 23, 30, tzinfo=UTC)
     events = [Event(title="Design review", days=1, hour=10, minutes=30)]
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(rows.handle), base_url="http://dev"
+    async with httpx2.AsyncClient(
+        transport=httpx2.MockTransport(rows.handle), base_url="http://dev"
     ) as http:
         await ledger.open(http)
         await post_events(http, events, now)
@@ -423,7 +423,8 @@ async def test_a_scenarios_events_land_relative_to_the_sample_and_go_after_it() 
 async def test_an_edit_waits_for_the_read_of_its_file_to_complete(tmp_path: Path) -> None:
     (tmp_path / "greeter").mkdir()
     _ = (tmp_path / "greeter" / "cli.py").write_text("print('hi')\n")
-    client = DevClient("http://dev", transport=httpx.MockTransport(lambda _r: httpx.Response(404)))
+    transport = httpx2.MockTransport(lambda _r: httpx2.Response(404))
+    client = DevClient("http://dev", transport=transport)
     driver = Instance(client, DevInstance(name="t", slot=1, root=tmp_path, password=""))
     log: list[str] = []
     edit = Action(
@@ -450,16 +451,16 @@ async def test_an_edit_waits_for_the_read_of_its_file_to_complete(tmp_path: Path
 
 
 async def test_a_put_back_records_what_it_reverted(tmp_path: Path) -> None:
-    def handle(request: httpx.Request) -> httpx.Response:
+    def handle(request: httpx2.Request) -> httpx2.Response:
         if request.method == "GET":
-            return httpx.Response(200, json={"messages": [{"id": "m1", "role": "user"}]})
+            return httpx2.Response(200, json={"messages": [{"id": "m1", "role": "user"}]})
         skipped = [
             {"projectId": "p1", "path": "inventory.py", "reason": "changed since"},
             {"projectId": "p2", "path": "*", "reason": "this turn is still running"},
         ]
-        return httpx.Response(200, json={"reverted": 0, "skipped": skipped, "extra": 1})
+        return httpx2.Response(200, json={"reverted": 0, "skipped": skipped, "extra": 1})
 
-    client = DevClient("http://dev", transport=httpx.MockTransport(handle))
+    client = DevClient("http://dev", transport=httpx2.MockTransport(handle))
     driver = Instance(client, DevInstance(name="t", slot=1, root=tmp_path, password=""))
     log: list[str] = []
     actor = Actor(driver, [Action(at="after_turn", do="put_back")], "c1", None, log)
@@ -485,14 +486,14 @@ async def test_every_thread_a_sample_made_goes_once_it_is_scored() -> None:
     listed = ["earlier", "main", "routine-run"]
     deleted: list[str] = []
 
-    def handle(request: httpx.Request) -> httpx.Response:
+    def handle(request: httpx2.Request) -> httpx2.Response:
         if request.method == "GET":
-            return httpx.Response(200, json=[{"id": i, "title": None} for i in listed])
+            return httpx2.Response(200, json=[{"id": i, "title": None} for i in listed])
         conversation_id = request.url.path.rpartition("/")[2]
         assert request.url.params["discardBranch"] == "true"
         deleted.append(conversation_id)
         statuses = {"later": 404, "child": 409}
-        return httpx.Response(statuses.get(conversation_id, 204))
+        return httpx2.Response(statuses.get(conversation_id, 204))
 
     child = SubagentRecord(
         handle="w", callsign="", agent_class="", task="t", status="done", conversation_id="child"
@@ -504,8 +505,8 @@ async def test_every_thread_a_sample_made_goes_once_it_is_scored() -> None:
         later_conversation_id="later",
         subagents=[child],
     )
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(handle), base_url="http://dev"
+    async with httpx2.AsyncClient(
+        transport=httpx2.MockTransport(handle), base_url="http://dev"
     ) as http:
         await clear_threads(http, scenario("s"), record, before={"earlier"})
 
@@ -518,15 +519,15 @@ async def test_every_thread_a_sample_made_goes_once_it_is_scored() -> None:
 async def test_without_a_listing_from_before_only_the_records_threads_go() -> None:
     deleted: list[str] = []
 
-    def handle(request: httpx.Request) -> httpx.Response:
+    def handle(request: httpx2.Request) -> httpx2.Response:
         if request.method == "GET":
-            return httpx.Response(200, json=[{"id": "operators-own"}, {"id": "main"}])
+            return httpx2.Response(200, json=[{"id": "operators-own"}, {"id": "main"}])
         deleted.append(request.url.path)
-        return httpx.Response(204)
+        return httpx2.Response(204)
 
     record = Sample(scenario="s", sample=1, conversation_id="main")
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(handle), base_url="http://dev"
+    async with httpx2.AsyncClient(
+        transport=httpx2.MockTransport(handle), base_url="http://dev"
     ) as http:
         await clear_threads(http, scenario("s"), record, before=None)
     assert deleted == ["/conversations/main"]
@@ -536,19 +537,19 @@ async def test_without_a_listing_from_before_only_the_records_threads_go() -> No
 async def test_the_threads_go_even_when_scoring_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     deleted: list[str] = []
 
-    def handle(request: httpx.Request) -> httpx.Response:
+    def handle(request: httpx2.Request) -> httpx2.Response:
         if request.method == "GET":
-            return httpx.Response(200, json=[])
+            return httpx2.Response(200, json=[])
         deleted.append(request.url.path)
-        return httpx.Response(204)
+        return httpx2.Response(204)
 
     def broken(*_args: object) -> None:
         raise ValueError("a check blew up")
 
     monkeypatch.setattr("evals.suite.sample.score", broken)
     record = Sample(scenario="s", sample=1, conversation_id="main")
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(handle), base_url="http://dev"
+    async with httpx2.AsyncClient(
+        transport=httpx2.MockTransport(handle), base_url="http://dev"
     ) as http:
         with pytest.raises(ValueError, match="blew up"):
             await score_and_clear(http, scenario("s"), record, Evidence(turns=[]), [], set())
@@ -559,21 +560,21 @@ async def test_a_private_samples_listing_is_taken_with_the_area_open() -> None:
     seen: list[str] = []
     unlocked = False
 
-    def handle(request: httpx.Request) -> httpx.Response:
+    def handle(request: httpx2.Request) -> httpx2.Response:
         nonlocal unlocked
         seen.append(f"{request.method} {request.url.path}")
         match request.url.path:
             case "/private/status":
-                return httpx.Response(200, json={"pin_set": True, "unlocked": unlocked})
+                return httpx2.Response(200, json={"pin_set": True, "unlocked": unlocked})
             case "/private/unlock":
                 unlocked = True
-                return httpx.Response(200, json={})
+                return httpx2.Response(200, json={})
             case _:
                 ids = ["ordinary", "earlier-private"] if unlocked else ["ordinary"]
-                return httpx.Response(200, json=[{"id": i} for i in ids])
+                return httpx2.Response(200, json=[{"id": i} for i in ids])
 
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(handle), base_url="http://dev"
+    async with httpx2.AsyncClient(
+        transport=httpx2.MockTransport(handle), base_url="http://dev"
     ) as http:
         before = await listed_threads(http, scenario("s", private=True))
     # An earlier private thread is in the listing, so the diff after can't take it for new.

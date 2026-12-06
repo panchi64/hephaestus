@@ -46,7 +46,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-import httpx
+import httpx2
 from pydantic import ValidationError
 
 from devkit.instance import resolve
@@ -416,7 +416,7 @@ async def main(argv: list[str]) -> int:
         if added is not None:
             try:
                 await driver.remove_endpoint(added.id)
-            except httpx.HTTPError as exc:
+            except httpx2.HTTPError as exc:
                 print(f"Could not remove {STUB_LOCAL}: {exc}")
         await client.aclose()
     print(f"\nRun group: {group_dir}\nGrade it with .claude/workflows/eval-grade.js.")

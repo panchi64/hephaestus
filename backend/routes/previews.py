@@ -13,7 +13,7 @@ The opaque origin the frontend's sandboxed iframe provides is also enforced here
 response — so agent-authored HTML is isolated from the API origin however it is opened,
 not only when the frontend happens to frame it correctly.
 
-Both legs are byte-transparent: HTTP via a streaming ``httpx`` proxy, WebSocket via
+Both legs are byte-transparent: HTTP via a streaming ``httpx2`` proxy, WebSocket via
 a ``websockets`` bridge (so Vite/HMR live-reload works). The operator's credentials
 are never forwarded inward, and the preview can't set cookies on the API origin.
 """
@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import asyncio
 
-import httpx
+import httpx2
 from fastapi import APIRouter, HTTPException, Request, Response, WebSocket
 from starlette.responses import StreamingResponse
 from starlette.websockets import WebSocketDisconnect
@@ -100,7 +100,7 @@ def _rewrite_location(value: str, prefix: str) -> str:
     return prefix + value
 
 
-def _response_headers(headers: httpx.Headers, prefix: str) -> dict[str, str]:
+def _response_headers(headers: httpx2.Headers, prefix: str) -> dict[str, str]:
     out: dict[str, str] = {}
     for key, value in headers.items():
         lower = key.lower()
@@ -119,8 +119,8 @@ async def proxy_http(token: str, path: str, request: Request) -> Response:
         raise HTTPException(status_code=404, detail="preview not found")
 
     prefix = f"/previews/{token}"
-    client: httpx.AsyncClient = deps.preview_client(request)
-    url = httpx.URL(
+    client: httpx2.AsyncClient = deps.preview_client(request)
+    url = httpx2.URL(
         scheme="http",
         host="127.0.0.1",
         port=handle.host_port,
@@ -134,7 +134,7 @@ async def proxy_http(token: str, path: str, request: Request) -> Response:
     upstream = client.build_request(request.method, url, headers=headers, content=request.stream())
     try:
         response = await client.send(upstream, stream=True)
-    except httpx.HTTPError as exc:
+    except httpx2.HTTPError as exc:
         raise HTTPException(status_code=502, detail=f"preview server error: {exc}") from exc
 
     async def _body():

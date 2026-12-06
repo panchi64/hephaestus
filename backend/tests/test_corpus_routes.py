@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 from typing import cast
 
-import httpx
+import httpx2
 from pydantic import JsonValue
 
 from routes.deps import app_state
@@ -17,7 +17,7 @@ from ._json import json_body, json_list, n, obj, s
 
 
 async def _wait_indexed(
-    client: httpx.AsyncClient, source_id: str, *, timeout: float = 5.0
+    client: httpx2.AsyncClient, source_id: str, *, timeout: float = 5.0
 ) -> dict[str, JsonValue]:
     """Poll the source list until the folder leaves the indexing state (the crawl
     drains on a background worker, so the POST returns before it finishes)."""

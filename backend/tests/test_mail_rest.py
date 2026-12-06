@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import base64
 
-import httpx
+import httpx2
 import pytest
 from pydantic import JsonValue
 
@@ -56,19 +56,19 @@ class _Recorder:
         self.status: int = status
         self.calls: list[tuple[str, str, JsonValue]] = []
 
-    def handle(self, request: httpx.Request) -> httpx.Response:
+    def handle(self, request: httpx2.Request) -> httpx2.Response:
         body = parse_json(request.content) if request.content else None
         self.calls.append((request.method, request.url.path, body))
         if self.status != 200:
-            return httpx.Response(self.status, json={})
+            return httpx2.Response(self.status, json={})
         for suffix, payload in self.routes.items():
             if request.url.path.endswith(suffix):
-                return httpx.Response(200, json=payload)
-        return httpx.Response(200, json={})
+                return httpx2.Response(200, json=payload)
+        return httpx2.Response(200, json={})
 
 
-def _client(recorder: _Recorder) -> httpx.AsyncClient:
-    return httpx.AsyncClient(transport=httpx.MockTransport(recorder.handle))
+def _client(recorder: _Recorder) -> httpx2.AsyncClient:
+    return httpx2.AsyncClient(transport=httpx2.MockTransport(recorder.handle))
 
 
 # --- Gmail --------------------------------------------------------------------

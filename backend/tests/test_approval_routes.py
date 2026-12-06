@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from pydantic import JsonValue
@@ -74,11 +74,11 @@ def install_sensitive_tool(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ModelRegistry, "resolve_detailed", fake_resolve_detailed)
 
 
-async def _chat(client: httpx.AsyncClient, prompt: str) -> str:
+async def _chat(client: httpx2.AsyncClient, prompt: str) -> str:
     return s(json_body(await client.post("/chat", json={"prompt": prompt}))["run_id"])
 
 
-async def _grants(client: httpx.AsyncClient, conv_id: str | None) -> list[JsonValue]:
+async def _grants(client: httpx2.AsyncClient, conv_id: str | None) -> list[JsonValue]:
     return json_list(await client.get(f"/conversations/{conv_id}/grants"))
 
 

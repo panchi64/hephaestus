@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-import httpx
+import httpx2
 
 from core.exceptions import DegradedCapabilityError
 from services import llm
@@ -76,12 +76,14 @@ def _local_model(
     )
 
 
-async def _probe(candidate: LocalCandidate, client: httpx.AsyncClient | None) -> LocalServer | None:
+async def _probe(
+    candidate: LocalCandidate, client: httpx2.AsyncClient | None
+) -> LocalServer | None:
     try:
         async with asyncio.timeout(_PROBE_TIMEOUT_S):
             await llm.probe_openai_endpoint(candidate.base_url, client=client)
             ids = await llm.discover_openai_models(candidate.base_url, client=client)
-    except TimeoutError, httpx.HTTPError, ValueError, DegradedCapabilityError:
+    except TimeoutError, httpx2.HTTPError, ValueError, DegradedCapabilityError:
         return None
     # A server that answered but is slow to describe its models is still offered, bare.
     rows: dict[str, Mapping[str, object]] = {}
@@ -102,7 +104,7 @@ async def _probe(candidate: LocalCandidate, client: httpx.AsyncClient | None) ->
 
 
 async def detect_local(
-    client: httpx.AsyncClient | None = None,
+    client: httpx2.AsyncClient | None = None,
     candidates: tuple[LocalCandidate, ...] = LOCAL_CANDIDATES,
 ) -> list[LocalServer]:
     """The candidates that answered, in candidate order. An unreachable one is left out."""

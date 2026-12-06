@@ -21,12 +21,13 @@ import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
-import httpx
+import httpx2
 from pydantic_ai.models import Model
 from pydantic_ai.models.fallback import FallbackModel
 from pydantic_ai.settings import ModelSettings
 
 from core.exceptions import DegradedCapabilityError
+from core.net import DISCOVERY_TIMEOUT, borrowed_client
 from core.serde import parse_json
 from runs import EndpointGate
 from services import reasoning
@@ -94,7 +95,7 @@ async def discover_openai_models(
     base_url: str,
     api_key: str | None = None,
     *,
-    client: httpx.AsyncClient | None = None,
+    client: httpx2.AsyncClient | None = None,
 ) -> list[str]:
     """Discover the model ids an OpenAI-wire server advertises.
 
@@ -109,18 +110,13 @@ async def discover_openai_models(
     """
     url = base_url.rstrip("/") + "/models"
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-    # Short connect timeout so an unreachable host fails fast.
-    timeout = httpx.Timeout(8.0, connect=3.0)
-    http = client or httpx.AsyncClient(follow_redirects=True)
     try:
-        response = await http.get(url, headers=headers, timeout=timeout)
+        async with borrowed_client(client) as http:
+            response = await http.get(url, headers=headers, timeout=DISCOVERY_TIMEOUT)
         _ = response.raise_for_status()
         payload = parse_json(response.content)
-    except (httpx.HTTPError, ValueError) as exc:
+    except (httpx2.HTTPError, ValueError) as exc:
         raise DegradedCapabilityError(f"could not list models from {base_url!r}: {exc}") from exc
-    finally:
-        if client is None:
-            await http.aclose()
     ids = extract_model_ids(payload)
     if ids is None:
         raise DegradedCapabilityError(f"{base_url!r} returned an unrecognized models payload")
@@ -131,27 +127,22 @@ async def probe_openai_endpoint(
     base_url: str,
     api_key: str | None = None,
     *,
-    client: httpx.AsyncClient | None = None,
+    client: httpx2.AsyncClient | None = None,
 ) -> None:
     """Check an OpenAI-wire endpoint's reachability and auth with one ``GET {base_url}/models``.
 
-    Unlike :func:`discover_openai_models`, the typed httpx error propagates so the
+    Unlike :func:`discover_openai_models`, the typed httpx2 error propagates so the
     registry's connection test can tell auth from rate-limit, timeout and unreachable.
-    Returns ``None`` on a parseable 2xx; otherwise raises ``httpx.HTTPStatusError``,
-    ``httpx.TimeoutException``, ``httpx.ConnectError`` / other ``httpx.TransportError``, or
-    ``ValueError`` (a non-JSON body).
+    Returns ``None`` on a parseable 2xx; otherwise raises ``httpx2.HTTPStatusError``,
+    ``httpx2.TimeoutException``, ``httpx2.ConnectError`` / other ``httpx2.TransportError``,
+    or ``ValueError`` (a non-JSON body).
     """
     url = base_url.rstrip("/") + "/models"
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-    timeout = httpx.Timeout(8.0, connect=3.0)
-    http = client or httpx.AsyncClient(follow_redirects=True)
-    try:
-        response = await http.get(url, headers=headers, timeout=timeout)
-        _ = response.raise_for_status()
-        _ = parse_json(response.content)
-    finally:
-        if client is None:
-            await http.aclose()
+    async with borrowed_client(client) as http:
+        response = await http.get(url, headers=headers, timeout=DISCOVERY_TIMEOUT)
+    _ = response.raise_for_status()
+    _ = parse_json(response.content)
 
 
 # Keys OpenAI-wire servers use for a model's maximum context window, in trust order. The
@@ -227,7 +218,7 @@ async def discover_openai_context_window(
     model: str,
     api_key: str | None = None,
     *,
-    client: httpx.AsyncClient | None = None,
+    client: httpx2.AsyncClient | None = None,
 ) -> int | None:
     """The context window an OpenAI-wire server reports for ``model``, or None."""
     window, _ = await discover_openai_limits(base_url, model, api_key, client=client)
@@ -239,7 +230,7 @@ async def discover_openai_limits(
     model: str,
     api_key: str | None = None,
     *,
-    client: httpx.AsyncClient | None = None,
+    client: httpx2.AsyncClient | None = None,
 ) -> tuple[int | None, int | None]:
     """The context window an OpenAI-wire server reports for ``model``, and the number of
     parallel slots it runs; None for whichever it does not say.
@@ -274,7 +265,7 @@ async def discover_openai_limits_many(
     models: Sequence[str],
     api_key: str | None = None,
     *,
-    client: httpx.AsyncClient | None = None,
+    client: httpx2.AsyncClient | None = None,
 ) -> dict[str, tuple[int | None, int | None]]:
     """:func:`discover_openai_limits` for every model a server lists, reading each listing
     once rather than once per model. Never raises."""
@@ -416,7 +407,7 @@ def native_posture(row: object) -> PromptCachePosture | None:
 
 
 async def llama_cpp_props(
-    base_url: str, api_key: str | None, *, client: httpx.AsyncClient | None = None
+    base_url: str, api_key: str | None, *, client: httpx2.AsyncClient | None = None
 ) -> PromptCachePosture | None:
     """llama.cpp's own `/props`, read for the context window and its cache posture.
 
@@ -470,7 +461,7 @@ def _native_listing_url(base_url: str) -> str | None:
 
 
 async def lmstudio_listing(
-    base_url: str, api_key: str | None = None, *, client: httpx.AsyncClient | None = None
+    base_url: str, api_key: str | None = None, *, client: httpx2.AsyncClient | None = None
 ) -> dict[str, Mapping[str, object]]:
     """LM Studio's native model rows keyed by id, carrying `type` and `state`; empty for
     any other server or on failure."""
@@ -483,21 +474,20 @@ async def lmstudio_listing(
 
 
 async def _get_json(
-    url: str, api_key: str | None, *, client: httpx.AsyncClient | None = None
+    url: str, api_key: str | None, *, client: httpx2.AsyncClient | None = None
 ) -> object | None:
     """A best-effort JSON GET for discovery's optional extras, None on any failure. Short
     timeouts, since the operator is waiting on these paths."""
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-    http = client or httpx.AsyncClient(follow_redirects=True)
     try:
-        response = await http.get(url, headers=headers, timeout=httpx.Timeout(5.0, connect=2.0))
+        async with borrowed_client(client) as http:
+            response = await http.get(
+                url, headers=headers, timeout=httpx2.Timeout(5.0, connect=2.0)
+            )
         _ = response.raise_for_status()
         return parse_json(response.content)
-    except httpx.HTTPError, ValueError:
+    except httpx2.HTTPError, ValueError:
         return None
-    finally:
-        if client is None:
-            await http.aclose()
 
 
 def extract_model_ids(payload: object) -> list[str] | None:

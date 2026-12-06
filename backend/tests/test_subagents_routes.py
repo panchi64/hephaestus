@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from pydantic import JsonValue
@@ -62,7 +62,7 @@ async def _launch(
     return started
 
 
-async def _first_card(client: httpx.AsyncClient) -> dict[str, JsonValue]:
+async def _first_card(client: httpx2.AsyncClient) -> dict[str, JsonValue]:
     listed = json_body(await client.get("/conversations/parent-1/subagents"))
     return obj(arr(listed["subagents"])[0])
 

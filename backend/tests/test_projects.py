@@ -17,7 +17,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import NoReturn
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from sqlalchemy import Engine
@@ -508,7 +508,7 @@ class TestScopedSurfaces:
         await in_session(app_state(app).db_engine, work)
 
     @staticmethod
-    async def _listed(client: httpx.AsyncClient, header: str | None) -> list[str]:
+    async def _listed(client: httpx2.AsyncClient, header: str | None) -> list[str]:
         headers = {"X-Heph-Project": header} if header is not None else {}
         resp = await client.get("/conversations", headers=headers)
         assert resp.status_code == 200, resp.text
@@ -541,7 +541,7 @@ class TestCreationStampsTheScope:
     """
 
     @staticmethod
-    async def _active(client: httpx.AsyncClient, tmp_path: Path, name: str) -> str:
+    async def _active(client: httpx2.AsyncClient, tmp_path: Path, name: str) -> str:
         root = tmp_path / name
         root.mkdir()
         project = json_body(

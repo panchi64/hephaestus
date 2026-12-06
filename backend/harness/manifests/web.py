@@ -10,7 +10,7 @@ services up/down, so a host that boots offline never launches the heavy browser.
 
 from __future__ import annotations
 
-import httpx
+import httpx2
 
 from core.api_scopes import ScopeClaim
 from harness.manifest import FeatureManifest, FeatureRuntime, HarnessContext
@@ -48,7 +48,7 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     ctx.lifecycle.on_stop("searxng", searxng.stop)
     # The web outbound client does NOT follow redirects: an unguarded redirect off
     # the JSON API would be an SSRF hole, so the search path simply refuses one.
-    web_client = httpx.AsyncClient(follow_redirects=False)
+    web_client = httpx2.AsyncClient(follow_redirects=False)
     ctx.lifecycle.on_stop("web-client", web_client.aclose)
     search = SearchService(
         ctx.engine,

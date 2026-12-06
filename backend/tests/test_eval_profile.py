@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 
 from evals.suite.profile import Applied, apply, available, load_profile, remove
@@ -36,14 +36,14 @@ async def test_remove_undoes_apply_in_reverse(tmp_path: Path) -> None:
     calls: list[tuple[str, str, object]] = []
     created = iter(range(1, 1000))
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         body = json.loads(request.content) if request.content else None
         calls.append((request.method, request.url.path, body))
         if request.method == "GET":
-            return httpx.Response(200, json=[{"name": "mail", "enabled": False}])
+            return httpx2.Response(200, json=[{"name": "mail", "enabled": False}])
         if request.method == "POST":
-            return httpx.Response(201, json={"id": f"id{next(created)}"})
-        return httpx.Response(204 if request.method == "DELETE" else 200, json={})
+            return httpx2.Response(201, json={"id": f"id{next(created)}"})
+        return httpx2.Response(204 if request.method == "DELETE" else 200, json={})
 
     profile = load_profile("lived-in").model_copy(
         update={
@@ -55,8 +55,8 @@ async def test_remove_undoes_apply_in_reverse(tmp_path: Path) -> None:
         }
     )
     applied = Applied()
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(handler), base_url="http://x"
+    async with httpx2.AsyncClient(
+        transport=httpx2.MockTransport(handler), base_url="http://x"
     ) as http:
         await apply(http, tmp_path, profile, applied)
         assert (
@@ -77,11 +77,11 @@ async def test_remove_undoes_apply_in_reverse(tmp_path: Path) -> None:
 
 
 async def test_remove_reports_what_it_could_not_undo() -> None:
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(500)
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(500)
 
     applied = Applied(memories=["m1"])
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(handler), base_url="http://x"
+    async with httpx2.AsyncClient(
+        transport=httpx2.MockTransport(handler), base_url="http://x"
     ) as http:
         assert await remove(http, applied) == ["DELETE /memory/m1: 500"]

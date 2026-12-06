@@ -8,7 +8,7 @@ into; the previews router reverse-proxies the live head out of the sandbox.
 
 from __future__ import annotations
 
-import httpx
+import httpx2
 
 from core.api_scopes import ScopeClaim
 from harness.manifest import FeatureManifest, FeatureRuntime, HarnessContext
@@ -31,7 +31,7 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     workspace_history = WorkspaceHistoryStore(ctx.engine, ctx.vault)
     # Reused by the preview reverse proxy to forward HTTP to a sandbox server. No
     # redirect following — the proxy rewrites Location and returns it to the browser.
-    preview_client = httpx.AsyncClient(follow_redirects=False)
+    preview_client = httpx2.AsyncClient(follow_redirects=False)
     ctx.lifecycle.on_stop("preview-client", preview_client.aclose)
     return FeatureRuntime(
         services=(artifacts, workspace_history),

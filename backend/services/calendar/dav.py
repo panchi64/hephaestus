@@ -17,7 +17,7 @@ from types import TracebackType
 from typing import Self
 from urllib.parse import urljoin
 
-import httpx
+import httpx2
 
 from core.net import ResponseTooLarge, header, iter_capped
 from core.ssrf import assert_public_url
@@ -73,17 +73,17 @@ class DavCollection:
         username: str | None,
         password: str | None,
         *,
-        client: httpx.AsyncClient | None = None,
+        client: httpx2.AsyncClient | None = None,
     ) -> None:
         self._url: str = url if url.endswith("/") else f"{url}/"
         self._owns_client: bool = client is None
-        self._client: httpx.AsyncClient = client or httpx.AsyncClient(
+        self._client: httpx2.AsyncClient = client or httpx2.AsyncClient(
             timeout=_TIMEOUT_S, follow_redirects=False
         )
         secret = password or ""
         # DigestAuth only sends credentials in answer to a Digest challenge.
-        self._auth: httpx.Auth | None = httpx.DigestAuth(username, secret) if username else None
-        self._basic: httpx.Auth | None = httpx.BasicAuth(username, secret) if username else None
+        self._auth: httpx2.Auth | None = httpx2.DigestAuth(username, secret) if username else None
+        self._basic: httpx2.Auth | None = httpx2.BasicAuth(username, secret) if username else None
 
     async def __aenter__(self) -> Self:
         return self
@@ -160,7 +160,7 @@ class DavCollection:
     @asynccontextmanager
     async def _open(
         self, method: str, url: str, headers: dict[str, str], content: bytes
-    ) -> AsyncGenerator[httpx.Response]:
+    ) -> AsyncGenerator[httpx2.Response]:
         """Send one request and yield its unread response; transport failures become DavError."""
         await assert_public_url(url)
         try:
@@ -181,12 +181,12 @@ class DavCollection:
                 yield response
             finally:
                 await response.aclose()
-        except httpx.HTTPError as exc:
+        except httpx2.HTTPError as exc:
             raise DavError(f"could not reach the CalDAV server: {exc}") from exc
 
     async def _send(
         self, method: str, url: str, headers: dict[str, str], content: bytes
-    ) -> httpx.Response:
+    ) -> httpx2.Response:
         request = self._client.build_request(method, url, headers=headers, content=content)
         return await self._client.send(request, auth=self._auth, stream=True)
 

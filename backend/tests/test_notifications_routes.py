@@ -35,7 +35,7 @@ async def _collect_stream_frames(
     """Drive the notification stream's frame generator directly, bounded to `n` frames.
 
     The stream is deliberately process-lifetime (it never ends on its own), and
-    httpx's `ASGITransport` fully buffers a request before returning anything —
+    httpx2's `ASGITransport` fully buffers a request before returning anything —
     it can't drive a response whose body never finishes, so a real end-to-end
     `client.stream(...)` against this endpoint would just hang. Driving the
     response's own `body_iterator` sidesteps that transport limitation entirely

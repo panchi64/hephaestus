@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 import zipfile
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from sqlmodel import Session
@@ -44,7 +44,7 @@ def _zip(name: str, manifest: str, page: bytes = PAGE) -> bytes:
     return buffer.getvalue()
 
 
-async def _open(client: httpx.AsyncClient, name: str, permissions: str) -> tuple[str, str]:
+async def _open(client: httpx2.AsyncClient, name: str, permissions: str) -> tuple[str, str]:
     """Publish a window plugin and open its window; returns its id and bridge token."""
     archive = _zip(name, _manifest(name, permissions))
     imported = await client.post(
@@ -57,8 +57,8 @@ async def _open(client: httpx.AsyncClient, name: str, permissions: str) -> tuple
 
 
 async def _bridge(
-    client: httpx.AsyncClient, token: str, method: str, params: dict[str, object] | None = None
-) -> httpx.Response:
+    client: httpx2.AsyncClient, token: str, method: str, params: dict[str, object] | None = None
+) -> httpx2.Response:
     return await client.post(
         f"/plugins/bridge/{method}", json=params or {}, headers={"X-Plugin-Window": token}
     )

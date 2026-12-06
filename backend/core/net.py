@@ -1,4 +1,4 @@
-"""HTTP response helpers, and loopback readiness probes for the servers we spawn.
+"""HTTP client and response helpers, and loopback readiness probes for the servers we spawn.
 
 No domain coupling, so each caller wraps the outcome in its own error (``SandboxError``, …).
 
@@ -11,22 +11,37 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncGenerator, Callable
-from contextlib import suppress
+from contextlib import asynccontextmanager, suppress
 
-import httpx
+import httpx2
+
+#: For a lookup the operator is waiting on: an unreachable host fails within seconds.
+DISCOVERY_TIMEOUT = httpx2.Timeout(8.0, connect=3.0)
 
 
 class ResponseTooLarge(Exception):
     """A streamed response body crossed its byte cap."""
 
 
-def header(headers: httpx.Headers, name: str) -> str | None:
+@asynccontextmanager
+async def borrowed_client(
+    client: httpx2.AsyncClient | None,
+) -> AsyncGenerator[httpx2.AsyncClient]:
+    """``client`` as given, or a redirect-following one that is closed on exit."""
+    if client is not None:
+        yield client
+        return
+    async with httpx2.AsyncClient(follow_redirects=True) as own:
+        yield own
+
+
+def header(headers: httpx2.Headers, name: str) -> str | None:
     """The header's value, repeated occurrences joined with commas, or ``None`` when absent."""
     values = headers.get_list(name)
     return ", ".join(values) if values else None
 
 
-async def iter_capped(response: httpx.Response, max_bytes: int) -> AsyncGenerator[bytes]:
+async def iter_capped(response: httpx2.Response, max_bytes: int) -> AsyncGenerator[bytes]:
     """The body's chunks, raising :class:`ResponseTooLarge` once they pass ``max_bytes``.
 
     Counted as it streams, so a missing or lying ``Content-Length`` can't delay the cap.
@@ -90,7 +105,7 @@ async def await_http_ready(
     """
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout_s
-    async with httpx.AsyncClient() as client:
+    async with httpx2.AsyncClient() as client:
         while True:
             if is_alive is not None and not is_alive():
                 raise ConnectionError("the process exited before it started serving")
@@ -101,6 +116,6 @@ async def await_http_ready(
                 resp = await client.get(url, timeout=min(remaining, request_timeout_s))
                 if resp.status_code < 500:
                     return True
-            except httpx.HTTPError:
+            except httpx2.HTTPError:
                 pass  # not answering yet — keep polling within the budget
             await asyncio.sleep(min(poll_interval_s, max(deadline - loop.time(), 0.0)))

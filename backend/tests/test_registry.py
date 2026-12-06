@@ -5,7 +5,7 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 from pydantic_ai.models import Model
 from pydantic_ai.models.fallback import FallbackModel
@@ -565,7 +565,7 @@ async def test_test_endpoint_categorizes_probe_failures(monkeypatch: pytest.Monk
     ep = await reg.create_endpoint(
         OWNER, name="p", base_url="http://x/v1", model="m", api_key="super-secret"
     )
-    req = httpx.Request("GET", "http://x/v1/models")
+    req = httpx2.Request("GET", "http://x/v1/models")
 
     # HTTP status → category: 404/405 (no models API) reads as healthy/reachable; 5xx is
     # a distinct server error; only an unexpected 4xx is "bad_response".
@@ -581,8 +581,8 @@ async def test_test_endpoint_categorizes_probe_failures(monkeypatch: pytest.Monk
     ]:
 
         async def _probe(*_args: object, _code: int = code, **_kwargs: object) -> None:
-            raise httpx.HTTPStatusError(
-                "e", request=req, response=httpx.Response(_code, request=req)
+            raise httpx2.HTTPStatusError(
+                "e", request=req, response=httpx2.Response(_code, request=req)
             )
 
         monkeypatch.setattr(llm, "probe_openai_endpoint", _probe)
@@ -594,9 +594,9 @@ async def test_test_endpoint_categorizes_probe_failures(monkeypatch: pytest.Monk
     # Transport failures: a connect timeout is unreachable (the host never answered); a
     # read timeout is a slow-but-alive provider; a bad body can't be understood.
     for exc, category in [
-        (httpx.ConnectTimeout("slow"), "unreachable"),
-        (httpx.ReadTimeout("slow"), "timeout"),
-        (httpx.ConnectError("refused"), "unreachable"),
+        (httpx2.ConnectTimeout("slow"), "unreachable"),
+        (httpx2.ReadTimeout("slow"), "timeout"),
+        (httpx2.ConnectError("refused"), "unreachable"),
         (ValueError("not json"), "bad_response"),
     ]:
 

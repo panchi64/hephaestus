@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from pydantic_ai import ModelMessage, ModelRequest, ModelResponse, TextPart, UserPromptPart
@@ -113,7 +113,7 @@ async def _parent_with_child(
     return parent, model
 
 
-async def _fold_now(client: httpx.AsyncClient, app: FastAPI, cid: str) -> Run:
+async def _fold_now(client: httpx2.AsyncClient, app: FastAPI, cid: str) -> Run:
     resp = await client.post(f"/conversations/{cid}/compact")
     assert resp.status_code == 202, resp.text
     run = app_state(app).runs.get(s(json_body(resp)["run_id"]))

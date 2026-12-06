@@ -17,7 +17,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from typing import override
 
-import httpx
+import httpx2
 
 from core.concurrency import gather_bounded
 from services.shapes import as_int, as_list, as_str, dict_list
@@ -64,7 +64,7 @@ _ROLES = {
 class GmailTransport(MailTransport):
     """A :class:`~plugins.mail.services.transport.MailTransport` over the Gmail REST API."""
 
-    def __init__(self, spec: AccountSpec, *, client: httpx.AsyncClient | None = None) -> None:
+    def __init__(self, spec: AccountSpec, *, client: httpx2.AsyncClient | None = None) -> None:
         self._spec: AccountSpec = spec
         self._api: RestApi = RestApi(spec, _BASE_URL, client=client)
 

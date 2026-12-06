@@ -18,7 +18,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
 from typing import cast, final, override
 
-import httpx
+import httpx2
 import pytest
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Page, Route
@@ -840,10 +840,10 @@ async def test_fetch_pdf_text_reads_cloudflare_dead_host(monkeypatch: pytest.Mon
 
     monkeypatch.setattr(pdf_mod, "assert_public_url", _public)
 
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(409, headers=_CLOUDFLARE, content=b"error code: 1001")
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(409, headers=_CLOUDFLARE, content=b"error code: 1001")
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
     try:
         with pytest.raises(WebFetchError) as raised:
             _ = await pdf_mod.fetch_pdf_text(
@@ -868,14 +868,14 @@ async def test_fetch_pdf_text_follows_redirect_recheck(monkeypatch: pytest.Monke
 
     monkeypatch.setattr(pdf_mod, "assert_public_url", _record)
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path == "/redir":
-            return httpx.Response(302, headers={"location": "https://cdn.example/final.pdf"})
-        return httpx.Response(
+            return httpx2.Response(302, headers={"location": "https://cdn.example/final.pdf"})
+        return httpx2.Response(
             200, headers={"content-type": "application/pdf"}, content=_minimal_pdf()
         )
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False)
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler), follow_redirects=False)
     try:
         text = await pdf_mod.fetch_pdf_text(
             "https://start.example/redir",
@@ -895,12 +895,12 @@ async def test_fetch_pdf_text_refuses_non_pdf_download(monkeypatch: pytest.Monke
 
     monkeypatch.setattr(pdf_mod, "assert_public_url", _allow_all)
 
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
             200, headers={"content-type": "text/html"}, content=b"<html>nope</html>"
         )
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
     try:
         with pytest.raises(WebFetchError):
             _ = await pdf_mod.fetch_pdf_text(
@@ -926,10 +926,10 @@ async def test_fetch_pdf_text_scanned_pdf_raises(monkeypatch: pytest.MonkeyPatch
         + b"trailer\n<< /Root 1 0 R >>\n%%EOF\n"
     )
 
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, headers={"content-type": "application/pdf"}, content=scanned)
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, headers={"content-type": "application/pdf"}, content=scanned)
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
     try:
         with pytest.raises(WebFetchError, match="no extractable text layer"):
             _ = await pdf_mod.fetch_pdf_text(
@@ -948,14 +948,14 @@ async def test_fetch_pdf_text_size_cap(monkeypatch: pytest.MonkeyPatch):
 
     monkeypatch.setattr(pdf_mod, "assert_public_url", _allow_all)
 
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
             200,
             headers={"content-type": "application/pdf", "content-length": "99999999"},
             content=b"%PDF-",
         )
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
     try:
         with pytest.raises(WebFetchError, match="exceeds"):
             _ = await pdf_mod.fetch_pdf_text(

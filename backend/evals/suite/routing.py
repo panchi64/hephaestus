@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-import httpx
+import httpx2
 from pydantic import BaseModel, TypeAdapter
 
 from evals.drive.instance import Binding, Endpoint, Instance, read
@@ -98,7 +98,7 @@ class Router:
         for agent_id, pin in self._saved_pins.items():
             try:
                 await self._put_pin(agent_id, pin)
-            except httpx.HTTPError as exc:
+            except httpx2.HTTPError as exc:
                 problems.append(f"the pin on {agent_id}: {exc}")
         kept = self._saved_choosable
         failure = ""

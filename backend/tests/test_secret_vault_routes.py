@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import httpx
+import httpx2
 
 from routes.deps import app_state
 from tests._helpers import client_app
@@ -11,7 +11,7 @@ from tests._json import json_body, json_list, obj, s
 PASSPHRASE = "vault-passphrase"
 
 
-async def _unlocked(client: httpx.AsyncClient) -> None:
+async def _unlocked(client: httpx2.AsyncClient) -> None:
     resp = await client.post("/vault/configure", json={"passphrase": PASSPHRASE})
     assert resp.status_code == 201
 

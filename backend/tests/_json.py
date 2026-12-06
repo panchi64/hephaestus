@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import httpx
+import httpx2
 from pydantic import BaseModel, JsonValue, TypeAdapter
 
 from core.serde import parse_json
@@ -49,11 +49,11 @@ def dump(model: BaseModel) -> dict[str, JsonValue]:
     return obj(parse_json(model.model_dump_json()))
 
 
-def json_body(resp: httpx.Response) -> dict[str, JsonValue]:
+def json_body(resp: httpx2.Response) -> dict[str, JsonValue]:
     """The response body as a JSON object."""
     return obj(parse_json(resp.content))
 
 
-def json_list(resp: httpx.Response) -> list[JsonValue]:
+def json_list(resp: httpx2.Response) -> list[JsonValue]:
     """The response body as a JSON array."""
     return arr(parse_json(resp.content))

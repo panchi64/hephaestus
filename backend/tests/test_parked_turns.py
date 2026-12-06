@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import override
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from pydantic_ai import (
@@ -72,7 +72,7 @@ async def await_row(app: FastAPI, run_id: str, *, present: bool = True) -> None:
     raise AssertionError(f"row for {run_id} never {'appeared' if present else 'went'}")
 
 
-async def park_chat(client: httpx.AsyncClient, app: FastAPI) -> tuple[str, str]:
+async def park_chat(client: httpx2.AsyncClient, app: FastAPI) -> tuple[str, str]:
     run_id = s(json_body(await client.post("/chat", json={"prompt": "delete it"}))["run_id"])
     run = await await_parked(app, run_id)
     await await_row(app, run_id)

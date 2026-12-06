@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 
 import pytest
-from httpx import AsyncClient
+from httpx2 import AsyncClient
 
 from routes.deps import app_state
 from services.home.transcripts import TRANSCRIPT
@@ -19,7 +19,7 @@ async def _turn(client: AsyncClient, conversation_id: str) -> None:
     body = {"prompt": "plan the garden", "conversation_id": conversation_id}
     created = json_body(await client.post("/chat", json=body))
     async with client.stream("GET", f"/runs/{s(created['run_id'])}/events") as resp:
-        async for _ in resp.aiter_lines():
+        async for _ in resp.aiter_lines(max_line_length=None):
             pass
 
 

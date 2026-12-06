@@ -12,7 +12,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 
 from routes.deps import app_state
@@ -173,7 +173,7 @@ class TestReadRoute:
     are the interesting half.
     """
 
-    async def _project(self, client: httpx.AsyncClient, repo: Path) -> str:
+    async def _project(self, client: httpx2.AsyncClient, repo: Path) -> str:
         created = await client.post("/projects/ensure", json={"rootPath": str(repo)})
         return s(json_body(created)["id"])
 

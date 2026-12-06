@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 
-import httpx
+import httpx2
 import pytest
 
 from core import ssrf
@@ -14,7 +14,7 @@ from services.calendar.dav import DavCollection, DavError, DavRefused
 
 COLLECTION = "https://dav.example.com/calendars/operator/personal/"
 
-Handler = Callable[[httpx.Request], httpx.Response]
+Handler = Callable[[httpx2.Request], httpx2.Response]
 
 
 def _multistatus(*responses: str) -> bytes:
@@ -49,20 +49,20 @@ def checked_urls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 def _collection(handler: Handler, *, username: str | None = "operator") -> DavCollection:
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False)
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler), follow_redirects=False)
     return DavCollection(COLLECTION, username, "hunter2", client=client)
 
 
 async def test_the_listing_resolves_hrefs_and_keeps_etags(checked_urls: list[str]):
-    requests: list[httpx.Request] = []
+    requests: list[httpx2.Request] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
         body = _multistatus(
             _object("/calendars/operator/personal/a.ics", "BEGIN:VCALENDAR", etag='"abc"'),
             _object("/calendars/operator/personal/", None),
         )
-        return httpx.Response(207, content=body)
+        return httpx2.Response(207, content=body)
 
     async with _collection(handler) as dav:
         listing = await dav.objects(10)
@@ -75,8 +75,8 @@ async def test_the_listing_resolves_hrefs_and_keeps_etags(checked_urls: list[str
 
 
 async def test_a_response_whose_props_are_not_found_is_skipped():
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(207, content=_multistatus(_object("x.ics", "DATA", status="404")))
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(207, content=_multistatus(_object("x.ics", "DATA", status="404")))
 
     async with _collection(handler) as dav:
         listing = await dav.objects(10)
@@ -85,9 +85,9 @@ async def test_a_response_whose_props_are_not_found_is_skipped():
 
 
 async def test_the_listing_is_flagged_truncated_past_the_limit():
-    def handler(_request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx2.Request) -> httpx2.Response:
         body = _multistatus(*(_object(f"{n}.ics", f"DATA{n}") for n in range(3)))
-        return httpx.Response(207, content=body)
+        return httpx2.Response(207, content=body)
 
     async with _collection(handler) as dav:
         listing = await dav.objects(2)
@@ -97,8 +97,8 @@ async def test_the_listing_is_flagged_truncated_past_the_limit():
 
 
 async def test_a_listing_failure_raises():
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(403)
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(403)
 
     async with _collection(handler) as dav:
         with pytest.raises(DavError, match="HTTP 403"):
@@ -108,8 +108,8 @@ async def test_a_listing_failure_raises():
 async def test_an_oversized_response_is_refused(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr("services.calendar.dav.MAX_LISTING_BYTES", 100)
 
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(207, content=_multistatus(_object("a.ics", "X" * 200)))
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(207, content=_multistatus(_object("a.ics", "X" * 200)))
 
     async with _collection(handler) as dav:
         with pytest.raises(DavError, match="too large"):
@@ -117,13 +117,13 @@ async def test_an_oversized_response_is_refused(monkeypatch: pytest.MonkeyPatch)
 
 
 async def test_an_external_entity_is_never_resolved():
-    def handler(_request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx2.Request) -> httpx2.Response:
         body = (
             b'<?xml version="1.0"?><!DOCTYPE d:multistatus '
             + b'[<!ENTITY x SYSTEM "file:///etc/passwd">]>'
             + b'<d:multistatus xmlns:d="DAV:">&x;</d:multistatus>'
         )
-        return httpx.Response(207, content=body)
+        return httpx2.Response(207, content=body)
 
     async with _collection(handler) as dav:
         with pytest.raises(DavError, match="not valid XML"):
@@ -131,11 +131,11 @@ async def test_an_external_entity_is_never_resolved():
 
 
 async def test_put_creates_the_object_without_overwriting(checked_urls: list[str]):
-    requests: list[httpx.Request] = []
+    requests: list[httpx2.Request] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
-        return httpx.Response(201, headers={"ETag": '"new"'})
+        return httpx2.Response(201, headers={"ETag": '"new"'})
 
     async with _collection(handler) as dav:
         href, etag = await dav.put("a1@local", "BEGIN:VCALENDAR")
@@ -149,8 +149,8 @@ async def test_put_creates_the_object_without_overwriting(checked_urls: list[str
 
 
 async def test_a_uid_unsafe_in_a_path_is_named_by_its_hash():
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(201)
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(201)
 
     async with _collection(handler) as dav:
         href, _ = await dav.put("abc/123@example.com", "BEGIN:VCALENDAR")
@@ -162,8 +162,8 @@ async def test_a_uid_unsafe_in_a_path_is_named_by_its_hash():
 
 
 async def test_put_without_an_etag_header_returns_none():
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(204)
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(204)
 
     async with _collection(handler) as dav:
         _, etag = await dav.put("a", "BEGIN:VCALENDAR")
@@ -172,8 +172,8 @@ async def test_put_without_an_etag_header_returns_none():
 
 
 async def test_a_refused_put_raises():
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(412)
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(412)
 
     async with _collection(handler) as dav:
         with pytest.raises(DavRefused, match="HTTP 412"):
@@ -184,12 +184,12 @@ def _challenging(*challenges: str, accepts: str) -> tuple[Handler, list[str]]:
     """A server that answers 401 with ``challenges`` until it sees the ``accepts`` scheme."""
     schemes: list[str] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         auth = request.headers["authorization"] if "authorization" in request.headers else ""
         schemes.append(auth.split(" ")[0])
         if auth.startswith(f"{accepts} "):
-            return httpx.Response(207, content=_multistatus())
-        return httpx.Response(401, headers=[("WWW-Authenticate", c) for c in challenges])
+            return httpx2.Response(207, content=_multistatus())
+        return httpx2.Response(401, headers=[("WWW-Authenticate", c) for c in challenges])
 
     return handler, schemes
 
@@ -238,8 +238,8 @@ async def test_both_schemes_in_one_header_still_authenticate():
 
 
 async def test_a_transport_failure_raises_dav_error():
-    def handler(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectTimeout("timed out", request=request)
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectTimeout("timed out", request=request)
 
     async with _collection(handler) as dav:
         with pytest.raises(DavError, match="could not reach"):
@@ -248,13 +248,13 @@ async def test_a_transport_failure_raises_dav_error():
 
 async def test_a_private_address_is_refused_before_any_request(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr("services.calendar.dav.assert_public_url", ssrf.assert_public_url)
-    requests: list[httpx.Request] = []
+    requests: list[httpx2.Request] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
-        return httpx.Response(207, content=_multistatus())
+        return httpx2.Response(207, content=_multistatus())
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
     async with DavCollection("http://127.0.0.1:8080/dav/", "operator", "pw", client=client) as dav:
         with pytest.raises(SSRFError):
             _ = await dav.objects(10)
@@ -263,11 +263,11 @@ async def test_a_private_address_is_refused_before_any_request(monkeypatch: pyte
 
 
 async def test_a_redirect_is_refused_not_followed():
-    requests: list[httpx.Request] = []
+    requests: list[httpx2.Request] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
-        return httpx.Response(301, headers={"Location": "http://10.0.0.5/dav/"})
+        return httpx2.Response(301, headers={"Location": "http://10.0.0.5/dav/"})
 
     async with _collection(handler) as dav:
         with pytest.raises(DavError, match="10.0.0.5"):
@@ -277,11 +277,11 @@ async def test_a_redirect_is_refused_not_followed():
 
 
 async def test_no_credentials_sends_no_authorization():
-    requests: list[httpx.Request] = []
+    requests: list[httpx2.Request] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
-        return httpx.Response(207, content=_multistatus())
+        return httpx2.Response(207, content=_multistatus())
 
     async with _collection(handler, username=None) as dav:
         _ = await dav.objects(10)

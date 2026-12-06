@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import httpx
+import httpx2
 import pytest
 from pydantic import JsonValue
 
@@ -20,7 +20,7 @@ def _bundle_zip() -> bytes:
     )
 
 
-async def _create(client: httpx.AsyncClient, **overrides: str) -> dict[str, JsonValue]:
+async def _create(client: httpx2.AsyncClient, **overrides: str) -> dict[str, JsonValue]:
     payload = {
         "name": "release-notes",
         "description": "Draft release notes from a changelog.",

@@ -6,7 +6,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from sqlmodel import Session, select
@@ -236,7 +236,7 @@ async def test_snapshot_routes_list_files_content_and_diff():
 
 
 # --- cold-read integration + delete via the conversations surface ------------
-async def _start_conversation(client: httpx.AsyncClient) -> str:
+async def _start_conversation(client: httpx2.AsyncClient) -> str:
     resp = await client.post("/chat", json={"prompt": "hi"})
     body = json_body(resp)
     _ = await collect_sse_events(client, s(body["run_id"]))

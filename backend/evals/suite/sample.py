@@ -8,7 +8,7 @@ import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-import httpx
+import httpx2
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from evals.drive.client import Policy, Queued
@@ -86,7 +86,7 @@ class Watcher:
 
     async def _poll(self) -> None:
         while True:
-            with contextlib.suppress(httpx.HTTPError, ValidationError):
+            with contextlib.suppress(httpx2.HTTPError, ValidationError):
                 await self.scan()
             await asyncio.sleep(_WATCH_POLL_S)
 
@@ -111,7 +111,7 @@ class Watcher:
     async def finish(self) -> dict[str, list[Turn]]:
         if self._loop is not None:
             _ = self._loop.cancel()
-        with contextlib.suppress(httpx.HTTPError, ValidationError):
+        with contextlib.suppress(httpx2.HTTPError, ValidationError):
             await self.scan(full=True)
         _ = await asyncio.gather(*self._follows, return_exceptions=True)
         return {
@@ -294,14 +294,14 @@ class Driver(Instance):
                 await self._title(record)
                 response = await self.http.get(f"/conversations/{record.conversation_id}/tasks")
                 record.tasks = [(t.status, t.content) for t in read(response, _TASKS)]
-        except (httpx.HTTPError, OSError, RuntimeError, ValidationError) as exc:
+        except (httpx2.HTTPError, OSError, RuntimeError, ValidationError) as exc:
             record.problem = f"{type(exc).__name__}: {exc}"
             child_turns = await watcher.finish()
         finally:
             # What the sample seeded or the agent saved would leak into later samples.
             record.cleanup += await ledger.close(self.http)
             if scenario.private:
-                with contextlib.suppress(httpx.HTTPError):
+                with contextlib.suppress(httpx2.HTTPError):
                     await lock_private(self.http)
             if scenario.routing:
                 await context.router.reset()
@@ -325,19 +325,19 @@ class Driver(Instance):
         return record, evidence
 
 
-async def listed_threads(http: httpx.AsyncClient, scenario: Scenario) -> set[str] | None:
+async def listed_threads(http: httpx2.AsyncClient, scenario: Scenario) -> set[str] | None:
     """The threads listed ahead of a sample, the Private area open for a private scenario
     as it is when :func:`clear_threads` lists them again; None when the listing fails."""
     try:
         if scenario.private:
             await open_private(http)
         return await conversation_ids(http)
-    except (httpx.HTTPError, RuntimeError, ValidationError):
+    except (httpx2.HTTPError, RuntimeError, ValidationError):
         return None
 
 
 async def clear_threads(
-    http: httpx.AsyncClient, scenario: Scenario, record: Sample, before: set[str] | None
+    http: httpx2.AsyncClient, scenario: Scenario, record: Sample, before: set[str] | None
 ) -> None:
     """Delete every thread the sample made once it is scored, so none of them reaches a
     later sample through ``~/sessions`` or a search of past conversations. ``before`` is
@@ -350,17 +350,17 @@ async def clear_threads(
         if before is not None:
             made |= await conversation_ids(http) - before
         failed = await delete_conversations(http, made)
-    except (httpx.HTTPError, RuntimeError, ValidationError) as exc:
+    except (httpx2.HTTPError, RuntimeError, ValidationError) as exc:
         failed.append(f"threads: {exc}")
     finally:
         if scenario.private:
-            with contextlib.suppress(httpx.HTTPError):
+            with contextlib.suppress(httpx2.HTTPError):
                 await lock_private(http)
     record.cleanup += failed
 
 
 async def score_and_clear(
-    http: httpx.AsyncClient,
+    http: httpx2.AsyncClient,
     scenario: Scenario,
     record: Sample,
     evidence: Evidence,

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 
 from devkit.instance import DevInstance
@@ -85,22 +85,22 @@ async def test_a_wake_run_is_recorded_as_a_delivery_turn(
     }
     other = {**wake, "id": "w2", "conversationId": "elsewhere"}
 
-    def handle(request: httpx.Request) -> httpx.Response:
+    def handle(request: httpx2.Request) -> httpx2.Response:
         match request.url.path:
             case "/runs":
-                return httpx.Response(200, json=[wake, other])
+                return httpx2.Response(200, json=[wake, other])
             case "/runs/w1/events":
                 reply = AnswerDelta(text="The reviewer found two bugs.")
-                return httpx.Response(200, text=_sse(reply, RunEnded(outcome="done")))
+                return httpx2.Response(200, text=_sse(reply, RunEnded(outcome="done")))
             case "/conversations/c1/subagents":
                 card = {"handle": "rev", "task": "review", "status": "done", "summary": "Two."}
-                return httpx.Response(200, json={"subagents": [card]})
+                return httpx2.Response(200, json={"subagents": [card]})
             case "/conversations/c1/inbox":
-                return httpx.Response(200, json={"messages": [], "agents_paused": False})
+                return httpx2.Response(200, json={"messages": [], "agents_paused": False})
             case _:
-                return httpx.Response(404)
+                return httpx2.Response(404)
 
-    client = DevClient("http://dev", transport=httpx.MockTransport(handle))
+    client = DevClient("http://dev", transport=httpx2.MockTransport(handle))
     collector = Instance(client, DevInstance(name="t", slot=1, root=tmp_path, password=""))
     turns: list[Turn] = []
     found = await collector.wait_deliveries("c1", Policy(), timeout_s=30.0, on_turn=turns.append)

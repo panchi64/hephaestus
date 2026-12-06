@@ -6,7 +6,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from pydantic_ai import (
@@ -238,7 +238,7 @@ async def test_thread_revert_still_goes_back_to_before_the_first_turn(tmp_path: 
 
 
 async def _conversation_with_a_turn(
-    client: httpx.AsyncClient, app: FastAPI, root: Path
+    client: httpx2.AsyncClient, app: FastAPI, root: Path
 ) -> tuple[str, str, str]:
     project = json_body(
         await client.post("/projects", json={"name": "work", "rootPath": str(root)})
@@ -247,7 +247,7 @@ async def _conversation_with_a_turn(
     conv = await app_state(app).conversations.create_conversation(OWNER, project_id=project_id)
     created = json_body(await client.post("/chat", json={"prompt": "go", "conversation_id": conv}))
     async with client.stream("GET", f"/runs/{s(created['run_id'])}/events") as resp:
-        async for _ in resp.aiter_lines():
+        async for _ in resp.aiter_lines(max_line_length=None):
             pass
     detail = json_body(await client.get(f"/conversations/{conv}"))
     messages = [obj(m) for m in arr(detail["messages"])]

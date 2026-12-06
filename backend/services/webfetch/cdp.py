@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import urllib.parse
 
-import httpx
+import httpx2
 
 from core.serde import parse_json
 
@@ -29,7 +29,7 @@ async def discover_cdp_ws(host_port: int, timeout_s: float) -> str | None:
     it never appears within ``timeout_s``. Callers treat ``None`` as "no browser" and
     degrade — it is never an exception, because every caller here is already on a
     best-effort bring-up path."""
-    async with httpx.AsyncClient() as client:
+    async with httpx2.AsyncClient() as client:
         for _ in range(int(timeout_s / _POLL_INTERVAL_S) + 1):
             try:
                 resp = await client.get(f"http://127.0.0.1:{host_port}/json/version", timeout=2.0)
@@ -43,7 +43,7 @@ async def discover_cdp_ws(host_port: int, timeout_s: float) -> str | None:
                         return urllib.parse.urlunsplit(
                             (parts.scheme, f"127.0.0.1:{host_port}", parts.path, "", "")
                         )
-            except httpx.HTTPError, KeyError, ValueError:
+            except httpx2.HTTPError, KeyError, ValueError:
                 pass
             await asyncio.sleep(_POLL_INTERVAL_S)
     return None

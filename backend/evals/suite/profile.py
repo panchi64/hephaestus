@@ -13,7 +13,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import httpx
+import httpx2
 from pydantic import BaseModel, Field, TypeAdapter
 
 from evals.drive.spec import Memory
@@ -83,13 +83,13 @@ class Applied:
     plugins: dict[str, bool] = field(default_factory=dict)
 
 
-async def _create(http: httpx.AsyncClient, path: str, body: dict[str, object]) -> str:
+async def _create(http: httpx2.AsyncClient, path: str, body: dict[str, object]) -> str:
     response = await http.post(path, json=body)
     _ = response.raise_for_status()
     return _Created.model_validate_json(response.content).id
 
 
-async def apply(http: httpx.AsyncClient, root: Path, profile: Profile, applied: Applied) -> None:
+async def apply(http: httpx2.AsyncClient, root: Path, profile: Profile, applied: Applied) -> None:
     """Create the profile's workspace, recording each row in ``applied`` as it lands, so a
     failure partway still leaves :func:`remove` everything to undo."""
     response = await http.get("/plugins/builtin")
@@ -121,7 +121,7 @@ async def apply(http: httpx.AsyncClient, root: Path, profile: Profile, applied: 
         applied.projects.append(await _create(http, "/projects/ensure", {"root_path": str(root)}))
 
 
-async def remove(http: httpx.AsyncClient, applied: Applied) -> list[str]:
+async def remove(http: httpx2.AsyncClient, applied: Applied) -> list[str]:
     """Undo :func:`apply` in reverse; returns what could not be undone instead of raising,
     so one failure doesn't strand the rest."""
     steps = [
@@ -136,14 +136,14 @@ async def remove(http: httpx.AsyncClient, applied: Applied) -> list[str]:
             response = await http.delete(path)
             if response.status_code not in (204, 404):
                 failed.append(f"DELETE {path}: {response.status_code}")
-        except httpx.HTTPError as exc:
+        except httpx2.HTTPError as exc:
             failed.append(f"DELETE {path}: {exc}")
     for name, enabled in applied.plugins.items():
         try:
             response = await http.put(f"/plugins/builtin/{name}", json={"enabled": enabled})
             if response.is_error:
                 failed.append(f"plugin {name}: {response.status_code}")
-        except httpx.HTTPError as exc:
+        except httpx2.HTTPError as exc:
             failed.append(f"plugin {name}: {exc}")
     if applied.folder is not None:
         shutil.rmtree(applied.folder, ignore_errors=True)

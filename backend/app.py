@@ -14,7 +14,7 @@ import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-import httpx
+import httpx2
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -127,7 +127,7 @@ async def _wire(app: FastAPI, settings: Settings, lifecycle: LifecycleRegistry) 
     lifecycle.on_stop("vault", vault.lock)
 
     # Pooled client for provider model discovery; follows redirects (some providers 30x).
-    discovery_client = httpx.AsyncClient(follow_redirects=True)
+    discovery_client = httpx2.AsyncClient(follow_redirects=True)
     state.discovery_client = discovery_client
     lifecycle.on_stop("discovery-client", discovery_client.aclose)
     # The guest image holds no operator data, so it builds while the vault is still locked;

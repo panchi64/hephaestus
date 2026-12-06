@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-import httpx
+import httpx2
 from fastapi import FastAPI
 from pydantic import JsonValue
 
@@ -35,12 +35,12 @@ async def _connected(
     return account, transport
 
 
-async def _boot(client: httpx.AsyncClient) -> None:
+async def _boot(client: httpx2.AsyncClient) -> None:
     """Force the lazily-built mail service onto ``app.state`` the way a request does."""
     _ = await client.get("/mail/accounts")
 
 
-async def _only_message(client: httpx.AsyncClient, account_id: str) -> dict[str, JsonValue]:
+async def _only_message(client: httpx2.AsyncClient, account_id: str) -> dict[str, JsonValue]:
     [listed] = json_list(await client.get(f"/mail/messages?account_id={account_id}"))
     return obj(listed)
 

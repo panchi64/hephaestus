@@ -9,10 +9,10 @@ from __future__ import annotations
 
 import asyncio
 
-import httpx
+import httpx2
 
 from core.exceptions import WebFetchError
-from core.net import ResponseTooLarge, header, iter_capped
+from core.net import ResponseTooLarge, borrowed_client, header, iter_capped
 from core.ssrf import assert_public_url
 from services.upload_extraction import scan_pdf
 
@@ -27,7 +27,7 @@ async def fetch_pdf_text(
     timeout_s: float,
     max_bytes: int,
     max_pages: int,
-    client: httpx.AsyncClient | None = None,
+    client: httpx2.AsyncClient | None = None,
 ) -> str:
     """Download the PDF at ``url`` and return its extracted text.
 
@@ -35,13 +35,8 @@ async def fetch_pdf_text(
     public host can redirect to a private one). Refuses a download that is oversize or is
     not a PDF, and a PDF with no extractable text layer (scanned). ``client`` None ⇒ a
     transient client owned by this call."""
-    owns = client is None
-    client = client or httpx.AsyncClient()
-    try:
-        content, headers = await _download(url, client, timeout_s=timeout_s, max_bytes=max_bytes)
-    finally:
-        if owns:
-            await client.aclose()
+    async with borrowed_client(client) as http:
+        content, headers = await _download(url, http, timeout_s=timeout_s, max_bytes=max_bytes)
 
     is_pdf = content[:5] == b"%PDF-" or "pdf" in (header(headers, "content-type") or "").lower()
     if not is_pdf:
@@ -59,8 +54,8 @@ async def fetch_pdf_text(
 
 
 async def _download(
-    url: str, client: httpx.AsyncClient, *, timeout_s: float, max_bytes: int
-) -> tuple[bytes, httpx.Headers]:
+    url: str, client: httpx2.AsyncClient, *, timeout_s: float, max_bytes: int
+) -> tuple[bytes, httpx2.Headers]:
     """Fetch ``url``'s bytes, following redirects by hand so SSRF is re-checked on each hop."""
     current = url
     for _ in range(_MAX_REDIRECTS + 1):
@@ -73,7 +68,7 @@ async def _download(
                     location = header(resp.headers, "location")
                     if not location:
                         raise WebFetchError(f"{current!r} returned a redirect with no location")
-                    current = str(httpx.URL(current).join(location))
+                    current = str(httpx2.URL(current).join(location))
                     continue
                 if resp.status_code >= 400:
                     cloudflare_body = (
@@ -94,12 +89,12 @@ async def _download(
             raise WebFetchError(
                 f"the file at {url!r} exceeds the {max_bytes}-byte fetch limit"
             ) from None
-        except httpx.HTTPError as exc:
+        except httpx2.HTTPError as exc:
             raise WebFetchError(f"could not fetch {url!r}: {exc}") from exc
     raise WebFetchError(f"too many redirects fetching {url!r}")
 
 
-async def _error_head(resp: httpx.Response) -> str:
+async def _error_head(resp: httpx2.Response) -> str:
     """The first chunk of an error page, capped at ``ERROR_BODY_BYTES``."""
     async for chunk in resp.aiter_bytes():
         return chunk[:ERROR_BODY_BYTES].decode(errors="replace")

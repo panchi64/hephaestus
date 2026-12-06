@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-import httpx
+import httpx2
 
 from core.serde import parse_json
 from services.shapes import as_dict
@@ -28,11 +28,11 @@ class RestApi:
     """A thin authenticated JSON client rooted at one vendor API."""
 
     def __init__(
-        self, spec: AccountSpec, base_url: str, *, client: httpx.AsyncClient | None = None
+        self, spec: AccountSpec, base_url: str, *, client: httpx2.AsyncClient | None = None
     ) -> None:
         self._spec: AccountSpec = spec
         self._base_url: str = base_url.rstrip("/")
-        self._client: httpx.AsyncClient | None = client
+        self._client: httpx2.AsyncClient | None = client
         self._owns_client: bool = client is None
 
     async def request(
@@ -55,11 +55,11 @@ class RestApi:
                 params=params,
                 json=json,
             )
-        except httpx.HTTPError as exc:
+        except httpx2.HTTPError as exc:
             raise MailUnavailableError(f"could not reach the mail provider: {exc}") from exc
         return self._decode(response)
 
-    def _decode(self, response: httpx.Response) -> dict[str, object]:
+    def _decode(self, response: httpx2.Response) -> dict[str, object]:
         if response.status_code in (401, 403):
             raise MailAuthError("the mail provider rejected this account's authorization")
         if response.status_code == 404:
@@ -78,9 +78,9 @@ class RestApi:
             raise MailError("the mail provider returned a malformed response")
         return document
 
-    def _http(self) -> httpx.AsyncClient:
+    def _http(self) -> httpx2.AsyncClient:
         if self._client is None:
-            self._client = httpx.AsyncClient(timeout=_TIMEOUT_S)
+            self._client = httpx2.AsyncClient(timeout=_TIMEOUT_S)
             self._owns_client = True
         return self._client
 

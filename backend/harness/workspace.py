@@ -15,7 +15,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-import httpx
+import httpx2
 from fastapi import FastAPI
 
 import core.db
@@ -44,14 +44,14 @@ class WorkspaceSession:
         vault: Vault,
         volume: EncryptedVolume,
         platform: Platform,
-        discovery_client: httpx.AsyncClient,
+        discovery_client: httpx2.AsyncClient,
     ) -> None:
         self._app: FastAPI = app
         self._settings: Settings = settings
         self._vault: Vault = vault
         self._volume: EncryptedVolume = volume
         self._platform: Platform = platform
-        self._discovery_client: httpx.AsyncClient = discovery_client
+        self._discovery_client: httpx2.AsyncClient = discovery_client
         self._lifecycle: LifecycleRegistry | None = None
         self._guard: asyncio.Lock = asyncio.Lock()
         self.status: WorkspaceStatus = WorkspaceStatus.CLOSED

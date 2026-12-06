@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from pydantic import JsonValue
@@ -39,11 +39,11 @@ from .test_task_routes import (
 )
 
 
-async def task_runs(client: httpx.AsyncClient, task_id: str) -> list[dict[str, JsonValue]]:
+async def task_runs(client: httpx2.AsyncClient, task_id: str) -> list[dict[str, JsonValue]]:
     return [obj(r) for r in response_items(await client.get(f"/tasks/{task_id}/runs"))]
 
 
-async def park_a_fire(client: httpx.AsyncClient, app: FastAPI) -> tuple[str, str, str, str]:
+async def park_a_fire(client: httpx2.AsyncClient, app: FastAPI) -> tuple[str, str, str, str]:
     """Fire a routine that parks; returns its task id, TaskRun id, run id and call id."""
     swap_tool_catalog(app, danger_categories())
     task_id = s((await create_task(client, pre_authorized=[]))["id"])
@@ -62,7 +62,7 @@ async def park_a_fire(client: httpx.AsyncClient, app: FastAPI) -> tuple[str, str
     return task_id, task_run_id, run.id, parked_call_id(run)
 
 
-async def _decide(client: httpx.AsyncClient, run_id: str, call_id: str, *, approved: bool) -> None:
+async def _decide(client: httpx2.AsyncClient, run_id: str, call_id: str, *, approved: bool) -> None:
     resp = await client.post(
         f"/runs/{run_id}/approve",
         json={"decisions": [{"tool_call_id": call_id, "approved": approved}]},

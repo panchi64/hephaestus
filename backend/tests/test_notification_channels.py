@@ -6,7 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import override
 
-import httpx
+import httpx2
 import pytest
 
 from core.db import init_db, make_engine
@@ -71,7 +71,7 @@ class _FakeMail(MailSender):
 
 
 async def _wired(
-    tmp_path: Path, mail: _FakeMail | None = None, client: httpx.AsyncClient | None = None
+    tmp_path: Path, mail: _FakeMail | None = None, client: httpx2.AsyncClient | None = None
 ) -> tuple[NotificationService, _FakeMail, EmailChannel, PushChannel, SettingsStore]:
     engine = make_engine("sqlite:///:memory:")
     init_db(engine)
@@ -212,16 +212,16 @@ async def test_an_override_for_a_deleted_account_falls_back_rather_than_sending_
 # --- push ---------------------------------------------------------------------
 
 
-async def _push_client(sink: list[httpx.Request], status: int = 200) -> httpx.AsyncClient:
-    def handler(request: httpx.Request) -> httpx.Response:
+async def _push_client(sink: list[httpx2.Request], status: int = 200) -> httpx2.AsyncClient:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         sink.append(request)
-        return httpx.Response(status)
+        return httpx2.Response(status)
 
-    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    return httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
 
 
 async def test_push_posts_the_notification_to_the_operators_endpoint(tmp_path: Path):
-    seen: list[httpx.Request] = []
+    seen: list[httpx2.Request] = []
     service, _mail, _email, push, _settings = await _wired(
         tmp_path, client=await _push_client(seen)
     )
@@ -240,7 +240,7 @@ async def test_push_posts_the_notification_to_the_operators_endpoint(tmp_path: P
 
 
 async def test_push_is_silent_until_an_endpoint_is_configured(tmp_path: Path):
-    seen: list[httpx.Request] = []
+    seen: list[httpx2.Request] = []
     service, _mail, _email, push, _settings = await _wired(
         tmp_path, client=await _push_client(seen)
     )
@@ -284,7 +284,7 @@ async def test_a_malformed_push_endpoint_is_refused(tmp_path: Path, endpoint: st
 async def test_a_lan_endpoint_is_allowed_because_a_self_hosted_notifier_is_the_point(
     tmp_path: Path,
 ):
-    seen: list[httpx.Request] = []
+    seen: list[httpx2.Request] = []
     service, _mail, _email, push, _settings = await _wired(
         tmp_path, client=await _push_client(seen)
     )
@@ -297,7 +297,7 @@ async def test_a_lan_endpoint_is_allowed_because_a_self_hosted_notifier_is_the_p
 
 async def test_a_failing_push_endpoint_does_not_re_send_the_email(tmp_path: Path):
     """`TASK-6` forbids duplicates — one job per channel, so a push retry re-runs push only."""
-    seen: list[httpx.Request] = []
+    seen: list[httpx2.Request] = []
     service, mail, _email, push, _settings = await _wired(
         tmp_path, client=await _push_client(seen, status=500)
     )

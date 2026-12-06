@@ -8,7 +8,7 @@ import logging
 from collections.abc import Callable, Coroutine
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 from pydantic_ai import ModelRequest, ModelResponse, TextPart, UserPromptPart
 from sqlalchemy import Engine
@@ -31,7 +31,7 @@ from ._helpers import await_parked, client_app, collect_sse_events, swap_tool_ca
 from .test_approval_routes import danger_categories, install_sensitive_tool
 from .test_parked_turns import await_row, park_chat
 
-Request = Callable[[httpx.AsyncClient, str, str], Coroutine[object, object, httpx.Response]]
+Request = Callable[[httpx2.AsyncClient, str, str], Coroutine[object, object, httpx2.Response]]
 
 
 def _delayed_load(monkeypatch: pytest.MonkeyPatch, gate: asyncio.Event) -> None:

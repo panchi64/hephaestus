@@ -8,7 +8,7 @@ import re
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 
-import httpx
+import httpx2
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from runs.events.approvals import ApprovalRequired, QuestionAsked
@@ -123,16 +123,16 @@ class Frame:
 class DevClient:
     """One client per eval run; the instance runs without auth, so no token is sent."""
 
-    def __init__(self, base_url: str, transport: httpx.AsyncBaseTransport | None = None) -> None:
-        self._http: httpx.AsyncClient = httpx.AsyncClient(
-            base_url=base_url, timeout=httpx.Timeout(30.0, read=None), transport=transport
+    def __init__(self, base_url: str, transport: httpx2.AsyncBaseTransport | None = None) -> None:
+        self._http: httpx2.AsyncClient = httpx2.AsyncClient(
+            base_url=base_url, timeout=httpx2.Timeout(30.0, read=None), transport=transport
         )
 
     async def aclose(self) -> None:
         await self._http.aclose()
 
     @property
-    def http(self) -> httpx.AsyncClient:
+    def http(self) -> httpx2.AsyncClient:
         """The underlying client, for routes this class has no method for."""
         return self._http
 
@@ -201,14 +201,14 @@ class DevClient:
                     "GET", f"/runs/{run_id}/events", params={"last_event_id": last}
                 ) as response:
                     _ = response.raise_for_status()
-                    async for line in response.aiter_lines():
+                    async for line in response.aiter_lines(max_line_length=None):
                         if not line.startswith("data:"):
                             continue
                         raw = line.removeprefix("data:").strip()
                         last = _Stamp.model_validate_json(raw).seq
                         yield Frame(seq=last, body=_EVENT.validate_json(raw))
                 return
-            except httpx.TransportError:
+            except httpx2.TransportError:
                 await asyncio.sleep(1.0)
 
     async def settle(

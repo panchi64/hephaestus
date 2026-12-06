@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 
-import httpx
+import httpx2
 import pytest
 
 from core.db import init_db, make_engine
@@ -39,7 +39,7 @@ def _offline(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(llm, "discover_openai_limits_many", _no_limits_many)
 
 
-async def _add_endpoint(client: httpx.AsyncClient, *, context_window: int | None) -> str:
+async def _add_endpoint(client: httpx2.AsyncClient, *, context_window: int | None) -> str:
     ep = json_body(
         await client.post(
             "/models/endpoints",
@@ -179,7 +179,7 @@ async def test_reopen_owes_the_walkthrough_again():
 async def test_local_scan_reports_the_servers_that_answer(monkeypatch: pytest.MonkeyPatch):
     async def probe(base_url: str, *_args: object, **_kwargs: object) -> None:
         if ":8080" in base_url:
-            raise httpx.ConnectError("refused")
+            raise httpx2.ConnectError("refused")
 
     async def models(*_args: object, **_kwargs: object) -> list[str]:
         return ["nomic-embed", "qwen3"]

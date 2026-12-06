@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import cast
 from urllib.parse import urlsplit
 
-import httpx
+import httpx2
 import uvicorn
 from pydantic import BaseModel, Field, ValidationError
 from starlette.applications import Starlette
@@ -136,7 +136,7 @@ class RecordingProxy:
         self._log: dict[str, list[Proxied]] = {}
         self._watched: tuple[str, ...] = ()
         self.window: TokenWindow = window or TokenWindow(tokens_per_minute or sys.maxsize)
-        self._client: httpx.AsyncClient = httpx.AsyncClient(timeout=None)
+        self._client: httpx2.AsyncClient = httpx2.AsyncClient(timeout=None)
         self._port: int = _free_port()
         app = Starlette(routes=[Route("/{path:path}", self._forward, methods=_METHODS)])
         config = uvicorn.Config(app, host="127.0.0.1", port=self._port, log_level="warning")

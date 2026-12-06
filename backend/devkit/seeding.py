@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 
-import httpx
+import httpx2
 
 from devkit.instance import DevInstance
 from devkit.seed import SeedContext, run_seed, seed_version
@@ -27,7 +27,7 @@ def version() -> str:
     return seed_version()
 
 
-async def _authenticate(client: httpx.AsyncClient, instance: DevInstance) -> None:
+async def _authenticate(client: httpx2.AsyncClient, instance: DevInstance) -> None:
     """Give the client a session token, if this instance has the gate switched on.
 
     With auth off there is nothing to do: the gate is not in the request path at all.
@@ -45,7 +45,7 @@ async def _run(instance: DevInstance) -> list[str]:
     # The client is entered before anything can fail inside it, so a login that raises
     # closes its connection pool on the way out instead of leaving one open behind an
     # error that is hard enough to read already.
-    async with httpx.AsyncClient(base_url=instance.backend_url, timeout=_TIMEOUT_S) as client:
+    async with httpx2.AsyncClient(base_url=instance.backend_url, timeout=_TIMEOUT_S) as client:
         await _authenticate(client, instance)
         return await run_seed(SeedContext(client=client, instance=instance))
 

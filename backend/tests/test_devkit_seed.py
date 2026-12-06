@@ -19,7 +19,7 @@ import threading
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 import uvicorn
 from pydantic import JsonValue
@@ -171,11 +171,11 @@ def test_the_version_moves_when_a_fixture_changes(tmp_path: Path, monkeypatch: p
 def test_listings_are_read_whichever_shape_they_come_in(body: JsonValue, expected: int):
     # Some listings are a bare array and others wrap one in `items`. A fixture that
     # indexed into the wrong one fails with `KeyError: 0`, which says nothing.
-    response = httpx.Response(200, json=body)
+    response = httpx2.Response(200, json=body)
     assert len(registry.rows(response)) == expected
 
 
 def test_a_listing_that_failed_reads_as_empty():
     # Fixtures use this to decide whether they have work to do. A feature switched off
     # should leave seeding to carry on rather than take it down.
-    assert registry.rows(httpx.Response(404, json={"detail": "no"})) == []
+    assert registry.rows(httpx2.Response(404, json={"detail": "no"})) == []

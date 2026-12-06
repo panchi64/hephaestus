@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 
-import httpx
+import httpx2
 from fastapi import FastAPI
 from pydantic import JsonValue
 from sqlmodel import Session, select
@@ -23,7 +23,7 @@ from ._json import arr, json_body, obj, parse_json, s
 
 
 async def _issue(
-    client: httpx.AsyncClient, label: str = "laptop CLI", scopes: tuple[str, ...] = ("chat",)
+    client: httpx2.AsyncClient, label: str = "laptop CLI", scopes: tuple[str, ...] = ("chat",)
 ) -> dict[str, JsonValue]:
     resp = await client.post("/tokens", json={"label": label, "scopes": list(scopes)})
     assert resp.status_code == 201, resp.text

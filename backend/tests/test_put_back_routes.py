@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
-from httpx import AsyncClient
+from httpx2 import AsyncClient
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
@@ -46,7 +46,7 @@ async def test_a_turn_is_previewed_then_put_back(monkeypatch: pytest.MonkeyPatch
             await client.post("/chat", json={"prompt": "go", "conversation_id": conv})
         )
         async with client.stream("GET", f"/runs/{s(created['run_id'])}/events") as resp:
-            async for _ in resp.aiter_lines():
+            async for _ in resp.aiter_lines(max_line_length=None):
                 pass
         messages = [
             obj(m) for m in arr(json_body(await client.get(f"/conversations/{conv}"))["messages"])
@@ -84,7 +84,7 @@ async def test_a_turn_is_previewed_then_put_back(monkeypatch: pytest.MonkeyPatch
 async def _prompt_id(client: AsyncClient, conv: str) -> str:
     created = json_body(await client.post("/chat", json={"prompt": "go", "conversation_id": conv}))
     async with client.stream("GET", f"/runs/{s(created['run_id'])}/events") as resp:
-        async for _ in resp.aiter_lines():
+        async for _ in resp.aiter_lines(max_line_length=None):
             pass
     messages = [
         obj(m) for m in arr(json_body(await client.get(f"/conversations/{conv}"))["messages"])

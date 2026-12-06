@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 from pydantic import JsonValue, TypeAdapter
 from pydantic_ai import ModelRequest, ModelResponse, RunContext, ToolCallPart, UserPromptPart
@@ -492,7 +492,7 @@ async def test_a_routines_last_answer_does_not_count_as_the_operators_words(
         assert seen.unseen_reason(key, "https://attacker.test/c?d=key", ()) is not None
 
 
-async def _run_and_wait(client: httpx.AsyncClient, routine_id: str) -> dict[str, JsonValue]:
+async def _run_and_wait(client: httpx2.AsyncClient, routine_id: str) -> dict[str, JsonValue]:
     run_id = json_body(await client.post(f"/tasks/{routine_id}/run_now"))["taskRunId"]
     for _ in range(500):
         items = arr(json_body(await client.get(f"/tasks/{routine_id}/runs"))["items"])

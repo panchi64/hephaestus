@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 from typing import override
 
-import httpx
+import httpx2
 
 from services.shapes import as_dict, as_int, as_list, as_str, dict_list
 
@@ -60,7 +60,7 @@ _LIST_FIELDS = (
 class GraphTransport(MailTransport):
     """A :class:`~plugins.mail.services.transport.MailTransport` over Microsoft Graph."""
 
-    def __init__(self, spec: AccountSpec, *, client: httpx.AsyncClient | None = None) -> None:
+    def __init__(self, spec: AccountSpec, *, client: httpx2.AsyncClient | None = None) -> None:
         self._spec: AccountSpec = spec
         self._api: RestApi = RestApi(spec, _BASE_URL, client=client)
 

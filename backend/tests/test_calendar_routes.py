@@ -6,7 +6,7 @@ import json
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from pydantic import JsonValue
@@ -37,7 +37,7 @@ from ._helpers import bodies_of, client_app, parked_turn, register_stub_provider
 from ._json import JSON, arr, json_body, obj, s
 
 
-async def _calendar(client: httpx.AsyncClient, name: str = "Personal", **extra: str) -> str:
+async def _calendar(client: httpx2.AsyncClient, name: str = "Personal", **extra: str) -> str:
     resp = await client.post("/calendar/calendars", json={"name": name, **extra})
     assert resp.status_code == 201, resp.text
     return s(json_body(resp)["id"])

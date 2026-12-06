@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 from typing import cast
 
-import httpx
+import httpx2
 import pytest
 
 BACKEND = Path(__file__).resolve().parent.parent
@@ -62,9 +62,9 @@ def _wait_up(port: int, proc: subprocess.Popen[bytes], timeout_s: float = 60.0) 
         if proc.poll() is not None:
             raise AssertionError(f"server exited early with {proc.returncode}")
         try:
-            if httpx.get(f"http://127.0.0.1:{port}/health", timeout=1.0).status_code == 200:
+            if httpx2.get(f"http://127.0.0.1:{port}/health", timeout=1.0).status_code == 200:
                 return
-        except httpx.HTTPError:
+        except httpx2.HTTPError:
             time.sleep(0.2)
     raise AssertionError("server did not come up")
 
@@ -81,7 +81,7 @@ def test_sigint_stops_a_server_with_an_open_notification_stream(tmp_path: Path):
     )
     try:
         _wait_up(port, proc)
-        with httpx.Client(timeout=httpx.Timeout(10.0, read=None)) as client:
+        with httpx2.Client(timeout=httpx2.Timeout(10.0, read=None)) as client:
             with client.stream("GET", f"http://127.0.0.1:{port}/notifications/stream") as resp:
                 assert resp.status_code == 200
                 proc.send_signal(signal.SIGINT)

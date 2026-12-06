@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-import httpx
+import httpx2
 import pytest
 from pydantic import JsonValue
 
@@ -83,7 +83,7 @@ class _Server:
 
     def __init__(self, *, status: int = 200) -> None:
         self.status: int = status
-        self.requests: list[httpx.Request] = []
+        self.requests: list[httpx2.Request] = []
         self.handlers: dict[str, Callable[[dict[str, JsonValue]], JsonValue]] = {
             "Mailbox/get": lambda _args: MAILBOXES,
             "Email/query": lambda _args: {"ids": [obj(e)["id"] for e in EMAILS]},
@@ -109,12 +109,12 @@ class _Server:
                 wanted.append(email)
         return {"list": wanted}
 
-    def handle(self, request: httpx.Request) -> httpx.Response:
+    def handle(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)
         if self.status != 200:
-            return httpx.Response(self.status, json={})
+            return httpx2.Response(self.status, json={})
         if request.method == "GET":
-            return httpx.Response(200, json=SESSION)
+            return httpx2.Response(200, json=SESSION)
         body = obj(parse_json(request.content))
         self.last_calls = []
         for call in arr(body["methodCalls"]):
@@ -123,11 +123,11 @@ class _Server:
         responses = [
             [name, self.handlers[name](args), call_id] for name, args, call_id in self.last_calls
         ]
-        return httpx.Response(200, json={"methodResponses": responses})
+        return httpx2.Response(200, json={"methodResponses": responses})
 
 
 def _transport(server: _Server, spec: AccountSpec | None = None) -> JmapTransport:
-    client = httpx.AsyncClient(transport=httpx.MockTransport(server.handle))
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(server.handle))
     return JmapTransport(spec or _spec(), client=client)
 
 

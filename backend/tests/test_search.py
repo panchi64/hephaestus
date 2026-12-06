@@ -7,7 +7,7 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 from sqlmodel import Session
 
@@ -21,12 +21,12 @@ from services.search import SearchService
 OWNER = "operator"
 
 
-def _ok(_request: httpx.Request) -> httpx.Response:
-    return httpx.Response(200)
+def _ok(_request: httpx2.Request) -> httpx2.Response:
+    return httpx2.Response(200)
 
 
 async def _make_service(
-    handler: Callable[[httpx.Request], httpx.Response],
+    handler: Callable[[httpx2.Request], httpx2.Response],
     *,
     managed_url: Callable[[], str | None] | None = None,
 ) -> SearchService:
@@ -35,7 +35,7 @@ async def _make_service(
     tmp = tempfile.mkdtemp()
     vault = Vault(Path(tmp) / "keyfile.json")
     await vault.setup("pw")
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False)
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler), follow_redirects=False)
     return SearchService(engine, vault, http_client=client, managed_url=managed_url)
 
 
@@ -76,9 +76,9 @@ async def test_search_uses_managed_instance_when_no_provider():
     # Zero operator config: the backend's managed SearXNG is queried automatically.
     seen: dict[str, str] = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen["url"] = str(request.url)
-        return httpx.Response(
+        return httpx2.Response(
             200, json={"results": [{"title": "M", "url": "https://m.example", "content": "c"}]}
         )
 
@@ -92,9 +92,9 @@ async def test_enabled_provider_overrides_managed_instance():
     # An operator-configured provider wins over the managed default.
     seen: dict[str, str] = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen["url"] = str(request.url)
-        return httpx.Response(200, json={"results": []})
+        return httpx2.Response(200, json={"results": []})
 
     svc = await _make_service(handler, managed_url=lambda: "http://managed.local")
     _ = await svc.create_provider(OWNER, name="searx", base_url="http://override.local")
@@ -115,9 +115,9 @@ async def test_search_degraded_when_managed_not_ready_and_no_provider():
 async def test_search_maps_searxng_json_and_wraps_snippets():
     seen: dict[str, str] = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen["url"] = str(request.url)
-        return httpx.Response(
+        return httpx2.Response(
             200,
             json={
                 "results": [
@@ -148,9 +148,9 @@ async def test_search_maps_searxng_json_and_wraps_snippets():
 async def test_search_passes_time_range_param():
     seen: dict[str, str] = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen["url"] = str(request.url)
-        return httpx.Response(200, json={"results": []})
+        return httpx2.Response(200, json={"results": []})
 
     svc = await _make_service(handler)
     _ = await svc.create_provider(OWNER, name="searx", base_url="http://searx.local")
@@ -161,9 +161,9 @@ async def test_search_passes_time_range_param():
 async def test_search_ignores_invalid_time_range():
     seen: dict[str, str] = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen["url"] = str(request.url)
-        return httpx.Response(200, json={"results": []})
+        return httpx2.Response(200, json={"results": []})
 
     svc = await _make_service(handler)
     _ = await svc.create_provider(OWNER, name="searx", base_url="http://searx.local")
@@ -172,8 +172,8 @@ async def test_search_ignores_invalid_time_range():
 
 
 async def test_search_dedupes_exact_urls_before_limit():
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
             200,
             json={
                 "results": [
@@ -192,8 +192,8 @@ async def test_search_dedupes_exact_urls_before_limit():
 
 
 async def test_search_carries_published_date():
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
             200,
             json={
                 "results": [
@@ -218,8 +218,8 @@ async def test_search_carries_published_date():
 async def test_search_results_share_one_nonce_per_call():
     import re
 
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
             200,
             json={
                 "results": [
@@ -242,7 +242,7 @@ async def test_search_results_share_one_nonce_per_call():
 
 
 async def test_search_non_json_is_degraded():
-    svc = await _make_service(lambda _request: httpx.Response(200, text="<html>not json</html>"))
+    svc = await _make_service(lambda _request: httpx2.Response(200, text="<html>not json</html>"))
     _ = await svc.create_provider(OWNER, name="searx", base_url="http://searx.local")
     with pytest.raises(DegradedCapabilityError):
         _ = await svc.search(OWNER, "q")
@@ -251,7 +251,7 @@ async def test_search_non_json_is_degraded():
 async def test_search_unexpected_json_shape_is_degraded():
     # A provider returning a JSON list (not the expected object) degrades cleanly
     # rather than raising AttributeError out of the tool.
-    svc = await _make_service(lambda _request: httpx.Response(200, json=["not", "an", "object"]))
+    svc = await _make_service(lambda _request: httpx2.Response(200, json=["not", "an", "object"]))
     _ = await svc.create_provider(OWNER, name="searx", base_url="http://searx.local")
     with pytest.raises(DegradedCapabilityError):
         _ = await svc.search(OWNER, "q")
@@ -260,8 +260,8 @@ async def test_search_unexpected_json_shape_is_degraded():
 async def test_search_does_not_follow_redirects():
     # An unguarded redirect on the search path would be an SSRF hole; search refuses
     # to follow and reports the provider as degraded instead.
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(302, headers={"location": "http://169.254.169.254/"})
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(302, headers={"location": "http://169.254.169.254/"})
 
     svc = await _make_service(handler)
     _ = await svc.create_provider(OWNER, name="searx", base_url="http://searx.local")
@@ -282,10 +282,10 @@ async def test_agent_search_tool_reaches_the_service():
 
     seen: dict[str, bool] = {}
 
-    def handler(_request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx2.Request) -> httpx2.Response:
         seen["hit"] = True
         # A populated result exercises SearchResult serialization through Pydantic AI.
-        return httpx.Response(
+        return httpx2.Response(
             200, json={"results": [{"title": "Hit", "url": "https://a.example", "content": "c"}]}
         )
 
@@ -314,8 +314,8 @@ async def test_agent_search_emits_a_citation_per_result():
     from runs import RunRegistry, RunStatus
     from tools.search import web_toolset
 
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
             200,
             json={
                 "results": [

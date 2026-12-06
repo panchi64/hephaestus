@@ -10,7 +10,7 @@ under the operator's own label).
 
 from __future__ import annotations
 
-import httpx
+import httpx2
 import pytest
 from pydantic import JsonValue
 from pydantic_ai import ModelRequest, UserPromptPart
@@ -23,7 +23,7 @@ from ._json import arr, json_body, obj, s
 
 
 async def _turn(
-    client: httpx.AsyncClient, prompt: str, command: dict[str, str] | None = None
+    client: httpx2.AsyncClient, prompt: str, command: dict[str, str] | None = None
 ) -> tuple[list[dict[str, JsonValue]], str]:
     """Run one turn to its end; hand back its events and the thread it landed in."""
     payload: dict[str, object] = {"prompt": prompt}
@@ -43,7 +43,7 @@ def _command_rows(events: list[dict[str, JsonValue]]) -> list[dict[str, JsonValu
     return [e for e in _injections(events) if e["contributor"] == "command"]
 
 
-async def _detail(client: httpx.AsyncClient, conversation_id: str) -> dict[str, JsonValue]:
+async def _detail(client: httpx2.AsyncClient, conversation_id: str) -> dict[str, JsonValue]:
     return json_body(await client.get(f"/conversations/{conversation_id}"))
 
 
@@ -121,7 +121,7 @@ class TestRerunningTheTurn:
     history where a later turn would read it.
     """
 
-    async def _sent(self, client: httpx.AsyncClient) -> tuple[str, dict[str, JsonValue]]:
+    async def _sent(self, client: httpx2.AsyncClient) -> tuple[str, dict[str, JsonValue]]:
         events, conversation_id = await _turn(
             client,
             "/reviewer check the auth path",

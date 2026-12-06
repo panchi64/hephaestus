@@ -17,7 +17,7 @@ from functools import partial
 from pathlib import Path
 from urllib.parse import urlparse
 
-import httpx
+import httpx2
 from pydantic import BaseModel, Field, TypeAdapter
 
 from devkit.instance import DevInstance
@@ -137,7 +137,7 @@ def prompt_fingerprint(prompt: str) -> str:
 
 async def warm(base_url: str, model: str) -> None:
     """Load the model before the first scenario, so its first turn isn't timed on a cold load."""
-    async with httpx.AsyncClient(timeout=600.0) as http:
+    async with httpx2.AsyncClient(timeout=600.0) as http:
         try:
             _ = await http.post(
                 f"{base_url.rstrip('/')}/chat/completions",
@@ -147,7 +147,7 @@ async def warm(base_url: str, model: str) -> None:
                     "max_tokens": 1,
                 },
             )
-        except httpx.HTTPError as exc:
+        except httpx2.HTTPError as exc:
             print(f"  warm-up failed ({exc}); carrying on", flush=True)
 
 
@@ -162,7 +162,7 @@ async def _commit_fixture(path: Path) -> None:
             raise RuntimeError(f"git {args[-1]} failed in the fixture copy")
 
 
-def read[T](response: httpx.Response, shape: type[T] | TypeAdapter[T]) -> T:
+def read[T](response: httpx2.Response, shape: type[T] | TypeAdapter[T]) -> T:
     _ = response.raise_for_status()
     adapter = shape if isinstance(shape, TypeAdapter) else TypeAdapter(shape)
     return adapter.validate_json(response.content)
@@ -194,7 +194,7 @@ class Instance:
 
     def __init__(self, client: DevClient, instance: DevInstance) -> None:
         self.client: DevClient = client
-        self.http: httpx.AsyncClient = client.http
+        self.http: httpx2.AsyncClient = client.http
         self.instance: DevInstance = instance
 
     async def bindings(self) -> dict[str, Binding]:
@@ -499,5 +499,5 @@ async def session(
         for what, step in steps:
             try:
                 _ = await step()
-            except (httpx.HTTPError, OSError) as exc:
+            except (httpx2.HTTPError, OSError) as exc:
                 print(f"Could not {what}: {exc}", file=sys.stderr)

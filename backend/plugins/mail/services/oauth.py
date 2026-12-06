@@ -16,7 +16,7 @@ access token is about to expire, refreshing it, and **re-sealing the result befo
 returning it** — so a provider that rotates the refresh token (Google does) never leaves
 the new one unsealed or, worse, only in memory to be lost on restart.
 
-The exchange is one form POST on a client built for it, not the pooled ``httpx`` client
+The exchange is one form POST on a client built for it, not the pooled ``httpx2`` client
 the rest of this app shares (``core/net.py``): an OAuth exchange is rare, brief, and to a
 fixed, well-known token endpoint rather than operator input, so it is neither worth pooling
 nor an SSRF surface the way a JMAP server URL is.
@@ -32,11 +32,12 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 from urllib.parse import urlencode
 
-import httpx
+import httpx2
 from sqlalchemy import Engine
 from sqlmodel import Session
 
 from core.db import in_session
+from core.net import borrowed_client
 from core.serde import parse_json
 from core.vault import Vault, VaultLocked
 from models._fields import utcnow
@@ -190,7 +191,7 @@ async def exchange_code(
     client_secret: str,
     code: str,
     redirect_uri: str,
-    client: httpx.AsyncClient | None = None,
+    client: httpx2.AsyncClient | None = None,
 ) -> TokenBundle:
     """Trade an authorization code for the first token bundle."""
     return await _token_request(
@@ -210,7 +211,7 @@ async def refresh_tokens(
     client_id: str,
     client_secret: str,
     refresh_token: str,
-    client: httpx.AsyncClient | None = None,
+    client: httpx2.AsyncClient | None = None,
 ) -> TokenBundle:
     """Exchange a refresh token for a fresh access token (and possibly a rotated
     refresh token — Google rotates, Microsoft usually doesn't, so the old one is kept
@@ -235,25 +236,24 @@ async def _token_request(
     client_secret: str,
     grant: str,
     redirect_uri: str | None = None,
-    client: httpx.AsyncClient | None = None,
+    client: httpx2.AsyncClient | None = None,
     **params: str,
 ) -> TokenBundle:
     form = {"grant_type": grant, **params}
     if redirect_uri is not None:
         form["redirect_uri"] = redirect_uri
-    http = client or httpx.AsyncClient(timeout=_TIMEOUT_S)
     try:
-        response = await http.post(
-            provider.token_url,
-            data=form,
-            auth=httpx.BasicAuth(client_id, client_secret),
-            headers={"Accept": "application/json"},
-        )
-    except httpx.HTTPError as exc:
+        async with borrowed_client(client) as http:
+            response = await http.post(
+                provider.token_url,
+                data=form,
+                auth=httpx2.BasicAuth(client_id, client_secret),
+                headers={"Accept": "application/json"},
+                timeout=_TIMEOUT_S,
+                follow_redirects=False,
+            )
+    except httpx2.HTTPError as exc:
         raise MailUnavailableError(f"could not reach the identity provider: {exc}") from exc
-    finally:
-        if client is None:
-            await http.aclose()
     try:
         fields = as_dict(parse_json(response.content)) or {}
     except ValueError:

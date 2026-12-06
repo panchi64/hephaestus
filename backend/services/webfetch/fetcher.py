@@ -1,7 +1,7 @@
 """BrowserFetcher — fetch one URL by rendering it in a headless browser, then extract
 its main content as Markdown.
 
-Replaces the old static httpx+trafilatura fetch: the page is loaded in Chromium so its
+Replaces the old static httpx2+trafilatura fetch: the page is loaded in Chromium so its
 JavaScript runs and client-rendered content is present, then the rendered DOM is handed
 to the extractor (:mod:`services.webfetch.extract`). The entry URL is pre-flighted
 (:func:`core.ssrf.assert_public_url`) before a context opens, and every request the browser
@@ -21,7 +21,7 @@ from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
-import httpx
+import httpx2
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
@@ -175,7 +175,7 @@ class BrowserFetcher:
         output_max_tokens: int = 4000,
         pdf_max_bytes: int = 25_000_000,
         pdf_max_pages: int = 50,
-        http_client: httpx.AsyncClient | None = None,
+        http_client: httpx2.AsyncClient | None = None,
         settle_checks: int = 3,
         settle_wait_ms: int = 750,
         settle_min_chars: int = 1000,
@@ -193,7 +193,7 @@ class BrowserFetcher:
         self._output_max_tokens: int = output_max_tokens
         self._pdf_max_bytes: int = pdf_max_bytes
         self._pdf_max_pages: int = pdf_max_pages
-        self._http_client: httpx.AsyncClient | None = http_client
+        self._http_client: httpx2.AsyncClient | None = http_client
         self._settle_checks: int = settle_checks
         self._settle_wait_ms: int = settle_wait_ms
         self._settle_min_chars: int = settle_min_chars

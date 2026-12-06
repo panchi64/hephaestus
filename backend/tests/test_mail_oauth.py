@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import NoReturn
 from urllib.parse import parse_qs, urlparse
 
-import httpx
+import httpx2
 import pytest
 from sqlalchemy import Engine
 from sqlmodel import Session, select
@@ -94,14 +94,14 @@ def test_the_consent_url_asks_for_a_refresh_token():
 
 def _provider_replying(
     status: int, body: dict[str, object]
-) -> tuple[httpx.AsyncClient, list[httpx.Request]]:
-    seen: list[httpx.Request] = []
+) -> tuple[httpx2.AsyncClient, list[httpx2.Request]]:
+    seen: list[httpx2.Request] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen.append(request)
-        return httpx.Response(status, json=body)
+        return httpx2.Response(status, json=body)
 
-    return httpx.AsyncClient(transport=httpx.MockTransport(handler)), seen
+    return httpx2.AsyncClient(transport=httpx2.MockTransport(handler)), seen
 
 
 async def test_a_code_is_exchanged_with_the_client_credentials_in_the_header():
@@ -158,10 +158,10 @@ async def test_a_refused_grant_is_an_auth_error_and_an_outage_is_not():
             PROVIDERS["google"], client_id="c", client_secret="s", refresh_token="rt", client=broken
         )
 
-    def unreachable(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("no route", request=request)
+    def unreachable(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("no route", request=request)
 
-    down = httpx.AsyncClient(transport=httpx.MockTransport(unreachable))
+    down = httpx2.AsyncClient(transport=httpx2.MockTransport(unreachable))
     with pytest.raises(MailUnavailableError):
         _ = await refresh_tokens(
             PROVIDERS["google"], client_id="c", client_secret="s", refresh_token="rt", client=down

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 
 from core.db import init_db, make_engine
@@ -18,14 +18,14 @@ from ._helpers import client_app, collect_sse_events, patch_model_resolution
 from ._json import arr, json_body, obj, s
 
 
-async def _start_conversation(client: httpx.AsyncClient) -> str:
+async def _start_conversation(client: httpx2.AsyncClient) -> str:
     resp = await client.post("/chat", json={"prompt": "hi"})
     body = json_body(resp)
     _ = await collect_sse_events(client, s(body["run_id"]))
     return s(body["conversation_id"])
 
 
-async def _first_snapshot(client: httpx.AsyncClient, conv: str) -> dict[str, object]:
+async def _first_snapshot(client: httpx2.AsyncClient, conv: str) -> dict[str, object]:
     detail = json_body(await client.get(f"/conversations/{conv}"))
     return dict(obj(arr(detail["snapshots"])[0]))
 

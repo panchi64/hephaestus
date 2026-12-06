@@ -25,7 +25,7 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import override
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from pydantic import JsonValue
@@ -958,7 +958,7 @@ async def test_the_override_is_scoped_to_one_thread():
         }
 
 
-async def _fold_now(client: httpx.AsyncClient, app: FastAPI, cid: str) -> Run:
+async def _fold_now(client: httpx2.AsyncClient, app: FastAPI, cid: str) -> Run:
     """Press "compact now" and wait for the run it starts to settle, answering with it.
 
     A hand-started fold is a run, so the route answers ``202`` with an id and *everything*
@@ -975,7 +975,7 @@ async def _fold_now(client: httpx.AsyncClient, app: FastAPI, cid: str) -> Run:
     return run
 
 
-def _context_used(resp: httpx.Response) -> int | float:
+def _context_used(resp: httpx2.Response) -> int | float:
     return n(obj(json_body(resp)["context"])["used"])
 
 

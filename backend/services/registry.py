@@ -22,7 +22,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
 
-import httpx
+import httpx2
 from pydantic_ai.models import Model
 from pydantic_ai.settings import ModelSettings, ThinkingEffort
 from sqlalchemy import Engine
@@ -101,7 +101,7 @@ class ModelRegistry:
         self,
         engine: Engine,
         vault: Vault,
-        http_client: httpx.AsyncClient | None = None,
+        http_client: httpx2.AsyncClient | None = None,
         gate: EndpointGate | None = None,
     ) -> None:
         self._engine: Engine = engine
@@ -110,7 +110,7 @@ class ModelRegistry:
         self._gate: EndpointGate | None = gate
         # Pooled client for provider model discovery; None ⇒ a transient client
         # per call (the path tests take, where discovery is monkeypatched out).
-        self._http_client: httpx.AsyncClient | None = http_client
+        self._http_client: httpx2.AsyncClient | None = http_client
         # Discovered model limits, keyed (base_url, model) — see `_discover_limits`.
         # Process-local and rebuildable, so it is a cache and not state: losing it
         # costs one provider round-trip, never correctness.
@@ -730,7 +730,7 @@ class ModelRegistry:
         return specs[0].context_window if specs else None
 
     @property
-    def http_client(self) -> httpx.AsyncClient | None:
+    def http_client(self) -> httpx2.AsyncClient | None:
         """The pooled client for calls made straight to a resolved spec."""
         return self._http_client
 
@@ -830,7 +830,7 @@ class ModelRegistry:
         anything that could carry the key."""
         try:
             await get_provider(provider).probe(base_url, api_key, client=self._http_client)
-        except httpx.HTTPStatusError as exc:
+        except httpx2.HTTPStatusError as exc:
             code = exc.response.status_code
             if code in (401, 403):
                 return "auth", "The API key was rejected — check it's correct and active."
@@ -847,15 +847,15 @@ class ModelRegistry:
                     + "or overloaded; try again shortly.",
                 )
             return "bad_response", f"The provider returned an unexpected status ({code})."
-        except httpx.ConnectTimeout:
+        except httpx2.ConnectTimeout:
             # A connect timeout means the host never completed the TCP handshake — an
             # unreachable host, not a slow-but-alive provider (that's a ReadTimeout).
             return "unreachable", "Couldn't reach the provider in time — check the base URL."
-        except httpx.TimeoutException:
+        except httpx2.TimeoutException:
             return "timeout", "The provider was slow to respond — try again shortly."
-        except httpx.ConnectError:
+        except httpx2.ConnectError:
             return "unreachable", "Couldn't connect — check the base URL and your network."
-        except httpx.HTTPError, ValueError:
+        except httpx2.HTTPError, ValueError:
             return "bad_response", "The provider's response couldn't be understood."
         return "ok", "Reachable and the API key was accepted."
 

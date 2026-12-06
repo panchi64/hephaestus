@@ -16,7 +16,7 @@ already rules out.
 
 from __future__ import annotations
 
-import httpx
+import httpx2
 from pydantic_ai.exceptions import (
     ModelAPIError,
     ModelContextWindowExceededError,
@@ -75,7 +75,7 @@ def is_transient(exc: Exception) -> bool:
     # The library raises a plain ModelHTTPError for a status it puts in no category.
     if isinstance(exc, ModelHTTPError):
         return exc.status_code == 429 or exc.status_code >= 500
-    return isinstance(exc, ModelAPIError | httpx.TransportError)
+    return isinstance(exc, ModelAPIError | httpx2.TransportError)
 
 
 def is_context_overflow(exc: Exception) -> bool:

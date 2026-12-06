@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import cast
 
-import httpx
+import httpx2
 from pydantic import JsonValue
 from sqlalchemy import Engine
 from sqlmodel import Session, select
@@ -31,6 +31,7 @@ from sqlmodel import Session, select
 from core.citations import Citation
 from core.db import get_owned, in_session
 from core.exceptions import DegradedCapabilityError
+from core.net import borrowed_client
 from core.serde import parse_json
 from core.untrusted import unfence, untrusted_fence, untrusted_preamble
 from core.vault import Vault
@@ -128,14 +129,14 @@ class SearchService:
         engine: Engine,
         vault: Vault,
         *,
-        http_client: httpx.AsyncClient | None = None,
+        http_client: httpx2.AsyncClient | None = None,
         managed_url: Callable[[], str | None] | None = None,
         timeout_s: float = 15.0,
         result_limit: int = 10,
     ) -> None:
         self._engine: Engine = engine
         self._vault: Vault = vault
-        self._http_client: httpx.AsyncClient | None = http_client
+        self._http_client: httpx2.AsyncClient | None = http_client
         self._managed_url: Callable[[], str | None] | None = managed_url
         self._timeout_s: float = timeout_s
         self._result_limit: int = result_limit
@@ -275,23 +276,19 @@ class SearchService:
             headers["Authorization"] = f"Bearer {target.api_key}"
         url = target.base_url.rstrip("/") + "/search"
 
-        client = self._http_client or httpx.AsyncClient()
-        owns = self._http_client is None
         try:
-            # No redirect-following: the provider answers /search?format=json
-            # directly, and an unguarded redirect would be an SSRF hole — so refuse it.
-            resp = await client.get(
-                url,
-                params=cast("dict[str, _QueryValue]", params),
-                headers=headers,
-                timeout=self._timeout_s,
-                follow_redirects=False,
-            )
-        except httpx.HTTPError as exc:
+            async with borrowed_client(self._http_client) as client:
+                # No redirect-following: the provider answers /search?format=json
+                # directly, and an unguarded redirect would be an SSRF hole — so refuse it.
+                resp = await client.get(
+                    url,
+                    params=cast("dict[str, _QueryValue]", params),
+                    headers=headers,
+                    timeout=self._timeout_s,
+                    follow_redirects=False,
+                )
+        except httpx2.HTTPError as exc:
             raise DegradedCapabilityError(f"search provider unreachable: {exc}") from exc
-        finally:
-            if owns:
-                await client.aclose()
         if resp.status_code >= 400 or resp.is_redirect:
             raise DegradedCapabilityError(f"search provider returned HTTP {resp.status_code}")
         try:

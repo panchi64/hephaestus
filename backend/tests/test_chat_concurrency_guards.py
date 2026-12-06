@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from pydantic import JsonValue
@@ -67,7 +67,7 @@ def patch_hanging_model(
 
 
 async def _complete_first_turn(
-    client: httpx.AsyncClient, prompt: str = "hello"
+    client: httpx2.AsyncClient, prompt: str = "hello"
 ) -> tuple[str, dict[str, JsonValue]]:
     """Run one normal (fast ``TestModel``) turn to completion and return
     ``(conversation_id, assistant_message)`` — the fixture every guard test builds on."""
@@ -75,7 +75,7 @@ async def _complete_first_turn(
     conv_id = s(created["conversation_id"])
     run_id = s(created["run_id"])
     async with client.stream("GET", f"/runs/{run_id}/events") as resp:
-        async for _ in resp.aiter_lines():
+        async for _ in resp.aiter_lines(max_line_length=None):
             pass  # drain to run.ended so the turn is persisted
     detail = json_body(await client.get(f"/conversations/{conv_id}"))
     assistant = next(obj(m) for m in arr(detail["messages"]) if obj(m)["role"] == "assistant")

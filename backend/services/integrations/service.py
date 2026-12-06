@@ -24,13 +24,14 @@ from dataclasses import dataclass
 from datetime import datetime
 from urllib.parse import quote, urlsplit
 
-import httpx
+import httpx2
 from pydantic import TypeAdapter
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
 from core.db import in_session
 from core.exceptions import DegradedCapabilityError, InvalidInputError, NotFoundError
+from core.net import borrowed_client
 from core.ssrf import assert_public_url
 from core.vault import Vault, VaultLocked
 from models._fields import utcnow
@@ -107,13 +108,13 @@ class IntegrationService:
         vault: Vault,
         policy: ExternalPolicyStore,
         *,
-        http_client: httpx.AsyncClient | None = None,
+        http_client: httpx2.AsyncClient | None = None,
         timeout_s: float = DEFAULT_TIMEOUT_S,
     ) -> None:
         self._db: Engine = db_engine
         self._vault: Vault = vault
         self._policy: ExternalPolicyStore = policy
-        self._http: httpx.AsyncClient | None = http_client
+        self._http: httpx2.AsyncClient | None = http_client
         self._timeout: float = timeout_s
 
     @property
@@ -319,8 +320,7 @@ class IntegrationService:
 
         headers = {"Accept": "application/json", **dict(found.extra_headers)}
         headers.update(self._auth_headers(found, self._open(row.credentials_enc)))
-        client = self._http or httpx.AsyncClient()
-        try:
+        async with borrowed_client(self._http) as client:
             response = await client.request(
                 method,
                 url,
@@ -332,9 +332,6 @@ class IntegrationService:
                 # credential would ride along; refuse rather than follow.
                 follow_redirects=False,
             )
-        finally:
-            if self._http is None:
-                await client.aclose()
         text = response.text or ""
         return IntegrationResponse(
             status=response.status_code,
@@ -522,7 +519,7 @@ def _first_line(body: str) -> str:
 def _reason(exc: Exception) -> str:
     """An outbound failure in one operator-legible line — never a traceback, and never
     the credential a client's repr might carry."""
-    if isinstance(exc, TimeoutError | httpx.TimeoutException):
+    if isinstance(exc, TimeoutError | httpx2.TimeoutException):
         return "the service did not answer in time"
     text = str(exc).strip()
     return text or exc.__class__.__name__

@@ -22,7 +22,7 @@ from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 
-import httpx
+import httpx2
 from pydantic_ai import (
     AgentRun,
     DeferredToolRequests,
@@ -453,7 +453,7 @@ async def drive_turn(
                 "loop",
                 StopCause.loop,
             )
-        except (ModelAPIError, httpx.TransportError) as exc:
+        except (ModelAPIError, httpx2.TransportError) as exc:
             # Context overflow: the overrunning request is still the history's tail and would
             # replay every later turn, so fold once and re-send it against the summary. If
             # nothing folds, folding is refused, or the retry overruns, it is a definitive

@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 from typing import TypedDict
 
-import httpx
+import httpx2
 from pydantic import JsonValue, TypeAdapter
 
 from devkit import live
@@ -91,7 +91,7 @@ async def _push_script(ctx: SeedContext, script: list[dict[str, object]]) -> Non
     # different server on a different port. Bounded, so a stub that accepts the
     # connection and then never answers fails this fixture rather than the whole run.
     base_url = f"http://127.0.0.1:{ctx.instance.stub_port}"
-    async with httpx.AsyncClient(base_url=base_url, timeout=_SCRIPT_TIMEOUT_S) as stub:
+    async with httpx2.AsyncClient(base_url=base_url, timeout=_SCRIPT_TIMEOUT_S) as stub:
         _ = await stub.post("/_stub/script", json=script)
 
 
@@ -107,7 +107,7 @@ async def _drain(ctx: SeedContext, run_id: str) -> bool:
             async with ctx.client.stream("GET", f"/runs/{run_id}/events") as response:
                 if response.status_code != 200:
                     return False
-                async for line in response.aiter_lines():
+                async for line in response.aiter_lines(max_line_length=None):
                     if not line.startswith("data:"):
                         continue
                     event = _EVENT.validate_json(line[len("data:") :].strip())

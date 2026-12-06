@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-import httpx
+import httpx2
 from fastapi import FastAPI, HTTPException, Request, WebSocket
 from pydantic_ai import AbstractToolset
 from sqlalchemy import Engine
@@ -166,14 +166,14 @@ class AppState(State):
         self.run_terminal_tasks: set[asyncio.Task[None]]
         self.settings: Settings
         self.api_scope_table: ScopeTable
-        self.preview_client: httpx.AsyncClient
-        self.web_client: httpx.AsyncClient
+        self.preview_client: httpx2.AsyncClient
+        self.web_client: httpx2.AsyncClient
         self.feature_manifests: tuple[FeatureManifest, ...]
         self.network_tools: frozenset[str]
         self.vm: ServicesMachine | None
         self.subagent_records: SubagentStore | None
         self.conversation_teardown: ConversationTeardown
-        self.discovery_client: httpx.AsyncClient
+        self.discovery_client: httpx2.AsyncClient
         self.work_summaries: WorkSummaryService
         self.span_sink: SpanSink
         self.traces: TraceStore
@@ -208,7 +208,7 @@ def vm(request: Request) -> ServicesMachine | None:
     return app_state(request).vm
 
 
-def web_client(request: Request) -> httpx.AsyncClient:
+def web_client(request: Request) -> httpx2.AsyncClient:
     """The shared outbound client for fetching operator-supplied URLs (SSRF-gated by the caller)."""
     return app_state(request).web_client
 
@@ -751,6 +751,6 @@ def api_scope_table(request: Request) -> ScopeTable:
     return app_state(request).api_scope_table
 
 
-def preview_client(request: Request) -> httpx.AsyncClient:
+def preview_client(request: Request) -> httpx2.AsyncClient:
     """The pooled outbound client the preview proxy forwards through."""
     return app_state(request).preview_client

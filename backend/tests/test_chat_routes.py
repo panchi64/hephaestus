@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import NoReturn
 
-import httpx
+import httpx2
 import pytest
 from fastapi import HTTPException
 from pydantic import JsonValue
@@ -24,7 +24,7 @@ def _stamp_stop_marker(store: ConversationStore, conversation_id: str, message_i
     tree.nodes[message_id].blocked_reason = "cancelled by the operator"
 
 
-async def _settings(client: httpx.AsyncClient) -> dict[str, JsonValue]:
+async def _settings(client: httpx2.AsyncClient) -> dict[str, JsonValue]:
     return json_body(await client.get("/chat/settings"))
 
 

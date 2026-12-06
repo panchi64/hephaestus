@@ -2,7 +2,7 @@
 
 `RegistryEmbedder.embed` sits on the hottest path in the system — once per stored
 conversation turn, once per memory write, once per recall — and it builds a transient
-`AsyncOpenAI` per call. A client that isn't closed strands an httpx connection pool and
+`AsyncOpenAI` per call. A client that isn't closed strands an httpx2 connection pool and
 its sockets, so "was it closed on *this* path" is the property worth pinning, on the
 failure paths above all: those are the ones that repeat while nothing works.
 

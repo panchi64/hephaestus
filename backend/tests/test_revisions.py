@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import httpx
+import httpx2
 
 from services.revisions import diff
 
@@ -10,14 +10,16 @@ from ._helpers import client_app
 from ._json import arr, json_body, json_list, n, obj, s
 
 
-async def _put_file(client: httpx.AsyncClient, skill_id: str, relpath: str, content: bytes) -> None:
+async def _put_file(
+    client: httpx2.AsyncClient, skill_id: str, relpath: str, content: bytes
+) -> None:
     response = await client.put(
         f"/skills/{skill_id}/files/{relpath}", files={"file": (relpath, content, "text/plain")}
     )
     assert response.status_code == 200, response.text
 
 
-async def _published_skill(client: httpx.AsyncClient) -> str:
+async def _published_skill(client: httpx2.AsyncClient) -> str:
     created = await client.post(
         "/skills",
         json={

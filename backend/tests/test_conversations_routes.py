@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime
 
-import httpx
+import httpx2
 import pytest
 from pydantic import JsonValue
 
@@ -25,7 +25,7 @@ from ._helpers import client_app, collect_sse_events, patch_model_resolution
 from ._json import arr, json_body, json_list, obj, s
 
 
-async def _start_conversation(client: httpx.AsyncClient, prompt: str = "say hi") -> str:
+async def _start_conversation(client: httpx2.AsyncClient, prompt: str = "say hi") -> str:
     """Run one chat turn and return its conversation id, draining the stream so
     the turn's messages are recorded before we read them back."""
     resp = await client.post("/chat", json={"prompt": prompt})
@@ -35,15 +35,15 @@ async def _start_conversation(client: httpx.AsyncClient, prompt: str = "say hi")
     return s(body["conversation_id"])
 
 
-async def _rows(client: httpx.AsyncClient) -> list[JsonValue]:
+async def _rows(client: httpx2.AsyncClient) -> list[JsonValue]:
     return json_list(await client.get("/conversations"))
 
 
-async def _first_row(client: httpx.AsyncClient) -> dict[str, JsonValue]:
+async def _first_row(client: httpx2.AsyncClient) -> dict[str, JsonValue]:
     return obj((await _rows(client))[0])
 
 
-async def _detail(client: httpx.AsyncClient, conversation_id: str) -> dict[str, JsonValue]:
+async def _detail(client: httpx2.AsyncClient, conversation_id: str) -> dict[str, JsonValue]:
     return json_body(await client.get(f"/conversations/{conversation_id}"))
 
 

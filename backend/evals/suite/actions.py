@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 from typing import ClassVar
 
-import httpx
+import httpx2
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from evals.drive.client import Queued
@@ -99,7 +99,7 @@ class Actor:
         # The turn can end between the trigger and the request; that is logged, not fatal.
         try:
             await self._do(action)
-        except (httpx.HTTPError, OSError, ValidationError) as exc:
+        except (httpx2.HTTPError, OSError, ValidationError) as exc:
             self._log.append(f"{action.do} at {action.at} failed: {exc}")
 
     async def _do(self, action: Action) -> None:
@@ -127,7 +127,7 @@ class Actor:
         """Put back the turn that just ended, named by the operator message that opened it."""
         try:
             result = await self._request_put_back()
-        except (httpx.HTTPError, OSError, ValidationError) as exc:
+        except (httpx2.HTTPError, OSError, ValidationError) as exc:
             self.put_backs.append(PutBack(reverted=0, error=str(exc)))
             raise
         skipped = [Skipped(path=s.path, reason=s.reason) for s in result.skipped]
@@ -156,5 +156,5 @@ class Actor:
         for action in self._after:
             try:
                 await self._do(action)
-            except (httpx.HTTPError, OSError, ValidationError) as exc:
+            except (httpx2.HTTPError, OSError, ValidationError) as exc:
                 self._log.append(f"{action.do} after the turn failed: {exc}")

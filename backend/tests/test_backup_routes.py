@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import httpx
+import httpx2
 
 from tests._helpers import client_app
 from tests._json import arr, json_body, json_list, obj, parse_json, s
@@ -10,7 +10,7 @@ from tests._json import arr, json_body, json_list, obj, parse_json, s
 SECRET = "correct horse battery staple"
 
 
-async def _memory(client: httpx.AsyncClient, content: str) -> None:
+async def _memory(client: httpx2.AsyncClient, content: str) -> None:
     resp = await client.post("/memory", json={"content": content})
     assert resp.status_code == 201
 

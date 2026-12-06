@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 
 from devkit.instance import DevInstance
@@ -30,17 +30,17 @@ def test_the_environment_beats_the_key_file(
 async def test_the_temporary_endpoint_is_added_and_removed(tmp_path: Path) -> None:
     calls: list[tuple[str, str, object]] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         body = json.loads(request.content) if request.content else None
         calls.append((request.method, request.url.path, body))
         if request.method == "POST":
-            return httpx.Response(
+            return httpx2.Response(
                 201,
                 json={"id": "e1", "base_url": "https://api.anthropic.com", "provider": "anthropic"},
             )
-        return httpx.Response(204)
+        return httpx2.Response(204)
 
-    client = DevClient("http://x", transport=httpx.MockTransport(handler))
+    client = DevClient("http://x", transport=httpx2.MockTransport(handler))
     collector = Instance(client, DevInstance(name="t", slot=1, root=tmp_path, password="p"))
     try:
         endpoint = await collector.add_endpoint(HOSTED["anthropic"], "sk-test")

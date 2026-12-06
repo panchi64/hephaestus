@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import override
 
-import httpx
+import httpx2
 from pydantic_ai.models import Model
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIChatModelSettings
 from pydantic_ai.profiles.openai import OpenAIModelProfile
@@ -122,13 +122,13 @@ class OpenAICompatProvider(Provider):
     # `services.llm` still intercepts the adapter's calls.
     @override
     async def discover(
-        self, base_url: str, api_key: str | None, *, client: httpx.AsyncClient | None = None
+        self, base_url: str, api_key: str | None, *, client: httpx2.AsyncClient | None = None
     ) -> list[str]:
         return await llm.discover_openai_models(base_url, api_key, client=client)
 
     @override
     async def probe(
-        self, base_url: str, api_key: str | None, *, client: httpx.AsyncClient | None = None
+        self, base_url: str, api_key: str | None, *, client: httpx2.AsyncClient | None = None
     ) -> None:
         await llm.probe_openai_endpoint(base_url, api_key, client=client)
 
@@ -139,7 +139,7 @@ class OpenAICompatProvider(Provider):
         api_key: str | None,
         model: str,
         *,
-        client: httpx.AsyncClient | None = None,
+        client: httpx2.AsyncClient | None = None,
     ) -> int | None:
         return await llm.discover_openai_context_window(base_url, model, api_key, client=client)
 
@@ -150,7 +150,7 @@ class OpenAICompatProvider(Provider):
         api_key: str | None,
         model: str,
         *,
-        client: httpx.AsyncClient | None = None,
+        client: httpx2.AsyncClient | None = None,
     ) -> ModelLimits:
         # No output ceiling: this wire treats an absent `max_tokens` as the server's own
         # limit, so there is no library default to replace.

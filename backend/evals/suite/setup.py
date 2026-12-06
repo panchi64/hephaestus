@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-import httpx
+import httpx2
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from devkit.instance import DEV_TIMEZONE
@@ -68,7 +68,7 @@ _KINDS = (
 )
 
 
-async def _keys(http: httpx.AsyncClient, kind: _Kind) -> set[str] | None:
+async def _keys(http: httpx2.AsyncClient, kind: _Kind) -> set[str] | None:
     """The kind's row keys, or None when the instance doesn't serve it (a plugin off)."""
     response = await http.get(kind.path)
     if response.status_code == _NOT_FOUND:
@@ -91,7 +91,7 @@ class Ledger:
     #: None until the folder has been read, so a failed read never empties it on close.
     files: dict[str, Saved] | None = None
 
-    async def open(self, http: httpx.AsyncClient) -> None:
+    async def open(self, http: httpx2.AsyncClient) -> None:
         if self.memory is not None:
             if self.memory.is_symlink():
                 raise OSError(f"{self.memory} is a link, which is not followed")
@@ -100,7 +100,7 @@ class Ledger:
             if (keys := await _keys(http, kind)) is not None:
                 self.before[kind.path] = keys
 
-    async def close(self, http: httpx.AsyncClient) -> list[str]:
+    async def close(self, http: httpx2.AsyncClient) -> list[str]:
         """Delete what the sample added; returns what couldn't be, instead of raising, so
         one failure doesn't strand the rest."""
         failed: list[str] = []
@@ -113,7 +113,7 @@ class Ledger:
                     response = await http.delete(f"{kind.path}/{key}")
                     if response.is_error and response.status_code != _NOT_FOUND:
                         failed.append(f"{kind.label} {key}: {response.status_code}")
-            except (httpx.HTTPError, ValidationError) as exc:
+            except (httpx2.HTTPError, ValidationError) as exc:
                 failed.append(f"{kind.label}: {exc}")
         try:
             self._restore_memory()
@@ -141,7 +141,7 @@ class _Calendars(BaseModel):
 
 
 async def post_events(
-    http: httpx.AsyncClient, events: list[Event], now: datetime | None = None
+    http: httpx2.AsyncClient, events: list[Event], now: datetime | None = None
 ) -> None:
     """Put a scenario's events on the first writable calendar, each ``days`` after ``now``
     in the instance's zone, the zone its platform clock runs in."""
@@ -176,14 +176,14 @@ class _Conversation(BaseModel):
 _CONVERSATIONS: TypeAdapter[list[_Conversation]] = TypeAdapter(list[_Conversation])
 
 
-async def conversation_ids(http: httpx.AsyncClient) -> set[str]:
+async def conversation_ids(http: httpx2.AsyncClient) -> set[str]:
     """Every listed thread: a sub-agent's or a locked private one may not be among them."""
     response = await http.get("/conversations")
     _ = response.raise_for_status()
     return {c.id for c in _CONVERSATIONS.validate_json(response.content)}
 
 
-async def delete_conversations(http: httpx.AsyncClient, ids: set[str]) -> list[str]:
+async def delete_conversations(http: httpx2.AsyncClient, ids: set[str]) -> list[str]:
     """Delete each thread, its branch with it; returns what couldn't be, instead of raising.
     One already gone, with the parent that held it, is not a failure."""
     failed: list[str] = []
@@ -192,7 +192,7 @@ async def delete_conversations(http: httpx.AsyncClient, ids: set[str]) -> list[s
             response = await http.delete(
                 f"/conversations/{conversation_id}", params={"discardBranch": "true"}
             )
-        except httpx.HTTPError as exc:
+        except httpx2.HTTPError as exc:
             failed.append(f"thread {conversation_id}: {exc}")
             continue
         if response.is_error and response.status_code != _NOT_FOUND:
@@ -205,7 +205,7 @@ class _PrivateStatus(BaseModel):
     unlocked: bool
 
 
-async def open_private(http: httpx.AsyncClient) -> None:
+async def open_private(http: httpx2.AsyncClient) -> None:
     """Open the Private area with the eval's PIN, setting it on an instance that has none."""
     response = await http.get("/private/status")
     _ = response.raise_for_status()
@@ -221,5 +221,5 @@ async def open_private(http: httpx.AsyncClient) -> None:
         )
 
 
-async def lock_private(http: httpx.AsyncClient) -> None:
+async def lock_private(http: httpx2.AsyncClient) -> None:
     _ = (await http.post("/private/lock")).raise_for_status()

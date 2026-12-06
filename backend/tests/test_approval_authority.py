@@ -3,7 +3,7 @@ call whose arguments the approval replaces. An API token may approve the rest.""
 
 from __future__ import annotations
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 
@@ -16,14 +16,14 @@ from .test_approval_routes import danger_categories, install_sensitive_tool
 _ROUTE = "/runs/{run_id}/approve"
 
 
-async def _operator_and_token(client: httpx.AsyncClient) -> dict[str, str]:
+async def _operator_and_token(client: httpx2.AsyncClient) -> dict[str, str]:
     _ = await client.post("/setup", json={"password": "the-password"})
     issued = await client.post("/tokens", json={"label": "cli", "scopes": ["chat"]})
     return {"Authorization": f"Bearer {s(json_body(issued)['token'])}"}
 
 
 async def _park(
-    client: httpx.AsyncClient, app: FastAPI, *, once: bool = False
+    client: httpx2.AsyncClient, app: FastAPI, *, once: bool = False
 ) -> tuple[str, str, str | None]:
     swap_tool_catalog(app, danger_categories())
     run_id = s(json_body(await client.post("/chat", json={"prompt": "delete it"}))["run_id"])
@@ -39,8 +39,8 @@ def _decision(call_id: str, **extra: object) -> dict[str, object]:
 
 
 async def _as_token(
-    client: httpx.AsyncClient, token: dict[str, str], run_id: str, body: dict[str, object]
-) -> httpx.Response:
+    client: httpx2.AsyncClient, token: dict[str, str], run_id: str, body: dict[str, object]
+) -> httpx2.Response:
     session = dict(client.cookies)
     client.cookies.clear()
     try:

@@ -18,7 +18,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import override
 
-import httpx
+import httpx2
 import pytest
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.settings import ModelSettings
@@ -37,8 +37,8 @@ ANTHROPIC = get_provider("anthropic")
 GOOGLE = get_provider("google")
 
 
-def _client(handler: Callable[[httpx.Request], httpx.Response]) -> httpx.AsyncClient:
-    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+def _client(handler: Callable[[httpx2.Request], httpx2.Response]) -> httpx2.AsyncClient:
+    return httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
 
 
 # ── OpenAI-wire servers: no standard field, so several are read ──────────────────
@@ -52,8 +52,8 @@ async def test_reads_whichever_context_key_the_server_invented(key: str):
     # "OpenAI-compatible" agrees on the chat route and nothing else: the OpenAI
     # /v1/models schema has no context field at all, so every server that reports one
     # made up its own name. vLLM says max_model_len, llama.cpp n_ctx, and so on.
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"data": [{"id": "m", key: 4096}]})
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={"data": [{"id": "m", key: 4096}]})
 
     async with _client(handler) as client:
         assert (
@@ -65,13 +65,13 @@ async def test_falls_back_to_lm_studios_own_listing():
     # The most common local setup can't answer on the OpenAI route — LM Studio reports
     # no context there — but does on its native one. Without this fallback, discovery
     # would come back empty for the very endpoint it most needs to serve.
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path == "/v1/models":
-            return httpx.Response(200, json={"data": [{"id": "qwen"}]})
+            return httpx2.Response(200, json={"data": [{"id": "qwen"}]})
         if request.url.path.endswith("/props"):
-            return httpx.Response(404)  # not llama.cpp
+            return httpx2.Response(404)  # not llama.cpp
         assert request.url.path == "/api/v0/models"
-        return httpx.Response(200, json={"data": [{"id": "qwen", "max_context_length": 262144}]})
+        return httpx2.Response(200, json={"data": [{"id": "qwen", "max_context_length": 262144}]})
 
     async with _client(handler) as client:
         assert (
@@ -84,10 +84,10 @@ async def test_prefers_the_length_actually_loaded():
     # A model loaded at 32k in a server that *could* do 256k has a real ceiling of 32k.
     # The gauge has to measure the limit the next turn will hit, not the one the
     # hardware would allow.
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path == "/v1/models":
-            return httpx.Response(200, json={"data": [{"id": "qwen"}]})
-        return httpx.Response(
+            return httpx2.Response(200, json={"data": [{"id": "qwen"}]})
+        return httpx2.Response(
             200,
             json={
                 "data": [
@@ -109,16 +109,16 @@ async def test_llama_cpp_answers_on_its_own_status_route():
     # no context field anyway — so the listing probes come back empty on the server whose
     # window is least likely to be the model's default. Its own /props reports the
     # context the process was actually started with.
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path == "/props":
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json={
                     "default_generation_settings": {"n_ctx": 16384, "n_predict": -1},
                     "total_slots": 1,
                 },
             )
-        return httpx.Response(200, json={"data": [{"id": "/models/qwen.gguf"}]})
+        return httpx2.Response(200, json={"data": [{"id": "/models/qwen.gguf"}]})
 
     async with _client(handler) as client:
         assert (
@@ -133,11 +133,11 @@ async def test_props_is_tried_under_the_base_url_when_there_is_no_version_segmen
     # forgiving configuration would be the one that fails.
     seen: list[str] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen.append(request.url.path)
         if request.url.path == "/props":
-            return httpx.Response(200, json={"default_generation_settings": {"n_ctx": 8192}})
-        return httpx.Response(200, json={"data": []})
+            return httpx2.Response(200, json={"default_generation_settings": {"n_ctx": 8192}})
+        return httpx2.Response(200, json={"data": []})
 
     async with _client(handler) as client:
         assert await llm.discover_openai_context_window("http://s", "m", client=client) == 8192
@@ -148,10 +148,10 @@ async def test_a_loaded_window_beats_a_maximum_found_by_an_earlier_probe():
     # The preference rule, across probes rather than within one row. A server that
     # advertises what it *could* run (256k) while running 16k would otherwise leave every
     # guard measuring against a window no request will ever be allowed to reach.
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path == "/props":
-            return httpx.Response(200, json={"default_generation_settings": {"n_ctx": 16384}})
-        return httpx.Response(200, json={"data": [{"id": "qwen", "context_length": 262144}]})
+            return httpx2.Response(200, json={"default_generation_settings": {"n_ctx": 16384}})
+        return httpx2.Response(200, json={"data": [{"id": "qwen", "context_length": 262144}]})
 
     async with _client(handler) as client:
         assert (
@@ -163,10 +163,10 @@ async def test_a_loaded_window_beats_a_maximum_found_by_an_earlier_probe():
 async def test_a_maximum_still_stands_when_nothing_reports_a_loaded_window():
     # And the fallback: a hosted gateway states a maximum and has no /props at all. The
     # extra probe must cost the answer nothing.
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/props"):
-            return httpx.Response(404)
-        return httpx.Response(200, json={"data": [{"id": "gpt-x", "context_length": 128000}]})
+            return httpx2.Response(404)
+        return httpx2.Response(200, json={"data": [{"id": "gpt-x", "context_length": 128000}]})
 
     async with _client(handler) as client:
         assert (
@@ -178,18 +178,18 @@ async def test_a_maximum_still_stands_when_nothing_reports_a_loaded_window():
 async def test_a_props_body_that_says_nothing_useful_is_ignored():
     # Never-raise, including on a route that answered 200 with something else entirely —
     # /props is a common enough path that another server could own it.
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/props"):
-            return httpx.Response(200, json={"default_generation_settings": {"n_ctx": 0}})
-        return httpx.Response(200, json={"data": [{"id": "m"}]})
+            return httpx2.Response(200, json={"default_generation_settings": {"n_ctx": 0}})
+        return httpx2.Response(200, json={"data": [{"id": "m"}]})
 
     async with _client(handler) as client:
         assert await llm.discover_openai_context_window("http://s/v1", "m", client=client) is None
 
 
 async def test_only_the_asked_for_model_answers():
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
             200,
             json={"data": [{"id": "small", "n_ctx": 8192}, {"id": "big", "n_ctx": 131072}]},
         )
@@ -203,16 +203,16 @@ async def test_only_the_asked_for_model_answers():
 async def test_a_server_that_says_nothing_yields_none_rather_than_raising():
     # Every caller's response to "couldn't establish it" is identical, so the failure
     # is collapsed here instead of at each call site.
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"data": [{"id": "m"}]})
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={"data": [{"id": "m"}]})
 
     async with _client(handler) as client:
         assert await llm.discover_openai_context_window("http://s/v1", "m", client=client) is None
 
 
 async def test_an_unreachable_server_is_not_an_error():
-    def handler(_request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("refused")
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("refused")
 
     async with _client(handler) as client:
         assert await llm.discover_openai_context_window("http://s/v1", "m", client=client) is None
@@ -221,8 +221,8 @@ async def test_an_unreachable_server_is_not_an_error():
 async def test_a_nonsense_value_is_ignored():
     # `True` is an `int` subclass — a server answering `"n_ctx": true` would otherwise
     # produce a one-token context window, and a gauge pinned at 100% forever.
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"data": [{"id": "m", "n_ctx": True, "max_model_len": 0}]})
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={"data": [{"id": "m", "n_ctx": True, "max_model_len": 0}]})
 
     async with _client(handler) as client:
         assert await llm.discover_openai_context_window("http://s/v1", "m", client=client) is None
@@ -232,8 +232,8 @@ async def test_a_nonsense_value_is_ignored():
 
 
 async def test_gemini_reports_its_input_limit():
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
             200,
             json={
                 "models": [
@@ -253,10 +253,10 @@ async def test_anthropic_reads_both_limits_off_one_models_entry():
     # answers both, since both sit on the same entry.
     seen: list[str] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen.append(request.url.path)
         assert request.headers["x-api-key"] == "key"
-        return httpx.Response(
+        return httpx2.Response(
             200,
             json={"id": "claude-x", "max_input_tokens": 1_000_000, "max_tokens": 128_000},
         )
@@ -272,12 +272,12 @@ async def test_anthropic_reads_both_limits_off_one_models_entry():
 @pytest.mark.parametrize(
     "response",
     [
-        httpx.Response(404, json={"type": "error"}),
-        httpx.Response(200, json={"id": "claude-x"}),
-        httpx.Response(200, json={"id": "claude-x", "max_input_tokens": True, "max_tokens": 0}),
+        httpx2.Response(404, json={"type": "error"}),
+        httpx2.Response(200, json={"id": "claude-x"}),
+        httpx2.Response(200, json={"id": "claude-x", "max_input_tokens": True, "max_tokens": 0}),
     ],
 )
-async def test_anthropic_answers_none_where_the_entry_does_not_say(response: httpx.Response):
+async def test_anthropic_answers_none_where_the_entry_does_not_say(response: httpx2.Response):
     # An Anthropic-compatible proxy with no such route, or an entry without the fields,
     # leaves both unknown — and the library's own figures in place — rather than raising.
     async with _client(lambda _request: response) as client:
@@ -286,8 +286,8 @@ async def test_anthropic_answers_none_where_the_entry_does_not_say(response: htt
 
 
 async def test_anthropic_unreachable_is_not_an_error():
-    def handler(_request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("refused")
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("refused")
 
     async with _client(handler) as client:
         assert await ANTHROPIC.model_limits("https://a", "k", "claude-x", client=client) == (
@@ -532,9 +532,9 @@ async def test_an_unresolvable_role_reports_no_window_rather_than_raising(
 
 
 async def test_the_props_response_also_yields_the_servers_cache_posture():
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         assert request.url.path == "/props"
-        return httpx.Response(
+        return httpx2.Response(
             200,
             json={
                 "default_generation_settings": {"n_ctx": 32768, "cache_reuse": 256},
@@ -558,12 +558,12 @@ async def test_the_props_response_also_yields_the_servers_cache_posture():
 
 
 async def test_a_llama_cpp_servers_slot_count_becomes_its_endpoints_run_capacity():
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path == "/props":
-            return httpx.Response(
+            return httpx2.Response(
                 200, json={"default_generation_settings": {"n_ctx": 8192}, "total_slots": 1}
             )
-        return httpx.Response(404)
+        return httpx2.Response(404)
 
     async with _client(handler) as client:
         limits = await get_provider("openai-compatible").model_limits(
@@ -584,8 +584,8 @@ async def test_a_server_that_mentions_no_cache_settings_says_so_rather_than_gues
     """Absent has to read as "did not say". A default filled in here would be a claim about
     a build nobody looked at — which is exactly the guess this probe exists to replace."""
 
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"default_generation_settings": {"n_ctx": 8192}})
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={"default_generation_settings": {"n_ctx": 8192}})
 
     async with _client(handler) as client:
         posture = await llm.llama_cpp_props("http://s", None, client=client)
@@ -643,9 +643,9 @@ async def test_the_posture_probe_never_changes_the_window_that_is_returned():
     """The window is load-bearing — every guard measures against it — and the posture is
     not. So the probe is additive by construction: same response, same answer."""
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path == "/props":
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json={
                     "default_generation_settings": {"n_ctx": 16384},
@@ -653,7 +653,7 @@ async def test_the_posture_probe_never_changes_the_window_that_is_returned():
                     "build_info": "b1-old",
                 },
             )
-        return httpx.Response(200, json={"data": []})
+        return httpx2.Response(200, json={"data": []})
 
     async with _client(handler) as client:
         assert await llm.discover_openai_context_window("http://s/v1", "m", client=client) == 16384

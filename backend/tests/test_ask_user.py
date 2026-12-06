@@ -14,7 +14,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator, Mapping
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from pydantic_ai import (
@@ -390,7 +390,7 @@ def _install_asking_model(
     monkeypatch.setattr(ModelRegistry, "resolve_detailed", fake_resolve_detailed)
 
 
-async def _chat(client: httpx.AsyncClient, prompt: str) -> str:
+async def _chat(client: httpx2.AsyncClient, prompt: str) -> str:
     return s(json_body(await client.post("/chat", json={"prompt": prompt}))["run_id"])
 
 

@@ -15,7 +15,7 @@ from collections.abc import AsyncIterator, Callable, Sequence
 from pathlib import Path
 from typing import override
 
-import httpx
+import httpx2
 import pytest
 from pydantic_ai import BinaryContent
 from pydantic_ai.messages import (
@@ -563,7 +563,7 @@ async def test_targeted_source_ids_read_scopes_to_one_file_and_overrides_exclude
 
 
 async def _upload_file(
-    client: httpx.AsyncClient,
+    client: httpx2.AsyncClient,
     name: str = "note.txt",
     body: bytes = b"hello there",
     mime: str = "text/plain",

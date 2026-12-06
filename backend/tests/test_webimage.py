@@ -10,7 +10,7 @@ from __future__ import annotations
 import socket
 from collections.abc import Callable
 
-import httpx
+import httpx2
 import pytest
 
 from core.exceptions import SSRFError
@@ -20,7 +20,7 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 GIF = b"GIF89a" + b"\x00" * 32
 WEBP = b"RIFF" + b"\x00\x00\x00\x00" + b"WEBP" + b"\x00" * 32
 
-type _Handler = Callable[[httpx.Request], httpx.Response]
+type _Handler = Callable[[httpx2.Request], httpx2.Response]
 type _AddrInfo = list[
     tuple[
         socket.AddressFamily,
@@ -44,13 +44,13 @@ def _resolves_to(monkeypatch: pytest.MonkeyPatch, ip: str) -> None:
     monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
 
 
-def _client(handler: _Handler) -> httpx.AsyncClient:
-    return httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False)
+def _client(handler: _Handler) -> httpx2.AsyncClient:
+    return httpx2.AsyncClient(transport=httpx2.MockTransport(handler), follow_redirects=False)
 
 
 def _serves(body: bytes, content_type: str = "image/png", status: int = 200) -> _Handler:
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(status, content=body, headers={"content-type": content_type})
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(status, content=body, headers={"content-type": content_type})
 
     return handler
 
@@ -94,11 +94,11 @@ async def test_refuses_a_redirect_to_a_private_address(monkeypatch: pytest.Monke
     # redirects inside the client would have made the request before anyone looked.
     hops = {"n": 0}
 
-    def handler(_request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx2.Request) -> httpx2.Response:
         hops["n"] += 1
         if hops["n"] == 1:
-            return httpx.Response(302, headers={"location": "http://internal.example/x.png"})
-        return httpx.Response(200, content=PNG, headers={"content-type": "image/png"})
+            return httpx2.Response(302, headers={"location": "http://internal.example/x.png"})
+        return httpx2.Response(200, content=PNG, headers={"content-type": "image/png"})
 
     def fake_getaddrinfo(
         host: str | None, port: int | str | None, *_args: object, **_kwargs: object
@@ -115,11 +115,11 @@ async def test_follows_a_redirect_to_a_public_address(monkeypatch: pytest.Monkey
     _resolves_to(monkeypatch, "93.184.216.34")
     hops = {"n": 0}
 
-    def handler(_request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx2.Request) -> httpx2.Response:
         hops["n"] += 1
         if hops["n"] == 1:
-            return httpx.Response(302, headers={"location": "/moved.png"})
-        return httpx.Response(200, content=PNG, headers={"content-type": "image/png"})
+            return httpx2.Response(302, headers={"location": "/moved.png"})
+        return httpx2.Response(200, content=PNG, headers={"content-type": "image/png"})
 
     image = await _fetch(handler)
     assert image.data == PNG
@@ -158,8 +158,8 @@ async def test_cap_is_enforced_on_the_stream_not_the_declared_length(
     # A hostile server can understate Content-Length; the cap has to hold anyway.
     _resolves_to(monkeypatch, "93.184.216.34")
 
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
             200,
             content=PNG + b"\x00" * 8192,
             headers={"content-type": "image/png", "content-length": "10"},
@@ -178,8 +178,8 @@ async def test_reports_an_http_error(monkeypatch: pytest.MonkeyPatch):
 async def test_refuses_an_endless_redirect_chain(monkeypatch: pytest.MonkeyPatch):
     _resolves_to(monkeypatch, "93.184.216.34")
 
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(302, headers={"location": "https://pics.example/again.png"})
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(302, headers={"location": "https://pics.example/again.png"})
 
     with pytest.raises(ImageFetchError):
         _ = await _fetch(handler)

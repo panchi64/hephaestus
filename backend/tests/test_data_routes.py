@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from uuid import uuid4
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 
@@ -15,7 +15,7 @@ from ._json import arr, json_body, json_list, n, obj, s
 
 
 async def _chat(
-    client: httpx.AsyncClient,
+    client: httpx2.AsyncClient,
     prompt: str,
     attachment_ids: list[str],
     conversation_id: str | None = None,
@@ -28,7 +28,7 @@ async def _chat(
     return s(body["conversation_id"])
 
 
-async def _upload(client: httpx.AsyncClient, name: str, mime: str) -> str:
+async def _upload(client: httpx2.AsyncClient, name: str, mime: str) -> str:
     resp = await client.post("/uploads", files={"file": (name, name.encode(), mime)})
     return s(json_body(resp)["id"])
 
@@ -58,7 +58,7 @@ async def _spawn_subagent_thread(app: FastAPI, parent: str) -> str:
     return child
 
 
-async def _exists(client: httpx.AsyncClient, conversation_id: str) -> bool:
+async def _exists(client: httpx2.AsyncClient, conversation_id: str) -> bool:
     return (await client.get(f"/conversations/{conversation_id}")).status_code == 200
 
 

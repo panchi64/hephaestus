@@ -6,7 +6,7 @@ import asyncio
 from pathlib import Path
 from typing import cast
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI, HTTPException
 from pydantic_ai import (
@@ -47,7 +47,7 @@ from .test_task_routes import await_task_run_finalized
 from .test_tool_policy import spy_disabled_tools
 
 
-async def _approve(client: httpx.AsyncClient, run_id: str, call_id: str) -> httpx.Response:
+async def _approve(client: httpx2.AsyncClient, run_id: str, call_id: str) -> httpx2.Response:
     return await client.post(
         f"/runs/{run_id}/approve",
         json={"decisions": [{"tool_call_id": call_id, "approved": True}]},
