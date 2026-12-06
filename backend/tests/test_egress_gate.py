@@ -290,6 +290,25 @@ def test_a_nat64_address_is_judged_by_the_ipv4_inside_it(address: str, public: b
     assert is_public(ipaddress.ip_address(address)) is public
 
 
+@pytest.mark.parametrize("host", ["example.test", "bücher.example", "10.0.0.5", "::1"])
+async def test_a_leaf_certificate_verifies_for_its_host(host: str):
+    # A client sends a name in its ASCII form and checks an IP literal against an IP SAN.
+    ca = EgressCA()
+
+    async def accept(_reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        writer.close()
+
+    server = await asyncio.start_server(accept, "127.0.0.1", 0, ssl=ca.context_for(host))
+    _, port = cast(tuple[str, int], server.sockets[0].getsockname())
+    try:
+        _, writer = await asyncio.open_connection(
+            "127.0.0.1", port, ssl=_trusting(ca.pem), server_hostname=host
+        )
+        writer.close()
+    finally:
+        server.close()
+
+
 def _pkt(*lines: str) -> bytes:
     out = b""
     for line in lines:

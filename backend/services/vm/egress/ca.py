@@ -9,6 +9,7 @@ traffic.
 from __future__ import annotations
 
 import datetime as dt
+import ipaddress
 import ssl
 import tempfile
 from collections import OrderedDict
@@ -94,7 +95,7 @@ class EgressCA:
         subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, host[:64])])
         cert = (
             self._builder(subject, key.public_key())
-            .add_extension(x509.SubjectAlternativeName([x509.DNSName(host)]), critical=False)
+            .add_extension(x509.SubjectAlternativeName([_alt_name(host)]), critical=False)
             .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
             .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
             .add_extension(
@@ -119,3 +120,12 @@ class EgressCA:
             _ = path.write_bytes(secret + chain)
             context.load_cert_chain(path)
         return context
+
+
+def _alt_name(host: str) -> x509.GeneralName:
+    """The name a client checks the certificate against: an IP literal as an address, and a
+    host name as its ASCII (punycode) form, which is the only form a DNS name may take."""
+    try:
+        return x509.IPAddress(ipaddress.ip_address(host))
+    except ValueError:
+        return x509.DNSName(host.encode("idna").decode("ascii"))
