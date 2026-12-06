@@ -43,7 +43,7 @@ from .describe import (
 )
 from .files import GATED_TOOLS as _FILES_GATED
 from .files import files_toolset
-from .harness_events import own_harness_events
+from .harness_events import OwnHarnessEvents
 from .plan import GATED_TOOLS as _PLAN_GATED
 from .plan import plan_toolset
 from .recover import RecoveringToolset, TolerantTools
@@ -168,19 +168,19 @@ def build_agent_toolsets(
     def _describe(
         _ctx: RunContext[RunDeps], tool_defs: list[ToolDefinition]
     ) -> list[ToolDefinition]:
-        """Restate each tool in this catalog's names, offer it a place to say why, and stamp
-        the owner its events are attributed to.
+        """Restate each tool in this catalog's names and offer it a place to say why.
 
-        The stamp goes on every tool, since a per-category list would rot. That makes every
-        tool capability-owned, which is why the owner allows app events
-        (`tools/harness_events.py`). Narration is added after the rewrite because its text
-        is written against the namespaced catalog.
+        Narration is added after the rewrite because its text is written against the
+        namespaced catalog.
         """
-        return [own_harness_events(_narrated(describe(tool_def, names))) for tool_def in tool_defs]
+        return [_narrated(describe(tool_def, names)) for tool_def in tool_defs]
 
     # Namespaced, filtered, gated, then described: the gate classifies by the prefixed name,
     # and the rewrite resolves cross-references against those names (`describe.py`).
-    # Recovery wraps all of it, so a call that raises is reported to the model from any
-    # layer.
+    # Every tool is stamped with the harness events owner, since a per-category list would
+    # rot (`tools/harness_events.py`). Recovery wraps all of it, so a call that raises is
+    # reported to the model from any layer.
     stack = combined.filtered(_enabled_gate).prepared(_approval_gate).prepared(_describe)
-    return [RecoveringToolset(StandingWatch(stack), call_timeout_s=call_timeout_s)]
+    return [
+        RecoveringToolset(StandingWatch(OwnHarnessEvents(stack)), call_timeout_s=call_timeout_s)
+    ]

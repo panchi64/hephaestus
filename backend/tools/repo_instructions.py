@@ -31,7 +31,7 @@ from pathlib import Path
 
 # The `<context-file>` framing is the capability's own; restating it here would drift.
 from pydantic_ai_harness.repo_context import ContextFile
-from pydantic_ai_harness.repo_context._loader import render_context_files
+from pydantic_ai_harness.repo_context._loader import context_file_label, render_context_file
 
 from services.home.within import link_text, parts_of, read_within, stat_within
 
@@ -109,7 +109,11 @@ async def vetted_instruction_text(
     files, aside = await asyncio.to_thread(_instruction_files, root, left_by_agent)
     if not files:
         return "", aside
-    return render_context_files(within_budget(files, budget), relative_to=root), aside
+    blocks = (
+        render_context_file(f, label=context_file_label(f.path, root))
+        for f in within_budget(files, budget)
+    )
+    return "\n\n".join(blocks), aside
 
 
 def _instruction_files(

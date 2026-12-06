@@ -446,16 +446,6 @@ async def drive_turn(
         except ContentFilterError as exc:
             logger.warning("provider refused the request: %s", exc)
             return _refusal_stop(_partial_history())
-        except UnexpectedModelBehavior as exc:
-            # Only the library's tool-retry ceiling is a bound; anything else it raises
-            # under this type (a cut-off tool call) stays an error.
-            exhausted = _RETRIES_EXHAUSTED.match(exc.message)
-            if exhausted is None:
-                raise
-            detail = f"stopped: `{exhausted['tool']}` kept failing past its retry limit"
-            return _stop(
-                LimitNotice(limit="retries", message=detail), detail, "retries", StopCause.error
-            )
         except LoopDetected as exc:
             return _stop(
                 LimitNotice(limit="loop", message=str(exc)),
@@ -538,6 +528,18 @@ async def drive_turn(
             message_history = resume
             deferred_results = None
             continue
+        # After the arm above: an empty or unreadable response is both types, and is
+        # classified there as a model failure.
+        except UnexpectedModelBehavior as exc:
+            # Only the library's tool-retry ceiling is a bound; anything else it raises
+            # under this type (a cut-off tool call) stays an error.
+            exhausted = _RETRIES_EXHAUSTED.match(exc.message)
+            if exhausted is None:
+                raise
+            detail = f"stopped: `{exhausted['tool']}` kept failing past its retry limit"
+            return _stop(
+                LimitNotice(limit="retries", message=detail), detail, "retries", StopCause.error
+            )
 
         output = result.output
         messages = result.all_messages()

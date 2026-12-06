@@ -70,7 +70,7 @@ content you can see.
 - Read a file before you change it: an edit or a rewrite of a file you haven't read in \
 this conversation, or that changed since you read it, is refused.
 - One call returns a page of at most {READ_PAGE_CHARS:,} characters. For more, pass \
-`offset` (0-based line) and `limit`; the result says where to continue.
+`offset` (the first line to read, counting from 1) and `limit`; the result says where to continue.
 - Read several files at once with parallel calls.
 - Paths: {_PATHS}""",
     "files_edit_file": """\

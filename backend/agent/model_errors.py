@@ -21,6 +21,7 @@ from pydantic_ai.exceptions import (
     ModelAPIError,
     ModelContextWindowExceededError,
     ModelHTTPError,
+    ModelInvalidResponseError,
     ModelQuotaExceededError,
     ModelRequestRejectedError,
     ModelTimeoutError,
@@ -63,8 +64,11 @@ def is_transient(exc: Exception) -> bool:
     rate-limited, the attempt timed out, the connection dropped, or the stream was cut
     short. A refusal of the request itself (bad model, bad auth, a malformed prompt, an
     exhausted quota) would only fail again, and so would a tool call cut off at the
-    output-token limit."""
+    output-token limit or a response the provider sent but no parser can read. An empty
+    response is transient: the next sample usually has content."""
     if isinstance(exc, ModelQuotaExceededError | ModelRequestRejectedError):
+        return False
+    if isinstance(exc, ModelInvalidResponseError):
         return False
     if isinstance(exc, ModelTimeoutError):
         return True

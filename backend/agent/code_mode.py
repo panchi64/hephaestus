@@ -278,7 +278,12 @@ class _NarratedCodeModeToolset(CodeModeToolset[RunDeps]):
     @staticmethod
     @override
     def _build_description(
-        callable_defs: dict[str, ToolDefinition], *, has_os: bool, has_mount: bool, has_clock: bool
+        callable_defs: dict[str, ToolDefinition],
+        *,
+        has_os: bool,
+        has_mount: bool,
+        has_clock: bool,
+        host_modules: str,
     ) -> str:
         """The library's description, with each function as a bare signature.
 
@@ -299,7 +304,11 @@ class _NarratedCodeModeToolset(CodeModeToolset[RunDeps]):
             for name, tool_def in callable_defs.items()
         }
         base = CodeModeToolset._build_description(
-            compact, has_os=has_os, has_mount=has_mount, has_clock=has_clock
+            compact,
+            has_os=has_os,
+            has_mount=has_mount,
+            has_clock=has_clock,
+            host_modules=host_modules,
         )
         return base + _CATALOG_NOTE if compact else base
 

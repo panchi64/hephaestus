@@ -83,6 +83,12 @@ source = "tool.browse_handle_next_dialog"
 kind = "fact"
 
 [[boundary]]
+id = "B-497"
+text = "A `beforeunload` dialog is accepted automatically so navigation proceeds, and does not consume the armed decision."
+source = "tool.browse_handle_next_dialog"
+kind = "fact"
+
+[[boundary]]
 id = "B-416"
 text = "Response bodies are not recorded, only what identifies the request."
 source = "tool.browse_network_requests"

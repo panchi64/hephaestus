@@ -25,7 +25,7 @@ from agent.factory import TurnAgent, build_agent
 from core.container import ServiceContainer
 from runs import Run, RunStream
 from services.skills.library import write_skills
-from services.subagents import FiledReport, SubagentLauncher
+from services.subagents import ChildWorktree, FiledReport, SubagentLauncher
 from tools import RunDeps
 from tools.ask import ask_toolset
 from tools.code_mode_marks import RUN_CODE
@@ -54,6 +54,9 @@ class _Launcher:
     ) -> str:
         self.filed.append(report)
         return "main"
+
+    async def worktrees(self, _owner_id: str, _conversation_id: str) -> list[ChildWorktree]:
+        return []
 
 
 async def _caps(tmp_path: Path, launcher: _Launcher | None = None) -> ServiceContainer:

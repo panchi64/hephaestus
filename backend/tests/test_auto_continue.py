@@ -8,7 +8,13 @@ from collections.abc import AsyncIterator
 
 import pytest
 from pydantic_ai import FunctionToolset
-from pydantic_ai.exceptions import ModelHTTPError, ModelQuotaExceededError, ModelTimeoutError
+from pydantic_ai.exceptions import (
+    ModelEmptyResponseError,
+    ModelHTTPError,
+    ModelInvalidResponseError,
+    ModelQuotaExceededError,
+    ModelTimeoutError,
+)
 from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
@@ -160,3 +166,21 @@ async def test_a_provider_timeout_is_asked_again(monkeypatch: pytest.MonkeyPatch
     run = await _run(_raises_first(timed_out), _work_toolset())
     assert run.status is RunStatus.done
     assert [n.limit for n in bodies_of(run, LimitNotice)] == ["continue"]
+
+
+async def test_an_empty_response_is_asked_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    _settings(monkeypatch, Settings(auto_continue_transient_max=2))
+    monkeypatch.setattr(turn, "TRANSIENT_BACKOFF_S", (0.0,))
+    empty = ModelEmptyResponseError("m", "the model returned nothing")
+    run = await _run(_raises_first(empty), _work_toolset())
+    assert run.status is RunStatus.done
+    assert [n.limit for n in bodies_of(run, LimitNotice)] == ["continue"]
+
+
+async def test_an_unreadable_response_is_not_sent_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    _settings(monkeypatch, Settings(auto_continue_transient_max=2))
+    monkeypatch.setattr(turn, "TRANSIENT_BACKOFF_S", (0.0,))
+    invalid = ModelInvalidResponseError("m", "the response could not be parsed")
+    run = await _run(_raises_first(invalid), _work_toolset())
+    assert run.status is RunStatus.error
+    assert not bodies_of(run, LimitNotice)

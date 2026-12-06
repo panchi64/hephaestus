@@ -8,8 +8,8 @@ capability. Attribution needs two things:
 1. **A registered owner**: :func:`harness_events_capability`, an empty `Hooks`. Nothing
    consumes the harness's events; ours are matched in `agent/translate.py` by `isinstance`.
 2. **A `capability_id` on the tool definition**, looked up by the dispatched (namespaced)
-   tool name. :func:`own_harness_events` stamps it and `tools/toolsets.py` applies it to
-   the whole catalog. That is safe because the field gates a tool only when its owner sets
+   tool name. :class:`OwnHarnessEvents` stamps it and `tools/toolsets.py` wraps the whole
+   catalog in it. That is safe because the field gates a tool only when its owner sets
    `defer_loading=True`, which this one never does.
 
 Because every catalog tool is stamped, each counts as capability-owned, so the owner must
@@ -20,10 +20,11 @@ allow application `CustomEvent`s or every tool's `ctx.emit` (`tools/emit.py`) ra
 from __future__ import annotations
 
 from dataclasses import replace
+from typing import override
 
 from pydantic_ai import RunContext
 from pydantic_ai.capabilities import AbstractCapability, Hooks
-from pydantic_ai.tools import ToolDefinition
+from pydantic_ai.toolsets import ToolsetTool, WrapperToolset
 
 from .deps import RunDeps
 
@@ -36,11 +37,25 @@ def harness_events_capability() -> AbstractCapability[RunDeps]:
     return Hooks[RunDeps](id=HARNESS_EVENTS_CAPABILITY_ID)
 
 
-def own_harness_events(tool_def: ToolDefinition) -> ToolDefinition:
-    """Stamp a tool definition with the owner id, unless it already names an owner."""
-    if tool_def.capability_id is not None:
-        return tool_def
-    return replace(tool_def, capability_id=HARNESS_EVENTS_CAPABILITY_ID)
+class OwnHarnessEvents(WrapperToolset[RunDeps]):
+    """Stamps the owner id on every tool that names no owner yet.
+
+    It wraps the prepared stack rather than running as a prepare step: `PreparedToolset`
+    puts back the `capability_id` a tool had before its prepare function ran.
+    """
+
+    @override
+    async def get_tools(self, ctx: RunContext[RunDeps]) -> dict[str, ToolsetTool[RunDeps]]:
+        tools = await self.wrapped.get_tools(ctx)
+        return {
+            name: tool
+            if tool.tool_def.capability_id is not None
+            else replace(
+                tool,
+                tool_def=replace(tool.tool_def, capability_id=HARNESS_EVENTS_CAPABILITY_ID),
+            )
+            for name, tool in tools.items()
+        }
 
 
 def attributable(ctx: RunContext[RunDeps], namespaced_name: str) -> RunContext[RunDeps]:
