@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createRoot, createSignal } from "solid-js";
-import { createStore } from "solid-js/store";
+import { createRoot } from "solid-js";
 import type { AssistantBlock, ChatMessage } from "../model";
 import { createApprovalOps } from "./approvals";
 
@@ -47,12 +46,10 @@ const host = (phase: "pending" | "running" | "stale"): AssistantBlock => ({
 
 function waiting(messages: ChatMessage[], sending = true): boolean {
   return createRoot((dispose) => {
-    const [store] = createStore<ChatMessage[]>(messages);
-    const [live] = createSignal(sending);
     const ops = createApprovalOps({
-      messages: store,
+      messages,
       patchById: () => {},
-      sending: live,
+      sending: () => sending,
       activeRunId: () => "run-1",
       reconcileStaleDecision: async () => {},
     });

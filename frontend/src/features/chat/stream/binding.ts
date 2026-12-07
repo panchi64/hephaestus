@@ -15,8 +15,8 @@
  * empty flash while its history loads, and keeps the live-only fields (preview, artifacts,
  * runId) the cold projection does not carry.
  *
- * **A null key is not "the same thread with no id".** Solid retains a resource's last
- * value once its source goes null, so the `source` arriving alongside a null key is the
+ * **A null key is not "the same thread with no id".** The history read can keep its last
+ * value once its key goes null, so the `source` arriving alongside a null key may be the
  * history of the thread just *left* — seeding from it puts a deleted or abandoned
  * conversation back on screen. A null key always starts empty.
  *
@@ -27,8 +27,7 @@
  * and the panel is stale until a mutation that may never come.
  */
 
-import { createEffect } from "solid-js";
-import { reconcile, type SetStoreFunction } from "solid-js/store";
+import { createEffect, untrack } from "solid-js";
 import type { TaskItem } from "~/lib/stream";
 import { fetchPlan, fetchTasks } from "../data/conversations";
 import type {
@@ -38,7 +37,9 @@ import type {
   PlanDocument,
   ViewSnapshotRef,
 } from "../model";
+import type { TranscriptSetter } from "./branching";
 import type { FoldState } from "./fold";
+import { reconcileTranscript } from "./patch";
 
 /** Everything a thread switch resets or re-seeds. */
 export interface BindingDeps {
@@ -60,7 +61,9 @@ export interface BindingDeps {
   /** The run-scoped fold bookkeeping, reset here so the previous run's seqs can't
    *  suppress the next one's events. */
   state: FoldState;
-  setMessages: SetStoreFunction<ChatMessage[]>;
+  /** Written from an effect callback, so it must not flush (a flush there is a no-op
+   *  that Solid reports); nothing here reads the transcript back after writing it. */
+  setMessages: TranscriptSetter;
   setUsage: (usage: ContextUsage | null) => void;
   setStats: (stats: ConversationStats | null) => void;
   setSnapshots: (snapshots: ViewSnapshotRef[]) => void;
@@ -83,49 +86,71 @@ export const isNamedInPlace = (
 
 const INIT = Symbol("init");
 
+/** The loaded thread's window, readout and snapshot state. */
+interface ThreadSeeds {
+  context: ContextUsage | null;
+  stats: ConversationStats | null;
+  snapshots: ViewSnapshotRef[];
+}
+
 export function createThreadBinding(deps: BindingDeps): void {
   let lastKey: string | null | typeof INIT = INIT;
   let lastSource: ChatMessage[] | undefined | typeof INIT = INIT;
 
-  createEffect(() => {
-    const k = deps.key();
-    const source = deps.initial();
-    if (k === lastKey && source === lastSource) return;
-    // Record the transition before any early return below, or the bookkeeping
-    // goes stale: skipping these on the authoritative-store guard left `lastKey`
-    // pinned at its pre-adoption value, so a later transition back to that value
-    // (e.g. compare's teardown reverting the key to null) read as "no change"
-    // and the transcript never cleared.
-    lastKey = k;
-    lastSource = source;
-    if (k === deps.boundTo() && deps.messages.length > 0) return;
-    deps.supersede();
-    deps.setSending(false);
-    // A new thread starts a fresh event sequence; drop the prior run's fold/resume
-    // bookkeeping so its seqs don't suppress the next run's events.
-    deps.state.maxFoldedSeq = 0;
-    deps.state.replayThrough = 0;
-    deps.state.activeRunId = null;
-    deps.state.runKind = null;
-    deps.state.foldTarget = null;
-    deps.onBind(k);
-    seed(k, source);
-  });
+  createEffect(
+    () => ({
+      k: deps.key(),
+      source: deps.initial(),
+      // Sampled, not tracked: the seed below writes the transcript, and re-running on
+      // that write would only reach the no-change guard.
+      live: untrack(() => deps.messages.length > 0),
+      seeds: {
+        context: deps.initialContext?.() ?? null,
+        stats: deps.initialStats?.() ?? null,
+        snapshots: deps.initialSnapshots?.() ?? [],
+      },
+    }),
+    ({ k, source, live, seeds }) => {
+      if (k === lastKey && source === lastSource) return;
+      // Recorded before the guard below, or a later transition back to the
+      // pre-adoption key (compare's teardown reverting it to null) reads as no change.
+      lastKey = k;
+      lastSource = source;
+      if (k === deps.boundTo() && live) return;
+      deps.supersede();
+      deps.setSending(false);
+      // A new thread starts a fresh event sequence; drop the prior run's fold/resume
+      // bookkeeping so its seqs don't suppress the next run's events.
+      deps.state.maxFoldedSeq = 0;
+      deps.state.replayThrough = 0;
+      deps.state.activeRunId = null;
+      deps.state.runKind = null;
+      deps.state.foldTarget = null;
+      deps.onBind(k);
+      seed(k, source, seeds);
+    },
+  );
 
   /** Everything the newly-bound thread starts with, and the two reads that fill in
    *  what the stream alone cannot know. */
-  function seed(k: string | null, source: ChatMessage[] | undefined): void {
-    deps.setMessages(reconcile(k === null ? [] : source ? source.slice() : []));
+  function seed(
+    k: string | null,
+    source: ChatMessage[] | undefined,
+    seeds: ThreadSeeds,
+  ): void {
+    deps.setMessages(
+      reconcileTranscript(k === null ? [] : source ? source.slice() : []),
+    );
     // Seed the meter from the loaded thread's reconstructed state (null for a new
     // conversation, or one whose usage/window couldn't be determined).
-    deps.setUsage(k === null ? null : (deps.initialContext?.() ?? null));
+    deps.setUsage(k === null ? null : seeds.context);
     // Seeded from the loaded thread, not cleared: the backend rebuilds the readout
     // from the stored messages, so an existing conversation reports what it has spent
     // before its next turn runs rather than starting the line blank.
-    deps.setStats(k === null ? null : (deps.initialStats?.() ?? null));
+    deps.setStats(k === null ? null : seeds.stats);
     // Seed the git-style snapshot history from the loaded thread (empty for a new
     // conversation); the live `view.snapshot` event appends to it from here.
-    deps.setSnapshots(k === null ? [] : (deps.initialSnapshots?.() ?? []));
+    deps.setSnapshots(k === null ? [] : seeds.snapshots);
     // Both are owned by the backend and survive reloads, so a thread switch clears the
     // old thread's and refetches rather than carrying either over.
     deps.setTasks([]);

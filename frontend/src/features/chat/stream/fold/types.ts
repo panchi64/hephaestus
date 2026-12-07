@@ -4,17 +4,16 @@
  * handlers so every family can import them without reaching back into the dispatcher.
  */
 
-import type { SetStoreFunction } from "solid-js/store";
 import type { ContextWindow, PluginWindowOpened, TaskItem } from "~/lib/stream";
 import type { SpanFields } from "~/lib/stream/events";
 import type {
-  ChatMessage,
   ConversationStats,
   PermissionLevel,
   PlanDocument,
   ViewSnapshotRef,
 } from "../../model";
 import type { InboxState } from "../../inbox";
+import type { TranscriptSetter } from "../branching";
 import type { PatchById } from "../patch";
 
 /** The run-scoped bookkeeping the fold both reads and advances. Shared by reference
@@ -73,9 +72,12 @@ export interface FoldDeps {
   /** The controller's, not a second one: the index hint it keeps only pays off if
    *  every delta goes through the same instance. */
   patchById: PatchById;
-  setMessages: SetStoreFunction<ChatMessage[]>;
+  /** Must make each write readable before it returns: the fold reads the transcript
+   *  right after writing it, within one event and across the events of one chunk. */
+  setMessages: TranscriptSetter;
   /** The conversation's inbox, which the `message.*` and `inbox.waiting` events keep
-   *  current. Optional for a caller that never folds one. */
+   *  current. Optional for a caller that never folds one. `get` must return the latest
+   *  `set`, since one chunk can carry several inbox events. */
   inbox?: { get: () => InboxState; set: (next: InboxState) => void };
   setSnapshots: (fn: (prev: ViewSnapshotRef[]) => ViewSnapshotRef[]) => void;
   setTasks: (items: TaskItem[]) => void;

@@ -25,7 +25,7 @@
  * the same question, and the one that goes stale is always the flag.
  */
 
-import { createMemo, createSignal, untrack, type Accessor } from "solid-js";
+import { createMemo, createSignal, type Accessor } from "solid-js";
 import { api, isApiError } from "~/lib/api";
 import { toast, type ActionTone } from "~/ui";
 import { awaitingKindOf } from "./awaitingKind";
@@ -192,23 +192,24 @@ const parkKey = (p: Park | null): string | null =>
 const NO_DRAFT: ParkDraft = emptyDraft();
 
 export function createApprovalOps(deps: ApprovalDeps): ApprovalOps {
-  const [draft, setDraft] = createSignal<ParkDraft>(emptyDraft());
-  // The park the draft was collected for. A park settled anywhere but this dock (another
-  // tab, a channel) never clears the draft, and the cards only publish on change, so a
-  // draft read against the next park would offer its submit with the last one's verdicts.
-  const [draftFor, setDraftFor] = createSignal<string | null>(null);
+  // `key` is the park the draft was collected for. A park settled anywhere but this dock
+  // (another tab, a channel) never clears the draft, and the cards only publish on
+  // change, so a draft read against the next park would offer its submit with the last
+  // one's verdicts. One signal, so two patches in one frame each see the other.
+  const [held, setHeld] = createSignal<{
+    key: string | null;
+    draft: ParkDraft;
+  }>({ key: null, draft: emptyDraft() });
   const patchParkDraft = (next: Partial<ParkDraft>): void => {
-    const key = parkKey(untrack(park));
-    if (key === untrack(draftFor))
-      setDraft((current) => ({ ...current, ...next }));
-    else {
-      setDraftFor(key);
-      setDraft({ ...emptyDraft(), ...next });
-    }
+    const key = parkKey(park());
+    setHeld((current) =>
+      current.key === key
+        ? { key, draft: { ...current.draft, ...next } }
+        : { key, draft: { ...emptyDraft(), ...next } },
+    );
   };
   const clearParkDraft = (): void => {
-    setDraftFor(null);
-    setDraft(emptyDraft());
+    setHeld({ key: null, draft: emptyDraft() });
   };
 
   // What the live turn stopped on, read straight off its blocks — folded there by
@@ -342,7 +343,8 @@ export function createApprovalOps(deps: ApprovalDeps): ApprovalOps {
     park,
     parkDraft: () => {
       const key = parkKey(park());
-      return key !== null && key === draftFor() ? draft() : NO_DRAFT;
+      const { key: heldFor, draft } = held();
+      return key !== null && key === heldFor ? draft : NO_DRAFT;
     },
     patchParkDraft,
     clearParkDraft,

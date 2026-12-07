@@ -14,8 +14,7 @@
  * the drive at call time rather than holding its handle.
  */
 
-import { batch, createEffect, createSignal, on, untrack } from "solid-js";
-import { createStore, produce, reconcile } from "solid-js/store";
+import { createEffect, createSignal, onFlush } from "solid-js";
 import { toSpan } from "~/features/observability/data";
 import { recordLiveSpan } from "~/features/observability/live";
 import { liveRunIdOf } from "./liveRun";
@@ -58,7 +57,12 @@ import {
   type RunClock,
   type RunQueue,
 } from "./fold";
-import { createPatchById, nextId } from "./patch";
+import {
+  createPatchById,
+  createTranscript,
+  nextId,
+  reconcileTranscript,
+} from "./patch";
 import { createResumeOps } from "./resume";
 import { createSteeringOps } from "./steering";
 import { deliveryDue } from "../inbox";
@@ -114,18 +118,17 @@ export function createChatStream(
   key: () => string | null = () => null,
   options: ChatStreamOptions = {},
 ) {
-  const [messages, setMessages] = createStore<ChatMessage[]>([]);
+  const { messages, setMessages, setMessagesUnflushed } = createTranscript();
   // Conversation-scoped, so they sit beside the messages rather than on message blocks.
   const [snapshots, setSnapshots] = createSignal<ViewSnapshotRef[]>([]);
   const [sending, setSendingSignal] = createSignal(false);
   // Whether the turn in flight was picked up (a thread opened mid-run, a reload) rather
-  // than sent. Set with `sending` in one batch, so a reader of the edge sees both.
+  // than sent. Written with `sending` in one frame, so a reader of the edge sees both.
   const [resumed, setResumed] = createSignal(false);
-  const setSending = (value: boolean, resumedRun = false): void =>
-    batch(() => {
-      setResumed(value && resumedRun);
-      setSendingSignal(value);
-    });
+  const setSending = (value: boolean, resumedRun = false): void => {
+    setResumed(value && resumedRun);
+    setSendingSignal(value);
+  };
   // True when the last run ended in `run.error`; the main room mirrors it to the global
   // `runErrored` echo for the favicon, compare panes keep it local.
   const [errored, setErrored] = createSignal(false);
@@ -161,11 +164,12 @@ export function createChatStream(
   // The bound conversation, held twice and written together: a plain `let` for
   // synchronous reads mid-callback (a signal read would subscribe the running effect),
   // and a signal so the screen can render against a new thread's id as soon as
-  // `POST /chat` answers, before `key()` catches up.
-  let activeConversationId: string | null = key();
+  // `POST /chat` answers, before `key()` catches up. Both stay null until the binding's
+  // first pass seats `key()`.
+  let activeConversationId: string | null = null;
   const [boundConversationId, setBoundConversationId] = createSignal<
     string | null
-  >(activeConversationId);
+  >(null);
   /** All writes to `activeConversationId` go through here, or the signal goes stale. */
   const bindConversation = (id: string | null): void => {
     activeConversationId = id;
@@ -180,15 +184,11 @@ export function createChatStream(
   const reseatMessages = (detail: ConversationDetailDTO) => {
     const next = detail.messages.map(toMessage);
     const renames = adoptLiveIdentity(messages, next);
-    batch(() => {
-      if (renames.length)
-        setMessages(
-          produce((m) => {
-            for (const [i, id] of renames) m[i].id = id;
-          }),
-        );
-      setMessages(reconcile(next));
-    });
+    if (renames.length)
+      setMessages((m) => {
+        for (const [i, id] of renames) m[i].id = id;
+      });
+    setMessages(reconcileTranscript(next));
   };
 
   const patchById = createPatchById(messages, setMessages);
@@ -204,7 +204,7 @@ export function createChatStream(
     state: foldState,
     patchById,
     setMessages,
-    inbox: { get: steering.inbox, set: steering.setInbox },
+    inbox: { get: steering.currentInbox, set: steering.setInbox },
     setSnapshots,
     setTasks,
     setPlan,
@@ -227,12 +227,10 @@ export function createChatStream(
 
   // The inbox belongs to the thread, not a run: messages queued while no run is live
   // emit no events, so read it on every thread change.
-  createEffect(
-    on(boundConversationId, (id) => {
-      steering.reset();
-      if (id !== null) void steering.refresh();
-    }),
-  );
+  createEffect(boundConversationId, (id) => {
+    steering.reset();
+    if (id !== null) void steering.refresh();
+  });
 
   // Reconciles the optimistic store with persisted rows. Reaches the drive at call time:
   // reconciling can discover a live run and hand it back to be driven.
@@ -256,7 +254,7 @@ export function createChatStream(
     titlePending,
     setTitlePending,
     collectTitle: collectLateTitle,
-    deliveryDue: () => deliveryDue(steering.inbox()),
+    deliveryDue: () => deliveryDue(steering.currentInbox()),
     followQueued: (due) => followQueued(due),
     conversationId: () => activeConversationId,
     reseatAfterRun: resume.reseatAfterRun,
@@ -294,7 +292,8 @@ export function createChatStream(
     supersede: drive.supersede,
     setSending,
     state: foldState,
-    setMessages,
+    // The binding writes from an effect callback, where a flush is not allowed.
+    setMessages: setMessagesUnflushed,
     setUsage,
     setStats,
     setSnapshots,
@@ -361,10 +360,12 @@ export function createChatStream(
       createdAt: new Date().toISOString(),
     };
     const showTurn = (): void =>
-      setMessages(produce((m) => m.push(userMsg, assistantMsg)));
+      setMessages((m) => {
+        m.push(userMsg, assistantMsg);
+      });
     const hideTurn = (): void => {
       setMessages(
-        reconcile(
+        reconcileTranscript(
           messages.filter((m) => m.id !== userMsg.id && m.id !== assistantId),
         ),
       );
@@ -505,17 +506,15 @@ export function createChatStream(
     foldState.activeRunId = null;
     // `stop`, not `supersede`: the drive must still run its teardown and reconcile.
     drive.stop();
-    setMessages(
-      produce((m) => {
-        // `detached` (transport gave up) counts as in-flight too.
-        const target = m.find((x) => x.streaming || x.detached);
-        if (target) {
-          target.streaming = false;
-          target.queued = false;
-          target.detached = false;
-        }
-      }),
-    );
+    setMessages((m) => {
+      // `detached` (transport gave up) counts as in-flight too.
+      const target = m.find((x) => x.streaming || x.detached);
+      if (target) {
+        target.streaming = false;
+        target.queued = false;
+        target.detached = false;
+      }
+    });
     setSending(false);
     // The drive's teardown also reads the inbox, but a detached drive skips it.
     void steering.refresh();
@@ -544,17 +543,22 @@ export function createChatStream(
   // fires on an empty seed. It also picks up runs started out of sight (another tab, a
   // scheduled task). A run with a settled turn here was driven to its end by this
   // stream, and replaying its buffer would double every delta.
-  createEffect(() => {
-    const ar = options.activeRun?.();
-    if (!ar || ar.id === reattachedRunId || ar.id === foldState.activeRunId)
-      return;
-    if (untrack(() => messages.some((m) => m.runId === ar.id && !m.streaming)))
-      return;
-    reattachedRunId = ar.id;
-    if (!options.ephemeral && untrack(() => options.untitled?.()))
-      setTitlePending(true);
-    void drive.reattachRun(ar.id, attachOptions(ar));
-  });
+  // The check and the reattach run after the flush: they read the transcript the
+  // binding may have just seeded, and the drive writes it, neither allowed in here.
+  createEffect(
+    () => options.activeRun?.(),
+    (ar) => {
+      if (!ar) return;
+      onFlush(() => {
+        if (ar.id === reattachedRunId || ar.id === foldState.activeRunId)
+          return;
+        if (messages.some((m) => m.runId === ar.id && !m.streaming)) return;
+        reattachedRunId = ar.id;
+        if (!options.ephemeral && options.untitled?.()) setTitlePending(true);
+        void drive.reattachRun(ar.id, attachOptions(ar));
+      });
+    },
+  );
 
   return {
     messages,

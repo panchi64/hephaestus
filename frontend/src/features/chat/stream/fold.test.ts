@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { createStore } from "solid-js/store";
+import { createStore } from "solid-js";
 import {
   CONTEXT_OVERFLOW_AFTER_FOLD_DETAIL,
   CONTEXT_OVERFLOW_DETAIL,

@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createRoot, createSignal } from "solid-js";
-import { createStore } from "solid-js/store";
+import { createRoot } from "solid-js";
 import { groupBlocks } from "../blocks";
 import type { AssistantBlock, ChatMessage } from "../model";
 import { createApprovalOps } from "./approvals";
@@ -59,12 +58,10 @@ const approval = (stale = false): AssistantBlock => ({
  *  under the derivation this replaced. */
 function ops(messages: ChatMessage[], sending = true) {
   return createRoot((dispose) => {
-    const [store] = createStore<ChatMessage[]>(messages);
-    const [live] = createSignal(sending);
     const built = createApprovalOps({
-      messages: store,
+      messages,
       patchById: () => {},
-      sending: live,
+      sending: () => sending,
       activeRunId: () => "run-1",
       reconcileStaleDecision: async () => {},
     });
@@ -171,11 +168,10 @@ describe("what the dock is handed", () => {
     // re-run when it moved. The live run is read off the messages, which are a store —
     // here the controller still reports the *previous* run and the park must not.
     const park = createRoot((dispose) => {
-      const [store] = createStore<ChatMessage[]>([
-        ask({ id: "a1", runId: "run-2", streaming: true }, question()),
-      ]);
       const built = createApprovalOps({
-        messages: store,
+        messages: [
+          ask({ id: "a1", runId: "run-2", streaming: true }, question()),
+        ],
         patchById: () => {},
         sending: () => true,
         activeRunId: () => "run-1",
@@ -258,7 +254,7 @@ describe("folding question.asked", () => {
         replayThrough: 0,
       },
       patchById: (_id, mutate) => mutate(message),
-      setMessages: (() => {}) as never,
+      setMessages: () => {},
       setSnapshots: () => {},
       setTasks: () => {},
       setPlan: () => {},

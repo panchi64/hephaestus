@@ -4,7 +4,6 @@
  * its content.
  */
 
-import { produce } from "solid-js/store";
 import { CONTEXT_OVERFLOW_AFTER_FOLD_DETAIL } from "~/lib/stream";
 import type { RunEvent } from "~/lib/stream";
 import { toast } from "~/ui";
@@ -80,7 +79,7 @@ export function foldLifecycle(ev: RunEvent, c: FoldContext): boolean {
       // something to leave on screen as though it were the summary. Ordinarily there
       // is nothing to drop — a fold inside a chat turn settled long before the turn
       // ended — so this is the abandoned case, which is where the *reason* matters.
-      setMessages(produce(dropLiveFolds));
+      setMessages(dropLiveFolds);
       // The backend's own sentence, which is the only place the distinction lives:
       // "nothing new since the last fold", "the summarizer wrote nothing" and "the
       // conversation moved under it" are three different things to have happened and

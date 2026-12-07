@@ -26,11 +26,11 @@
  * events and the answer streams in blank.
  */
 
-import { batch, createSignal, onCleanup, type Accessor } from "solid-js";
-import { produce, type SetStoreFunction } from "solid-js/store";
+import { createSignal, flush, onCleanup, type Accessor } from "solid-js";
 import { StreamDetachedError, streamRun, type RunEvent } from "~/lib/stream";
 import { toast } from "~/ui";
 import type { ActiveRun, ChatMessage } from "../model";
+import type { TranscriptSetter } from "./branching";
 import { FOLD_RUN_KIND, type FoldState } from "./fold";
 import { nextId, type PatchById } from "./patch";
 import { createReplayGate } from "./replayGate";
@@ -40,7 +40,7 @@ import { createReplayGate } from "./replayGate";
  *  state all being in scope at once. */
 export interface RunDriveDeps {
   messages: ChatMessage[];
-  setMessages: SetStoreFunction<ChatMessage[]>;
+  setMessages: TranscriptSetter;
   patchById: PatchById;
   /** The run-scoped bookkeeping, shared by reference with the folder. */
   state: FoldState;
@@ -162,7 +162,13 @@ export interface RunDrive {
 }
 
 export function createRunDrive(deps: RunDriveDeps): RunDrive {
-  const [detached, setDetached] = createSignal(false);
+  const [detached, setDetachedSignal] = createSignal(false);
+  // Mirrors `detached` for `reattachRun`, which reads it as soon as the drive returns.
+  let isDetached = false;
+  const setDetached = (value: boolean): void => {
+    isDetached = value;
+    setDetachedSignal(value);
+  };
   const [reattaching, setReattaching] = createSignal(false);
   let controller: AbortController | null = null;
   // Bumped whenever a drive is superseded (a reattach aborts the prior reader, or a
@@ -214,9 +220,7 @@ export function createRunDrive(deps: RunDriveDeps): RunDrive {
     let detachedNow = false;
     const gate = createReplayGate(replayThrough, (events) => {
       if (myGen !== driveGen) return;
-      batch(() => {
-        for (const ev of events) deps.foldEvent(assistantId, ev, myGen);
-      });
+      for (const ev of events) deps.foldEvent(assistantId, ev, myGen);
       // A reattach's "RESYNCING…" badge drops once what it caught up on is on screen,
       // not when the backlog starts arriving.
       if (!shown) {
@@ -285,6 +289,8 @@ export function createRunDrive(deps: RunDriveDeps): RunDrive {
           m.detached = false; // the turn is genuinely over — clear any stale banner
           m.queued = false; // defensive: covers a resolve with no frames ever folded
         });
+        // Commits the last chunk's signal writes (the title) before they are read below.
+        flush();
         // Read before any await: by the time the transcript is reseated the backend may
         // have emptied the queue into the turn this has to go looking for.
         const due = deps.deliveryDue();
@@ -372,7 +378,9 @@ export function createRunDrive(deps: RunDriveDeps): RunDrive {
         runId,
         createdAt: new Date().toISOString(),
       };
-      deps.setMessages(produce((m) => m.splice(at, 0, assistantMsg)));
+      deps.setMessages((m) => {
+        m.splice(at, 0, assistantMsg);
+      });
     } else if (assistantId) {
       deps.patchById(assistantId, (m) => {
         m.streaming = true;
@@ -402,7 +410,7 @@ export function createRunDrive(deps: RunDriveDeps): RunDrive {
     // from the (possibly reply-less) persisted detail here would discard the
     // re-attach affordance for no reason; leave the seed detached and let the
     // operator/resume retry.
-    if (!detached() && seeded && deps.state.maxFoldedSeq === opts.fromSeq)
+    if (!isDetached && seeded && deps.state.maxFoldedSeq === opts.fromSeq)
       await deps.recoverLostRun();
   }
 

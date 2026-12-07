@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createStore } from "solid-js/store";
+import { createStore } from "solid-js";
 import type { RunEvent } from "~/lib/stream";
 import { toMessage } from "../data/messages";
 import type { ChatMessage, ToolBlock, ToolInvocation } from "../model";

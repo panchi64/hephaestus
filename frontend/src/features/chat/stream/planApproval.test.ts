@@ -41,7 +41,7 @@ function harness() {
   const fold = createFolder({
     state,
     patchById: (_id, _mutate) => {},
-    setMessages: (() => {}) as never,
+    setMessages: () => {},
     setSnapshots: () => {},
     setTasks: (items) => {
       tasks = items;

@@ -4,7 +4,6 @@
  * into it, and `conversation.compacted` (or `compaction.failed`) takes it back out.
  */
 
-import { produce } from "solid-js/store";
 import type { RunEvent } from "~/lib/stream";
 import { toast } from "~/ui";
 import { requestFoldAnchor } from "../../foldAnchor";
@@ -27,7 +26,7 @@ export const FOLD_RUN_KIND = "compaction";
 
 /** Remove every fold still in flight — the live turns `compaction.started` seated.
  *  Both of the frames that end one (its own settle, and the run's terminal) do this. */
-export function dropLiveFolds(list: ChatMessage[]): void {
+export function dropLiveFolds(list: ChatMessage[]): undefined {
   for (let i = list.length - 1; i >= 0; i -= 1)
     if (list[i].role === "compaction" && list[i].compaction) list.splice(i, 1);
 }
@@ -62,39 +61,35 @@ export function foldCompaction(ev: RunEvent, c: FoldContext): boolean {
           tokensEstimate: ev.tokens_estimate,
         },
       };
-      setMessages(
-        produce((list) => {
-          if (list.some((m) => m.id === live.id)) return;
-          list.push(live);
-        }),
-      );
+      setMessages((list) => {
+        if (list.some((m) => m.id === live.id)) return;
+        list.push(live);
+      });
       return true;
     }
     case "compaction.delta":
       // The summary as the model writes it. Appended to the live turn only — it is the
       // model's working, not the checkpoint, and what the operator keeps is the parsed
       // summary the settle below seats in its place.
-      setMessages(
-        produce((list) => {
-          // The delta carries no id of its own, so the target is the fold still in
-          // flight — searched from the end, because a turn that folds twice has an
-          // older, settled one above it and the newest is always the one writing.
-          for (let i = list.length - 1; i >= 0; i -= 1) {
-            const live = list[i];
-            if (live.role !== "compaction" || !live.compaction) continue;
-            const before = ev.restart ? "" : (live.compaction.summary ?? "");
-            live.compaction.summary = before + ev.text;
-            return;
-          }
-        }),
-      );
+      setMessages((list) => {
+        // The delta carries no id of its own, so the target is the fold still in
+        // flight — searched from the end, because a turn that folds twice has an
+        // older, settled one above it and the newest is always the one writing.
+        for (let i = list.length - 1; i >= 0; i -= 1) {
+          const live = list[i];
+          if (live.role !== "compaction" || !live.compaction) continue;
+          const before = ev.restart ? "" : (live.compaction.summary ?? "");
+          live.compaction.summary = before + ev.text;
+          return;
+        }
+      });
       return true;
     case "compaction.failed":
       // The fold the opening frame announced is not going to land, so the live turn it
       // seated comes back out — an unsettled fold is not a fold, and the model's raw
       // working must not stay on screen as though it were the summary. The thread is
       // otherwise untouched.
-      setMessages(produce(dropLiveFolds));
+      setMessages(dropLiveFolds);
       if (announce)
         toast.error(
           ev.message ||
@@ -130,33 +125,31 @@ export function foldCompaction(ev: RunEvent, c: FoldContext): boolean {
       // and re-announce a fold that happened minutes ago.
       let inserted = false;
       let misplaced = false;
-      setMessages(
-        produce((list) => {
-          // The live turn goes, whether or not the settled one is seated below: it is
-          // the model's raw working and this frame carries the real thing. Dropped
-          // even on the idempotent path, since a replay re-opens it from the same
-          // `compaction.started` and nothing else would ever close it.
-          dropLiveFolds(list);
-          if (list.some((m) => m.id === divider.id)) return;
-          // The backend's boundary is authoritative; a null one is its own statement
-          // that the checkpoint follows everything. A boundary naming a turn this
-          // transcript does not hold is not a licence to guess — appended at the
-          // bottom the divider would claim to have folded turns it kept — so the
-          // thread is re-read instead (below).
-          if (!ev.after_message_id) {
-            list.push(divider);
-            inserted = true;
-            return;
-          }
-          const at = list.findIndex((m) => m.id === ev.after_message_id);
-          if (at < 0) {
-            misplaced = true;
-            return;
-          }
-          list.splice(at + 1, 0, divider);
+      setMessages((list) => {
+        // The live turn goes, whether or not the settled one is seated below: it is
+        // the model's raw working and this frame carries the real thing. Dropped
+        // even on the idempotent path, since a replay re-opens it from the same
+        // `compaction.started` and nothing else would ever close it.
+        dropLiveFolds(list);
+        if (list.some((m) => m.id === divider.id)) return;
+        // The backend's boundary is authoritative; a null one is its own statement
+        // that the checkpoint follows everything. A boundary naming a turn this
+        // transcript does not hold is not a licence to guess — appended at the
+        // bottom the divider would claim to have folded turns it kept — so the
+        // thread is re-read instead (below).
+        if (!ev.after_message_id) {
+          list.push(divider);
           inserted = true;
-        }),
-      );
+          return;
+        }
+        const at = list.findIndex((m) => m.id === ev.after_message_id);
+        if (at < 0) {
+          misplaced = true;
+          return;
+        }
+        list.splice(at + 1, 0, divider);
+        inserted = true;
+      });
       if (misplaced && !c.refetchedFor.has(divider.id)) {
         c.refetchedFor.add(divider.id);
         deps.onFoldMisplaced?.();

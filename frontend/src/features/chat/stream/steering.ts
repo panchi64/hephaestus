@@ -40,6 +40,8 @@ export interface SteeringDeps {
 
 export interface SteeringOps {
   inbox: Accessor<InboxState>;
+  /** The inbox as of the last write, flushed or not. Not reactive. */
+  currentInbox: () => InboxState;
   setInbox: (next: InboxState) => void;
   /** Read the inbox again. Needed whenever messages may have queued without an event:
    *  on load, after a send, when a run ends, after a resume. */
@@ -65,7 +67,14 @@ export interface SteeringOps {
 }
 
 export function createSteeringOps(deps: SteeringDeps): SteeringOps {
-  const [inbox, setInbox] = createSignal<InboxState>(emptyInbox);
+  const [inbox, setInboxSignal] = createSignal<InboxState>(emptyInbox);
+  // The signal's reads lag its writes until the next flush; this is the value as of the
+  // last write, for code that reads right after writing (the fold, within one chunk).
+  let current: InboxState = emptyInbox;
+  const setInbox = (next: InboxState): void => {
+    current = next;
+    setInboxSignal(next);
+  };
   const [undeliveredDraft, setUndeliveredDraft] = createSignal<string | null>(
     null,
   );
@@ -115,7 +124,7 @@ export function createSteeringOps(deps: SteeringDeps): SteeringOps {
     if (id === null) return;
     try {
       await api.del(`/conversations/${id}/inbox/${messageId}`);
-      setInbox(removeItem(inbox(), messageId));
+      setInbox(removeItem(current, messageId));
       if (id === deps.conversationId()) deps.afterRelease(false);
     } catch (err) {
       if (isApiError(err) && err.status === 404) {
@@ -135,7 +144,7 @@ export function createSteeringOps(deps: SteeringDeps): SteeringOps {
     if (id === null) return;
     try {
       await api.patch(`/conversations/${id}/inbox/${messageId}`, { text });
-      setInbox(editItem(inbox(), messageId, text));
+      setInbox(editItem(current, messageId, text));
     } catch (err) {
       if (isApiError(err) && err.status === 404) {
         tooLate("edit");
@@ -167,7 +176,7 @@ export function createSteeringOps(deps: SteeringDeps): SteeringOps {
     try {
       await api.post(`/conversations/${id}/inbox/${messageId}/hold`, { held });
       if (id === deps.conversationId()) {
-        setInbox(holdItem(inbox(), messageId, held));
+        setInbox(holdItem(current, messageId, held));
         if (!held) deps.afterRelease(false);
       }
     } catch (err) {
@@ -198,6 +207,7 @@ export function createSteeringOps(deps: SteeringDeps): SteeringOps {
 
   return {
     inbox,
+    currentInbox: () => current,
     setInbox,
     refresh,
     settle,

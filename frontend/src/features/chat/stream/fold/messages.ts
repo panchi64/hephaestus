@@ -6,7 +6,6 @@
  * `message.injected` does, because from there the message is part of the turn.
  */
 
-import { produce } from "solid-js/store";
 import type { RunEvent } from "~/lib/stream";
 import { foldInboxEvent, type InboxItem } from "../../inbox";
 import type { ChatMessage } from "../../model";
@@ -57,33 +56,31 @@ export function foldMessages(ev: RunEvent, c: FoldContext): boolean {
       // Split the assistant flow around the message, mirroring how the backend
       // persists the steered turn (…assistant segment, user message, next assistant
       // segment…) so the live transcript and a reload agree.
-      setMessages(
-        produce((list) => {
-          const target = list.find((m) => m.id === assistantId);
-          const targetIsFresh =
-            target && !target.blocks?.length && !target.content;
-          if (targetIsFresh && list[list.length - 1] === target) {
-            // A batch of injections at one boundary shares one fresh segment:
-            // slot this message before the placeholder a prior injection opened.
-            list.splice(list.length - 1, 0, bubble);
-          } else {
-            if (target) target.streaming = false;
-            list.push(bubble);
-            const fresh: ChatMessage = {
-              id: nextId("a"),
-              role: "assistant",
-              model: target?.model,
-              content: "",
-              blocks: [],
-              streaming: true,
-              runId: state.activeRunId ?? undefined,
-              createdAt: new Date().toISOString(),
-            };
-            list.push(fresh);
-            state.foldTarget = fresh.id;
-          }
-        }),
-      );
+      setMessages((list) => {
+        const target = list.find((m) => m.id === assistantId);
+        const targetIsFresh =
+          target && !target.blocks?.length && !target.content;
+        if (targetIsFresh && list[list.length - 1] === target) {
+          // A batch of injections at one boundary shares one fresh segment:
+          // slot this message before the placeholder a prior injection opened.
+          list.splice(list.length - 1, 0, bubble);
+        } else {
+          if (target) target.streaming = false;
+          list.push(bubble);
+          const fresh: ChatMessage = {
+            id: nextId("a"),
+            role: "assistant",
+            model: target?.model,
+            content: "",
+            blocks: [],
+            streaming: true,
+            runId: state.activeRunId ?? undefined,
+            createdAt: new Date().toISOString(),
+          };
+          list.push(fresh);
+          state.foldTarget = fresh.id;
+        }
+      });
       return true;
     }
     default:

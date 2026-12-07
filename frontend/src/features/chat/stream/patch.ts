@@ -2,7 +2,7 @@
  * The small mutations the fold performs on one assistant message.
  *
  * Every one of these takes a message and edits it in place — they are meant to be called
- * from inside a Solid `produce`, where the draft is already a mutable proxy. Keeping them
+ * from inside a store setter's draft updater, where the draft is mutable. Keeping them
  * out of the fold's switch is what stops that switch from being an argument about *how* a
  * block is found or created while it is trying to say *which* block an event belongs to.
  *
@@ -11,7 +11,7 @@
  * counter is the only way to be sure of that.
  */
 
-import { produce, type SetStoreFunction } from "solid-js/store";
+import { createStore, flush, reconcile } from "solid-js";
 import { isAnswered } from "../model";
 import type {
   ChatMessage,
@@ -20,8 +20,29 @@ import type {
   ToolInvocation,
 } from "../model";
 import { findToolCall } from "../toolTree";
+import type { TranscriptSetter } from "./branching";
 
 let counter = 0;
+
+/** A transcript store with two setters. `setMessages` flushes after every write: the
+ *  fold reads the transcript right after writing it, within one event and across the
+ *  events of one chunk. `setMessagesUnflushed` is for an effect callback, where a flush
+ *  is not allowed; nothing may read the transcript back in the same callback. */
+export function createTranscript(): {
+  messages: ChatMessage[];
+  setMessages: TranscriptSetter;
+  setMessagesUnflushed: TranscriptSetter;
+} {
+  const [messages, setMessagesUnflushed] = createStore<ChatMessage[]>([]);
+  return {
+    messages,
+    setMessages: (update) => {
+      setMessagesUnflushed(update);
+      flush();
+    },
+    setMessagesUnflushed,
+  };
+}
 
 /** Edit one message of a transcript in place, found by id. */
 export type PatchById = (id: string, fn: (m: ChatMessage) => void) => void;
@@ -43,7 +64,7 @@ export type PatchById = (id: string, fn: (m: ChatMessage) => void) => void;
  */
 export function createPatchById(
   messages: ChatMessage[],
-  setMessages: SetStoreFunction<ChatMessage[]>,
+  setMessages: TranscriptSetter,
 ): PatchById {
   let hint = -1;
   return (id, fn) => {
@@ -53,9 +74,19 @@ export function createPatchById(
         : messages.findIndex((m) => m.id === id);
     if (i < 0) return;
     hint = i;
-    setMessages(produce((m) => fn(m[i])));
+    setMessages((m) => {
+      fn(m[i]);
+    });
   };
 }
+
+/** Reconcile the transcript to `next` keyed by id, so a message whose id stays keeps
+ *  its identity and its rendered row. */
+export const reconcileTranscript =
+  (next: ChatMessage[]) =>
+  (draft: ChatMessage[]): undefined => {
+    reconcile(next, "id")(draft);
+  };
 
 /** A client-minted id for something the stream produced but the backend hasn't named
  *  yet — a live block, or an assistant bubble a `message.injected` boundary opened. */

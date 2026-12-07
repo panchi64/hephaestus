@@ -11,8 +11,7 @@
  * cancels a run; a run this client is not driving reaches the backend's 409.
  */
 
-import { reconcile, type SetStoreFunction } from "solid-js/store";
-import { type Setter } from "solid-js";
+import type { Setter } from "solid-js";
 import { api, isApiError } from "~/lib/api";
 import { createInFlight } from "~/lib/inFlight";
 import { effectiveSelection, type ModelSelection } from "~/lib/stores/models";
@@ -27,12 +26,18 @@ import {
   type RestoreChoice,
   type RestoreFiles,
 } from "../rewindRestore";
-import { nextId } from "./patch";
+import { nextId, reconcileTranscript } from "./patch";
+
+/** Writes the transcript through a draft. Returning undefined keeps an updater from
+ *  replacing the whole array by returning a value by accident. */
+export type TranscriptSetter = (
+  update: (draft: ChatMessage[]) => undefined,
+) => void;
 
 /** The store slots a conversation detail reseats — the active path, the window
  *  reading that moved with it, and the conversation-scoped snapshot history. */
 export interface TranscriptStore {
-  setMessages: SetStoreFunction<ChatMessage[]>;
+  setMessages: TranscriptSetter;
   setUsage: Setter<ContextUsage | null>;
   setSnapshots: Setter<ViewSnapshotRef[]>;
 }
@@ -42,7 +47,7 @@ export function reseatFromDetail(
   store: TranscriptStore,
   detail: ConversationDetailDTO,
 ): void {
-  store.setMessages(reconcile(detail.messages.map(toMessage)));
+  store.setMessages(reconcileTranscript(detail.messages.map(toMessage)));
   store.setUsage(detail.context);
   store.setSnapshots((detail.snapshots ?? []).map(toViewSnapshotRef));
 }
@@ -168,7 +173,9 @@ export function createBranchingOps(ctx: BranchingContext) {
         queued: true,
         createdAt: new Date().toISOString(),
       };
-      ctx.setMessages(reconcile([...ctx.messages.slice(0, i), reset]));
+      ctx.setMessages(
+        reconcileTranscript([...ctx.messages.slice(0, i), reset]),
+      );
       await ctx.driveRun(created.run_id, messageId);
     } catch (err) {
       if (surfaceBusy(err)) return;
@@ -226,7 +233,11 @@ export function createBranchingOps(ctx: BranchingContext) {
         createdAt: new Date().toISOString(),
       };
       ctx.setMessages(
-        reconcile([...ctx.messages.slice(0, j), editedUser, assistantMsg]),
+        reconcileTranscript([
+          ...ctx.messages.slice(0, j),
+          editedUser,
+          assistantMsg,
+        ]),
       );
       await ctx.driveRun(created.run_id, assistantId);
       return true;

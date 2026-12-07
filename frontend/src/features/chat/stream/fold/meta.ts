@@ -4,7 +4,6 @@
  * View's live head and versions, and the thread's name and links.
  */
 
-import { produce } from "solid-js/store";
 import type { RunEvent } from "~/lib/stream";
 import {
   toVersionChipBlock,
@@ -93,32 +92,28 @@ export function foldMeta(ev: RunEvent, c: FoldContext): boolean {
       // replaced or stopped server never lingers as a stale LIVE head once the
       // viewport aggregates view items across the whole transcript.
       const live = { url: ev.url, title: ev.title ?? undefined };
-      setMessages(
-        produce((list) => {
-          for (const m of list)
-            if (m.blocks)
-              m.blocks = m.blocks.filter((b) => b.kind !== "view_live");
-          const m = list.find((x) => x.id === assistantId);
-          if (m)
-            (m.blocks ?? (m.blocks = [])).push({
-              kind: "view_live",
-              id: nextId("view-live"),
-              live,
-            });
-        }),
-      );
+      setMessages((list) => {
+        for (const m of list)
+          if (m.blocks)
+            m.blocks = m.blocks.filter((b) => b.kind !== "view_live");
+        const m = list.find((x) => x.id === assistantId);
+        if (m)
+          (m.blocks ?? (m.blocks = [])).push({
+            kind: "view_live",
+            id: nextId("view-live"),
+            live,
+          });
+      });
       return true;
     }
     case "view.live.stopped":
       // The live head is conversation-scoped and close usually arrives a turn or
       // more after it started — drop it wherever it lives, not just on this run.
-      setMessages(
-        produce((list) => {
-          for (const m of list)
-            if (m.blocks)
-              m.blocks = m.blocks.filter((b) => b.kind !== "view_live");
-        }),
-      );
+      setMessages((list) => {
+        for (const m of list)
+          if (m.blocks)
+            m.blocks = m.blocks.filter((b) => b.kind !== "view_live");
+      });
       return true;
     case "view.snapshot": {
       // A version minted by `show`: append to the conversation-scoped version list
