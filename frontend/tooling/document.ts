@@ -1,10 +1,8 @@
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
-import { API_BASE_META, DEFAULT_API_BASE } from "../src/lib/config";
+import { API_BASE_META } from "../src/lib/config";
 import { NO_FLASH_SCRIPT } from "../src/ui/theme/no-flash";
-import { DOCUMENT } from "./paths";
-
-const API_BASE = process.env.PUBLIC_API_BASE ?? DEFAULT_API_BASE;
+import { API_BASE, DOCUMENT } from "./paths";
 
 // A framed preview or plugin window can't navigate itself to another site with what it
 // read in the URL: frame-src governs a frame's own navigations too. `blob:` is for HTML
@@ -19,13 +17,13 @@ const HTML = `<!doctype html>
     <meta http-equiv="content-security-policy" content="${FRAME_POLICY}" />
     <meta name="${API_BASE_META}" content="${API_BASE}" />
     <title>Hephaestus</title>
-    <link rel="icon" href="../public/favicon.ico" sizes="32x32" />
-    <link rel="icon" href="../public/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="../../public/favicon.ico" sizes="32x32" />
+    <link rel="icon" href="../../public/favicon.svg" type="image/svg+xml" />
     <script>${NO_FLASH_SCRIPT}</script>
   </head>
   <body>
     <div id="app"></div>
-    <script type="module" src="../src/entry-client.tsx"></script>
+    <script type="module" src="../../src/entry-client.tsx"></script>
   </body>
 </html>
 `;

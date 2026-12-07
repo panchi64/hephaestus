@@ -1,11 +1,21 @@
 import { join } from "node:path";
+import { DEFAULT_API_BASE } from "../src/lib/config";
 
 export const ROOT = join(import.meta.dir, "..");
 export const DIST = join(ROOT, "dist");
 export const PUBLIC = join(ROOT, "public");
 
-/** The generated page shell both the dev server and the build bundle from. */
-export const DOCUMENT = join(ROOT, ".build", "index.html");
+export const API_BASE = process.env.PUBLIC_API_BASE ?? DEFAULT_API_BASE;
+
+/** The generated page shell both the dev server and the build bundle from. It bakes in
+ *  the backend address, so each address gets its own file: a smoke run's dev server
+ *  must not repoint a running dev instance's page. */
+export const DOCUMENT = join(
+  ROOT,
+  ".build",
+  new URL(API_BASE).host.replace(":", "-"),
+  "index.html",
+);
 
 /** Bun does not bundle `new Worker(new URL(...))`, so each worker is addressed by a
  *  fixed URL that the dev server routes and the build emits. */
