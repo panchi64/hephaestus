@@ -83,16 +83,18 @@ export function createComposerMenuController(
   // Keep the cursor on a row that still exists. A query narrowing under the operator's
   // fingers otherwise leaves the selection pointing at a row that has been filtered
   // away, and Enter would insert nothing.
-  createEffect(() => {
-    const ids = rows().map((row) => row.id);
-    if (ids.length === 0) {
-      setActiveId(null);
-      return;
-    }
-    setActiveId((current) =>
-      current !== null && ids.includes(current) ? current : ids[0]!,
-    );
-  });
+  createEffect(
+    () => rows().map((row) => row.id),
+    (ids) => {
+      if (ids.length === 0) {
+        setActiveId(null);
+        return;
+      }
+      setActiveId((current) =>
+        current !== null && ids.includes(current) ? current : ids[0]!,
+      );
+    },
+  );
 
   const dismiss = (): void => {
     setToken(null);

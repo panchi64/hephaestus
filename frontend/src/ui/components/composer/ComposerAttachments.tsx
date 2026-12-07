@@ -1,4 +1,5 @@
-import { For, Show, type JSX } from "solid-js";
+import { For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../../cx";
 import { Icon } from "../../primitives/Icon";
 import { Text } from "../../primitives/Text";

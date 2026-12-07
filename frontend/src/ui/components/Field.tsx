@@ -1,4 +1,4 @@
-import { splitProps, type JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { Text, type TextTone } from "../primitives/Text";
 
@@ -15,27 +15,20 @@ export interface FieldProps {
 
 /** Label + value atom — the system's smallest unit (§6.1). */
 export function Field(props: FieldProps): JSX.Element {
-  const [local] = splitProps(props, [
-    "label",
-    "value",
-    "orientation",
-    "tone",
-    "class",
-  ]);
-  const isRow = () => local.orientation === "row";
+  const isRow = () => props.orientation === "row";
   return (
     <div
       class={cx(
         "flex gap-1",
         isRow() ? "flex-row items-baseline justify-between" : "flex-col",
-        local.class,
+        props.class,
       )}
     >
       <Text variant="label" tone="dim">
-        {local.label}
+        {props.label}
       </Text>
-      <Text variant="body" tone={local.tone ?? "bright"}>
-        {local.value}
+      <Text variant="body" tone={props.tone ?? "bright"}>
+        {props.value}
       </Text>
     </div>
   );

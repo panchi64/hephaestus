@@ -1,4 +1,5 @@
-import { Show, children, type JSX } from "solid-js";
+import { Show, children } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Icon } from "../../primitives/Icon";
 import { ACTION_TONES, type ActionTone } from "../ActionFrame";
 import { SEND_CHORD } from "./sendChord";

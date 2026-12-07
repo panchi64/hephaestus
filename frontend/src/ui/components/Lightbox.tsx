@@ -1,5 +1,5 @@
-import { createEffect, onCleanup, Show, splitProps, type JSX } from "solid-js";
-import { Portal } from "solid-js/web";
+import { createEffect, Show } from "solid-js";
+import { Portal, type JSX } from "@solidjs/web";
 import { bytes, pad } from "~/lib/format";
 import { Text } from "../primitives/Text";
 import { Icon } from "../primitives/Icon";
@@ -38,16 +38,8 @@ export interface LightboxProps {
  * close / prev / next controls.
  */
 export function Lightbox(props: LightboxProps): JSX.Element {
-  const [local] = splitProps(props, [
-    "items",
-    "index",
-    "open",
-    "onClose",
-    "onNavigate",
-  ]);
-
-  const total = (): number => local.items.length;
-  const active = (): LightboxItem | undefined => local.items[local.index];
+  const total = (): number => props.items.length;
+  const active = (): LightboxItem | undefined => props.items[props.index];
   const dims = (): string | undefined => {
     const a = active();
     return a?.width && a?.height ? `${a.width} × ${a.height}` : undefined;
@@ -61,25 +53,28 @@ export function Lightbox(props: LightboxProps): JSX.Element {
   const go = (delta: number): void => {
     const t = total();
     if (t <= 1) return;
-    local.onNavigate((local.index + delta + t) % t);
+    props.onNavigate((props.index + delta + t) % t);
   };
   const prev = (): void => go(-1);
   const next = (): void => go(1);
 
   // Keyboard maps to the on-screen controls while open; torn down on close/cleanup.
-  createEffect(() => {
-    if (!local.open) return;
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") local.onClose();
-      else if (e.key === "ArrowLeft") prev();
-      else if (e.key === "ArrowRight") next();
-    };
-    window.addEventListener("keydown", onKey);
-    onCleanup(() => window.removeEventListener("keydown", onKey));
-  });
+  createEffect(
+    () => props.open,
+    (open) => {
+      if (!open) return;
+      const onKey = (e: KeyboardEvent): void => {
+        if (e.key === "Escape") props.onClose();
+        else if (e.key === "ArrowLeft") prev();
+        else if (e.key === "ArrowRight") next();
+      };
+      window.addEventListener("keydown", onKey);
+      return () => window.removeEventListener("keydown", onKey);
+    },
+  );
 
   return (
-    <Show when={local.open}>
+    <Show when={props.open}>
       <Portal>
         <div
           role="dialog"
@@ -93,11 +88,11 @@ export function Lightbox(props: LightboxProps): JSX.Element {
               </Text>
               <div class="flex items-center gap-4">
                 <Text variant="micro" tone="dim">
-                  {pad(local.index + 1, 2)} / {pad(total(), 2)}
+                  {pad(props.index + 1, 2)} / {pad(total(), 2)}
                 </Text>
                 <button
                   type="button"
-                  onClick={() => local.onClose()}
+                  onClick={() => props.onClose()}
                   aria-label="Close"
                   class="text-dim transition-colors hover:text-bright"
                 >

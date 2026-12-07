@@ -6,8 +6,8 @@ import {
   createSignal,
   createUniqueId,
   onCleanup,
-  type JSX,
 } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { Text } from "../primitives/Text";
 import { Icon } from "../primitives/Icon";
@@ -117,20 +117,24 @@ export function Combobox(props: ComboboxProps): JSX.Element {
   // A new query re-ranks the list, so the cursor goes back to its top — that is the
   // row Enter picked before the arrows existed, and still the one it picks untouched.
   // On open with no query it starts on the current value instead.
-  createEffect(() => {
-    const q = query();
-    const rows = flat();
-    const current = q ? -1 : rows.findIndex((o) => o.value === props.value);
-    setActive(current >= 0 ? current : rows.length ? 0 : -1);
-  });
+  createEffect(
+    () => ({ q: query(), rows: flat(), value: props.value }),
+    ({ q, rows, value }) => {
+      const current = q ? -1 : rows.findIndex((o) => o.value === value);
+      setActive(current >= 0 ? current : rows.length ? 0 : -1);
+    },
+  );
 
-  createEffect(() => {
-    const value = activeValue();
-    if (value !== undefined)
-      document
-        .getElementById(optionId(value))
-        ?.scrollIntoView({ block: "nearest" });
-  });
+  createEffect(
+    () => {
+      const value = activeValue();
+      return value === undefined ? undefined : optionId(value);
+    },
+    (id) => {
+      if (id !== undefined)
+        document.getElementById(id)?.scrollIntoView({ block: "nearest" });
+    },
+  );
 
   /** Arrows, Home/End and Enter over the filtered rows. Returns whether it consumed
    *  the key. Escape is `Popover`'s. */
@@ -166,7 +170,7 @@ export function Combobox(props: ComboboxProps): JSX.Element {
           type="button"
           aria-label={props["aria-label"]}
           aria-haspopup="listbox"
-          aria-expanded={open()}
+          aria-expanded={open() ? "true" : "false"}
           aria-activedescendant={
             open() && !searchable() && activeValue() !== undefined
               ? optionId(activeValue()!)
@@ -293,8 +297,10 @@ export function Combobox(props: ComboboxProps): JSX.Element {
                             type="button"
                             id={optionId(opt.value)}
                             role="option"
-                            tabIndex={-1}
-                            aria-selected={opt.value === props.value}
+                            tabindex={-1}
+                            aria-selected={
+                              opt.value === props.value ? "true" : "false"
+                            }
                             onClick={() => pick(opt.value)}
                             onMouseEnter={() =>
                               setActive(indexOf().get(opt.value) ?? -1)

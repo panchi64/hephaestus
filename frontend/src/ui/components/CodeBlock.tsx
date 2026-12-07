@@ -1,4 +1,5 @@
-import { createMemo, For, Show, type JSX } from "solid-js";
+import { createMemo, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { highlightCode, splitHighlightedLines } from "./codeHighlight";
 import { fontStepSize } from "./fontScale";

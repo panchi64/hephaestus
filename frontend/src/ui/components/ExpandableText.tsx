@@ -1,4 +1,5 @@
-import { Show, createSignal, splitProps, type JSX } from "solid-js";
+import { Show, createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { clipText } from "./clipText";
 import { Text, type TextTone, type TextVariant } from "../primitives/Text";
@@ -19,23 +20,16 @@ export interface ExpandableTextProps {
  * For very large content prefer a Drawer/Modal; this is for a sentence or two.
  */
 export function ExpandableText(props: ExpandableTextProps): JSX.Element {
-  const [local] = splitProps(props, [
-    "text",
-    "limit",
-    "variant",
-    "tone",
-    "class",
-  ]);
   const [open, setOpen] = createSignal(false);
-  const limit = () => local.limit ?? 160;
-  const truncatable = () => local.text.length > limit();
-  const shown = () => (open() ? local.text : clipText(local.text, limit()));
+  const limit = () => props.limit ?? 160;
+  const truncatable = () => props.text.length > limit();
+  const shown = () => (open() ? props.text : clipText(props.text, limit()));
 
   return (
     <Text
-      variant={local.variant ?? "body"}
-      tone={local.tone}
-      class={cx("whitespace-pre-wrap break-words", local.class)}
+      variant={props.variant ?? "body"}
+      tone={props.tone}
+      class={cx("whitespace-pre-wrap break-words", props.class)}
     >
       {shown()}
       <Show when={truncatable()}>

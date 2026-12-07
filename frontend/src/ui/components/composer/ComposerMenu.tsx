@@ -1,4 +1,5 @@
-import { For, Show, type JSX } from "solid-js";
+import { For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../../cx";
 import { Text } from "../../primitives/Text";
 import { ListGroupHeader } from "../ListGroupHeader";
@@ -113,7 +114,9 @@ export function ComposerMenu(props: ComposerMenuProps): JSX.Element {
                       <div
                         id={item.id}
                         role="option"
-                        aria-selected={item.id === props.activeId}
+                        aria-selected={
+                          item.id === props.activeId ? "true" : "false"
+                        }
                         // `onMouseDown` with the default prevented, never `onClick`:
                         // a click would blur the textarea first, and a blur is what
                         // dismisses the menu — so the row would be gone before its own

@@ -1,4 +1,4 @@
-import { createEffect, onCleanup, onMount } from "solid-js";
+import { createEffect, onSettled } from "solid-js";
 
 export interface AutosizeOptions {
   /** The most lines the field grows to before it scrolls. */
@@ -52,19 +52,23 @@ export function useAutosize(
       const el = field();
       if (el) el.style.maxHeight = `${bounds(el).max}px`;
     };
-    onMount(() => {
+    onSettled(() => {
       const el = field();
       if (!el) return;
       el.style.setProperty("field-sizing", "content");
       el.style.overflowY = "auto";
       cap();
       window.addEventListener("resize", cap);
-      onCleanup(() => window.removeEventListener("resize", cap));
       // A line-height or padding change resizes the field; the cap follows it.
-      if (typeof ResizeObserver === "undefined") return;
-      const observer = new ResizeObserver(cap);
-      observer.observe(el);
-      onCleanup(() => observer.disconnect());
+      const observer =
+        typeof ResizeObserver === "undefined"
+          ? undefined
+          : new ResizeObserver(cap);
+      observer?.observe(el);
+      return () => {
+        window.removeEventListener("resize", cap);
+        observer?.disconnect();
+      };
     });
     return;
   }
@@ -80,23 +84,29 @@ export function useAutosize(
     el.style.height = `${Math.min(fit, max)}px`;
     el.style.overflowY = fit > max ? "auto" : "hidden";
   };
-  createEffect(() => {
-    value();
-    queueMicrotask(autosize);
-  });
-  onMount(() => {
+  createEffect(
+    () => value(),
+    () => {
+      queueMicrotask(autosize);
+    },
+  );
+  onSettled(() => {
     window.addEventListener("resize", autosize);
-    onCleanup(() => window.removeEventListener("resize", autosize));
     const el = field();
-    if (!el || typeof ResizeObserver === "undefined") return;
-    // Width only: the height is ours to set, and reacting to it would loop.
-    let width = el.clientWidth;
-    const observer = new ResizeObserver(() => {
-      if (el.clientWidth === width) return;
-      width = el.clientWidth;
-      autosize();
-    });
-    observer.observe(el);
-    onCleanup(() => observer.disconnect());
+    let observer: ResizeObserver | undefined;
+    if (el && typeof ResizeObserver !== "undefined") {
+      // Width only: the height is ours to set, and reacting to it would loop.
+      let width = el.clientWidth;
+      observer = new ResizeObserver(() => {
+        if (el.clientWidth === width) return;
+        width = el.clientWidth;
+        autosize();
+      });
+      observer.observe(el);
+    }
+    return () => {
+      window.removeEventListener("resize", autosize);
+      observer?.disconnect();
+    };
   });
 }

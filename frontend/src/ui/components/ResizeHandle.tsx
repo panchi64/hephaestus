@@ -1,4 +1,4 @@
-import { type JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 
 /** Which way the splitter's own hairline runs — not which way it drags.

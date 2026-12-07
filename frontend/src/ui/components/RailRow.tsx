@@ -1,4 +1,5 @@
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { Icon } from "../primitives/Icon";
 import type { ActionTone } from "./ActionFrame";
@@ -71,7 +72,7 @@ export function RailRow(props: RailRowProps): JSX.Element {
         {(fold) => (
           <button
             type="button"
-            aria-expanded={fold().open}
+            aria-expanded={fold().open ? "true" : "false"}
             aria-label={fold().label}
             class="heph-rail-fold"
             onClick={(e) => {

@@ -1,4 +1,5 @@
-import { Show, children, createSignal, type JSX } from "solid-js";
+import { Show, children, createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { Text } from "../primitives/Text";
 import { Icon } from "../primitives/Icon";
@@ -128,7 +129,7 @@ export function Disclosure(props: DisclosureProps): JSX.Element {
       <div class={cx("group flex items-center", props.rowClass)}>
         <button
           type="button"
-          aria-expanded={isOpen()}
+          aria-expanded={isOpen() ? "true" : "false"}
           onClick={(e) => {
             // Trigger clicks stop here: a disclosure nested inside its own clickable
             // wrapper would otherwise toggle twice and appear inert.
@@ -189,7 +190,7 @@ export function DisclosureToggle(props: DisclosureToggleProps): JSX.Element {
   return (
     <button
       type="button"
-      aria-expanded={props.open}
+      aria-expanded={props.open ? "true" : "false"}
       aria-label={`${props.open ? "Collapse" : "Expand"} ${props.label}`}
       onClick={() => props.onToggle()}
       class={cx(

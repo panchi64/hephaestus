@@ -1,4 +1,4 @@
-import { splitProps, type JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import type { TextTone } from "../primitives/Text";
 
@@ -51,18 +51,9 @@ const arcStroke: Record<NonNullable<ProgressRingProps["tone"]>, string> = {
  *  3 o'clock (the SVG default) makes a quarter-full ring look like it is pointing
  *  somewhere rather than measuring something. */
 export function ProgressRing(props: ProgressRingProps): JSX.Element {
-  const [local] = splitProps(props, [
-    "value",
-    "tone",
-    "trackTone",
-    "size",
-    "thickness",
-    "label",
-    "class",
-  ]);
-  const size = () => local.size ?? 16;
-  const thickness = () => local.thickness ?? 2;
-  const clamped = () => Math.max(0, Math.min(100, local.value));
+  const size = () => props.size ?? 16;
+  const thickness = () => props.thickness ?? 2;
+  const clamped = () => Math.max(0, Math.min(100, props.value));
   // Inset by half the stroke so the ring's outer edge is the box, not its centreline —
   // otherwise the stroke is clipped by the viewBox at every thickness.
   const radius = () => (size() - thickness()) / 2;
@@ -77,8 +68,8 @@ export function ProgressRing(props: ProgressRingProps): JSX.Element {
       aria-valuenow={Math.round(clamped())}
       aria-valuemin={0}
       aria-valuemax={100}
-      aria-label={local.label}
-      class={cx("shrink-0 -rotate-90", local.class)}
+      aria-label={props.label}
+      class={cx("shrink-0 -rotate-90", props.class)}
     >
       {/* The track is the unfilled remainder, so by default it is a rule and takes the
           rule colour — not a faded copy of the arc's tone, which would tint the empty
@@ -90,7 +81,7 @@ export function ProgressRing(props: ProgressRingProps): JSX.Element {
         r={radius()}
         fill="none"
         stroke-width={thickness()}
-        class={local.trackTone ? arcStroke[local.trackTone] : "stroke-line"}
+        class={props.trackTone ? arcStroke[props.trackTone] : "stroke-line"}
       />
       <circle
         cx={size() / 2}
@@ -103,7 +94,7 @@ export function ProgressRing(props: ProgressRingProps): JSX.Element {
         stroke-dashoffset={`${circumference() * (1 - clamped() / 100)}`}
         class={cx(
           "transition-[stroke-dashoffset]",
-          arcStroke[local.tone ?? "nominal"],
+          arcStroke[props.tone ?? "nominal"],
         )}
       />
     </svg>

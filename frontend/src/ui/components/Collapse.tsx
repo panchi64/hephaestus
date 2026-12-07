@@ -1,4 +1,5 @@
-import { Show, createEffect, createSignal, untrack, type JSX } from "solid-js";
+import { Show, createEffect, createSignal, untrack } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 
 export interface CollapseProps {
@@ -83,22 +84,26 @@ export function Collapse(props: CollapseProps): JSX.Element {
      does; closing drops it synchronously, before the height starts moving. */
   const [settled, setSettled] = createSignal(initialOpen);
   let host: HTMLDivElement | undefined;
-  createEffect(() => {
-    if (!props.open) {
-      setShown(false);
-      setSettled(false);
-      return;
-    }
-    setMounted(true);
-    if (untrack(shown)) return;
-    // The element is inserted synchronously by the update above; the microtask
-    // runs after that and before paint.
-    queueMicrotask(() => {
-      if (!host) return;
-      void host.offsetWidth;
-      setShown(true);
-    });
-  });
+  createEffect(
+    () => props.open,
+    (open, wasOpen) => {
+      if (!open) {
+        setShown(false);
+        setSettled(false);
+        return;
+      }
+      setMounted(true);
+      // Only a mount already open has no previous pass, and it is already shown.
+      if (wasOpen === undefined) return;
+      // The element is inserted synchronously by the update above; the microtask
+      // runs after that and before paint.
+      queueMicrotask(() => {
+        if (!host) return;
+        void host.offsetWidth;
+        setShown(true);
+      });
+    },
+  );
 
   return (
     <Show when={mounted()}>

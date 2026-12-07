@@ -1,4 +1,5 @@
-import { Show, splitProps, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { Text } from "../primitives/Text";
 import { Icon } from "../primitives/Icon";
@@ -18,38 +19,31 @@ export interface ErrorStateProps {
 /** Alert-toned failure placeholder with an optional retry — the error sibling
  *  to LoadingText / EmptyState (§6 states). Use for failed resources/actions. */
 export function ErrorState(props: ErrorStateProps): JSX.Element {
-  const [local] = splitProps(props, [
-    "message",
-    "hint",
-    "onRetry",
-    "retryLabel",
-    "class",
-  ]);
   return (
     <div
       class={cx(
         "flex flex-col items-center justify-center gap-2 px-4 py-8 text-center",
-        local.class,
+        props.class,
       )}
     >
       <Icon name="warning" size={24} class="text-alert" />
       <Text variant="label" tone="alert">
-        {local.message ?? "Something went wrong"}
+        {props.message ?? "Something went wrong"}
       </Text>
-      <Show when={local.hint}>
+      <Show when={props.hint}>
         <Text variant="caption" tone="dim">
-          {local.hint}
+          {props.hint}
         </Text>
       </Show>
-      <Show when={local.onRetry}>
+      <Show when={props.onRetry}>
         <Button
           variant="default"
           size="sm"
           leading="refresh"
           class="mt-2"
-          onClick={() => local.onRetry!()}
+          onClick={() => props.onRetry!()}
         >
-          {local.retryLabel ?? "Retry"}
+          {props.retryLabel ?? "Retry"}
         </Button>
       </Show>
     </div>

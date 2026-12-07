@@ -1,4 +1,5 @@
-import { For, Show, type JSX } from "solid-js";
+import { For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Text } from "../primitives/Text";
 import { Icon, type IconProps } from "../primitives/Icon";
 import { Frames } from "./Frames";
@@ -36,7 +37,7 @@ function Row(props: { item: MenuItem; close: () => void }): JSX.Element {
       type="button"
       role="menuitem"
       disabled={off()}
-      aria-busy={props.item.pending || undefined}
+      aria-busy={props.item.pending ? "true" : undefined}
       onClick={() => {
         // Close before acting: the action frequently removes the very row the
         // menu was opened from, and a dismissal issued after that is racing an

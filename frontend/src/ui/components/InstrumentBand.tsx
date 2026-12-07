@@ -1,4 +1,5 @@
-import { For, splitProps, type JSX } from "solid-js";
+import { For } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { Text, type TextTone } from "../primitives/Text";
 
@@ -20,15 +21,14 @@ export interface InstrumentBandProps {
  *  across cells, which is structural work nothing else does. Density stays
  *  aggressive here — space-2 padding only, square corners. */
 export function InstrumentBand(props: InstrumentBandProps): JSX.Element {
-  const [local] = splitProps(props, ["items", "class"]);
   return (
     <div
       class={cx(
         "flex flex-wrap items-stretch divide-x divide-line border border-line bg-surface",
-        local.class,
+        props.class,
       )}
     >
-      <For each={local.items}>
+      <For each={props.items}>
         {(cell) => (
           <div class="flex min-w-0 flex-col gap-0.5 px-2 py-2">
             <Text variant="meta" tone="dim">

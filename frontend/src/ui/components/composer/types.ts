@@ -1,4 +1,5 @@
-import type { Accessor, JSX } from "solid-js";
+import type { Accessor } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { ActionTone } from "../ActionFrame";
 import type { ComposerAttachment } from "../AttachmentChip";
 import type { ComposerMenuGroup, ComposerMenuItem } from "./ComposerMenu";

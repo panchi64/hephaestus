@@ -1,4 +1,4 @@
-import { type JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { AssetId } from "../assetIds";
 import { Text } from "../primitives/Text";
 import { ConstructionReveal } from "./ConstructionReveal";

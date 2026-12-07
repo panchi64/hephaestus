@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, onSettled } from "solid-js";
 
 export interface GatedMount {
   /** Whether to render at all. Stays true through the exit animation. */
@@ -44,24 +44,26 @@ export function useGatedMount(when: () => boolean | undefined): GatedMount {
   const gated = (): boolean => when() !== undefined;
   const open = (): boolean => when() ?? true;
 
-  const [mounted, setMounted] = createSignal(open());
-  const [ready, setReady] = createSignal(!untrack(gated));
+  const isGated = createMemo(gated);
+  // Raised by opening; only the exit's end lowers it.
+  const [mounted, setMounted] = createSignal<boolean>(
+    (prev) => open() || prev === true,
+  );
+  const [ready, setReady] = createSignal(() => !isGated());
   const closing = (): boolean => gated() && !open();
 
   let frame = 0;
-  const start = (): void => {
-    cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => setReady(true));
-    });
-  };
-
-  createEffect(() => {
-    if (!open()) return;
-    setMounted(true);
-    if (!untrack(ready)) start();
-  });
-  onCleanup(() => cancelAnimationFrame(frame));
+  createEffect(
+    () => open() && !ready(),
+    (waiting) => {
+      if (!waiting) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => setReady(true));
+      });
+    },
+  );
+  onSettled(() => () => cancelAnimationFrame(frame));
 
   return {
     mounted,

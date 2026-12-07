@@ -1,5 +1,5 @@
-import { Show, splitProps, type JSX } from "solid-js";
-import { Dynamic } from "solid-js/web";
+import { Show } from "solid-js";
+import { Dynamic, type JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { Text } from "../primitives/Text";
 import { Icon, type IconProps } from "../primitives/Icon";
@@ -40,122 +40,108 @@ export interface ListRowProps {
  *  comes from rhythm and the hover fill, not from a rule. Locked rows are dim
  *  with a lock glyph. */
 export function ListRow(props: ListRowProps): JSX.Element {
-  const [local] = splitProps(props, [
-    "label",
-    "leading",
-    "right",
-    "description",
-    "selected",
-    "selectable",
-    "id",
-    "locked",
-    "href",
-    "onClick",
-    "divided",
-    "variant",
-    "class",
-  ]);
-  const interactive = () => !local.locked && (local.href || local.onClick);
+  const interactive = () => !props.locked && (props.href || props.onClick);
   // The rail's footer destination: a 16px icon, the label, its meta, on a ruled row
   // whose selection is the raised fill plus a 2px bright inset edge (`.heph-rail-nav`).
   const navRow = (): JSX.Element => (
     <Dynamic
-      component={local.href ? "a" : local.onClick ? "button" : "div"}
-      id={local.id}
-      href={local.href}
-      onClick={local.onClick}
-      aria-current={local.selected && local.href ? "page" : undefined}
-      data-selected={local.selected ? "" : undefined}
-      class={cx("heph-rail-nav w-full text-left", local.class)}
+      component={props.href ? "a" : props.onClick ? "button" : "div"}
+      id={props.id}
+      href={props.href}
+      onClick={props.onClick}
+      aria-current={props.selected && props.href ? "page" : undefined}
+      data-selected={props.selected ? "" : undefined}
+      class={cx("heph-rail-nav w-full text-left", props.class)}
     >
-      <Show when={local.leading} fallback={<span />}>
-        <Icon name={local.leading!} size={16} />
+      <Show when={props.leading} fallback={<span />}>
+        <Icon name={props.leading!} size={16} />
       </Show>
       <Text
         variant="body"
-        tone={local.selected ? "bright" : "default"}
+        tone={props.selected ? "bright" : "default"}
         class="truncate"
       >
-        {local.label}
+        {props.label}
       </Text>
-      <span class="flex shrink-0 items-center gap-2">{local.right}</span>
+      <span class="flex shrink-0 items-center gap-2">{props.right}</span>
     </Dynamic>
   );
   // Selectable rows stay a <div> (with the matching semantics) so their `right`
   // slot can hold real interactive content — a Menu, a copy button — without
   // nesting a <button> inside a <button> (invalid HTML / hydration warnings).
   const tag = () =>
-    local.locked || local.selectable
+    props.locked || props.selectable
       ? "div"
-      : local.href
+      : props.href
         ? "a"
-        : local.onClick
+        : props.onClick
           ? "button"
           : "div";
   const row = (): JSX.Element => (
     <Dynamic
       component={tag()}
-      id={local.id}
-      href={!local.locked ? local.href : undefined}
-      onClick={!local.locked ? local.onClick : undefined}
-      role={local.selectable ? "button" : undefined}
-      aria-pressed={local.selectable ? local.selected || false : undefined}
-      tabindex={local.selectable && !local.locked ? 0 : undefined}
-      onKeyDown={
-        local.selectable && !local.locked
-          ? (e: KeyboardEvent & { currentTarget: HTMLElement }) => {
-              // Only the row itself toggles — keys aimed at a nested control
-              // in the `right` slot (Menu, copy button) must not double-fire.
-              if (e.target !== e.currentTarget) return;
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                local.onClick?.();
-              }
-            }
-          : undefined
+      id={props.id}
+      href={!props.locked ? props.href : undefined}
+      onClick={() => {
+        if (!props.locked) props.onClick?.();
+      }}
+      role={props.selectable ? "button" : undefined}
+      aria-pressed={
+        props.selectable ? (props.selected ? "true" : "false") : undefined
       }
-      aria-disabled={local.locked || undefined}
+      tabindex={props.selectable && !props.locked ? 0 : undefined}
+      onKeyDown={(e: KeyboardEvent & { currentTarget: HTMLElement }) => {
+        if (!props.selectable || props.locked) return;
+        // Only the row itself toggles — keys aimed at a nested control
+        // in the `right` slot (Menu, copy button) must not double-fire.
+        if (e.target !== e.currentTarget) return;
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          props.onClick?.();
+        }
+      }}
+      aria-disabled={props.locked ? "true" : undefined}
       class={cx(
         "flex w-full items-center justify-between gap-2 px-3 py-2 text-left transition-colors",
-        local.divided && "border-b border-line",
-        local.selected && "bg-raised",
-        local.selected && !local.selectable && "heph-selected-edge",
+        props.divided && "border-b border-line",
+        props.selected && "bg-raised",
+        props.selected && !props.selectable && "heph-selected-edge",
         interactive() && "hover:bg-raised",
-        local.selectable && !local.locked && "cursor-pointer",
-        local.locked && "cursor-not-allowed",
-        local.class,
+        props.selectable && !props.locked && "cursor-pointer",
+        props.locked && "cursor-not-allowed",
+        props.class,
       )}
     >
       <span class="flex min-w-0 items-center gap-2">
-        <Show when={local.selectable}>
+        <Show when={props.selectable}>
           <span
             class={cx(
               "flex size-4 shrink-0 items-center justify-center border transition-colors",
-              local.selected
+              props.selected
                 ? "border-bright text-bright"
                 : "border-line text-transparent",
             )}
             aria-hidden="true"
           >
-            <Show when={local.selected}>
+            <Show when={props.selected}>
               <Icon name="check" size={12} />
             </Show>
           </span>
         </Show>
-        <Show when={local.leading && !local.selectable}>
-          <Icon name={local.leading!} class="text-mark" />
+        <Show when={props.leading && !props.selectable}>
+          <Icon name={props.leading!} class="text-mark" />
         </Show>
         <span class="flex min-w-0 flex-col gap-1">
           <Text
             variant="label"
-            tone={local.locked ? "dim" : local.selected ? "bright" : "default"}
+            tone={props.locked ? "dim" : props.selected ? "bright" : "default"}
             class="truncate"
           >
-            {local.label}
+            {props.label}
           </Text>
-          <Show when={local.description}>
+          <Show when={props.description}>
             <Text variant="caption" tone="dim" class="truncate">
-              {local.description}
+              {props.description}
             </Text>
           </Show>
         </span>
@@ -169,18 +155,18 @@ export function ListRow(props: ListRowProps): JSX.Element {
           // default so a link row doesn't navigate out from under an open menu.
           if (!interactive()) return;
           e.stopPropagation();
-          if (local.href) e.preventDefault();
+          if (props.href) e.preventDefault();
         }}
       >
-        <Show when={local.right}>{local.right}</Show>
-        <Show when={local.locked}>
+        <Show when={props.right}>{props.right}</Show>
+        <Show when={props.locked}>
           <Icon name="lock" size={12} class="text-mark" />
         </Show>
       </span>
     </Dynamic>
   );
   return (
-    <Show when={local.variant === "nav"} fallback={row()}>
+    <Show when={props.variant === "nav"} fallback={row()}>
       {navRow()}
     </Show>
   );

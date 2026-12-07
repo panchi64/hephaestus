@@ -5,8 +5,8 @@ import {
   createMemo,
   createSignal,
   createUniqueId,
-  type JSX,
 } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { Text } from "../primitives/Text";
 import { Icon } from "../primitives/Icon";
@@ -25,7 +25,7 @@ export interface SelectOption {
 }
 
 function Swatch(props: { class: string }): JSX.Element {
-  return <span aria-hidden class={cx("size-2 shrink-0", props.class)} />;
+  return <span aria-hidden="true" class={cx("size-2 shrink-0", props.class)} />;
 }
 
 export interface SelectProps {
@@ -77,13 +77,15 @@ export function Select(props: SelectProps): JSX.Element {
     props.options.findIndex((o) => o.value === props.value);
 
   // Keep the active row in view as the arrows walk a list longer than the panel.
-  createEffect(() => {
-    const i = active();
-    if (i >= 0)
-      document
-        .getElementById(optionId(i))
-        ?.scrollIntoView({ block: "nearest" });
-  });
+  createEffect(
+    () => active(),
+    (i) => {
+      if (i >= 0)
+        document
+          .getElementById(optionId(i))
+          ?.scrollIntoView({ block: "nearest" });
+    },
+  );
 
   const onTriggerKey = (
     e: KeyboardEvent,
@@ -156,8 +158,8 @@ export function Select(props: SelectProps): JSX.Element {
             disabled={props.disabled}
             aria-label={props["aria-label"] ?? props.label}
             aria-haspopup="listbox"
-            aria-expanded={open()}
-            aria-invalid={props.invalid || undefined}
+            aria-expanded={open() ? "true" : "false"}
+            aria-invalid={props.invalid ? "true" : undefined}
             aria-activedescendant={
               open() && active() >= 0 ? optionId(active()) : undefined
             }
@@ -239,8 +241,10 @@ export function Select(props: SelectProps): JSX.Element {
                       type="button"
                       id={optionId(i())}
                       role="option"
-                      tabIndex={-1}
-                      aria-selected={opt.value === props.value}
+                      tabindex={-1}
+                      aria-selected={
+                        opt.value === props.value ? "true" : "false"
+                      }
                       onClick={() => pick(opt.value)}
                       onMouseEnter={() => setActive(i())}
                       class={cx(
@@ -274,8 +278,10 @@ export function Select(props: SelectProps): JSX.Element {
                       role="option"
                       // Not focusable: the trigger keeps focus and names this row
                       // through `aria-activedescendant`.
-                      tabIndex={-1}
-                      aria-selected={opt.value === props.value}
+                      tabindex={-1}
+                      aria-selected={
+                        opt.value === props.value ? "true" : "false"
+                      }
                       onClick={() => pick(opt.value)}
                       onMouseEnter={() => setActive(i())}
                       class={cx(

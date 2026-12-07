@@ -1,12 +1,5 @@
-import {
-  Show,
-  createEffect,
-  createSignal,
-  onCleanup,
-  onMount,
-  type JSX,
-} from "solid-js";
-import { Portal } from "solid-js/web";
+import { Show, createEffect, createSignal, onSettled } from "solid-js";
+import { Portal, type JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import {
   computePlacement,
@@ -153,7 +146,7 @@ export function FloatingPanel(props: FloatingPanelProps): JSX.Element {
     const anchor = props.anchor();
     if (!anchor) return;
     // Before the panel has rendered there is no height to flip on, so the first pass
-    // places it below and a second (from the panel's own onMount) corrects it.
+    // places it below and a second (from the panel's own onSettled) corrects it.
     //
     // The measurement has to be of the panel's **natural** height, which is why the
     // inline `max-height` comes off first. Measuring through it feeds the previous
@@ -185,38 +178,47 @@ export function FloatingPanel(props: FloatingPanelProps): JSX.Element {
     setPlacement((prev) => (samePlacement(prev, next) ? prev : next));
   };
 
-  createEffect(() => {
-    if (!props.open()) {
-      setPlacement(null);
-      return;
-    }
-    measure();
-    // Capture phase: a scroll inside the transcript doesn't bubble to window, and that
-    // is exactly the case the portal has to keep up with.
-    window.addEventListener("scroll", measure, true);
-    window.addEventListener("resize", measure);
-    onCleanup(() => {
-      window.removeEventListener("scroll", measure, true);
-      window.removeEventListener("resize", measure);
-    });
-  });
+  createEffect(
+    () => {
+      void [props.align, props.block, props.fit, props.prefer];
+      return props.open();
+    },
+    (open) => {
+      if (!open) {
+        setPlacement(null);
+        return;
+      }
+      measure();
+      // Capture phase: a scroll inside the transcript doesn't bubble to window, and that
+      // is exactly the case the portal has to keep up with.
+      window.addEventListener("scroll", measure, true);
+      window.addEventListener("resize", measure);
+      return () => {
+        window.removeEventListener("scroll", measure, true);
+        window.removeEventListener("resize", measure);
+      };
+    },
+  );
 
   // Escape closes while open (the backdrop handles outside clicks). Both are skipped
   // for a `passive` panel, whose caller owns dismissal — see the prop. Only the most
   // recently opened panel answers, so a select nested in a menu closes alone.
-  createEffect(() => {
-    if (!props.open() || props.passive) return;
-    const token = {};
-    escapeStack.push(token);
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && escapeStack.at(-1) === token) props.onClose();
-    };
-    document.addEventListener("keydown", onKey);
-    onCleanup(() => {
-      document.removeEventListener("keydown", onKey);
-      escapeStack.splice(escapeStack.indexOf(token), 1);
-    });
-  });
+  createEffect(
+    () => props.open() && !props.passive,
+    (listening) => {
+      if (!listening) return;
+      const token = {};
+      escapeStack.push(token);
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === "Escape" && escapeStack.at(-1) === token) props.onClose();
+      };
+      document.addEventListener("keydown", onKey);
+      return () => {
+        document.removeEventListener("keydown", onKey);
+        escapeStack.splice(escapeStack.indexOf(token), 1);
+      };
+    },
+  );
 
   return (
     <Show when={props.open()}>
@@ -257,11 +259,13 @@ export function Popover(props: PopoverProps): JSX.Element {
   // handler — the trigger is only one of the ways this opens, and a caller asking
   // "refresh when the panel appears" means whenever it appears.
   let wasOpen = false;
-  createEffect(() => {
-    const isOpen = open();
-    if (isOpen && !wasOpen) props.onOpen?.();
-    wasOpen = isOpen;
-  });
+  createEffect(
+    () => open(),
+    (isOpen) => {
+      if (isOpen && !wasOpen) props.onOpen?.();
+      wasOpen = isOpen;
+    },
+  );
 
   let triggerRef: HTMLDivElement | undefined;
 
@@ -289,7 +293,7 @@ export function Popover(props: PopoverProps): JSX.Element {
   );
 }
 
-/** Split out so `onMount` fires once the panel element exists — the first measure
+/** Split out so `onSettled` fires once the panel element exists — the first measure
  *  runs without a height (nothing is rendered yet) and this is what corrects it,
  *  before paint, so the panel never visibly jumps.
  *
@@ -305,7 +309,7 @@ function PopoverPanel(props: {
   children: JSX.Element;
 }): JSX.Element {
   let el: HTMLDivElement | undefined;
-  onMount(() => {
+  onSettled(() => {
     props.onMeasure();
     // Re-place on every size change the panel makes for itself. Observing the panel
     // rather than listening for a caller's "I grew" keeps the rule in one place: any
@@ -313,7 +317,7 @@ function PopoverPanel(props: {
     // know it.
     const ro = new ResizeObserver(() => props.onMeasure());
     if (el) ro.observe(el);
-    onCleanup(() => ro.disconnect());
+    return () => ro.disconnect();
   });
   return (
     <div

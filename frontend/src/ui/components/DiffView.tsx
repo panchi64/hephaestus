@@ -3,12 +3,11 @@ import {
   createSignal,
   For,
   Match,
-  onCleanup,
-  onMount,
+  onSettled,
   Show,
   Switch,
-  type JSX,
 } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { fontStepSize } from "./fontScale";
 
@@ -677,7 +676,7 @@ function HunksBody(props: {
                 <button
                   type="button"
                   onClick={() => toggle(hunk.key)}
-                  aria-expanded={!shut().has(hunk.key)}
+                  aria-expanded={shut().has(hunk.key) ? "false" : "true"}
                   class="col-span-2 sticky top-0 z-10 flex min-w-0 items-center gap-2 border-y border-line bg-surface px-3 py-1 text-left hover:bg-raised"
                 >
                   <span class="shrink-0 text-meta font-medium uppercase tracking-label text-dim">
@@ -738,14 +737,14 @@ export function DiffView(props: DiffViewProps): JSX.Element {
   let root: HTMLDivElement | undefined;
   const [width, setWidth] = createSignal(Infinity);
 
-  onMount(() => {
+  onSettled(() => {
     if (!root) return;
     const ro = new ResizeObserver((entries) => {
       const w = entries[0]?.contentRect.width;
       if (w !== undefined) setWidth(w);
     });
     ro.observe(root);
-    onCleanup(() => ro.disconnect());
+    return () => ro.disconnect();
   });
 
   const source = createMemo(() =>

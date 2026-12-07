@@ -1,4 +1,4 @@
-import { splitProps, type JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { Text, type TextTone, type TextVariant } from "../primitives/Text";
 import { met, parseInstant } from "~/lib/format";
@@ -38,15 +38,6 @@ const PLACEHOLDER = "--:--:--";
  *  run ended would be reporting the age of a record as though it were work in progress.
  */
 export function MetClock(props: MetClockProps): JSX.Element {
-  const [local] = splitProps(props, [
-    "startedAt",
-    "endedAt",
-    "variant",
-    "tone",
-    "prefix",
-    "class",
-  ]);
-
   // Subscribed unconditionally: a hook call behind a branch would unsubscribe and
   // re-subscribe as a run ends, and the ref-counted ticker would be torn down and
   // rebuilt under every other clock on the screen.
@@ -56,25 +47,25 @@ export function MetClock(props: MetClockProps): JSX.Element {
   // zone designator, and the bare parse reads those as local time — which on any host
   // west of Greenwich puts a just-started run in the future and pins its clock at zero.
   const started = (): number | null => {
-    if (!local.startedAt) return null;
-    const t = parseInstant(local.startedAt);
+    if (!props.startedAt) return null;
+    const t = parseInstant(props.startedAt);
     return Number.isNaN(t) ? null : t;
   };
 
   const elapsed = (): string => {
     const from = started();
     if (from === null) return PLACEHOLDER;
-    const ended = local.endedAt ? parseInstant(local.endedAt) : NaN;
+    const ended = props.endedAt ? parseInstant(props.endedAt) : NaN;
     return met((Number.isNaN(ended) ? now() : ended) - from);
   };
 
   return (
     <Text
-      variant={local.variant ?? "meta"}
-      tone={local.tone ?? "dim"}
-      class={cx("tabular-nums", local.class)}
+      variant={props.variant ?? "meta"}
+      tone={props.tone ?? "dim"}
+      class={cx("tabular-nums", props.class)}
     >
-      {local.prefix === false ? elapsed() : `T+ ${elapsed()}`}
+      {props.prefix === false ? elapsed() : `T+ ${elapsed()}`}
     </Text>
   );
 }

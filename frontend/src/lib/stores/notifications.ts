@@ -11,7 +11,7 @@
  * `startNotifications()` once the session is authenticated, `stopNotifications()` on
  * logout/lock (`~/app/AppShell.tsx`). A module-level singleton: one operator, one feed.
  */
-import { batch, createSignal } from "solid-js";
+import { createSignal } from "solid-js";
 import { api } from "~/lib/api";
 import {
   reinsertRows,
@@ -37,6 +37,11 @@ const PAGE_SIZE = 50;
 
 const [items, setItems] = createSignal<Notification[]>([]);
 const [unreadCount, setUnreadCount] = createSignal(0);
+// What `commit` last wrote. The signals answer reads with their committed value until the
+// next flush, so every read-modify-write here starts from these instead: two events
+// merged in one tick would otherwise both start from the same list and drop one.
+let held: Notification[] = [];
+let heldUnread = 0;
 const [connectionState, setConnectionState] = createSignal<
   NotificationStreamState | "idle"
 >("idle");
@@ -61,14 +66,17 @@ let buffered: NotificationStreamEvent[] = [];
 // newer one's state, even when its response lands in the same tick as the abort.
 let generation = 0;
 
-/** Write the list and the badge as one change. Read-on-view reacts to the list by marking
- *  the open thread's rows read; run between two separate writes, its decrement would be
- *  overwritten and leave an unread count with no unread row. */
+/** Write the list and the badge in one synchronous frame, so they land as one change.
+ *  Read-on-view reacts to the list by marking the open thread's rows read; run between
+ *  two separate changes, its decrement would be overwritten and leave an unread count
+ *  with no unread row. */
 function commit(next: Notification[], count?: (c: number) => number): void {
-  batch(() => {
-    setItems(next);
-    if (count) setUnreadCount(count);
-  });
+  held = next;
+  setItems(next);
+  if (count) {
+    heldUnread = count(heldUnread);
+    setUnreadCount(heldUnread);
+  }
 }
 
 /** Merge one notification by id, for `created` and `updated` alike. `unreadCount` moves
@@ -81,7 +89,7 @@ function upsert(
   notification: Notification,
   kind: "created" | "updated" = "created",
 ): void {
-  const { items: next, previous: was } = upsertOrdered(items(), notification);
+  const { items: next, previous: was } = upsertOrdered(held, notification);
   const arrivedUnread = !was && kind === "created" && !notification.readAt;
   const becameUnread = was?.readAt && !notification.readAt;
   const becameRead = was && !was.readAt && notification.readAt;
@@ -91,10 +99,7 @@ function upsert(
 }
 
 function applyDeleted(notification: Notification): void {
-  const { items: next, removed } = removeRows(
-    items(),
-    new Set([notification.id]),
-  );
+  const { items: next, removed } = removeRows(held, new Set([notification.id]));
   if (removed.length === 0) return;
   commit(next, removed[0].readAt ? undefined : (c) => Math.max(0, c - 1));
 }
@@ -184,7 +189,7 @@ export function stopNotifications(): void {
  *  it back would clobber the optimistic decrement of a `markRead` in flight. */
 export async function loadOlder(): Promise<void> {
   if (loadingOlder() || !hasOlder()) return;
-  const oldest = items()[items().length - 1];
+  const oldest = held[held.length - 1];
   if (!oldest) return;
   const gen = generation;
   setLoadingOlder(true);
@@ -194,8 +199,8 @@ export async function loadOlder(): Promise<void> {
       { signal: controller?.signal },
     );
     if (gen !== generation) return; // superseded — a newer session owns the store now
-    const held = new Set(items().map((n) => n.id));
-    commit([...items(), ...page.items.filter((n) => !held.has(n.id))]);
+    const ids = new Set(held.map((n) => n.id));
+    commit([...held, ...page.items.filter((n) => !ids.has(n.id))]);
     setHasOlder(page.items.length === PAGE_SIZE);
   } catch {
     /* best effort — the control stays offered, so a failed page is a retry away. */
@@ -209,7 +214,7 @@ export async function loadOlder(): Promise<void> {
  *  `created`, a page LOAD OLDER fetched) survive it. */
 function restoreUnread(flipped: readonly Notification[]): void {
   if (flipped.length === 0) return;
-  commit(restoreReadState(items(), flipped), (c) => c + flipped.length);
+  commit(restoreReadState(held, flipped), (c) => c + flipped.length);
 }
 
 /** Mark specific notifications read — optimistic, rolled back on failure. The backend's
@@ -218,7 +223,7 @@ export async function markRead(ids: string[]): Promise<void> {
   if (ids.length === 0) return;
   // The rows this call actually flipped — its undo list, and its share of the badge.
   const { items: next, before: flipped } = setReadState(
-    items(),
+    held,
     new Set(ids),
     new Date().toISOString(),
   );
@@ -234,7 +239,7 @@ export async function markRead(ids: string[]): Promise<void> {
 export async function markUnread(ids: string[]): Promise<void> {
   if (ids.length === 0) return;
   const { items: next, before: flipped } = setReadState(
-    items(),
+    held,
     new Set(ids),
     null,
   );
@@ -242,7 +247,7 @@ export async function markUnread(ids: string[]): Promise<void> {
   try {
     await api.post("/notifications/unread", { ids });
   } catch {
-    commit(restoreReadState(items(), flipped), (c) =>
+    commit(restoreReadState(held, flipped), (c) =>
       Math.max(0, c - flipped.length),
     );
   }
@@ -251,27 +256,25 @@ export async function markUnread(ids: string[]): Promise<void> {
 /** Remove notifications — optimistic; the removed rows are put back on failure. */
 export async function dismiss(ids: string[]): Promise<void> {
   if (ids.length === 0) return;
-  const { items: next, removed } = removeRows(items(), new Set(ids));
+  const { items: next, removed } = removeRows(held, new Set(ids));
   const unreadRemoved = removed.filter((n) => !n.readAt).length;
   commit(next, (c) => Math.max(0, c - unreadRemoved));
   try {
     await api.post("/notifications/delete", { ids });
   } catch {
-    commit(reinsertRows(items(), removed), (c) => c + unreadRemoved);
+    commit(reinsertRows(held, removed), (c) => c + unreadRemoved);
   }
 }
 
 /** Remove every read notification — optimistic; the removed rows are put back on failure. */
 export async function clearRead(): Promise<void> {
-  const { items: next, removed } = removeRows(items(), (n) =>
-    Boolean(n.readAt),
-  );
+  const { items: next, removed } = removeRows(held, (n) => Boolean(n.readAt));
   if (removed.length === 0) return;
   commit(next);
   try {
     await api.post("/notifications/clear_read");
   } catch {
-    commit(reinsertRows(items(), removed));
+    commit(reinsertRows(held, removed));
   }
 }
 
@@ -281,17 +284,17 @@ export async function clearRead(): Promise<void> {
  *  owns, including ones beyond the pages loaded here. A rollback restores the count that
  *  was on screen, and only the rows this call flipped. */
 export async function markAllRead(): Promise<void> {
-  const prevUnread = unreadCount();
+  const prevUnread = heldUnread;
   const { items: next, before: flipped } = setReadState(
-    items(),
-    new Set(items().map((n) => n.id)),
+    held,
+    new Set(held.map((n) => n.id)),
     new Date().toISOString(),
   );
   commit(next, () => 0);
   try {
     await api.post("/notifications/read_all");
   } catch {
-    commit(restoreReadState(items(), flipped), () => prevUnread);
+    commit(restoreReadState(held, flipped), () => prevUnread);
   }
 }
 
@@ -302,7 +305,7 @@ export function markConversationRead(
   conversationId: string,
   except: ReadonlySet<string> = new Set(),
 ): string[] {
-  const ids = items()
+  const ids = held
     .filter(
       (n) =>
         n.conversationId === conversationId && !n.readAt && !except.has(n.id),

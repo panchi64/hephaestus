@@ -1,5 +1,5 @@
-import { Show, splitProps, type JSX } from "solid-js";
-import { Dynamic } from "solid-js/web";
+import { Show } from "solid-js";
+import { Dynamic, type JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { Text } from "../primitives/Text";
 import { Icon, type IconProps } from "../primitives/Icon";
@@ -22,56 +22,48 @@ export interface TileProps {
  *  1px `line` rule, no radius, no shadow. Hover is the raised fill; selected is the
  *  raised fill plus the 2px bright inset edge. Locked = dim, non-interactive. */
 export function Tile(props: TileProps): JSX.Element {
-  const [local] = splitProps(props, [
-    "glyph",
-    "icon",
-    "label",
-    "selected",
-    "locked",
-    "href",
-    "onClick",
-    "class",
-  ]);
-  const tag = () => (local.locked ? "div" : local.href ? "a" : "button");
+  const tag = () => (props.locked ? "div" : props.href ? "a" : "button");
   return (
     <Dynamic
       component={tag()}
-      href={!local.locked ? local.href : undefined}
-      onClick={!local.locked ? local.onClick : undefined}
-      aria-disabled={local.locked || undefined}
+      href={!props.locked ? props.href : undefined}
+      onClick={() => {
+        if (!props.locked) props.onClick?.();
+      }}
+      aria-disabled={props.locked ? "true" : undefined}
       class={cx(
         "group flex aspect-square flex-col justify-between border border-line bg-surface p-3 text-left transition-colors",
-        local.selected && "heph-selected-edge bg-raised",
-        local.locked ? "cursor-not-allowed text-dim" : "hover:bg-raised",
-        local.class,
+        props.selected && "heph-selected-edge bg-raised",
+        props.locked ? "cursor-not-allowed text-dim" : "hover:bg-raised",
+        props.class,
       )}
     >
       <div class="flex items-start justify-between">
         <Show
-          when={local.glyph}
+          when={props.glyph}
           fallback={
-            local.icon && (
+            props.icon && (
               <Icon
-                name={local.icon}
+                name={props.icon}
                 size={24}
-                class={local.selected ? "text-bright" : "text-text"}
+                class={props.selected ? "text-bright" : "text-text"}
               />
             )
           }
         >
           <Text
             variant="readout-lg"
-            tone={local.selected ? "bright" : "default"}
+            tone={props.selected ? "bright" : "default"}
           >
-            {local.glyph}
+            {props.glyph}
           </Text>
         </Show>
-        <Show when={local.locked}>
+        <Show when={props.locked}>
           <Icon name="lock" class="text-mark" />
         </Show>
       </div>
-      <Text variant="label" tone={local.selected ? "bright" : "dim"}>
-        {local.label}
+      <Text variant="label" tone={props.selected ? "bright" : "dim"}>
+        {props.label}
       </Text>
     </Dynamic>
   );

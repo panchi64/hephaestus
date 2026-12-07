@@ -1,4 +1,5 @@
-import { Show, splitProps, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { Text } from "../primitives/Text";
 import { Icon } from "../primitives/Icon";
@@ -45,38 +46,18 @@ export interface ListToolbarProps {
  *   />
  */
 export function ListToolbar(props: ListToolbarProps): JSX.Element {
-  const [local] = splitProps(props, [
-    "query",
-    "onQueryChange",
-    "placeholder",
-    "sortKey",
-    "sortOptions",
-    "onSortChange",
-    "dir",
-    "onToggleDir",
-    "count",
-    "total",
-    "allSelected",
-    "onToggleAll",
-    "selectedCount",
-    "bulkActions",
-    "onClearSelection",
-    "children",
-    "class",
-  ]);
-
   const showCount = () =>
-    local.count !== undefined && local.total !== undefined;
-  const hasSort = () => (local.sortOptions?.length ?? 0) > 0;
-  const selecting = () => (local.selectedCount ?? 0) > 0;
+    props.count !== undefined && props.total !== undefined;
+  const hasSort = () => (props.sortOptions?.length ?? 0) > 0;
+  const selecting = () => (props.selectedCount ?? 0) > 0;
 
   return (
-    <div class={cx("flex flex-col", local.class)}>
+    <div class={cx("flex flex-col", props.class)}>
       <div class="flex flex-wrap items-center gap-2">
-        <Show when={local.onToggleAll}>
+        <Show when={props.onToggleAll}>
           <Checkbox
-            checked={local.allSelected}
-            onChange={() => local.onToggleAll!()}
+            checked={props.allSelected}
+            onChange={() => props.onToggleAll!()}
             label="All"
           />
         </Show>
@@ -84,30 +65,30 @@ export function ListToolbar(props: ListToolbarProps): JSX.Element {
           <Input
             leading="search"
             type="search"
-            value={local.query}
-            placeholder={local.placeholder ?? "Search…"}
-            onInput={(e) => local.onQueryChange(e.currentTarget.value)}
+            value={props.query}
+            placeholder={props.placeholder ?? "Search…"}
+            onInput={(e) => props.onQueryChange(e.currentTarget.value)}
           />
         </div>
 
-        {local.children}
+        {props.children}
 
         <Show when={hasSort()}>
           <div class="flex items-center gap-1">
             <Select
-              options={local.sortOptions!}
-              value={local.sortKey}
-              onChange={(v) => local.onSortChange?.(v)}
+              options={props.sortOptions!}
+              value={props.sortKey}
+              onChange={(v) => props.onSortChange?.(v)}
               class="h-8 w-auto"
             />
-            <Show when={local.onToggleDir}>
+            <Show when={props.onToggleDir}>
               <button
                 type="button"
-                onClick={() => local.onToggleDir!()}
+                onClick={() => props.onToggleDir!()}
                 aria-label={
-                  local.dir === "asc" ? "Sort ascending" : "Sort descending"
+                  props.dir === "asc" ? "Sort ascending" : "Sort descending"
                 }
-                title={local.dir === "asc" ? "Ascending" : "Descending"}
+                title={props.dir === "asc" ? "Ascending" : "Descending"}
                 class="flex size-8 items-center justify-center text-dim transition-colors hover:bg-raised hover:text-bright"
               >
                 <Icon
@@ -115,7 +96,7 @@ export function ListToolbar(props: ListToolbarProps): JSX.Element {
                   size={14}
                   class={cx(
                     "transition-transform",
-                    local.dir === "asc" && "rotate-180",
+                    props.dir === "asc" && "rotate-180",
                   )}
                 />
               </button>
@@ -125,7 +106,7 @@ export function ListToolbar(props: ListToolbarProps): JSX.Element {
 
         <Show when={showCount()}>
           <Text variant="micro" tone="dim" class="shrink-0 tabular-nums">
-            {local.count} / {local.total}
+            {props.count} / {props.total}
           </Text>
         </Show>
       </div>
@@ -133,15 +114,15 @@ export function ListToolbar(props: ListToolbarProps): JSX.Element {
       <Show when={selecting()}>
         <div class="mt-2 flex flex-wrap items-center gap-3 border border-line bg-raised px-3 py-2">
           <Text variant="label" tone="bright" class="shrink-0">
-            {local.selectedCount} SELECTED
+            {props.selectedCount} SELECTED
           </Text>
           <div class="flex flex-1 flex-wrap items-center gap-2">
-            {local.bulkActions}
+            {props.bulkActions}
           </div>
-          <Show when={local.onClearSelection}>
+          <Show when={props.onClearSelection}>
             <button
               type="button"
-              onClick={() => local.onClearSelection!()}
+              onClick={() => props.onClearSelection!()}
               class="flex items-center gap-1 text-dim transition-colors hover:text-bright"
             >
               <Icon name="close" size={12} />

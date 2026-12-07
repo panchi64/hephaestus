@@ -1,5 +1,5 @@
-import { For, Show, createSignal, type JSX } from "solid-js";
-import { Portal } from "solid-js/web";
+import { For, Show, createSignal } from "solid-js";
+import { Portal, type JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { Text } from "../primitives/Text";
 import { Icon } from "../primitives/Icon";

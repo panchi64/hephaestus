@@ -1,4 +1,5 @@
-import { For, Show, type JSX } from "solid-js";
+import { For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../../cx";
 import { useAutosize } from "../../primitives/useAutosize";
 import { tokenSpans, type ComposerTrigger } from "./composerToken";
@@ -183,7 +184,9 @@ export function ComposerField(props: ComposerFieldProps): JSX.Element {
         aria-label={props.ariaLabel}
         disabled={props.disabled}
         role={props.tokens ? "combobox" : undefined}
-        aria-expanded={props.tokens ? props.menuOpen : undefined}
+        aria-expanded={
+          props.tokens ? (props.menuOpen ? "true" : "false") : undefined
+        }
         aria-controls={props.tokens ? "composer-menu" : undefined}
         // Focus stays here the whole time, so this is the only thing that tells a screen
         // reader which row the arrows are on.

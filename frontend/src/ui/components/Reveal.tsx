@@ -1,4 +1,5 @@
-import { Show, splitProps, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { useGatedMount } from "./useGatedMount";
 
@@ -74,38 +75,28 @@ export interface RevealProps {
  * the underlying `.heph-fade-in` / `.heph-rise` classes are still there.
  */
 export function Reveal(props: RevealProps): JSX.Element {
-  const [local] = splitProps(props, [
-    "motion",
-    "distance",
-    "duration",
-    "blur",
-    "when",
-    "class",
-    "children",
-  ]);
-
   // The presets carry the defaults; only an explicit override is written, so a
   // Reveal with no props emits no inline style at all.
   const style = (): JSX.CSSProperties => ({
-    ...(local.distance === undefined
+    ...(props.distance === undefined
       ? {}
-      : { "--reveal-y": `${local.distance}px` }),
+      : { "--reveal-y": `${props.distance}px` }),
     // A gated reveal opens and closes a whole region, so it takes the stage
     // duration rather than a control's. Still a token, not a number — an
     // explicit `duration` overrides both.
-    ...(local.duration !== undefined
-      ? { "--reveal-ms": `${local.duration}ms` }
-      : local.when !== undefined
+    ...(props.duration !== undefined
+      ? { "--reveal-ms": `${props.duration}ms` }
+      : props.when !== undefined
         ? { "--reveal-ms": "var(--motion-stage)" }
         : {}),
-    ...(local.blur === undefined ? {} : { "--reveal-blur": `${local.blur}px` }),
+    ...(props.blur === undefined ? {} : { "--reveal-blur": `${props.blur}px` }),
   });
 
   /* The mount/exit lifecycle — staying mounted through the exit, the two-frame
      settle before the entry starts, and unmounting only on this element's own
      animation — lives in `useGatedMount`, which `ConstructionReveal` shares.
      See that file for why each of those four behaviours is there. */
-  const gate = useGatedMount(() => local.when);
+  const gate = useGatedMount(() => props.when);
 
   return (
     <Show when={gate.mounted()}>
@@ -114,15 +105,15 @@ export function Reveal(props: RevealProps): JSX.Element {
           // Held invisible until the tree has settled, then the motion class
           // arrives and its animation plays from there.
           gate.ready()
-            ? motionClass[local.motion ?? "fade"]
+            ? motionClass[props.motion ?? "fade"]
             : "heph-reveal-hold",
-          local.class,
+          props.class,
         )}
         style={style()}
         data-closed={gate.closing() ? "" : undefined}
         onAnimationEnd={gate.onAnimationEnd}
       >
-        {local.children}
+        {props.children}
       </div>
     </Show>
   );

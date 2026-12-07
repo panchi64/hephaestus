@@ -1,4 +1,5 @@
-import { createSignal, onCleanup, type JSX } from "solid-js";
+import { createSignal, onSettled } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 
 const STEPS = ["", ".", "..", "..."];
@@ -26,7 +27,7 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 function tick(): void {
   timer = undefined;
   // A hidden tab shows nothing, so it ticks nothing (§8); `visibilitychange` resumes.
-  if (subscribers === 0 || reduced() || document.hidden) return;
+  if (subscribers === 0 || motionQuery?.matches || document.hidden) return;
   setStep(now());
   timer = setTimeout(tick, STEP_MS - (performance.now() % STEP_MS));
 }
@@ -56,7 +57,7 @@ export function Ellipsis(props: {
   children: JSX.Element;
   class?: string;
 }): JSX.Element {
-  onCleanup(subscribe());
+  onSettled(subscribe);
   return (
     <span class={cx("relative", props.class)}>
       {props.children}

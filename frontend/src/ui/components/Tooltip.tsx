@@ -1,5 +1,5 @@
-import { Show, createSignal, onCleanup, splitProps, type JSX } from "solid-js";
-import { Portal } from "solid-js/web";
+import { Show, createSignal, onCleanup } from "solid-js";
+import { Portal, type JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { computeTipPosition, type TipSide } from "./tooltipPlacement";
 
@@ -41,14 +41,6 @@ const tipChrome =
  *  the placement then flips and clamps against the viewport, so a tip near an edge
  *  moves instead of overflowing. */
 export function Tooltip(props: TooltipProps): JSX.Element {
-  const [local] = splitProps(props, [
-    "label",
-    "side",
-    "delay",
-    "class",
-    "children",
-  ]);
-
   let ref: HTMLSpanElement | undefined;
   let tipRef: HTMLSpanElement | undefined;
   let timer: number | undefined;
@@ -68,7 +60,7 @@ export function Tooltip(props: TooltipProps): JSX.Element {
         anchor: ref.getBoundingClientRect(),
         tip: tip && { width: tip.width, height: tip.height },
         viewport: { width: window.innerWidth, height: window.innerHeight },
-        side: local.side,
+        side: props.side,
       }),
     );
   };
@@ -78,7 +70,7 @@ export function Tooltip(props: TooltipProps): JSX.Element {
     timer = window.setTimeout(() => {
       setShown(true);
       measure();
-    }, local.delay ?? 0);
+    }, props.delay ?? 0);
   };
   const close = () => {
     window.clearTimeout(timer);
@@ -104,7 +96,7 @@ export function Tooltip(props: TooltipProps): JSX.Element {
   return (
     <span
       ref={ref}
-      class={cx("relative inline-flex", local.class)}
+      class={cx("relative inline-flex", props.class)}
       onMouseEnter={open}
       onMouseLeave={close}
       onPointerDown={close}
@@ -112,7 +104,7 @@ export function Tooltip(props: TooltipProps): JSX.Element {
       onFocusIn={openOnKeyboardFocus}
       onFocusOut={close}
     >
-      {local.children}
+      {props.children}
       <Show when={shown()}>
         <Portal>
           <span
@@ -131,7 +123,7 @@ export function Tooltip(props: TooltipProps): JSX.Element {
               visibility: pos() ? "visible" : "hidden",
             }}
           >
-            {local.label}
+            {props.label}
           </span>
         </Portal>
       </Show>

@@ -1,4 +1,5 @@
-import { Show, splitProps, type JSX } from "solid-js";
+import { Show, omit } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { Text } from "../primitives/Text";
 import { Icon } from "../primitives/Icon";
@@ -26,25 +27,26 @@ const fieldClass =
 
 /** Single-line text control. */
 export function Input(props: InputProps): JSX.Element {
-  const [local, rest] = splitProps(props, [
+  const rest = omit(
+    props,
     "label",
     "invalid",
     "hint",
     "leading",
     "class",
     "fieldClass",
-  ]);
+  );
   return (
-    <label class={cx("flex flex-col gap-1", local.fieldClass)}>
-      <Show when={local.label}>
+    <label class={cx("flex flex-col gap-1", props.fieldClass)}>
+      <Show when={props.label}>
         <Text variant="label" tone="dim">
-          {local.label}
+          {props.label}
         </Text>
       </Show>
       <div class="relative">
-        <Show when={local.leading}>
+        <Show when={props.leading}>
           <Icon
-            name={local.leading!}
+            name={props.leading!}
             size={12}
             class="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-mark"
           />
@@ -52,17 +54,17 @@ export function Input(props: InputProps): JSX.Element {
         <input
           class={cx(
             fieldClass,
-            local.leading && "pl-8",
-            local.invalid ? "border-alert" : "border-transparent",
-            local.class,
+            props.leading && "pl-8",
+            props.invalid ? "border-alert" : "border-transparent",
+            props.class,
           )}
-          aria-invalid={local.invalid || undefined}
+          aria-invalid={props.invalid ? "true" : undefined}
           {...rest}
         />
       </div>
-      <Show when={local.hint}>
-        <Text variant="caption" tone={local.invalid ? "alert" : "dim"}>
-          {local.hint}
+      <Show when={props.hint}>
+        <Text variant="caption" tone={props.invalid ? "alert" : "dim"}>
+          {props.hint}
         </Text>
       </Show>
     </label>

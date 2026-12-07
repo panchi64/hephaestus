@@ -1,5 +1,5 @@
-import { splitProps, type JSX, type ValidComponent } from "solid-js";
-import { Dynamic } from "solid-js/web";
+import { omit } from "solid-js";
+import { Dynamic, type JSX, type ValidComponent } from "@solidjs/web";
 import { cx } from "../cx";
 
 export type TextVariant =
@@ -106,24 +106,18 @@ export interface TextProps extends Omit<
 
 /** Typographic primitive — the type-scale authority for the whole system. */
 export function Text(props: TextProps): JSX.Element {
-  const [local, rest] = splitProps(props, [
-    "variant",
-    "tone",
-    "as",
-    "class",
-    "children",
-  ]);
+  const rest = omit(props, "variant", "tone", "as", "class", "children");
   return (
     <Dynamic
-      component={local.as ?? "span"}
+      component={props.as ?? "span"}
       class={cx(
-        variantClass[local.variant ?? "body"],
-        toneClass[local.tone ?? "default"],
-        local.class,
+        variantClass[props.variant ?? "body"],
+        toneClass[props.tone ?? "default"],
+        props.class,
       )}
       {...rest}
     >
-      {local.children}
+      {props.children}
     </Dynamic>
   );
 }

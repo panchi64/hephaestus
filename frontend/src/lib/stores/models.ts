@@ -17,14 +17,14 @@
  *  writes the same binding — one source, two UIs. */
 
 import {
-  createComputed,
+  createEffect,
   createMemo,
-  createResource,
   createRoot,
   createSignal,
-  type Resource,
+  type Accessor,
 } from "solid-js";
 import { api } from "~/lib/api";
+import { createSettled } from "~/lib/settled";
 import type {
   EndpointModelsDTO,
   EndpointStatus,
@@ -34,7 +34,6 @@ import type {
   ProviderViewDTO,
   RoleViewDTO,
 } from "~/lib/api/models-types";
-import { settled } from "~/lib/resource";
 import { useSession } from "~/lib/stores/session";
 import { sendBlocker } from "./sendGate";
 
@@ -323,10 +322,12 @@ const store = createRoot(() => {
   // embedding controls. Every role write (`setRoleBinding`) ticks it, so all
   // three surfaces reconcile from the same re-read.
   const [rolesTick, setRolesTick] = createSignal(1);
-  const [roles] = createResource(
-    () => (session.isAuthenticated ? rolesTick() : false),
-    fetchRoles,
-  );
+  const roles = createMemo(async (): Promise<RoleBindings | undefined> => {
+    if (!session.isAuthenticated) return undefined;
+    rolesTick();
+    return fetchRoles();
+  });
+  const rolesSettled = createSettled(roles);
 
   // The chat model is the backend `main` role binding — the single source of
   // truth. `selection` is the local echo: seeded/reconciled from the binding and
@@ -334,25 +335,31 @@ const store = createRoot(() => {
   const [selection, setSelection] = createSignal<ModelSelection | null>(null);
   // Reconcile the echo with the backend binding whenever it (re)loads — on first
   // unlock, after our own optimistic write, and after a Settings edit refreshes it.
-  // Only on `ready` (not mid-refetch), so an in-flight optimistic pick isn't clobbered.
-  createComputed(() => {
-    if (roles.state === "ready") setSelection(mainSelectionOf(roles.latest));
+  // Only once a read lands (not mid-refetch), so an in-flight optimistic pick isn't
+  // clobbered.
+  createEffect(rolesSettled.value, (bindings) => {
+    if (bindings) setSelection(mainSelectionOf(bindings));
   });
 
   // The provider presets — a static catalog; fetched once per unlock.
-  const [providers] = createResource(
-    () => session.isAuthenticated,
-    fetchProviders,
+  const providers = createMemo(
+    async (): Promise<ModelProvider[] | undefined> =>
+      session.isAuthenticated ? fetchProviders() : undefined,
   );
+  const providersSettled = createSettled(providers);
 
   // The endpoint catalog — gated on unlock (a pre-auth call would 401); the tick
   // lets a write (create/update/delete) force a re-read, which cascades to
   // discovery since discovery's source is the endpoints list.
   const [endpointsTick, setEndpointsTick] = createSignal(1);
-  const [endpoints] = createResource(
-    () => (session.isAuthenticated ? endpointsTick() : false),
-    fetchEndpoints,
+  const endpoints = createMemo(
+    async (): Promise<ModelEndpoint[] | undefined> => {
+      if (!session.isAuthenticated) return undefined;
+      endpointsTick();
+      return fetchEndpoints();
+    },
   );
+  const endpointsSettled = createSettled(endpoints);
 
   // Disabled endpoints are excluded at the picker's source: discovery only runs
   // over live endpoints, so `groups`/`pickerGroups` never offer one and
@@ -367,10 +374,9 @@ const store = createRoot(() => {
   // update), so that re-fires discovery as intended.
   const liveEndpoints = createMemo<ModelEndpoint[] | false>(
     () => {
-      const all = settled(endpoints);
+      const all = endpointsSettled.value();
       return all ? all.filter((e) => e.enabled) : false;
     },
-    false,
     {
       equals: (prev, next) => {
         if (prev === false || next === false) return prev === next;
@@ -401,15 +407,25 @@ const store = createRoot(() => {
   const discoverySource = createMemo(() => {
     if (!session.isAuthenticated) return false;
     const live = liveEndpoints();
-    // A fresh tuple per change is the point: its identity is what the resource keys
-    // on, so it refetches on a tick even when the endpoint list is untouched.
+    // A fresh tuple per change is the point: it refetches on a tick even when the
+    // endpoint list is untouched, and its identity tells a landed answer from the one
+    // in flight (`refreshing`).
     return live === false ? false : ([discoveryTick(), live] as const);
   });
-  const [discovery] = createResource(discoverySource, ([, live]) =>
-    fetchDiscovery(live),
-  );
+  const discovery = createMemo(async () => {
+    const source = discoverySource();
+    if (source === false) return undefined;
+    return { source, results: await fetchDiscovery(source[1]) };
+  });
+  const discoverySettled = createSettled(discovery);
+  const refreshing = () => {
+    const source = discoverySource();
+    return source !== false && discoverySettled.value()?.source !== source;
+  };
 
-  const results = createMemo<EndpointResult[]>(() => settled(discovery) ?? []);
+  const results = createMemo<EndpointResult[]>(
+    () => discoverySettled.value()?.results ?? [],
+  );
   const groups = createMemo<ModelGroup[]>(() =>
     results()
       .filter((r) => r.choices.length > 0)
@@ -440,7 +456,7 @@ const store = createRoot(() => {
     if (!sel) return out;
     const value = encodeChoice(sel.endpointId, sel.model);
     if (out.some((g) => g.options.some((o) => o.value === value))) return out;
-    const endpoint = (settled(endpoints) ?? []).find(
+    const endpoint = (endpointsSettled.value() ?? []).find(
       (e) => e.id === sel.endpointId,
     );
     const group = out.find((g) => g.label === endpoint?.name);
@@ -486,7 +502,8 @@ const store = createRoot(() => {
     const sel = effective();
     if (!sel) return null;
     return (
-      (settled(endpoints) ?? []).find((e) => e.id === sel.endpointId) ?? null
+      (endpointsSettled.value() ?? []).find((e) => e.id === sel.endpointId) ??
+      null
     );
   });
 
@@ -494,12 +511,15 @@ const store = createRoot(() => {
     selection,
     setSelection,
     roles,
+    rolesSettled,
     refreshRoles: () => setRolesTick((t) => t + 1),
     providers,
+    providersSettled,
     endpoints,
+    endpointsSettled,
     setEndpointsTick,
     setDiscoveryTick,
-    discovery,
+    refreshing,
     groups,
     pickerGroups,
     discoveries,
@@ -527,10 +547,15 @@ async function putRoleBinding(
   });
 }
 
-/** The role bindings resource — shared by Settings' ROLE BINDINGS panel and the
- *  embedding controls (the picker derives the `main` selection from it). */
-export function useRoles(): Resource<RoleBindings> {
+/** The role bindings as an async read — shared by Settings' ROLE BINDINGS panel and
+ *  the embedding controls (the picker derives the `main` selection from it). */
+export function useRoles(): Accessor<RoleBindings | undefined> {
   return store.roles;
+}
+
+/** The last role bindings that landed; never waits. */
+export function rolesListing(): RoleBindings | undefined {
+  return store.rolesSettled.value();
 }
 
 /** Re-read the role bindings (cascades to the top-bar picker's `main` echo). */
@@ -614,15 +639,35 @@ export function decodeModelValue(value: string): ModelSelection | null {
   return decodeValue(value);
 }
 
-/** The endpoint catalog resource — shared by the picker and Settings. */
-export function useEndpoints(): Resource<ModelEndpoint[]> {
+/** The endpoint catalog as an async read — shared by the picker and Settings. */
+export function useEndpoints(): Accessor<ModelEndpoint[] | undefined> {
   return store.endpoints;
 }
 
-/** The provider presets (`GET /models/providers`) — what the endpoint editor and
- *  the guided setup prefill from. */
-export function useProviders(): Resource<ModelProvider[]> {
+/** The last endpoint catalog that landed; never waits. */
+export function endpointsListing(): ModelEndpoint[] | undefined {
+  return store.endpointsSettled.value();
+}
+
+/** How many endpoint catalog reads have ended, success or failure. */
+export function endpointsLanded(): number {
+  return store.endpointsSettled.landed();
+}
+
+/** How many role binding reads have ended, success or failure. */
+export function rolesLanded(): number {
+  return store.rolesSettled.landed();
+}
+
+/** The provider presets (`GET /models/providers`) as an async read — what the
+ *  endpoint editor and the guided setup prefill from. */
+export function useProviders(): Accessor<ModelProvider[] | undefined> {
   return store.providers;
+}
+
+/** The last provider presets that landed; never waits. */
+export function providersListing(): ModelProvider[] | undefined {
+  return store.providersSettled.value();
 }
 
 /** Re-read the catalog (after a create/update/delete); cascades to discovery. */
@@ -650,7 +695,7 @@ export function refreshModels(): void {
 /** Whether a discovery refetch is in flight — for a quiet inline note in a dropdown
  *  that is showing the previous answer while it waits. */
 export function modelsRefreshing(): boolean {
-  return store.discovery.loading;
+  return store.refreshing();
 }
 
 /** Probe an endpoint now. The backend persists the verdict, so we re-read the
@@ -711,7 +756,7 @@ export function effectiveEndpoint(): ModelEndpoint | null {
 export function effectiveUsesEffort(): boolean {
   const endpoint = store.effectiveEndpoint();
   if (!endpoint) return false;
-  const providers = settled(store.providers) ?? [];
+  const providers = store.providersSettled.value() ?? [];
   return providers.some((p) => p.id === endpoint.provider && p.usesEffort);
 }
 
@@ -736,17 +781,13 @@ export function selectedModelLabel(): string {
  *  a server reporting 262144 perfectly well — which left the dashboard's context figure
  *  blank and, once the gate landed, had the composer refusing to send.
  *
- *  **`.latest`, not the plain resource read, and that is load-bearing.** A bare
- *  `roles()` registers with the nearest Suspense boundary on *every* load — a
- *  refetch included — and picking a model refetches the bindings by design. The
- *  chat screen renders inside the shell's content Suspense and reads this through
- *  the composer's send gate, so each pick suspended the whole content region for
- *  the length of one round-trip; Suspense detaches its children while suspended,
- *  which silently reset the transcript's scroll to the top. `.latest` is the same
- *  reactive value without the suspense registration, so the gate re-reads the new
- *  window when it lands and nothing unmounts in between. */
+ *  **The settled copy, not the async read, and that is load-bearing.** The chat screen
+ *  reads this through the composer's send gate, and picking a model refetches the
+ *  bindings by design: an async read there would hold the shell's content boundary
+ *  for one round-trip on every pick. The settled copy re-reads the new window when it
+ *  lands and nothing waits in between. */
 export function effectiveContextWindow(): number | null {
-  return settled(store.roles)?.main?.contextWindow ?? null;
+  return store.rolesSettled.value()?.main?.contextWindow ?? null;
 }
 
 /** `sendBlocker` applied to the live selection — the accessor a composer binds to. The

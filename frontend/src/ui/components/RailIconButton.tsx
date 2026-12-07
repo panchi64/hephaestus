@@ -1,5 +1,5 @@
-import { Show, splitProps, type JSX } from "solid-js";
-import { Dynamic } from "solid-js/web";
+import { Show, omit } from "solid-js";
+import { Dynamic, type JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { Icon, type IconProps } from "../primitives/Icon";
 import { Tooltip } from "./Tooltip";
@@ -30,7 +30,8 @@ export interface RailIconButtonProps extends Omit<
 
 /** One icon-only button in a collapsed navigation column, named by a tip to its right. */
 export function RailIconButton(props: RailIconButtonProps): JSX.Element {
-  const [local, rest] = splitProps(props, [
+  const rest = omit(
+    props,
     "icon",
     "label",
     "active",
@@ -38,27 +39,27 @@ export function RailIconButton(props: RailIconButtonProps): JSX.Element {
     "flip",
     "class",
     "children",
-  ]);
+  );
   return (
-    <Tooltip label={local.label} side="right" class="block">
+    <Tooltip label={props.label} side="right" class="block">
       <Dynamic
-        component={local.href ? "a" : "button"}
-        href={local.href}
-        type={local.href ? undefined : "button"}
-        aria-label={local.label}
-        aria-current={local.active ? "page" : undefined}
+        component={props.href ? "a" : "button"}
+        href={props.href}
+        type={props.href ? undefined : "button"}
+        aria-label={props.label}
+        aria-current={props.active ? "page" : undefined}
         class={cx(
-          local.active ? RAIL_ICON_BUTTON_ACTIVE_CLASS : RAIL_ICON_BUTTON_CLASS,
-          local.class,
+          props.active ? RAIL_ICON_BUTTON_ACTIVE_CLASS : RAIL_ICON_BUTTON_CLASS,
+          props.class,
         )}
         {...rest}
       >
         <Icon
-          name={local.icon}
+          name={props.icon}
           size={16}
-          class={local.flip ? "-scale-x-100" : undefined}
+          class={props.flip ? "-scale-x-100" : undefined}
         />
-        <Show when={local.children}>{local.children}</Show>
+        <Show when={props.children}>{props.children}</Show>
       </Dynamic>
     </Tooltip>
   );

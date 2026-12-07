@@ -1,4 +1,5 @@
-import { Show, splitProps, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { Icon } from "../primitives/Icon";
 import { type IconName } from "../icons/registry";
@@ -34,42 +35,34 @@ export const CHIP_BASE =
  *  default; pass `onClick` to make it an interactive button. Centralizes the
  *  hand-rolled "bordered micro pill" that otherwise gets re-inlined per screen. */
 export function Chip(props: ChipProps): JSX.Element {
-  const [local] = splitProps(props, [
-    "children",
-    "onClick",
-    "href",
-    "title",
-    "leading",
-    "class",
-  ]);
   const body = (
     <>
-      <Show when={local.leading}>
-        <Icon name={local.leading!} size={12} />
+      <Show when={props.leading}>
+        <Icon name={props.leading!} size={12} />
       </Show>
-      {local.children}
+      {props.children}
     </>
   );
   // A chip's address is often something a tool read off the web, so it goes through
   // the answer links' scheme allowlist; a rejected one leaves a static chip.
-  const href = () => safeHref(local.href);
+  const href = () => safeHref(props.href);
   return (
     <Show
       when={href()}
       fallback={
         <Show
-          when={local.onClick}
+          when={props.onClick}
           fallback={
-            <span class={cx(CHIP_BASE, local.class)} title={local.title}>
+            <span class={cx(CHIP_BASE, props.class)} title={props.title}>
               {body}
             </span>
           }
         >
           <button
             type="button"
-            title={local.title}
-            onClick={() => local.onClick!()}
-            class={cx(CHIP_BASE, INTERACTIVE, local.class)}
+            title={props.title}
+            onClick={() => props.onClick!()}
+            class={cx(CHIP_BASE, INTERACTIVE, props.class)}
           >
             {body}
           </button>
@@ -80,8 +73,8 @@ export function Chip(props: ChipProps): JSX.Element {
         href={href()!}
         target="_blank"
         rel="noreferrer noopener"
-        title={local.title}
-        class={cx(CHIP_BASE, INTERACTIVE, local.class)}
+        title={props.title}
+        class={cx(CHIP_BASE, INTERACTIVE, props.class)}
       >
         {body}
       </a>

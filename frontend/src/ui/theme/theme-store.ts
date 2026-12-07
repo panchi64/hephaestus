@@ -1,5 +1,5 @@
 import { createSignal } from "solid-js";
-import { isServer } from "solid-js/web";
+import { isServer } from "@solidjs/web";
 
 /**
  * Central theme store. Theme is UI-owned state, so it lives here in `ui/theme`

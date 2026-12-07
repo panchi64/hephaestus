@@ -1,4 +1,4 @@
-import { createSignal, onCleanup, onMount, type Accessor } from "solid-js";
+import { createSignal, onSettled, type Accessor } from "solid-js";
 
 function readQuery(query: string): boolean {
   if (typeof window === "undefined" || !window.matchMedia) return false;
@@ -12,7 +12,7 @@ function readQuery(query: string): boolean {
  *  breakpoint is never a decision, just which arm of a layout is on screen. */
 export function useMediaQuery(query: string): Accessor<boolean> {
   const [matches, setMatches] = createSignal(readQuery(query));
-  onMount(() => {
+  onSettled(() => {
     if (typeof window === "undefined" || !window.matchMedia) return;
     const mq = window.matchMedia(query);
     const update = (): void => {
@@ -20,7 +20,7 @@ export function useMediaQuery(query: string): Accessor<boolean> {
     };
     update();
     mq.addEventListener("change", update);
-    onCleanup(() => mq.removeEventListener("change", update));
+    return () => mq.removeEventListener("change", update);
   });
   return matches;
 }

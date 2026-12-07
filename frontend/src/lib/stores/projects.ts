@@ -16,14 +16,14 @@
 
 import {
   createEffect,
-  createResource,
+  createMemo,
   createRoot,
   createSignal,
-  type Resource,
+  type Accessor,
 } from "solid-js";
 import { api } from "~/lib/api";
 import { ALL_PROJECTS, setProjectScope } from "~/lib/api/projectScope";
-import { settled } from "~/lib/resource";
+import { createSettled } from "~/lib/settled";
 import { useSession } from "~/lib/stores/session";
 
 /** The git facts, re-probed by the backend on every listing. */
@@ -74,10 +74,13 @@ const store = createRoot(() => {
   const session = useSession();
 
   const [tick, setTick] = createSignal(1);
-  const [data] = createResource(
-    () => (session.isAuthenticated ? tick() : false),
-    fetchProjects,
-  );
+  const data = createMemo(async (): Promise<ProjectsDTO | undefined> => {
+    if (!session.isAuthenticated) return undefined;
+    tick();
+    return fetchProjects();
+  });
+  // For the readers that must not wait on a fetch (the rail, the switcher).
+  const listing = createSettled(data);
 
   // The active id, held as a local echo so the switcher moves at click speed. Seeded
   // and reconciled from the backend listing, which is authoritative.
@@ -93,27 +96,49 @@ const store = createRoot(() => {
   // "UNFILED ONLY" and no project row looks selected while the operator is in fact
   // inside a project. Worse, toggling ALL PROJECTS and back would then write that null
   // into the request header and genuinely change the scope to match the wrong label.
-  createEffect(() => {
-    const dto = settled(data);
-    if (!dto || unscoped()) return;
-    // Not while an activation is in the air. A listing fetched before the write
-    // describes the selection the operator is in the middle of leaving, and adopting
-    // it here would put the old project back into the scope header for every request
-    // that follows. The activation reseats from its own response and ticks a fresh
-    // listing, so nothing is lost by skipping this one. Read untracked on purpose:
-    // this effect must not re-run when the count falls, or it would adopt the very
-    // listing it just declined.
-    if (activations > 0) return;
-    setActiveId(dto.activeId);
-    setProjectScope(dto.activeId);
-  });
+  createEffect(
+    () => ({ dto: listing.value(), unscoped: unscoped() }),
+    ({ dto, unscoped }) => {
+      if (!dto || unscoped) return;
+      // Not while an activation is in the air. A listing fetched before the write
+      // describes the selection the operator is in the middle of leaving, and adopting
+      // it here would put the old project back into the scope header for every request
+      // that follows. The activation reseats from its own response and ticks a fresh
+      // listing, so nothing is lost by skipping this one. A plain variable on purpose:
+      // this effect must not re-run when the count falls, or it would adopt the very
+      // listing it just declined.
+      if (activations > 0) return;
+      setActiveId(dto.activeId);
+      setProjectScope(dto.activeId);
+    },
+  );
 
-  return { data, tick, setTick, activeId, setActiveId, unscoped, setUnscoped };
+  return {
+    data,
+    listing: listing.value,
+    failed: listing.failed,
+    setTick,
+    activeId,
+    setActiveId,
+    unscoped,
+    setUnscoped,
+  };
 });
 
-/** The listing, including archived-excluded projects. */
-export function useProjects(): Resource<ProjectsDTO> {
+/** The listing, including archived-excluded projects, as an async read for a
+ *  `Loading` boundary. */
+export function useProjects(): Accessor<ProjectsDTO | undefined> {
   return store.data;
+}
+
+/** The last listing that landed, or undefined before the first one; never waits. */
+export function projectsListing(): ProjectsDTO | undefined {
+  return store.listing();
+}
+
+/** Whether the latest listing fetch failed. */
+export function projectsFailed(): boolean {
+  return store.failed();
 }
 
 export function activeProjectId(): string | null {
@@ -128,7 +153,7 @@ export function isUnscoped(): boolean {
 export function activeProject(): Project | null {
   const id = activeProjectId();
   if (!id) return null;
-  return settled(store.data)?.projects.find((p) => p.id === id) ?? null;
+  return store.listing()?.projects.find((p) => p.id === id) ?? null;
 }
 
 export function refreshProjects(): void {

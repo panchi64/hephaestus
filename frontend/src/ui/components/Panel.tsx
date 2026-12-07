@@ -1,4 +1,5 @@
-import { Show, splitProps, type JSX } from "solid-js";
+import { Show, omit } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { Text } from "../primitives/Text";
 
@@ -38,7 +39,8 @@ const stateRule: Record<PanelState, string> = {
  *  hairline, square, no shadow — the console register. State recolours the rule
  *  and never the geometry. */
 export function Panel(props: PanelProps): JSX.Element {
-  const [local, rest] = splitProps(props, [
+  const rest = omit(
+    props,
     "label",
     "meta",
     "state",
@@ -47,47 +49,47 @@ export function Panel(props: PanelProps): JSX.Element {
     "bare",
     "class",
     "children",
-  ]);
+  );
   return (
     <section
       class={cx(
-        local.bare
+        props.bare
           ? "bg-transparent"
-          : cx("border bg-surface", stateRule[local.state ?? "default"]),
-        local.fill && "flex flex-col",
-        local.class,
+          : cx("border bg-surface", stateRule[props.state ?? "default"]),
+        props.fill && "flex flex-col",
+        props.class,
       )}
       {...rest}
     >
-      <Show when={local.label || local.meta}>
+      <Show when={props.label || props.meta}>
         <header
           class={cx(
             "flex items-center gap-2 pb-2",
-            local.label ? "justify-between" : "justify-end",
+            props.label ? "justify-between" : "justify-end",
             // Card padding is the surface's, so a bare panel doesn't pay it —
             // its plate sits flush with the content it names.
-            !local.bare && "px-4 pt-3",
+            !props.bare && "px-4 pt-3",
           )}
         >
           {/* No empty label beside a lone meta — `justify-end` keeps the meta
               on the right without a blank element holding the left. */}
-          <Show when={local.label}>
+          <Show when={props.label}>
             <Text variant="plate" tone="dim">
-              {local.label}
+              {props.label}
             </Text>
           </Show>
-          <Show when={local.meta}>{local.meta}</Show>
+          <Show when={props.meta}>{props.meta}</Show>
         </header>
       </Show>
       <div
         class={cx(
-          !local.bare &&
-            !local.flush &&
-            (local.label || local.meta ? "px-4 pb-4" : "p-4"),
-          local.fill && "min-h-0 flex-1",
+          !props.bare &&
+            !props.flush &&
+            (props.label || props.meta ? "px-4 pb-4" : "p-4"),
+          props.fill && "min-h-0 flex-1",
         )}
       >
-        {local.children}
+        {props.children}
       </div>
     </section>
   );

@@ -1,10 +1,5 @@
-import {
-  createSignal,
-  onCleanup,
-  onMount,
-  splitProps,
-  type JSX,
-} from "solid-js";
+import { createSignal, onSettled } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 
 export interface MarqueeProps {
@@ -22,7 +17,6 @@ export interface MarqueeProps {
  * clip). The keyframe (`heph-marquee`) lives in the design-system CSS.
  */
 export function Marquee(props: MarqueeProps): JSX.Element {
-  const [local] = splitProps(props, ["speed", "class", "children"]);
   let outer: HTMLDivElement | undefined;
   let inner: HTMLDivElement | undefined;
   const [overflow, setOverflow] = createSignal(0);
@@ -34,22 +28,22 @@ export function Marquee(props: MarqueeProps): JSX.Element {
     if (diff > 1) {
       setOverflow(diff);
       // Round trip at a constant px/s pace, with a sane floor.
-      setDuration(Math.max((diff / (local.speed ?? 40)) * 2, 4));
+      setDuration(Math.max((diff / (props.speed ?? 40)) * 2, 4));
     } else {
       setOverflow(0);
     }
   };
 
-  onMount(() => {
+  onSettled(() => {
     measure();
     const ro = new ResizeObserver(measure);
     if (outer) ro.observe(outer);
     if (inner) ro.observe(inner);
-    onCleanup(() => ro.disconnect());
+    return () => ro.disconnect();
   });
 
   return (
-    <div ref={outer} class={cx("overflow-hidden", local.class)}>
+    <div ref={outer} class={cx("overflow-hidden", props.class)}>
       <div
         ref={inner}
         class={cx(
@@ -66,7 +60,7 @@ export function Marquee(props: MarqueeProps): JSX.Element {
             : undefined
         }
       >
-        {local.children}
+        {props.children}
       </div>
     </div>
   );

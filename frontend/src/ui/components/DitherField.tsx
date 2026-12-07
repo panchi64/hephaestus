@@ -2,11 +2,10 @@ import {
   Show,
   createEffect,
   createSignal,
-  onCleanup,
-  onMount,
+  onSettled,
   type Accessor,
-  type JSX,
 } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { useMediaQuery } from "~/lib/useMediaQuery";
 import { accentOverrides } from "../theme/accent-overrides";
 import {
@@ -196,7 +195,7 @@ export function DitherField(props: DitherFieldProps): JSX.Element {
         0,
       );
     };
-    onMount(() => {
+    onSettled(() => {
       sink = p.mode === "worker" ? inWorker(canvas) : onPage(canvas);
       place(canvas);
       paint();
@@ -204,15 +203,15 @@ export function DitherField(props: DitherFieldProps): JSX.Element {
       document.addEventListener("visibilitychange", onVisibility);
       window.addEventListener("focus", onFocus);
       window.addEventListener("blur", onFocus);
-    });
-    onCleanup(() => {
-      clearTimeout(settle);
-      sink?.stop();
-      sink = null;
-      window.removeEventListener("resize", onResize);
-      document.removeEventListener("visibilitychange", onVisibility);
-      window.removeEventListener("focus", onFocus);
-      window.removeEventListener("blur", onFocus);
+      return () => {
+        clearTimeout(settle);
+        sink?.stop();
+        sink = null;
+        window.removeEventListener("resize", onResize);
+        document.removeEventListener("visibilitychange", onVisibility);
+        window.removeEventListener("focus", onFocus);
+        window.removeEventListener("blur", onFocus);
+      };
     });
     return (
       <canvas
@@ -224,21 +223,20 @@ export function DitherField(props: DitherFieldProps): JSX.Element {
     );
   };
 
-  createEffect(() => {
-    void theme.resolved;
-    void accentOverrides();
+  createEffect(
+    () => {
+      void theme.resolved;
+      void accentOverrides();
+    },
     // `data-theme` and the override sheet land after this effect flushes; read the
     // tokens once they have.
-    queueMicrotask(paint);
-  });
-  // Read before the `?.`: an optional call skips its arguments while there's no
-  // sink yet, and an effect that read nothing never runs again.
+    () => queueMicrotask(paint),
+  );
   const createForward = <K extends keyof FieldState>(
     key: K,
     read: () => FieldState[K],
   ) =>
-    createEffect(() => {
-      const value = read();
+    createEffect(read, (value) => {
       sink?.state({ [key]: value });
     });
   createForward("load", () => props.load());

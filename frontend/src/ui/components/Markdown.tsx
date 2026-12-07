@@ -1,12 +1,5 @@
-import {
-  createEffect,
-  createMemo,
-  For,
-  onCleanup,
-  Show,
-  splitProps,
-  type JSX,
-} from "solid-js";
+import { createEffect, createMemo, For, onCleanup, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { marked, type Token } from "marked";
 import "katex/dist/katex.min.css";
 import { cx } from "../cx";
@@ -119,25 +112,17 @@ function makeCopyButton(): HTMLButtonElement {
  * backend decides whether it names a file in the operator's projects.
  */
 export function Markdown(props: MarkdownProps): JSX.Element {
-  const [local] = splitProps(props, [
-    "children",
-    "class",
-    "copyCode",
-    "streamStable",
-    "dense",
-    "resolveLocalImage",
-  ]);
   const proseClass = (): string =>
-    cx("heph-prose", local.dense && "heph-prose-dense", local.class);
+    cx("heph-prose", props.dense && "heph-prose-dense", props.class);
   // Gated on the render path: memos are eager, so ungated this would re-parse the
   // whole answer on every streaming delta for output the block path never uses.
   const html = createMemo(() =>
-    local.streamStable
+    props.streamStable
       ? ""
-      : (marked.parse(local.children ?? "", { async: false }) as string),
+      : (marked.parse(props.children ?? "", { async: false }) as string),
   );
   const tokens = createMemo(() =>
-    local.streamStable ? marked.lexer(local.children ?? "") : [],
+    props.streamStable ? marked.lexer(props.children ?? "") : [],
   );
   // `<For>` iterates raw strings because `marked.lexer` mints new token objects per
   // call. An unchanged block's raw stays `===`, so its DOM (and KaTeX) is kept and
@@ -155,9 +140,9 @@ export function Markdown(props: MarkdownProps): JSX.Element {
     // `src` until it runs (markdownLinks defers the load), and a diagram is drawn
     // only here (`markdownMermaid` emits a placeholder to keep the parse synchronous).
     hydrateRemoteImages(ref);
-    hydrateLocalImages(ref, local.resolveLocalImage);
+    hydrateLocalImages(ref, props.resolveLocalImage);
     hydrateMermaid(ref);
-    if (local.copyCode === false) return;
+    if (props.copyCode === false) return;
     const pres = ref.querySelectorAll<HTMLPreElement>("pre");
     pres.forEach((pre) => {
       if (pre.parentElement?.dataset.codeHost !== undefined) return;
@@ -178,16 +163,18 @@ export function Markdown(props: MarkdownProps): JSX.Element {
     });
   };
 
-  createEffect(() => {
-    // Re-runs when `copyCode` is toggled, so blocks rendered while it was off get
-    // their buttons.
-    void local.copyCode;
-    // Track re-parses (streaming deltas) so new blocks get enhanced.
-    if (local.streamStable) blockRaws();
-    else html();
+  createEffect(
+    () => {
+      // Re-runs when `copyCode` is toggled, so blocks rendered while it was off get
+      // their buttons.
+      void props.copyCode;
+      // Track re-parses (streaming deltas) so new blocks get enhanced.
+      if (props.streamStable) blockRaws();
+      else html();
+    },
     // Scheduled even with `copyCode` off, since the pass also loads remote images.
-    queueMicrotask(enhance);
-  });
+    () => queueMicrotask(enhance),
+  );
 
   // One delegated handler on the container for copy buttons and open-path links,
   // so controls that arrive mid-stream are covered.
@@ -216,7 +203,7 @@ export function Markdown(props: MarkdownProps): JSX.Element {
   // children on the same node.
   return (
     <Show
-      when={local.streamStable}
+      when={props.streamStable}
       fallback={
         <div
           ref={(el) => {

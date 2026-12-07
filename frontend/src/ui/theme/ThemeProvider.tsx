@@ -1,15 +1,16 @@
-import { onCleanup, onMount, untrack, type JSX } from "solid-js";
+import { createEffect, onSettled } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { applyTheme, preference, syncSystemTheme } from "./theme-store";
 
 /**
- * Reconciles the `data-theme` attribute with the stored preference on mount.
- * The no-flash inline script (`no-flash.ts`) sets the attribute before first
- * paint; this keeps it authoritative after mount and, while the preference is "system", re-resolves it when the OS palette
- * changes.
+ * Reconciles the `data-theme` attribute with the stored preference. The no-flash
+ * inline script (`no-flash.ts`) sets the attribute before first paint; this keeps it
+ * authoritative after mount and, while the preference is "system", re-resolves it when
+ * the OS palette changes.
  */
 export function ThemeProvider(props: { children: JSX.Element }): JSX.Element {
-  onMount(() => {
-    applyTheme(preference());
+  createEffect(preference, applyTheme);
+  onSettled(() => {
     if (typeof matchMedia === "undefined") return;
     const mq = matchMedia("(prefers-color-scheme: light)");
     const onChange = () => {
@@ -17,7 +18,7 @@ export function ThemeProvider(props: { children: JSX.Element }): JSX.Element {
       if (preference() === "system") applyTheme("system");
     };
     mq.addEventListener("change", onChange);
-    onCleanup(() => mq.removeEventListener("change", onChange));
+    return () => mq.removeEventListener("change", onChange);
   });
-  return untrack(() => props.children);
+  return <>{props.children}</>;
 }

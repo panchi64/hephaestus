@@ -1,4 +1,5 @@
-import { createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { createSignal, onSettled } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 
 /** The braille throbber — the canonical terminal "working" indicator. */
@@ -84,12 +85,12 @@ export function Frames(props: FramesProps): JSX.Element {
   const set = (): string[] => props.frames ?? (brailleOk() ? BRAILLE : BLOCKS);
   const [i, setI] = createSignal(0);
 
-  onMount(() => {
+  onSettled(() => {
     const id = setInterval(
       () => setI((n) => (n + 1) % set().length),
       props.speed ?? 90,
     );
-    onCleanup(() => clearInterval(id));
+    return () => clearInterval(id);
   });
 
   return (

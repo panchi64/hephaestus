@@ -1,5 +1,4 @@
-import { createResource, type Accessor } from "solid-js";
-import { settled } from "~/lib/resource";
+import { createSignal, onSettled, type Accessor } from "solid-js";
 import { api } from "~/lib/api";
 import { toast } from "~/ui";
 
@@ -51,9 +50,17 @@ async function pickPath(input: {
  * Projects has always been its other caller.
  */
 export function usePathPicker(): Accessor<PathPicker | undefined> {
-  const [availability] = createResource(fetchPickerAvailability);
+  // A plain signal rather than an async read: the control renders at once and the
+  // BROWSE button joins it when the probe answers, without holding anything up.
+  const [available, setAvailable] = createSignal(false);
+  onSettled(() => {
+    void fetchPickerAvailability().then(
+      (a) => setAvailable(a.available),
+      () => undefined,
+    );
+  });
   return () => {
-    if (!settled(availability)?.available) return undefined;
+    if (!available()) return undefined;
     return async (opts) => {
       try {
         return await pickPath(opts);

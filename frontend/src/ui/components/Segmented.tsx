@@ -1,4 +1,5 @@
-import { For, splitProps, type JSX } from "solid-js";
+import { For } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { Icon } from "../primitives/Icon";
 import type { IconName } from "../icons/registry";
@@ -56,26 +57,18 @@ export interface SegmentedProps<T extends string> {
 export function Segmented<T extends string>(
   props: SegmentedProps<T>,
 ): JSX.Element {
-  const [local] = splitProps(props, [
-    "options",
-    "value",
-    "onChange",
-    "aria-label",
-    "fill",
-    "class",
-  ]);
   /** The default lives here rather than at each use, so the two places that size
    *  a segment cannot disagree about what an omitted `fill` means. */
-  const fills = (): boolean => local.fill !== false;
+  const fills = (): boolean => props.fill !== false;
 
   /** Move the selection by `step`, wrapping — standard radiogroup behaviour, and
    *  it *selects* rather than merely focusing, which is what a radiogroup does. */
   const move = (step: number): void => {
-    const items = local.options;
+    const items = props.options;
     if (items.length === 0) return;
-    const at = items.findIndex((o) => o.value === local.value);
+    const at = items.findIndex((o) => o.value === props.value);
     const next = items[(at + step + items.length) % items.length];
-    local.onChange(next.value);
+    props.onChange(next.value);
   };
 
   const onKeyDown = (e: KeyboardEvent): void => {
@@ -88,22 +81,22 @@ export function Segmented<T extends string>(
   return (
     <div
       role="radiogroup"
-      aria-label={local["aria-label"]}
-      class={cx("flex items-center gap-1", local.class)}
+      aria-label={props["aria-label"]}
+      class={cx("flex items-center gap-1", props.class)}
       onKeyDown={onKeyDown}
     >
-      <For each={local.options}>
+      <For each={props.options}>
         {(option) => {
-          const active = () => option.value === local.value;
+          const active = () => option.value === props.value;
           const segment = (
             <button
               type="button"
               role="radio"
-              aria-checked={active()}
+              aria-checked={active() ? "true" : "false"}
               // One stop for the whole group: the picked segment is the one Tab
               // lands on, and the arrows do the rest.
               tabindex={active() ? 0 : -1}
-              onClick={() => local.onChange(option.value)}
+              onClick={() => props.onChange(option.value)}
               class={cx(
                 // The border is on every segment — coloured on the picked one,
                 // transparent on the rest — so the geometry is identical in

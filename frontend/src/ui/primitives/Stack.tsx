@@ -1,4 +1,5 @@
-import { splitProps, type JSX } from "solid-js";
+import { omit } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 
 /** Spacing steps that exist on the 4px grid. */
@@ -21,10 +22,10 @@ export interface StackProps extends JSX.HTMLAttributes<HTMLDivElement> {
 
 /** Vertical flex column with a token-backed gap. */
 export function Stack(props: StackProps): JSX.Element {
-  const [local, rest] = splitProps(props, ["gap", "class"]);
+  const rest = omit(props, "gap", "class");
   return (
     <div
-      class={cx("flex flex-col", gapClass[local.gap ?? 0], local.class)}
+      class={cx("flex flex-col", gapClass[props.gap ?? 0], props.class)}
       {...rest}
     />
   );

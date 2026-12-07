@@ -1,5 +1,5 @@
 import { createSignal } from "solid-js";
-import { isServer } from "solid-js/web";
+import { isServer } from "@solidjs/web";
 import { readLS, removeLS, writeLS } from "~/lib/storage";
 import { sanitizeAxis } from "./accent-axis";
 import { ACCENT_TOKEN_NAMES, isAccentToken } from "./accents";

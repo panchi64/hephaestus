@@ -1,4 +1,5 @@
-import { Show, splitProps, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { Text } from "../primitives/Text";
 
@@ -35,25 +36,18 @@ export interface ConsoleGroupProps {
  *  the frame would leave the rows inside it mitred against a curve.
  */
 export function ConsoleGroup(props: ConsoleGroupProps): JSX.Element {
-  const [local] = splitProps(props, [
-    "label",
-    "right",
-    "children",
-    "flush",
-    "class",
-  ]);
   return (
-    <div class={cx("border border-line bg-surface", local.class)}>
+    <div class={cx("border border-line bg-surface", props.class)}>
       <div class="flex items-center gap-2 border-b border-line px-2 py-1">
         <Text variant="plate" tone="dim" class="min-w-0 truncate">
-          {local.label}
+          {props.label}
         </Text>
         {/* `min-w-0`, not `shrink-0`: a readout that truncates (a sub-agent's handle)
             can only do so if its slot is allowed to give way. A short count gives
             way least — flex shrinks each side in proportion to its content. */}
-        <Show when={local.right}>
+        <Show when={props.right}>
           <div class="ml-auto flex min-w-0 items-center gap-2">
-            {local.right}
+            {props.right}
           </div>
         </Show>
       </div>
@@ -67,7 +61,7 @@ export function ConsoleGroup(props: ConsoleGroupProps): JSX.Element {
           The header band keeps its own `px-2 py-1` — it is one line of type set into
           the frame, not a block, and its legend was never flush with the cell text
           below it anyway (a cell pays its own gutter on top of this one). */}
-      <div class={local.flush ? undefined : "p-1"}>{local.children}</div>
+      <div class={props.flush ? undefined : "p-1"}>{props.children}</div>
     </div>
   );
 }

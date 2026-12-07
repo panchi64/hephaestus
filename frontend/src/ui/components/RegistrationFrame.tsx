@@ -1,4 +1,5 @@
-import { For, Show, splitProps, type JSX } from "solid-js";
+import { For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { Icon } from "../primitives/Icon";
 
@@ -25,17 +26,10 @@ const CROSSES = [
 /** Diegetic framing device: corner registration marks (§5/§7). Non-interactive
  *  atmosphere — the marks never take a pointer event. */
 export function RegistrationFrame(props: RegistrationFrameProps): JSX.Element {
-  const [local] = splitProps(props, [
-    "corners",
-    "tone",
-    "assetId",
-    "class",
-    "children",
-  ]);
-  const showCorners = () => local.corners ?? true;
-  const toneClass = () => (local.tone === "info" ? "text-info" : "text-dim");
+  const showCorners = () => props.corners ?? true;
+  const toneClass = () => (props.tone === "info" ? "text-info" : "text-dim");
   return (
-    <div class={cx("relative", local.class)}>
+    <div class={cx("relative", props.class)}>
       <Show when={showCorners()}>
         <For each={CROSSES}>
           {(at) => (
@@ -47,12 +41,12 @@ export function RegistrationFrame(props: RegistrationFrameProps): JSX.Element {
           )}
         </For>
       </Show>
-      <Show when={local.assetId}>
+      <Show when={props.assetId}>
         <span class="pointer-events-none absolute bottom-1 left-1/2 -translate-x-1/2 text-micro uppercase tracking-label text-dim">
-          {local.assetId}
+          {props.assetId}
         </span>
       </Show>
-      {local.children}
+      {props.children}
     </div>
   );
 }

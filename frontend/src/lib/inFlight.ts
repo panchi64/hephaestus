@@ -38,19 +38,19 @@ export interface InFlight<K extends string = string> {
 
 export function createInFlight<K extends string = string>(): InFlight<K> {
   const [keys, setKeys] = createSignal<ReadonlySet<K>>(new Set());
+  // The guard's own copy: a signal read returns the committed set until the next
+  // flush, so two calls in one tick would both see the key unclaimed.
+  const claimed = new Set<K>();
   const mark = (key: K, active: boolean): void => {
-    setKeys((prev) => {
-      const next = new Set(prev);
-      if (active) next.add(key);
-      else next.delete(key);
-      return next;
-    });
+    if (active) claimed.add(key);
+    else claimed.delete(key);
+    setKeys(new Set(claimed));
   };
   return {
     has: (key) => keys().has(key),
     any: () => keys().size > 0,
     run: async (key, task) => {
-      if (keys().has(key)) return undefined;
+      if (claimed.has(key)) return undefined;
       mark(key, true);
       try {
         return await task();

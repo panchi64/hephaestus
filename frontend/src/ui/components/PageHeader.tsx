@@ -1,4 +1,5 @@
-import { Show, splitProps, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { AssetId } from "../assetIds";
 import { cx } from "../cx";
 import { Text } from "../primitives/Text";
@@ -38,17 +39,7 @@ export interface PageHeaderProps {
  *  read as one plate. The diegetic detail is retained (§11) and finally points
  *  at something. */
 export function PageHeader(props: PageHeaderProps): JSX.Element {
-  const [local] = splitProps(props, [
-    "title",
-    "subtitle",
-    "assetId",
-    "actions",
-    "status",
-    "framed",
-    "variant",
-    "class",
-  ]);
-  const section = (): boolean => local.variant === "section";
+  const section = (): boolean => props.variant === "section";
 
   const row = (
     /* Inset far enough to clear the 10px corner marks at their 4px offset —
@@ -63,9 +54,9 @@ export function PageHeader(props: PageHeaderProps): JSX.Element {
         {/* Diegetic asset id (§11) — machine output, so it takes the mono
             voice and sits above the title as an eyebrow, small and dim enough
             that the eye skips it until it wants it. */}
-        <Show when={local.assetId && !section()}>
+        <Show when={props.assetId && !section()}>
           <Text variant="meta" tone="dim">
-            {local.assetId}
+            {props.assetId}
           </Text>
         </Show>
         <div class="flex flex-wrap items-center gap-3">
@@ -74,18 +65,18 @@ export function PageHeader(props: PageHeaderProps): JSX.Element {
             tone="bright"
             as={section() ? "h2" : "h1"}
           >
-            {local.title}
+            {props.title}
           </Text>
-          <Show when={local.status}>{local.status}</Show>
+          <Show when={props.status}>{props.status}</Show>
         </div>
-        <Show when={local.subtitle}>
+        <Show when={props.subtitle}>
           <Text variant="body" tone="dim">
-            {local.subtitle}
+            {props.subtitle}
           </Text>
         </Show>
       </div>
-      <Show when={local.actions}>
-        <div class="flex items-center gap-2">{local.actions}</div>
+      <Show when={props.actions}>
+        <div class="flex items-center gap-2">{props.actions}</div>
       </Show>
     </div>
   );
@@ -93,8 +84,8 @@ export function PageHeader(props: PageHeaderProps): JSX.Element {
   return (
     /* No rule under the title (§7). A display-size heading with air beneath it
        already separates itself from the page. */
-    <header class={cx(section() ? "pb-3" : "pb-6", local.class)}>
-      <Show when={local.framed !== false && !section()} fallback={row}>
+    <header class={cx(section() ? "pb-3" : "pb-6", props.class)}>
+      <Show when={props.framed !== false && !section()} fallback={row}>
         <RegistrationFrame>{row}</RegistrationFrame>
       </Show>
     </header>

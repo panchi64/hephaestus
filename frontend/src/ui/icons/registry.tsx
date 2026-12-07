@@ -1,4 +1,4 @@
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
 /**
  * Geometric, stroke-based icons (design system §9). Each entry returns the inner

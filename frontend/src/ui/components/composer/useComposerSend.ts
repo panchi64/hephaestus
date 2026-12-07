@@ -1,7 +1,6 @@
 import {
   createEffect,
   createSignal,
-  untrack,
   type Accessor,
   type Setter,
 } from "solid-js";
@@ -53,28 +52,35 @@ export function createComposerSend(deps: {
   const [uploadFailed, setUploadFailed] = createSignal(false);
   const gate = () => attachmentGate(items());
 
-  createEffect(() => {
-    if (gate() !== "failed") setUploadFailed(false);
-  });
+  createEffect(
+    () => gate(),
+    (state) => {
+      if (state !== "failed") setUploadFailed(false);
+    },
+  );
 
-  createEffect(() => {
-    if (!awaiting()) return;
-    const state = gate();
-    if (state === "pending") return;
-    if (state === "failed") {
-      setAwaiting(false);
-      setUploadFailed(true);
-      return;
-    }
-    // If the message can no longer go (a blocker appeared, the field emptied) the wait just ends.
-    untrack(() => (canSend() ? submit() : setAwaiting(false)));
-  });
+  createEffect(
+    () => (awaiting() ? gate() : null),
+    (state) => {
+      if (state === null || state === "pending") return;
+      if (state === "failed") {
+        setAwaiting(false);
+        setUploadFailed(true);
+        return;
+      }
+      // If the message can no longer go (a blocker appeared, the field emptied) the wait just ends.
+      if (canSend()) submit();
+      else setAwaiting(false);
+    },
+  );
 
   // Switching conversations calls a held send off, or late uploads would send the new draft.
-  createEffect(() => {
-    void props.storageKey;
-    setAwaiting(false);
-  });
+  createEffect(
+    () => props.storageKey,
+    () => {
+      setAwaiting(false);
+    },
+  );
 
   const cancelAwaiting = (): void => {
     setAwaiting(false);
@@ -90,10 +96,9 @@ export function createComposerSend(deps: {
   ): void => {
     const join = (current: string) =>
       current ? `${draft}\n${current}` : draft;
-    if (key === untrack(() => props.storageKey)) {
+    if (key === props.storageKey) {
       setText(join);
-      if (saved.length && !untrack(items).length)
-        props.attachments?.restore(saved);
+      if (saved.length && !items().length) props.attachments?.restore(saved);
       field()?.focus();
     } else if (key) saveDraft(key, join(loadDraft(key)));
     announce("Message not sent — restored");

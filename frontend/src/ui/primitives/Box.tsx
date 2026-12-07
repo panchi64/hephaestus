@@ -1,4 +1,5 @@
-import { splitProps, type JSX } from "solid-js";
+import { omit } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 
 /**
@@ -7,6 +8,6 @@ import { cx } from "../cx";
  * when you need a plain block with token-backed utility classes.
  */
 export function Box(props: JSX.HTMLAttributes<HTMLDivElement>): JSX.Element {
-  const [local, rest] = splitProps(props, ["class"]);
-  return <div class={cx(local.class)} {...rest} />;
+  const rest = omit(props, "class");
+  return <div class={cx(props.class)} {...rest} />;
 }

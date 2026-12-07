@@ -1,4 +1,5 @@
-import { createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createSignal, onSettled, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Button } from "./Button";
 import { Drawer } from "./Drawer";
 import { Text } from "../primitives/Text";
@@ -41,7 +42,7 @@ export function EditorShell(props: EditorShellProps): JSX.Element {
   const asideLabel = () => props.asideLabel ?? "Tools";
 
   // Unsaved-changes guard — owned here so every editor gets it for free.
-  onMount(() => {
+  onSettled(() => {
     function beforeUnload(e: BeforeUnloadEvent): void {
       if (props.dirty) {
         e.preventDefault();
@@ -49,7 +50,7 @@ export function EditorShell(props: EditorShellProps): JSX.Element {
       }
     }
     window.addEventListener("beforeunload", beforeUnload);
-    onCleanup(() => window.removeEventListener("beforeunload", beforeUnload));
+    return () => window.removeEventListener("beforeunload", beforeUnload);
   });
 
   return (

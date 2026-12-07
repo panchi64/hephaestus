@@ -1,4 +1,5 @@
-import { Show, splitProps, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { useGatedMount } from "./useGatedMount";
 
@@ -110,15 +111,8 @@ function Mark(props: { class?: string }): JSX.Element {
 export function ConstructionReveal(
   props: ConstructionRevealProps,
 ): JSX.Element {
-  const [local] = splitProps(props, [
-    "when",
-    "origin",
-    "class",
-    "contentClass",
-    "children",
-  ]);
-  const gate = useGatedMount(() => local.when);
-  const leftOrigin = () => local.origin === "top-left";
+  const gate = useGatedMount(() => props.when);
+  const leftOrigin = () => props.origin === "top-left";
 
   /* `--frame-from-x` is where the travelling carrier starts, signed by which
      corner the gesture comes from; `--frame-origin-x` is the `transform-origin`
@@ -144,7 +138,7 @@ export function ConstructionReveal(
            dies silently under it: the fill still tints, so it looks like a
            slightly lighter surface rather than like broken glass, which is
            exactly how it read. The frame's `z-10` is enough on its own. */
-        class={cx("heph-frame relative", local.class)}
+        class={cx("heph-frame relative", props.class)}
         style={vars()}
         /* `data-ready` releases the whole timeline at once — every animation in
            theme.css is scoped under it, so until it appears nothing is running
@@ -224,9 +218,9 @@ export function ConstructionReveal(
             surface and the frame are both absolute and contribute no width, so
             an aside with an explicit width still drives the column. */}
         <div
-          class={cx("heph-frame-surface relative p-1.5", local.contentClass)}
+          class={cx("heph-frame-surface relative p-1.5", props.contentClass)}
         >
-          {local.children}
+          {props.children}
         </div>
       </div>
     </Show>

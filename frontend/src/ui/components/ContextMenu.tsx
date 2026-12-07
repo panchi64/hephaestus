@@ -1,4 +1,5 @@
-import { createSignal, splitProps, type JSX } from "solid-js";
+import { createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { FloatingPanel } from "./Popover";
 import { MenuItems, type MenuItem } from "./menuItems";
 import { type Rect } from "./popoverPlacement";
@@ -10,7 +11,7 @@ import { type Rect } from "./popoverPlacement";
  *  object is snapshotted into a variable first. */
 export interface ContextMenuTriggerProps {
   "aria-haspopup": "menu";
-  "aria-expanded": boolean;
+  "aria-expanded": "true" | "false";
   onClick: (e: MouseEvent) => void;
 }
 
@@ -125,7 +126,7 @@ export function createContextMenu(): ContextMenuApi {
     triggerProps: (key?: string) => ({
       "aria-haspopup": "menu",
       get "aria-expanded"() {
-        return key === undefined ? open() : isOpen(key);
+        return (key === undefined ? open() : isOpen(key)) ? "true" : "false";
       },
       onClick: (e: MouseEvent) => {
         // The row underneath is usually clickable itself; opening its overflow menu
@@ -141,23 +142,22 @@ export function createContextMenu(): ContextMenuApi {
  *  live anywhere in the list's markup. Inherits the shared panel's rise, elevation and
  *  radius, and its `role="menu"` rows, from `FloatingPanel` and `MenuItems`. */
 export function ContextMenu(props: ContextMenuProps): JSX.Element {
-  const [local] = splitProps(props, ["api", "items"]);
   return (
     <FloatingPanel
-      open={() => local.api.open()}
-      onClose={() => local.api.close()}
-      anchor={() => local.api.anchor()}
-      align={local.api.align()}
+      open={() => props.api.open()}
+      onClose={() => props.api.close()}
+      anchor={() => props.api.anchor()}
+      align={props.api.align()}
       panelClass="min-w-40 py-1"
       // A right-click while the menu is up lands on the backdrop, not on the row the
       // operator aimed at. Closing (and swallowing the native menu) at least leaves
       // the next right-click free to reach that row.
       onBackdropContextMenu={(e) => {
         e.preventDefault();
-        local.api.close();
+        props.api.close();
       }}
       panel={() => (
-        <MenuItems items={local.items()} close={() => local.api.close()} />
+        <MenuItems items={props.items()} close={() => props.api.close()} />
       )}
     />
   );

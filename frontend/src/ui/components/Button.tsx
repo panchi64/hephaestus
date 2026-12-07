@@ -1,5 +1,5 @@
-import { Show, splitProps, type JSX } from "solid-js";
-import { Dynamic } from "solid-js/web";
+import { Show, omit } from "solid-js";
+import { Dynamic, type JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { Icon, type IconProps } from "../primitives/Icon";
 import { Ellipsis } from "./Ellipsis";
@@ -82,7 +82,8 @@ const iconSize: Record<ButtonSize, number> = {
 /** Foundational control. Cosmetic differences are the `variant`/`size` props —
  *  never a forked component. */
 export function Button(props: ButtonProps): JSX.Element {
-  const [local, rest] = splitProps(props, [
+  const rest = omit(
+    props,
     "variant",
     "size",
     "leading",
@@ -98,61 +99,61 @@ export function Button(props: ButtonProps): JSX.Element {
     "disabled",
     "class",
     "children",
-  ]);
-  const variant = () => local.variant ?? "default";
+  );
+  const variant = () => props.variant ?? "default";
   // Pulled out of `rest` on purpose: `rest` is spread *after* these attributes, so a
   // `disabled` left in it would overwrite the one `pending` derives — with `undefined`,
   // re-enabling the control mid-action.
-  const disabled = () => local.pending || local.disabled || undefined;
+  const disabled = () => props.pending || props.disabled || undefined;
   // An outbound address may come from data, so it clears the answer links' scheme
   // allowlist or the control is no link at all. An in-app path is the caller's own.
   const href = () =>
-    local.external ? (safeHref(local.href) ?? undefined) : local.href;
+    props.external ? (safeHref(props.href) ?? undefined) : props.href;
   return (
     <Dynamic
       component={href() ? "a" : "button"}
       href={href()}
-      target={href() && local.external ? "_blank" : undefined}
-      rel={href() && local.external ? "noreferrer noopener" : undefined}
-      type={href() ? undefined : (local.type ?? "button")}
+      target={href() && props.external ? "_blank" : undefined}
+      rel={href() && props.external ? "noreferrer noopener" : undefined}
+      type={href() ? undefined : (props.type ?? "button")}
       disabled={href() ? undefined : disabled()}
       aria-disabled={href() && disabled() ? "true" : undefined}
-      aria-busy={local.pending || undefined}
+      aria-busy={props.pending ? "true" : undefined}
       class={cx(
         "inline-flex items-center justify-center whitespace-nowrap transition-colors",
         "disabled:cursor-not-allowed disabled:opacity-40",
-        local.active && variant() === "ghost"
+        props.active && variant() === "ghost"
           ? GHOST_ACTIVE_CLASS
           : variantClass[variant()],
-        sizeClass[local.size ?? "md"],
-        local.block && "w-full",
-        local.class,
+        sizeClass[props.size ?? "md"],
+        props.block && "w-full",
+        props.class,
       )}
       {...rest}
     >
       {/* The throbber takes the leading icon's place rather than sitting beside it: a
           control that grew a glyph while working would shift its own label, and the
           leading icon is exactly the slot whose job is "what this button is about". */}
-      <Show when={!local.pending} fallback={!local.pendingLabel && <Frames />}>
-        <Show when={local.leading}>
+      <Show when={!props.pending} fallback={!props.pendingLabel && <Frames />}>
+        <Show when={props.leading}>
           <Icon
-            name={local.leading!}
-            size={local.iconSize ?? iconSize[local.size ?? "md"]}
-            stroke={local.iconSize ? 24 / local.iconSize : undefined}
+            name={props.leading!}
+            size={props.iconSize ?? iconSize[props.size ?? "md"]}
+            stroke={props.iconSize ? 24 / props.iconSize : undefined}
           />
         </Show>
       </Show>
       <Show
-        when={local.pending && local.pendingLabel}
-        fallback={local.children}
+        when={props.pending && props.pendingLabel}
+        fallback={props.children}
       >
         {(label) => <Ellipsis>{label()}</Ellipsis>}
       </Show>
-      <Show when={local.trailing}>
+      <Show when={props.trailing}>
         <Icon
-          name={local.trailing!}
-          size={local.iconSize ?? iconSize[local.size ?? "md"]}
-          stroke={local.iconSize ? 24 / local.iconSize : undefined}
+          name={props.trailing!}
+          size={props.iconSize ?? iconSize[props.size ?? "md"]}
+          stroke={props.iconSize ? 24 / props.iconSize : undefined}
         />
       </Show>
     </Dynamic>

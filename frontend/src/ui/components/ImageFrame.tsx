@@ -1,11 +1,5 @@
-import {
-  createEffect,
-  createSignal,
-  on,
-  Show,
-  splitProps,
-  type JSX,
-} from "solid-js";
+import { createEffect, createSignal, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { Text } from "../primitives/Text";
 import { LoadingText } from "./LoadingText";
@@ -34,33 +28,25 @@ export interface ImageFrameProps {
  * shadow, no fade (design §6 states, §8 motion).
  */
 export function ImageFrame(props: ImageFrameProps): JSX.Element {
-  const [local] = splitProps(props, [
-    "src",
-    "alt",
-    "fit",
-    "loading",
-    "error",
-    "class",
-  ]);
   const [errored, setErrored] = createSignal(false);
 
   // A new src is a fresh attempt — clear any prior decode error.
   createEffect(
-    on(
-      () => local.src,
-      () => setErrored(false),
-    ),
+    () => props.src,
+    () => {
+      setErrored(false);
+    },
   );
 
   // Failure (upstream fetch or img decode) terminates the LOADING state, so a
   // resource that errors out never leaves the frame stuck mid-load.
-  const failed = (): boolean => local.error === true || errored();
+  const failed = (): boolean => props.error === true || errored();
 
   return (
     <div
       class={cx(
         "relative flex items-center justify-center overflow-hidden border border-line bg-surface",
-        local.class,
+        props.class,
       )}
     >
       <Show
@@ -71,17 +57,17 @@ export function ImageFrame(props: ImageFrameProps): JSX.Element {
           </Text>
         }
       >
-        <Show when={!local.loading && local.src} fallback={<LoadingText />}>
+        <Show when={!props.loading && props.src} fallback={<LoadingText />}>
           {(src) => (
             <img
               src={src()}
-              alt={local.alt}
+              alt={props.alt}
               class={
-                local.fit === "natural"
+                props.fit === "natural"
                   ? "block max-h-[inherit] max-w-full"
                   : cx(
                       "h-full w-full",
-                      local.fit === "contain"
+                      props.fit === "contain"
                         ? "object-contain"
                         : "object-cover",
                     )

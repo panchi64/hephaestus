@@ -1,4 +1,5 @@
-import { Show, children, splitProps, type JSX } from "solid-js";
+import { Show, children, omit } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import type { IconName } from "../icons/registry";
 import { Icon } from "../primitives/Icon";
@@ -69,27 +70,19 @@ export interface StatusBarProps {
  * before its neighbours are pushed onto a line of their own.
  */
 export function StatusBar(props: StatusBarProps): JSX.Element {
-  const [local] = splitProps(props, [
-    "start",
-    "end",
-    "edge",
-    "variant",
-    "nowrap",
-    "class",
-  ]);
-  const wrap = () => (local.nowrap ? "flex-nowrap" : "flex-wrap");
-  const recede = () => local.variant === "recede";
+  const wrap = () => (props.nowrap ? "flex-nowrap" : "flex-wrap");
+  const recede = () => props.variant === "recede";
   const rule = () => (recede() ? "border-line" : "border-line-strong");
   const edgeClass = () =>
-    local.edge === "box"
+    props.edge === "box"
       ? "border"
-      : local.edge === "block"
+      : props.edge === "block"
         ? "border-y"
         : "border-t";
   // Each slot resolved once: a JSX prop is a getter that rebuilds its elements on every
   // read, and a group tested for emptiness and then rendered would mount twice.
-  const start = children(() => local.start);
-  const end = children(() => local.end);
+  const start = children(() => props.start);
+  const end = children(() => props.end);
   // Counted, not truth-tested: a group of `Show`s that all declined resolves to an
   // empty array, which is truthy and would draw a group with nothing in it.
   const hasStart = () => start.toArray().some(present);
@@ -105,7 +98,7 @@ export function StatusBar(props: StatusBarProps): JSX.Element {
           edgeClass(),
           rule(),
           recede() && "heph-status-recede",
-          local.class,
+          props.class,
         )}
       >
         {/* The rules are set from the group onto its direct children, so a caller hands
@@ -127,7 +120,7 @@ export function StatusBar(props: StatusBarProps): JSX.Element {
             class={cx(
               "ml-auto flex min-w-0 items-stretch justify-end",
               wrap(),
-              local.nowrap && "shrink-0",
+              props.nowrap && "shrink-0",
               !recede() && "[&>*]:border-l [&>*]:border-line",
             )}
           >
@@ -207,17 +200,12 @@ export function StatusField(props: StatusFieldProps): JSX.Element {
 /** One cell of a `StatusBar`: a readout, or — given `onClick` — a button that reads
  *  like one until it is pointed at. */
 export function StatusCell(props: StatusCellProps): JSX.Element {
-  const [local, rest] = splitProps(props, [
-    "onClick",
-    "active",
-    "class",
-    "children",
-  ]);
+  const rest = omit(props, "onClick", "active", "class", "children");
   return (
     <Show
-      when={local.onClick}
+      when={props.onClick}
       fallback={
-        <span class={cx(STATUS_CELL_CLASS, local.class)}>{local.children}</span>
+        <span class={cx(STATUS_CELL_CLASS, props.class)}>{props.children}</span>
       }
     >
       <button
@@ -227,13 +215,13 @@ export function StatusCell(props: StatusCellProps): JSX.Element {
           STATUS_CELL_ACTION_CLASS,
           // One tone class or the other, never both: two `text-*` utilities on one
           // node resolve by stylesheet order, not by which was meant.
-          local.active ? "bg-raised text-bright" : "text-text",
-          local.class,
+          props.active ? "bg-raised text-bright" : "text-text",
+          props.class,
         )}
-        onClick={(e) => local.onClick?.(e)}
+        onClick={(e) => props.onClick?.(e)}
         {...rest}
       >
-        {local.children}
+        {props.children}
       </button>
     </Show>
   );

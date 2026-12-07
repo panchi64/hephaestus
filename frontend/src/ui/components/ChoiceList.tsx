@@ -1,4 +1,5 @@
-import { For, Show, type JSX } from "solid-js";
+import { For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { Text } from "../primitives/Text";
 import { ActionButtons, type ActionButtonSpec } from "./ActionFrame";
@@ -137,7 +138,7 @@ export function ChoiceList(props: ChoiceListProps): JSX.Element {
                 ref={(el) => (rows[i()] = el)}
                 type="button"
                 role={props.multiple ? "checkbox" : "radio"}
-                aria-checked={checked()}
+                aria-checked={checked() ? "true" : "false"}
                 tabindex={tabStop() ? 0 : -1}
                 disabled={props.disabled}
                 class="heph-choice"

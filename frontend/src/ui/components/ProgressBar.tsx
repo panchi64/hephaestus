@@ -1,4 +1,5 @@
-import { Show, splitProps, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { Text, type TextTone } from "../primitives/Text";
 
@@ -23,25 +24,18 @@ const fillBg: Record<NonNullable<ProgressBarProps["tone"]>, string> = {
 /** Determinate progress as a mechanical bar — used for downloads, uploads,
  *  index passes. Never a spinner. */
 export function ProgressBar(props: ProgressBarProps): JSX.Element {
-  const [local] = splitProps(props, [
-    "value",
-    "label",
-    "tone",
-    "showValue",
-    "class",
-  ]);
-  const clamped = () => Math.max(0, Math.min(100, local.value ?? 0));
-  const determinate = () => local.value !== undefined;
+  const clamped = () => Math.max(0, Math.min(100, props.value ?? 0));
+  const determinate = () => props.value !== undefined;
   return (
-    <div class={cx("flex flex-col gap-1", local.class)}>
-      <Show when={local.label || local.showValue}>
+    <div class={cx("flex flex-col gap-1", props.class)}>
+      <Show when={props.label || props.showValue}>
         <div class="flex items-baseline justify-between gap-2">
-          <Show when={local.label}>
+          <Show when={props.label}>
             <Text variant="label" tone="dim">
-              {local.label}
+              {props.label}
             </Text>
           </Show>
-          <Show when={local.showValue && determinate()}>
+          <Show when={props.showValue && determinate()}>
             <Text variant="label" tone="bright">
               {clamped().toFixed(0)}%
             </Text>
@@ -56,7 +50,7 @@ export function ProgressBar(props: ProgressBarProps): JSX.Element {
         <div
           class={cx(
             "h-full transition-[width]",
-            fillBg[local.tone ?? "nominal"],
+            fillBg[props.tone ?? "nominal"],
           )}
           style={{ width: determinate() ? `${clamped()}%` : "100%" }}
         />

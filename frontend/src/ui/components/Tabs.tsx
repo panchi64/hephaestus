@@ -1,4 +1,5 @@
-import { children, For, Show, splitProps, type JSX } from "solid-js";
+import { children, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 
 export interface TabItem {
@@ -35,16 +36,7 @@ export interface TabsProps {
 /** Horizontal tab strip. The selected tab lifts to `surface-raised` and is the
  *  only one at medium weight. */
 export function Tabs(props: TabsProps): JSX.Element {
-  const [local] = splitProps(props, [
-    "items",
-    "value",
-    "onChange",
-    "fill",
-    "trailing",
-    "gutter",
-    "class",
-  ]);
-  const trailing = children(() => local.trailing);
+  const trailing = children(() => props.trailing);
   return (
     // The strip, which is the tablist *and* whatever is parked at its end. Those are
     // two elements rather than one because `role="tablist"` may hold tabs and nothing
@@ -57,9 +49,9 @@ export function Tabs(props: TabsProps): JSX.Element {
         // A filling strip draws the one rule §7 sanctions: it is not decoration
         // between two regions that space already separates, it is the edge of
         // the header itself, and the content below starts against it.
-        local.fill && "border-b border-line py-1.5",
-        local.fill && (local.gutter === "md" ? "px-3" : "px-2"),
-        local.class,
+        props.fill && "border-b border-line py-1.5",
+        props.fill && (props.gutter === "md" ? "px-3" : "px-2"),
+        props.class,
       )}
     >
       {/* Scrolls rather than wrapping or clipping when the labels outgrow the
@@ -72,19 +64,19 @@ export function Tabs(props: TabsProps): JSX.Element {
         class="scrollbar-thin flex min-w-0 flex-1 items-stretch gap-1 overflow-x-auto"
         role="tablist"
       >
-        <For each={local.items}>
+        <For each={props.items}>
           {(tab) => {
-            const active = () => tab.value === local.value;
+            const active = () => tab.value === props.value;
             return (
               <button
                 type="button"
                 role="tab"
-                aria-selected={active()}
-                onClick={() => local.onChange(tab.value)}
+                aria-selected={active() ? "true" : "false"}
+                onClick={() => props.onChange(tab.value)}
                 class={cx(
                   "px-3 py-1.5 text-body font-sans whitespace-nowrap transition-colors",
                   "outline-none focus-visible:shadow-focus",
-                  local.fill && "min-w-0 flex-1",
+                  props.fill && "min-w-0 flex-1",
                   // Selected is the console's selection: raised fill, a 2px bright
                   // inset edge under the tab, and the only medium weight in the
                   // strip. No shadow — a tab is a cell, not a layer.

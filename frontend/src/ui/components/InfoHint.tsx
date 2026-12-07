@@ -1,4 +1,4 @@
-import { splitProps, type JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { Icon } from "../primitives/Icon";
 import { Tooltip } from "./Tooltip";
@@ -24,19 +24,18 @@ export interface InfoHintProps {
  * how every tooltip behaves.
  */
 export function InfoHint(props: InfoHintProps): JSX.Element {
-  const [local] = splitProps(props, ["label", "side", "size", "class"]);
   return (
-    <Tooltip label={local.label} side={local.side ?? "top"} delay={80}>
+    <Tooltip label={props.label} side={props.side ?? "top"} delay={80}>
       <span
         tabindex="0"
         role="img"
-        aria-label={local.label}
+        aria-label={props.label}
         class={cx(
           "inline-flex cursor-help text-dim outline-none transition-colors hover:text-bright focus-visible:text-bright",
-          local.class,
+          props.class,
         )}
       >
-        <Icon name="info" size={local.size ?? 13} />
+        <Icon name="info" size={props.size ?? 13} />
       </span>
     </Tooltip>
   );

@@ -1,4 +1,5 @@
-import { splitProps, type JSX } from "solid-js";
+import { omit } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { gapClass, type GapStep } from "./Stack";
 
@@ -30,22 +31,16 @@ const justifyClass = {
 
 /** Horizontal flex row with a token-backed gap. */
 export function Row(props: RowProps): JSX.Element {
-  const [local, rest] = splitProps(props, [
-    "gap",
-    "align",
-    "justify",
-    "wrap",
-    "class",
-  ]);
+  const rest = omit(props, "gap", "align", "justify", "wrap", "class");
   return (
     <div
       class={cx(
         "flex flex-row",
-        alignClass[local.align ?? "center"],
-        local.justify && justifyClass[local.justify],
-        local.wrap && "flex-wrap",
-        gapClass[local.gap ?? 0],
-        local.class,
+        alignClass[props.align ?? "center"],
+        props.justify && justifyClass[props.justify],
+        props.wrap && "flex-wrap",
+        gapClass[props.gap ?? 0],
+        props.class,
       )}
       {...rest}
     />

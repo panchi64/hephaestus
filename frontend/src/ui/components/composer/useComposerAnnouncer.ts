@@ -1,4 +1,4 @@
-import { createEffect, createSignal, untrack, type Accessor } from "solid-js";
+import { createEffect, createSignal, type Accessor } from "solid-js";
 import { SEND_CHORD } from "./sendChord";
 import type { ComposerProps } from "./types";
 
@@ -16,29 +16,30 @@ export function createComposerAnnouncer(
     setAnnouncement("");
     queueMicrotask(() => setAnnouncement(message));
   };
-  let wasStreaming = untrack(() => props.streaming) ?? false;
-  createEffect(() => {
-    const streaming = props.streaming ?? false;
-    if (streaming && !wasStreaming)
-      announce(
-        untrack(() => props.disabled)
-          ? "Agent running"
-          : `Agent running — ${SEND_CHORD} queues, Esc stops`,
-      );
-    wasStreaming = streaming;
-  });
-  createEffect(() => {
-    const reason = props.sendBlocked;
-    if (reason) announce(reason);
-  });
+  createEffect(
+    () => props.streaming ?? false,
+    (streaming, was) => {
+      if (streaming && was === false)
+        announce(
+          props.disabled
+            ? "Agent running"
+            : `Agent running — ${SEND_CHORD} queues, Esc stops`,
+        );
+    },
+  );
+  createEffect(
+    () => props.sendBlocked,
+    (reason) => {
+      if (reason) announce(reason);
+    },
+  );
   // The banner says it to a sighted operator; this says it to everyone else. On the
   // entering edge only — walking from one recalled message to the next is the same mode.
-  let wasRecalling = false;
-  createEffect(() => {
-    const now = recalling();
-    if (now && !wasRecalling)
-      announce(untrack(() => props.recall?.label) ?? "Editing");
-    wasRecalling = now;
-  });
+  createEffect(
+    () => recalling(),
+    (now, was) => {
+      if (now && !was) announce(props.recall?.label ?? "Editing");
+    },
+  );
   return { announcement, announce };
 }

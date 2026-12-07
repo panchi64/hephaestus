@@ -1,9 +1,4 @@
-import {
-  createEffect,
-  createResource,
-  onCleanup,
-  type Resource,
-} from "solid-js";
+import { createEffect, createMemo, onCleanup, type Accessor } from "solid-js";
 import { api } from "./client";
 import { SEALED_TYPE, isHtml, sealHtml } from "./sealHtml";
 
@@ -11,20 +6,22 @@ import { SEALED_TYPE, isHtml, sealHtml } from "./sealHtml";
  * Resolves an auth-gated content path to an object URL suitable for an
  * `<img>` / `<iframe>` `src`. Those elements can't carry a bearer token, so the
  * bytes are fetched through the client and handed over as a blob URL instead.
- * Pass `undefined` to hold (no fetch); the resource stays unresolved.
+ * The read is async: render it under a `Loading` boundary. A path of `undefined`
+ * reads as `undefined` without fetching.
  *
- * Revocation is driven by the resolved *value*, never from inside the fetcher:
- * every URL we mint is tracked, and once the current one resolves we revoke the
- * rest (superseded or out-of-order fetches) plus everything on cleanup — so a
- * slow earlier fetch can never revoke the URL the view is currently showing
- * (which the old "revoke inside the fetcher" approach did, blanking the image).
+ * Revocation is driven by the resolved *value*, never from inside the fetch: every
+ * URL minted is tracked, and once the current one lands the rest (superseded or
+ * out-of-order fetches) are revoked, plus everything on cleanup — so a slow earlier
+ * fetch can never revoke the URL the view is currently showing.
  */
 export function useAuthedBlobUrl(
   path: () => string | undefined,
-): Resource<string | undefined> {
+): Accessor<string | undefined> {
   const minted = new Set<string>();
 
-  const [url] = createResource(path, async (p): Promise<string> => {
+  const url = createMemo(async (): Promise<string | undefined> => {
+    const p = path();
+    if (p === undefined) return undefined;
     const fetched = await api.getBlob(p);
     // An HTML page gets framed, and a blob frame lives under the app's own policy.
     const blob = isHtml(fetched)
@@ -35,9 +32,7 @@ export function useAuthedBlobUrl(
     return objectUrl;
   });
 
-  createEffect(() => {
-    if (url.state !== "ready") return;
-    const current = url();
+  createEffect(url, (current) => {
     for (const u of minted) {
       if (u !== current) {
         URL.revokeObjectURL(u);

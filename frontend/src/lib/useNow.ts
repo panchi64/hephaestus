@@ -34,7 +34,8 @@ export function useNow(intervalMs = 1000): Accessor<number> {
   let entry = tickers.get(intervalMs);
 
   if (!entry) {
-    const [now, set] = createSignal(Date.now());
+    // A late joiner re-seeds it from its component body (below).
+    const [now, set] = createSignal(Date.now(), { ownedWrite: true });
     // Re-read the clock on every tick rather than accumulating the interval:
     // setInterval drifts, and a throttled background tab drops ticks outright.
     // Reading the real time each time means a clock is correct on the first tick

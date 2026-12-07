@@ -1,4 +1,5 @@
-import { createSignal, type Accessor, type JSX } from "solid-js";
+import { createSignal, type Accessor } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
 export interface FileDropApi {
   /** True while files are hovering the drop target. Drive a highlight off it. */

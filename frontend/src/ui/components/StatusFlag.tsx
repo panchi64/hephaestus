@@ -1,4 +1,4 @@
-import { splitProps, type JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { Text } from "../primitives/Text";
 import { StatusDot, statusTone, type Status } from "./StatusDot";
@@ -28,14 +28,7 @@ export interface StatusFlagProps {
  *
  *  No fill and no border either: a chip is a label, not an object. */
 export function StatusFlag(props: StatusFlagProps): JSX.Element {
-  const [local] = splitProps(props, [
-    "status",
-    "dot",
-    "pulse",
-    "class",
-    "children",
-  ]);
-  const status = () => local.status ?? "idle";
+  const status = () => props.status ?? "idle";
   /* Dim for every routine state — idle, live, nominal, info. `warn` and `alert`
      keep their accent on the label, because those are the two that genuinely
      need to interrupt, and a failure the operator can miss is worse than one
@@ -47,11 +40,11 @@ export function StatusFlag(props: StatusFlagProps): JSX.Element {
   };
   return (
     <span
-      class={cx("inline-flex items-center gap-1.5 px-0.5 py-0.5", local.class)}
+      class={cx("inline-flex items-center gap-1.5 px-0.5 py-0.5", props.class)}
     >
-      {local.dot && <StatusDot status={status()} pulse={local.pulse} />}
+      {props.dot && <StatusDot status={status()} pulse={props.pulse} />}
       <Text variant="meta" tone={tone()}>
-        {local.children}
+        {props.children}
       </Text>
     </span>
   );

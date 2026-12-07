@@ -1,4 +1,4 @@
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { useTheme } from "../theme/useTheme";
 import type { ThemePreference } from "../theme/theme-store";
 import { Button } from "./Button";

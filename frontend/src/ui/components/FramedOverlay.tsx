@@ -1,5 +1,5 @@
-import { Show, createEffect, onCleanup, splitProps, type JSX } from "solid-js";
-import { Portal } from "solid-js/web";
+import { Show, createEffect } from "solid-js";
+import { Portal, type JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { ConstructionReveal } from "./ConstructionReveal";
 
@@ -59,27 +59,20 @@ export interface FramedOverlayProps {
  *   full-screen sheet wants, and wrong for a dialog.
  */
 export function FramedOverlay(props: FramedOverlayProps): JSX.Element {
-  const [local] = splitProps(props, [
-    "open",
-    "onClose",
-    "class",
-    "contentClass",
-    "labelledBy",
-    "origin",
-    "children",
-  ]);
-
   // Escape closes, matching every other overlay in the system (Lightbox,
   // Popover, Menu). Bound while open and torn down on close, so a stack of
   // overlays never leaves a listener behind that closes the wrong one.
-  createEffect(() => {
-    if (!local.open) return;
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") local.onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    onCleanup(() => window.removeEventListener("keydown", onKey));
-  });
+  createEffect(
+    () => props.open,
+    (open) => {
+      if (!open) return;
+      const onKey = (e: KeyboardEvent): void => {
+        if (e.key === "Escape") props.onClose();
+      };
+      window.addEventListener("keydown", onKey);
+      return () => window.removeEventListener("keydown", onKey);
+    },
+  );
 
   return (
     <Portal>
@@ -87,11 +80,11 @@ export function FramedOverlay(props: FramedOverlayProps): JSX.Element {
           `open` — the reveal outlives `open` by the length of its exit, and the
           backdrop should not, or the page stays dimmed while the frame is being
           taken apart. */}
-      <Show when={local.open}>
+      <Show when={props.open}>
         <div
           class="heph-fade-in fixed inset-0 z-50 bg-bg/70"
           aria-hidden="true"
-          onClick={() => local.onClose()}
+          onClick={() => props.onClose()}
         />
       </Show>
       {/* Centering happens HERE, on a viewport-sized layer, and never on the
@@ -105,21 +98,21 @@ export function FramedOverlay(props: FramedOverlayProps): JSX.Element {
           gating it would tear the reveal out before it could play its exit. */}
       <div class="pointer-events-none fixed inset-0 z-50 grid place-items-center p-6">
         <ConstructionReveal
-          when={local.open}
-          origin={local.origin ?? "top-left"}
+          when={props.open}
+          origin={props.origin ?? "top-left"}
           class={cx(
             "pointer-events-auto flex max-h-[85vh] min-h-0 w-full flex-col",
-            local.class,
+            props.class,
           )}
-          contentClass={cx("flex min-h-0 flex-1 flex-col", local.contentClass)}
+          contentClass={cx("flex min-h-0 flex-1 flex-col", props.contentClass)}
         >
           <div
             role="dialog"
             aria-modal="true"
-            aria-labelledby={local.labelledBy}
+            aria-labelledby={props.labelledBy}
             class="flex min-h-0 flex-1 flex-col"
           >
-            {local.children}
+            {props.children}
           </div>
         </ConstructionReveal>
       </div>

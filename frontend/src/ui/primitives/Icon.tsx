@@ -1,5 +1,5 @@
-import { Dynamic } from "solid-js/web";
-import { createMemo, type JSX } from "solid-js";
+import { Dynamic, type JSX } from "@solidjs/web";
+import { createMemo } from "solid-js";
 import { DEV } from "~/lib/config";
 import { cx } from "../cx";
 import { icons, type IconEntry, type IconName } from "../icons/registry";

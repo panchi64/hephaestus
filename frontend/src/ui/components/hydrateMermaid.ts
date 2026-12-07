@@ -1,5 +1,5 @@
-import { createSignal, type Accessor, type JSX, type Setter } from "solid-js";
-import { insert, render } from "solid-js/web";
+import { createSignal, type Accessor, type Setter } from "solid-js";
+import { insert, render, type JSX } from "@solidjs/web";
 import { ConsoleGroup } from "./ConsoleGroup";
 import { Lightbox } from "./Lightbox";
 import { LoadingText } from "./LoadingText";
@@ -431,7 +431,7 @@ function sweep(): void {
  * `release()` never got to revoke.
  *
  * So the owner disposes them, rather than the next caller inheriting the job.
- * Called from `Markdown`'s `onCleanup`, which runs while `root` still contains its
+ * Called from `Markdown`'s teardown, which runs while `root` still contains its
  * children — hence `contains` rather than an `isConnected` test, which is what the
  * hosts would already fail if the DOM had gone first.
  */

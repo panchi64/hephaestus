@@ -1,4 +1,5 @@
-import { onCleanup, onMount, type JSX } from "solid-js";
+import { onSettled } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../../cx";
 import { Icon } from "../../primitives/Icon";
 import { Popover } from "../Popover";
@@ -16,13 +17,13 @@ export function ComposerOverflow(props: {
 
   // A composer widening past the fold hides the trigger, which would leave an open
   // panel anchored to an empty rect while the same cells reappear inline.
-  onMount(() => {
+  onSettled(() => {
     if (!fold) return;
     const ro = new ResizeObserver(([entry]) => {
       if (entry && entry.contentRect.width === 0) close?.();
     });
     ro.observe(fold);
-    onCleanup(() => ro.disconnect());
+    return () => ro.disconnect();
   });
 
   return (
@@ -40,7 +41,7 @@ export function ComposerOverflow(props: {
               <button
                 type="button"
                 aria-label="More controls"
-                aria-expanded={api.open()}
+                aria-expanded={api.open() ? "true" : "false"}
                 class={cx(
                   STATUS_CELL_CLASS,
                   STATUS_CELL_ACTION_CLASS,

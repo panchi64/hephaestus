@@ -1,4 +1,5 @@
-import { Show, splitProps, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { Text } from "../primitives/Text";
 
@@ -21,38 +22,31 @@ export interface ListGroupHeaderProps {
  *  group. Not a `Panel`: it sits *within* one scroll body between two runs of rows, so
  *  it carries no ground of its own. */
 export function ListGroupHeader(props: ListGroupHeaderProps): JSX.Element {
-  const [local] = splitProps(props, [
-    "label",
-    "variant",
-    "count",
-    "aside",
-    "class",
-  ]);
   return (
     <Show
-      when={local.variant === "plate" || local.variant === "section"}
+      when={props.variant === "plate" || props.variant === "section"}
       fallback={
-        <div class={cx("px-3 pb-0.5 pt-1.5", local.class)}>
+        <div class={cx("px-3 pb-0.5 pt-1.5", props.class)}>
           <Text variant="micro" tone="dim">
-            {local.label}
+            {props.label}
           </Text>
         </div>
       }
     >
       <div
-        class={cx("heph-list-plate", local.class)}
-        data-rule={local.variant === "plate" ? "" : undefined}
-        data-tone={local.variant === "section" ? "section" : undefined}
+        class={cx("heph-list-plate", props.class)}
+        data-rule={props.variant === "plate" ? "" : undefined}
+        data-tone={props.variant === "section" ? "section" : undefined}
       >
-        <span class="heph-list-plate-label shrink-0">{local.label}</span>
-        <Show when={local.count !== undefined}>
-          <Show when={local.variant === "section"}>
+        <span class="heph-list-plate-label shrink-0">{props.label}</span>
+        <Show when={props.count !== undefined}>
+          <Show when={props.variant === "section"}>
             <span aria-hidden="true">·</span>
           </Show>
-          <span class="heph-list-plate-count">{local.count}</span>
+          <span class="heph-list-plate-count">{props.count}</span>
         </Show>
-        <Show when={local.aside}>
-          <span class="heph-list-plate-aside">{local.aside}</span>
+        <Show when={props.aside}>
+          <span class="heph-list-plate-aside">{props.aside}</span>
         </Show>
       </div>
     </Show>

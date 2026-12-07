@@ -1,4 +1,5 @@
-import { splitProps, type JSX } from "solid-js";
+import { omit } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 
 export interface MetaActionProps extends Omit<
@@ -32,19 +33,19 @@ export interface MetaActionProps extends Omit<
  * it. That is what `Button` is for.
  */
 export function MetaAction(props: MetaActionProps): JSX.Element {
-  const [local, rest] = splitProps(props, ["active", "class", "children"]);
+  const rest = omit(props, "active", "class", "children");
   return (
     <button
       type="button"
       class={cx(
         "text-micro inline-flex items-center gap-1 font-mono whitespace-nowrap transition-none",
         "disabled:cursor-not-allowed disabled:opacity-40",
-        local.active ? "text-bright" : "text-dim hover:text-bright",
-        local.class,
+        props.active ? "text-bright" : "text-dim hover:text-bright",
+        props.class,
       )}
       {...rest}
     >
-      {local.children}
+      {props.children}
     </button>
   );
 }
