@@ -11,7 +11,7 @@ import {
   PUBLIC,
 } from "./paths";
 import fonts from "./plugins/fonts";
-import solid from "./plugins/solid";
+import { solidJsx } from "./solidJsx";
 
 await writeDocument();
 await rm(DIST, { recursive: true, force: true });
@@ -27,7 +27,7 @@ const result = await Bun.build({
   // The page and the worker keep their names: the page is the server's fallback and
   // the worker is fetched from a fixed URL.
   naming: { entry: "[name].[ext]" },
-  plugins: [solid, fonts, tailwind],
+  plugins: [solidJsx("dom"), fonts, tailwind],
 });
 for (const log of result.logs) console.log(String(log));
 if (!result.success) process.exit(1);

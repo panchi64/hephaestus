@@ -6,7 +6,8 @@
  * catches the class of break no unit test can see: a module that fails to
  * resolve, a bundler plugin that stops emitting, a worker that is not served,
  * a top-level throw during mount. All of those leave #app
- * empty while every unit test still passes.
+ * empty while every unit test still passes. It also fails on any Solid dev
+ * diagnostic raised while booting.
  *
  * It runs without the Python backend. With nothing to talk to, RequireAuth's
  * boot probe parks on its splash — which is fine, because what is being
@@ -14,55 +15,10 @@
  *
  * Excluded from `bun run test` (it costs ~15s); `bun run test:smoke` runs it.
  */
-import { afterAll, beforeAll, expect, test } from "bun:test";
-import { join } from "node:path";
+import { expect, test } from "bun:test";
+import { useDevServer, waitFor } from "../../test/devServer";
 
-const PORT = 39_881;
-const ORIGIN = `http://127.0.0.1:${PORT}`;
-const FRONTEND_ROOT = join(import.meta.dir, "..", "..");
-
-let dev: ReturnType<typeof Bun.spawn> | undefined;
-
-/** Poll until `check` passes, so the test waits on the condition rather than on
- *  a fixed sleep that is either flaky or slow. */
-async function waitFor(
-  what: string,
-  check: () => Promise<boolean>,
-  timeoutMs: number,
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  let lastError: unknown;
-  while (Date.now() < deadline) {
-    try {
-      if (await check()) return;
-    } catch (error) {
-      lastError = error;
-    }
-    await Bun.sleep(250);
-  }
-  throw new Error(
-    `timed out after ${timeoutMs}ms waiting for ${what}` +
-      (lastError ? ` (last error: ${lastError})` : ""),
-  );
-}
-
-beforeAll(async () => {
-  dev = Bun.spawn(["bun", "run", "dev", "--port", String(PORT)], {
-    cwd: FRONTEND_ROOT,
-    stdout: "pipe",
-    stderr: "pipe",
-    env: { ...process.env, BROWSER: "none" },
-  });
-  await waitFor(
-    "the dev server to serve",
-    async () => (await fetch(ORIGIN)).ok,
-    90_000,
-  );
-});
-
-afterAll(() => {
-  dev?.kill();
-});
+const ORIGIN = useDevServer();
 
 test("the SPA boots, mounts, and renders its shell", async () => {
   const wv = new Bun.WebView({ headless: true });
@@ -98,6 +54,18 @@ test("the SPA boots, mounts, and renders its shell", async () => {
         ),
       ),
     ).toMatch(/^(phosphor|paper)$/);
+
+    // `src/devDiagnostics.ts` records Solid's dev diagnostics from boot. A missing bridge
+    // means the dev server stopped serving Solid's development build.
+    const found = String(
+      await wv.evaluate(
+        "JSON.stringify(globalThis.__SOLID_DIAGNOSTICS__?.end().diagnostics.map((d) => `${d.message} in ${(d.ownerPath ?? []).join(' › ') || 'an unnamed scope'}`) ?? null)",
+      ),
+    );
+    expect(found, "the dev server serves Solid's development build").not.toBe(
+      "null",
+    );
+    expect(JSON.parse(found)).toEqual([]);
   } finally {
     wv.close();
   }

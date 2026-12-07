@@ -20,12 +20,10 @@
  *
  * Excluded from `bun run test`; `bun run test:smoke` runs it.
  */
-import { afterAll, beforeAll, expect, test } from "bun:test";
-import { join } from "node:path";
+import { expect, test } from "bun:test";
+import { useDevServer, waitFor } from "../../../test/devServer";
 
-const PORT = 39_882;
-const ORIGIN = `http://127.0.0.1:${PORT}`;
-const FRONTEND_ROOT = join(import.meta.dir, "..", "..", "..");
+const ORIGIN = useDevServer();
 
 /**
  * The streamed answer's prose, as a selector — quoted for use inside the page-side
@@ -45,47 +43,6 @@ const FRONTEND_ROOT = join(import.meta.dir, "..", "..", "..");
  * the reveal operates on.
  */
 const ANSWER_PROSE = "'.heph-prose:has([data-block-index])'";
-
-let dev: ReturnType<typeof Bun.spawn> | undefined;
-
-async function waitFor(
-  what: string,
-  check: () => Promise<boolean>,
-  timeoutMs: number,
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  let lastError: unknown;
-  while (Date.now() < deadline) {
-    try {
-      if (await check()) return;
-    } catch (error) {
-      lastError = error;
-    }
-    await Bun.sleep(250);
-  }
-  throw new Error(
-    `timed out after ${timeoutMs}ms waiting for ${what}` +
-      (lastError ? ` (last error: ${lastError})` : ""),
-  );
-}
-
-beforeAll(async () => {
-  dev = Bun.spawn(["bun", "run", "dev", "--port", String(PORT)], {
-    cwd: FRONTEND_ROOT,
-    stdout: "pipe",
-    stderr: "pipe",
-    env: { ...process.env, BROWSER: "none" },
-  });
-  await waitFor(
-    "the dev server to serve",
-    async () => (await fetch(ORIGIN)).ok,
-    90_000,
-  );
-});
-
-afterAll(() => {
-  dev?.kill();
-});
 
 test("a streamed answer leaves no reveal wrappers behind", async () => {
   const wv = new Bun.WebView({ headless: true });

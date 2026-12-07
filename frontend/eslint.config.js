@@ -1,6 +1,6 @@
 import { defineConfig } from "eslint/config";
 import tseslint from "typescript-eslint";
-import solid from "eslint-plugin-solid/configs/typescript";
+import solid from "eslint-plugin-solid/configs/v2";
 
 export default defineConfig(
   {
@@ -14,6 +14,9 @@ export default defineConfig(
       ...solid.rules,
       "solid/components-return-once": "error",
       "solid/reactivity": "error",
+      "solid/no-unused-signal": "error",
+      "solid/no-restated-default-options": "error",
+      "solid/prefer-structured-class": "error",
       // Underscore-prefixed args/vars are intentional placeholders.
       "@typescript-eslint/no-unused-vars": [
         "warn",
