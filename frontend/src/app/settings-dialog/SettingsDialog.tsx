@@ -1,4 +1,4 @@
-import { type JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { FramedOverlay, Icon, Panel, Text } from "~/ui";
 import { SectionList } from "./SectionList";
 import { SettingsPane } from "./SettingsPane";

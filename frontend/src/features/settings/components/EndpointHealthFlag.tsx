@@ -1,4 +1,4 @@
-import { type JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { StatusFlag } from "~/ui";
 import type { EndpointStatus } from "~/lib/api/models-types";
 

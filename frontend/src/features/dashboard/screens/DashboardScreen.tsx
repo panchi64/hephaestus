@@ -1,13 +1,13 @@
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  untrack,
-  type JSX,
-} from "solid-js";
+import { createEffect, createMemo, createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { useNavigate } from "@solidjs/router";
 import { Composer, toast } from "~/ui";
-import { overviewBand, useActiveRuns, useOverview } from "../data";
+import {
+  overviewBand,
+  refreshOverview,
+  useActiveRuns,
+  useOverview,
+} from "../data";
 import {
   buildActivity,
   degraded,
@@ -40,7 +40,7 @@ import {
   type PermissionLevel,
 } from "~/features/chat/model";
 import { stagedProjectId } from "~/lib/stores/stagedProject";
-import { settled } from "~/lib/resource";
+import { createSettled } from "~/lib/settled";
 import { readLS, writeLS } from "~/lib/storage";
 import { useNow } from "~/lib/useNow";
 
@@ -58,8 +58,9 @@ const DATE_FORMAT = new Intl.DateTimeFormat("en-GB", {
 /** The launchpad. */
 export function DashboardScreen(): JSX.Element {
   const navigate = useNavigate();
-  const { data: overview, refetch: refetchOverview } = useOverview();
-  const { data: runs } = useActiveRuns();
+  const overview = useOverview();
+  const settledOverview = createSettled(overview);
+  const settledRuns = createSettled(useActiveRuns());
   const sessions = useChatSessions();
   // Files attached on the launchpad ride into the conversation's first turn.
   const attachments = createComposerAttachments();
@@ -71,19 +72,24 @@ export function DashboardScreen(): JSX.Element {
   // Re-drawn only when the day part turns, so the line never changes under the eye.
   const greeting = createMemo(() => {
     void dayPart();
-    return untrack(() => pickGreeting(new Date(now()), readLS(GREETING_KEY)));
+    return pickGreeting(new Date(), readLS(GREETING_KEY));
   });
-  createEffect(() => writeLS(GREETING_KEY, greeting()));
+  createEffect(greeting, (g) => writeLS(GREETING_KEY, g));
   const today = createMemo(() =>
     DATE_FORMAT.format(new Date(now())).replaceAll(",", ""),
   );
 
-  // `settled` throughout: `/runs` re-polls every 15s, and a tracked read of a
-  // refetching resource would suspend the whole route on every poll.
-  const caps = () => settled(overview)?.capabilities ?? [];
+  // Settled copies: the plate, digest and ledger sit outside the footer's boundary
+  // and must not wait on the polled reads.
+  const caps = () => settledOverview.value()?.capabilities ?? [];
   const lit = createMemo(() => degraded(caps()));
   const activity = createMemo(() =>
-    buildActivity(sessions() ?? [], settled(runs) ?? [], ACTIVITY_LIMIT, now()),
+    buildActivity(
+      sessions() ?? [],
+      settledRuns.value() ?? [],
+      ACTIVITY_LIMIT,
+      now(),
+    ),
   );
 
   const digest = () =>
@@ -106,7 +112,7 @@ export function DashboardScreen(): JSX.Element {
   };
 
   const eyebrow = () => {
-    const o = settled(overview);
+    const o = settledOverview.value();
     return o ? `HEPH ${o.version} · ${today()}` : undefined;
   };
 
@@ -195,7 +201,7 @@ export function DashboardScreen(): JSX.Element {
         <SystemFooter
           overview={overview}
           degraded={lit()}
-          onRetry={refetchOverview}
+          onRetry={refreshOverview}
           band={(o) =>
             overviewBand(o, selectedModelLabel(), effectiveContextWindow())
           }

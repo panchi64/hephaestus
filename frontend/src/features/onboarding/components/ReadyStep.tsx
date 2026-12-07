@@ -1,8 +1,11 @@
-import { createSignal, For, type JSX } from "solid-js";
-import { settled } from "~/lib/resource";
+import { createSignal, For } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { MetaAction, Text } from "~/ui";
-import { effectiveSelection } from "~/lib/stores/models";
-import { useEndpoints, useRoles } from "~/features/settings/data";
+import {
+  effectiveSelection,
+  endpointsListing,
+  rolesListing,
+} from "~/lib/stores/models";
 import { readyBriefing } from "../briefings";
 import { formatTokens, workingEndpoints, type StepId } from "../model";
 import { StepShell } from "./StepShell";
@@ -20,23 +23,21 @@ export function ReadyStep(props: {
   onBack: () => void;
   onEnter: () => Promise<void>;
 }): JSX.Element {
-  const endpoints = useEndpoints();
-  const roles = useRoles();
+  const endpoints = endpointsListing;
+  const roles = rolesListing;
   const [entering, setEntering] = createSignal(false);
 
   const roleModel = (role: string, fallback: string): string => {
-    const binding = settled(roles)?.[role];
+    const binding = roles()?.[role];
     if (!binding || binding.endpointIds.length === 0)
       return `Default · ${fallback}`;
-    const ep = (settled(endpoints) ?? []).find(
-      (e) => e.id === binding.endpointIds[0],
-    );
+    const ep = (endpoints() ?? []).find((e) => e.id === binding.endpointIds[0]);
     return binding.model ?? ep?.model ?? ep?.name ?? "Set";
   };
 
   const rows = (): SummaryRow[] => {
-    const working = workingEndpoints(settled(endpoints) ?? []);
-    const window = settled(roles)?.main?.contextWindow;
+    const working = workingEndpoints(endpoints() ?? []);
+    const window = roles()?.main?.contextWindow;
     return [
       {
         label: "Endpoints",

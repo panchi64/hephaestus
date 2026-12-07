@@ -1,7 +1,9 @@
-import { createResource, createSignal, type Resource } from "solid-js";
+import { query, revalidate } from "@solidjs/router";
+import { createMemo, createSignal, onSettled, type Accessor } from "solid-js";
 import { api } from "~/lib/api";
 import type { ReindexStatusDTO } from "~/lib/api/models-types";
-import { settled } from "~/lib/resource";
+import { createSettled, type Settled } from "~/lib/settled";
+import { usePoll } from "~/lib/usePoll";
 import {
   refreshEndpoints,
   setEndpointEnabled,
@@ -33,7 +35,7 @@ import type {
   WebSearchReadout,
 } from "./model";
 import { webSearchReadout } from "./model";
-import { toVmState, type VmStateDTO } from "./vmDto";
+import { toVmState, vmNeedsPolling, type VmStateDTO } from "./vmDto";
 import {
   openThreadCleared,
   toClearResult,
@@ -170,9 +172,8 @@ export async function setRoleBinding(
   return reindexStatus()?.state === "running";
 }
 
-/* Capability health and re-embed status are live-polled, so they are plain signals,
-   not resources: a refetching resource re-triggers the route's `<Suspense>` fallback
-   and flashes the whole page on every poll. */
+/* Capability health, re-embed status, offline state and VM state are live reads kept in
+   plain signals that start empty, so a poll never puts a loading boundary back up. */
 
 interface CapabilityDTO {
   key: string;
@@ -185,19 +186,22 @@ const [embeddingHealth, setEmbeddingHealth] =
 const [webSearchHealth, setWebSearchHealth] =
   createSignal<CapabilityHealth | null>(null);
 
-export function useEmbeddingHealth(): () => CapabilityHealth | null {
+/** Reads the embedding health, fetching it once when the caller mounts. */
+export function useEmbeddingHealth(): Accessor<CapabilityHealth | null> {
+  onSettled(() => void refreshCapabilityHealth());
   return embeddingHealth;
 }
 
 /** What web search runs on: the built-in SearXNG, or the operator's own when one of
- *  `providers` is enabled. */
+ *  `providers` is enabled. Fetches the health once when the caller mounts. */
 export function useWebSearchReadout(
-  providers: Resource<SearchProvider[]>,
-): () => WebSearchReadout {
+  providers: Accessor<readonly SearchProvider[] | undefined>,
+): Accessor<WebSearchReadout> {
+  onSettled(() => void refreshCapabilityHealth());
   return () =>
     webSearchReadout(
       webSearchHealth(),
-      (settled(providers) ?? []).filter((p) => p.enabled).length,
+      (providers() ?? []).filter((p) => p.enabled).length,
     );
 }
 
@@ -239,7 +243,11 @@ const [reindexStatus, setReindexStatus] = createSignal<ReindexStatus | null>(
   null,
 );
 
-export function useReindexStatus(): () => ReindexStatus | null {
+/** Reads the re-embed status: fetched on mount, then polled while a re-embed runs. */
+export function useReindexStatus(): Accessor<ReindexStatus | null> {
+  const running = createMemo(() => reindexStatus()?.state === "running");
+  usePoll(() => void refreshReindexStatus(), 1500, { while: running });
+  onSettled(() => void refreshReindexStatus());
   return reindexStatus;
 }
 
@@ -307,22 +315,29 @@ function toProviderBody(
   return body;
 }
 
-const [providersTick, setProvidersTick] = createSignal(0);
-
-/** An enabled provider overrides the built-in instance, so a write can flip search health. */
-function providersChanged(): void {
-  setProvidersTick((n) => n + 1);
-  void refreshCapabilityHealth();
-}
-
 async function fetchSearchProviders(): Promise<SearchProvider[]> {
   const rows = await api.get<SearchProviderView[]>("/search/providers");
   return rows.map(toSearchProvider);
 }
 
-export function useSearchProviders(): Resource<SearchProvider[]> {
-  const [data] = createResource(providersTick, fetchSearchProviders);
-  return data;
+const getSearchProviders = query(
+  fetchSearchProviders,
+  "settings:search-providers",
+);
+
+/** An enabled provider overrides the built-in instance, so a write can flip search health. */
+function providersChanged(): void {
+  revalidate(getSearchProviders.key);
+  void refreshCapabilityHealth();
+}
+
+export function useSearchProviders(): Accessor<SearchProvider[]> {
+  return createMemo(() => getSearchProviders());
+}
+
+/** The providers for readouts and lists that stay on screen while a write refetches; never waits. */
+export function useSearchProvidersSettled(): Settled<SearchProvider[]> {
+  return createSettled(useSearchProviders());
 }
 
 export async function createSearchProvider(
@@ -350,11 +365,19 @@ export async function deleteSearchProvider(id: string): Promise<void> {
    worth pinning by a test, and this module reaches the network and the models store
    at import. */
 
-export function useChatSettings(): Resource<ChatSettings> {
-  const [data] = createResource(async () =>
+const getChatSettings = query(
+  async (): Promise<ChatSettings> =>
     toChatSettings(await api.get<ChatSettingsDTO>("/chat/settings")),
-  );
-  return data;
+  "settings:chat",
+);
+
+export function useChatSettings(): Accessor<ChatSettings> {
+  return createMemo(() => getChatSettings());
+}
+
+/** The stored settings for a form already on screen that seeds its fields from them; never waits. */
+export function useChatSettingsSettled(): Settled<ChatSettings> {
+  return createSettled(useChatSettings());
 }
 
 /** Persist a subset of the chat preferences (an omitted field is left unchanged on the
@@ -369,10 +392,8 @@ export async function saveChatSettings(
 
 /* ── Offline mode ──────────────────────────────────────────────────────────────
    The backend can flip offline mode on its own when connectivity drops, so this is
-   a LIVE-POLLED read (a plain signal, not a `createResource` — same reasoning as the
-   reindex readout: a refetching resource would re-trigger the screen's Suspense
-   fallback on every poll). The screen polls `refreshOfflineState` on a timer so an
-   auto-toggle shows up without a reload. */
+   a live-polled read: `useOfflineState` polls so an auto-toggle shows up without a
+   reload. */
 
 interface OfflineStateDTO {
   manual_offline: boolean;
@@ -393,7 +414,10 @@ function toOfflineState(dto: OfflineStateDTO): OfflineState {
 
 const [offlineState, setOfflineState] = createSignal<OfflineState | null>(null);
 
-export function useOfflineState(): () => OfflineState | null {
+/** Reads the offline state: fetched on mount, then polled while the caller lives. */
+export function useOfflineState(): Accessor<OfflineState | null> {
+  usePoll(() => void refreshOfflineState(), 10_000);
+  onSettled(() => void refreshOfflineState());
   return offlineState;
 }
 
@@ -427,12 +451,15 @@ export async function setOfflineAutoDetect(value: boolean): Promise<void> {
 }
 
 /* ── Platform VM ───────────────────────────────────────────────────────────────
-   A live-polled plain signal for the same reason as offline mode: the screen polls
-   `refreshVmState` while the VM is starting. */
+   A live read like offline mode: `useVmState` polls while the VM is starting. */
 
 const [vmState, setVmState] = createSignal<VmState | null>(null);
 
-export function useVmState(): () => VmState | null {
+/** Reads the VM state: fetched on mount, then polled only while the VM is starting. */
+export function useVmState(): Accessor<VmState | null> {
+  const starting = createMemo(() => vmNeedsPolling(vmState()?.state));
+  usePoll(() => void refreshVmState(), 3_000, { while: starting });
+  onSettled(() => void refreshVmState());
   return vmState;
 }
 
@@ -498,15 +525,21 @@ const toChoosable = (dto: ChoosableModelDTO): ChoosableModel => ({
   local: dto.local,
 });
 
-const [choosableTick, setChoosableTick] = createSignal(0);
+const getChoosableModels = query(
+  async (): Promise<ChoosableModel[]> =>
+    (await api.get<ChoosableModelDTO[]>("/models/choosable")).map(toChoosable),
+  "settings:choosable-models",
+);
 
 /** The models Talos may pick for a spawned agent with no pin, as the operator saved
  *  them; an entry whose endpoint is gone reads `available: false`. */
-export function useChoosableModels(): Resource<ChoosableModel[]> {
-  const [data] = createResource(choosableTick, async () =>
-    (await api.get<ChoosableModelDTO[]>("/models/choosable")).map(toChoosable),
-  );
-  return data;
+export function useChoosableModels(): Accessor<ChoosableModel[]> {
+  return createMemo(() => getChoosableModels());
+}
+
+/** The saved list for an editor already on screen; never waits. */
+export function useChoosableModelsSettled(): Settled<ChoosableModel[]> {
+  return createSettled(useChoosableModels());
 }
 
 /** Replace the whole list. A new entry on a non-tool-calling endpoint is a 422, on a
@@ -521,16 +554,21 @@ export async function saveChoosableModels(
       note: e.note,
     })),
   });
-  setChoosableTick((n) => n + 1);
+  revalidate(getChoosableModels.key);
 }
 
-const [toolsTick, setToolsTick] = createSignal(0);
+const getAgentTools = query(
+  () => api.get<AgentTool[]>("/tools"),
+  "settings:tools",
+);
 
-export function useAgentTools(): Resource<AgentTool[]> {
-  const [data] = createResource(toolsTick, () =>
-    api.get<AgentTool[]>("/tools"),
-  );
-  return data;
+export function useAgentTools(): Accessor<AgentTool[]> {
+  return createMemo(() => getAgentTools());
+}
+
+/** The catalog for a panel whose toggles stay on screen while a flip refetches; never waits. */
+export function useAgentToolsSettled(): Settled<AgentTool[]> {
+  return createSettled(useAgentTools());
 }
 
 /** Enable or disable one tool for the agent. The backend re-reads the stored set when
@@ -541,5 +579,5 @@ export async function setAgentToolEnabled(
   enabled: boolean,
 ): Promise<void> {
   await api.put(`/tools/${encodeURIComponent(name)}`, { enabled });
-  setToolsTick((n) => n + 1);
+  revalidate(getAgentTools.key);
 }

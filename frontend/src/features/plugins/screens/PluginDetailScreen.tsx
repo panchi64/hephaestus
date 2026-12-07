@@ -1,17 +1,16 @@
-import { createSignal, Show, Suspense, type JSX } from "solid-js";
+import { createSignal, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   RevisionHistory,
   refreshRevisions,
   revisionsBase,
 } from "~/features/revisions";
-import { settled } from "~/lib/resource";
-import { Button, EmptyState, LoadingText, Segmented } from "~/ui";
+import { Button, EmptyState, Resource, Segmented } from "~/ui";
 import { LibraryDetail, type LibraryFileSource } from "~/features/library";
 import {
-  pluginErrorMessage,
   refreshPluginDetail,
   usePluginDetail,
-  usePluginFiles,
+  usePluginFilesSettled,
 } from "../data";
 import {
   binaryNote,
@@ -49,24 +48,56 @@ export function PluginDetailScreen(props: {
   onBack: () => void;
 }): JSX.Element {
   const resource = usePluginDetail(() => props.id);
-  const plugin = () => settled(resource) ?? undefined;
-  const loadError = (): string | null =>
-    resource.error
-      ? pluginErrorMessage(resource.error, "Could not load this plugin.")
-      : null;
 
+  return (
+    <Resource
+      data={resource}
+      loadingLabel="Loading plugin"
+      errorMessage="Plugin unavailable"
+      onRetry={refreshPluginDetail}
+      isEmpty={(plugin) => plugin === undefined}
+      empty={
+        <EmptyState
+          icon="plug"
+          message="Plugin not found"
+          hint="The requested plugin does not exist."
+          action={
+            <Button
+              variant="default"
+              leading="chevron-left"
+              onClick={props.onBack}
+            >
+              Back to plugins
+            </Button>
+          }
+        />
+      }
+    >
+      {(plugin) => (
+        <Show when={plugin()}>
+          {(p) => <PluginDetail plugin={p()} onBack={props.onBack} />}
+        </Show>
+      )}
+    </Resource>
+  );
+}
+
+function PluginDetail(props: {
+  plugin: Plugin;
+  onBack: () => void;
+}): JSX.Element {
+  const p = (): Plugin => props.plugin;
   const [picked, setPicked] = createSignal<"draft" | "active" | null>(null);
   const shown = (): PluginVersion => {
-    const p = plugin();
     const want = picked();
-    if (want === "active" && p?.active) return "active";
-    if (want === "draft" && p?.draft) return "draft";
-    return p?.draft ? "draft" : "active";
+    if (want === "active" && p().active) return "active";
+    if (want === "draft" && p().draft) return "draft";
+    return p().draft ? "draft" : "active";
   };
-  const files = usePluginFiles(() => props.id, shown);
+  const files = usePluginFilesSettled(() => p().id, shown);
 
   const fileSources = (): LibraryFileSource[] =>
-    (settled(files) ?? []).map((f) => ({
+    (files.value() ?? []).map((f) => ({
       path: f.path,
       load: () => Promise.resolve(f.content ?? binaryNote(f)),
     }));
@@ -76,137 +107,113 @@ export function PluginDetailScreen(props: {
     refreshPluginDetail();
   }
 
-  async function publish(p: Plugin): Promise<void> {
-    if (await publishWithConfirm(p)) changed();
+  async function publish(target: Plugin): Promise<void> {
+    if (await publishWithConfirm(target)) changed();
   }
 
-  async function unpublish(p: Plugin): Promise<void> {
-    if (await unpublishWithToast(p)) changed();
+  async function unpublish(target: Plugin): Promise<void> {
+    if (await unpublishWithToast(target)) changed();
   }
 
-  async function discard(p: Plugin): Promise<void> {
-    if (await discardWithConfirm(p)) props.onBack();
+  async function discard(target: Plugin): Promise<void> {
+    if (await discardWithConfirm(target)) props.onBack();
     else changed();
   }
 
-  async function remove(p: Plugin): Promise<void> {
-    if (await deleteWithConfirm(p)) props.onBack();
+  async function remove(target: Plugin): Promise<void> {
+    if (await deleteWithConfirm(target)) props.onBack();
   }
 
   return (
-    <Suspense fallback={<LoadingText label="Loading plugin" />}>
-      <Show
-        when={plugin()}
-        fallback={
-          <EmptyState
-            icon="plug"
-            message={loadError() ? "Plugin unavailable" : "Plugin not found"}
-            hint={loadError() ?? "The requested plugin does not exist."}
-            action={
-              <Button
-                variant="default"
-                leading="chevron-left"
-                onClick={props.onBack}
-              >
-                Back to plugins
-              </Button>
-            }
-          />
-        }
-      >
-        {(p) => (
-          <LibraryDetail
-            backLabel="Plugins"
-            onBack={props.onBack}
-            icon="plug"
-            name={p().name}
-            meta={metaOf(p())}
-            flags={<PluginStateFlags plugin={p()} />}
-            published={p().published}
-            onExport={() => void exportWithToast(p())}
-            canEdit={false}
-            actions={
-              <>
-                <Show when={p().published && p().active?.windows.length}>
-                  <Button
-                    variant="default"
-                    size="sm"
-                    leading="grid"
-                    onClick={() => void openWindowsWithToast(p())}
-                  >
-                    Open
-                  </Button>
-                </Show>
-                <Show when={canPublish(p())}>
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    leading="check"
-                    onClick={() => void publish(p())}
-                  >
-                    {p().draft ? "Publish" : "Enable"}
-                  </Button>
-                </Show>
-              </>
-            }
-            menuItems={[
-              ...(p().published
-                ? [
-                    {
-                      label: "Disable",
-                      icon: "pause" as const,
-                      onSelect: () => void unpublish(p()),
-                    },
-                  ]
-                : []),
-              ...(hasPendingDraft(p())
-                ? [
-                    {
-                      label: "Discard draft",
-                      icon: "close" as const,
-                      onSelect: () => void discard(p()),
-                    },
-                  ]
-                : []),
+    <LibraryDetail
+      backLabel="Plugins"
+      onBack={props.onBack}
+      icon="plug"
+      name={p().name}
+      meta={metaOf(p())}
+      flags={<PluginStateFlags plugin={p()} />}
+      published={p().published}
+      onExport={() => void exportWithToast(p())}
+      canEdit={false}
+      actions={
+        <>
+          <Show when={p().published && p().active?.windows.length}>
+            <Button
+              variant="default"
+              size="sm"
+              leading="grid"
+              onClick={() => void openWindowsWithToast(p())}
+            >
+              Open
+            </Button>
+          </Show>
+          <Show when={canPublish(p())}>
+            <Button
+              variant="primary"
+              size="sm"
+              leading="check"
+              onClick={() => void publish(p())}
+            >
+              {p().draft ? "Publish" : "Enable"}
+            </Button>
+          </Show>
+        </>
+      }
+      menuItems={[
+        ...(p().published
+          ? [
               {
-                label: "Delete",
-                icon: "trash" as const,
-                danger: true,
-                onSelect: () => void remove(p()),
+                label: "Disable",
+                icon: "pause" as const,
+                onSelect: () => void unpublish(p()),
               },
-            ]}
-            overview={<PluginOverview plugin={p()} />}
-            files={fileSources()}
-            contentsHeader={
-              <Show when={p().draft && p().active}>
-                <Segmented
-                  aria-label="Version shown"
-                  fill={false}
-                  value={shown() === "active" ? "active" : "draft"}
-                  onChange={setPicked}
-                  options={[
-                    { value: "draft", label: "Draft" },
-                    { value: "active", label: "Published" },
-                  ]}
-                />
-              </Show>
-            }
-            history={
-              <RevisionHistory
-                base={revisionsBase("plugins", p().id)}
-                onRestored={changed}
-              />
-            }
-            extraTabs={[
+            ]
+          : []),
+        ...(hasPendingDraft(p())
+          ? [
               {
-                value: "secrets",
-                label: `Secrets · ${Object.keys((p().draft ?? p().active)?.secrets ?? {}).length}`,
-                content: <PluginSecrets plugin={p()} />,
+                label: "Discard draft",
+                icon: "close" as const,
+                onSelect: () => void discard(p()),
               },
+            ]
+          : []),
+        {
+          label: "Delete",
+          icon: "trash" as const,
+          danger: true,
+          onSelect: () => void remove(p()),
+        },
+      ]}
+      overview={<PluginOverview plugin={p()} />}
+      files={fileSources()}
+      contentsHeader={
+        <Show when={p().draft && p().active}>
+          <Segmented
+            aria-label="Version shown"
+            fill={false}
+            value={shown() === "active" ? "active" : "draft"}
+            onChange={setPicked}
+            options={[
+              { value: "draft", label: "Draft" },
+              { value: "active", label: "Published" },
             ]}
           />
-        )}
-      </Show>
-    </Suspense>
+        </Show>
+      }
+      history={
+        <RevisionHistory
+          base={revisionsBase("plugins", p().id)}
+          onRestored={changed}
+        />
+      }
+      extraTabs={[
+        {
+          value: "secrets",
+          label: `Secrets · ${Object.keys((p().draft ?? p().active)?.secrets ?? {}).length}`,
+          content: <PluginSecrets plugin={p()} />,
+        },
+      ]}
+    />
   );
 }

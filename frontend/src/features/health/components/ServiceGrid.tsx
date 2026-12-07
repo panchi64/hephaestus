@@ -1,4 +1,5 @@
-import { For, Show, type JSX } from "solid-js";
+import { For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Icon, Panel, StatusFlag, Text } from "~/ui";
 import { relativeTime } from "~/lib/format";
 import type { ServiceHealth } from "../model";

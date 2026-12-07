@@ -1,15 +1,9 @@
-import {
-  createEffect,
-  createSignal,
-  For,
-  onCleanup,
-  Show,
-  Suspense,
-  type JSX,
-} from "solid-js";
+import { createSignal, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   Button,
   EmptyState,
+  ErrorState,
   InstrumentBand,
   Input,
   ListRow,
@@ -24,7 +18,7 @@ import {
   StatusFlag,
   Text,
   Tooltip,
-  confirm,
+  confirmThen,
   toast,
   type MenuItem,
   type Status,
@@ -32,6 +26,8 @@ import {
 import { isApiError } from "~/lib/api";
 import { relativeTime, timestamp } from "~/lib/format";
 import { createInFlight } from "~/lib/inFlight";
+import { createSettled } from "~/lib/settled";
+import { usePoll } from "~/lib/usePoll";
 import {
   useRagSources,
   useIndexStats,
@@ -56,8 +52,8 @@ function reportError(fallback: string, err: unknown): void {
 }
 
 export function RagConfigScreen(): JSX.Element {
-  const sources = useRagSources();
-  const stats = useIndexStats();
+  const sources = createSettled(useRagSources());
+  const stats = createSettled(useIndexStats());
   const [newPath, setNewPath] = createSignal("");
   const [rebuilding, setRebuilding] = createSignal(false);
 
@@ -70,7 +66,7 @@ export function RagConfigScreen(): JSX.Element {
   // first POST is still open; one field, so the control reads `any()`.
   const addingSource = createInFlight();
 
-  const all = (): RagSource[] => sources() ?? [];
+  const all = (): RagSource[] => sources.value() ?? [];
   const surfaces = () => all().filter((s) => s.kind === "surface");
   const folders = () => all().filter((s) => s.kind === "folder");
   const errorSources = () => all().filter((s) => s.status === "error");
@@ -81,11 +77,7 @@ export function RagConfigScreen(): JSX.Element {
   // Indexing runs server-side off the request path; poll the source list while any
   // source is mid-index so its status flips here when the backend finishes. The timer
   // lives in this consuming layer, not the data seam.
-  createEffect(() => {
-    if (!anyIndexing()) return;
-    const timer = setInterval(refreshCorpus, 1500);
-    onCleanup(() => clearInterval(timer));
-  });
+  usePoll(refreshCorpus, 1500, { while: anyIndexing });
 
   async function startRebuild() {
     if (rebuilding()) return;
@@ -114,30 +106,28 @@ export function RagConfigScreen(): JSX.Element {
     });
   }
 
-  async function handleRemove(id: string, label: string, docCount: number) {
-    const ok = await confirm({
+  const handleRemove = (id: string, label: string, docCount: number) =>
+    confirmThen({
       title: `Remove source?`,
       detail: `"${label}" (${docCount} docs) will be removed from the knowledge base. Indexed data will be lost and retrieval for dependent chats may degrade.`,
       confirmLabel: "Remove",
       tone: "alert",
-    });
-    if (!ok) return;
-    try {
-      await removeRagSource(id);
-      toast.success("Source removed", {
-        action: {
-          label: "Undo",
-          onClick: () => {
-            void addRagSource(label)
-              .then(() => toast.info("Source restored — reindexing"))
-              .catch((err) => reportError("Could not restore source", err));
+      run: async () => {
+        await removeRagSource(id);
+        toast.success("Source removed", {
+          action: {
+            label: "Undo",
+            onClick: () => {
+              void addRagSource(label)
+                .then(() => toast.info("Source restored — reindexing"))
+                .catch((err) => reportError("Could not restore source", err));
+            },
           },
-        },
-      });
-    } catch (err) {
-      reportError("Could not remove source", err);
-    }
-  }
+        });
+      },
+      failure: (err) =>
+        isApiError(err) ? err.detail : "Could not remove source",
+    });
 
   async function handleReindex(id: string, label: string) {
     await reindexing.run(id, async () => {
@@ -162,7 +152,7 @@ export function RagConfigScreen(): JSX.Element {
   function sourceRow(source: RagSource): JSX.Element {
     const href =
       source.kind === "surface" ? (source.href ?? undefined) : undefined;
-    const folderMenuItems: MenuItem[] = [
+    const folderMenuItems = (): MenuItem[] => [
       {
         label: "Reindex",
         icon: "refresh",
@@ -223,7 +213,7 @@ export function RagConfigScreen(): JSX.Element {
                     <Icon name="more" size={14} />
                   </span>
                 }
-                items={folderMenuItems}
+                items={folderMenuItems()}
               />
             </Show>
           </span>
@@ -255,30 +245,40 @@ export function RagConfigScreen(): JSX.Element {
         }
       />
 
-      <Suspense fallback={<LoadingText />}>
-        <InstrumentBand
-          items={[
-            {
-              label: "Documents",
-              value: sources() ? String(documentCount(all())) : "—",
-            },
-            {
-              label: "Chunks",
-              value:
-                stats()?.totalDocs != null ? String(stats()!.totalDocs) : "—",
-            },
-            {
-              label: "Collections",
-              value: String(stats()?.totalCollections ?? "—"),
-            },
-            { label: "Embedding model", value: stats()?.embeddingModel ?? "—" },
-            { label: "Dims", value: String(stats()?.dims ?? "—") },
-            { label: "Store size", value: stats()?.storeSize ?? "—" },
-          ]}
-        />
-      </Suspense>
+      <InstrumentBand
+        items={[
+          {
+            label: "Documents",
+            value: sources.value() ? String(documentCount(all())) : "—",
+          },
+          {
+            label: "Chunks",
+            value: String(stats.value()?.totalDocs ?? "—"),
+          },
+          {
+            label: "Collections",
+            value: String(stats.value()?.totalCollections ?? "—"),
+          },
+          {
+            label: "Embedding model",
+            value: stats.value()?.embeddingModel ?? "—",
+          },
+          { label: "Dims", value: String(stats.value()?.dims ?? "—") },
+          { label: "Store size", value: stats.value()?.storeSize ?? "—" },
+        ]}
+      />
 
-      <Suspense fallback={<LoadingText />}>
+      <Show
+        when={sources.value()}
+        fallback={
+          <Show when={sources.failed()} fallback={<LoadingText />}>
+            <ErrorState
+              message="Could not read the corpus surfaces."
+              onRetry={refreshCorpus}
+            />
+          </Show>
+        }
+      >
         <Panel label="Corpus surfaces" flush>
           <Show
             when={surfaces().length > 0}
@@ -308,7 +308,7 @@ export function RagConfigScreen(): JSX.Element {
             <For each={folders()}>{(source) => sourceRow(source)}</For>
           </Show>
         </Panel>
-      </Suspense>
+      </Show>
 
       {/* Add folder source */}
       <Panel label="Add folder">

@@ -1,21 +1,20 @@
-import { createSignal, For, Show, type JSX } from "solid-js";
-import { settled } from "~/lib/resource";
+import { createSignal, For } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   Button,
   EmptyState,
-  LoadingText,
   Panel,
+  Resource,
   Stack,
-  confirm,
+  confirmThen,
   toast,
 } from "~/ui";
-import type { ModelEndpoint } from "~/lib/stores/models";
+import { providersListing, type ModelEndpoint } from "~/lib/stores/models";
 import {
   deleteEndpoint,
   setEndpointEnabled,
   testEndpoint,
   useEndpoints,
-  useProviders,
 } from "../data";
 import { useEndpointDiscovery } from "../useEndpointDiscovery";
 import { EndpointFormDialog } from "./EndpointFormDialog";
@@ -23,7 +22,6 @@ import { EndpointRow } from "./EndpointRow";
 
 export function EndpointsSection(): JSX.Element {
   const endpoints = useEndpoints();
-  const providers = useProviders();
   const discoveryFor = useEndpointDiscovery();
 
   // `null` while creating; the dialog seeds its fields from this on open.
@@ -35,7 +33,7 @@ export function EndpointsSection(): JSX.Element {
   };
 
   const providerName = (id: string): string =>
-    (settled(providers) ?? []).find((p) => p.id === id)?.displayName ?? id;
+    (providersListing() ?? []).find((p) => p.id === id)?.displayName ?? id;
 
   /* TEST probes the endpoint now (the backend persists the verdict, which the
      re-read reflects on the row) and surfaces the backend's verbatim detail. The
@@ -65,23 +63,16 @@ export function EndpointsSection(): JSX.Element {
     }
   };
 
-  const remove = async (ep: ModelEndpoint) => {
-    if (
-      !(await confirm({
-        title: `Delete endpoint "${ep.name}"?`,
-        detail: "Any role bound to it will fall back to its remaining chain.",
-        confirmLabel: "Delete",
-        tone: "alert",
-      }))
-    )
-      return;
-    try {
-      await deleteEndpoint(ep.id);
-      toast.success("Endpoint deleted");
-    } catch {
-      toast.error("Unable to delete the endpoint.");
-    }
-  };
+  const remove = (ep: ModelEndpoint): Promise<boolean> =>
+    confirmThen({
+      title: `Delete endpoint "${ep.name}"?`,
+      detail: "Any role bound to it will fall back to its remaining chain.",
+      confirmLabel: "Delete",
+      tone: "alert",
+      run: () => deleteEndpoint(ep.id),
+      success: "Endpoint deleted",
+      failure: "Unable to delete the endpoint.",
+    });
 
   return (
     <>
@@ -98,19 +89,20 @@ export function EndpointsSection(): JSX.Element {
           </Button>
         }
       >
-        <Show when={settled(endpoints)} fallback={<LoadingText />}>
-          <Show
-            when={(settled(endpoints) ?? []).length}
-            fallback={
-              <EmptyState
-                icon="cpu"
-                message="No endpoints"
-                hint="Add an OpenAI-compatible endpoint to pick its models from the top bar."
-              />
-            }
-          >
+        <Resource
+          data={endpoints}
+          isEmpty={(list) => (list ?? []).length === 0}
+          empty={
+            <EmptyState
+              icon="cpu"
+              message="No endpoints"
+              hint="Add an OpenAI-compatible endpoint to pick its models from the top bar."
+            />
+          }
+        >
+          {(list) => (
             <Stack gap={0}>
-              <For each={settled(endpoints) ?? []}>
+              <For each={list() ?? []}>
                 {(ep) => (
                   <EndpointRow
                     endpoint={ep}
@@ -125,8 +117,8 @@ export function EndpointsSection(): JSX.Element {
                 )}
               </For>
             </Stack>
-          </Show>
-        </Show>
+          )}
+        </Resource>
       </Panel>
 
       <EndpointFormDialog

@@ -14,7 +14,7 @@
  * queued underneath the operator.
  */
 
-import { createEffect, createSignal, untrack } from "solid-js";
+import { createEffect, createSignal } from "solid-js";
 import type { ComposerRecallApi } from "~/ui";
 import { isOperatorItem, type InboxItem } from "./inbox";
 import { createQueuedEdit } from "./queuedEdit";
@@ -93,14 +93,15 @@ export function createComposerRecall(
   // The message left the inbox underneath the edit: injected before the hold landed,
   // withdrawn from another surface, or turned into a turn. Whatever was typed over it
   // has no message to land on, so it goes into the composer's own draft.
-  createEffect(() => {
-    if (!edit.editing() || item()) return;
-    untrack(() => {
+  createEffect(
+    () => edit.editing() && !item(),
+    (orphaned) => {
+      if (!orphaned) return;
       const typed = edit.draft().trim();
       cancel();
       if (typed && typed !== opened.trim()) deps.stash(typed);
-    });
-  });
+    },
+  );
 
   // No cleanup of its own: `createQueuedEdit` releases the hold when this owner goes, and
   // it reads the target *as* it closes — resetting the target here first would leave it

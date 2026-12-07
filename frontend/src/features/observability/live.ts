@@ -1,4 +1,4 @@
-import { createStore, produce } from "solid-js/store";
+import { createStore } from "solid-js";
 import type { TraceSpan } from "./model";
 
 /** Runs whose live spans are kept; older ones are read back from the saved trace. */
@@ -17,20 +17,20 @@ export function recordLiveSpan(runId: string, span: TraceSpan): void {
   if (seen?.has(span.spanId)) return;
   if (seen) {
     seen.add(span.spanId);
-    setSpansByRun(produce((all) => all[runId]?.push(span)));
+    setSpansByRun((all) => {
+      all[runId]?.push(span);
+    });
     return;
   }
   kept.set(runId, new Set([span.spanId]));
-  setSpansByRun(
-    produce((all) => {
-      all[runId] = [span];
-      for (const oldest of kept.keys()) {
-        if (kept.size <= KEPT_RUNS) break;
-        kept.delete(oldest);
-        delete all[oldest];
-      }
-    }),
-  );
+  setSpansByRun((all) => {
+    all[runId] = [span];
+    for (const oldest of kept.keys()) {
+      if (kept.size <= KEPT_RUNS) break;
+      kept.delete(oldest);
+      delete all[oldest];
+    }
+  });
 }
 
 /** What the run's stream has reported so far, in arrival order. */

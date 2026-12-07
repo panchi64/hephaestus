@@ -1,4 +1,5 @@
-import { Show, createMemo, type JSX } from "solid-js";
+import { Show, createMemo } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Button, ExpandableText, Icon, Panel, StatusDot, Text } from "~/ui";
 import { relativeTime } from "~/lib/format";
 import type { ChatSummary } from "../model";

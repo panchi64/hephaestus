@@ -1,4 +1,5 @@
-import type { Accessor, JSX } from "solid-js";
+import type { Accessor } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { ToolImage } from "../model";
 import { ScreenshotContext } from "../screenshots";
 import { TurnLockContext } from "../turnLock";
@@ -13,10 +14,10 @@ export function TranscriptContexts(props: {
   const sending = () => props.sending();
   const screenshots = () => props.screenshots();
   return (
-    <TurnLockContext.Provider value={sending}>
-      <ScreenshotContext.Provider value={screenshots}>
+    <TurnLockContext value={sending}>
+      <ScreenshotContext value={screenshots}>
         {props.children}
-      </ScreenshotContext.Provider>
-    </TurnLockContext.Provider>
+      </ScreenshotContext>
+    </TurnLockContext>
   );
 }

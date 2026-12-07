@@ -1,4 +1,5 @@
-import { createEffect, onCleanup, Show, Suspense, type JSX } from "solid-js";
+import { createEffect, Loading, onSettled, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { useLocation } from "@solidjs/router";
 import {
   ErrorBoundary,
@@ -46,16 +47,19 @@ export function AppShell(props: { children: JSX.Element }): JSX.Element {
   // The notification feed is app-lifetime, not per-route: subscribe once the
   // workspace is authenticated (the same signal the auth guard gates on) and
   // tear down on logout/lock so no state survives to the next session.
-  createEffect(() => {
-    if (session.isAuthenticated) startNotifications();
-    else stopNotifications();
-  });
-  // Until this answers every built-in plugin reads as on; a failed read leaves it so.
-  createEffect(() => {
-    if (session.isAuthenticated)
+  createEffect(
+    () => session.isAuthenticated,
+    (authenticated) => {
+      if (!authenticated) {
+        stopNotifications();
+        return;
+      }
+      startNotifications();
+      // Until this answers every built-in plugin reads as on; a failed read leaves it so.
       void loadBuiltinPluginSwitches().catch(() => undefined);
-  });
-  onCleanup(stopNotifications);
+    },
+  );
+  onSettled(() => stopNotifications);
   return (
     // No fill: the ambient field (§11.1) paints under the whole shell.
     <div class="flex h-screen overflow-hidden text-text">
@@ -95,7 +99,7 @@ export function AppShell(props: { children: JSX.Element }): JSX.Element {
             in some engines, which would leave the glass surfaces inside it
             blurring nothing (see the note on `.heph-glass`). */}
         <div class="relative min-h-0 flex-1">
-          {/* Scopes a suspending *or throwing* screen to the content region;
+          {/* Scopes a loading *or throwing* screen to the content region;
               without them the root blanks the shell too, taking the rail and
               the status bar with it. The path is the reset key, so navigating
               away from a broken screen clears the error. */}
@@ -110,9 +114,12 @@ export function AppShell(props: { children: JSX.Element }): JSX.Element {
             )}
           >
             <ErrorBoundary resetKey={() => location.pathname}>
-              <Suspense fallback={<LoadingText label="Loading" />}>
+              <Loading
+                on={location.pathname}
+                fallback={<LoadingText label="Loading" />}
+              >
                 {props.children}
-              </Suspense>
+              </Loading>
             </ErrorBoundary>
           </main>
           <Show when={!connected()}>

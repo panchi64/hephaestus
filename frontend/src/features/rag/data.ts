@@ -1,4 +1,5 @@
-import { createResource, createSignal, type Resource } from "solid-js";
+import { query, revalidate } from "@solidjs/router";
+import { createMemo, type Accessor } from "solid-js";
 import { api } from "~/lib/api";
 import type { RagIndexStats, RagSource } from "./model";
 
@@ -7,25 +8,26 @@ import type { RagIndexStats, RagSource } from "./model";
  * RagIndexStats one-for-one, so the DTOs ARE the seam types — no remapping. The
  * backend is the source of truth; every action mutates there and we refetch. */
 
-const [tick, setTick] = createSignal(0);
+const getRagSources = query(
+  () => api.get<RagSource[]>("/corpus/sources"),
+  "corpus-sources",
+);
+const getIndexStats = query(
+  () => api.get<RagIndexStats>("/corpus/stats"),
+  "corpus-stats",
+);
 
-/** Refetch the source list + stats (both resources track this signal). */
+/** Refetch the source list + stats. */
 export function refreshCorpus(): void {
-  setTick((n) => n + 1);
+  revalidate([getRagSources.key, getIndexStats.key]);
 }
 
-export function useRagSources(): Resource<RagSource[]> {
-  const [data] = createResource(tick, () =>
-    api.get<RagSource[]>("/corpus/sources"),
-  );
-  return data;
+export function useRagSources(): Accessor<RagSource[]> {
+  return createMemo(() => getRagSources());
 }
 
-export function useIndexStats(): Resource<RagIndexStats> {
-  const [data] = createResource(tick, () =>
-    api.get<RagIndexStats>("/corpus/stats"),
-  );
-  return data;
+export function useIndexStats(): Accessor<RagIndexStats> {
+  return createMemo(() => getIndexStats());
 }
 
 /* ── Mutations (backend-owned; refresh on completion) ─────────────────────── */

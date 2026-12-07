@@ -1,11 +1,18 @@
-import { createSignal, Show, Suspense, type JSX } from "solid-js";
+import { createSignal, Errored, Loading, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   RevisionHistory,
   refreshRevisions,
   revisionsBase,
 } from "~/features/revisions";
-import { settled } from "~/lib/resource";
-import { Button, EmptyState, LoadingText, Text, confirm, toast } from "~/ui";
+import {
+  Button,
+  EmptyState,
+  LoadingText,
+  Text,
+  confirmThen,
+  toast,
+} from "~/ui";
 import {
   LibraryDetail,
   type LibraryFileSource,
@@ -21,7 +28,7 @@ import {
   setAgentModel,
   setAgentPublished,
   updateAgent,
-  useAgentClasses,
+  useAgentClassesSettled,
   useAgentDetail,
 } from "../data";
 import {
@@ -56,13 +63,8 @@ export function AgentDetailScreen(props: {
   onBack: () => void;
   editing?: boolean;
 }): JSX.Element {
-  const resource = useAgentDetail(() => props.id);
-  const agent = () => settled(resource) ?? undefined;
-  const loadError = (): string | null =>
-    resource.error
-      ? agentErrorMessage(resource.error, "Could not load this agent.")
-      : null;
-  const classesResource = useAgentClasses();
+  const agent = useAgentDetail(() => props.id);
+  const classesRead = useAgentClassesSettled();
   const [modelDraft, setModelDraft] = createSignal<ModelChoice | null>(null);
 
   const choiceOf = (a: Agent): ModelChoice =>
@@ -73,7 +75,7 @@ export function AgentDetailScreen(props: {
   };
 
   function propertiesOf(a: Agent, editing: boolean): LibraryProperty[] {
-    const tree = settled(classesResource);
+    const tree = classesRead.value();
     const cls = classSpec(tree?.classes, a.agentClass);
     return [
       // Read-only even while editing: the agent's file carries `class:`, and one value
@@ -164,21 +166,17 @@ export function AgentDetailScreen(props: {
   }
 
   async function remove(a: Agent): Promise<void> {
-    const ok = await confirm({
+    const deleted = await confirmThen({
       title: `Delete "${a.name}"?`,
       detail:
         "The agent is permanently removed. Export it first if you want a copy.",
       confirmLabel: "Delete",
       tone: "alert",
+      run: () => deleteAgent(a.id),
+      success: `Deleted "${a.name}"`,
+      failure: (err) => agentErrorMessage(err, `Could not delete "${a.name}"`),
     });
-    if (!ok) return;
-    try {
-      await deleteAgent(a.id);
-      toast.success(`Deleted "${a.name}"`);
-      props.onBack();
-    } catch (err) {
-      toast.error(agentErrorMessage(err, `Could not delete "${a.name}"`));
-    }
+    if (deleted) props.onBack();
   }
 
   async function saveDocument(a: Agent, text: string): Promise<void> {
@@ -209,86 +207,87 @@ export function AgentDetailScreen(props: {
     { path: `${a.name}.md`, load: () => getAgentDocument(a.id) },
   ];
 
+  const unavailable = (loadError: string | null): JSX.Element => (
+    <EmptyState
+      icon="layers"
+      message={loadError ? "Agent unavailable" : "Agent not found"}
+      hint={loadError ?? "The requested agent does not exist."}
+      action={
+        <Button variant="default" leading="chevron-left" onClick={props.onBack}>
+          Back to agents
+        </Button>
+      }
+    />
+  );
+
   return (
-    <Suspense fallback={<LoadingText label="Loading agent" />}>
-      <Show
-        when={agent()}
-        fallback={
-          <EmptyState
-            icon="layers"
-            message={loadError() ? "Agent unavailable" : "Agent not found"}
-            hint={loadError() ?? "The requested agent does not exist."}
-            action={
-              <Button
-                variant="default"
-                leading="chevron-left"
-                onClick={props.onBack}
-              >
-                Back to agents
-              </Button>
-            }
-          />
-        }
-      >
-        {(a) => (
-          <LibraryDetail
-            backLabel="Agents"
-            onBack={props.onBack}
-            icon="layers"
-            name={agentDisplayName(a().name)}
-            meta={metaOf(a())}
-            flags={
-              <>
-                <AgentStateFlags agent={a()} awaiting />
-                <Show when={!a().editable}>
-                  <Text variant="micro" tone="dim">
-                    READ-ONLY
-                  </Text>
-                </Show>
-              </>
-            }
-            published={a().published}
-            onTogglePublished={
-              a().editable ? () => void togglePublished(a()) : undefined
-            }
-            onExport={() => void exportIt(a())}
-            canEdit={a().editable}
-            startEditing={props.editing}
-            menuItems={
-              a().editable
-                ? [
-                    {
-                      label: a().published ? "Unpublish" : "Publish",
-                      icon: "check",
-                      onSelect: () => void togglePublished(a()),
-                    },
-                    {
-                      label: "Delete",
-                      icon: "trash",
-                      danger: true,
-                      onSelect: () => void remove(a()),
-                    },
-                  ]
-                : []
-            }
-            description={a().description}
-            properties={(editing) => propertiesOf(a(), editing)}
-            files={filesOf(a())}
-            saveFile={(_path, text) => saveDocument(a(), text)}
-            history={
-              a().editable ? (
-                <RevisionHistory
-                  base={revisionsBase("agents", a().id)}
-                  onRestored={refreshAgentDetail}
-                />
-              ) : undefined
-            }
-            extraDirty={modelDirty(a())}
-            saveExtra={() => saveModel(a())}
-            resetExtra={() => setModelDraft(null)}
-          />
-        )}
-      </Show>
-    </Suspense>
+    <Errored
+      fallback={(err) =>
+        unavailable(agentErrorMessage(err(), "Could not load this agent."))
+      }
+    >
+      <Loading fallback={<LoadingText label="Loading agent" />}>
+        <Show when={agent()} fallback={unavailable(null)}>
+          {(a) => (
+            <LibraryDetail
+              backLabel="Agents"
+              onBack={props.onBack}
+              icon="layers"
+              name={agentDisplayName(a().name)}
+              meta={metaOf(a())}
+              flags={
+                <>
+                  <AgentStateFlags agent={a()} awaiting />
+                  <Show when={!a().editable}>
+                    <Text variant="micro" tone="dim">
+                      READ-ONLY
+                    </Text>
+                  </Show>
+                </>
+              }
+              published={a().published}
+              onTogglePublished={
+                a().editable ? () => void togglePublished(a()) : undefined
+              }
+              onExport={() => void exportIt(a())}
+              canEdit={a().editable}
+              startEditing={props.editing}
+              menuItems={
+                a().editable
+                  ? [
+                      {
+                        label: a().published ? "Unpublish" : "Publish",
+                        icon: "check",
+                        onSelect: () => void togglePublished(a()),
+                      },
+                      {
+                        label: "Delete",
+                        icon: "trash",
+                        danger: true,
+                        onSelect: () => void remove(a()),
+                      },
+                    ]
+                  : []
+              }
+              description={a().description}
+              properties={(editing) => propertiesOf(a(), editing)}
+              files={filesOf(a())}
+              saveFile={(_path, text) => saveDocument(a(), text)}
+              history={
+                a().editable ? (
+                  <RevisionHistory
+                    base={revisionsBase("agents", a().id)}
+                    onRestored={refreshAgentDetail}
+                  />
+                ) : undefined
+              }
+              extraDirty={modelDirty(a())}
+              saveExtra={() => saveModel(a())}
+              resetExtra={() => setModelDraft(null)}
+            />
+          )}
+        </Show>
+      </Loading>
+    </Errored>
   );
 }

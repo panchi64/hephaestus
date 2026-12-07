@@ -1,4 +1,5 @@
-import { createSignal, For, Show, Suspense, type JSX } from "solid-js";
+import { createSignal, For, Loading, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   ASSET_IDS,
   Button,
@@ -16,9 +17,10 @@ import {
   Stack,
   StatusFlag,
   Text,
-  confirm,
+  confirmThen,
   toast,
 } from "~/ui";
+import { createSettled } from "~/lib/settled";
 import { date, parseInstant } from "~/lib/format";
 import { createInFlight } from "~/lib/inFlight";
 import {
@@ -134,6 +136,7 @@ function monthWindow(year: number, month: number): EventWindow {
 
 export function CalendarScreen(): JSX.Element {
   const calendars = useCalendars();
+  const calendarsNow = createSettled(calendars);
 
   const today = new Date();
   const [viewYear, setViewYear] = createSignal(today.getUTCFullYear());
@@ -180,7 +183,7 @@ export function CalendarScreen(): JSX.Element {
     events().filter((evt) => sameDay(new Date(parseInstant(evt.start)), d));
 
   const calendarForEvent = (evt: CalendarEvent) =>
-    (calendars() ?? []).find((c) => c.id === evt.calendarId);
+    (calendarsNow.value() ?? []).find((c) => c.id === evt.calendarId);
 
   // Derived once, read twice (label + tone). "All synced" over an empty list would be a
   // reassuring lie, so no calendars reads as exactly that.
@@ -262,7 +265,7 @@ export function CalendarScreen(): JSX.Element {
     const evt = selectedEvent();
     if (!evt) return;
     const repeats = evt.recurring;
-    const ok = await confirm({
+    await confirmThen({
       title: repeats
         ? `CANCEL THIS OCCURRENCE OF "${evt.title}"?`
         : `DELETE EVENT: "${evt.title}"?`,
@@ -272,16 +275,14 @@ export function CalendarScreen(): JSX.Element {
       confirmLabel: repeats ? "Cancel occurrence" : "Delete",
       cancelLabel: "Keep",
       tone: "alert",
+      run: async () => {
+        await deleteEvent(evt);
+        setEventModalOpen(false);
+        setSelectedEvent(null);
+      },
+      success: repeats ? "Occurrence cancelled" : "Event deleted",
+      failure: (err) => (err instanceof Error ? err.message : "Delete failed"),
     });
-    if (!ok) return;
-    try {
-      await deleteEvent(evt);
-      setEventModalOpen(false);
-      setSelectedEvent(null);
-      toast.success(repeats ? "Occurrence cancelled" : "Event deleted");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Delete failed");
-    }
   }
 
   function resetEventForm() {
@@ -408,7 +409,7 @@ export function CalendarScreen(): JSX.Element {
 
   // Initialise newCalendarId when calendars resolve.
   const resolvedCalendarId = () =>
-    newCalendarId() || (calendars()?.[0]?.id ?? "");
+    newCalendarId() || (calendarsNow.value()?.[0]?.id ?? "");
 
   return (
     <Stack gap={6}>
@@ -434,7 +435,7 @@ export function CalendarScreen(): JSX.Element {
         }
       />
 
-      <Suspense fallback={<LoadingText label="Loading calendars" />}>
+      <Loading fallback={<LoadingText label="Loading calendars" />}>
         <InstrumentBand
           items={[
             {
@@ -450,13 +451,13 @@ export function CalendarScreen(): JSX.Element {
             },
           ]}
         />
-      </Suspense>
+      </Loading>
 
       <div class="flex min-h-0 gap-4">
         {/* Sidebar: calendars list */}
         <aside class="hidden w-48 shrink-0 flex-col gap-4 lg:flex">
           <Panel label="Calendars" flush>
-            <Suspense
+            <Loading
               fallback={
                 <div class="p-3">
                   <LoadingText />
@@ -490,12 +491,12 @@ export function CalendarScreen(): JSX.Element {
                   )}
                 </For>
               </Show>
-            </Suspense>
+            </Loading>
           </Panel>
 
           {/* Upcoming events */}
           <Panel label="Upcoming" flush>
-            <Suspense
+            <Loading
               fallback={
                 <div class="p-3">
                   <LoadingText />
@@ -525,7 +526,7 @@ export function CalendarScreen(): JSX.Element {
                   />
                 )}
               </For>
-            </Suspense>
+            </Loading>
           </Panel>
         </aside>
 
@@ -580,7 +581,7 @@ export function CalendarScreen(): JSX.Element {
           </Row>
 
           {/* Month grid */}
-          <Suspense fallback={<LoadingText label="Loading events" />}>
+          <Loading fallback={<LoadingText label="Loading events" />}>
             <Panel flush>
               {/* Day-of-week headers */}
               <div class="grid grid-cols-7 border-b border-line">
@@ -607,8 +608,10 @@ export function CalendarScreen(): JSX.Element {
                         const isToday = () => sameDay(day, today);
                         return (
                           <div
-                            class="min-h-20 border-b border-r border-line p-1 last:border-r-0 transition-colors hover:bg-raised"
-                            classList={{ "bg-raised": isToday() }}
+                            class={[
+                              "min-h-20 border-b border-r border-line p-1 last:border-r-0 transition-colors hover:bg-raised",
+                              { "bg-raised": isToday() },
+                            ]}
                           >
                             <Text
                               variant="label"
@@ -647,10 +650,10 @@ export function CalendarScreen(): JSX.Element {
                       const dayEvents = () => eventsForDay(day);
                       return (
                         <div
-                          class="min-h-20 border-b border-r border-line p-1 last:border-r-0 transition-colors hover:bg-raised"
-                          classList={{
-                            "bg-raised": isToday(),
-                          }}
+                          class={[
+                            "min-h-20 border-b border-r border-line p-1 last:border-r-0 transition-colors hover:bg-raised",
+                            { "bg-raised": isToday() },
+                          ]}
                         >
                           <Text
                             variant="label"
@@ -700,7 +703,7 @@ export function CalendarScreen(): JSX.Element {
                 </div>
               </Show>
             </Panel>
-          </Suspense>
+          </Loading>
         </div>
       </div>
 
@@ -853,7 +856,7 @@ export function CalendarScreen(): JSX.Element {
             label="Calendar"
             value={resolvedCalendarId()}
             onChange={setNewCalendarId}
-            options={(calendars() ?? []).map((c) => ({
+            options={(calendarsNow.value() ?? []).map((c) => ({
               value: c.id,
               label: c.name,
             }))}

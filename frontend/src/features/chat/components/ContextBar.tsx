@@ -1,4 +1,5 @@
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { pct } from "~/lib/format";
 import { RevealPopover, StatusCell } from "~/ui";
 import type { ContextUsage, LastRequest } from "../model";
@@ -72,7 +73,7 @@ export function ContextBar(props: ContextBarProps): JSX.Element {
       trigger={({ open, setOpen }) => (
         <StatusCell
           active={open()}
-          aria-expanded={open()}
+          aria-expanded={open() ? "true" : "false"}
           aria-label={`Context window ${figure()} full${
             fold() ? `, compacts at ${pct(fold()!.pct)}` : ""
           }`}

@@ -1,6 +1,8 @@
-import { createResource, createSignal, type Resource } from "solid-js";
+import { query, revalidate } from "@solidjs/router";
+import { createMemo, type Accessor } from "solid-js";
 import type { DraftRow } from "~/features/library";
 import { api, downloadContent, isApiError } from "~/lib/api";
+import { createSettled, type Settled } from "~/lib/settled";
 import type { DescribedItem } from "./builtin";
 import {
   pluginDescription,
@@ -115,19 +117,14 @@ export function filesPath(id: string, version: PluginVersion): string {
 
 /* ── List ─────────────────────────────────────────────────────────────────── */
 
-const [listTick, setListTick] = createSignal(0);
-const [detailTick, setDetailTick] = createSignal(0);
-
-function refreshAll(): void {
-  setListTick((n) => n + 1);
-  setDetailTick((n) => n + 1);
-}
-
-export function usePlugins(): Resource<Plugin[]> {
-  const [data] = createResource(listTick, async () =>
+const getPlugins = query(
+  async (): Promise<Plugin[]> =>
     (await api.get<PluginOut[]>("/plugins")).map(toPlugin),
-  );
-  return data;
+  "plugins:list",
+);
+
+export function usePlugins(): Accessor<Plugin[]> {
+  return createMemo(() => getPlugins());
 }
 
 /* ── Detail ───────────────────────────────────────────────────────────────── */
@@ -141,15 +138,23 @@ async function fetchPlugin(id: string): Promise<Plugin | undefined> {
   }
 }
 
+const getPlugin = query(fetchPlugin, "plugins:detail");
+
+const getPluginFiles = query(
+  async (id: string, version: PluginVersion): Promise<PluginFile[]> =>
+    (await api.get<PluginFileOut[]>(filesPath(id, version))).map(toPluginFile),
+  "plugins:files",
+);
+
+function refreshAll(): void {
+  revalidate([getPlugins.key, getPlugin.key, getPluginFiles.key]);
+}
+
 /** Resolves `undefined` for an unknown id. */
 export function usePluginDetail(
-  id: () => string,
-): Resource<Plugin | undefined> {
-  const [data] = createResource(
-    () => [id(), detailTick()] as const,
-    ([pluginId]) => fetchPlugin(pluginId),
-  );
-  return data;
+  id: Accessor<string>,
+): Accessor<Plugin | undefined> {
+  return createMemo(() => getPlugin(id()));
 }
 
 /** Refetches the open plugin after a change made outside this module. */
@@ -158,17 +163,18 @@ export function refreshPluginDetail(): void {
 }
 
 export function usePluginFiles(
-  id: () => string,
-  version: () => PluginVersion,
-): Resource<PluginFile[]> {
-  const [data] = createResource(
-    () => [id(), version(), detailTick()] as const,
-    async ([pluginId, v]) =>
-      (await api.get<PluginFileOut[]>(filesPath(pluginId, v))).map(
-        toPluginFile,
-      ),
-  );
-  return data;
+  id: Accessor<string>,
+  version: Accessor<PluginVersion>,
+): Accessor<PluginFile[]> {
+  return createMemo(() => getPluginFiles(id(), version()));
+}
+
+/** The files for a view that keeps showing while the version toggles; never waits. */
+export function usePluginFilesSettled(
+  id: Accessor<string>,
+  version: Accessor<PluginVersion>,
+): Settled<PluginFile[]> {
+  return createSettled(usePluginFiles(id, version));
 }
 
 /* ── Mutations ────────────────────────────────────────────────────────────── */
@@ -220,21 +226,29 @@ export async function exportPlugin(
 
 /* ── Secrets ──────────────────────────────────────────────────────────────── */
 
-const [secretsTick, setSecretsTick] = createSignal(0);
+const getPluginSecrets = query(
+  async (id: string): Promise<PluginSecret[]> =>
+    (await api.get<PluginSecretOut[]>(`${base(id)}/secrets`)).map(
+      toPluginSecret,
+    ),
+  "plugins:secrets",
+);
 
-export function usePluginSecrets(id: () => string): Resource<PluginSecret[]> {
-  const [data] = createResource(
-    () => [id(), secretsTick()] as const,
-    async ([pluginId]) =>
-      (await api.get<PluginSecretOut[]>(`${base(pluginId)}/secrets`)).map(
-        toPluginSecret,
-      ),
-  );
-  return data;
+export function usePluginSecrets(
+  id: Accessor<string>,
+): Accessor<PluginSecret[]> {
+  return createMemo(() => getPluginSecrets(id()));
+}
+
+/** The stored-secret list for a form that is already on screen; never waits. */
+export function usePluginSecretsSettled(
+  id: Accessor<string>,
+): Settled<PluginSecret[]> {
+  return createSettled(usePluginSecrets(id));
 }
 
 export function refreshSecrets(): void {
-  setSecretsTick((n) => n + 1);
+  revalidate(getPluginSecrets.key);
 }
 
 /** The value is write-only; the backend never returns it. */
@@ -261,13 +275,17 @@ export async function deletePluginSecret(
 
 /* ── Drafts Talos wrote (~/drafts/plugins) ────────────────────────────────── */
 
-const [draftTick, setDraftTick] = createSignal(0);
+const getPluginDrafts = query(
+  () => api.get<DraftRow[]>("/plugins/drafts"),
+  "plugins:drafts",
+);
 
-export function usePluginDrafts(): Resource<DraftRow[]> {
-  const [data] = createResource(draftTick, () =>
-    api.get<DraftRow[]>("/plugins/drafts"),
-  );
-  return data;
+function refreshDrafts(): void {
+  revalidate(getPluginDrafts.key);
+}
+
+export function usePluginDrafts(): Accessor<DraftRow[]> {
+  return createMemo(() => getPluginDrafts());
 }
 
 /** Publish what Talos drafted as that plugin's version. */
@@ -279,14 +297,14 @@ export async function publishPluginDraft(
     `/plugins/drafts/${encodeURIComponent(name)}/publish`,
     { digest },
   );
-  setDraftTick((n) => n + 1);
+  refreshDrafts();
   refreshAll();
   return toPlugin(dto);
 }
 
 export async function discardPluginDraft(name: string): Promise<void> {
   await api.del(`/plugins/drafts/${encodeURIComponent(name)}`);
-  setDraftTick((n) => n + 1);
+  refreshDrafts();
 }
 
 /* ── Errors ───────────────────────────────────────────────────────────────── */

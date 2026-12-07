@@ -12,7 +12,7 @@
  * session from the panel is the operator's own act and takes the panel with it.
  */
 
-import { createEffect, createSignal, on, type Accessor } from "solid-js";
+import { createEffect, createSignal, type Accessor } from "solid-js";
 import { fetchBrowserSession } from "./data";
 
 export interface BrowserState {
@@ -41,19 +41,18 @@ export function createBrowserState(
   const [startedByAgent, setStartedByAgent] = createSignal(false);
 
   createEffect(
-    on(
-      agentOpened,
-      () => {
-        setActive(true);
-        setEngaged(true);
-        setStartedByAgent(true);
-      },
-      { defer: true },
-    ),
+    () => agentOpened(),
+    () => {
+      setActive(true);
+      setEngaged(true);
+      setStartedByAgent(true);
+    },
+    { defer: true },
   );
 
   createEffect(
-    on(conversationId, (id, previous) => {
+    () => conversationId(),
+    (id, previous) => {
       // A new thread adopting its saved id is the same thread, and opening a browser
       // needs an id, so nothing is lost by leaving the signals alone.
       if (previous !== null && previous !== undefined) {
@@ -67,7 +66,7 @@ export function createBrowserState(
           if (conversationId() === id && session.active) setActive(true);
         })
         .catch(() => {});
-    }),
+    },
   );
 
   return {

@@ -1,4 +1,5 @@
-import { createMemo, createSignal, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { StatusCell } from "~/ui";
 import type { TaskItem } from "~/lib/stream";
 import type { ContextUsage, ConversationStats } from "../model";
@@ -69,7 +70,7 @@ export function createConversationStatus(
       <Show when={hasTasks()}>
         <StatusCell
           active={tasksOpen()}
-          aria-expanded={tasksOpen()}
+          aria-expanded={tasksOpen() ? "true" : "false"}
           aria-label={tasksOpen() ? "Hide the tasks" : "Show the tasks"}
           onClick={() => setTasksOpen((v) => !v)}
           class="tabular-nums"

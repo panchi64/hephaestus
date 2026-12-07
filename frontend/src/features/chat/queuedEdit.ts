@@ -53,9 +53,13 @@ export function createQueuedEdit(deps: QueuedEditDeps): QueuedEdit {
     setDraft(text);
   };
 
+  const release = (): void => {
+    if (deps.messageId() && deps.queued()) deps.onHold?.(false);
+  };
+
   const close = (): void => {
     setEditing(false);
-    if (deps.messageId() && deps.queued()) deps.onHold?.(false);
+    release();
   };
 
   const start = (): void => {
@@ -70,8 +74,9 @@ export function createQueuedEdit(deps: QueuedEditDeps): QueuedEdit {
     close();
   };
 
+  // Disposal may not write the editor's own signals, and nothing reads them after it.
   onCleanup(() => {
-    if (editing()) close();
+    if (editing()) release();
   });
 
   return { editing, draft, write, start, cancel: close, save };

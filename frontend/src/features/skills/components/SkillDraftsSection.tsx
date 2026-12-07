@@ -1,6 +1,6 @@
-import type { JSX } from "solid-js";
+import { Errored, Loading } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { DraftsPanel } from "~/features/library";
-import { settled } from "~/lib/resource";
 import {
   discardSkillDraft,
   publishSkillDraft,
@@ -12,13 +12,17 @@ import {
 export function SkillDraftsSection(): JSX.Element {
   const drafts = useSkillDrafts();
   return (
-    <DraftsPanel
-      noun="skill"
-      kind="skills"
-      drafts={settled(drafts) ?? []}
-      publish={(draft, digest) => publishSkillDraft(draft.name, digest)}
-      discard={(draft) => discardSkillDraft(draft.name)}
-      errorMessage={skillErrorMessage}
-    />
+    <Errored fallback={<></>}>
+      <Loading>
+        <DraftsPanel
+          noun="skill"
+          kind="skills"
+          drafts={drafts()}
+          publish={(draft, digest) => publishSkillDraft(draft.name, digest)}
+          discard={(draft) => discardSkillDraft(draft.name)}
+          errorMessage={skillErrorMessage}
+        />
+      </Loading>
+    </Errored>
   );
 }

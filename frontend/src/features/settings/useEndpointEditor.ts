@@ -1,8 +1,10 @@
 import { createMemo, createSignal } from "solid-js";
-import { settled } from "~/lib/resource";
 import type { SelectOption } from "~/ui";
-import type { ModelEndpoint, ModelProvider } from "~/lib/stores/models";
-import { useProviders } from "./data";
+import {
+  providersListing,
+  type ModelEndpoint,
+  type ModelProvider,
+} from "~/lib/stores/models";
 import type { EndpointFormValues } from "./components/EndpointForm";
 
 // "openai-compatible" is the wire default the backend applies when no provider
@@ -40,7 +42,6 @@ function formFor(ep: ModelEndpoint): EndpointFormValues {
 
 /** Field state behind an endpoint form; `saveEndpointForm` writes it. */
 export function useEndpointEditor() {
-  const providers = useProviders();
   const [values, setValues] = createSignal<EndpointFormValues>(BLANK_FORM);
   const [target, setTarget] = createSignal<ModelEndpoint | null>(null);
 
@@ -52,9 +53,9 @@ export function useEndpointEditor() {
   // The provider presets back the PROVIDER select and its prefills — served by
   // the backend, never hardcoded here.
   const providerById = (id: string): ModelProvider | undefined =>
-    (settled(providers) ?? []).find((p) => p.id === id);
+    (providersListing() ?? []).find((p) => p.id === id);
   const providerOptions = createMemo<SelectOption[]>(() =>
-    (settled(providers) ?? []).map((p) => ({
+    (providersListing() ?? []).map((p) => ({
       value: p.id,
       label: p.displayName,
     })),

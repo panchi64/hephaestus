@@ -5,27 +5,13 @@
  *  a download escape hatch for the full file. Presentation-only: the blob's
  *  bytes are parsed here, nothing is sent anywhere. */
 
-import {
-  createMemo,
-  createResource,
-  createSignal,
-  For,
-  Show,
-  type JSX,
-} from "solid-js";
-import {
-  cx,
-  Button,
-  EmptyState,
-  ErrorState,
-  Icon,
-  LoadingText,
-  Text,
-} from "~/ui";
-import { rememberScroll } from "../../scrollMemory";
+import { createMemo, createSignal, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { cx, Button, EmptyState, Icon, Text } from "~/ui";
+import { createScrollMemory } from "../../scrollMemory";
 import { downloadBlob } from "../../viewport/downloadRegistry";
+import { BlobRead, readBlobText, type RendererProps } from "./BlobRead";
 import { fontStepStyle } from "./fontStep";
-import { settled } from "~/lib/resource";
 
 const ROW_CAP = 5_000;
 
@@ -103,19 +89,16 @@ function isNumericColumn(rows: string[][], col: number): boolean {
 
 type SortDir = "asc" | "desc";
 
-export function CsvTable(props: {
-  data: Blob;
-  name: string;
-  fontStep?: number;
-  softWrap?: boolean;
-  scrollKey?: string;
-}): JSX.Element {
-  const [text] = createResource(
-    () => props.data,
-    (blob) => blob.text(),
+export function CsvTable(props: RendererProps): JSX.Element {
+  return (
+    <BlobRead data={props.data} read={readBlobText}>
+      {(text) => <CsvView {...props} text={text()} />}
+    </BlobRead>
   );
+}
 
-  const rows = createMemo(() => parseCsv(settled(text) ?? ""));
+function CsvView(props: RendererProps & { text: string }): JSX.Element {
+  const rows = createMemo(() => parseCsv(props.text));
   const header = createMemo(() => rows()[0] ?? []);
   const body = createMemo(() => rows().slice(1));
 
@@ -152,102 +135,95 @@ export function CsvTable(props: {
 
   const visibleRows = createMemo(() => sortedBody().slice(0, ROW_CAP));
   const truncated = createMemo(() => sortedBody().length > ROW_CAP);
-  const scrollKey = (): string => props.scrollKey ?? props.name;
+  const scrollRef = createScrollMemory(() => props.scrollKey ?? props.name);
   const cellWrap = (): string =>
     props.softWrap ? "whitespace-pre-wrap break-words" : "whitespace-nowrap";
 
   return (
-    <Show
-      when={!text.error}
-      fallback={<ErrorState message="Could not load this file." />}
-    >
-      <Show when={settled(text) !== undefined} fallback={<LoadingText />}>
-        <div class="flex h-full min-h-0 flex-col">
-          <Show when={truncated()}>
-            <div class="flex shrink-0 items-center justify-between gap-2 px-2 py-1.5">
-              <Text variant="micro" tone="warn">
-                {`SHOWING FIRST ${ROW_CAP.toLocaleString()} OF ${sortedBody().length.toLocaleString()} ROWS — DOWNLOAD FOR THE FULL FILE`}
-              </Text>
-              <Button
-                variant="ghost"
-                size="sm"
-                leading="download"
-                onClick={() => downloadBlob(props.name, props.data)}
-              >
-                Download
-              </Button>
-            </div>
-          </Show>
-          <Show
-            when={header().length > 0}
-            fallback={<EmptyState message="No data" />}
+    <div class="flex h-full min-h-0 flex-col">
+      <Show when={truncated()}>
+        <div class="flex shrink-0 items-center justify-between gap-2 px-2 py-1.5">
+          <Text variant="micro" tone="warn">
+            {`SHOWING FIRST ${ROW_CAP.toLocaleString()} OF ${sortedBody().length.toLocaleString()} ROWS — DOWNLOAD FOR THE FULL FILE`}
+          </Text>
+          <Button
+            variant="ghost"
+            size="sm"
+            leading="download"
+            onClick={() => downloadBlob(props.name, props.data)}
           >
-            <Text
-              as="div"
-              variant="code"
-              ref={(el: HTMLElement) => rememberScroll(el, scrollKey)}
-              class="min-h-0 flex-1 overflow-auto bg-surface"
-              style={fontStepStyle(props.fontStep)}
-            >
-              <table class="w-full border-collapse">
-                <thead>
+            Download
+          </Button>
+        </div>
+      </Show>
+      <Show
+        when={header().length > 0}
+        fallback={<EmptyState message="No data" />}
+      >
+        <Text
+          as="div"
+          variant="code"
+          ref={scrollRef}
+          class="min-h-0 flex-1 overflow-auto bg-surface"
+          style={fontStepStyle(props.fontStep)}
+        >
+          <table class="w-full border-collapse">
+            <thead>
+              <tr>
+                <For each={header()}>
+                  {(label, i) => (
+                    <th class="sticky top-0 z-10 border border-line bg-surface px-2 py-1 text-left align-top">
+                      <button
+                        type="button"
+                        onClick={() => cycleSort(i())}
+                        class="flex items-center gap-1 transition-colors hover:text-bright"
+                      >
+                        <Text
+                          tone={sortCol() === i() ? "bright" : "dim"}
+                          class="truncate"
+                        >
+                          {label || " "}
+                        </Text>
+                        <Show when={sortCol() === i()}>
+                          <Icon
+                            name={
+                              sortDir() === "asc"
+                                ? "chevron-up"
+                                : "chevron-down"
+                            }
+                            size={10}
+                            class="shrink-0 text-dim"
+                          />
+                        </Show>
+                      </button>
+                    </th>
+                  )}
+                </For>
+              </tr>
+            </thead>
+            <tbody>
+              <For each={visibleRows()}>
+                {(row) => (
                   <tr>
                     <For each={header()}>
-                      {(label, i) => (
-                        <th class="sticky top-0 z-10 border border-line bg-surface px-2 py-1 text-left align-top">
-                          <button
-                            type="button"
-                            onClick={() => cycleSort(i())}
-                            class="flex items-center gap-1 transition-colors hover:text-bright"
-                          >
-                            <Text
-                              tone={sortCol() === i() ? "bright" : "dim"}
-                              class="truncate"
-                            >
-                              {label || " "}
-                            </Text>
-                            <Show when={sortCol() === i()}>
-                              <Icon
-                                name={
-                                  sortDir() === "asc"
-                                    ? "chevron-up"
-                                    : "chevron-down"
-                                }
-                                size={10}
-                                class="shrink-0 text-dim"
-                              />
-                            </Show>
-                          </button>
-                        </th>
+                      {(_, i) => (
+                        <td
+                          class={cx(
+                            "border border-line px-2 py-1 align-top text-text",
+                            cellWrap(),
+                          )}
+                        >
+                          {row[i()] ?? ""}
+                        </td>
                       )}
                     </For>
                   </tr>
-                </thead>
-                <tbody>
-                  <For each={visibleRows()}>
-                    {(row) => (
-                      <tr>
-                        <For each={header()}>
-                          {(_, i) => (
-                            <td
-                              class={cx(
-                                "border border-line px-2 py-1 align-top text-text",
-                                cellWrap(),
-                              )}
-                            >
-                              {row[i()] ?? ""}
-                            </td>
-                          )}
-                        </For>
-                      </tr>
-                    )}
-                  </For>
-                </tbody>
-              </table>
-            </Text>
-          </Show>
-        </div>
+                )}
+              </For>
+            </tbody>
+          </table>
+        </Text>
       </Show>
-    </Show>
+    </div>
   );
 }

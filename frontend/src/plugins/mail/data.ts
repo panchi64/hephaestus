@@ -1,4 +1,5 @@
-import { createResource, createSignal, type Resource } from "solid-js";
+import { query, revalidate } from "@solidjs/router";
+import { createMemo, type Accessor } from "solid-js";
 import { api } from "~/lib/api";
 import type {
   EmailAccount,
@@ -117,9 +118,10 @@ async function fetchAccounts(): Promise<EmailAccount[]> {
   return rows.map(toAccount);
 }
 
-export function useEmailAccounts(): Resource<EmailAccount[]> {
-  const [data] = createResource(fetchAccounts);
-  return data;
+const getAccounts = query(fetchAccounts, "mail-accounts");
+
+export function useEmailAccounts(): Accessor<EmailAccount[]> {
+  return createMemo(() => getAccounts());
 }
 
 /* ── Folders ──────────────────────────────────────────────────────────────── */
@@ -132,16 +134,15 @@ async function fetchFolders(accountId: string): Promise<EmailFolder[]> {
   return rows.map(toFolder);
 }
 
+const getFolders = query(fetchFolders, "mail-folders");
+
 export function useEmailFolders(
   accountId: () => string,
-): Resource<EmailFolder[]> {
-  const [data] = createResource(accountId, fetchFolders);
-  return data;
+): Accessor<EmailFolder[]> {
+  return createMemo(() => getFolders(accountId()));
 }
 
 /* ── Messages ─────────────────────────────────────────────────────────────── */
-
-const [messageTick, setMessageTick] = createSignal(0);
 
 async function fetchMessages(
   accountId: string,
@@ -154,6 +155,23 @@ async function fetchMessages(
   return rows.map(toMessage);
 }
 
+const getMessages = query(fetchMessages, "mail-messages");
+
+const getSpamCount = query(async (account: string): Promise<number> => {
+  if (!account) return 0;
+  const params = new URLSearchParams({
+    account_id: account,
+    include_spam: "true",
+  });
+  const rows = await api.get<MessageOut[]>(`/mail/messages?${params}`);
+  return rows.filter((m) => m.spam).length;
+}, "mail-spam-count");
+
+const getMessage = query(async (id: string | null) => {
+  if (!id) return null;
+  return toMessage(await api.get<MessageOut>(`/mail/messages/${id}`));
+}, "mail-message");
+
 /**
  * The listing for one account+folder. Bodies are absent here — the backend serves the
  * list from its inbox cache (EMAIL-5) and fetches a body only when one is opened.
@@ -161,17 +179,13 @@ async function fetchMessages(
 export function useEmailMessages(
   accountId: () => string,
   folderId: () => string,
-): Resource<EmailMessage[]> {
-  const [data] = createResource(
-    () => [accountId(), folderId(), messageTick()] as const,
-    ([account, folder]) => fetchMessages(account, folder),
-  );
-  return data;
+): Accessor<EmailMessage[]> {
+  return createMemo(() => getMessages(accountId(), folderId()));
 }
 
-/** Invalidate the listing after a mutation. */
+/** Invalidate the listing, spam count and open message after a mutation. */
 export function refreshEmailMessages(): void {
-  setMessageTick((n) => n + 1);
+  void revalidate([getMessages.key, getSpamCount.key, getMessage.key]);
 }
 
 /**
@@ -179,37 +193,26 @@ export function refreshEmailMessages(): void {
  * because the inbox listing deliberately excludes spam — the count is a triage readout,
  * not a filter the screen applies.
  */
-export function useEmailSpamCount(accountId: () => string): Resource<number> {
-  const [data] = createResource(
-    () => [accountId(), messageTick()] as const,
-    async ([account]) => {
-      if (!account) return 0;
-      const params = new URLSearchParams({
-        account_id: account,
-        include_spam: "true",
-      });
-      const rows = await api.get<MessageOut[]>(`/mail/messages?${params}`);
-      return rows.filter((m) => m.spam).length;
-    },
-  );
-  return data;
+export function useEmailSpamCount(accountId: () => string): Accessor<number> {
+  return createMemo(() => getSpamCount(accountId()));
 }
 
 /** One message with its body, fetched from the provider on first open, then cached. */
 export function useEmailMessage(
   messageId: () => string | null,
-): Resource<EmailMessage | null> {
-  const [data] = createResource(
-    () => [messageId(), messageTick()] as const,
-    async ([id]) => {
-      if (!id) return null;
-      return toMessage(await api.get<MessageOut>(`/mail/messages/${id}`));
-    },
-  );
-  return data;
+): Accessor<EmailMessage | null> {
+  return createMemo(() => getMessage(messageId()));
 }
 
 /* ── Reply suggestions (EMAIL-3) ──────────────────────────────────────────── */
+
+const getSuggestions = query(
+  async (id: string | null): Promise<ReplySuggestion[]> => {
+    if (!id) return [];
+    return api.get<SuggestionOut[]>(`/mail/messages/${id}/suggestions`);
+  },
+  "mail-suggestions",
+);
 
 /**
  * Drafts written in the operator's own learned voice. An empty list is a real answer —
@@ -217,12 +220,8 @@ export function useEmailMessage(
  */
 export function useReplySuggestions(
   messageId: () => string | null,
-): Resource<ReplySuggestion[]> {
-  const [data] = createResource(messageId, async (id) => {
-    if (!id) return [];
-    return api.get<SuggestionOut[]>(`/mail/messages/${id}/suggestions`);
-  });
-  return data;
+): Accessor<ReplySuggestion[]> {
+  return createMemo(() => getSuggestions(messageId()));
 }
 
 /* ── Mutations ────────────────────────────────────────────────────────────── */

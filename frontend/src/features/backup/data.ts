@@ -1,4 +1,5 @@
-import { createResource, createSignal, type Resource } from "solid-js";
+import { query, revalidate } from "@solidjs/router";
+import { createMemo, type Accessor } from "solid-js";
 import { api } from "~/lib/api";
 import type {
   BackupContents,
@@ -11,25 +12,30 @@ import type {
 
 /* ── Manifest + contents (the seam) ───────────────────────────────────────── */
 
-const [tick, setTick] = createSignal(0);
+const getLastBackup = query(
+  () => api.get<BackupManifest | null>("/backup/manifest"),
+  "backup-manifest",
+);
+const getBackupContents = query(
+  () => api.get<BackupContents>("/backup/contents"),
+  "backup-contents",
+);
+
+export function refreshBackup(): void {
+  revalidate([getLastBackup.key, getBackupContents.key]);
+}
 
 /** The last export the operator took, or null if they never have — the backend
  *  reports the absence rather than inventing one, and the screen renders its own
  *  empty state from that. */
-export function useLastBackup(): Resource<BackupManifest | null> {
-  const [data] = createResource(tick, () =>
-    api.get<BackupManifest | null>("/backup/manifest"),
-  );
-  return data;
+export function useLastBackup(): Accessor<BackupManifest | null> {
+  return createMemo(() => getLastBackup());
 }
 
 /** The groups that actually exist on this host and their current counts. The
  *  export checklist is rendered from this, never from a hardcoded list. */
-export function useBackupContents(): Resource<BackupContents> {
-  const [data] = createResource(tick, () =>
-    api.get<BackupContents>("/backup/contents"),
-  );
-  return data;
+export function useBackupContents(): Accessor<BackupContents> {
+  return createMemo(() => getBackupContents());
 }
 
 /* ── Mutations ────────────────────────────────────────────────────────────── */
@@ -50,7 +56,7 @@ export async function exportBackup(
     secret,
     ...(include ? { include } : {}),
   });
-  setTick((n) => n + 1);
+  refreshBackup();
   return result;
 }
 
@@ -69,6 +75,6 @@ export async function importBackup(
     envelope,
     ...(include ? { include } : {}),
   });
-  setTick((n) => n + 1);
+  refreshBackup();
   return report;
 }

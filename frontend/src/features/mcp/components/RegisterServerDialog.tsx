@@ -1,4 +1,5 @@
-import { createSignal, Show, type JSX } from "solid-js";
+import { createSignal, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Button, Input, Modal, Row, Select, Stack, Text, toast } from "~/ui";
 import { mcpErrorMessage, registerMcpServer } from "../data";
 import type { McpTransport } from "../model";

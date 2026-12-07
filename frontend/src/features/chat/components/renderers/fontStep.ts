@@ -1,4 +1,4 @@
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
 /** The View panel's zoom scale (-2..+2), shared by every renderer so the same
  *  step reads as the same size everywhere. Anchored to the app's real type-scale

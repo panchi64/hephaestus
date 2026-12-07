@@ -86,10 +86,8 @@ function createComparePane(
   // must not reseed the pane out from under the operator (e.g. the global picker
   // changing elsewhere while a comparison is open would otherwise swap the model).
   let committed = false;
-  createEffect(() => {
-    if (committed) return;
-    const def = defaultSelection();
-    if (def) setSelectionRaw(def);
+  createEffect(defaultSelection, (def) => {
+    if (!committed && def) setSelectionRaw(def);
   });
   const setSelection = (sel: ModelSelection | null) => {
     committed = true;
@@ -136,10 +134,20 @@ function createComparePane(
   };
 
   const reset = () => void teardown();
-  // Leaving the compare surface discards its scratch threads too — same teardown,
-  // triggered by unmount instead of the button. A detached promise still runs to
-  // completion on client-side navigation; only a hard tab-close can't be caught.
-  onCleanup(() => void teardown());
+  // Leaving the compare surface discards its scratch threads too. Disposal may not
+  // write the pane's signals, so this skips `stream.cancel()`'s local clearing; the
+  // drive's own cleanup aborts the reader. Only a hard tab-close can't be caught.
+  const discardOnLeave = async () => {
+    const runId = stream.activeRunId();
+    const id = conversationId();
+    if (runId)
+      await api
+        .post(`/runs/${runId}/cancel`, { hold_inbox: true })
+        .catch(() => {});
+    if (inflight) await inflight.catch(() => {});
+    discard(id);
+  };
+  onCleanup(() => void discardOnLeave());
 
   return { selection, setSelection, conversationId, stream, send, reset };
 }

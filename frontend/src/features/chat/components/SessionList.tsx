@@ -1,12 +1,5 @@
-import {
-  For,
-  Show,
-  createEffect,
-  createMemo,
-  createSignal,
-  on,
-  type JSX,
-} from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   Button,
   Disclosure,
@@ -112,7 +105,12 @@ export function SessionList(props: SessionListProps): JSX.Element {
     source: () => props.sessions(),
     search: (s) => `${s.title} ${s.preview ?? ""} ${s.workspace ?? ""}`,
   });
-  createEffect(() => view.setQuery(props.query()));
+  createEffect(
+    () => props.query(),
+    (q) => {
+      view.setQuery(q);
+    },
+  );
   /** The grouping, or undefined while the directories are still loading. One value
    *  rather than a second flag the render has to keep in step with the first — see
    *  `directories` above for why the wait matters. */
@@ -329,10 +327,10 @@ function DirectorySection(props: {
   // collapse never outlives the query that prompted it.
   const [searchClosed, setSearchClosed] = createSignal(false);
   createEffect(
-    on(
-      () => props.forceOpen,
-      () => setSearchClosed(false),
-    ),
+    () => props.forceOpen,
+    () => {
+      setSearchClosed(false);
+    },
   );
   const open = createMemo(() =>
     props.forceOpen ? !searchClosed() : derived(),

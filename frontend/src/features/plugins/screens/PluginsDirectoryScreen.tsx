@@ -1,5 +1,5 @@
-import { createSignal, type JSX } from "solid-js";
-import { settled } from "~/lib/resource";
+import { createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Text, toast } from "~/ui";
 import {
   compareByName,
@@ -7,7 +7,7 @@ import {
   LibraryDirectory,
 } from "~/features/library";
 import { importPlugin, pluginErrorMessage, usePlugins } from "../data";
-import { contributionParts, hasPendingDraft, type Plugin } from "../model";
+import { contributionParts, hasPendingDraft } from "../model";
 import { deleteWithConfirm, exportWithToast } from "../actions";
 import { PluginDraftsSection } from "../components/PluginDraftsSection";
 import { PluginStateFlags } from "../components/PluginStateFlags";
@@ -15,12 +15,7 @@ import { PluginStateFlags } from "../components/PluginStateFlags";
 export function PluginsDirectoryScreen(props: {
   onOpen: (id: string) => void;
 }): JSX.Element {
-  const resource = usePlugins();
-  const plugins = (): Plugin[] => settled(resource) ?? [];
-  const loadError = (): string | null =>
-    resource.error
-      ? pluginErrorMessage(resource.error, "Could not load plugins.")
-      : null;
+  const plugins = usePlugins();
   const [importing, setImporting] = createSignal(false);
 
   async function handleImport(file: File | undefined): Promise<void> {
@@ -47,7 +42,6 @@ export function PluginsDirectoryScreen(props: {
       nouns="plugins"
       icon="plug"
       items={plugins()}
-      loadError={loadError()}
       sorts={{
         name: { label: "Name", compare: compareByName },
         updated: { label: "Updated", compare: compareByUpdated },

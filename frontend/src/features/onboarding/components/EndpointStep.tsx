@@ -1,16 +1,16 @@
-import { createSignal, Show, type JSX } from "solid-js";
-import { settled } from "~/lib/resource";
+import { createSignal, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { isApiError } from "~/lib/api";
 import { ChoiceList, MetaAction, toast, type ChoiceOption } from "~/ui";
-import { modelGroups, type ModelEndpoint } from "~/lib/stores/models";
+import {
+  endpointsListing,
+  modelGroups,
+  providersListing,
+  type ModelEndpoint,
+} from "~/lib/stores/models";
 import { endpointBriefing, providerReason } from "../briefings";
 import { OptionLabel } from "./OptionLabel";
-import {
-  createEndpoint,
-  testEndpoint,
-  useEndpoints,
-  useProviders,
-} from "~/features/settings/data";
+import { createEndpoint, testEndpoint } from "~/features/settings/data";
 import { EndpointForm } from "~/features/settings/components/EndpointForm";
 import { saveEndpointWithToast } from "~/features/settings/components/saveEndpoint";
 import { useEndpointEditor } from "~/features/settings/useEndpointEditor";
@@ -44,8 +44,7 @@ export function EndpointStep(props: {
   scanning: boolean;
   onContinue: () => void;
 }): JSX.Element {
-  const endpoints = useEndpoints();
-  const providers = useProviders();
+  const endpoints = endpointsListing;
   const editor = useEndpointEditor();
   const [picked, setPicked] = createSignal<string | null>(null);
   const [form, setForm] = createSignal(false);
@@ -55,7 +54,7 @@ export function EndpointStep(props: {
   /** The endpoint the briefing talks about: the one last added, edited or tested. */
   const [latestId, setLatestId] = createSignal<string | null>(null);
 
-  const list = (): ModelEndpoint[] => settled(endpoints) ?? [];
+  const list = (): ModelEndpoint[] => endpoints() ?? [];
   const groupSize = (id: string): number =>
     modelGroups().find((g) => g.endpointId === id)?.choices.length ?? 0;
   const ready = (): boolean => endpointReady(list());
@@ -73,7 +72,7 @@ export function EndpointStep(props: {
       ),
       hint: `${i === 0 ? "RECOMMENDED · " : ""}${serverHint(s)}`,
     })),
-    ...(settled(providers) ?? []).map((p) => ({
+    ...(providersListing() ?? []).map((p) => ({
       id: PROVIDER + p.id,
       label: (
         <OptionLabel
@@ -131,7 +130,7 @@ export function EndpointStep(props: {
         const server = available().find((s) => LOCAL + s.baseUrl === id);
         if (server) await connectLocal(server);
       } else {
-        const provider = (settled(providers) ?? []).find(
+        const provider = (providersListing() ?? []).find(
           (p) => PROVIDER + p.id === id,
         );
         if (!provider) return;
@@ -196,7 +195,7 @@ export function EndpointStep(props: {
 
   const briefing = (): string => {
     const latest = list().find((e) => e.id === latestId());
-    const provider = (settled(providers) ?? []).find(
+    const provider = (providersListing() ?? []).find(
       (p) => p.id === editor.values().provider,
     );
     return endpointBriefing({

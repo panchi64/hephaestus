@@ -1,5 +1,5 @@
-import { createSignal, For, Show, type JSX } from "solid-js";
-import { settled } from "~/lib/resource";
+import { createSignal, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   Button,
   Input,
@@ -9,7 +9,7 @@ import {
   Stack,
   StatusFlag,
   Text,
-  confirm,
+  confirmThen,
   toast,
 } from "~/ui";
 import {
@@ -101,27 +101,20 @@ export function PluginSecrets(props: { plugin: Plugin }): JSX.Element {
   const [editing, setEditing] = createSignal<string | null>(null);
 
   const rows = (): SecretRow[] =>
-    secretRows(
-      currentManifest(props.plugin)?.secrets ?? {},
-      settled(stored) ?? [],
-    );
+    secretRows(currentManifest(props.plugin)?.secrets ?? {}, stored());
 
-  async function remove(row: SecretRow): Promise<void> {
-    const ok = await confirm({
+  const remove = (row: SecretRow): Promise<boolean> =>
+    confirmThen({
       title: `Remove ${row.name}?`,
       detail:
         "The stored value is deleted. The plugin cannot use it until you set it again.",
       confirmLabel: "Remove",
       tone: "alert",
+      run: () => deletePluginSecret(props.plugin.id, row.name),
+      success: `${row.name} removed`,
+      failure: (err) =>
+        pluginErrorMessage(err, `Could not remove ${row.name}.`),
     });
-    if (!ok) return;
-    try {
-      await deletePluginSecret(props.plugin.id, row.name);
-      toast.success(`${row.name} removed`);
-    } catch (err) {
-      toast.error(pluginErrorMessage(err, `Could not remove ${row.name}.`));
-    }
-  }
 
   return (
     <Panel label="Secrets">

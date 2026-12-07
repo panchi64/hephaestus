@@ -1,4 +1,5 @@
-import { For, type JSX } from "solid-js";
+import { For } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
 /** One run of a stacked bar: how wide, and which neutral step it is drawn in. */
 export interface BarSegment {
@@ -35,7 +36,7 @@ export function StackedBar(props: {
       // gauge a 3px corner eats the whole height — the ends round off into
       // lozenges and the first and last segment lose the colour that is the
       // reading. This is an instrument band, and §7 keeps those at `radius-0`.
-      class={`flex w-full overflow-hidden bg-line ${props.height ?? "h-1"}`}
+      class={["flex w-full overflow-hidden bg-line", props.height ?? "h-1"]}
     >
       <For each={props.segments}>
         {(segment) => (

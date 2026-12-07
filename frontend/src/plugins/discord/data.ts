@@ -1,4 +1,5 @@
-import { createResource, createSignal, type Resource } from "solid-js";
+import { query, revalidate } from "@solidjs/router";
+import { createMemo, type Accessor } from "solid-js";
 import { api } from "~/lib/api";
 import type { ChannelLink, DiscordConfig, DiscordStatus } from "./model";
 
@@ -32,19 +33,30 @@ function toStatus(dto: StatusDto): DiscordStatus {
   };
 }
 
-const [statusTick, setStatusTick] = createSignal(0);
-const [linksTick, setLinksTick] = createSignal(0);
+const getStatus = query(
+  async () => toStatus(await api.get<StatusDto>("/discord/status")),
+  "discord-status",
+);
 
-export function useDiscordStatus(): Resource<DiscordStatus> {
-  const [data] = createResource(statusTick, async () =>
-    toStatus(await api.get<StatusDto>("/discord/status")),
-  );
-  return data;
+const getLinks = query(async (): Promise<ChannelLink[]> => {
+  const rows = await api.get<LinkDto[]>("/channels/links");
+  return rows
+    .filter((row) => row.channel === "discord")
+    .map((row) => ({
+      id: row.id,
+      address: row.address,
+      conversationId: row.conversation_id,
+      createdAt: row.created_at,
+    }));
+}, "discord-links");
+
+export function useDiscordStatus(): Accessor<DiscordStatus> {
+  return createMemo(() => getStatus());
 }
 
 /** Re-read the connection state, which changes on its own as the bot connects. */
 export function refreshDiscordStatus(): void {
-  setStatusTick((n) => n + 1);
+  void revalidate(getStatus.key);
 }
 
 export async function saveDiscordConfig(config: DiscordConfig): Promise<void> {
@@ -56,22 +68,15 @@ export async function saveDiscordConfig(config: DiscordConfig): Promise<void> {
   refreshDiscordStatus();
 }
 
-export function useDiscordLinks(): Resource<ChannelLink[]> {
-  const [data] = createResource(linksTick, async () => {
-    const rows = await api.get<LinkDto[]>("/channels/links");
-    return rows
-      .filter((row) => row.channel === "discord")
-      .map((row) => ({
-        id: row.id,
-        address: row.address,
-        conversationId: row.conversation_id,
-        createdAt: row.created_at,
-      }));
-  });
-  return data;
+export function useDiscordLinks(): Accessor<ChannelLink[]> {
+  return createMemo(() => getLinks());
+}
+
+export function refreshDiscordLinks(): void {
+  void revalidate(getLinks.key);
 }
 
 export async function unlinkDiscordChat(id: string): Promise<void> {
   await api.del(`/channels/links/${id}`);
-  setLinksTick((n) => n + 1);
+  refreshDiscordLinks();
 }

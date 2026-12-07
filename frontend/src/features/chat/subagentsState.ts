@@ -3,8 +3,7 @@
  *
  * Created once by the room and handed to whoever wants it, the same as the branch beside
  * it: the header does not want it today, but the panel and the surface registry both do,
- * and two `createResource`s over one endpoint are two answers that disagree while either
- * is in flight.
+ * and two reads of one endpoint are two answers that disagree while either is in flight.
  *
  * **It polls, and that is the design rather than a shortcut.** A sub-agent outlives every
  * stream there is to hang it on — its own ends when it does, and the launching turn's ends
@@ -19,13 +18,9 @@
  * that has finished cannot change again.
  */
 
-import {
-  createEffect,
-  createSignal,
-  createResource,
-  onCleanup,
-} from "solid-js";
-import { settled } from "~/lib/resource";
+import { createEffect, createMemo, createSignal } from "solid-js";
+import { createSettled } from "~/lib/settled";
+import { usePoll } from "~/lib/usePoll";
 import {
   fetchSubagents,
   isLive,
@@ -48,10 +43,8 @@ export interface SubagentsApi {
  * `revision` is bumped by the caller when a turn settles — the moment a launch is most
  * likely to have just happened, so the first card appears without waiting for a tick.
  *
- * **A signal of its own, not the resource's value.** A plain read goes `undefined` for the
- * length of every re-fetch, which on a three-second poll means the panel emptying and
- * refilling continuously while the operator is reading it — and a read that *failed* must
- * not empty it either, since a dropped request says nothing about what the thread has
+ * **A signal of its own, not the read's value.** A read that *failed* must
+ * not empty the panel, since a dropped request says nothing about what the thread has
  * running. So the last answer that actually came back is held here, and a failure leaves
  * it standing — but only for the thread it was read for: each answer is tagged with its
  * thread, and a switch reads empty until the new thread's own answer lands, rather than
@@ -61,13 +54,20 @@ export function createSubagentsState(
   conversationId: () => string | null,
   revision: () => number,
 ): SubagentsApi {
-  const [subagents, { refetch }] = createResource(
-    () => {
+  const [reloads, setReloads] = createSignal(0);
+  const refetch = (): void => {
+    setReloads((n) => n + 1);
+  };
+  const subagents = createSettled(
+    createMemo(() => {
       const id = conversationId();
-      return id === null ? undefined : ([id, revision()] as const);
-    },
-    async ([id]) => ({ id, read: await fetchSubagents(id) }),
-  );
+      revision();
+      reloads();
+      return id === null
+        ? undefined
+        : fetchSubagents(id).then((read) => ({ id, read }));
+    }),
+  ).value;
   const [known, setKnown] = createSignal<{
     id: string;
     list: Subagent[];
@@ -75,45 +75,31 @@ export function createSubagentsState(
 
   /** The latest answer, if it is for the thread on screen. */
   const current = (): SubagentsRead | undefined => {
-    const held = settled(subagents);
+    const held = subagents();
     return held && held.id === conversationId() ? held.read : undefined;
   };
 
-  createEffect(() => {
-    const read = current();
-    const id = conversationId();
-    if (read?.ok && id) setKnown({ id, list: read.subagents });
-  });
+  createEffect(
+    () => ({ read: current(), id: conversationId() }),
+    ({ read, id }) => {
+      if (read?.ok && id) setKnown({ id, list: read.subagents });
+    },
+  );
 
   const latest = (): Subagent[] => {
     const held = known();
     return held && held.id === conversationId() ? held.list : [];
   };
 
-  createEffect(() => {
-    // Reading the resource here is what makes this self-sustaining: every settled read —
-    // including a failed one, which comes back as a fresh object — re-runs the effect and
-    // re-arms the timer, so long as something is still working. A read that failed keeps
-    // the poll going against what was last known, because giving up on the one request
-    // that could correct it is the last thing to do about a dropped request.
+  // A read that failed keeps the poll going against what was last known, because giving
+  // up on the one request that could correct it is the last thing to do about a dropped
+  // request.
+  const anyLive = createMemo(() => {
     const read = current();
-    if (read === undefined) return;
-    const live = read.ok ? read.subagents : latest();
-    if (!live.some(isLive)) return;
-    // A hidden tab waits for the operator to come back instead of polling for no one;
-    // the visibility listener takes the read the timer would have made.
-    const timer = setTimeout(() => {
-      if (document.visibilityState === "visible") void refetch();
-    }, POLL_MS);
-    const onVisible = () => {
-      if (document.visibilityState === "visible") void refetch();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    onCleanup(() => {
-      clearTimeout(timer);
-      document.removeEventListener("visibilitychange", onVisible);
-    });
+    if (read === undefined) return false;
+    return (read.ok ? read.subagents : latest()).some(isLive);
   });
+  usePoll(refetch, POLL_MS, { while: anyLive, visibleOnly: true });
 
-  return { latest, refetch: () => void refetch() };
+  return { latest, refetch };
 }

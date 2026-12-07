@@ -1,12 +1,5 @@
-import {
-  For,
-  Match,
-  Show,
-  Switch,
-  createEffect,
-  createMemo,
-  type JSX,
-} from "solid-js";
+import { For, Match, Show, Switch, createEffect, createMemo } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   Button,
   EmptyState,
@@ -79,8 +72,7 @@ export function TranscriptView(props: TranscriptViewProps): JSX.Element {
   // Scrolls to a fold that just settled; it is seated at the fold boundary, off screen on
   // a long thread (see `foldAnchor.ts`). Goes through the follow, since a pinned follow
   // would return to the bottom on the next growth. The flash marks which turn was the point.
-  createEffect(() => {
-    const id = pendingFoldAnchor();
+  createEffect(pendingFoldAnchor, (id) => {
     if (id === null) return;
     consumeFoldAnchor();
     // One frame later: the splice that seated the turn has to render first.

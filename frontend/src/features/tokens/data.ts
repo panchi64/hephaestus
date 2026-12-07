@@ -1,4 +1,5 @@
-import { createResource, createSignal, type Resource } from "solid-js";
+import { query, revalidate } from "@solidjs/router";
+import { createMemo, type Accessor } from "solid-js";
 import { api } from "~/lib/api";
 import type { ServiceCredential } from "./model";
 
@@ -21,16 +22,19 @@ function toCredential(dto: CredentialView): ServiceCredential {
   };
 }
 
-const [tick, setTick] = createSignal(0);
-
 async function fetchCredentials(): Promise<ServiceCredential[]> {
   const rows = await api.get<CredentialView[]>("/credentials");
   return rows.map(toCredential);
 }
 
-export function useCredentials(): Resource<ServiceCredential[]> {
-  const [data] = createResource(tick, fetchCredentials);
-  return data;
+const getCredentials = query(fetchCredentials, "credentials");
+
+function refreshCredentials(): void {
+  revalidate(getCredentials.key);
+}
+
+export function useCredentials(): Accessor<ServiceCredential[]> {
+  return createMemo(() => getCredentials());
 }
 
 /** Store (or replace) the key for a service. The plaintext is sent once and sealed
@@ -40,10 +44,10 @@ export async function setCredential(
   apiKey: string,
 ): Promise<void> {
   await api.put(`/credentials/${service}`, { api_key: apiKey });
-  setTick((n) => n + 1);
+  refreshCredentials();
 }
 
 export async function clearCredential(service: string): Promise<void> {
   await api.del(`/credentials/${service}`);
-  setTick((n) => n + 1);
+  refreshCredentials();
 }

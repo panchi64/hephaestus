@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createStore } from "solid-js/store";
+import { createStore } from "solid-js";
 import type { RunEvent } from "~/lib/stream";
 import fixture from "./__fixtures__/stream-parity.json";
 import { toMessage } from "./data/messages";

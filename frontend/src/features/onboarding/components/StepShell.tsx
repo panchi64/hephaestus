@@ -1,4 +1,5 @@
-import { createEffect, Show, type JSX } from "solid-js";
+import { createEffect, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   ActionButtons,
   ActionFrame,
@@ -21,7 +22,12 @@ export function StepShell(props: {
   children: JSX.Element;
 }): JSX.Element {
   const setBriefing = useBriefingSlot();
-  createEffect(() => setBriefing(props.briefing));
+  createEffect(
+    () => props.briefing,
+    (briefing) => {
+      setBriefing(briefing);
+    },
+  );
 
   return (
     <Reveal motion="rise" distance={10}>

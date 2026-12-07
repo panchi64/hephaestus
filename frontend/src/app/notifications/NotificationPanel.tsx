@@ -1,11 +1,5 @@
-import {
-  createMemo,
-  createSignal,
-  For,
-  onCleanup,
-  Show,
-  type JSX,
-} from "solid-js";
+import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { useNavigate } from "@solidjs/router";
 import { Button, EmptyState, Tabs, Text } from "~/ui";
 import { useNotifications } from "~/lib/stores/notifications";
@@ -28,7 +22,7 @@ export function NotificationPanel(props: { close: () => void }): JSX.Element {
   const [seen, setSeen] = createSignal<ReadonlySet<string>>(new Set());
   const [leaving, setLeaving] = createSignal(false);
   let fadeTimer: ReturnType<typeof setTimeout> | undefined;
-  onCleanup(() => clearTimeout(fadeTimer));
+  onSettled(() => () => clearTimeout(fadeTimer));
 
   const unreadRows = createMemo(() =>
     notifications.items.filter((n) => !n.readAt || seen().has(n.id)),

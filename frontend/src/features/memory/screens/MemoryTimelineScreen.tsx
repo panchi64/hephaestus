@@ -1,70 +1,42 @@
-import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
-import { settled } from "~/lib/resource";
+import { createSignal, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   Button,
   Checkbox,
+  DirectoryScreen,
   Divider,
   EmptyState,
   InstrumentBand,
   Icon,
   ListRow,
-  ListToolbar,
   LoadingText,
   Menu,
   Modal,
-  Panel,
   Row,
-  Stack,
   StatusFlag,
+  Stack,
   Text,
   Textarea,
   Input,
-  confirm,
   toast,
 } from "~/ui";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
-import { createListView } from "~/lib/list";
 import { num, relativeTime } from "~/lib/format";
 import {
   addMemory,
   auditDuplicates,
   deleteMemory,
   recall,
+  refreshMemories,
   updateMemory,
   useMemories,
+  useMemoriesSettled,
 } from "../data";
 import type { DuplicateGroup, Memory, RecallHit } from "../model";
 
 export function MemoryTimelineScreen(): JSX.Element {
   const memories = useMemories();
-
-  // Read `.latest`, never the resource accessor: the InstrumentBand and the
-  // toolbar's count()/total() render outside the list's <Suspense>, so a
-  // suspending read would bubble to the app's fallback-less root <Suspense> and
-  // blank the whole page on initial load. `.latest` never suspends.
-  const view = createListView<Memory>({
-    source: () => settled(memories) ?? [],
-    search: (m) => `${m.description}\n${m.content}`,
-    sorts: {
-      recent: {
-        label: "Newest",
-        compare: (a, b) => a.createdAt.localeCompare(b.createdAt),
-      },
-    },
-    initialSort: "recent",
-    initialDir: "desc",
-  });
-
-  const counts = createMemo(() => {
-    const all = settled(memories) ?? [];
-    let pinned = 0;
-    let embedded = 0;
-    for (const m of all) {
-      if (m.pinned) pinned++;
-      if (m.hasEmbedding) embedded++;
-    }
-    return { total: all.length, pinned, embedded };
-  });
+  const settledMemories = useMemoriesSettled();
 
   /* ── Add / edit ─────────────────────────────────────────────────────────── */
   const [editing, setEditing] = createSignal<Memory | null>(null);
@@ -123,26 +95,6 @@ export function MemoryTimelineScreen(): JSX.Element {
     }
   };
 
-  const handleDelete = async (m: Memory) => {
-    const preview =
-      m.content.length > 80 ? m.content.slice(0, 80) + "…" : m.content;
-    if (
-      !(await confirm({
-        title: "Delete memory?",
-        detail: `"${preview}" — this cannot be undone.`,
-        confirmLabel: "Delete",
-        tone: "alert",
-      }))
-    )
-      return;
-    try {
-      await deleteMemory(m.id);
-      toast.success("Memory deleted");
-    } catch {
-      toast.error("Unable to delete the memory.");
-    }
-  };
-
   /* ── Recall ─────────────────────────────────────────────────────────────── */
   const [recallOpen, setRecallOpen] = createSignal(false);
   const [recallQuery, setRecallQuery] = createSignal("");
@@ -169,7 +121,7 @@ export function MemoryTimelineScreen(): JSX.Element {
     setDedupOpen(true);
     setAuditing(true);
     try {
-      setGroups(await auditDuplicates(settled(memories) ?? []));
+      setGroups(await auditDuplicates(settledMemories.value() ?? []));
     } catch {
       toast.error("Audit failed.");
       setGroups([]);
@@ -194,129 +146,8 @@ export function MemoryTimelineScreen(): JSX.Element {
     }
   };
 
-  return (
-    <Stack gap={6}>
-      <SettingsPageHeader
-        section="memory"
-        actions={
-          <Row gap={2}>
-            <Button
-              variant="default"
-              leading="search"
-              onClick={() => {
-                setRecallHits(null);
-                setRecallQuery("");
-                setRecallOpen(true);
-              }}
-            >
-              Recall
-            </Button>
-            <Button variant="default" leading="copy" onClick={openDedup}>
-              Dedup audit
-            </Button>
-            <Button variant="primary" leading="plus" onClick={openAdd}>
-              Add memory
-            </Button>
-          </Row>
-        }
-      />
-
-      <InstrumentBand
-        items={[
-          { label: "Total", value: String(counts().total) },
-          { label: "Pinned", value: String(counts().pinned) },
-          { label: "Embedded", value: String(counts().embedded) },
-        ]}
-      />
-
-      <Panel flush>
-        <div class="p-3">
-          <ListToolbar
-            query={view.query()}
-            onQueryChange={view.setQuery}
-            placeholder="Filter memories…"
-            sortKey={view.sortKey()}
-            sortOptions={view.sortOptions}
-            onSortChange={view.setSort}
-            dir={view.dir()}
-            onToggleDir={view.toggleDir}
-            count={view.count()}
-            total={view.total()}
-          />
-        </div>
-
-        {/* Loading is driven by the non-suspending `.loading` flag, not <Suspense>:
-            the list source reads `memories.latest`, which never suspends. */}
-        <Show
-          when={!(memories.loading && view.items().length === 0)}
-          fallback={
-            <div class="p-4">
-              <LoadingText />
-            </div>
-          }
-        >
-          <Show
-            when={view.items().length}
-            fallback={
-              <EmptyState
-                icon="database"
-                message="No memories"
-                hint={
-                  view.isFiltered()
-                    ? "No memories match your filter."
-                    : "Nothing stored yet. Add a memory or let Talos learn one."
-                }
-              />
-            }
-          >
-            <For each={view.items()}>
-              {(mem) => (
-                <ListRow
-                  label={mem.description}
-                  description={mem.content}
-                  leading={mem.pinned ? "lock" : "dot"}
-                  right={
-                    <span class="flex shrink-0 items-center gap-3">
-                      <Show when={mem.hasEmbedding}>
-                        <StatusFlag status="info">Emb</StatusFlag>
-                      </Show>
-                      <Text variant="micro" tone="dim">
-                        {relativeTime(mem.createdAt)}
-                      </Text>
-                      <Menu
-                        trigger={
-                          <span class="px-1 text-dim hover:text-bright">
-                            <Icon name="more" size={14} />
-                          </span>
-                        }
-                        items={[
-                          {
-                            label: mem.pinned ? "Unpin" : "Pin",
-                            icon: "lock",
-                            onSelect: () => handlePin(mem),
-                          },
-                          {
-                            label: "Edit",
-                            icon: "edit",
-                            onSelect: () => openEdit(mem),
-                          },
-                          {
-                            label: "Delete",
-                            icon: "trash",
-                            danger: true,
-                            onSelect: () => handleDelete(mem),
-                          },
-                        ]}
-                      />
-                    </span>
-                  }
-                />
-              )}
-            </For>
-          </Show>
-        </Show>
-      </Panel>
-
+  const dialogs = (
+    <>
       {/* Add / edit memory */}
       <Modal
         open={composeOpen()}
@@ -497,6 +328,125 @@ export function MemoryTimelineScreen(): JSX.Element {
           </Show>
         </Show>
       </Modal>
-    </Stack>
+    </>
+  );
+
+  return (
+    <DirectoryScreen
+      header={
+        <SettingsPageHeader
+          section="memory"
+          actions={
+            <Row gap={2}>
+              <Button
+                variant="default"
+                leading="search"
+                onClick={() => {
+                  setRecallHits(null);
+                  setRecallQuery("");
+                  setRecallOpen(true);
+                }}
+              >
+                Recall
+              </Button>
+              <Button variant="default" leading="copy" onClick={openDedup}>
+                Dedup audit
+              </Button>
+              <Button variant="primary" leading="plus" onClick={openAdd}>
+                Add memory
+              </Button>
+            </Row>
+          }
+        />
+      }
+      items={memories}
+      onRetry={refreshMemories}
+      band={(items) => (
+        <InstrumentBand
+          items={[
+            { label: "Total", value: String(items().length) },
+            {
+              label: "Pinned",
+              value: String(items().filter((m) => m.pinned).length),
+            },
+            {
+              label: "Embedded",
+              value: String(items().filter((m) => m.hasEmbedding).length),
+            },
+          ]}
+        />
+      )}
+      searchPlaceholder="Filter memories…"
+      search={(m) => `${m.description}\n${m.content}`}
+      sorts={{
+        recent: {
+          label: "Newest",
+          compare: (a, b) => a.createdAt.localeCompare(b.createdAt),
+        },
+      }}
+      initialSort="recent"
+      initialDir="desc"
+      empty={{
+        icon: "database",
+        message: "No memories",
+        hint: "Nothing stored yet. Add a memory or let Talos learn one.",
+      }}
+      noMatch={{ hint: "No memories match your filter." }}
+      remove={{
+        confirm: (m) => ({
+          title: "Delete memory?",
+          detail: `"${m.content.length > 80 ? m.content.slice(0, 80) + "…" : m.content}" — this cannot be undone.`,
+          confirmLabel: "Delete",
+          tone: "alert",
+        }),
+        run: (m) => deleteMemory(m.id),
+        success: () => "Memory deleted",
+        failure: () => "Unable to delete the memory.",
+      }}
+      dialogs={dialogs}
+    >
+      {(mem, actions) => (
+        <ListRow
+          label={mem.description}
+          description={mem.content}
+          leading={mem.pinned ? "lock" : "dot"}
+          right={
+            <span class="flex shrink-0 items-center gap-3">
+              <Show when={mem.hasEmbedding}>
+                <StatusFlag status="info">Emb</StatusFlag>
+              </Show>
+              <Text variant="micro" tone="dim">
+                {relativeTime(mem.createdAt)}
+              </Text>
+              <Menu
+                trigger={
+                  <span class="px-1 text-dim hover:text-bright">
+                    <Icon name="more" size={14} />
+                  </span>
+                }
+                items={[
+                  {
+                    label: mem.pinned ? "Unpin" : "Pin",
+                    icon: "lock",
+                    onSelect: () => handlePin(mem),
+                  },
+                  {
+                    label: "Edit",
+                    icon: "edit",
+                    onSelect: () => openEdit(mem),
+                  },
+                  {
+                    label: "Delete",
+                    icon: "trash",
+                    danger: true,
+                    onSelect: () => actions.remove(mem),
+                  },
+                ]}
+              />
+            </span>
+          }
+        />
+      )}
+    </DirectoryScreen>
   );
 }

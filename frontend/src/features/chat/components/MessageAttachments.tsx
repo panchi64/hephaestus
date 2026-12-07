@@ -1,5 +1,14 @@
-import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
-import { settled } from "~/lib/resource";
+import {
+  Errored,
+  For,
+  Loading,
+  Show,
+  createMemo,
+  createSignal,
+  isPending,
+} from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { createSettled } from "~/lib/settled";
 import {
   AttachmentChip,
   Icon,
@@ -31,6 +40,15 @@ function ImageThumb(props: {
   onOpen: () => void;
 }): JSX.Element {
   const src = useAuthedBlobUrl(() => `/uploads/${props.id}/thumbnail?size=512`);
+  const frame = (url: string | undefined, error: boolean) => (
+    <ImageFrame
+      src={url}
+      error={error}
+      alt={props.name}
+      fit="natural"
+      class="max-h-80 max-w-80 min-h-24 min-w-24"
+    />
+  );
   return (
     <button
       type="button"
@@ -38,13 +56,11 @@ function ImageThumb(props: {
       aria-label={`View ${props.name}`}
       class="relative block cursor-pointer"
     >
-      <ImageFrame
-        src={src()}
-        error={src.error !== undefined}
-        alt={props.name}
-        fit="natural"
-        class="max-h-80 max-w-80 min-h-24 min-w-24"
-      />
+      <Errored fallback={frame(undefined, true)}>
+        <Loading fallback={frame(undefined, false)}>
+          {frame(src(), false)}
+        </Loading>
+      </Errored>
       <Show when={props.kbExcluded}>
         <span
           class="absolute right-1 top-1 text-warn"
@@ -67,17 +83,17 @@ function ImageThumb(props: {
 export function MessageAttachments(
   props: MessageAttachmentsProps,
 ): JSX.Element {
-  const uploads = useUploads();
+  const uploads = createSettled(useUploads());
   // One keyed index rebuilt per list change — O(1) lookups across every item,
   // not a linear scan on every reactive update.
   const byId = createMemo(
     () =>
-      new Map<string, Upload>((settled(uploads) ?? []).map((u) => [u.id, u])),
+      new Map<string, Upload>((uploads.value() ?? []).map((u) => [u.id, u])),
   );
   // The shared uploads list hasn't resolved yet (no rows, still loading): hold off
   // classifying so a valid image isn't mistaken for a missing file mid-load.
   const resolving = (): boolean =>
-    uploads.loading && settled(uploads) === undefined;
+    uploads.value() === undefined && !uploads.failed();
 
   // Partition by media type: images get inline previews, the rest stay chips.
   const images = createMemo(() =>
@@ -98,10 +114,12 @@ export function MessageAttachments(
     const id = activeId();
     return id ? `/uploads/${id}/content` : undefined;
   });
+  const active = createSettled(activeSrc);
+  const activePending = () => isPending(() => activeSrc());
   const items = createMemo<LightboxItem[]>(() =>
     images().map((id, i) => ({
-      src: i === lightbox() ? activeSrc() : undefined,
-      error: i === lightbox() ? activeSrc.error !== undefined : false,
+      src: i === lightbox() && !activePending() ? active.value() : undefined,
+      error: i === lightbox() ? active.failed() : false,
       filename: byId().get(id)?.name ?? id,
     })),
   );

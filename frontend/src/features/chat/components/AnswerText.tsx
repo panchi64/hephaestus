@@ -1,11 +1,5 @@
-import {
-  Show,
-  createEffect,
-  createMemo,
-  createSignal,
-  onCleanup,
-  type JSX,
-} from "solid-js";
+import { Show, createEffect, createMemo, onSettled } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Caret, Markdown } from "~/ui";
 import { useScreenshotSrc } from "../screenshots";
 import { INTERVAL_SEED, REVEAL_MS, nextInterval } from "../streamReveal";
@@ -40,10 +34,7 @@ export function AnswerText(props: {
   // different element per path, so flipping the flag as the run ends would rebuild the
   // whole answer, a visible flash just as the operator starts reading. A message that
   // never streamed never takes the block path.
-  const [streamStable, setStreamStable] = createSignal(live());
-  createEffect(() => {
-    if (live()) setStreamStable(true);
-  });
+  const streamStable = createMemo<boolean>((was) => Boolean(was) || live());
   // While live, the unstable tail is held back so nothing on screen changes shape.
   const source = createMemo(() =>
     live() ? stableStreamSource(props.text) : props.text,
@@ -60,37 +51,39 @@ export function AnswerText(props: {
   // trailing, but the last block never does, so this unwraps it once the text stops.
   // Re-armed on every delta.
   let flush: ReturnType<typeof setTimeout> | null = null;
-  onCleanup(() => {
+  onSettled(() => () => {
     if (flush !== null) clearTimeout(flush);
   });
 
-  createEffect(() => {
+  createEffect(
     // Every delta, not every change to `source()`: a held line leaves the shown text
     // unchanged for several deltas, and the reveal still advances through them.
-    void props.text;
-    // A passage that streamed gets one more pass after `live()` drops, because its
-    // last characters land in the tick the stream closes.
-    if (!host || (!live() && !reveal.seeded)) return;
-    // Let Markdown commit its own DOM for this delta first.
-    queueMicrotask(() => {
-      if (!host) return;
-      const now = performance.now();
-      if (lastDelta) interval = nextInterval(interval, now - lastDelta);
-      lastDelta = now;
-      applyReveal(host, reveal, now, interval);
+    () => [props.text, live()] as const,
+    ([, isLive]) => {
+      // A passage that streamed gets one more pass after `live()` drops, because its
+      // last characters land in the tick the stream closes.
+      if (!host || (!isLive && !reveal.seeded)) return;
+      // Let Markdown commit its own DOM for this delta first.
+      queueMicrotask(() => {
+        if (!host) return;
+        const now = performance.now();
+        if (lastDelta) interval = nextInterval(interval, now - lastDelta);
+        lastDelta = now;
+        applyReveal(host, reveal, now, interval);
 
-      // Unwrapping ends the fade visually, so firing a frame early is a visible snap.
-      if (flush !== null) clearTimeout(flush);
-      const end = revealEndsAt(reveal) || now;
-      flush = setTimeout(
-        () => {
-          flush = null;
-          if (host) unwrapAll(host);
-        },
-        Math.max(0, end - now) + FLUSH_SLACK_MS,
-      );
-    });
-  });
+        // Unwrapping ends the fade visually, so firing a frame early is a visible snap.
+        if (flush !== null) clearTimeout(flush);
+        const end = revealEndsAt(reveal) || now;
+        flush = setTimeout(
+          () => {
+            flush = null;
+            if (host) unwrapAll(host);
+          },
+          Math.max(0, end - now) + FLUSH_SLACK_MS,
+        );
+      });
+    },
+  );
 
   return (
     <div>

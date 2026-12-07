@@ -1,4 +1,5 @@
-import { createSignal, For, Show, type JSX } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { useLocation } from "@solidjs/router";
 import { pluginEnabled } from "~/lib/stores/builtinPlugins";
 import { pluginOfHref } from "~/plugins/registry";
@@ -99,7 +100,7 @@ export function Sidebar(): JSX.Element {
           icon="panel-right"
           flip
           label={railCollapsed() ? "Expand the rail" : "Collapse the rail"}
-          aria-expanded={!railCollapsed()}
+          aria-expanded={railCollapsed() ? "false" : "true"}
           onClick={toggleRailCollapsed}
         />
       }

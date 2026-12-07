@@ -1,4 +1,5 @@
-import { children, Show, type JSX } from "solid-js";
+import { children, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Text } from "~/ui";
 
 /** One labelled figure in the conversation's stats panel: what it is, its value, and a

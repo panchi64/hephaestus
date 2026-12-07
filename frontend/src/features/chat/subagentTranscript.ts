@@ -1,6 +1,5 @@
 import type { Accessor } from "solid-js";
-import { settled } from "~/lib/resource";
-import { useChatSession, type Subagent } from "./data";
+import { useChatSessionSettled, type Subagent } from "./data";
 import type { ChatMessage } from "./model";
 import { createChatStream } from "./stream/chatStream";
 
@@ -9,7 +8,7 @@ export interface SubagentTranscript {
   messages: Accessor<ChatMessage[] | undefined>;
   /** Whether a message is still being written, so its new rows trace in. */
   streaming: (message: ChatMessage) => boolean;
-  error: Accessor<unknown>;
+  failed: Accessor<boolean>;
   loading: Accessor<boolean>;
 }
 
@@ -22,17 +21,17 @@ export function useSubagentTranscript(
   subagent: () => Subagent,
 ): SubagentTranscript {
   const id = () => subagent().conversationId;
-  const session = useChatSession(
+  const session = useChatSessionSettled(
     id,
     () => `${subagent().status}:${subagent().runId}`,
   );
-  const stream = createChatStream(() => settled(session)?.messages, id, {
-    activeRun: () => settled(session)?.activeRun,
+  const stream = createChatStream(() => session.value()?.messages, id, {
+    activeRun: () => session.value()?.activeRun,
   });
   return {
-    messages: () => (settled(session) ? stream.messages : undefined),
+    messages: () => (session.value() ? stream.messages : undefined),
     streaming: (m) => m.streaming === true,
-    error: () => session.error,
-    loading: () => session.loading,
+    failed: session.failed,
+    loading: () => session.value() === undefined && !session.failed(),
   };
 }

@@ -1,4 +1,5 @@
-import { createResource, type Resource } from "solid-js";
+import { query, revalidate } from "@solidjs/router";
+import { createMemo, type Accessor } from "solid-js";
 import { api } from "~/lib/api";
 import {
   toRuntimeInfo,
@@ -17,17 +18,21 @@ async function fetchRuntime(): Promise<RuntimeInfo> {
   return toRuntimeInfo(await api.get<RuntimeDTO>("/runtime"));
 }
 
-export interface Refetchable<T> {
-  data: Resource<T>;
-  refetch: () => Promise<unknown>;
+const getServiceHealth = query(fetchServices, "health-services");
+const getRuntime = query(fetchRuntime, "health-runtime");
+
+export function useServiceHealth(): Accessor<ServiceHealth[]> {
+  return createMemo(() => getServiceHealth());
 }
 
-export function useServiceHealth(): Refetchable<ServiceHealth[]> {
-  const [data, { refetch }] = createResource(fetchServices);
-  return { data, refetch: async () => refetch() };
+export function useRuntime(): Accessor<RuntimeInfo> {
+  return createMemo(() => getRuntime());
 }
 
-export function useRuntime(): Refetchable<RuntimeInfo> {
-  const [data, { refetch }] = createResource(fetchRuntime);
-  return { data, refetch: async () => refetch() };
+export function refreshServiceHealth(): void {
+  revalidate(getServiceHealth.key);
+}
+
+export function refreshRuntime(): void {
+  revalidate(getRuntime.key);
 }

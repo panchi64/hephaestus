@@ -32,9 +32,14 @@ interface PendingDraft {
   permissionLevel?: PermissionLevel;
 }
 
-const [_pendingDraft, _setPendingDraft] = createSignal<PendingDraft | null>(
-  null,
-);
+let pendingDraft: PendingDraft | null = null;
+let requestedSession: string | null = null;
+/* Bumped only when an intent is parked, never when one is consumed, so the room's effect
+   can track arrivals and consume in the same run without writing what it reads. */
+const [revision, setRevision] = createSignal(0);
+
+/** Changes whenever a new intent is parked; track it to consume on arrival. */
+export const entryIntentRevision = revision;
 
 export function startConversation(
   text: string,
@@ -45,22 +50,21 @@ export function startConversation(
     permissionLevel?: PermissionLevel;
   },
 ): void {
-  _setPendingDraft({ text, model, attachmentIds, ...extras });
+  pendingDraft = { text, model, attachmentIds, ...extras };
+  setRevision((n) => n + 1);
 }
 export function consumePendingDraft(): PendingDraft | null {
-  const v = _pendingDraft();
-  if (v) _setPendingDraft(null);
+  const v = pendingDraft;
+  pendingDraft = null;
   return v;
 }
 
-const [_requestedSession, _setRequestedSession] = createSignal<string | null>(
-  null,
-);
 export function openConversation(id: string): void {
-  _setRequestedSession(id);
+  requestedSession = id;
+  setRevision((n) => n + 1);
 }
 export function consumeRequestedSession(): string | null {
-  const v = _requestedSession();
-  if (v) _setRequestedSession(null);
+  const v = requestedSession;
+  requestedSession = null;
   return v;
 }

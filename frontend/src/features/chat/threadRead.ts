@@ -1,20 +1,18 @@
 /**
  * One read about the open thread, fetched once for everyone who shows it.
  *
- * **`settled`, not the resource's own value.** A plain read goes `undefined` for the
- * length of a refetch, so a chip blinked out of the header and back in at exactly the
- * moment the operator looks up from a finished answer. `settled` holds the previous
- * answer until the new one lands. It also reads `undefined` before the first answer
- * instead of suspending, which a bare `.latest` would do — and the nearest boundary is
- * the whole route.
+ * **The read never waits.** A plain read goes pending for the length of a refetch, so a
+ * chip blinked out of the header and back in at exactly the moment the operator looks up
+ * from a finished answer. The previous answer is held until the new one lands, and the
+ * value is `undefined` before the first answer instead of holding the route.
  *
  * **The held value is tagged with the thread it was read for.** A thread switch is a
- * refetch like any other, and `settled` would hand the previous thread's answer to the
- * new one until its own landed.
+ * refetch like any other, and the held answer would otherwise be handed to the new
+ * thread until its own landed.
  */
 
-import { createResource } from "solid-js";
-import { settled } from "~/lib/resource";
+import { createMemo, createSignal } from "solid-js";
+import { createSettled } from "~/lib/settled";
 
 export interface ThreadRead<T> {
   latest: () => T | undefined;
@@ -28,20 +26,24 @@ export function createThreadRead<T>(
   revision: () => number,
   read: (id: string) => Promise<T>,
 ): ThreadRead<T> {
-  const [resource, { refetch }] = createResource(
-    () => {
+  const [reloads, setReloads] = createSignal(0);
+  const held = createSettled(
+    createMemo(() => {
       const id = wanted();
-      return id === null ? undefined : ([id, revision()] as const);
-    },
-    async ([id]) => ({ id, value: await read(id) }),
-  );
+      revision();
+      reloads();
+      return id === null
+        ? undefined
+        : read(id).then((value) => ({ id, value }));
+    }),
+  ).value;
   return {
     latest: () => {
-      const held = settled(resource);
-      return held && held.id === wanted() ? held.value : undefined;
+      const answer = held();
+      return answer && answer.id === wanted() ? answer.value : undefined;
     },
     refetch: () => {
-      if (wanted() !== null) void refetch();
+      if (wanted() !== null) setReloads((n) => n + 1);
     },
   };
 }

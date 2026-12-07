@@ -1,21 +1,20 @@
 import {
   createEffect,
   createMemo,
-  createResource,
   createSignal,
   Match,
+  refresh,
   Show,
   Switch,
-  type JSX,
-  type Resource,
+  type Accessor,
 } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { api } from "~/lib/api";
 import {
   CodeBlock,
   DiffView,
   EmptyState,
-  ErrorState,
-  LoadingText,
+  Resource,
   Select,
   Text,
   type SelectOption,
@@ -26,12 +25,11 @@ import {
   fetchSnapshotFileText,
   snapshotFilePath,
 } from "../data";
-import type { SnapshotFile, ViewSnapshotRef } from "../model";
+import type { SnapshotDiff, SnapshotFile, ViewSnapshotRef } from "../model";
 import { extensionOf, type PriorVersion } from "../viewport/viewItems";
-import { rememberScroll } from "../scrollMemory";
+import { createScrollMemory } from "../scrollMemory";
 import { createDownloadSlot } from "../viewport/downloadRegistry";
 import { SnapshotFileTree } from "./SnapshotFileTree";
-import { settled } from "~/lib/resource";
 
 /** "Compare vs" value for plain code (no diff). */
 const NO_DIFF = "";
@@ -48,10 +46,9 @@ const NO_DIFF = "";
  */
 export function ViewSnapshotCode(props: {
   snapshot: ViewSnapshotRef;
-  files: Resource<SnapshotFile[]>;
-  /** Retries the owning stage's file-list fetch (armed on `files`'s own refetch);
-   *  only meaningful when TO is the entry on stage — an older TO's list is fetched
-   *  locally below and retries itself via `toFiles`'s own resource. */
+  files: Accessor<SnapshotFile[]>;
+  /** Retries the owning stage's file-list fetch; only meaningful when TO is the
+   *  entry on stage — an older TO's list is fetched locally below and retries itself. */
   onRetryFiles?: () => void;
   selectedPath: string | null;
   onSelectPath: (path: string) => void;
@@ -92,42 +89,25 @@ export function ViewSnapshotCode(props: {
   };
 
   // Full source of TO — only when comparing against nothing.
-  const [text, { refetch: refetchText }] = createResource(
-    () => {
-      const path = props.selectedPath;
-      return fromId() === NO_DIFF && path
-        ? ([toId(), path] as const)
-        : undefined;
-    },
-    ([snapshotId, path]) => fetchSnapshotFileText(snapshotId, path),
-  );
+  const text = createMemo<string>(() => {
+    const path = props.selectedPath;
+    return fromId() === NO_DIFF && path
+      ? fetchSnapshotFileText(toId(), path)
+      : "";
+  });
 
   // TO's own file list — reused from the stage when TO is the entry on stage
   // (the common case, avoiding a redundant fetch); fetched locally only when
   // the operator picks an older TO.
-  const [toFiles, { refetch: refetchToFiles }] = createResource(
-    () => (toId() !== id() ? toId() : undefined),
-    fetchSnapshotFiles,
+  const toFiles = createMemo<SnapshotFile[]>(() =>
+    toId() !== id() ? fetchSnapshotFiles(toId()) : [],
   );
 
   // Diffs against the chosen FROM, owned by TO — fetched lazily, only when a
   // base is selected.
-  const [diffs, { refetch: refetchDiffs }] = createResource(
-    () =>
-      fromId() !== NO_DIFF
-        ? ([toId(), fromId()] as [string, string])
-        : undefined,
-    ([snapshotId, b]) => fetchSnapshotDiffs(snapshotId, b),
+  const diffs = createMemo<SnapshotDiff[]>(() =>
+    fromId() !== NO_DIFF ? fetchSnapshotDiffs(toId(), fromId()) : [],
   );
-  // `latest` throughout this file, never the resource itself: a resource read
-  // mid-fetch inside a tracked scope suspends the nearest `Suspense` — the
-  // pane's — so picking a file or a compare base would drop the whole pane to a
-  // Loading line instead of holding the file that is on screen until the next
-  // one arrives. The arms below already say what to render with nothing in hand.
-  const selectedDiff = createMemo(() => {
-    const path = props.selectedPath;
-    return path ? settled(diffs)?.find((d) => d.path === path) : undefined;
-  });
 
   const toOptions = createMemo<SelectOption[]>(() =>
     allVersions().map((v) => ({ value: v.id, label: v.label })),
@@ -144,18 +124,19 @@ export function ViewSnapshotCode(props: {
   // component's own snapshot — independent of whichever TO/FROM is active in
   // the compare selectors above).
   const armDownload = createDownloadSlot();
-  createEffect(() => {
-    const path = props.selectedPath;
-    if (!path) {
-      armDownload(null);
-      return;
-    }
-    const snapshotId = id();
-    armDownload({
-      name: path.split("/").pop() ?? path,
-      getBlob: () => api.getBlob(snapshotFilePath(snapshotId, path)),
-    });
-  });
+  createEffect(
+    () => ({ path: props.selectedPath, snapshotId: id() }),
+    ({ path, snapshotId }) => {
+      if (!path) {
+        armDownload(null);
+        return;
+      }
+      armDownload({
+        name: path.split("/").pop() ?? path,
+        getBlob: () => api.getBlob(snapshotFilePath(snapshotId, path)),
+      });
+    },
+  );
 
   return (
     <div class="flex h-full min-h-0 flex-col @xl:flex-row">
@@ -165,7 +146,9 @@ export function ViewSnapshotCode(props: {
       <SnapshotFileTree
         inline
         files={toId() === id() ? props.files : toFiles}
-        onRetry={toId() === id() ? props.onRetryFiles : refetchToFiles}
+        onRetry={
+          toId() === id() ? props.onRetryFiles : () => void refresh(toFiles)
+        }
         selectedPath={props.selectedPath}
         onSelectPath={props.onSelectPath}
         summary={props.snapshot.summary}
@@ -212,57 +195,66 @@ export function ViewSnapshotCode(props: {
               // wrapper — a second `overflow-auto` around them nested one
               // scroller inside another and left the diff scrolling in the
               // wrong box.
-              const scrollKey = () => `${id()}:${toId()}:${fromId()}:${path}`;
-              const scrollRef = (el: HTMLElement): void =>
-                rememberScroll(el, scrollKey);
+              const scrollRef = createScrollMemory(
+                () => `${id()}:${toId()}:${fromId()}:${path}`,
+              );
               return (
                 <div class="h-full min-h-0">
                   <Switch>
                     {/* Full code. */}
                     <Match when={fromId() === NO_DIFF}>
-                      <Switch fallback={<LoadingText label="Loading file" />}>
-                        <Match when={text.error}>
-                          <ErrorState
-                            message="Could not load this file."
-                            onRetry={() => void refetchText()}
-                          />
-                        </Match>
-                        <Match when={settled(text) !== undefined}>
+                      <Resource
+                        data={text}
+                        loadingLabel="Loading file"
+                        errorMessage="Could not load this file."
+                        onRetry={() => void refresh(text)}
+                      >
+                        {(code) => (
                           <CodeBlock
                             ref={scrollRef}
-                            code={settled(text)!}
+                            code={code()}
                             lang={extensionOf(path) ?? undefined}
                             fontStep={props.fontStep}
                             softWrap={props.softWrap}
                           />
-                        </Match>
-                      </Switch>
+                        )}
+                      </Resource>
                     </Match>
 
                     {/* Diff against the chosen FROM. */}
                     <Match when={fromId() !== NO_DIFF}>
-                      <Switch fallback={<LoadingText label="Loading diff" />}>
-                        <Match when={diffs.error}>
-                          <ErrorState
-                            message="Could not load this diff."
-                            onRetry={() => void refetchDiffs()}
-                          />
-                        </Match>
-                        <Match when={settled(diffs) && selectedDiff()?.diff}>
-                          <DiffView
-                            ref={scrollRef}
-                            diff={selectedDiff()!.diff}
-                            fontStep={props.fontStep}
-                            softWrap={props.softWrap}
-                          />
-                        </Match>
-                        <Match when={settled(diffs) && !selectedDiff()?.diff}>
-                          <EmptyState
-                            message="No diff"
-                            hint="This file is unchanged between the selected versions (or its diff is empty)."
-                          />
-                        </Match>
-                      </Switch>
+                      <Resource
+                        data={diffs}
+                        loadingLabel="Loading diff"
+                        errorMessage="Could not load this diff."
+                        onRetry={() => void refresh(diffs)}
+                      >
+                        {(list) => {
+                          const selectedDiff = createMemo(
+                            () => list().find((d) => d.path === path)?.diff,
+                          );
+                          return (
+                            <Show
+                              when={selectedDiff()}
+                              fallback={
+                                <EmptyState
+                                  message="No diff"
+                                  hint="This file is unchanged between the selected versions (or its diff is empty)."
+                                />
+                              }
+                            >
+                              {(diff) => (
+                                <DiffView
+                                  ref={scrollRef}
+                                  diff={diff()}
+                                  fontStep={props.fontStep}
+                                  softWrap={props.softWrap}
+                                />
+                              )}
+                            </Show>
+                          );
+                        }}
+                      </Resource>
                     </Match>
                   </Switch>
                 </div>

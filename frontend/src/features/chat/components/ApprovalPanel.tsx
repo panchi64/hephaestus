@@ -1,4 +1,5 @@
-import { createSignal, For, Show, type JSX } from "solid-js";
+import { createSignal, flush, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   ActionButtons,
   Button,
@@ -73,8 +74,7 @@ export function ApprovalPanel(props: {
       grant.scope(a.name, approved),
     );
 
-  const emit = () => {
-    const given = answers();
+  const emit = (given: Record<string, Answer>) => {
     props.onChange(
       decisionsOf(given),
       props.approvals.every((a) => a.toolCallId in given),
@@ -91,7 +91,7 @@ export function ApprovalPanel(props: {
     const answer: Answer = { approved, intent };
     const next = { ...answers(), [toolCallId]: answer };
     setAnswers(next);
-    emit();
+    emit(next);
     if (props.onSettle && settlesImmediately(answer)) {
       settled = true;
       // Released when the submission ends so a failed delivery can be answered again.
@@ -233,7 +233,8 @@ export function ApprovalPanel(props: {
                 checked={grant.isAllowed(approval.name)}
                 onChange={(v) => {
                   grant.set(approval.name, v);
-                  emit();
+                  flush();
+                  emit(answers());
                 }}
               />
 

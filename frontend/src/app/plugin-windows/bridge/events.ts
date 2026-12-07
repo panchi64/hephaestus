@@ -1,6 +1,6 @@
 /** What a plugin window hears without asking, each source behind the permission a
  *  plugin declares for it. A new kind of event is one entry here. */
-import { createEffect, createRoot, on } from "solid-js";
+import { createEffect, createRoot } from "solid-js";
 import {
   awaitingInput,
   chatBusy,
@@ -26,27 +26,23 @@ const agentActivity: EventSource = {
   permission: "chat.read",
   subscribe: (post) =>
     createRoot((dispose) => {
-      createEffect(() =>
-        post({
-          event: "agent.status",
-          data: { state: agentState(), conversation_id: chatThreadId() },
-        }),
+      createEffect(
+        () => ({ state: agentState(), conversation_id: chatThreadId() }),
+        (data) => post({ event: "agent.status", data }),
       );
       createEffect(
-        on(
-          chatBusy,
-          (busy, wasBusy) => {
-            if (wasBusy && !busy)
-              post({
-                event: "agent.turn_finished",
-                data: {
-                  outcome: runErrored() ? "error" : "done",
-                  conversation_id: chatThreadId(),
-                },
-              });
-          },
-          { defer: true },
-        ),
+        () => chatBusy(),
+        (busy, wasBusy) => {
+          if (wasBusy && !busy)
+            post({
+              event: "agent.turn_finished",
+              data: {
+                outcome: runErrored() ? "error" : "done",
+                conversation_id: chatThreadId(),
+              },
+            });
+        },
+        { defer: true },
       );
       return dispose;
     }),

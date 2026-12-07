@@ -1,7 +1,8 @@
-import { createResource, For, Show, type JSX } from "solid-js";
-import { Chip, confirm, Icon, toast } from "~/ui";
+import { createMemo, createSignal, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { Chip, confirmThen, Icon } from "~/ui";
 import { fetchGrants, revokeGrant } from "../data";
-import { settled } from "~/lib/resource";
+import { createSettled } from "~/lib/settled";
 import { StatRow } from "./StatRow";
 import type { ApprovalGrant } from "../model";
 
@@ -18,73 +19,62 @@ import type { ApprovalGrant } from "../model";
  *  turn to turn. In the panel the operator has already opened, the chips can sit in the
  *  open: that *is* the place you go when "am I still auto-approving anything?" matters.
  *
- *  Refetches when the thread changes or the `revalidate` accessor ticks (e.g. a grant
+ *  Re-reads when the thread changes or the `revalidate` accessor ticks (e.g. a grant
  *  was just recorded). */
 export function ConversationGrants(props: {
   conversationId: () => string | null;
   revalidate?: () => unknown;
 }): JSX.Element {
-  // Tag the fetched grants with the conversation they belong to. On a thread switch the
-  // resource keeps the *previous* thread's value until the refetch resolves; without the
-  // tag the panel would show stale chips and a click would revoke against the now-current
-  // (wrong) conversation. The tag lets us ignore the value until it matches what's on
-  // screen, and revoke against the conversation the chips actually belong to.
+  // Tag the grants with the conversation they belong to. On a thread switch the settled
+  // value stays the *previous* thread's until the re-read lands; without the tag the
+  // panel would show stale chips and a click would revoke against the now-current
+  // (wrong) conversation.
   //
   // The fetcher swallows its own failure rather than rejecting. This row is a
-  // secondary read in a portalled panel, outside the transcript's ErrorBoundary: a
-  // rejected resource re-throws on read and would take the whole chat screen down
-  // with it. An unreachable grants endpoint should cost the operator the row, nothing
-  // more — the next decision re-ticks `revalidate` and it comes back.
-  const [grants, { mutate, refetch }] = createResource(
-    () => ({ id: props.conversationId(), tick: props.revalidate?.() }),
-    async (src) => ({
-      id: src.id,
-      items: src.id
-        ? await fetchGrants(src.id).catch(() => [] as ApprovalGrant[])
+  // secondary read in a portalled panel, outside the transcript's boundary: a
+  // rejected read would take the whole chat screen down with it. An unreachable
+  // grants endpoint should cost the operator the row, nothing more — the next
+  // decision re-ticks `revalidate` and it comes back.
+  const [tick, setTick] = createSignal(0);
+  const read = createMemo(async () => {
+    props.revalidate?.();
+    tick();
+    const id = props.conversationId();
+    return {
+      id,
+      items: id
+        ? await fetchGrants(id).catch(() => [] as ApprovalGrant[])
         : ([] as ApprovalGrant[]),
-    }),
-  );
+    };
+  });
+  const grants = createSettled(read);
 
-  // `settled`, not the resource — reading it while pending would suspend the
-  // content region on every thread switch.
   const current = () => {
-    const g = settled(grants);
+    const g = grants.value();
     return g && g.id === props.conversationId() ? g : undefined;
   };
   const items = (): ApprovalGrant[] => current()?.items ?? [];
 
   const label = (g: ApprovalGrant) => g.toolName;
-  const isSame = (a: ApprovalGrant, b: ApprovalGrant) =>
-    a.toolName === b.toolName;
 
-  async function revoke(grant: ApprovalGrant) {
+  function revoke(grant: ApprovalGrant) {
     const id = current()?.id;
     if (!id) return;
     const name = label(grant);
-    const ok = await confirm({
+    void confirmThen({
       title: `Stop auto-approving ${name}?`,
       detail:
         "The agent will pause and ask for approval the next time it calls this tool in this conversation.",
       confirmLabel: "Revoke",
       cancelLabel: "Cancel",
       tone: "alert",
+      run: async () => {
+        await revokeGrant(id, grant.toolName);
+        setTick((n) => n + 1);
+      },
+      success: `Stopped auto-approving ${name}.`,
+      failure: "Unable to revoke the grant.",
     });
-    if (!ok) return;
-    try {
-      await revokeGrant(id, grant.toolName);
-      mutate((g) =>
-        g
-          ? {
-              ...g,
-              items: g.items.filter((x) => !isSame(x, grant)),
-            }
-          : g,
-      );
-      toast.success(`Stopped auto-approving ${name}.`);
-    } catch {
-      toast.error("Unable to revoke the grant.");
-      void refetch();
-    }
   }
 
   return (

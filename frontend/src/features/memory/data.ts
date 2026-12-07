@@ -1,5 +1,7 @@
-import { createResource, createSignal, type Resource } from "solid-js";
+import { query, revalidate } from "@solidjs/router";
+import { createMemo, type Accessor } from "solid-js";
 import { api } from "~/lib/api";
+import { createSettled, type Settled } from "~/lib/settled";
 import type { DuplicateGroup, Memory, RecallHit } from "./model";
 
 /* ── Backend DTOs → seam types ────────────────────────────────────────────── */
@@ -40,21 +42,25 @@ function toMemory(dto: MemoryOut): Memory {
 
 /* ── List (the seam) ──────────────────────────────────────────────────────── */
 
-const [memTick, setMemTick] = createSignal(0);
-
 async function fetchMemories(): Promise<Memory[]> {
   const rows = await api.get<MemoryOut[]>("/memory");
   return rows.map(toMemory);
 }
 
-export function useMemories(): Resource<Memory[]> {
-  const [data] = createResource(memTick, fetchMemories);
-  return data;
+const getMemories = query(fetchMemories, "memories");
+
+export function useMemories(): Accessor<Memory[]> {
+  return createMemo(() => getMemories());
+}
+
+/** The list for derivations feeding controls already on screen (filters, audits); never waits. */
+export function useMemoriesSettled(): Settled<Memory[]> {
+  return createSettled(useMemories());
 }
 
 /** Invalidate the list after a mutation. */
 export function refreshMemories(): void {
-  setMemTick((n) => n + 1);
+  revalidate(getMemories.key);
 }
 
 /* ── Mutations ────────────────────────────────────────────────────────────── */

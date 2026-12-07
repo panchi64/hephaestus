@@ -1,4 +1,5 @@
-import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   Disclosure,
   Input,
@@ -41,7 +42,7 @@ function NavToggle(): JSX.Element {
           ? "Expand settings navigation"
           : "Collapse settings navigation"
       }
-      aria-expanded={!navCollapsed()}
+      aria-expanded={navCollapsed() ? "false" : "true"}
       onClick={toggleNav}
     />
   );
@@ -51,6 +52,15 @@ function toggleGroup(id: string): void {
   setCollapsed((prev) => {
     const next = new Set(prev);
     if (!next.delete(id)) next.add(id);
+    return next;
+  });
+}
+
+function unfoldGroup(id: string): void {
+  setCollapsed((prev) => {
+    if (!prev.has(id)) return prev;
+    const next = new Set(prev);
+    next.delete(id);
     return next;
   });
 }
@@ -87,20 +97,24 @@ export function SectionList(props: {
   // operator folded away — the row has to be visible where it says it is, so the
   // group unfolds rather than the selection hiding inside it.
   //
-  // `on` the active id ALONE, and the difference is load-bearing: a plain effect
-  // would also depend on `collapsed`, so folding away the group you are standing
-  // in would immediately unfold it again and the header would look broken. This
-  // reacts to arriving somewhere, not to the fold state changing under it.
+  // Tracks the active section and its group ALONE, and the difference is load-bearing:
+  // tracking `collapsed` too would unfold the group you just folded while standing
+  // in it. This reacts to arriving somewhere, not to the fold state changing under it.
+  const arrival = createMemo(
+    () => {
+      const id = props.active.id;
+      const group = settingsGroups().find((g) =>
+        g.sections.some((s) => s.id === id),
+      )?.id;
+      return { id, group };
+    },
+    { equals: (a, b) => a.id === b.id && a.group === b.group },
+  );
   createEffect(
-    on(
-      () => props.active.id,
-      (id) => {
-        const group = settingsGroups().find((g) =>
-          g.sections.some((s) => s.id === id),
-        );
-        if (group && collapsed().has(group.id)) toggleGroup(group.id);
-      },
-    ),
+    () => arrival().group,
+    (group) => {
+      if (group) unfoldGroup(group);
+    },
   );
 
   const row = (section: SettingsSection, meta?: string) => (

@@ -1,4 +1,5 @@
-import { For, Show, type JSX, type Resource } from "solid-js";
+import { For, Show, type Accessor } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   ListRow,
   Resource as ResourceView,
@@ -42,7 +43,7 @@ const isEdited = (f: SnapshotFile): boolean => f.status !== "unchanged";
  * lets a narrow pane show the tree *or* the file rather than an unreadable pair.
  */
 export function SnapshotFileTree(props: {
-  files: Resource<SnapshotFile[]>;
+  files: Accessor<SnapshotFile[]>;
   onRetry?: () => void;
   selectedPath: string | null;
   onSelectPath: (path: string) => void;

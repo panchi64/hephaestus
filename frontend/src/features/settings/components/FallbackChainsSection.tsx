@@ -1,4 +1,5 @@
-import { For, Show, type JSX } from "solid-js";
+import { For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   Button,
   Panel,
@@ -10,10 +11,14 @@ import {
   toast,
 } from "~/ui";
 import { isApiError } from "~/lib/api";
-import { setRoleBinding, useEndpoints, useRoles } from "../data";
+import { setRoleBinding } from "../data";
 import { BINDABLE_ROLES } from "../model";
 import { healthStatus } from "./EndpointHealthFlag";
-import type { ModelEndpoint } from "~/lib/stores/models";
+import {
+  endpointsListing,
+  rolesListing,
+  type ModelEndpoint,
+} from "~/lib/stores/models";
 
 /* The second half of a role binding: `utility`, `subagent` and `embedding` each resolve
    against an ordered fallback chain (first = primary), and the control below
@@ -22,8 +27,8 @@ import type { ModelEndpoint } from "~/lib/stores/models";
    above; this only decides where the request goes when the primary is down.
    `main` has no chain (it is single-endpoint), so it isn't listed here. */
 export function FallbackChainsSection(): JSX.Element {
-  const endpoints = useEndpoints();
-  const roles = useRoles();
+  const endpoints = endpointsListing;
+  const roles = rolesListing;
 
   const chainFor = (role: string): string[] =>
     roles()?.[role]?.endpointIds ?? [];

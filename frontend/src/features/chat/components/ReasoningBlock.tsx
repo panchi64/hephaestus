@@ -1,4 +1,5 @@
-import { Show, createMemo, type JSX } from "solid-js";
+import { Show, createMemo } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Collapse, Text } from "~/ui";
 import { THINK_ICON } from "../workShape";
 import { ProcessRow, Sep, createAdoptedOpen } from "./ProcessRow";

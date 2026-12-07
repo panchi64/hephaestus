@@ -27,7 +27,10 @@ function titleFor(pathname: string): string {
  */
 export function usePageTitle(): void {
   const location = useLocation();
-  createEffect(() => {
-    document.title = `${titleFor(location.pathname)} · ${BRAND}`;
-  });
+  createEffect(
+    () => titleFor(location.pathname),
+    (title) => {
+      document.title = `${title} · ${BRAND}`;
+    },
+  );
 }

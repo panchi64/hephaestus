@@ -14,22 +14,18 @@
  *  still creating. `loading` and `error` are about the read; `ready` is the thread. */
 export type HistoryStatus = "idle" | "loading" | "error" | "ready";
 
-/** A `createResource`'s `state`, narrowed to the cases that matter here. */
-export type ResourceState =
-  "unresolved" | "pending" | "ready" | "refreshing" | "errored";
-
 export function historyStatus(input: {
   /** The thread the room is seated on. */
   id: string | null;
-  /** The history resource's state. */
-  state: ResourceState;
-  /** Whether the value it holds is *this* thread's. A resource keeps the last thread's
-   *  value when its source goes null or while the next fetch is in flight, so `ready`
-   *  alone says nothing about whose history it is. */
+  /** The latest read failed. */
+  failed: boolean;
+  /** Whether the value held is *this* thread's. The read keeps the last thread's value
+   *  while the next fetch is in flight, so having a value says nothing about whose
+   *  history it is. */
   holdsThisThread: boolean;
 }): HistoryStatus {
   if (input.id === null) return "idle";
-  if (input.state === "errored") return "error";
-  if (input.state === "ready" && input.holdsThisThread) return "ready";
+  if (input.failed) return "error";
+  if (input.holdsThisThread) return "ready";
   return "loading";
 }

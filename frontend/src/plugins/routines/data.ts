@@ -1,4 +1,5 @@
-import { createResource, createSignal, type Resource } from "solid-js";
+import { query, revalidate } from "@solidjs/router";
+import { createMemo, type Accessor } from "solid-js";
 import type { DraftRow } from "~/features/library";
 import { api, isApiError } from "~/lib/api";
 import { apiUrl } from "~/lib/config";
@@ -30,34 +31,34 @@ function toTask(dto: TaskOut): ScheduledTask {
 
 /* ── List (the seam) ──────────────────────────────────────────────────────── */
 
-const [listTick, setListTick] = createSignal(0);
-
 async function fetchTasks(): Promise<ScheduledTask[]> {
   const { items } = await api.get<{ items: TaskOut[] }>("/tasks");
   return items.map(toTask);
 }
 
-export function useScheduledTasks(): Resource<ScheduledTask[]> {
-  const [data] = createResource(listTick, fetchTasks);
-  return data;
+const getTasks = query(fetchTasks, "routine-tasks");
+
+export function useScheduledTasks(): Accessor<ScheduledTask[]> {
+  return createMemo(() => getTasks());
 }
 
 /** Invalidate the list after a mutation. */
 export function refreshTasks(): void {
-  setListTick((n) => n + 1);
+  void revalidate(getTasks.key);
 }
 
 /* ── Plugin templates ─────────────────────────────────────────────────────── */
 
+const getTemplates = query(async () => {
+  const { items } = await api.get<{ items: RoutineTemplate[] }>(
+    "/tasks/templates",
+  );
+  return items;
+}, "routine-templates");
+
 /** Routine templates offered by published plugins. */
-export function useRoutineTemplates(): Resource<RoutineTemplate[]> {
-  const [data] = createResource(async () => {
-    const { items } = await api.get<{ items: RoutineTemplate[] }>(
-      "/tasks/templates",
-    );
-    return items;
-  });
-  return data;
+export function useRoutineTemplates(): Accessor<RoutineTemplate[]> {
+  return createMemo(() => getTemplates());
 }
 
 /* ── Pre-authorization scopes ─────────────────────────────────────────────── */
@@ -69,37 +70,32 @@ export function useRoutineTemplates(): Resource<RoutineTemplate[]> {
  *  runtime. A hard-coded list would offer scopes that don't apply and silently
  *  omit every tool added after it was written — which is exactly what the list
  *  this replaced had done. */
-export function useApprovalScopes(): Resource<ApprovalScope[]> {
-  const [data] = createResource(async () =>
-    api.get<ApprovalScope[]>("/tools/approval-scopes"),
-  );
-  return data;
+const getApprovalScopes = query(
+  () => api.get<ApprovalScope[]>("/tools/approval-scopes"),
+  "routine-approval-scopes",
+);
+
+export function useApprovalScopes(): Accessor<ApprovalScope[]> {
+  return createMemo(() => getApprovalScopes());
 }
 
 /* ── Run history (per task, fetched lazily on expand) ─────────────────────── */
 
 const RUNS_LIMIT = 50;
 
-/** Bumped after `runTaskNow` so an open run-history panel picks up the new
- *  (still-live) run without the operator having to collapse/reopen the row. */
-const [runsTick, setRunsTick] = createSignal(0);
-
-/** A task's own run history — kept separate from the list resource (unlike the
- *  Phase-1 mock's single flat `TaskRun[]`) because the real endpoint is
- *  per-task (`GET /tasks/{id}/runs`); the screen fetches it when a row expands,
- *  the same lazy-per-id pattern `ConversationGrants` uses for grants. */
-export function useTaskRuns(taskId: () => string | null): Resource<TaskRun[]> {
-  const [data] = createResource(
-    () => ({ id: taskId(), tick: runsTick() }),
-    async (src) => {
-      if (!src.id) return [];
-      const { items } = await api.get<{ items: TaskRun[] }>(
-        `/tasks/${src.id}/runs?limit=${RUNS_LIMIT}`,
-      );
-      return items;
-    },
+const getTaskRuns = query(async (id: string | null): Promise<TaskRun[]> => {
+  if (!id) return [];
+  const { items } = await api.get<{ items: TaskRun[] }>(
+    `/tasks/${id}/runs?limit=${RUNS_LIMIT}`,
   );
-  return data;
+  return items;
+}, "routine-task-runs");
+
+/** A task's own run history — kept separate from the list because the real
+ *  endpoint is per-task (`GET /tasks/{id}/runs`); the screen reads it when a row
+ *  expands. `runTaskNow` revalidates it so an open panel picks up the new run. */
+export function useTaskRuns(taskId: () => string | null): Accessor<TaskRun[]> {
+  return createMemo(() => getTaskRuns(taskId()));
 }
 
 /* ── Mutations ─────────────────────────────────────────────────────────────── */
@@ -138,7 +134,7 @@ export async function deleteTask(id: string): Promise<void> {
 
 export async function runTaskNow(id: string): Promise<{ taskRunId: string }> {
   const res = await api.post<{ taskRunId: string }>(`/tasks/${id}/run_now`);
-  setRunsTick((n) => n + 1);
+  void revalidate(getTaskRuns.key);
   refreshTasks(); // picks up the new lastRunAt/nextRunAt once it settles
   return res;
 }
@@ -164,14 +160,14 @@ export async function approveTask(id: string): Promise<ScheduledTask> {
   return toTask(dto);
 }
 
-const [draftTick, setDraftTick] = createSignal(0);
+const getDrafts = query(
+  () => api.get<DraftRow[]>("/tasks/drafts"),
+  "routine-drafts",
+);
 
 /** Routines Talos wrote in `~/drafts/routines`. */
-export function useRoutineDrafts(): Resource<DraftRow[]> {
-  const [data] = createResource(draftTick, () =>
-    api.get<DraftRow[]>("/tasks/drafts"),
-  );
-  return data;
+export function useRoutineDrafts(): Accessor<DraftRow[]> {
+  return createMemo(() => getDrafts());
 }
 
 /** Publish what Talos drafted as an approved routine. */
@@ -183,14 +179,14 @@ export async function publishRoutineDraft(
     `/tasks/drafts/${encodeURIComponent(name)}/publish`,
     { digest },
   );
-  setDraftTick((n) => n + 1);
+  void revalidate(getDrafts.key);
   refreshTasks();
   return toTask(dto);
 }
 
 export async function discardRoutineDraft(name: string): Promise<void> {
   await api.del(`/tasks/drafts/${encodeURIComponent(name)}`);
-  setDraftTick((n) => n + 1);
+  void revalidate(getDrafts.key);
 }
 
 /** Read a natural-language phrase into a schedule and its next fire times.

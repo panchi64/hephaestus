@@ -1,9 +1,9 @@
-import { onCleanup, onMount, Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { LoadingText, Panel, Stack, StatusFlag, Toggle, toast } from "~/ui";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
 import { SettingRow } from "./SettingRow";
 import {
-  refreshOfflineState,
   setOfflineAutoDetect,
   setOfflineManual,
   useOfflineState,
@@ -16,11 +16,6 @@ import type { OfflineState } from "../model";
    which returns the fresh state. */
 export function OfflineSection(): JSX.Element {
   const offline = useOfflineState();
-  onMount(() => {
-    void refreshOfflineState();
-    const id = setInterval(() => void refreshOfflineState(), 10_000);
-    onCleanup(() => clearInterval(id));
-  });
   const offlineLabel = (s: OfflineState): string =>
     !s.effectiveOffline
       ? "Online"

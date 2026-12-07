@@ -23,15 +23,8 @@
  * never-disposed stream singleton, its SSE effects and its visibility listeners.
  */
 
-import {
-  createEffect,
-  createRoot,
-  createSignal,
-  on,
-  onCleanup,
-  untrack,
-  type Accessor,
-} from "solid-js";
+import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
+import { createAppRoot } from "~/lib/appRoot";
 import {
   setAwaitingKind,
   setChatBusy,
@@ -119,8 +112,15 @@ let _mainChat: MainChat | undefined;
 /** The app-wide chat room controller — created once, then reused across mounts. */
 export function mainChat(): MainChat {
   if (_mainChat) return _mainChat;
-  return (_mainChat = createRoot(() => {
-    const [currentId, setCurrentId] = createSignal<string | null>(null);
+  return (_mainChat = createAppRoot(() => {
+    const [currentId, setCurrentIdSignal] = createSignal<string | null>(null);
+    // Plain copies for the reselect check below, which effect callbacks reach too.
+    let seated: string | null = null;
+    let running = false;
+    const setCurrentId = (id: string | null): void => {
+      seated = id;
+      setCurrentIdSignal(id);
+    };
     const [permission, setLevel] = createSignal<PermissionLevel>(
       DEFAULT_PERMISSION_LEVEL,
     );
@@ -233,46 +233,52 @@ export function mainChat(): MainChat {
         },
       },
     );
-    createEffect(() => {
-      const seat = seatEffort({
-        currentId: currentId(),
-        owner: effortOwner,
-        stored: loaded()?.effort,
-      });
-      if (seat === null) return;
-      effortOwner = seat.owner;
-      setEffortValue(seat.value);
-    });
-    createEffect(() => {
-      const id = currentId();
-      if (id === agentOwner) return;
-      agentOwner = id;
-      setChoice(undefined);
-      setAgentSent(undefined);
-    });
+    createEffect(
+      () => ({ id: currentId(), stored: loaded()?.effort }),
+      ({ id, stored }) => {
+        const seat = seatEffort({
+          currentId: id,
+          owner: effortOwner,
+          stored,
+        });
+        if (seat === null) return;
+        effortOwner = seat.owner;
+        setEffortValue(seat.value);
+      },
+    );
+    createEffect(
+      () => currentId(),
+      (id) => {
+        if (id === agentOwner) return;
+        agentOwner = id;
+        setChoice(undefined);
+        setAgentSent(undefined);
+      },
+    );
     // Opening a thread seats the composer's level control from what the thread
     // stored, rather than leaving it on the previous thread's value.
     //
     // The level is re-seated on *every* pass, not only once the load lands: the gap
     // between the click and the fetch is exactly when a send would carry the previous
     // thread's level onto this one. `seatPermission` owns that rule.
-    createEffect(() => {
-      const id = currentId();
-      // Withheld across a source change in lockstep with everything else fed to the
-      // stream — the resource retains the thread just left, and its level is the one
+    createEffect(
+      // `loaded` is withheld across a source change in lockstep with everything else fed
+      // to the stream — the read retains the thread just left, and its level is the one
       // value here that would be written back to the wrong conversation.
-      const thread = loaded();
-      const seat = seatPermission({
-        currentId: id,
-        owner: permissionOwner,
-        stored: thread?.permission,
-      });
-      if (seat) {
-        permissionOwner = seat.owner;
-        setLevel(seat.level);
-        setPermissionPending(seat.provisional);
-      }
-    });
+      () => ({ id: currentId(), stored: loaded()?.permission }),
+      ({ id, stored }) => {
+        const seat = seatPermission({
+          currentId: id,
+          owner: permissionOwner,
+          stored,
+        });
+        if (seat) {
+          permissionOwner = seat.owner;
+          setLevel(seat.level);
+          setPermissionPending(seat.provisional);
+        }
+      },
+    );
     // Reattach when the tab returns to the foreground or the network comes back.
     // A backgrounded tab throttles the SSE reader until it stalls; on return we
     // replay from the last folded seq — resuming a still-live run or folding the
@@ -290,8 +296,9 @@ export function mainChat(): MainChat {
       document.visibilityState === "visible",
     );
     const onVisible = () => {
-      setPageVisible(document.visibilityState === "visible");
-      if (pageVisible()) resume();
+      const visible = document.visibilityState === "visible";
+      setPageVisible(visible);
+      if (visible) resume();
     };
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("online", resume);
@@ -302,31 +309,53 @@ export function mainChat(): MainChat {
     // Mirror the main room's streaming state to the global flag the nav rail reads,
     // so the Chat item shows a live indicator while a turn runs — even from another
     // section. Only the main room drives it (compare panes are ephemeral).
-    createEffect(() => setChatBusy(stream.sending()));
-    createEffect(() => setChatThreadId(currentId()));
+    createEffect(
+      () => stream.sending(),
+      (sending) => {
+        running = sending;
+        setChatBusy(sending);
+      },
+    );
+    createEffect(
+      () => currentId(),
+      (id) => {
+        setChatThreadId(id);
+      },
+    );
     // A turn *starting* changes the list as much as one finishing: each row's
     // activity edge is server-derived, so the list has to be re-read for the
     // running thread to light up. `onTurnComplete` above covers the other edge.
     createEffect(
-      on(
-        () => stream.sending(),
-        (sending) => {
-          if (sending) refreshSessions();
-        },
-        { defer: true },
-      ),
+      () => stream.sending(),
+      (sending) => {
+        if (sending) refreshSessions();
+      },
+      { defer: true },
     );
     // Same main-room-only mirror for the last-run-error echo, so the favicon can flag a
     // failed run from any screen.
-    createEffect(() => setRunErrored(stream.errored()));
+    createEffect(
+      () => stream.errored(),
+      (errored) => {
+        setRunErrored(errored);
+      },
+    );
     // Same mirror for the awaiting-approval echo, so the nav rail and favicon can flag
     // a parked run needing a decision from any screen, not just while on /chat.
-    createEffect(() => setAwaitingKind(stream.awaitingKind()));
+    createEffect(
+      () => stream.awaitingKind(),
+      (kind) => {
+        setAwaitingKind(kind);
+      },
+    );
     // The one place a thread selection lands, whether from the RECENTS rail, the chat
     // screen's warm-resume or a notification's deep-link, so every caller gets it.
     const openId = () => currentId() ?? stream.conversationId();
     const readOnView = createReadOnView(markConversationRead);
-    createEffect(() => readOnView(openId(), pageVisible()));
+    createEffect(
+      () => ({ id: openId(), visible: pageVisible() }),
+      ({ id, visible }) => readOnView(id, visible),
+    );
     // Runs begun out of sight (another tab, a scheduled task) are
     // found by re-reading the open thread — see `watchLateRuns`.
     watchLateRuns({
@@ -341,12 +370,7 @@ export function mainChat(): MainChat {
       currentId,
       browserOpenedSeq,
       setCurrentId: (id) => {
-        if (
-          id !== null &&
-          id === untrack(currentId) &&
-          !untrack(stream.sending)
-        )
-          reloadHistory();
+        if (id !== null && id === seated && !running) reloadHistory();
         else setCurrentId(id);
       },
       history,

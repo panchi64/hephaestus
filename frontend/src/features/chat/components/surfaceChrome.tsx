@@ -11,7 +11,8 @@
  * gutter here is the pane header's, not a general one.
  */
 
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Collapse, Text, cx, type IconName } from "~/ui";
 import { ProcessRow, Sep } from "./ProcessRow";
 

@@ -1,4 +1,5 @@
-import { For, Show, Suspense, type JSX } from "solid-js";
+import { Errored, For, Loading, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   StatusFlag,
   Chip,
@@ -6,6 +7,7 @@ import {
   EmptyState,
   LoadingText,
   confirm,
+  confirmThen,
   toast,
 } from "~/ui";
 import {
@@ -18,7 +20,6 @@ import {
   refreshRevisions,
   revisionsBase,
 } from "~/features/revisions";
-import { settled } from "~/lib/resource";
 import { relativeTime } from "~/lib/format";
 import {
   deleteSkill,
@@ -92,12 +93,7 @@ export function SkillDetailScreen(props: {
   onBack: () => void;
   editing?: boolean;
 }): JSX.Element {
-  const resource = useSkillDetail(() => props.id);
-  const skill = () => settled(resource) ?? undefined;
-  const loadError = (): string | null =>
-    resource.error
-      ? skillErrorMessage(resource.error, "Could not load this skill.")
-      : null;
+  const skill = useSkillDetail(() => props.id);
 
   async function togglePublished(s: Skill): Promise<void> {
     const next = !s.published;
@@ -139,21 +135,17 @@ export function SkillDetailScreen(props: {
   }
 
   async function remove(s: Skill): Promise<void> {
-    const ok = await confirm({
+    const deleted = await confirmThen({
       title: `Delete "${s.name}"?`,
       detail:
         "The skill and every file in its bundle are permanently removed. Export it first if you want a copy.",
       confirmLabel: "Delete",
       tone: "alert",
+      run: () => deleteSkill(s.id),
+      success: `Deleted "${s.name}"`,
+      failure: (err) => skillErrorMessage(err, `Could not delete "${s.name}"`),
     });
-    if (!ok) return;
-    try {
-      await deleteSkill(s.id);
-      toast.success(`Deleted "${s.name}"`);
-      props.onBack();
-    } catch (err) {
-      toast.error(skillErrorMessage(err, `Could not delete "${s.name}"`));
-    }
+    if (deleted) props.onBack();
   }
 
   async function exportIt(s: Skill): Promise<void> {
@@ -187,92 +179,93 @@ export function SkillDetailScreen(props: {
     if (ok) await deleteSkillFile(s.id, path);
   }
 
+  const unavailable = (loadError: string | null): JSX.Element => (
+    <EmptyState
+      icon="layers"
+      message={loadError ? "Skill unavailable" : "Skill not found"}
+      hint={loadError ?? "The requested skill does not exist."}
+      action={
+        <Button variant="default" leading="chevron-left" onClick={props.onBack}>
+          Back to skills
+        </Button>
+      }
+    />
+  );
+
   return (
-    <Suspense fallback={<LoadingText label="Loading skill" />}>
-      <Show
-        when={skill()}
-        fallback={
-          <EmptyState
-            icon="layers"
-            message={loadError() ? "Skill unavailable" : "Skill not found"}
-            hint={loadError() ?? "The requested skill does not exist."}
-            action={
-              <Button
-                variant="default"
-                leading="chevron-left"
-                onClick={props.onBack}
-              >
-                Back to skills
-              </Button>
-            }
-          />
-        }
-      >
-        {(s) => (
-          <LibraryDetail
-            backLabel="Skills"
-            onBack={props.onBack}
-            icon="layers"
-            name={s().name}
-            meta={`${s().source} · updated ${relativeTime(s().updatedAt)}`}
-            flags={
-              <>
-                <Show when={s().source !== "authored"}>
-                  <StatusFlag status={skillSourceFlag[s().source]}>
-                    {s().source.toUpperCase()}
+    <Errored
+      fallback={(err) =>
+        unavailable(skillErrorMessage(err(), "Could not load this skill."))
+      }
+    >
+      <Loading fallback={<LoadingText label="Loading skill" />}>
+        <Show when={skill()} fallback={unavailable(null)}>
+          {(s) => (
+            <LibraryDetail
+              backLabel="Skills"
+              onBack={props.onBack}
+              icon="layers"
+              name={s().name}
+              meta={`${s().source} · updated ${relativeTime(s().updatedAt)}`}
+              flags={
+                <>
+                  <Show when={s().source !== "authored"}>
+                    <StatusFlag status={skillSourceFlag[s().source]}>
+                      {s().source.toUpperCase()}
+                    </StatusFlag>
+                  </Show>
+                  <StatusFlag status={skillStatusFlag(s().published)}>
+                    {skillStatusLabel(s().published)}
                   </StatusFlag>
-                </Show>
-                <StatusFlag status={skillStatusFlag(s().published)}>
-                  {skillStatusLabel(s().published)}
-                </StatusFlag>
-                <Show when={s().pinned}>
-                  <StatusFlag status="idle">PINNED</StatusFlag>
-                </Show>
-              </>
-            }
-            published={s().published}
-            onTogglePublished={() => void togglePublished(s())}
-            pinned={s().pinned}
-            onTogglePinned={() => void togglePinned(s())}
-            pinHint={PIN_HINT}
-            onExport={() => void exportIt(s())}
-            canEdit
-            startEditing={props.editing}
-            menuItems={[
-              {
-                label: s().published ? "Unpublish" : "Publish",
-                icon: "check",
-                onSelect: () => void togglePublished(s()),
-              },
-              {
-                label: s().pinned ? "Unpin" : "Pin to brief",
-                icon: "check",
-                disabled: !s().published,
-                hint: PIN_DRAFT_HINT,
-                onSelect: () => void togglePinned(s()),
-              },
-              {
-                label: "Delete",
-                icon: "trash",
-                danger: true,
-                onSelect: () => void remove(s()),
-              },
-            ]}
-            description={s().description}
-            properties={() => propertiesOf(s())}
-            files={filesOf(s())}
-            saveFile={(path, text) => saveFile(s(), path, text)}
-            history={
-              <RevisionHistory
-                base={revisionsBase("skills", s().id)}
-                onRestored={refreshSkillDetail}
-              />
-            }
-            onAddFile={(relpath) => addFile(s(), relpath)}
-            onDeleteFile={(path) => removeFile(s(), path)}
-          />
-        )}
-      </Show>
-    </Suspense>
+                  <Show when={s().pinned}>
+                    <StatusFlag status="idle">PINNED</StatusFlag>
+                  </Show>
+                </>
+              }
+              published={s().published}
+              onTogglePublished={() => void togglePublished(s())}
+              pinned={s().pinned}
+              onTogglePinned={() => void togglePinned(s())}
+              pinHint={PIN_HINT}
+              onExport={() => void exportIt(s())}
+              canEdit
+              startEditing={props.editing}
+              menuItems={[
+                {
+                  label: s().published ? "Unpublish" : "Publish",
+                  icon: "check",
+                  onSelect: () => void togglePublished(s()),
+                },
+                {
+                  label: s().pinned ? "Unpin" : "Pin to brief",
+                  icon: "check",
+                  disabled: !s().published,
+                  hint: PIN_DRAFT_HINT,
+                  onSelect: () => void togglePinned(s()),
+                },
+                {
+                  label: "Delete",
+                  icon: "trash",
+                  danger: true,
+                  onSelect: () => void remove(s()),
+                },
+              ]}
+              description={s().description}
+              properties={() => propertiesOf(s())}
+              files={filesOf(s())}
+              saveFile={(path, text) => saveFile(s(), path, text)}
+              history={
+                <RevisionHistory
+                  base={revisionsBase("skills", s().id)}
+                  onRestored={refreshSkillDetail}
+                />
+              }
+              onAddFile={(relpath) => addFile(s(), relpath)}
+              onDeleteFile={(path) => removeFile(s(), path)}
+            />
+          )}
+        </Show>
+      </Loading>
+    </Errored>
   );
 }

@@ -1,10 +1,12 @@
-import { createEffect, createSignal, on, Show, type JSX } from "solid-js";
-import { createStore } from "solid-js/store";
+import { createEffect, createSignal, createStore, Show } from "solid-js";
+import type { Accessor } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   Button,
   EditorShell,
   EmptyState,
   Panel,
+  Resource,
   Stack,
   StatusFlag,
   Text,
@@ -12,8 +14,8 @@ import {
   toast,
 } from "~/ui";
 import { timestamp } from "~/lib/format";
-import { settled } from "~/lib/resource";
 import {
+  refreshWorkflows,
   updateWorkflow,
   useWorkflows,
   workflowErrorField,
@@ -62,19 +64,23 @@ export function WorkflowEditorScreen(props: {
   id: string;
   onBack: () => void;
 }): JSX.Element {
-  const workflowsResource = useWorkflows();
-  // `settled`, not a bare `.latest`: reading an unresolved resource inside a tracked
-  // scope registers with the nearest Suspense, and this screen has none of its own — the
-  // dialog's would swap the pane out from under an open editor on every refetch.
+  const workflows = useWorkflows();
+  return (
+    <Resource data={workflows} onRetry={refreshWorkflows}>
+      {(list) => (
+        <WorkflowEditor id={props.id} workflows={list} onBack={props.onBack} />
+      )}
+    </Resource>
+  );
+}
+
+function WorkflowEditor(props: {
+  id: string;
+  workflows: Accessor<Workflow[]>;
+  onBack: () => void;
+}): JSX.Element {
   const workflow = (): Workflow | undefined =>
-    settled(workflowsResource)?.find((w) => w.id === props.id);
-  const loadError = (): string | null =>
-    workflowsResource.error
-      ? workflowErrorMessage(
-          workflowsResource.error,
-          "Could not load this workflow.",
-        )
-      : null;
+    props.workflows().find((w) => w.id === props.id);
 
   const [draft, setDraft] = createStore<WorkflowDraft>({
     name: "",
@@ -98,24 +104,24 @@ export function WorkflowEditorScreen(props: {
   // Reading a signal registers the dependency even when the rest is short-circuited past.
   const [seeded, setSeeded] = createSignal(false);
   createEffect(
-    on(
-      () => props.id,
-      () => {
-        setSeeded(false);
-        setSnapshot("");
-        setErrors({});
-      },
-      { defer: true },
-    ),
+    () => props.id,
+    () => {
+      setSeeded(false);
+      setSnapshot("");
+      setErrors({});
+    },
+    { defer: true },
   );
-  createEffect(() => {
-    const w = workflow();
-    if (seeded() || !w) return;
-    const init = draftOf(w);
-    setDraft(init);
-    setSnapshot(JSON.stringify(init));
-    setSeeded(true);
-  });
+  createEffect(
+    () => (seeded() ? undefined : workflow()),
+    (w) => {
+      if (!w) return;
+      const init = draftOf(w);
+      setDraft(() => init);
+      setSnapshot(JSON.stringify(init));
+      setSeeded(true);
+    },
+  );
 
   // A plain thunk, deliberately **not** a `createMemo` — which is the obvious-looking
   // change and breaks the SAVE button. Spreading a store inside a memo leaves it with no
@@ -141,7 +147,7 @@ export function WorkflowEditorScreen(props: {
       // actually stored rather than what was typed at it — a name is normalised on the
       // way in, and the operator should see the normalised one.
       const next = draftOf(saved);
-      setDraft(next);
+      setDraft(() => next);
       setSnapshot(JSON.stringify(next));
       setShowSaved(true);
       toast.success("Workflow saved");
@@ -194,10 +200,26 @@ export function WorkflowEditorScreen(props: {
           title={draft.title}
           description={draft.description}
           argumentHint={draft.argumentHint}
-          onNameInput={(v) => setDraft("name", v)}
-          onTitleInput={(v) => setDraft("title", v)}
-          onDescriptionInput={(v) => setDraft("description", v)}
-          onArgumentHintInput={(v) => setDraft("argumentHint", v)}
+          onNameInput={(v) =>
+            setDraft((d) => {
+              d.name = v;
+            })
+          }
+          onTitleInput={(v) =>
+            setDraft((d) => {
+              d.title = v;
+            })
+          }
+          onDescriptionInput={(v) =>
+            setDraft((d) => {
+              d.description = v;
+            })
+          }
+          onArgumentHintInput={(v) =>
+            setDraft((d) => {
+              d.argumentHint = v;
+            })
+          }
           errors={errors()}
           disabled={busy()}
         />
@@ -225,8 +247,8 @@ export function WorkflowEditorScreen(props: {
       fallback={
         <EmptyState
           icon="terminal"
-          message={loadError() ? "Workflow unavailable" : "Workflow not found"}
-          hint={loadError() ?? "The requested workflow does not exist."}
+          message="Workflow not found"
+          hint="The requested workflow does not exist."
           action={
             <Button
               variant="default"
@@ -277,7 +299,11 @@ export function WorkflowEditorScreen(props: {
             </Text>
             <Textarea
               value={draft.body}
-              onInput={(e) => setDraft("body", e.currentTarget.value)}
+              onInput={(e) =>
+                setDraft((d) => {
+                  d.body = e.currentTarget.value;
+                })
+              }
               rows={28}
               class="h-full w-full resize-none font-mono text-body"
             />

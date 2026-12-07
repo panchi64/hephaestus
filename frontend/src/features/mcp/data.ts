@@ -1,4 +1,5 @@
-import { createResource, createSignal, type Resource } from "solid-js";
+import { query, revalidate } from "@solidjs/router";
+import { createMemo, type Accessor } from "solid-js";
 import { api, isApiError } from "~/lib/api";
 import type {
   McpAuthCredentials,
@@ -84,21 +85,20 @@ function toServer(dto: McpServerOut): McpServer {
 
 /* ── List (the seam) ──────────────────────────────────────────────────────── */
 
-const [listTick, setListTick] = createSignal(0);
-
 async function fetchMcpServers(): Promise<McpServer[]> {
   const rows = await api.get<McpServerOut[]>("/mcp/servers");
   return rows.map(toServer);
 }
 
-export function useMcpServers(): Resource<McpServer[]> {
-  const [data] = createResource(listTick, fetchMcpServers);
-  return data;
+const getMcpServers = query(fetchMcpServers, "mcp-servers");
+
+export function useMcpServers(): Accessor<McpServer[]> {
+  return createMemo(() => getMcpServers());
 }
 
 /** Invalidate the server list after a mutation. */
 export function refreshMcpServers(): void {
-  setListTick((n) => n + 1);
+  revalidate(getMcpServers.key);
 }
 
 /* ── Mutations ────────────────────────────────────────────────────────────── */

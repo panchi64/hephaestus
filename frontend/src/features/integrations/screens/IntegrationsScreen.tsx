@@ -1,7 +1,8 @@
-import { createSignal, For, Show, Suspense, type JSX } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   Button,
-  confirm,
+  confirmThen,
   EmptyState,
   ExpandableText,
   Field,
@@ -9,10 +10,10 @@ import {
   Input,
   Icon,
   ListRow,
-  LoadingText,
   Menu,
   Modal,
   Panel,
+  Resource,
   Row,
   Select,
   Stack,
@@ -26,6 +27,7 @@ import {
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
 import { timestamp } from "~/lib/format";
 import { createInFlight } from "~/lib/inFlight";
+import { createSettled } from "~/lib/settled";
 import {
   configureIntegration,
   deleteIntegration,
@@ -261,7 +263,8 @@ function ConnectorCard(props: {
 
 export function IntegrationsScreen(): JSX.Element {
   const integrations = useIntegrations();
-  const presets = useIntegrationPresets();
+  const configured = createSettled(integrations);
+  const presets = createSettled(useIntegrationPresets());
 
   const [addOpen, setAddOpen] = createSignal(false);
   const [addPreset, setAddPreset] = createSignal("");
@@ -279,10 +282,10 @@ export function IntegrationsScreen(): JSX.Element {
   const testing = createInFlight();
 
   const chosenPreset = () =>
-    (presets() ?? []).find((p) => p.id === addPreset());
+    (presets.value() ?? []).find((p) => p.id === addPreset());
 
   function openAdd() {
-    const first = (presets() ?? [])[0];
+    const first = (presets.value() ?? [])[0];
     setAddPreset(first?.id ?? "");
     setAddName("");
     setAddUrl("");
@@ -380,28 +383,22 @@ export function IntegrationsScreen(): JSX.Element {
     }
   }
 
-  async function removeIntegration(integration: Integration) {
-    const ok = await confirm({
+  const removeIntegration = (integration: Integration) =>
+    confirmThen({
       title: `Remove "${integration.name}"?`,
       detail:
         "Its stored credential is deleted and the agent loses its actions. This cannot be undone.",
       confirmLabel: "Remove",
       cancelLabel: "Cancel",
       tone: "alert",
-    });
-    if (!ok) return;
-    try {
-      await deleteIntegration(integration.id);
-      toast.success(`"${integration.name}" removed.`);
-    } catch (err) {
-      toast.error(
+      run: () => deleteIntegration(integration.id),
+      success: `"${integration.name}" removed.`,
+      failure: (err) =>
         integrationErrorMessage(err, `Could not remove "${integration.name}".`),
-      );
-    }
-  }
+    });
 
   const configuredCount = () =>
-    (integrations() ?? []).filter((i) => i.configured).length;
+    (configured.value() ?? []).filter((i) => i.configured).length;
 
   return (
     <Stack gap={6}>
@@ -417,28 +414,30 @@ export function IntegrationsScreen(): JSX.Element {
         }
       />
 
-      <Suspense fallback={<LoadingText label="Loading integrations" />}>
-        <Show
-          when={(integrations() ?? []).length}
-          fallback={
-            <EmptyState
-              icon="plug"
-              message="No integrations"
-              hint="Connectors let the agent reach a third-party service — GitHub, Jira, Slack — with a credential you store here. Add one to get started."
-              action={
-                <Button onClick={openAdd} leading="plus">
-                  Add connector
-                </Button>
-              }
-            />
-          }
-        >
+      <Resource
+        data={integrations}
+        loadingLabel="Loading integrations"
+        isEmpty={(rows) => rows.length === 0}
+        empty={
+          <EmptyState
+            icon="plug"
+            message="No integrations"
+            hint="Connectors let the agent reach a third-party service — GitHub, Jira, Slack — with a credential you store here. Add one to get started."
+            action={
+              <Button onClick={openAdd} leading="plus">
+                Add connector
+              </Button>
+            }
+          />
+        }
+      >
+        {(rows) => (
           <Stack gap={4}>
             <Text variant="caption" tone="dim">
               Every connector action asks for your approval before it runs until
               you trust it — one action at a time, never a whole connector.
             </Text>
-            <For each={integrations()}>
+            <For each={rows()}>
               {(int) => (
                 <ConnectorCard
                   integration={int}
@@ -451,8 +450,8 @@ export function IntegrationsScreen(): JSX.Element {
               )}
             </For>
           </Stack>
-        </Show>
-      </Suspense>
+        )}
+      </Resource>
 
       {/* Add from a preset */}
       <Modal
@@ -479,7 +478,7 @@ export function IntegrationsScreen(): JSX.Element {
             label="Service"
             value={addPreset()}
             onChange={setAddPreset}
-            options={(presets() ?? []).map((p) => ({
+            options={(presets.value() ?? []).map((p) => ({
               value: p.id,
               label: p.name.toUpperCase(),
             }))}

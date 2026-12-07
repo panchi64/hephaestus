@@ -1,4 +1,5 @@
-import { Show, onMount, type JSX } from "solid-js";
+import { Show, onSettled } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
 import {
   lockPrivate,
@@ -16,12 +17,11 @@ import { SettingRow } from "./SettingRow";
 const RELOCK_MAX = 720;
 
 export function PrivateChatsSection(): JSX.Element {
-  onMount(
-    () =>
-      void refreshPrivateStatus().catch(() =>
-        toast.error("Couldn't read the Private area's status."),
-      ),
-  );
+  onSettled(() => {
+    void refreshPrivateStatus().catch(() =>
+      toast.error("Couldn't read the Private area's status."),
+    );
+  });
 
   const lockNow = async (): Promise<void> => {
     try {

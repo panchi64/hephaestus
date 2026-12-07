@@ -1,5 +1,6 @@
 /** The built-in plugins and the operator's switch for each (`/plugins/builtin`). */
-import { createResource, createSignal, type Resource } from "solid-js";
+import { query, revalidate } from "@solidjs/router";
+import { createMemo, type Accessor } from "solid-js";
 import { api } from "~/lib/api";
 import {
   setPluginSwitch,
@@ -21,7 +22,6 @@ export interface BuiltinPluginOut {
 }
 
 const PATH = "/plugins/builtin";
-const [tick, setTick] = createSignal(0);
 
 async function fetchBuiltinPlugins(): Promise<BuiltinPluginOut[]> {
   const plugins = await api.get<BuiltinPluginOut[]>(PATH);
@@ -31,9 +31,10 @@ async function fetchBuiltinPlugins(): Promise<BuiltinPluginOut[]> {
   return plugins;
 }
 
-export function useBuiltinPlugins(): Resource<BuiltinPluginOut[]> {
-  const [data] = createResource(tick, fetchBuiltinPlugins);
-  return data;
+const getBuiltinPlugins = query(fetchBuiltinPlugins, "builtin-plugins");
+
+export function useBuiltinPlugins(): Accessor<BuiltinPluginOut[]> {
+  return createMemo(() => getBuiltinPlugins());
 }
 
 /** Read the switches once at boot, so a switched-off plugin's pages leave the rail. */
@@ -49,5 +50,5 @@ export async function switchBuiltinPlugin(
     enabled,
   });
   setPluginSwitch(name, enabled);
-  setTick((n) => n + 1);
+  void revalidate(getBuiltinPlugins.key);
 }

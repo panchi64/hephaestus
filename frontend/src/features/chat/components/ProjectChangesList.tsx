@@ -1,9 +1,11 @@
-import { For, Show, createResource, createSignal, type JSX } from "solid-js";
+import { For, Show, createMemo, createSignal, refresh } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   Button,
   Collapse,
   DiffView,
   Icon,
+  Resource,
   Text,
   confirm,
   toast,
@@ -31,6 +33,8 @@ const STATUS: Record<ChangedFile["status"], { word: string; tone: TextTone }> =
     deleted: { word: "DEL", tone: "alert" },
   };
 
+const NOT_READ = { path: "", patch: null };
+
 function toastReport(report: RevertReport): void {
   const back = report.reverted.length;
   if (back) toast.success(`Put back ${back} file${back === 1 ? "" : "s"}.`);
@@ -49,9 +53,8 @@ function ChangeRow(props: {
   softWrap?: boolean;
 }): JSX.Element {
   const [open, setOpen] = createSignal(false);
-  const [diff] = createResource(
-    () => (open() ? props.file.id : undefined),
-    (changeId) => fetchChangeDiff(props.conversationId, changeId),
+  const diff = createMemo(() =>
+    open() ? fetchChangeDiff(props.conversationId, props.file.id) : NOT_READ,
   );
   const status = () => STATUS[props.file.status];
   const done = () => props.file.reverted;
@@ -61,7 +64,7 @@ function ChangeRow(props: {
         <button
           type="button"
           onClick={() => setOpen(!open())}
-          aria-expanded={open()}
+          aria-expanded={open() ? "true" : "false"}
           class="flex min-w-0 flex-1 items-baseline gap-2 text-left hover:text-bright"
         >
           <Text
@@ -106,25 +109,34 @@ function ChangeRow(props: {
       </div>
       <Collapse open={open()}>
         <div class="border-t border-line">
-          <Show
-            when={diff()?.patch}
-            fallback={
-              <Text variant="micro" tone="dim" class="block px-3 py-2">
-                {diff.loading ? "Reading…" : "Not a text file."}
-              </Text>
-            }
+          <Resource
+            data={diff}
+            loadingLabel="Reading…"
+            errorMessage="Could not read this change."
+            onRetry={() => void refresh(diff)}
           >
-            {(patch) => (
-              <DiffView
-                diff={patch()}
-                file={props.file.path}
-                layout="hunks"
-                fontStep={props.fontStep}
-                softWrap={props.softWrap}
-                class="max-h-80"
-              />
+            {(read) => (
+              <Show
+                when={read().patch}
+                fallback={
+                  <Text variant="micro" tone="dim" class="block px-3 py-2">
+                    Not a text file.
+                  </Text>
+                }
+              >
+                {(patch) => (
+                  <DiffView
+                    diff={patch()}
+                    file={props.file.path}
+                    layout="hunks"
+                    fontStep={props.fontStep}
+                    softWrap={props.softWrap}
+                    class="max-h-80"
+                  />
+                )}
+              </Show>
             )}
-          </Show>
+          </Resource>
         </div>
       </Collapse>
     </div>

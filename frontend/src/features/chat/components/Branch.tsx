@@ -1,4 +1,5 @@
-import { untrack, type JSX } from "solid-js";
+import { createMemo } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "~/ui";
 import { ArrivalContext } from "./arrival";
 
@@ -66,6 +67,10 @@ export function Branch(props: {
   children: JSX.Element;
 }): JSX.Element {
   const g = (): Geometry => GEOMETRY[props.variant ?? "log"];
+  // Latched at mount: an arrival is the row's mount, not a later change of `trace`.
+  const arriving = createMemo<boolean>(
+    (latched) => latched ?? props.trace === true,
+  );
   return (
     <div class={cx("relative", g().body)}>
       <span
@@ -96,9 +101,7 @@ export function Branch(props: {
           props.trace && "heph-trace-across",
         )}
       />
-      <ArrivalContext.Provider value={untrack(() => props.trace === true)}>
-        {props.children}
-      </ArrivalContext.Provider>
+      <ArrivalContext value={arriving}>{props.children}</ArrivalContext>
     </div>
   );
 }

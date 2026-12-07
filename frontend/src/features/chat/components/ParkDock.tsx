@@ -1,4 +1,5 @@
-import { createMemo, createSignal, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   ActionButtons,
   ActionFrame,
@@ -292,7 +293,7 @@ export function ParkDock(props: {
               chosen above an enabled submit — and the next click would rebuild the batch
               from that empty state, dropping every verdict beside it. */}
           <Show when={props.park.approvals.length > 0}>
-            <div classList={{ hidden: page()?.kind !== "approvals" }}>
+            <div class={{ hidden: page()?.kind !== "approvals" }}>
               <ApprovalPanel
                 approvals={props.park.approvals}
                 named={props.park.approvals.length === 1}

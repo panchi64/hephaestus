@@ -1,21 +1,18 @@
-import { For, Index, Show, Suspense, untrack, type JSX } from "solid-js";
-import { createListView, type SortDef, type SortDir } from "~/lib/list";
+import { For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import type { SortDef, SortDir } from "~/lib/list";
 import { useTabParam } from "~/lib/useTabParam";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
 import {
   Button,
-  EmptyState,
+  DirectoryScreen,
   HIDDEN_FILE_INPUT,
   InfoHint,
   InstrumentBand,
   Icon,
   ListRow,
-  ListToolbar,
-  LoadingText,
   Menu,
-  Panel,
   Row,
-  Stack,
   Tabs,
   Text,
   Tooltip,
@@ -42,7 +39,6 @@ export interface LibraryDirectoryProps<T extends LibraryEntry> {
   nouns: string;
   icon: IconName;
   items: T[];
-  loadError: string | null;
   sorts: Record<string, SortDef<T>>;
   initialSort: string;
   initialDir: SortDir;
@@ -85,99 +81,67 @@ export function LibraryDirectory<T extends LibraryEntry>(
   );
   const picker = useFileDrop((files) => props.onImport(files[0]));
 
-  const publishedCount = () => props.items.filter((i) => i.published).length;
-  const draftCount = () => props.items.length - publishedCount();
-
   const label = (item: T): string => props.rowLabel?.(item) ?? item.name;
-  const view = createListView({
-    source: () => filterByTab(props.items, tab()),
-    search: (item) =>
-      searchText({ name: label(item), description: item.description }),
-    sorts: untrack(() => props.sorts),
-    initialSort: props.initialSort,
-    initialDir: props.initialDir,
-  });
 
-  const row = (item: T) => (
-    <ListRow
-      label={label(item)}
-      leading={props.icon}
-      onClick={() => props.onOpen(item)}
-      right={
-        <span class="flex shrink-0 items-center gap-3">
-          {props.rowRight(item)}
-          {/* Stop row navigation when interacting with the menu. */}
-          <span
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-            }}
-          >
-            <Menu
-              trigger={
-                <span class="px-1 text-dim hover:text-bright">
-                  <Icon name="more" size={14} />
-                </span>
-              }
-              items={props.menuItems(item)}
-            />
-          </span>
-        </span>
-      }
-    />
-  );
-
-  const emptyHint = (): string => {
-    if (view.isFiltered()) return `No ${props.nouns} match your search.`;
-    return tab() === "all"
+  const emptyHint = (): string =>
+    tab() === "all"
       ? props.emptyCreateHint
       : `No ${props.nouns} match the current filter.`;
-  };
 
   return (
-    <Stack gap={6}>
-      <SettingsPageHeader
-        section={props.section}
-        actions={
-          <Row gap={2}>
-            <input
-              ref={picker.bindInput}
-              {...HIDDEN_FILE_INPUT}
-              multiple={false}
-              accept={props.importAccept}
-              {...picker.inputHandlers}
-            />
-            <Tooltip label={props.importHint} side="bottom">
-              <Button
-                variant="default"
-                leading="upload"
-                disabled={props.importing}
-                onClick={picker.openPicker}
-              >
-                {props.importing ? "Importing…" : "Import"}
-              </Button>
-            </Tooltip>
-            <Show when={props.onNew}>
-              {(onNew) => (
-                <Button variant="primary" leading="plus" onClick={onNew()}>
-                  New {props.noun}
+    <DirectoryScreen
+      header={
+        <SettingsPageHeader
+          section={props.section}
+          actions={
+            <Row gap={2}>
+              <input
+                ref={picker.bindInput}
+                {...HIDDEN_FILE_INPUT}
+                multiple={false}
+                accept={props.importAccept}
+                {...picker.inputHandlers}
+              />
+              <Tooltip label={props.importHint} side="bottom">
+                <Button
+                  variant="default"
+                  leading="upload"
+                  disabled={props.importing}
+                  onClick={picker.openPicker}
+                >
+                  {props.importing ? "Importing…" : "Import"}
                 </Button>
-              )}
-            </Show>
-          </Row>
-        }
-      />
-
-      <InstrumentBand
-        items={[
-          { label: "Total", value: String(props.items.length) },
-          { label: "Published", value: String(publishedCount()) },
-          { label: "Draft", value: String(draftCount()), tone: "dim" },
-          ...(props.bandExtra ?? []),
-        ]}
-      />
-
-      <Panel flush>
+              </Tooltip>
+              <Show when={props.onNew}>
+                {(onNew) => (
+                  <Button variant="primary" leading="plus" onClick={onNew()}>
+                    New {props.noun}
+                  </Button>
+                )}
+              </Show>
+            </Row>
+          }
+        />
+      }
+      items={() => filterByTab(props.items, tab())}
+      band={() => {
+        const published = () => props.items.filter((i) => i.published).length;
+        return (
+          <InstrumentBand
+            items={[
+              { label: "Total", value: String(props.items.length) },
+              { label: "Published", value: String(published()) },
+              {
+                label: "Draft",
+                value: String(props.items.length - published()),
+                tone: "dim",
+              },
+              ...(props.bandExtra ?? []),
+            ]}
+          />
+        );
+      }}
+      panelHeader={
         <div class="flex items-center justify-between gap-3 pr-3">
           <Tabs
             items={[...LIBRARY_TABS]}
@@ -193,74 +157,72 @@ export function LibraryDirectory<T extends LibraryEntry>(
             </Row>
           </Row>
         </div>
-
-        <div class="p-3">
-          <ListToolbar
-            query={view.query()}
-            onQueryChange={view.setQuery}
-            placeholder="Search by name or description…"
-            sortKey={view.sortKey()}
-            sortOptions={view.sortOptions}
-            onSortChange={view.setSort}
-            dir={view.dir()}
-            onToggleDir={view.toggleDir}
-            count={view.count()}
-            total={view.total()}
-          />
-        </div>
-
-        <Suspense
-          fallback={
-            <div class="p-4">
-              <LoadingText />
-            </div>
-          }
+      }
+      searchPlaceholder="Search by name or description…"
+      search={(item) =>
+        searchText({ name: label(item), description: item.description })
+      }
+      sorts={props.sorts}
+      initialSort={props.initialSort}
+      initialDir={props.initialDir}
+      empty={{
+        icon: props.icon,
+        message: `No ${props.nouns}`,
+        hint: emptyHint(),
+      }}
+      noMatch={{ hint: `No ${props.nouns} match your search.` }}
+      list={(items, row) => (
+        <Show
+          when={props.groups}
+          fallback={<For each={items()}>{(item) => row(item)}</For>}
         >
-          <Show
-            when={view.items().length}
-            fallback={
-              <EmptyState
-                icon={props.icon}
-                message={
-                  props.loadError
-                    ? `${capitalize(props.nouns)} unavailable`
-                    : `No ${props.nouns}`
-                }
-                hint={props.loadError ?? emptyHint()}
-              />
-            }
-          >
-            <Show
-              when={props.groups}
-              fallback={<For each={view.items()}>{row}</For>}
-            >
-              {/* `Index`: the grouping builds fresh group objects on every change, so
-                  keying sections by reference would remount every row with them. */}
-              {(groups) => (
-                <Index each={groups()(view.items())}>
-                  {(group) => (
-                    <section>
-                      <div class="flex items-baseline gap-3 px-3 pt-4 pb-1">
-                        <Text variant="plate">{group().label}</Text>
-                        <Text variant="micro" tone="dim" class="truncate">
-                          {group().note}
-                        </Text>
-                      </div>
-                      <For each={group().items}>{row}</For>
-                    </section>
-                  )}
-                </Index>
+          {(groups) => (
+            <For each={groups()(items())} keyed={false}>
+              {(group) => (
+                <section>
+                  <div class="flex items-baseline gap-3 px-3 pt-4 pb-1">
+                    <Text variant="plate">{group().label}</Text>
+                    <Text variant="micro" tone="dim" class="truncate">
+                      {group().note}
+                    </Text>
+                  </div>
+                  <For each={group().items}>{(item) => row(item)}</For>
+                </section>
               )}
-            </Show>
-          </Show>
-        </Suspense>
-      </Panel>
-
-      {props.children}
-    </Stack>
+            </For>
+          )}
+        </Show>
+      )}
+      dialogs={props.children}
+    >
+      {(item) => (
+        <ListRow
+          label={label(item)}
+          leading={props.icon}
+          onClick={() => props.onOpen(item)}
+          right={
+            <span class="flex shrink-0 items-center gap-3">
+              {props.rowRight(item)}
+              {/* Stop row navigation when interacting with the menu. */}
+              <span
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+              >
+                <Menu
+                  trigger={
+                    <span class="px-1 text-dim hover:text-bright">
+                      <Icon name="more" size={14} />
+                    </span>
+                  }
+                  items={props.menuItems(item)}
+                />
+              </span>
+            </span>
+          }
+        />
+      )}
+    </DirectoryScreen>
   );
-}
-
-function capitalize(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
 }

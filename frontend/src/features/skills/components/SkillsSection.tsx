@@ -1,4 +1,4 @@
-import { type JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { LibrarySection } from "~/features/library";
 import { SkillsDirectoryScreen } from "../screens/SkillsDirectoryScreen";
 import { SkillDetailScreen } from "../screens/SkillDetailScreen";

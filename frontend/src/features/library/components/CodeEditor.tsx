@@ -1,4 +1,5 @@
-import { createMemo, createSignal, For, type JSX } from "solid-js";
+import { createMemo, createSignal, For } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx } from "~/ui";
 import { frontmatterLineCount } from "../model";
 
@@ -57,8 +58,8 @@ export function CodeEditor(props: {
         <textarea
           aria-label={props.label}
           value={props.value}
-          readOnly={props.readOnly}
-          spellcheck={false}
+          readonly={props.readOnly}
+          spellcheck="false"
           wrap="off"
           onInput={(e) => props.onInput(e.currentTarget.value)}
           onScroll={(e) =>

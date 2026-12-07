@@ -5,11 +5,11 @@ import {
   Switch,
   createMemo,
   createSignal,
-  onMount,
+  onCleanup,
   type Accessor,
-  type JSX,
   type Signal,
 } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   ContextMenu,
   createContextMenu,
@@ -83,6 +83,8 @@ export function ViewportHost(props: {
   ctx: SurfaceContext;
 }): JSX.Element {
   const vp = (): SurfaceContext["viewport"] => props.ctx.viewport;
+  let stopPanelBox: (() => void) | undefined;
+  onCleanup(() => stopPanelBox?.());
 
   /** One menu for every pane, keyed by the surface that opened it — the panel holds
    *  two or three panes, and a menu each would be a backdrop and an Escape listener
@@ -253,7 +255,7 @@ export function ViewportHost(props: {
                   "absolute inset-0 flex",
                   s !== node().active && "invisible",
                 )}
-                aria-hidden={s !== node().active}
+                aria-hidden={s !== node().active ? "true" : "false"}
               >
                 {renderSurface(() => s, {
                   header: false,
@@ -338,7 +340,7 @@ export function ViewportHost(props: {
     // the node it was read off. Reading `node().surface` straight into the
     // renderer would make the surface's whole subtree a dependent of the layout:
     // every ratio nudge would rebuild it, and rebuilding a surface re-creates its
-    // resources — five refetches and a `Suspense` fallback flashed over the entire
+    // async reads — five refetches and a loading fallback flashed over the entire
     // room for a divider moved four pixels. It keeps the last id rather than going
     // undefined, so the branch on its way out is never asked to render nothing.
     const surface = createMemo<SurfaceId | undefined>((prev) =>
@@ -403,7 +405,10 @@ export function ViewportHost(props: {
       <Show when={props.layout.panels}>
         {(panels) => (
           <div
-            ref={(el) => onMount(() => observePanelBox(el))}
+            ref={(el) => {
+              stopPanelBox?.();
+              stopPanelBox = observePanelBox(el);
+            }}
             class="flex min-h-0 flex-1"
           >
             {renderPane(panels, [])}

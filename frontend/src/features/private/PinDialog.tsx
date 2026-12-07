@@ -1,4 +1,5 @@
-import { Match, Show, Switch, createSignal, type JSX } from "solid-js";
+import { Match, Show, Switch, createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { isApiError } from "~/lib/api";
 import {
   ASSET_IDS,
@@ -139,7 +140,7 @@ function PinForm(props: { initial: PinMode }): JSX.Element {
         <Input
           label={mode() === "reset" ? "Password" : "Current PIN"}
           type="password"
-          inputMode={mode() === "reset" ? "text" : "numeric"}
+          inputmode={mode() === "reset" ? "text" : "numeric"}
           autocomplete={mode() === "reset" ? "current-password" : "off"}
           value={proof()}
           onInput={(e) => {
@@ -151,10 +152,10 @@ function PinForm(props: { initial: PinMode }): JSX.Element {
       <Input
         label={choosing() ? "New PIN" : "PIN"}
         type="password"
-        inputMode="numeric"
+        inputmode="numeric"
         autocomplete="off"
         autofocus
-        maxLength={12}
+        maxlength={12}
         placeholder="••••"
         value={pin()}
         onInput={(e) => {
@@ -166,9 +167,9 @@ function PinForm(props: { initial: PinMode }): JSX.Element {
         <Input
           label="Confirm PIN"
           type="password"
-          inputMode="numeric"
+          inputmode="numeric"
           autocomplete="off"
-          maxLength={12}
+          maxlength={12}
           value={confirmPin()}
           onInput={(e) => {
             setConfirmPin(e.currentTarget.value);

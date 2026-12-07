@@ -1,4 +1,5 @@
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { ConsoleGroup, Disclosure, Frames, Text } from "~/ui";
 import { compactCount } from "~/lib/format";
 import type { SummarySection } from "~/lib/stream";

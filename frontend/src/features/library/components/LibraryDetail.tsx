@@ -1,5 +1,5 @@
-import { createSignal, For, onMount, Show, type JSX } from "solid-js";
-import { createStore, produce, reconcile } from "solid-js/store";
+import { createSignal, createStore, For, onSettled, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { isApiError } from "~/lib/api";
 import {
   Button,
@@ -97,18 +97,24 @@ export function LibraryDetail(props: {
     setMode("source");
     setError(null);
   }
-  onMount(() => {
+  onSettled(() => {
     if (!props.startEditing || !props.canEdit) return;
     startEdit();
     setTab("contents");
   });
 
   function cancel(): void {
-    setDrafts(reconcile({}));
+    clearDrafts();
     props.resetExtra?.();
     setError(null);
     setEditing(false);
     setMode("preview");
+  }
+
+  function clearDrafts(): void {
+    setDrafts((d) => {
+      for (const path of Object.keys(d)) delete d[path];
+    });
   }
 
   async function save(): Promise<void> {
@@ -130,7 +136,7 @@ export function LibraryDetail(props: {
       setBusy(false);
       return;
     }
-    setDrafts(reconcile({}));
+    clearDrafts();
     setVersion((n) => n + 1);
     setEditing(false);
     setMode("preview");
@@ -150,11 +156,9 @@ export function LibraryDetail(props: {
   async function deleteFile(path: string): Promise<void> {
     try {
       await props.onDeleteFile?.(path);
-      setDrafts(
-        produce((d) => {
-          delete d[path];
-        }),
-      );
+      setDrafts((d) => {
+        delete d[path];
+      });
       setVersion((n) => n + 1);
     } catch (err) {
       setError(saveMessage(err));
@@ -328,8 +332,16 @@ export function LibraryDetail(props: {
           onMode={setMode}
           editing={editing()}
           drafts={drafts}
-          onDraft={(path, text) => setDrafts(path, text)}
-          onLoaded={(path, text) => setSaved(path, text)}
+          onDraft={(path, text) =>
+            setDrafts((d) => {
+              d[path] = text;
+            })
+          }
+          onLoaded={(path, text) =>
+            setSaved((s) => {
+              s[path] = text;
+            })
+          }
           version={version()}
           error={error()}
           onDeleteFile={

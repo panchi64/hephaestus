@@ -1,22 +1,14 @@
-import { createSignal, For, Show, Suspense, type JSX } from "solid-js";
-import {
-  Button,
-  confirm,
-  EmptyState,
-  ListToolbar,
-  LoadingText,
-  Stack,
-  StatusFlag,
-  Text,
-  toast,
-} from "~/ui";
+import { createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { Button, DirectoryScreen, StatusFlag, Text, toast } from "~/ui";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
 import { createInFlight } from "~/lib/inFlight";
-import { createListView } from "~/lib/list";
+import { createSettled } from "~/lib/settled";
 import {
   connectMcpServer,
   deleteMcpServer,
   mcpErrorMessage,
+  refreshMcpServers,
   setMcpCredentials,
   setMcpToolPolicy,
   useMcpServers,
@@ -46,6 +38,7 @@ const TOOLBAR_THRESHOLD = 5;
  */
 export function McpScreen(): JSX.Element {
   const servers = useMcpServers();
+  const settledServers = createSettled(servers);
   const [registerOpen, setRegisterOpen] = createSignal(false);
   // Keyed by server, because dialling is per-server and the screen outlives any one
   // attempt: a single id slot let the first server's cleanup clear the second's
@@ -102,133 +95,111 @@ export function McpScreen(): JSX.Element {
     }
   }
 
-  async function deleteServer(server: McpServer) {
-    const ok = await confirm({
-      title: `Delete server "${server.name}"?`,
-      detail: "The agent will lose access to its tools. This cannot be undone.",
-      confirmLabel: "Delete",
-      cancelLabel: "Cancel",
-      tone: "alert",
-    });
-    if (!ok) return;
-    try {
-      await deleteMcpServer(server.id);
-      toast.success(`"${server.name}" removed.`);
-    } catch (err) {
-      toast.error(mcpErrorMessage(err, `Could not remove "${server.name}".`));
-    }
-  }
-
-  const view = createListView({
-    source: () => servers() ?? [],
-    search: (s) => s.name,
-    sorts: {
-      name: { label: "Name", compare: (a, b) => a.name.localeCompare(b.name) },
-      status: {
-        label: "Status",
-        compare: (a, b) => a.status.localeCompare(b.status),
-      },
-    },
-    initialSort: "name",
-  });
-
   const connectedCount = () =>
-    (servers() ?? []).filter((s) => s.status === "connected").length;
+    (settledServers.value() ?? []).filter((s) => s.status === "connected")
+      .length;
 
   return (
-    <Stack gap={6}>
-      <SettingsPageHeader
-        section="mcp"
-        status={
-          <StatusFlag
-            status="nominal"
-            dot
-          >{`${connectedCount()} CONNECTED`}</StatusFlag>
-        }
-        actions={
-          <Button
-            variant="default"
-            leading="plus"
-            onClick={() => setRegisterOpen(true)}
-          >
-            Register
-          </Button>
-        }
-      />
-
-      <Suspense fallback={<LoadingText label="Loading servers" />}>
-        <Show
-          when={(servers() ?? []).length}
-          fallback={
-            <EmptyState
-              icon="plug"
-              message="No servers"
-              hint="Model Context Protocol (MCP) lets the agent call external tools — file access, search, custom APIs — exposed by a server. Register one to get started."
-              action={
-                <Button onClick={() => setRegisterOpen(true)} leading="plus">
-                  Register server
-                </Button>
-              }
-            />
+    <DirectoryScreen
+      header={
+        <SettingsPageHeader
+          section="mcp"
+          status={
+            <StatusFlag
+              status="nominal"
+              dot
+            >{`${connectedCount()} CONNECTED`}</StatusFlag>
           }
-        >
-          <Stack gap={4}>
-            <Text variant="caption" tone="dim">
-              MCP servers expose tools the agent can call. Every one of them
-              asks for your approval before it runs until you trust it — one
-              tool at a time, never a whole server.
-            </Text>
-            <Show when={view.total() > TOOLBAR_THRESHOLD}>
-              <ListToolbar
-                query={view.query()}
-                onQueryChange={view.setQuery}
-                placeholder="Search servers…"
-                sortKey={view.sortKey()}
-                sortOptions={view.sortOptions}
-                onSortChange={view.setSort}
-                dir={view.dir()}
-                onToggleDir={view.toggleDir}
-                count={view.count()}
-                total={view.total()}
-              />
-            </Show>
-            <Show
-              when={view.items().length}
-              fallback={
-                <EmptyState
-                  icon="search"
-                  message="No matches"
-                  hint="No servers match your search."
-                />
-              }
+          actions={
+            <Button
+              variant="default"
+              leading="plus"
+              onClick={() => setRegisterOpen(true)}
             >
-              <For each={view.items()}>
-                {(srv) => (
-                  <McpServerCard
-                    server={srv}
-                    busy={connecting.has(srv.id)}
-                    onSetToolPolicy={setToolPolicy}
-                    onRetry={(s) => void retryConnection(s)}
-                    onConfigureAuth={(s) => setAuthTarget(s)}
-                    onDelete={(s) => void deleteServer(s)}
-                  />
-                )}
-              </For>
-            </Show>
-          </Stack>
-        </Show>
-      </Suspense>
+              Register
+            </Button>
+          }
+        />
+      }
+      items={servers}
+      onRetry={refreshMcpServers}
+      loadingLabel="Loading servers"
+      framed={false}
+      toolbarThreshold={TOOLBAR_THRESHOLD}
+      intro={
+        <Text variant="caption" tone="dim">
+          MCP servers expose tools the agent can call. Every one of them asks
+          for your approval before it runs until you trust it — one tool at a
+          time, never a whole server.
+        </Text>
+      }
+      searchPlaceholder="Search servers…"
+      search={(s) => s.name}
+      sorts={{
+        name: {
+          label: "Name",
+          compare: (a, b) => a.name.localeCompare(b.name),
+        },
+        status: {
+          label: "Status",
+          compare: (a, b) => a.status.localeCompare(b.status),
+        },
+      }}
+      initialSort="name"
+      empty={{
+        icon: "plug",
+        message: "No servers",
+        hint: "Model Context Protocol (MCP) lets the agent call external tools — file access, search, custom APIs — exposed by a server. Register one to get started.",
+        action: (
+          <Button onClick={() => setRegisterOpen(true)} leading="plus">
+            Register server
+          </Button>
+        ),
+      }}
+      noMatch={{
+        icon: "search",
+        message: "No matches",
+        hint: "No servers match your search.",
+      }}
+      remove={{
+        confirm: (server) => ({
+          title: `Delete server "${server.name}"?`,
+          detail:
+            "The agent will lose access to its tools. This cannot be undone.",
+          confirmLabel: "Delete",
+          cancelLabel: "Cancel",
+          tone: "alert",
+        }),
+        run: (server) => deleteMcpServer(server.id),
+        success: (server) => `"${server.name}" removed.`,
+        failure: (err, server) =>
+          mcpErrorMessage(err, `Could not remove "${server.name}".`),
+      }}
+      dialogs={
+        <>
+          <RegisterServerDialog
+            open={registerOpen()}
+            onClose={() => setRegisterOpen(false)}
+          />
 
-      <RegisterServerDialog
-        open={registerOpen()}
-        onClose={() => setRegisterOpen(false)}
-      />
-
-      <McpAuthDrawer
-        server={authTarget()}
-        onClose={() => setAuthTarget(null)}
-        onSave={(id, creds) => void saveCredentials(id, creds)}
-      />
-    </Stack>
+          <McpAuthDrawer
+            server={authTarget()}
+            onClose={() => setAuthTarget(null)}
+            onSave={(id, creds) => void saveCredentials(id, creds)}
+          />
+        </>
+      }
+    >
+      {(srv, actions) => (
+        <McpServerCard
+          server={srv}
+          busy={connecting.has(srv.id)}
+          onSetToolPolicy={setToolPolicy}
+          onRetry={(s) => void retryConnection(s)}
+          onConfigureAuth={(s) => setAuthTarget(s)}
+          onDelete={(s) => actions.remove(s)}
+        />
+      )}
+    </DirectoryScreen>
   );
 }

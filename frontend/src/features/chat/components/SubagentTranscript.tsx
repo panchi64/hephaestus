@@ -1,4 +1,5 @@
-import { For, Match, Show, Switch, createMemo, type JSX } from "solid-js";
+import { For, Match, Show, Switch, createMemo } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { LoadingText, Text } from "~/ui";
 import type { Subagent } from "../data";
 import { useSubagentTranscript } from "../subagentTranscript";
@@ -21,7 +22,7 @@ export function SubagentTranscript(props: { subagent: Subagent }): JSX.Element {
     <div class="flex flex-col gap-2">
       {/* Messages before `loading`: a re-read on a status change must not blank the pane. */}
       <Switch>
-        <Match when={transcript.error()}>
+        <Match when={transcript.failed()}>
           <Text variant="caption" tone="alert">
             That sub-agent's transcript could not be read.
           </Text>

@@ -1,4 +1,5 @@
-import { For, Show, createMemo, createSignal, type JSX } from "solid-js";
+import { For, Show, createMemo, createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { ACTION_TONES, Collapse, Icon, Text, cx } from "~/ui";
 import { useSessionArrivals } from "../data";
 import type { ChatSummary } from "../model";
@@ -131,7 +132,7 @@ function ThreadBranch(props: {
         <Show when={children().length > 0}>
           <button
             type="button"
-            aria-expanded={fold.open()}
+            aria-expanded={fold.open() ? "true" : "false"}
             aria-label="Agent threads"
             onClick={() => fold.toggle()}
             class="shrink-0 px-1.5 text-dim hover:text-bright"

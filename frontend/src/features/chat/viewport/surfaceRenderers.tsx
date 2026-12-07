@@ -18,7 +18,8 @@
  * surface, and a surface's own data is its business to fetch from the facade.
  */
 
-import { createMemo, Show, type JSX } from "solid-js";
+import { createMemo, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { StatusFlag, Text } from "~/ui";
 import { plural } from "~/lib/format";
 import { SubagentsSurface } from "../components/SubagentsSurface";

@@ -25,6 +25,8 @@ export function createStickToBottom(): StickToBottom {
   let lastTop = 0;
   let lastHeight = 0;
   const [pinned, setPinned] = createSignal(true);
+  const observers: { disconnect: () => void }[] = [];
+  onCleanup(() => observers.forEach((o) => o.disconnect()));
 
   const toEnd = () => {
     if (!scrollEl) return;
@@ -36,14 +38,16 @@ export function createStickToBottom(): StickToBottom {
   return {
     ref: (el) => {
       scrollEl = el;
-      operating = watchScrollIntent(el);
+      const intent = watchScrollIntent(el);
+      operating = intent.operating;
+      observers.push(intent);
     },
     contentRef: (el) => {
       const observer = new ResizeObserver(() => {
         if (untrack(pinned)) toEnd();
       });
       observer.observe(el);
-      onCleanup(() => observer.disconnect());
+      observers.push(observer);
     },
     onScroll: () => {
       if (!scrollEl) return;

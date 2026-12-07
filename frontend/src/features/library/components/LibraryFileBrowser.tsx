@@ -1,13 +1,6 @@
-import {
-  createEffect,
-  createMemo,
-  createResource,
-  createSignal,
-  For,
-  Show,
-  type JSX,
-} from "solid-js";
-import { settled } from "~/lib/resource";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { createSettled } from "~/lib/settled";
 import { Icon, Input, Markdown, Panel, Text, cx } from "~/ui";
 import {
   buildFileTree,
@@ -71,25 +64,24 @@ export function LibraryFileBrowser(props: {
       props.files.slice(1).map((f) => f.path),
     ),
   );
-  const [text] = createResource(
-    () => ({
-      file: props.files.find((f) => f.path === selected()),
-      v: props.version,
-    }),
-    async ({ file }) => ({
-      path: file?.path ?? "",
-      content: (await file?.load()) ?? "",
+  const text = createSettled(
+    createMemo(async () => {
+      const file = props.files.find((f) => f.path === selected());
+      void props.version;
+      return {
+        path: file?.path ?? "",
+        content: (await file?.load()) ?? "",
+      };
     }),
   );
-  // A refetch keeps the previous file on screen until the next arrives, so the
-  // text is only trusted for the path it was loaded for.
-  const loaded = () => settled(text);
+  // The previous file stays on screen until the next arrives, so the text is only
+  // trusted for the path it was loaded for.
+  const loaded = text.value;
   const content = () => {
     const l = loaded();
     return l && l.path === selected() ? l.content : undefined;
   };
-  createEffect(() => {
-    const l = loaded();
+  createEffect(loaded, (l) => {
     if (l) props.onLoaded(l.path, l.content);
   });
 
@@ -146,7 +138,7 @@ export function LibraryFileBrowser(props: {
         <button
           type="button"
           onClick={() => toggleFolder(n.path)}
-          aria-expanded={open()}
+          aria-expanded={open() ? "true" : "false"}
           style={pad}
           class="flex w-full items-center gap-2 py-1.5 pr-2 text-left transition-colors hover:bg-raised"
         >
@@ -231,7 +223,7 @@ export function LibraryFileBrowser(props: {
                       type="button"
                       aria-label={m.label}
                       title={m.label}
-                      aria-pressed={effective() === m.value}
+                      aria-pressed={effective() === m.value ? "true" : "false"}
                       disabled={m.value === "preview" && !markdown()}
                       onClick={() => props.onMode(m.value)}
                       class={cx(
@@ -264,7 +256,7 @@ export function LibraryFileBrowser(props: {
 
           <div class="min-h-0 flex-1">
             <Show
-              when={!text.error}
+              when={!text.failed()}
               fallback={
                 <div class="p-3">
                   <Text variant="micro" tone="alert">

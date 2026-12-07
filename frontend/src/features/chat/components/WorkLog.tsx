@@ -1,4 +1,5 @@
-import { For, Show, createMemo, untrack, type JSX } from "solid-js";
+import { For, Show, createMemo } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Collapse, cx } from "~/ui";
 import { createArrivalTracker } from "../arrivals";
 import type { WorkLogEntry } from "../blocks";
@@ -104,14 +105,17 @@ export function WorkLog(
   /* The ids this update added to the log. A row traces in only when it mounts as one
      of them during a stream, so a settled call moving into the fold or the latest
      slot, a log being opened, and a thread loading from history all stay still. */
-  const arrivals = createArrivalTracker(
-    untrack(() => props.entries.map((e) => e.group.id)),
-  );
-  const fresh = createMemo(() =>
-    arrivals(props.entries.map((e) => e.group.id)),
-  );
-  const arrives = (id: string): boolean =>
-    untrack(() => props.streaming === true && fresh().has(id));
+  let arrivals: ReturnType<typeof createArrivalTracker> | undefined;
+  const fresh = createMemo(() => {
+    const ids = props.entries.map((e) => e.group.id);
+    arrivals ??= createArrivalTracker(ids);
+    return arrivals(ids);
+  });
+  // Latched on the first read: an arrival is the row's mount, not a state it keeps.
+  const arrives = (id: string) =>
+    createMemo<boolean | undefined>(
+      (latched) => latched ?? (props.streaming === true && fresh().has(id)),
+    );
 
   /* What hangs off the trunk right now, in drawn order: the latest step (shut
      only), then every entry the fold shows — all of them open, the pinned ones
@@ -156,7 +160,7 @@ export function WorkLog(
           keyed child runs untracked, and the same block can change in place — a
           folded review goes from `reviewing` to its decision under one id — so a
           value snapshotted at mount would sit stale for the rest of the turn. */}
-      <SchematicContext.Provider value={true}>
+      <SchematicContext value={true}>
         <Show when={!open() && folded().latestId} keyed>
           {(id: string) => {
             const trace = arrives(id);
@@ -166,7 +170,7 @@ export function WorkLog(
                   <WorkLogLatest
                     step={step()}
                     edge={edgeOf(id)}
-                    trace={trace}
+                    trace={trace()}
                   />
                 )}
               </Show>
@@ -187,7 +191,7 @@ export function WorkLog(
                           group={entry().group}
                           active={props.activeIds?.has(id)}
                           streaming={props.streaming}
-                          trace={trace}
+                          trace={trace()}
                           edge={edgeOf(id)}
                           forceOpen={props.forceOpen}
                           onResolveHostCommands={props.onResolveHostCommands}
@@ -213,7 +217,7 @@ export function WorkLog(
             );
           }}
         </For>
-      </SchematicContext.Provider>
+      </SchematicContext>
     </div>
   );
 }

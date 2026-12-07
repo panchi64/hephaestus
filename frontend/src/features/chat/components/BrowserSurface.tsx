@@ -13,15 +13,8 @@
  * event at all.
  */
 
-import {
-  createEffect,
-  createSignal,
-  on,
-  onCleanup,
-  onMount,
-  Show,
-  type JSX,
-} from "solid-js";
+import { createEffect, createSignal, onSettled, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { isApiError } from "~/lib/api";
 import {
   Button,
@@ -107,31 +100,35 @@ export function BrowserSurface(props: {
   // The stream and the input channel share a lifetime: one per thread, restarted when
   // the operator opens a session from the empty state.
   createEffect(
-    on([() => props.conversationId(), attempt], ([id]) => {
+    () => ({ id: props.conversationId(), attempt: attempt() }),
+    ({ id }) => {
       const controller = new AbortController();
-      onCleanup(() => {
-        controller.abort();
-        queue?.clear();
-        queue = undefined;
-      });
       clearFrame();
       if (id === null) {
         setStatus("none");
-        return;
+      } else {
+        setStatus("connecting");
+        queue = createBrowserInput(id, (err) => {
+          if (
+            isApiError(err) &&
+            err.status === 404 &&
+            !controller.signal.aborted
+          )
+            sessionGone();
+        });
+        void watch(id, controller.signal);
       }
-      setStatus("connecting");
-      queue = createBrowserInput(id, (err) => {
-        if (isApiError(err) && err.status === 404 && !controller.signal.aborted)
-          sessionGone();
-      });
-      void watch(id, controller.signal);
-    }),
+      return () => {
+        controller.abort();
+        queue?.clear();
+        queue = undefined;
+      };
+    },
   );
 
   // Frames arrive faster than the screen paints; only the newest is worth drawing.
   let latest: BrowserFrame | null = null;
   let scheduled = 0;
-  onCleanup(() => cancelAnimationFrame(scheduled));
   function paint(frame: BrowserFrame): void {
     latest = frame;
     if (scheduled) return;
@@ -189,10 +186,12 @@ export function BrowserSurface(props: {
   }
 
   // The address shows where the page is, except while the operator is typing in it.
-  createEffect(() => {
-    const url = shown()?.url ?? "";
-    if (!editing()) setDraft(url);
-  });
+  createEffect(
+    () => ({ url: shown()?.url ?? "", typing: editing() }),
+    ({ url, typing }) => {
+      if (!typing) setDraft(url);
+    },
+  );
 
   const send = (event: BrowserInput): void => queue?.push(event);
 
@@ -294,7 +293,7 @@ export function BrowserSurface(props: {
     });
   }
 
-  onMount(() => {
+  onSettled(() => {
     const el = viewEl;
     if (!el) return;
     const onKeyDown = (e: KeyboardEvent) => onKey("down", e);
@@ -332,13 +331,14 @@ export function BrowserSurface(props: {
     el.addEventListener("paste", onPaste);
     el.addEventListener("wheel", onWheel, { passive: false });
     el.addEventListener("contextmenu", onContextMenu);
-    onCleanup(() => {
+    return () => {
+      cancelAnimationFrame(scheduled);
       el.removeEventListener("keydown", onKeyDown);
       el.removeEventListener("keyup", onKeyUp);
       el.removeEventListener("paste", onPaste);
       el.removeEventListener("wheel", onWheel);
       el.removeEventListener("contextmenu", onContextMenu);
-    });
+    };
   });
 
   function navigate(): void {
@@ -473,11 +473,13 @@ export function BrowserSurface(props: {
       <div class="relative min-h-0 flex-1 border border-line bg-raised">
         <div
           ref={viewEl}
-          tabIndex={0}
+          tabindex="0"
           role="application"
           aria-label="Browser view"
-          class="absolute inset-0 outline-none focus-visible:outline-1 focus-visible:outline-offset-[-1px]"
-          classList={{ "cursor-default": live(), invisible: !shown() }}
+          class={[
+            "absolute inset-0 outline-none focus-visible:outline-1 focus-visible:outline-offset-[-1px]",
+            { "cursor-default": live(), invisible: !shown() },
+          ]}
           onMouseDown={onMouseDown}
           onMouseMove={onMouseMove}
         >
@@ -487,7 +489,7 @@ export function BrowserSurface(props: {
                 ref={imgEl}
                 src={frame().src}
                 alt={frame().title || "Browser page"}
-                draggable={false}
+                draggable="false"
                 class="h-full w-full select-none object-contain"
               />
             )}

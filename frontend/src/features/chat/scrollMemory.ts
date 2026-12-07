@@ -5,7 +5,7 @@
  *  bit of UI memory over `~/lib/storage`, capped so a long-lived install cannot grow an
  *  unbounded map of every file ever opened. */
 
-import { onCleanup, onMount } from "solid-js";
+import { onCleanup } from "solid-js";
 import { readLS, writeLS } from "~/lib/storage";
 
 const SCROLL_KEY = "heph.chat.viewer.scroll";
@@ -37,34 +37,39 @@ function touchScrollEntry(
   return next;
 }
 
-/** Restores `el.scrollTop` for `key()` after mount (next frame), then persists it
- *  debounced ~150ms on scroll, LRU-capped at 200 entries. Call from within a
- *  component's setup (uses `onMount`/`onCleanup` on the calling owner). */
-export function rememberScroll(el: HTMLElement, key: () => string): void {
-  let saveTimer: ReturnType<typeof setTimeout> | undefined;
+/** Returns a ref that restores the element's `scrollTop` for `key()` on the next frame,
+ *  then persists it debounced ~150ms on scroll, LRU-capped at 200 entries. Call it in
+ *  the component body, which owns the teardown; the ref only touches the DOM, since a
+ *  ref callback may not create reactive primitives. */
+export function createScrollMemory(
+  key: () => string,
+): (el: HTMLElement) => void {
+  let detach: (() => void) | undefined;
+  onCleanup(() => detach?.());
 
-  const onScroll = () => {
-    if (saveTimer !== undefined) clearTimeout(saveTimer);
-    const k = key();
-    const y = el.scrollTop;
-    saveTimer = setTimeout(() => {
-      writeLS(
-        SCROLL_KEY,
-        JSON.stringify(touchScrollEntry(readScrollMap(), k, y)),
-      );
-    }, 150);
-  };
-
-  onMount(() => {
-    requestAnimationFrame(() => {
+  return (el) => {
+    detach?.();
+    let saveTimer: ReturnType<typeof setTimeout> | undefined;
+    const onScroll = () => {
+      if (saveTimer !== undefined) clearTimeout(saveTimer);
+      const k = key();
+      const y = el.scrollTop;
+      saveTimer = setTimeout(() => {
+        writeLS(
+          SCROLL_KEY,
+          JSON.stringify(touchScrollEntry(readScrollMap(), k, y)),
+        );
+      }, 150);
+    };
+    const frame = requestAnimationFrame(() => {
       const y = readScrollMap()[key()];
       if (typeof y === "number") el.scrollTop = y;
     });
     el.addEventListener("scroll", onScroll, { passive: true });
-  });
-
-  onCleanup(() => {
-    if (saveTimer !== undefined) clearTimeout(saveTimer);
-    el.removeEventListener("scroll", onScroll);
-  });
+    detach = () => {
+      cancelAnimationFrame(frame);
+      if (saveTimer !== undefined) clearTimeout(saveTimer);
+      el.removeEventListener("scroll", onScroll);
+    };
+  };
 }

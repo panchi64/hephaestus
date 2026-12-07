@@ -1,12 +1,8 @@
-import {
-  createEffect,
-  createSignal,
-  onCleanup,
-  Show,
-  type JSX,
-} from "solid-js";
+import { createEffect, createMemo, createSignal, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { api } from "~/lib/api";
 import { apiUrl } from "~/lib/config";
+import { usePoll } from "~/lib/usePoll";
 import { EmptyState, Text } from "~/ui";
 import type { ViewLiveRef } from "../model";
 import { SandboxedFrame } from "./SandboxedFrame";
@@ -61,54 +57,44 @@ export function ViewLiveContent(props: {
 }): JSX.Element {
   const [stopped, setStopped] = createSignal(false);
   const [unreachable, setUnreachable] = createSignal<string | null>(null);
+  // An unrecognized URL shape has no token: nothing to poll, just render it.
+  const token = createMemo(() => tokenFromUrl(props.live.url));
 
-  createEffect(() => {
-    const token = tokenFromUrl(props.live.url);
+  // A verdict or a reply for a token the head has since moved off is dropped.
+  const check = async (asked: string | null): Promise<void> => {
+    if (!asked) return;
+    try {
+      const res = await api.get<{ status: string }>(
+        `/views/live/status?token=${encodeURIComponent(asked)}`,
+      );
+      if (asked !== token()) return;
+      setUnreachable(null);
+      if (res.status !== "running") setStopped(true);
+    } catch {
+      // A transient/backend hiccup isn't a verdict — keep the iframe up, surface
+      // a dim strip, and retry on the next tick rather than flashing a false
+      // "stopped" state.
+      if (asked === token()) setUnreachable(nowLabel());
+    }
+  };
+
+  createEffect(token, (asked) => {
     setStopped(false);
     setUnreachable(null);
-    if (!token) return; // an unrecognized URL shape — nothing to poll, just render it
-
-    let live = true;
-    const check = async (): Promise<void> => {
-      if (!live) return;
-      try {
-        const res = await api.get<{ status: string }>(
-          `/views/live/status?token=${encodeURIComponent(token)}`,
-        );
-        if (!live) return;
-        setUnreachable(null);
-        if (res.status !== "running") {
-          setStopped(true);
-          live = false; // verdict reached — stop polling
-        }
-      } catch {
-        // A transient/backend hiccup isn't a verdict — keep the iframe up, surface
-        // a dim strip, and retry on the next tick rather than flashing a false
-        // "stopped" state.
-        if (live) setUnreachable(nowLabel());
-      }
-    };
-    void check();
-
-    const interval = setInterval(() => {
-      if (live && document.visibilityState === "visible") void check();
-    }, STATUS_POLL_MS);
-    const onVisibilityChange = (): void => {
-      if (live && document.visibilityState === "visible") void check();
-    };
-    const onFocus = (): void => {
-      if (live) void check();
-    };
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    window.addEventListener("focus", onFocus);
-
-    onCleanup(() => {
-      live = false;
-      clearInterval(interval);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-      window.removeEventListener("focus", onFocus);
-    });
+    void check(asked);
   });
+
+  usePoll(
+    () => {
+      if (!stopped()) void check(token());
+    },
+    STATUS_POLL_MS,
+    {
+      while: () => token() !== null && !stopped(),
+      visibleOnly: true,
+      onFocus: true,
+    },
+  );
 
   return (
     <Show

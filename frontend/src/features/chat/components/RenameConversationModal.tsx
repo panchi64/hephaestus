@@ -1,4 +1,5 @@
-import { createSignal, type JSX } from "solid-js";
+import { createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Button, Input, Modal, Stack, toast } from "~/ui";
 import { renameConversation } from "../data";
 

@@ -1,4 +1,5 @@
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Text, type AssetId } from "~/ui";
 
 /** The rail's chrome: frosted column, the wordmark plate on top, a body that owns the

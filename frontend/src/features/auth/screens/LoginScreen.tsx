@@ -1,4 +1,5 @@
-import { createSignal, Show, type JSX } from "solid-js";
+import { createSignal, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { isApiError } from "~/lib/api";
 import { useSession } from "~/lib/stores/session";
 import { bytes } from "~/lib/format";

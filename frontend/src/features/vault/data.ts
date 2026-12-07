@@ -1,4 +1,5 @@
-import { createResource, createSignal, type Resource } from "solid-js";
+import { query, revalidate } from "@solidjs/router";
+import { createMemo, type Accessor } from "solid-js";
 import { api } from "~/lib/api";
 import type { VaultEntry, VaultEntryInput, VaultState } from "./model";
 
@@ -37,40 +38,41 @@ function toEntry(dto: EntryOut): VaultEntry {
 
 /* ── State (the seam) ─────────────────────────────────────────────────────── */
 
-const [stateTick, setStateTick] = createSignal(0);
-
-export function useVaultState(): Resource<VaultState> {
-  const [data] = createResource(stateTick, async () =>
+const getVaultState = query(
+  async (): Promise<VaultState> =>
     toState(await api.get<VaultStateOut>("/vault/state")),
-  );
-  return data;
+  "vault:state",
+);
+
+export function useVaultState(): Accessor<VaultState> {
+  return createMemo(() => getVaultState());
 }
 
 /* ── Entries (the seam) ───────────────────────────────────────────────────── */
 
-const [entriesTick, setEntriesTick] = createSignal(0);
+const getVaultEntries = query(
+  async (): Promise<VaultEntry[]> =>
+    (await api.get<EntryOut[]>("/vault/entries")).map(toEntry),
+  "vault:entries",
+);
 
 /** The stored credentials, fetched only while the vault is open — a locked vault
  *  answers 409 rather than an empty list, and that is not an error worth surfacing
- *  while the screen is already rendering its own unlock prompt. */
+ *  while the screen is already rendering its own unlock prompt. `undefined` while locked. */
 export function useVaultEntries(
-  unlocked: () => boolean,
-): Resource<VaultEntry[]> {
-  const [data] = createResource(
-    () => (unlocked() ? entriesTick() : null),
-    async () => (await api.get<EntryOut[]>("/vault/entries")).map(toEntry),
-  );
-  return data;
+  unlocked: Accessor<boolean>,
+): Accessor<VaultEntry[] | undefined> {
+  return createMemo(() => (unlocked() ? getVaultEntries() : undefined));
 }
 
 /** Invalidate the entry list after a mutation. */
 function refreshEntries(): void {
-  setEntriesTick((n) => n + 1);
+  revalidate(getVaultEntries.key);
 }
 
 /** Invalidate the configure/lock state after a lifecycle call. */
 function refreshState(): void {
-  setStateTick((n) => n + 1);
+  revalidate(getVaultState.key);
 }
 
 /* ── Lock lifecycle ───────────────────────────────────────────────────────── */

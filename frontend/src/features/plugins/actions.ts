@@ -1,5 +1,5 @@
 import { windowActions } from "~/lib/stores/pluginWindows";
-import { confirm, toast } from "~/ui";
+import { confirmThen, toast } from "~/ui";
 import {
   deletePlugin,
   discardDraft,
@@ -21,20 +21,15 @@ import { fetchPluginWindows } from "./windows";
 export async function publishWithConfirm(plugin: Plugin): Promise<boolean> {
   const target = publishTarget(plugin);
   if (!target) return false;
-  const ok = await confirm({
+  return confirmThen({
     title: `Publish "${plugin.name}"?`,
     detail: `Its ${target.tools.length === 1 ? "tool becomes" : "tools become"} callable in the conversation's VM. ${accessSummary(target).join(" ")}`,
     confirmLabel: "Publish",
+    run: () => publishPlugin(plugin.id),
+    success: `"${plugin.name}" published`,
+    failure: (err) =>
+      pluginErrorMessage(err, `Could not publish "${plugin.name}".`),
   });
-  if (!ok) return false;
-  try {
-    await publishPlugin(plugin.id);
-    toast.success(`"${plugin.name}" published`);
-    return true;
-  } catch (err) {
-    toast.error(pluginErrorMessage(err, `Could not publish "${plugin.name}".`));
-    return false;
-  }
 }
 
 export async function unpublishWithToast(plugin: Plugin): Promise<boolean> {
@@ -51,43 +46,37 @@ export async function unpublishWithToast(plugin: Plugin): Promise<boolean> {
 /** Resolves true when the plugin no longer exists afterwards. */
 export async function discardWithConfirm(plugin: Plugin): Promise<boolean> {
   if (!hasPendingDraft(plugin)) return false;
-  const ok = await confirm({
+  let deleted = false;
+  const ok = await confirmThen({
     title: `Discard the draft of "${plugin.name}"?`,
     detail: plugin.active
       ? "The draft is deleted. The published version keeps running."
       : "It has never been published, so the plugin is deleted with its draft.",
     confirmLabel: "Discard",
     tone: "alert",
+    run: async () => {
+      const left = await discardDraft(plugin.id);
+      deleted = left === null;
+      toast.success(left ? "Draft discarded" : `Deleted "${plugin.name}"`);
+    },
+    failure: (err) => pluginErrorMessage(err, "Could not discard the draft."),
   });
-  if (!ok) return false;
-  try {
-    const left = await discardDraft(plugin.id);
-    toast.success(left ? "Draft discarded" : `Deleted "${plugin.name}"`);
-    return left === null;
-  } catch (err) {
-    toast.error(pluginErrorMessage(err, "Could not discard the draft."));
-    return false;
-  }
+  return ok && deleted;
 }
 
 /** Resolves true when the plugin was deleted. */
 export async function deleteWithConfirm(plugin: Plugin): Promise<boolean> {
-  const ok = await confirm({
+  return confirmThen({
     title: `Delete "${plugin.name}"?`,
     detail:
       "The plugin, its versions and its stored secrets are permanently removed. Export it first if you want a copy.",
     confirmLabel: "Delete",
     tone: "alert",
+    run: () => deletePlugin(plugin.id),
+    success: `Deleted "${plugin.name}"`,
+    failure: (err) =>
+      pluginErrorMessage(err, `Could not delete "${plugin.name}".`),
   });
-  if (!ok) return false;
-  try {
-    await deletePlugin(plugin.id);
-    toast.success(`Deleted "${plugin.name}"`);
-    return true;
-  } catch (err) {
-    toast.error(pluginErrorMessage(err, `Could not delete "${plugin.name}".`));
-    return false;
-  }
 }
 
 /** Opens every window a published plugin offers. */

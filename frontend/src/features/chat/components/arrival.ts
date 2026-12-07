@@ -1,9 +1,9 @@
-import { createContext, useContext } from "solid-js";
+import { createContext, useContext, type Accessor } from "solid-js";
 
 /** Whether a row is arriving — provided by its `Branch` while it traces in, so every
  *  kind of row on a trunk arrives the same way. A nested `Branch` provides its own
  *  value, so a script's calls do not inherit their parent's arrival. */
-export const ArrivalContext = createContext(false);
+export const ArrivalContext = createContext<Accessor<boolean>>(() => false);
 
 const SWEEP = "heph-trace-sweep";
 
@@ -41,20 +41,24 @@ function sweepText(row: HTMLElement): void {
   });
 }
 
-/** A row's side of the arrival (§8): read once, since an arrival is the row's mount.
+/** A row's side of the arrival (§8). The provider latches it at the row's mount.
  *  `body` fades the row in, `socket` charges its glyph, and `sweep` is the ref of the
  *  element whose text the band crosses. */
 export function useArrival(): {
-  body: string | undefined;
-  socket: string | undefined;
+  readonly body: string | undefined;
+  readonly socket: string | undefined;
   sweep: (el: HTMLElement) => void;
 } {
   const arriving = useContext(ArrivalContext);
   return {
-    body: arriving ? "heph-trace-body" : undefined,
-    socket: arriving ? "heph-trace-charge-socket" : undefined,
+    get body() {
+      return arriving() ? "heph-trace-body" : undefined;
+    },
+    get socket() {
+      return arriving() ? "heph-trace-charge-socket" : undefined;
+    },
     sweep: (el) => {
-      if (arriving) sweepText(el);
+      if (arriving()) sweepText(el);
     },
   };
 }

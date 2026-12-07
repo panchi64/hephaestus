@@ -1,4 +1,5 @@
-import { Match, Show, Switch, createMemo, type JSX } from "solid-js";
+import { Match, Show, Switch, createMemo } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { MetClock, type ActionTone, type Status } from "~/ui";
 import type { ChatActivity, ChatOutcome } from "../model";
 import type { RunClock, RunQueue } from "../stream/fold";
@@ -72,12 +73,14 @@ export function ComposerHeaderStatus(
         <span class="text-alert">Disconnected</span>
       </Match>
       <Match when={props.streaming() && props.runQueue()}>
-        {(queue) => `waiting for ${queue().endpoint} · #${queue().position}`}
+        {(queue) => (
+          <>{`waiting for ${queue().endpoint} · #${queue().position}`}</>
+        )}
       </Match>
       <Match when={props.streaming()}>
         {props.compacting() ? "Folding" : "Streaming"}
         <Show when={props.runClock()?.step}>
-          {(step) => ` · step ${step()}`}
+          {(step) => <>{` · step ${step()}`}</>}
         </Show>
       </Match>
       <Match when={atRest()}>
@@ -118,8 +121,11 @@ export function ComposerHeaderAside(
         {(count) => (
           <button
             type="button"
-            class={`uppercase hover:text-bright ${props.queuedOpen() ? "text-bright" : "text-warn"}`}
-            aria-expanded={props.queuedOpen()}
+            class={[
+              "uppercase hover:text-bright",
+              props.queuedOpen() ? "text-bright" : "text-warn",
+            ]}
+            aria-expanded={props.queuedOpen() ? "true" : "false"}
             aria-label={`${count()} queued, ${props.queuedOpen() ? "hide" : "show"}`}
             onClick={props.onToggleQueued}
           >

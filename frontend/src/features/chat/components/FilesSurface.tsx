@@ -1,26 +1,38 @@
 import {
   createEffect,
   createMemo,
-  createResource,
   createSignal,
-  on,
-  onCleanup,
+  onSettled,
+  refresh,
   Show,
-  type JSX,
 } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { api } from "~/lib/api";
-import { Button, CodeBlock, EmptyState, LoadingText, Text } from "~/ui";
+import { createSettled } from "~/lib/settled";
+import { Button, CodeBlock, EmptyState, Resource, Text } from "~/ui";
 import type { BranchState, FileChange } from "../data";
 import {
   fetchWorktreeFiles,
   fetchWorktreeFileText,
   worktreeFilePath,
+  type WorktreeFileText,
+  type WorktreeListing,
 } from "../data/worktreeFiles";
 import { extensionOf } from "../viewport/viewItems";
 import { createDownloadSlot } from "../viewport/downloadRegistry";
 import { PaneToolbar } from "./PaneFrame";
 import { WorktreeFileTree } from "./WorktreeFileTree";
-import { settled } from "~/lib/resource";
+
+const NO_LISTING: WorktreeListing = {
+  root: "project",
+  paths: [],
+  truncated: false,
+};
+const NO_TEXT: WorktreeFileText = {
+  text: "",
+  truncated: false,
+  unreadable: false,
+};
 
 /** Below this the tree and a file cannot share a row, so the pane shows one at a
  *  time. `w-56` of tree against a 320px pane leaves ~96px for the file.
@@ -74,11 +86,12 @@ export function FilesSurface(props: {
     ] as const;
   });
 
-  const [listing, { refetch }] = createResource(
-    key,
-    ([projectId, conversationId]) =>
-      fetchWorktreeFiles(projectId, conversationId),
-  );
+  const listing = createMemo<WorktreeListing>(() => {
+    const k = key();
+    return k ? fetchWorktreeFiles(k[0], k[1]) : NO_LISTING;
+  });
+  const listed = createSettled(listing);
+  const reread = (): void => void refresh(listing);
 
   const changes = createMemo(() => {
     const rows = props.branch()?.files ?? [];
@@ -99,24 +112,29 @@ export function FilesSurface(props: {
   // the back control clears one, and the control does nothing. Side by side there is a
   // viewer either way and a default is a courtesy; narrow, the list is the right
   // landing and the operator opens what they want from it.
-  createEffect(() => {
-    if (!sideBySide()) return;
-    const rows = listing();
-    if (!rows || rows.paths.length === 0) return;
-    if (selectedPath() !== null) return;
-    const edited = rows.paths.find((p) => changes().has(p));
-    setSelectedPath(edited ?? rows.paths[0]);
-  });
+  createEffect(
+    () => ({
+      wide: sideBySide(),
+      rows: listed.value(),
+      picked: selectedPath(),
+    }),
+    ({ wide, rows, picked }) => {
+      if (!wide || !rows || rows.paths.length === 0) return;
+      if (picked !== null) return;
+      const edited = rows.paths.find((p) => changes().has(p));
+      setSelectedPath(edited ?? rows.paths[0]);
+    },
+  );
 
   // A thread change invalidates the pick; a re-read of the *same* thread does not —
   // reselecting on every turn would yank the file the operator is reading out from under
   // them. `defer` so this does not fire on mount and fight the default-select above.
   createEffect(
-    on(
-      () => props.branch()?.conversationId,
-      () => setSelectedPath(null),
-      { defer: true },
-    ),
+    () => props.branch()?.conversationId,
+    () => {
+      setSelectedPath(null);
+    },
+    { defer: true },
   );
 
   const fileKey = createMemo(() => {
@@ -127,30 +145,32 @@ export function FilesSurface(props: {
       : undefined;
   });
 
-  const [text] = createResource(fileKey, ([projectId, conversationId, path]) =>
-    fetchWorktreeFileText(projectId, conversationId, path),
-  );
+  const text = createMemo<WorktreeFileText>(() => {
+    const k = fileKey();
+    return k ? fetchWorktreeFileText(k[0], k[1], k[2]) : NO_TEXT;
+  });
 
   // Arm the panel's download with whatever file is on screen.
   const armDownload = createDownloadSlot();
-  createEffect(() => {
-    const b = props.branch();
-    const path = selectedPath();
-    if (!b || !path) {
-      armDownload(null);
-      return;
-    }
-    armDownload({
-      name: path.split("/").pop() ?? path,
-      getBlob: () =>
-        api.getBlob(worktreeFilePath(b.projectId, b.conversationId, path)),
-    });
-  });
+  createEffect(
+    () => ({ b: props.branch(), path: selectedPath() }),
+    ({ b, path }) => {
+      if (!b || !path) {
+        armDownload(null);
+        return;
+      }
+      armDownload({
+        name: path.split("/").pop() ?? path,
+        getBlob: () =>
+          api.getBlob(worktreeFilePath(b.projectId, b.conversationId, path)),
+      });
+    },
+  );
 
   const tree = (inline: boolean): JSX.Element => (
     <WorktreeFileTree
       listing={listing}
-      onRetry={() => void refetch()}
+      onRetry={reread}
       selectedPath={selectedPath()}
       onSelectPath={setSelectedPath}
       changes={changes()}
@@ -177,58 +197,66 @@ export function FilesSurface(props: {
         </div>
       </Show>
       <div class="min-h-0 flex-1 overflow-auto">
-        {/* `latest`, not the resource: read mid-fetch inside a tracked scope it
-            suspends the nearest `Suspense` — the pane's — so picking the next
-            file would blank the pane rather than hold the current file until
-            the new one lands. */}
-        <Show when={settled(text) !== undefined} fallback={<LoadingText />}>
-          <Show
-            when={!settled(text)?.unreadable}
-            fallback={
-              // The listing and the read disagree by design — git lists a symlink
-              // pointing out of the tree and the containment check refuses to open it.
-              // Said in a sentence rather than left as a spinner.
-              <div class="px-3 py-2">
-                <Text variant="micro" tone="dim">
-                  This file is in the listing but cannot be opened from here.
-                </Text>
-              </div>
-            }
-          >
-            <CodeBlock
-              code={settled(text)?.text ?? ""}
-              lang={extensionOf(selectedPath()) ?? undefined}
-              fontStep={props.fontStep}
-              softWrap={props.softWrap}
-            />
-          </Show>
-          <Show when={settled(text)?.truncated}>
-            {/* The backend cut the file at its ceiling and said so in a header. A
-                viewer showing the first part of a file has to repeat that, or it
-                reads as the whole file. */}
-            <div class="px-3 py-2">
-              <Text variant="micro" tone="dim">
-                This file is longer than the viewer will load.
-              </Text>
-            </div>
-          </Show>
-        </Show>
+        <Resource
+          data={text}
+          loadingLabel="Loading file"
+          errorMessage="Could not load this file."
+          onRetry={() => void refresh(text)}
+        >
+          {(file) => (
+            <>
+              <Show
+                when={!file().unreadable}
+                fallback={
+                  // The listing and the read disagree by design — git lists a symlink
+                  // pointing out of the tree and the containment check refuses to open it.
+                  // Said in a sentence rather than left as a spinner.
+                  <div class="px-3 py-2">
+                    <Text variant="micro" tone="dim">
+                      This file is in the listing but cannot be opened from
+                      here.
+                    </Text>
+                  </div>
+                }
+              >
+                <CodeBlock
+                  code={file().text}
+                  lang={extensionOf(selectedPath()) ?? undefined}
+                  fontStep={props.fontStep}
+                  softWrap={props.softWrap}
+                />
+              </Show>
+              <Show when={file().truncated}>
+                {/* The backend cut the file at its ceiling and said so in a header. A
+                    viewer showing the first part of a file has to repeat that, or it
+                    reads as the whole file. */}
+                <div class="px-3 py-2">
+                  <Text variant="micro" tone="dim">
+                    This file is longer than the viewer will load.
+                  </Text>
+                </div>
+              </Show>
+            </>
+          )}
+        </Resource>
       </div>
     </div>
   );
 
+  let rootEl: HTMLDivElement | undefined;
+  onSettled(() => {
+    const el = rootEl;
+    if (!el) return;
+    setWidth(el.clientWidth);
+    const observer = new ResizeObserver(() => setWidth(el.clientWidth));
+    observer.observe(el);
+    // A surface is closed and reopened as often as the operator likes, and an
+    // observer left running holds its detached element for the life of the tab.
+    return () => observer.disconnect();
+  });
+
   return (
-    <div
-      ref={(el) => {
-        const observer = new ResizeObserver(() => setWidth(el.clientWidth));
-        observer.observe(el);
-        setWidth(el.clientWidth);
-        // A surface is closed and reopened as often as the operator likes, and an
-        // observer left running holds its detached element for the life of the tab.
-        onCleanup(() => observer.disconnect());
-      }}
-      class="flex h-full min-h-0 flex-col"
-    >
+    <div ref={rootEl} class="flex h-full min-h-0 flex-col">
       <Show
         when={props.branch()}
         fallback={
@@ -247,7 +275,7 @@ export function FilesSurface(props: {
             variant="ghost"
             size="sm"
             active={editedOnly()}
-            aria-pressed={editedOnly()}
+            aria-pressed={editedOnly() ? "true" : "false"}
             onClick={() => setEditedOnly(!editedOnly())}
           >
             Edited only
@@ -258,7 +286,7 @@ export function FilesSurface(props: {
             variant="ghost"
             size="sm"
             leading="refresh"
-            onClick={() => void refetch()}
+            onClick={reread}
             aria-label="Re-read the workspace"
           />
         </PaneToolbar>

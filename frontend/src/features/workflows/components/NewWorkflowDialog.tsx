@@ -1,4 +1,5 @@
-import { createEffect, createSignal, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Button, Modal, Stack, Text, Textarea } from "~/ui";
 import {
   createWorkflow,
@@ -28,13 +29,16 @@ export function NewWorkflowDialog(props: {
   const [busy, setBusy] = createSignal(false);
 
   // Reset each time the dialog opens, so a previous rejection doesn't linger.
-  createEffect(() => {
-    if (!props.open) return;
-    setName("");
-    setBody("");
-    setErrors({});
-    setFormError("");
-  });
+  createEffect(
+    () => props.open,
+    (open) => {
+      if (!open) return;
+      setName("");
+      setBody("");
+      setErrors({});
+      setFormError("");
+    },
+  );
 
   const canSubmit = () =>
     name().trim() !== "" && body().trim() !== "" && !busy();

@@ -25,7 +25,8 @@
  * here, and the corpus passages have nowhere to be opened to.
  */
 
-import { For, Show, type JSX } from "solid-js";
+import { For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { EmptyState, Text } from "~/ui";
 import { relativeTime } from "~/lib/format";
 import {

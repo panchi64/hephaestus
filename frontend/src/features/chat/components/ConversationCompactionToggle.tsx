@@ -1,7 +1,8 @@
-import { createResource, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Segmented, toast } from "~/ui";
 import { fetchAutoCompactOverride, setAutoCompactOverride } from "../data";
-import { settled } from "~/lib/resource";
+import { createSettled } from "~/lib/settled";
 import { StatRow } from "./StatRow";
 
 const HINT =
@@ -34,26 +35,28 @@ export function ConversationCompactionToggle(props: {
   conversationId: () => string | null;
 }): JSX.Element {
   // Tag the fetched state with its conversation, so a thread switch can't show the previous
-  // thread's value (or write against the wrong conversation) before the refetch lands.
+  // thread's value (or write against the wrong conversation) before the re-read lands.
   //
   // The fetcher swallows its own failure rather than rejecting, for the same reason
   // `ConversationGrants` does: this row is a secondary read in a portalled panel, which
-  // sits *outside* the transcript's ErrorBoundary. A rejected resource re-throws on read
-  // (Solid's `.latest` calls `read()` while unresolved) and would blank the whole chat
-  // screen over an unreachable toggle endpoint. Losing the row until the next thread
+  // sits *outside* the transcript's boundary, and a rejected read would blank the whole
+  // chat screen over an unreachable toggle endpoint. Losing the row until the next thread
   // switch is the right cost.
-  const [state, { mutate }] = createResource(
-    () => props.conversationId(),
-    async (id) => {
-      const s = await fetchAutoCompactOverride(id).catch(() => null);
-      return s ? { id, ...s } : null;
-    },
-  );
-  // `settled`, not the resource — reading it while pending would suspend the
-  // content region on every thread switch.
+  const read = createMemo(async () => {
+    const id = props.conversationId();
+    if (!id) return null;
+    const s = await fetchAutoCompactOverride(id).catch(() => null);
+    return s ? { id, ...s } : null;
+  });
+  const fetched = createSettled(read);
+  // The backend's reply to the last write, shown ahead of the fetched value for its thread.
+  const [saved, setSaved] = createSignal<ReturnType<typeof fetched.value>>();
   const current = () => {
-    const s = settled(state);
-    return s && s.id === props.conversationId() ? s : undefined;
+    const id = props.conversationId();
+    const own = saved();
+    if (own && own.id === id) return own;
+    const s = fetched.value();
+    return s && s.id === id ? s : undefined;
   };
 
   // `true`/`false` pin a per-chat override; `null` clears it back to inheriting the global default.
@@ -61,8 +64,8 @@ export function ConversationCompactionToggle(props: {
     const id = props.conversationId();
     if (!id) return;
     try {
-      const saved = await setAutoCompactOverride(id, next);
-      mutate({ id, ...saved });
+      const result = await setAutoCompactOverride(id, next);
+      setSaved({ id, ...result });
     } catch {
       toast.error("Unable to update auto-compaction for this chat.");
     }

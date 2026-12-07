@@ -1,10 +1,10 @@
-import { createSignal, onMount, Show, type JSX } from "solid-js";
+import { createSignal, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { isApiError } from "~/lib/api";
 import { Input, MetaAction, Text, toast, useTheme } from "~/ui";
 import {
   createSearchProvider,
-  refreshCapabilityHealth,
-  useSearchProviders,
+  useSearchProvidersSettled,
   useWebSearchReadout,
 } from "~/features/settings/data";
 import { workspaceBriefing } from "../briefings";
@@ -14,11 +14,10 @@ import { StepShell } from "./StepShell";
 /** Web search as one row: the built-in SearXNG unless the operator gives an address of
  *  their own. The full provider list stays in Settings. */
 function SearchRow(): JSX.Element {
-  const readout = useWebSearchReadout(useSearchProviders());
+  const readout = useWebSearchReadout(useSearchProvidersSettled().value);
   const [open, setOpen] = createSignal(false);
   const [url, setUrl] = createSignal("");
   const [saving, setSaving] = createSignal(false);
-  onMount(() => void refreshCapabilityHealth());
 
   const add = async (): Promise<void> => {
     const baseUrl = url().trim();
@@ -66,7 +65,7 @@ function SearchRow(): JSX.Element {
           <Show when={readout().source === "built-in"}>
             <MetaAction
               active={open()}
-              aria-expanded={open()}
+              aria-expanded={open() ? "true" : "false"}
               onClick={() => setOpen((v) => !v)}
             >
               {open() ? "close" : "use own"}

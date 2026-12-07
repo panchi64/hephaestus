@@ -12,12 +12,10 @@ import {
   createEffect,
   createMemo,
   createSignal,
-  on,
-  onCleanup,
-  untrack,
   type Accessor,
 } from "solid-js";
-import { useChatSession } from "./data/conversations";
+import { usePoll } from "~/lib/usePoll";
+import { useChatSessionSettled } from "./data/conversations";
 import { refreshSessions, useChatSessions } from "./data/sessions";
 import { historyStatus, type HistoryStatus } from "./historyStatus";
 import type { ChatSession } from "./model";
@@ -26,11 +24,9 @@ import type { ChatSession } from "./model";
 const IDLE_LIST_POLL_MS = 20_000;
 
 export interface HistoryLoad {
-  /** The loaded history, but only when it is the open thread's own. The resource still
-   *  reports the previous thread's value across a source change (Solid retains it) and
-   *  after a failed read has none to give, and feeding either to the stream would seed
-   *  the wrong thread — or throw, since reading an errored resource re-throws. So this
-   *  is the one place the stream's inputs are withheld. */
+  /** The loaded history, but only when it is the open thread's own. The read keeps the
+   *  previous thread's value across a source change, and feeding it to the stream would
+   *  seed the wrong thread. So this is the one place the stream's inputs are withheld. */
   loaded: () => ChatSession | undefined;
   /** A `loaded` field, withheld in lockstep with it. */
   fromLoaded: <T>(pick: (s: ChatSession) => T) => () => T | undefined;
@@ -44,12 +40,11 @@ export function createHistoryLoad(
   currentId: Accessor<string | null>,
 ): HistoryLoad {
   // Bumped to re-read the open thread's history: the same source, so it takes a
-  // revision to make the resource ask again.
+  // revision to make the read ask again.
   const [reloads, setReloads] = createSignal(0);
-  const session = useChatSession(currentId, reloads);
+  const session = useChatSessionSettled(currentId, reloads);
   const loaded = (): ChatSession | undefined => {
-    if (session.state !== "ready") return undefined;
-    const read = session();
+    const read = session.value();
     return read?.id === currentId() ? read : undefined;
   };
   const fromLoaded =
@@ -61,11 +56,19 @@ export function createHistoryLoad(
   const history = createMemo(() =>
     historyStatus({
       id: currentId(),
-      state: session.state,
+      failed: session.failed(),
       holdsThisThread: loaded() !== undefined,
     }),
   );
+  // A same-thread reload keeps the status "ready", so this is what stops a second read
+  // starting while one is in flight.
+  let reloading = false;
+  createEffect(session.landed, () => {
+    reloading = false;
+  });
   const reloadHistory = (): void => {
+    if (reloading) return;
+    reloading = true;
     setReloads((n) => n + 1);
   };
   return { loaded, fromLoaded, history, reloadHistory };
@@ -87,33 +90,30 @@ export function watchLateRuns(w: LateRunWatch): void {
   // at open said the thread was idle. The rail already knows: each row's activity
   // edge is server-derived. So when a poll reports the open thread as busy while this
   // room is attached to nothing, read the thread again; its `active_run` is what the
-  // stream's cold-read reattach keys on. Keyed on the list alone (everything else is
-  // read untracked) so one poll costs at most one read — tracking the history status
-  // too would make each read trigger the next.
+  // stream's cold-read reattach keys on. It acts only on a new list, so one poll costs
+  // at most one read — acting on a history status change too would make each read
+  // trigger the next.
   const sessions = useChatSessions();
   createEffect(
-    on(
-      sessions,
-      (list) => {
-        const id = untrack(w.currentId);
-        if (!id || !list) return;
-        if (!list.find((s) => s.id === id)?.activity) return;
-        if (untrack(w.history) !== "ready") return;
-        if (untrack(w.sending) || untrack(w.activeRunId)) return;
-        w.reloadHistory();
-      },
-      { defer: true },
-    ),
+    () => ({
+      list: sessions(),
+      id: w.currentId(),
+      ready: w.history() === "ready",
+      attached: w.sending() || w.activeRunId() !== null,
+    }),
+    ({ list, id, ready, attached }, prev) => {
+      if (!prev || list === prev.list) return;
+      if (!id || !list || !ready || attached) return;
+      if (!list.find((s) => s.id === id)?.activity) return;
+      w.reloadHistory();
+    },
   );
   // The rail only polls while it already shows something running, so a run that
   // starts out of sight would never light its row for the poll above to act on. While
   // a thread is open and idle, look at the list now and then — slowly, and only while
   // the tab is on screen.
-  createEffect(() => {
-    if (!w.currentId() || w.history() !== "ready" || w.sending()) return;
-    const timer = setInterval(() => {
-      if (document.visibilityState === "visible") refreshSessions();
-    }, IDLE_LIST_POLL_MS);
-    onCleanup(() => clearInterval(timer));
+  usePoll(refreshSessions, IDLE_LIST_POLL_MS, {
+    while: () => !!w.currentId() && w.history() === "ready" && !w.sending(),
+    visibleOnly: true,
   });
 }

@@ -7,7 +7,7 @@
  *  rows that have already been decided.
  */
 
-import { createResource, type Resource } from "solid-js";
+import { createMemo, type Accessor } from "solid-js";
 import { api } from "~/lib/api";
 import type { CommandCatalog } from "./model";
 
@@ -60,10 +60,6 @@ async function fetchCatalog(
 export function useCommands(
   conversationId: () => string | null,
   projectId: () => string | null,
-): Resource<CommandCatalog> {
-  const [data] = createResource(
-    () => [conversationId(), projectId()] as const,
-    fetchCatalog,
-  );
-  return data;
+): Accessor<CommandCatalog> {
+  return createMemo(() => fetchCatalog([conversationId(), projectId()]));
 }

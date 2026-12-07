@@ -1,12 +1,12 @@
-import { createEffect, createSignal, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Button, Modal, Select, Stack, Text } from "~/ui";
 import { IdentityFields } from "~/features/library";
-import { settled } from "~/lib/resource";
 import {
   agentErrorField,
   agentErrorMessage,
   createAgent,
-  useAgentClasses,
+  useAgentClassesSettled,
 } from "../data";
 import { AGENT_DESCRIPTION_MAX, AGENT_NAME_PATTERN } from "../model";
 import { ModelPicker, type ModelChoice } from "./ModelPicker";
@@ -30,26 +30,29 @@ export function NewAgentDialog(props: {
   const [errors, setErrors] = createSignal<Errors>({});
   const [formError, setFormError] = createSignal("");
   const [busy, setBusy] = createSignal(false);
-  const classes = useAgentClasses();
+  const classes = useAgentClassesSettled();
   const classOptions = () =>
-    (settled(classes)?.classes ?? [])
+    (classes.value()?.classes ?? [])
       .filter((c) => c.assignable)
       .map((c) => ({
         value: c.key,
         label: c.display,
         description: c.role,
       }));
-  const shownClass = () => agentClass() ?? settled(classes)?.defaultClass;
+  const shownClass = () => agentClass() ?? classes.value()?.defaultClass;
 
-  createEffect(() => {
-    if (!props.open) return;
-    setName("");
-    setDescription("");
-    setAgentClass(undefined);
-    setModel(NO_MODEL);
-    setErrors({});
-    setFormError("");
-  });
+  createEffect(
+    () => props.open,
+    (open) => {
+      if (!open) return;
+      setName("");
+      setDescription("");
+      setAgentClass(undefined);
+      setModel(NO_MODEL);
+      setErrors({});
+      setFormError("");
+    },
+  );
 
   // No Create before the catalog lands: the class would go out unseen.
   const canSubmit = () =>
@@ -59,8 +62,8 @@ export function NewAgentDialog(props: {
     !busy();
   const classHint = (): string =>
     errors().agent_class ??
-    (classes.error
-      ? agentErrorMessage(classes.error, "Could not load the agent classes.")
+    (classes.failed()
+      ? "Could not load the agent classes."
       : "Fixes its role, how it reports, and the sound of its callsign.");
 
   async function submit(): Promise<void> {
@@ -139,7 +142,7 @@ export function NewAgentDialog(props: {
           options={classOptions()}
           value={shownClass()}
           onChange={setAgentClass}
-          invalid={Boolean(errors().agent_class || classes.error)}
+          invalid={Boolean(errors().agent_class || classes.failed())}
           hint={classHint()}
           disabled={busy()}
         />

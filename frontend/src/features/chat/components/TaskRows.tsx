@@ -1,4 +1,5 @@
-import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx, Frames, Icon, Text } from "~/ui";
 import type { TaskItem } from "~/lib/stream";
 import { taskLabel } from "../taskItems";
@@ -122,7 +123,7 @@ export function TaskRows(props: {
                         "mt-1 size-3 shrink-0",
                         SQUARE[item.status as keyof typeof SQUARE],
                       )}
-                      aria-hidden
+                      aria-hidden="true"
                     />
                   }
                 >
@@ -156,7 +157,7 @@ export function TaskRows(props: {
           <button
             type="button"
             class="flex w-full items-center gap-2 px-3 py-1 text-left"
-            aria-expanded={expanded()}
+            aria-expanded={expanded() ? "true" : "false"}
             onClick={() => setExpanded((v) => !v)}
           >
             <Icon

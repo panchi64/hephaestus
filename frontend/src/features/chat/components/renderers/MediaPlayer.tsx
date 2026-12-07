@@ -3,48 +3,28 @@
  *  from the filename extension (`detectContentKind`); the blob is played from an
  *  object URL, revoked on cleanup/replacement. */
 
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  onCleanup,
-  Show,
-  type JSX,
-} from "solid-js";
+import { createEffect, createMemo, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { detectContentKind } from "../../viewport/viewItems";
+import type { RendererProps } from "./BlobRead";
 
-export function MediaPlayer(props: {
-  data: Blob;
-  name: string;
-  fontStep?: number;
-  softWrap?: boolean;
-  scrollKey?: string;
-}): JSX.Element {
-  const [url, setUrl] = createSignal<string | null>(null);
-
-  createEffect(() => {
-    const objectUrl = URL.createObjectURL(props.data);
-    setUrl(objectUrl);
-    onCleanup(() => URL.revokeObjectURL(objectUrl));
-  });
+export function MediaPlayer(props: RendererProps): JSX.Element {
+  const url = createMemo(() => URL.createObjectURL(props.data));
+  createEffect(url, (u) => () => URL.revokeObjectURL(u));
 
   const kind = createMemo(() => detectContentKind(props.name, null));
 
   return (
     <div class="flex h-full min-h-0 items-center justify-center p-4">
-      <Show when={url()}>
-        {(u) => (
-          <Show
-            when={kind() === "video"}
-            fallback={<audio class="w-full max-w-md" controls src={u()} />}
-          >
-            <video
-              class="h-full max-h-full w-full max-w-full object-contain"
-              controls
-              src={u()}
-            />
-          </Show>
-        )}
+      <Show
+        when={kind() === "video"}
+        fallback={<audio class="w-full max-w-md" controls src={url()} />}
+      >
+        <video
+          class="h-full max-h-full w-full max-w-full object-contain"
+          controls
+          src={url()}
+        />
       </Show>
     </div>
   );

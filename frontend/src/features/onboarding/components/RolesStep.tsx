@@ -1,5 +1,4 @@
-import { type JSX } from "solid-js";
-import { settled } from "~/lib/resource";
+import type { JSX } from "@solidjs/web";
 import {
   encodeModelValue,
   modelGroups,
@@ -27,7 +26,7 @@ export function RolesStep(props: {
   onContinue: () => void;
 }): JSX.Element {
   const a = useModelAssignments();
-  const endpoints = () => settled(a.endpoints) ?? [];
+  const endpoints = () => a.endpoints() ?? [];
 
   const scanned = (sel: ModelSelection) => {
     const ep = endpoints().find((e) => e.id === sel.endpointId);

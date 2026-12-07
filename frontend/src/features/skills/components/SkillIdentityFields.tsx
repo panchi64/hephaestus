@@ -1,4 +1,4 @@
-import { type JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { IdentityFields, type IdentityFieldErrors } from "~/features/library";
 import {
   SKILL_DESCRIPTION_MAX,

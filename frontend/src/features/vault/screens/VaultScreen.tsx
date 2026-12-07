@@ -1,23 +1,16 @@
-import {
-  createSignal,
-  For,
-  onCleanup,
-  Show,
-  Suspense,
-  type JSX,
-} from "solid-js";
+import { createSignal, onSettled, Show } from "solid-js";
+import type { Accessor } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   Button,
-  confirm,
-  EmptyState,
+  DirectoryScreen,
   Icon,
   InfoHint,
   Input,
-  ListToolbar,
-  LoadingText,
   Menu,
   Modal,
   Panel,
+  Resource,
   Row,
   Stack,
   StatusFlag,
@@ -27,7 +20,6 @@ import {
 } from "~/ui";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
 import { isApiError } from "~/lib/api";
-import { createListView } from "~/lib/list";
 import {
   configureVault,
   createVaultEntry,
@@ -37,7 +29,7 @@ import {
   useVaultEntries,
   useVaultState,
 } from "../data";
-import type { VaultEntry } from "../model";
+import type { VaultEntry, VaultState } from "../model";
 
 /** Rough passphrase-strength label for the setup field. Presentation only — the
  *  backend neither enforces nor sees this. */
@@ -64,12 +56,16 @@ const EMPTY_DRAFT = { name: "", username: "", url: "", password: "" };
 
 export function VaultScreen(): JSX.Element {
   const state = useVaultState();
-  const locked = () => state()?.locked ?? true;
-  const configured = () => state()?.configured ?? false;
+  return <Resource data={state}>{(s) => <VaultBody state={s} />}</Resource>;
+}
+
+function VaultBody(props: { state: Accessor<VaultState> }): JSX.Element {
+  const locked = () => props.state().locked;
+  const configured = () => props.state().configured;
   const entries = useVaultEntries(() => !locked());
 
   const timers: ReturnType<typeof setTimeout>[] = [];
-  onCleanup(() => timers.forEach(clearTimeout));
+  onSettled(() => () => timers.forEach(clearTimeout));
 
   const [passphrase, setPassphrase] = createSignal("");
   const [passphraseError, setPassphraseError] = createSignal<string | null>(
@@ -165,35 +161,6 @@ export function VaultScreen(): JSX.Element {
     }
   }
 
-  async function handleDeleteEntry(entry: VaultEntry) {
-    const ok = await confirm({
-      title: `DELETE "${entry.name}"?`,
-      detail:
-        "This credential will be permanently removed from the vault. This action cannot be undone.",
-      confirmLabel: "Delete",
-      cancelLabel: "Cancel",
-      tone: "alert",
-    });
-    if (!ok) return;
-    try {
-      await deleteVaultEntry(entry.id);
-      toast.success(`DELETED "${entry.name}"`);
-    } catch (err) {
-      toast.error(errorText(err, "Could not delete the credential."));
-    }
-  }
-
-  const view = createListView({
-    source: () => entries() ?? [],
-    search: (e) => `${e.name} ${e.url} ${e.username}`,
-    sorts: {
-      name: { label: "Name", compare: (a, b) => a.name.localeCompare(b.name) },
-      url: { label: "URL", compare: (a, b) => a.url.localeCompare(b.url) },
-    },
-    initialSort: "name",
-    initialDir: "asc",
-  });
-
   return (
     <Stack gap={6}>
       <SettingsPageHeader
@@ -212,7 +179,7 @@ export function VaultScreen(): JSX.Element {
         }
       />
 
-      <Suspense fallback={<LoadingText />}>
+      <>
         {/* ── LOCKED / UNCONFIGURED STATE ────────────────────── */}
         <Show when={locked()}>
           <Panel
@@ -288,139 +255,147 @@ export function VaultScreen(): JSX.Element {
 
         {/* ── UNLOCKED STATE ───────────────────────────────────── */}
         <Show when={!locked()}>
-          <Panel label="Credentials" flush>
-            <div class="p-3">
-              <Row gap={3} align="center" justify="between">
-                <ListToolbar
-                  query={view.query()}
-                  onQueryChange={view.setQuery}
-                  placeholder="Search by name or URL…"
-                  sortKey={view.sortKey()}
-                  sortOptions={view.sortOptions}
-                  onSortChange={view.setSort}
-                  dir={view.dir()}
-                  onToggleDir={view.toggleDir}
-                  count={view.count()}
-                  total={view.total()}
-                />
-                <Button
-                  variant="primary"
-                  size="sm"
-                  leading="plus"
-                  onClick={() => {
-                    setDraft({ ...EMPTY_DRAFT });
-                    setAddError(null);
-                    setAddOpen(true);
-                  }}
-                >
-                  Add
-                </Button>
-              </Row>
-            </div>
-            <For each={view.items()}>
-              {(entry) => (
-                <div>
-                  <div class="flex items-start justify-between gap-3 px-3 py-3">
-                    <Stack gap={1} class="min-w-0 flex-1">
-                      <Row gap={2} align="center">
-                        <Icon name="key" size={12} class="text-mark shrink-0" />
-                        <Text variant="label" tone="bright" class="truncate">
-                          {entry.name}
-                        </Text>
-                      </Row>
-                      <Text variant="micro" tone="dim" class="truncate">
-                        {entry.url}
+          <DirectoryScreen
+            items={() => entries() ?? []}
+            panelLabel="Credentials"
+            searchPlaceholder="Search by name or URL…"
+            toolbarAction={
+              <Button
+                variant="primary"
+                size="sm"
+                leading="plus"
+                onClick={() => {
+                  setDraft({ ...EMPTY_DRAFT });
+                  setAddError(null);
+                  setAddOpen(true);
+                }}
+              >
+                Add
+              </Button>
+            }
+            search={(e) => `${e.name} ${e.url} ${e.username}`}
+            sorts={{
+              name: {
+                label: "Name",
+                compare: (a, b) => a.name.localeCompare(b.name),
+              },
+              url: {
+                label: "URL",
+                compare: (a, b) => a.url.localeCompare(b.url),
+              },
+            }}
+            initialSort="name"
+            initialDir="asc"
+            empty={{
+              icon: "key",
+              message: "No credentials",
+              hint: "No vault entries yet — use ADD to store one.",
+            }}
+            noMatch={{ hint: "No entries match your search." }}
+            remove={{
+              confirm: (entry) => ({
+                title: `DELETE "${entry.name}"?`,
+                detail:
+                  "This credential will be permanently removed from the vault. This action cannot be undone.",
+                confirmLabel: "Delete",
+                cancelLabel: "Cancel",
+                tone: "alert",
+              }),
+              run: (entry) => deleteVaultEntry(entry.id),
+              success: (entry) => `DELETED "${entry.name}"`,
+              failure: (err) =>
+                errorText(err, "Could not delete the credential."),
+            }}
+          >
+            {(entry, actions) => (
+              <div>
+                <div class="flex items-start justify-between gap-3 px-3 py-3">
+                  <Stack gap={1} class="min-w-0 flex-1">
+                    <Row gap={2} align="center">
+                      <Icon name="key" size={12} class="text-mark shrink-0" />
+                      <Text variant="label" tone="bright" class="truncate">
+                        {entry.name}
                       </Text>
-                      <Row gap={2} align="center" class="mt-1">
-                        <Text variant="micro" tone="dim">
-                          {entry.username}
-                        </Text>
-                        <Tooltip
-                          label={
-                            copiedId() === `usr-${entry.id}`
-                              ? "Copied!"
-                              : "Copy username"
-                          }
-                        >
-                          <button
-                            type="button"
-                            class="text-dim transition-colors hover:text-bright"
-                            onClick={() => copyUsername(entry)}
-                          >
-                            <Icon
-                              name={
-                                copiedId() === `usr-${entry.id}`
-                                  ? "check"
-                                  : "file"
-                              }
-                              size={10}
-                            />
-                          </button>
-                        </Tooltip>
-                      </Row>
-                    </Stack>
-                    <Row gap={2} align="center" class="shrink-0">
-                      {/* Password field — copy-only; no plaintext render in DOM */}
-                      <div class="flex items-center gap-2 bg-raised px-2 py-1">
-                        <Text
-                          variant="micro"
-                          tone="dim"
-                          class="font-mono w-36 truncate"
-                        >
-                          ••••••••••••
-                        </Text>
-                        <Tooltip
-                          label={
-                            copiedId() === entry.id
-                              ? "Copied!"
-                              : "Copy password"
-                          }
-                        >
-                          <button
-                            type="button"
-                            class="text-dim transition-colors hover:text-bright"
-                            onClick={() => copyPassword(entry)}
-                          >
-                            <Icon
-                              name={copiedId() === entry.id ? "check" : "file"}
-                              size={12}
-                            />
-                          </button>
-                        </Tooltip>
-                      </div>
-                      <Menu
-                        trigger={
-                          <Button variant="ghost" size="sm" leading="menu" />
-                        }
-                        items={[
-                          {
-                            label: "Delete entry",
-                            icon: "trash",
-                            danger: true,
-                            onSelect: () => void handleDeleteEntry(entry),
-                          },
-                        ]}
-                        align="right"
-                      />
                     </Row>
-                  </div>
+                    <Text variant="micro" tone="dim" class="truncate">
+                      {entry.url}
+                    </Text>
+                    <Row gap={2} align="center" class="mt-1">
+                      <Text variant="micro" tone="dim">
+                        {entry.username}
+                      </Text>
+                      <Tooltip
+                        label={
+                          copiedId() === `usr-${entry.id}`
+                            ? "Copied!"
+                            : "Copy username"
+                        }
+                      >
+                        <button
+                          type="button"
+                          class="text-dim transition-colors hover:text-bright"
+                          onClick={() => copyUsername(entry)}
+                        >
+                          <Icon
+                            name={
+                              copiedId() === `usr-${entry.id}`
+                                ? "check"
+                                : "file"
+                            }
+                            size={10}
+                          />
+                        </button>
+                      </Tooltip>
+                    </Row>
+                  </Stack>
+                  <Row gap={2} align="center" class="shrink-0">
+                    {/* Password field — copy-only; no plaintext render in DOM */}
+                    <div class="flex items-center gap-2 bg-raised px-2 py-1">
+                      <Text
+                        variant="micro"
+                        tone="dim"
+                        class="font-mono w-36 truncate"
+                      >
+                        ••••••••••••
+                      </Text>
+                      <Tooltip
+                        label={
+                          copiedId() === entry.id ? "Copied!" : "Copy password"
+                        }
+                      >
+                        <button
+                          type="button"
+                          class="text-dim transition-colors hover:text-bright"
+                          onClick={() => copyPassword(entry)}
+                        >
+                          <Icon
+                            name={copiedId() === entry.id ? "check" : "file"}
+                            size={12}
+                          />
+                        </button>
+                      </Tooltip>
+                    </div>
+                    <Menu
+                      trigger={
+                        <Button variant="ghost" size="sm" leading="menu" />
+                      }
+                      items={[
+                        {
+                          label: "Delete entry",
+                          icon: "trash",
+                          danger: true,
+                          onSelect: () => actions.remove(entry),
+                        },
+                      ]}
+                      align="right"
+                    />
+                  </Row>
                 </div>
-              )}
-            </For>
-            <Show when={view.items().length === 0}>
-              <EmptyState
-                icon="key"
-                message="No credentials"
-                hint={
-                  view.isFiltered()
-                    ? "No entries match your search."
-                    : "No vault entries yet — use ADD to store one."
-                }
-              />
-            </Show>
-          </Panel>
+              </div>
+            )}
+          </DirectoryScreen>
         </Show>
-      </Suspense>
+      </>
 
       {/* ── ADD ENTRY ────────────────────────────────────────── */}
       <Modal

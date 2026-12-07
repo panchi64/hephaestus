@@ -1,12 +1,13 @@
-import { createSignal, For, Show, type JSX } from "solid-js";
-import { settled } from "~/lib/resource";
+import { createSignal, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   Button,
-  confirm,
+  confirmThen,
   Input,
   LoadingText,
   Modal,
   Panel,
+  Resource,
   Row,
   Stack,
   StatusFlag,
@@ -53,90 +54,85 @@ export function ApiTokensScreen(): JSX.Element {
     }
   };
 
-  const remove = async (credential: ServiceCredential) => {
-    if (
-      !(await confirm({
-        title: `Remove the ${credential.label} key?`,
-        detail:
-          "Features using this service fall back to their default (or degrade) until a new key is set.",
-        confirmLabel: "Remove",
-        tone: "alert",
-      }))
-    )
-      return;
-    try {
-      await clearCredential(credential.service);
-      toast.success(`${credential.label} key removed`);
-    } catch {
-      toast.error(`Unable to remove the ${credential.label} key.`);
-    }
-  };
+  const remove = (credential: ServiceCredential) =>
+    confirmThen({
+      title: `Remove the ${credential.label} key?`,
+      detail:
+        "Features using this service fall back to their default (or degrade) until a new key is set.",
+      confirmLabel: "Remove",
+      tone: "alert",
+      run: () => clearCredential(credential.service),
+      success: `${credential.label} key removed`,
+      failure: `Unable to remove the ${credential.label} key.`,
+    });
 
   return (
     <Stack gap={6}>
       <SettingsPageHeader section="service-keys" />
 
       <Panel label="Service credentials" flush>
-        <Show
-          when={settled(credentials)}
-          fallback={
+        <Resource
+          data={credentials}
+          loading={
             <div class="p-3">
               <LoadingText />
             </div>
           }
         >
-          <For each={settled(credentials) ?? []}>
-            {(credential) => (
-              <Row align="center" justify="between" gap={3} class="px-3 py-3">
-                <Stack gap={1} class="min-w-0">
-                  <Row gap={2} align="center">
-                    <Text variant="label" tone="bright">
-                      {credential.label}
+          {(rows) => (
+            <For each={rows()}>
+              {(credential) => (
+                <Row align="center" justify="between" gap={3} class="px-3 py-3">
+                  <Stack gap={1} class="min-w-0">
+                    <Row gap={2} align="center">
+                      <Text variant="label" tone="bright">
+                        {credential.label}
+                      </Text>
+                      <Show
+                        when={credential.hasKey}
+                        fallback={<StatusFlag status="idle">No key</StatusFlag>}
+                      >
+                        <StatusFlag status="nominal">Key set</StatusFlag>
+                      </Show>
+                    </Row>
+                    <Text variant="micro" tone="dim">
+                      {credential.purpose}
                     </Text>
-                    <Show
-                      when={credential.hasKey}
-                      fallback={<StatusFlag status="idle">No key</StatusFlag>}
-                    >
-                      <StatusFlag status="nominal">Key set</StatusFlag>
-                    </Show>
-                  </Row>
-                  <Text variant="micro" tone="dim">
-                    {credential.purpose}
-                  </Text>
-                </Stack>
-                <span class="flex shrink-0 items-center gap-2">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    href={credential.docsUrl}
-                    external
-                    title={credential.docsUrl}
-                  >
-                    Get key ↗
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    leading="key"
-                    onClick={() => openSet(credential)}
-                  >
-                    {credential.hasKey ? "Update" : "Set key"}
-                  </Button>
-                  <Show when={credential.hasKey}>
+                  </Stack>
+                  <span class="flex shrink-0 items-center gap-2">
                     <Button
                       variant="ghost"
                       size="sm"
-                      leading="trash"
-                      onClick={() => remove(credential)}
+                      href={credential.docsUrl}
+                      external
+                      title={credential.docsUrl}
                     >
-                      Clear
+                      Get key ↗
                     </Button>
-                  </Show>
-                </span>
-              </Row>
-            )}
-          </For>
-        </Show>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      leading="key"
+                      onClick={() => openSet(credential)}
+                    >
+                      {credential.hasKey ? "Update" : "Set key"}
+                    </Button>
+                    <Show when={credential.hasKey}>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        leading="trash"
+                        onClick={() => remove(credential)}
+                      >
+                        Clear
+                      </Button>
+                    </Show>
+                  </span>
+                </Row>
+              )}
+            </For>
+          )}
+        </Resource>
       </Panel>
 
       <Modal

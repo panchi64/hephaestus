@@ -23,7 +23,7 @@ import type {
   ComposerTrigger,
   PickMode,
 } from "~/ui";
-import { settled } from "~/lib/resource";
+import { createSettled } from "~/lib/settled";
 import { useCommands } from "./data";
 import type { Command, CommandActionId, CommandInvocation } from "./model";
 import {
@@ -102,7 +102,7 @@ export function createComposerCommands(
   projectId: () => string | null,
   actions: CommandActions,
 ): ComposerCommands {
-  const catalog = useCommands(conversationId, projectId);
+  const catalog = createSettled(useCommands(conversationId, projectId)).value;
   const [query, setQuery] = createSignal<string | null>(null);
   // The picked command, held until the send reads it back against the typed text. The
   // whole spec, not just its name: the send has to know whether this was a message or
@@ -115,11 +115,9 @@ export function createComposerCommands(
 
   const matched = createMemo(() => {
     const q = query();
-    // `settled`, not a bare `.latest`: the menu opens on a keystroke and must not suspend
-    // the room behind it while the catalog is in flight. `latest` alone calls through on
-    // an unresolved resource, which in this tracked scope registers with the nearest
-    // `Suspense` and takes the panel off screen instead of rendering it.
-    const loaded = settled(catalog);
+    // `catalog` never waits: the menu opens on a keystroke and must not hold the room
+    // behind it while the catalog is in flight.
+    const loaded = catalog();
     if (q === null || !loaded) return null;
     return {
       commands: rankCommands(q, loaded.commands),
@@ -162,7 +160,7 @@ export function createComposerCommands(
   /** Against the whole catalog, not the menu's ranked rows: a typed command is sent
    *  with the menu shut, and a name the menu is not showing is still a name. */
   const typed = (text: string) => {
-    const loaded = settled(catalog);
+    const loaded = catalog();
     return loaded ? resolveTyped(text, loaded.commands) : null;
   };
 
@@ -232,6 +230,6 @@ export function createComposerCommands(
       return { kind: "message", command: { name: staged.name, argument } };
     },
     clear: () => setPending(null),
-    all: () => settled(catalog)?.commands ?? [],
+    all: () => catalog()?.commands ?? [],
   };
 }

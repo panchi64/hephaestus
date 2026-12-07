@@ -1,5 +1,12 @@
-import { createEffect, createMemo, Show, For, type JSX } from "solid-js";
-import { createStore } from "solid-js/store";
+import {
+  createEffect,
+  createMemo,
+  createStore,
+  Loading,
+  Show,
+  For,
+} from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   Button,
   Checkbox,
@@ -13,7 +20,7 @@ import {
   toast,
 } from "~/ui";
 import { timestamp } from "~/lib/format";
-import { pickableAgents, useAgents } from "~/features/agents";
+import { pickableAgents, useAgentsSettled } from "~/features/agents";
 import {
   createTask,
   parseSchedule,
@@ -146,48 +153,54 @@ export function TaskFormModal(props: {
   template?: RoutineTemplate | null;
 }): JSX.Element {
   const [form, setForm] = createStore<FormState>(blankForm());
+  const patch = (changes: Partial<FormState>): void => {
+    setForm((draft) => {
+      Object.assign(draft, changes);
+    });
+  };
   // Which tools can be pre-authorized is the backend's to decide — it depends on
   // what the operator has registered, so the form asks rather than assumes.
   const scopes = useApprovalScopes();
-  const agents = useAgents();
+  const agents = useAgentsSettled();
   const agentChoices = createMemo(() =>
     agentOptions(
-      pickableAgents(agents() ?? [])
+      pickableAgents(agents.value() ?? [])
         .map((a) => a.name)
         .filter((name) => name !== "default"),
       props.task?.agentName ?? null,
     ),
   );
 
-  createEffect(() => {
-    if (!props.open) return;
-    if (props.task) setForm(formFromTask(props.task));
-    else if (props.template) setForm(formFromTemplate(props.template));
-    else setForm(blankForm());
-  });
+  createEffect(
+    () => ({ open: props.open, task: props.task, template: props.template }),
+    ({ open, task, template }) => {
+      if (!open) return;
+      if (task) patch(formFromTask(task));
+      else if (template) patch(formFromTemplate(template));
+      else patch(blankForm());
+    },
+  );
 
   const isAgent = () => form.kind === "agent";
   const isEditing = () => props.task !== null;
 
   function toggleScope(id: string, checked: boolean) {
-    setForm("scopes", (prev) => {
-      const next = new Set(prev);
-      if (checked) next.add(id);
-      else next.delete(id);
-      return next;
-    });
+    const next = new Set(form.scopes);
+    if (checked) next.add(id);
+    else next.delete(id);
+    patch({ scopes: next });
   }
 
   async function readPhrase() {
     const phrase = form.phrase.trim();
     if (!phrase) return;
-    setForm({ parsing: true, parseError: "" });
+    patch({ parsing: true, parseError: "" });
     try {
       const { schedule, upcoming } = await parseSchedule(phrase, form.timezone);
       const interval = schedule.everySeconds
         ? secondsToValueUnit(schedule.everySeconds)
         : null;
-      setForm({
+      patch({
         scheduleType: schedule.type,
         runAtLocal: schedule.runAt ? isoToLocalInput(schedule.runAt) : "",
         intervalValue: interval?.value ?? form.intervalValue,
@@ -198,47 +211,46 @@ export function TaskFormModal(props: {
         upcoming,
       });
     } catch (err) {
-      setForm(
-        "parseError",
-        taskErrorMessage(err, "Unable to read that schedule."),
-      );
+      patch({
+        parseError: taskErrorMessage(err, "Unable to read that schedule."),
+      });
     } finally {
-      setForm("parsing", false);
+      patch({ parsing: false });
     }
   }
 
   function validate(): boolean {
     let valid = true;
     if (!form.title.trim()) {
-      setForm("titleError", "TITLE is required.");
+      patch({ titleError: "TITLE is required." });
       valid = false;
     } else {
-      setForm("titleError", "");
+      patch({ titleError: "" });
     }
 
     if (form.scheduleType === "once" && !form.runAtLocal) {
-      setForm("scheduleError", "Pick a date and time.");
+      patch({ scheduleError: "Pick a date and time." });
       valid = false;
     } else if (form.scheduleType === "interval") {
       const n = Number(form.intervalValue);
       if (!Number.isFinite(n) || n <= 0) {
-        setForm("scheduleError", "Enter a positive interval.");
+        patch({ scheduleError: "Enter a positive interval." });
         valid = false;
       } else {
-        setForm("scheduleError", "");
+        patch({ scheduleError: "" });
       }
     } else if (form.scheduleType === "cron") {
       if (!CRON_PATTERN.test(form.cron.trim())) {
-        setForm(
-          "scheduleError",
-          "Invalid cron expression — expected five space-separated fields (e.g. 0 8 * * *).",
-        );
+        patch({
+          scheduleError:
+            "Invalid cron expression — expected five space-separated fields (e.g. 0 8 * * *).",
+        });
         valid = false;
       } else {
-        setForm("scheduleError", "");
+        patch({ scheduleError: "" });
       }
     } else {
-      setForm("scheduleError", "");
+      patch({ scheduleError: "" });
     }
     return valid;
   }
@@ -320,7 +332,7 @@ export function TaskFormModal(props: {
         <Select
           label="Kind"
           value={form.kind}
-          onChange={(v) => setForm("kind", v as TaskKind)}
+          onChange={(v) => patch({ kind: v as TaskKind })}
           disabled={isEditing()}
           hint={
             isEditing() ? "Set at creation — cannot be changed." : undefined
@@ -335,8 +347,8 @@ export function TaskFormModal(props: {
             label="Title *"
             value={form.title}
             onInput={(e) => {
-              setForm("title", e.currentTarget.value);
-              if (e.currentTarget.value.trim()) setForm("titleError", "");
+              patch({ title: e.currentTarget.value });
+              if (e.currentTarget.value.trim()) patch({ titleError: "" });
             }}
             placeholder="Descriptive routine title"
           />
@@ -350,7 +362,7 @@ export function TaskFormModal(props: {
           label={isAgent() ? "Prompt" : "Reminder text"}
           rows={4}
           value={form.prompt}
-          onInput={(e) => setForm("prompt", e.currentTarget.value)}
+          onInput={(e) => patch({ prompt: e.currentTarget.value })}
           hint={
             isAgent()
               ? "Each run gets its own thread, told how the previous run ended."
@@ -362,7 +374,7 @@ export function TaskFormModal(props: {
           <Select
             label="Agent"
             value={form.agent}
-            onChange={(v) => setForm("agent", v)}
+            onChange={(v) => patch({ agent: v })}
             options={agentChoices()}
           />
         </Show>
@@ -374,8 +386,7 @@ export function TaskFormModal(props: {
               fieldClass="flex-1 min-w-0"
               value={form.phrase}
               onInput={(e) => {
-                setForm("phrase", e.currentTarget.value);
-                setForm("parseError", "");
+                patch({ phrase: e.currentTarget.value, parseError: "" });
               }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
@@ -404,8 +415,7 @@ export function TaskFormModal(props: {
           label="Schedule type"
           value={form.scheduleType}
           onChange={(v) => {
-            setForm("scheduleType", v as ScheduleType);
-            setForm("scheduleError", "");
+            patch({ scheduleType: v as ScheduleType, scheduleError: "" });
           }}
           options={[
             { value: "cron", label: "Cron expression" },
@@ -422,8 +432,7 @@ export function TaskFormModal(props: {
               label="Run at *"
               value={form.runAtLocal}
               onInput={(e) => {
-                setForm("runAtLocal", e.currentTarget.value);
-                setForm("scheduleError", "");
+                patch({ runAtLocal: e.currentTarget.value, scheduleError: "" });
               }}
             />
             <Show when={form.scheduleError}>
@@ -443,13 +452,15 @@ export function TaskFormModal(props: {
               fieldClass="w-24"
               value={form.intervalValue}
               onInput={(e) => {
-                setForm("intervalValue", e.currentTarget.value);
-                setForm("scheduleError", "");
+                patch({
+                  intervalValue: e.currentTarget.value,
+                  scheduleError: "",
+                });
               }}
             />
             <Select
               value={form.intervalUnit}
-              onChange={(v) => setForm("intervalUnit", v as IntervalUnit)}
+              onChange={(v) => patch({ intervalUnit: v as IntervalUnit })}
               options={[
                 { value: "seconds", label: "Seconds" },
                 { value: "minutes", label: "Minutes" },
@@ -471,8 +482,7 @@ export function TaskFormModal(props: {
               label="Cron *"
               value={form.cron}
               onInput={(e) => {
-                setForm("cron", e.currentTarget.value);
-                setForm("scheduleError", "");
+                patch({ cron: e.currentTarget.value, scheduleError: "" });
               }}
               placeholder="0 8 * * *"
               hint="Five space-separated fields: minute hour day-of-month month day-of-week."
@@ -489,7 +499,7 @@ export function TaskFormModal(props: {
           <Input
             label="Timezone"
             value={form.timezone}
-            onInput={(e) => setForm("timezone", e.currentTarget.value)}
+            onInput={(e) => patch({ timezone: e.currentTarget.value })}
             placeholder="Europe/Paris"
             hint="IANA zone the cron fields are read in."
           />
@@ -521,7 +531,7 @@ export function TaskFormModal(props: {
           <Select
             label="Output channel"
             value={form.output}
-            onChange={(v) => setForm("output", v as OutputChannel)}
+            onChange={(v) => patch({ output: v as OutputChannel })}
             options={[
               { value: "chat", label: "Chat (conversation is the artifact)" },
               {
@@ -540,25 +550,27 @@ export function TaskFormModal(props: {
               still parks for approval.
             </Text>
             <Stack gap={2}>
-              <For each={scopes() ?? []}>
-                {(scope) => (
-                  <Stack gap={0}>
-                    <Checkbox
-                      label={scope.name}
-                      checked={form.scopes.has(scope.name)}
-                      onChange={(checked) => toggleScope(scope.name, checked)}
-                    />
-                    <Text variant="caption" tone="dim" class="pl-6">
-                      {scope.description}
-                    </Text>
-                  </Stack>
-                )}
-              </For>
-              <Show when={scopes()?.length === 0}>
-                <Text variant="caption" tone="dim">
-                  No tools in this workspace pause for approval.
-                </Text>
-              </Show>
+              <Loading>
+                <For each={scopes()}>
+                  {(scope) => (
+                    <Stack gap={0}>
+                      <Checkbox
+                        label={scope.name}
+                        checked={form.scopes.has(scope.name)}
+                        onChange={(checked) => toggleScope(scope.name, checked)}
+                      />
+                      <Text variant="caption" tone="dim" class="pl-6">
+                        {scope.description}
+                      </Text>
+                    </Stack>
+                  )}
+                </For>
+                <Show when={scopes().length === 0}>
+                  <Text variant="caption" tone="dim">
+                    No tools in this workspace pause for approval.
+                  </Text>
+                </Show>
+              </Loading>
             </Stack>
           </Stack>
         </Show>

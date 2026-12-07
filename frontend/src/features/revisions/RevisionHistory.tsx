@@ -1,4 +1,5 @@
-import { createResource, createSignal, For, Show, type JSX } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   Button,
   DiffView,
@@ -8,21 +9,18 @@ import {
   Stack,
   StatusFlag,
   Text,
-  confirm,
-  toast,
+  confirmThen,
   type Status,
 } from "~/ui";
 import { isApiError } from "~/lib/api";
-import { settled } from "~/lib/resource";
 import { bytes, longTimestamp, plural, relativeTime } from "~/lib/format";
 import {
-  getRevisionDiff,
-  getUnpublishedChanges,
-  listRevisions,
   patchStats,
   refreshRevisions,
   restoreRevision,
-  revisionsTick,
+  usePendingChangesSettled,
+  useRevisionDiff,
+  useRevisions,
   type ChangeStatus,
   type FileChange,
 } from "./data";
@@ -85,44 +83,34 @@ export function RevisionHistory(props: {
   const [selected, setSelected] = createSignal<number | null>(null);
   const [restoring, setRestoring] = createSignal(false);
 
-  const [revisions] = createResource(
-    () => [props.base, revisionsTick()] as const,
-    ([base]) => listRevisions(base),
-  );
-  const [pending] = createResource(
-    () => [props.base, revisionsTick()] as const,
-    ([base]) => getUnpublishedChanges(base),
-  );
-  const [diff] = createResource(
-    () => {
-      const n = selected();
-      return n === null ? false : ([props.base, n, revisionsTick()] as const);
-    },
-    ([base, n]) => getRevisionDiff(base, n),
-  );
+  const base = () => props.base;
+  const revisions = useRevisions(base);
+  const pending = usePendingChangesSettled(base);
+  const diff = useRevisionDiff(base, selected);
 
-  const pendingChanges = (): FileChange[] => settled(pending) ?? [];
+  const pendingChanges = (): FileChange[] => pending.value() ?? [];
 
   async function restore(n: number): Promise<void> {
-    const ok = await confirm({
+    const restored = await confirmThen({
       title: `Restore version ${n}?`,
       detail:
         "The current contents are replaced with this version. A published item records the restore as a new version.",
       confirmLabel: "Restore",
+      run: async () => {
+        setRestoring(true);
+        try {
+          await restoreRevision(props.base, n);
+        } finally {
+          setRestoring(false);
+        }
+      },
+      success: `Restored version ${n}`,
+      failure: (err) =>
+        isApiError(err) ? err.detail : `Could not restore version ${n}.`,
     });
-    if (!ok) return;
-    setRestoring(true);
-    try {
-      await restoreRevision(props.base, n);
-      toast.success(`Restored version ${n}`);
+    if (restored) {
       setSelected(null);
       props.onRestored();
-    } catch (err) {
-      toast.error(
-        isApiError(err) ? err.detail : `Could not restore version ${n}.`,
-      );
-    } finally {
-      setRestoring(false);
     }
   }
 
@@ -148,7 +136,7 @@ export function RevisionHistory(props: {
                 </Text>
               }
             >
-              <ChangeList changes={pending() ?? []} />
+              <ChangeList changes={pendingChanges()} />
             </Panel>
           </Show>
           <Panel label="Versions" meta={`${rows().length}`} flush>
@@ -159,7 +147,7 @@ export function RevisionHistory(props: {
                     <button
                       type="button"
                       class="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-hover"
-                      aria-expanded={selected() === r.number}
+                      aria-expanded={selected() === r.number ? "true" : "false"}
                       onClick={() =>
                         setSelected(selected() === r.number ? null : r.number)
                       }
@@ -200,10 +188,12 @@ export function RevisionHistory(props: {
                           data={diff}
                           loadingLabel="Loading diff"
                           errorMessage="Could not load the diff"
-                          isEmpty={(c) => c.length === 0}
+                          isEmpty={(c) => !c || c.length === 0}
                           emptyMessage="Identical to the current contents"
                         >
-                          {(changes) => <ChangeList changes={changes()} />}
+                          {(changes) => (
+                            <ChangeList changes={changes() ?? []} />
+                          )}
                         </Resource>
                       </Stack>
                     </Show>

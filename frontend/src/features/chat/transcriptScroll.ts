@@ -18,7 +18,7 @@
  * (`nextFollow`).
  */
 
-import { createEffect, createSignal, on, onCleanup, untrack } from "solid-js";
+import { createEffect, createSignal, onCleanup } from "solid-js";
 import { watchScrollIntent } from "./scrollIntent";
 import { isNamedInPlace } from "./stream/binding";
 import {
@@ -85,15 +85,15 @@ export function createTranscriptFollow(source: {
   let scrollEl: HTMLDivElement | undefined;
   let contentEl: HTMLElement | undefined;
   let endEl: HTMLElement | undefined;
-  const [pinned, setPinned] = createSignal(true);
+  let pinned = true;
   let chosen = false;
   /** Answers whether it recorded the anchor: scrolls are not anchored while pinned,
    *  so letting go anchors here. */
   const apply = (event: FollowEvent): boolean => {
-    const was = untrack(pinned);
+    const was = pinned;
     const next = nextFollow({ pinned: was, chosen }, event);
     chosen = next.chosen;
-    setPinned(next.pinned);
+    pinned = next.pinned;
     if (!was || next.pinned || !scrollEl) return false;
     recordAnchor(scrollEl);
     return true;
@@ -243,7 +243,7 @@ export function createTranscriptFollow(source: {
   const settle = () => {
     if (!scrollEl) return;
     keepRoom(scrollEl);
-    if (untrack(pinned)) {
+    if (pinned) {
       scrollEl.scrollTop = scrollEl.scrollHeight;
       noteMove(scrollEl);
       measureBelow(scrollEl);
@@ -331,7 +331,7 @@ export function createTranscriptFollow(source: {
     // re-picking then would hand the anchor away from the text it just held still.
     const ours = Math.abs(top - lastTop) < 1;
     const keep = nextPinned({
-      pinned: untrack(pinned),
+      pinned,
       operator: operating(),
       lastTop,
       lastHeight,
@@ -343,39 +343,43 @@ export function createTranscriptFollow(source: {
     lastHeight = height;
     const v = view(scrollEl);
     // A pinned `settle` follows the bottom and never reads the anchor.
-    if (!anchored && !untrack(pinned)) {
+    if (!anchored && !pinned) {
       if (ours) refreshAnchor(scrollEl, v);
       else recordAnchor(scrollEl, v);
     }
     measureBelow(scrollEl, v);
   };
 
-  let wasSending = false;
-  createEffect(() => {
-    const sending = source.sending();
-    if (sending && !wasSending) {
-      const event = untrack(source.resumed) ? "resume" : "send";
-      apply(event);
-      if (event === "send" && !chosen) seatTurn();
-    }
-    wasSending = sending;
-  });
+  createEffect(
+    () => ({ sending: source.sending(), resumed: source.resumed() }),
+    ({ sending, resumed }, was) => {
+      if (sending && !was?.sending) {
+        const event = resumed ? "resume" : "send";
+        apply(event);
+        if (event === "send" && !chosen) seatTurn();
+      }
+    },
+  );
 
   createEffect(
-    on(source.conversationId, (id, prev) => {
-      if (isNamedInPlace(id, prev, untrack(source.boundId))) return;
+    () => ({ id: source.conversationId(), bound: source.boundId() }),
+    ({ id, bound }, prev) => {
+      if (prev && id === prev.id) return;
+      if (isNamedInPlace(id, prev?.id, bound)) return;
       setRoom(null);
       roomEl = null;
       anchor = null;
       apply("open");
       settle();
-    }),
+    },
   );
 
   return {
     ref: (el) => {
       scrollEl = el;
-      operating = watchScrollIntent(el);
+      const intent = watchScrollIntent(el);
+      operating = intent.operating;
+      observers.push(intent);
       readInsets(el);
       observe(el, () => {
         readInsets(el);

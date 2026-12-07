@@ -1,13 +1,7 @@
-import {
-  createMemo,
-  createResource,
-  createSignal,
-  For,
-  Show,
-  type JSX,
-} from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { compactCount, duration, usd } from "~/lib/format";
-import { settled } from "~/lib/resource";
+import { createSettled } from "~/lib/settled";
 import { cx, Text } from "~/ui";
 import { fetchRunTrace } from "../data";
 import { liveSpans } from "../live";
@@ -35,12 +29,14 @@ export function TraceWaterfall(props: {
 }): JSX.Element {
   // Read again when the run stops: its own agent span ends after its stream closes, so
   // it only ever arrives saved.
-  const [saved] = createResource(
-    () => ({ runId: props.runId, live: props.live }),
-    ({ runId }) => fetchRunTrace(runId),
+  const saved = createSettled(
+    createMemo(() => {
+      void props.live;
+      return fetchRunTrace(props.runId);
+    }),
   );
   const layout = createMemo(() =>
-    layoutWaterfall(mergeSpans(settled(saved) ?? [], liveSpans(props.runId))),
+    layoutWaterfall(mergeSpans(saved.value() ?? [], liveSpans(props.runId))),
   );
   const [selected, setSelected] = createSignal<string | null>(null);
   const picked = createMemo(
@@ -64,9 +60,9 @@ export function TraceWaterfall(props: {
         when={layout().rows.length > 0}
         fallback={
           <Text variant="body" tone="dim">
-            {saved.error
+            {saved.failed()
               ? "Couldn't load this turn's trace."
-              : saved.loading
+              : saved.value() === undefined
                 ? "Loading the trace…"
                 : "No traced calls for this turn."}
           </Text>

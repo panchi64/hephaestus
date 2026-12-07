@@ -1,11 +1,5 @@
-import {
-  For,
-  Show,
-  createSignal,
-  onCleanup,
-  onMount,
-  type JSX,
-} from "solid-js";
+import { For, Show, createSignal, onSettled } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { ScrollFade, Text, cx } from "~/ui";
 import type { SummarySection } from "~/lib/stream";
 import { CompactionRow as Row } from "./CompactionRow";
@@ -109,7 +103,7 @@ function SectionBody(props: { section: SummarySection }): JSX.Element {
   const [overflows, setOverflows] = createSignal(false);
   let body: HTMLDivElement | undefined;
 
-  onMount(() => {
+  onSettled(() => {
     if (!body) return;
     const el = body;
     const measure = () => {
@@ -118,7 +112,7 @@ function SectionBody(props: { section: SummarySection }): JSX.Element {
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(el);
-    onCleanup(() => observer.disconnect());
+    return () => observer.disconnect();
   });
 
   const clamp = () => (props.section.key ? "max-h-20" : "max-h-28");

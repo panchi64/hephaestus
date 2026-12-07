@@ -1,14 +1,5 @@
-import {
-  For,
-  Match,
-  Show,
-  Switch,
-  createSignal,
-  onCleanup,
-  onMount,
-  untrack,
-  type JSX,
-} from "solid-js";
+import { For, Match, Show, Switch, createSignal, onSettled } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   Button,
   Chip,
@@ -92,8 +83,6 @@ export interface MessageItemProps {
 
 /** A single chat turn. A compaction entry is a full-width divider with no actions or bubble. */
 export function MessageItem(props: MessageItemProps): JSX.Element {
-  // Read once: a turn that loses its arrival class mid-animation would snap in.
-  const arriving = untrack(() => props.arriving ?? true);
   return (
     // Two nodes: the entry's animated opacity (`heph-message-in`) outranks the `dimmed`
     // utility while it runs, so the outer node owns the dim and the inner one the movement.
@@ -108,7 +97,12 @@ export function MessageItem(props: MessageItemProps): JSX.Element {
       )}
     >
       {/* Fires once per mounted turn, so a streaming turn never re-animates mid-delta. */}
-      <div class={arriving ? "heph-message-in" : undefined}>
+      {/* Class set once at creation: a turn that loses its arrival class mid-animation would snap in. */}
+      <div
+        ref={(el) => {
+          if (props.arriving ?? true) el.classList.add("heph-message-in");
+        }}
+      >
         <Switch
           fallback={
             <AssistantTurn
@@ -283,7 +277,7 @@ function UserText(props: { text: string; parts?: ContentPart[] }): JSX.Element {
   // Measured, not counted (wrapped lines take more rows than newlines), and re-measured on
   // resize: `Markdown` fills the node via `innerHTML` from its own effect, so nothing is
   // there to measure at mount. Also covers late font reflow and in-place edits.
-  onMount(() => {
+  onSettled(() => {
     if (!ref) return;
     const measure = () => {
       // Skipped while expanded: `clientHeight` grows to the content and would clear the
@@ -293,15 +287,14 @@ function UserText(props: { text: string; parts?: ContentPart[] }): JSX.Element {
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(ref);
-    onCleanup(() => ro.disconnect());
+    return () => ro.disconnect();
   });
 
   return (
     <div class="flex flex-col items-end gap-1 px-3.5 py-2.5">
       <div
         ref={ref}
-        class="relative w-full overflow-hidden"
-        classList={{ hidden: !props.text }}
+        class={["relative w-full overflow-hidden", { hidden: !props.text }]}
         style={{
           "max-height": expanded()
             ? undefined
@@ -322,7 +315,7 @@ function UserText(props: { text: string; parts?: ContentPart[] }): JSX.Element {
           variant="ghost"
           size="sm"
           onClick={() => setExpanded((v) => !v)}
-          aria-expanded={expanded()}
+          aria-expanded={expanded() ? "true" : "false"}
         >
           {expanded() ? "Show less" : "Show more"}
         </Button>
@@ -389,7 +382,7 @@ function UserTurn(props: {
             TURN_REVEAL_CLASS,
             "group-focus-within:opacity-100",
           )}
-          dateTime={m().createdAt}
+          datetime={m().createdAt}
         >
           {longTimestamp(m().createdAt)}
         </time>
@@ -628,7 +621,7 @@ function AssistantTurn(props: {
           title={longTimestamp(m().createdAt)}
         >
           <Text variant="micro" tone="dim">
-            <time dateTime={m().createdAt}>{longTimestamp(m().createdAt)}</time>
+            <time datetime={m().createdAt}>{longTimestamp(m().createdAt)}</time>
           </Text>
         </span>
       </div>

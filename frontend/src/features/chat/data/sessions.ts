@@ -3,7 +3,7 @@
  *
  * The chat room and the nav rail's RECENTS both render this list. A resource per surface
  * would double-fetch and, worse, drift: one would still be showing yesterday's activity
- * edge while the other had refetched. So the resource is a singleton under its own
+ * edge while the other had refetched. So the read is a singleton under its own
  * never-disposed root, and `refreshSessions()` is the one way anything asks for a re-read.
  *
  * Ordering lives here rather than in a component for the same reason the resource does:
@@ -12,17 +12,12 @@
  * it the moment a pin was toggled.
  */
 
-import {
-  createMemo,
-  createResource,
-  createRoot,
-  createSignal,
-  type Accessor,
-} from "solid-js";
+import { createMemo, createSignal, type Accessor } from "solid-js";
+import { createAppRoot } from "~/lib/appRoot";
 import { createArrivalTracker } from "../arrivals";
 import { api } from "~/lib/api";
 import { parseInstant } from "~/lib/format";
-import { settled } from "~/lib/resource";
+import { createSettled } from "~/lib/settled";
 import { readLS, writeLS } from "~/lib/storage";
 import type { ChatSummary } from "../model";
 import { toSummary } from "./summaries";
@@ -84,7 +79,7 @@ export function orderSessions(list: ChatSummary[]): ChatSummary[] {
 
 /* ── The list itself ──────────────────────────────────────────────────────── */
 
-let refetchSessions: (() => void) | undefined;
+const [sessionsRevision, setSessionsRevision] = createSignal(0);
 let sessionsAccessor: Accessor<ChatSummary[] | undefined> | undefined;
 
 async function fetchSessions(): Promise<ChatSummary[]> {
@@ -92,23 +87,22 @@ async function fetchSessions(): Promise<ChatSummary[]> {
   return rows.map(toSummary);
 }
 
-/** The app-wide conversation list — one shared resource read by both the chat
- *  room and the nav rail's RECENTS. A singleton (under its own never-disposed
- *  root, like `mainChat`) so the two surfaces can't double-fetch or drift, and so
- *  `refreshSessions()` after a turn updates the single list both render. */
+/** The app-wide conversation list — one shared read for both the chat room and the
+ *  nav rail's RECENTS. A singleton (under an app root, like `mainChat`) so the two
+ *  surfaces can't double-fetch or drift, and so
+ *  `refreshSessions()` after a turn updates the single list both render.
+ *
+ *  It never waits: `refreshSessions()` runs after every turn, and a read that
+ *  suspended would blank the page for each one. Before the first read it is
+ *  `undefined`, which is what the rail's loading arm is for. */
 export function useChatSessions(): Accessor<ChatSummary[] | undefined> {
   if (sessionsAccessor) return sessionsAccessor;
-  return (sessionsAccessor = createRoot(() => {
-    const [data, { refetch }] = createResource(fetchSessions);
-    refetchSessions = refetch;
-    // Read `settled`, not the resource itself. `refreshSessions()` runs after every
-    // turn and refetches in place; reading the resource under the app's
-    // fallback-less root <Suspense> would re-suspend it for the duration of each
-    // refetch, blanking the whole page for a frame. `settled` keeps the prior list
-    // on screen while the refetch is in flight, so a finishing stream no longer
-    // flickers the page — and before the first read it is `undefined` rather than a
-    // suspension, which is what the rail's loading arm is for.
-    return () => settled(data);
+  return (sessionsAccessor = createAppRoot(() => {
+    const list = createMemo(async () => {
+      sessionsRevision();
+      return fetchSessions();
+    });
+    return createSettled(list).value;
   }));
 }
 
@@ -116,12 +110,12 @@ let arrivalsAccessor: Accessor<ReadonlySet<string>> | undefined;
 
 /** The thread ids the latest read of the list added — what the rail traces in.
  *
- *  Beside the resource so a remounting rail cannot forget what it already showed, and
+ *  Beside the list so a remounting rail cannot forget what it already showed, and
  *  seeded by the first list that loads so the app's history never counts as arriving. */
 export function useSessionArrivals(): Accessor<ReadonlySet<string>> {
   if (arrivalsAccessor) return arrivalsAccessor;
   const sessions = useChatSessions();
-  return (arrivalsAccessor = createRoot(() => {
+  return (arrivalsAccessor = createAppRoot(() => {
     let track: ((ids: readonly string[]) => ReadonlySet<string>) | undefined;
     return createMemo<ReadonlySet<string>>(() => {
       const list = sessions();
@@ -136,5 +130,5 @@ export function useSessionArrivals(): Accessor<ReadonlySet<string>> {
 
 /** Re-read the conversation list (after a turn, rename, or delete). */
 export function refreshSessions(): void {
-  refetchSessions?.();
+  setSessionsRevision((n) => n + 1);
 }

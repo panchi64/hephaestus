@@ -1,4 +1,5 @@
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Button, Drawer, Field, Stack, StatusFlag, Text } from "~/ui";
 import { timestamp } from "~/lib/format";
 import { useSettingsRoute } from "~/app/settings-dialog/useSettingsRoute";

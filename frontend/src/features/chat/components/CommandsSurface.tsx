@@ -1,4 +1,5 @@
-import { For, Show, type JSX } from "solid-js";
+import { For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { EmptyState, StatusFlag, Text, type Status } from "~/ui";
 import { duration } from "~/lib/format";
 import type { HostCommand, HostCommandPhase } from "../model";

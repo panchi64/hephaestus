@@ -18,7 +18,7 @@
  * closed repeatedly ratcheting the panel wider each time.
  */
 
-import { createSignal, onCleanup } from "solid-js";
+import { createSignal } from "solid-js";
 import { readLS, writeLS } from "~/lib/storage";
 import { isPanelSpec, surfaceSpec, type SurfaceId } from "./surfaces";
 
@@ -55,16 +55,15 @@ const [panelBox, setPanelBox] = createSignal({ width: 0, height: 0 });
 
 export { panelBox };
 
-/** Publish the panel region's box and keep it current. Call from `onMount` with the
- *  element the panes are laid out in. */
-export function observePanelBox(el: HTMLElement): void {
-  const read = (): void => {
+/** Publish the panel region's box and keep it current, for the element the panes are
+ *  laid out in. Returns the disconnect. */
+export function observePanelBox(el: HTMLElement): () => void {
+  // The observer reports the first box as soon as it observes, so a ref may call this.
+  const observer = new ResizeObserver(() => {
     setPanelBox({ width: el.clientWidth, height: el.clientHeight });
-  };
-  read();
-  const observer = new ResizeObserver(read);
+  });
   observer.observe(el);
-  onCleanup(() => observer.disconnect());
+  return () => observer.disconnect();
 }
 
 /** The narrowest the panel may be while every open panel surface stays legible. A
@@ -114,13 +113,13 @@ export const clampWidth = (
 
 /** The stored *preference*, unclamped — clamping happens on read so a width set on a
  *  wide display isn't permanently trimmed by one narrow session. */
-const [storedWidth, setStoredWidth] = createSignal(
-  Number(readLS(WIDTH_KEY)) || WIDTH_DEFAULT,
-);
+let storedWidth = Number(readLS(WIDTH_KEY)) || WIDTH_DEFAULT;
+const [widthRevision, setWidthRevision] = createSignal(0);
 
 /** The panel's global (cross-thread) width, given what is open in it. */
 export function panelWidth(open: readonly SurfaceId[] = []): number {
-  return clampWidth(storedWidth(), open);
+  widthRevision();
+  return clampWidth(storedWidth, open);
 }
 
 export function setPanelWidth(
@@ -128,7 +127,8 @@ export function setPanelWidth(
   open: readonly SurfaceId[] = [],
 ): void {
   const clamped = clampWidth(w, open);
-  setStoredWidth(clamped);
+  storedWidth = clamped;
+  setWidthRevision((n) => n + 1);
   writeLS(WIDTH_KEY, String(clamped));
 }
 
@@ -136,7 +136,7 @@ export function setPanelWidth(
  *  Returns whether it moved — the caller need not care, but a test does. */
 export function widenFor(open: readonly SurfaceId[]): boolean {
   const want = restingWidthFor(open);
-  if (storedWidth() >= want) return false;
+  if (storedWidth >= want) return false;
   setPanelWidth(want, open);
   return true;
 }

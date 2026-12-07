@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { createMemo, createSignal, type Accessor } from "solid-js";
 import { api, isApiError } from "~/lib/api";
 import type { LocalServer } from "./model";
 
@@ -60,4 +60,9 @@ export async function fetchLocalServers(): Promise<LocalServer[]> {
       kind: m.kind,
     })),
   }));
+}
+
+/** A failed scan is an empty one: the operator can still point at a server by hand. */
+export function useLocalServers(): Accessor<LocalServer[]> {
+  return createMemo(() => fetchLocalServers().catch((): LocalServer[] => []));
 }

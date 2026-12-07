@@ -9,9 +9,10 @@
  * job is to ask again, not to guess what the answer became.
  */
 
-import { createResource, createSignal, type Resource } from "solid-js";
+import { createMemo, createSignal, type Accessor } from "solid-js";
 import { ensureUnlocked, withPrivateAccess } from "~/features/private";
 import { api } from "~/lib/api";
+import { createSettled, type Settled } from "~/lib/settled";
 import type { TaskItem } from "~/lib/stream";
 import {
   permissionLevel,
@@ -49,25 +50,31 @@ async function fetchSession(id: string): Promise<ChatSession> {
   };
 }
 
-/** Loads a session. A null id means a new, unsaved conversation — the resource
- *  doesn't fetch, so the screen renders an empty thread.
+/** Loads a session. A null id means a new, unsaved conversation — nothing is fetched
+ *  and the read is `undefined`, so the screen renders an empty thread.
  *
  *  `revision` re-reads the same thread when it changes. The main room does not need it —
  *  its transcript is fed by the run stream, and a re-read there would fight the stream —
  *  but a thread nobody is streaming has no other way to move: a sub-agent's transcript is
  *  read from outside its own run, and the panel's poll is what knows it has got further. */
 export function useChatSession(
-  id: () => string | null,
-  revision: () => unknown = () => null,
-): Resource<ChatSession> {
-  const [data] = createResource(
-    () => {
-      const value = id();
-      return value === null ? null : ([value, revision()] as const);
-    },
-    ([value]) => fetchSession(value),
-  );
-  return data;
+  id: Accessor<string | null>,
+  revision: Accessor<unknown> = () => null,
+): Accessor<ChatSession | undefined> {
+  return createMemo(() => {
+    const value = id();
+    revision();
+    return value === null ? undefined : fetchSession(value);
+  });
+}
+
+/** The session for the stream that mirrors it into the transcript; never waits, and keeps
+ *  the previous thread's value until the next one lands. */
+export function useChatSessionSettled(
+  id: Accessor<string | null>,
+  revision: Accessor<unknown> = () => null,
+): Settled<ChatSession | undefined> {
+  return createSettled(useChatSession(id, revision));
 }
 
 export async function renameConversation(

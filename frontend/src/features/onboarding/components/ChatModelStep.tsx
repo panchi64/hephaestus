@@ -1,5 +1,5 @@
-import { createEffect, createSignal, on, Show, type JSX } from "solid-js";
-import { settled } from "~/lib/resource";
+import { createEffect, createSignal, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { isApiError } from "~/lib/api";
 import { ChoiceList, Input, Text, toast, type ChoiceOption } from "~/ui";
 import {
@@ -36,8 +36,8 @@ export function ChatModelStep(props: {
   const [windowDraft, setWindowDraft] = createSignal("");
   const [busy, setBusy] = createSignal(false);
 
-  const endpoints = () => settled(a.endpoints) ?? [];
-  const main = () => settled(a.roles)?.main;
+  const endpoints = () => a.endpoints() ?? [];
+  const main = () => a.roles()?.main;
   const choices = (): ModelSelection[] =>
     chatChoices(modelGroups(), endpoints(), props.servers);
 
@@ -109,11 +109,12 @@ export function ChatModelStep(props: {
   // An unchosen chat model is chosen for the operator once the list is known; Talos says
   // so, and any row overrides it.
   createEffect(
-    on([choices, () => settled(a.roles)], ([list, roles]) => {
+    () => ({ list: choices(), roles: a.roles() }),
+    ({ list, roles }) => {
       if (busy() || !roles || roles.main?.implicit === false) return;
       const preferred = preferredChoice(list, endpoints(), props.servers);
       if (preferred) void pick(encodeModelValue(preferred));
-    }),
+    },
   );
 
   const needsWindow = (): boolean =>
@@ -173,7 +174,7 @@ export function ChatModelStep(props: {
             value={windowDraft()}
             onInput={(e) => setWindowDraft(e.currentTarget.value)}
             placeholder="32768"
-            inputMode="numeric"
+            inputmode="numeric"
             hint={sendBlockedReason() ?? undefined}
           />
         </form>

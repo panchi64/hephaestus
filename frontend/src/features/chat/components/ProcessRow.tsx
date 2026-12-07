@@ -3,13 +3,13 @@ import {
   children,
   createContext,
   createEffect,
+  createMemo,
   createSignal,
   useContext,
   type Accessor,
-  type JSX,
   type Setter,
 } from "solid-js";
-import { Dynamic } from "solid-js/web";
+import { Dynamic, type JSX } from "@solidjs/web";
 import { Icon, Text, cx, type IconName } from "~/ui";
 import type { Frame } from "../frames";
 import { useArrival } from "./arrival";
@@ -32,20 +32,25 @@ export interface AdoptedOpen {
  * the review row. Five copies of a rule is five chances for one of them to adopt
  * `undefined` and snap shut, or to stop adopting at all.
  *
- * `initial` is the card's own resting state, read once at creation: a failed tool call
- * opens itself so the reason is on screen, a host terminal shows its output, and
+ * `initial` is the card's own resting state, re-applied when it changes: a failed tool
+ * call opens itself so the reason is on screen, a host terminal shows its output, and
  * everything else rests closed.
  */
 export function createAdoptedOpen(
   props: { open?: boolean },
-  initial = false,
+  initial: () => boolean = () => false,
 ): AdoptedOpen {
-  const [open, setOpen] = createSignal(initial);
+  // Memoised so only a change in the resting state itself resets a local toggle.
+  const resting = createMemo(initial);
+  const [open, setOpen] = createSignal(() => resting());
   // `undefined` is "nobody is driving this" — the card keeps whatever it has, which is
   // what lets a local toggle survive between two expand-all presses.
-  createEffect(() => {
-    if (props.open !== undefined) setOpen(props.open);
-  });
+  createEffect(
+    () => props.open,
+    (driven) => {
+      if (driven !== undefined) setOpen(driven);
+    },
+  );
   return { open, setOpen, toggle: () => setOpen((v) => !v) };
 }
 
@@ -160,17 +165,16 @@ export function ProcessRow(props: {
         component={props.foldable === false ? "div" : "button"}
         ref={arrival.sweep}
         type={props.foldable === false ? undefined : "button"}
-        aria-expanded={props.foldable === false ? undefined : props.open}
-        onClick={
-          props.foldable === false
-            ? undefined
-            : (e: MouseEvent) => {
-                // A row nested inside its own clickable wrapper would otherwise
-                // toggle twice and appear inert.
-                e.stopPropagation();
-                props.onToggle();
-              }
+        aria-expanded={
+          props.foldable === false ? undefined : props.open ? "true" : "false"
         }
+        onClick={(e: MouseEvent) => {
+          if (props.foldable === false) return;
+          // A row nested inside its own clickable wrapper would otherwise
+          // toggle twice and appear inert.
+          e.stopPropagation();
+          props.onToggle();
+        }}
         class={cx(
           /* `py-1`: a 24px row, the composer's status-cell height. The geometry
              that meets this row — `Branch`'s elbow, `WorkLog`'s trunk stub — is

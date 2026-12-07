@@ -1,13 +1,16 @@
 import { useNavigate } from "@solidjs/router";
 import {
-  createResource,
+  createMemo,
   createSignal,
+  Errored,
+  Loading,
   Match,
-  onCleanup,
+  onSettled,
   Show,
   Switch,
-  type JSX,
 } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { createSettled } from "~/lib/settled";
 import { SandboxedFrame } from "~/features/chat/components/SandboxedFrame";
 import { chatDraftKey } from "~/features/chat/data";
 import { openWindowSession } from "~/features/plugins/windows";
@@ -62,19 +65,27 @@ export function PluginWindow(props: {
 }): JSX.Element {
   const navigate = useNavigate();
   const [reloadKey, setReloadKey] = createSignal(0);
-  // A string source: moving or resizing the window must not open a new session, which
-  // would reload its page.
-  const [session] = createResource(
-    () => `${props.win.key}#${reloadKey()}`,
-    () => openWindowSession(props.win.pluginId, props.win.window),
+  // Keyed by window and reload count: moving or resizing the window must not open a
+  // new session, which would reload its page.
+  const target = createMemo(
+    () => ({
+      key: `${props.win.key}#${reloadKey()}`,
+      pluginId: props.win.pluginId,
+      window: props.win.window,
+    }),
+    { equals: (a, b) => a.key === b.key },
   );
+  const session = createMemo(() =>
+    openWindowSession(target().pluginId, target().window),
+  );
+  const opened = createSettled(session);
   // While dragging, the frame would swallow the pointer; a shield over it keeps it here.
   const [dragging, setDragging] = createSignal(false);
   // Set when the page navigated its frame away from the window's own page.
   const [strayed, setStrayed] = createSignal(false);
   let disconnect: (() => void) | undefined;
   let bridgedSrc: string | undefined;
-  onCleanup(() => disconnect?.());
+  onSettled(() => () => disconnect?.());
 
   const close = (): void => windowActions.close(props.win.key);
   const focus = (): void => windowActions.focus(props.win.key);
@@ -88,7 +99,7 @@ export function PluginWindow(props: {
   };
 
   const onFrameLoad = (frame: HTMLIFrameElement): void => {
-    const current = session();
+    const current = opened.value();
     if (!current) return;
     disconnect?.();
     disconnect = undefined;
@@ -166,7 +177,27 @@ export function PluginWindow(props: {
         </div>
       </header>
       <div class="relative min-h-0 flex-1">
-        <Switch fallback={<LoadingText label="Opening" />}>
+        <Switch
+          fallback={
+            <Errored
+              fallback={
+                <Text variant="micro" tone="dim" class="p-3">
+                  This window could not be opened. The plugin may have been
+                  switched off or changed.
+                </Text>
+              }
+            >
+              <Loading fallback={<LoadingText label="Opening" />}>
+                <SandboxedFrame
+                  src={session().src}
+                  title={props.win.title}
+                  policy="plugin"
+                  onLoad={onFrameLoad}
+                />
+              </Loading>
+            </Errored>
+          }
+        >
           <Match when={strayed()}>
             <div class="flex flex-col items-start gap-2 p-3">
               <Text variant="micro" tone="dim">
@@ -176,22 +207,6 @@ export function PluginWindow(props: {
                 Reload
               </Button>
             </div>
-          </Match>
-          <Match when={session.error}>
-            <Text variant="micro" tone="dim" class="p-3">
-              This window could not be opened. The plugin may have been switched
-              off or changed.
-            </Text>
-          </Match>
-          <Match when={session()}>
-            {(current) => (
-              <SandboxedFrame
-                src={current().src}
-                title={props.win.title}
-                policy="plugin"
-                onLoad={onFrameLoad}
-              />
-            )}
           </Match>
         </Switch>
         <Show when={dragging()}>

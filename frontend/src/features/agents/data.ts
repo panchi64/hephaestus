@@ -1,6 +1,8 @@
-import { createResource, createSignal, type Resource } from "solid-js";
+import { query, revalidate } from "@solidjs/router";
+import { createMemo, type Accessor } from "solid-js";
 import { api, downloadContent, isApiError } from "~/lib/api";
 import { ALL_PROJECTS, getProjectScope } from "~/lib/api/projectScope";
+import { createSettled, type Settled } from "~/lib/settled";
 import type { DraftRow } from "~/features/library";
 import type {
   Agent,
@@ -77,25 +79,28 @@ export function agentsPath(projectId: string | undefined): string {
 
 /* ── List ─────────────────────────────────────────────────────────────────── */
 
-const [listTick, setListTick] = createSignal(0);
-
-async function fetchAgents(projectId: string | undefined): Promise<Agent[]> {
-  const rows = await api.get<AgentOut[]>(agentsPath(projectId));
+async function fetchAgents(project: string): Promise<Agent[]> {
+  const rows = await api.get<AgentOut[]>(agentsPath(project || undefined));
   return rows.map(toAgent);
 }
 
+const getAgents = query(fetchAgents, "agents:list");
+
 export function useAgents(
-  projectId: () => string | undefined = activeProjectId,
-): Resource<Agent[]> {
-  const [data] = createResource(
-    () => [projectId() ?? "", listTick()] as const,
-    ([project]) => fetchAgents(project || undefined),
-  );
-  return data;
+  projectId: Accessor<string | undefined> = activeProjectId,
+): Accessor<Agent[]> {
+  return createMemo(() => getAgents(projectId() ?? ""));
+}
+
+/** The listing for a control that is already on screen; never waits. */
+export function useAgentsSettled(
+  projectId: Accessor<string | undefined> = activeProjectId,
+): Settled<Agent[]> {
+  return createSettled(useAgents(projectId));
 }
 
 export function refreshAgents(): void {
-  setListTick((n) => n + 1);
+  revalidate(getAgents.key);
 }
 
 /* ── Classes ──────────────────────────────────────────────────────────────── */
@@ -125,14 +130,16 @@ function fetchAgentClasses(): Promise<AgentClasses> {
   return classesRequest;
 }
 
-export function useAgentClasses(): Resource<AgentClasses> {
-  const [data] = createResource(fetchAgentClasses);
-  return data;
+export function useAgentClasses(): Accessor<AgentClasses> {
+  return createMemo(() => fetchAgentClasses());
+}
+
+/** The class table for a dialog or form that is already on screen; never waits. */
+export function useAgentClassesSettled(): Settled<AgentClasses> {
+  return createSettled(useAgentClasses());
 }
 
 /* ── Detail ───────────────────────────────────────────────────────────────── */
-
-const [detailTick, setDetailTick] = createSignal(0);
 
 async function fetchAgent(id: string): Promise<Agent | undefined> {
   try {
@@ -145,13 +152,13 @@ async function fetchAgent(id: string): Promise<Agent | undefined> {
   }
 }
 
+const getAgent = query(fetchAgent, "agents:detail");
+
 /** Single agent for the editor. Resolves `undefined` for an unknown id. */
-export function useAgentDetail(id: () => string): Resource<Agent | undefined> {
-  const [data] = createResource(
-    () => [id(), detailTick()] as const,
-    ([agentId]) => fetchAgent(agentId),
-  );
-  return data;
+export function useAgentDetail(
+  id: Accessor<string>,
+): Accessor<Agent | undefined> {
+  return createMemo(() => getAgent(id()));
 }
 
 /** Refetches the open agent after a change made outside this module. */
@@ -160,8 +167,7 @@ export function refreshAgentDetail(): void {
 }
 
 function refreshAll(): void {
-  setListTick((n) => n + 1);
-  setDetailTick((n) => n + 1);
+  revalidate([getAgents.key, getAgent.key]);
 }
 
 /* ── Mutations ────────────────────────────────────────────────────────────── */
@@ -259,15 +265,18 @@ export async function exportAgent(id: string, name: string): Promise<void> {
 
 /* ── Drafts Talos wrote (~/drafts/agents) ─────────────────────────────────── */
 
-const [draftTick, setDraftTick] = createSignal(0);
-
 async function fetchDrafts(): Promise<DraftRow[]> {
   return api.get<DraftRow[]>("/agents/drafts");
 }
 
-export function useAgentDrafts(): Resource<DraftRow[]> {
-  const [data] = createResource(draftTick, fetchDrafts);
-  return data;
+const getAgentDrafts = query(fetchDrafts, "agents:drafts");
+
+function refreshDrafts(): void {
+  revalidate(getAgentDrafts.key);
+}
+
+export function useAgentDrafts(): Accessor<DraftRow[]> {
+  return createMemo(() => getAgentDrafts());
 }
 
 /** Publish what Talos drafted; it replaces a stored agent of the same name. */
@@ -279,14 +288,14 @@ export async function publishAgentDraft(
     `/agents/drafts/${encodeURIComponent(name)}/publish`,
     { digest },
   );
-  setDraftTick((n) => n + 1);
+  refreshDrafts();
   refreshAll();
   return toAgent(dto);
 }
 
 export async function discardAgentDraft(name: string): Promise<void> {
   await api.del(`/agents/drafts/${encodeURIComponent(name)}`);
-  setDraftTick((n) => n + 1);
+  refreshDrafts();
 }
 
 /* ── Errors ───────────────────────────────────────────────────────────────── */

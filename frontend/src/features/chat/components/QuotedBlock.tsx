@@ -1,4 +1,4 @@
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Stack, Text } from "~/ui";
 
 /** Text that came from outside the workspace, set behind a hairline under a line saying

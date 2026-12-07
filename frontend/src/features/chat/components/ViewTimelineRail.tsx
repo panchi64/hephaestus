@@ -1,4 +1,5 @@
-import { For, Show, createEffect, on, type JSX } from "solid-js";
+import { For, Show, createEffect } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Icon, Text, cx } from "~/ui";
 import type { ViewItem } from "../viewport/viewItems";
 import {
@@ -26,13 +27,11 @@ export function ViewTimelineRail(props: {
   // Keep the active cell in view whenever the followed/pinned item changes —
   // including when a new version arrives while following latest.
   createEffect(
-    on(
-      () => props.selectedKey,
-      (key) => {
-        if (!key) return;
-        cellRefs.get(key)?.scrollIntoView({ block: "nearest" });
-      },
-    ),
+    () => props.selectedKey,
+    (key) => {
+      if (!key) return;
+      cellRefs.get(key)?.scrollIntoView({ block: "nearest" });
+    },
   );
 
   return (
@@ -54,7 +53,7 @@ export function ViewTimelineRail(props: {
                 ref={(el) => cellRefs.set(item.key, el)}
                 onClick={() => props.onSelect(item.key)}
                 role="option"
-                aria-selected={active()}
+                aria-selected={active() ? "true" : "false"}
                 class={cx(
                   "flex shrink-0 flex-col items-start gap-0.5 border-r border-line px-3 py-1.5 text-left transition-colors",
                   active() ? "bg-raised" : "hover:bg-raised",

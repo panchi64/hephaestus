@@ -1,16 +1,18 @@
-import { createSignal, For, Show, type JSX } from "solid-js";
-import { settled } from "~/lib/resource";
+import { createSignal, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { createSettled } from "~/lib/settled";
 import { date, relativeTime } from "~/lib/format";
 import {
   Button,
   Checkbox,
-  confirm,
+  confirmThen,
   copyToClipboard,
   EmptyState,
   Input,
   LoadingText,
   Modal,
   Panel,
+  Resource,
   Row,
   Stack,
   StatusFlag,
@@ -35,7 +37,7 @@ import type { AccessToken, IssuedAccessToken } from "../model";
  *  something unrecoverable, and it says so. */
 export function AccessTokensScreen(): JSX.Element {
   const tokens = useAccessTokens();
-  const scopes = useTokenScopes();
+  const scopes = createSettled(useTokenScopes());
 
   const [issuing, setIssuing] = createSignal(false);
   const [label, setLabel] = createSignal("");
@@ -73,28 +75,21 @@ export function AccessTokensScreen(): JSX.Element {
     if (issued) copyToClipboard(issued.token, "Token");
   };
 
-  const revoke = async (token: AccessToken) => {
-    if (
-      !(await confirm({
-        title: `Revoke "${token.label}"?`,
-        detail:
-          "Any client still presenting this token is refused from its next request. Revoking cannot be undone — issue a new token instead.",
-        confirmLabel: "Revoke",
-        tone: "alert",
-      }))
-    )
-      return;
-    try {
-      await revokeAccessToken(token.id);
-      toast.success(`${token.label} revoked`);
-    } catch {
-      toast.error("Unable to revoke the token.");
-    }
-  };
+  const revoke = (token: AccessToken) =>
+    confirmThen({
+      title: `Revoke "${token.label}"?`,
+      detail:
+        "Any client still presenting this token is refused from its next request. Revoking cannot be undone — issue a new token instead.",
+      confirmLabel: "Revoke",
+      tone: "alert",
+      run: () => revokeAccessToken(token.id),
+      success: `${token.label} revoked`,
+      failure: "Unable to revoke the token.",
+    });
 
   /** The scope's declared label, falling back to its id if the catalog is still loading. */
   const scopeLabel = (id: string) =>
-    settled(scopes)?.find((scope) => scope.id === id)?.label ?? id;
+    scopes.value()?.find((scope) => scope.id === id)?.label ?? id;
 
   return (
     <Stack gap={6}>
@@ -108,25 +103,24 @@ export function AccessTokensScreen(): JSX.Element {
       />
 
       <Panel label="Issued tokens" flush>
-        <Show
-          when={settled(tokens)}
-          fallback={
+        <Resource
+          data={tokens}
+          loading={
             <div class="p-3">
               <LoadingText />
             </div>
           }
+          isEmpty={(rows) => rows.length === 0}
+          empty={
+            <EmptyState
+              message="No tokens issued"
+              hint="Issue one to let a script, CLI, or automation reach this API without your password."
+              icon="key"
+            />
+          }
         >
-          <Show
-            when={(settled(tokens) ?? []).length > 0}
-            fallback={
-              <EmptyState
-                message="No tokens issued"
-                hint="Issue one to let a script, CLI, or automation reach this API without your password."
-                icon="key"
-              />
-            }
-          >
-            <For each={settled(tokens) ?? []}>
+          {(rows) => (
+            <For each={rows()}>
               {(token) => (
                 <Row align="center" justify="between" gap={3} class="px-3 py-3">
                   <Stack gap={1} class="min-w-0">
@@ -167,8 +161,8 @@ export function AccessTokensScreen(): JSX.Element {
                 </Row>
               )}
             </For>
-          </Show>
-        </Show>
+          )}
+        </Resource>
       </Panel>
 
       <Modal
@@ -194,21 +188,23 @@ export function AccessTokensScreen(): JSX.Element {
               scopes is refused — including issuing tokens, the vault, backups,
               and the host shell, which no token can ever reach.
             </Text>
-            <Show when={settled(scopes)} fallback={<LoadingText />}>
-              <For each={settled(scopes) ?? []}>
-                {(scope) => (
-                  <Stack gap={0}>
-                    <Checkbox
-                      label={scope.label}
-                      checked={isChosen(scope.id)}
-                      onChange={() => toggleScope(scope.id)}
-                    />
-                    <Text variant="caption" tone="dim" class="pl-6">
-                      {scope.description}
-                    </Text>
-                  </Stack>
-                )}
-              </For>
+            <Show when={scopes.value()} fallback={<LoadingText />}>
+              {(list) => (
+                <For each={list()}>
+                  {(scope) => (
+                    <Stack gap={0}>
+                      <Checkbox
+                        label={scope.label}
+                        checked={isChosen(scope.id)}
+                        onChange={() => toggleScope(scope.id)}
+                      />
+                      <Text variant="caption" tone="dim" class="pl-6">
+                        {scope.description}
+                      </Text>
+                    </Stack>
+                  )}
+                </For>
+              )}
             </Show>
           </Stack>
           <div class="flex justify-end gap-2">

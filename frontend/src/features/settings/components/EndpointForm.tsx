@@ -1,4 +1,5 @@
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { DEFAULT_EFFORT, effortOptions } from "~/lib/effort";
 import {
   Disclosure,
@@ -123,7 +124,7 @@ export function EndpointForm(props: EndpointFormProps): JSX.Element {
           props.onChange("maxConcurrentRuns", e.currentTarget.value)
         }
         placeholder="auto"
-        inputMode="numeric"
+        inputmode="numeric"
         hint="How many runs may use this endpoint at once; others wait in line. Empty uses the server's slot count when it reports one, otherwise no limit."
       />
       <Row gap={4} align="center" justify="between">

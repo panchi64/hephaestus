@@ -1,4 +1,5 @@
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Chip, Combobox, Panel, Row, Stack, Text } from "~/ui";
 import { num } from "~/lib/format";
 import type { ModelEndpoint } from "~/lib/stores/models";

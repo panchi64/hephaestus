@@ -1,4 +1,5 @@
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Collapse, Text } from "~/ui";
 import { INJECTION_ICON } from "../contextLabels";
 import {

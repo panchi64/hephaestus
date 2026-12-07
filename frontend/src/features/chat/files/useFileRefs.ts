@@ -15,7 +15,7 @@ import type {
   ComposerMenuItem,
   ComposerTrigger,
 } from "~/ui";
-import { settled } from "~/lib/resource";
+import { createSettled } from "~/lib/settled";
 import { useProjectFiles } from "./data";
 
 export interface ComposerFileRefs {
@@ -77,16 +77,14 @@ export function createComposerFileRefs(
 ): ComposerFileRefs {
   const [query, setQuery] = createSignal<string | null>(null);
   const [staged, setStaged] = createSignal<string[]>([]);
-  const files = useProjectFiles(projectId, conversationId, query);
+  const files = createSettled(
+    useProjectFiles(projectId, conversationId, query),
+  ).value;
 
   const groups = (): ComposerMenuGroup[] => {
-    // `settled`, not a bare `.latest`: the menu opens on a keystroke and must not suspend
-    // the room behind it while the listing is in flight. `latest` alone is not that read —
-    // on an *unresolved* resource it calls through, which inside this tracked scope
-    // registers with the nearest `Suspense` and takes the panel off screen rather than
-    // rendering it. `settled` guards on `state` first, so a fetch in flight reads
-    // `undefined` and the menu simply stays shut until the rows arrive.
-    const listing = settled(files);
+    // `files` never waits: the menu opens on a keystroke and must not hold the room
+    // behind it, so it stays shut until the first rows arrive.
+    const listing = files();
     if (query() === null || !listing || listing.entries.length === 0) return [];
     return [
       {
@@ -114,7 +112,7 @@ export function createComposerFileRefs(
       setQuery(token?.trigger === "@" ? token.query : null);
     },
     onPick: (item) => {
-      const path = pickedPath(settled(files)?.entries ?? [], item.id);
+      const path = pickedPath(files()?.entries ?? [], item.id);
       if (!path) return undefined;
       setStaged((current) =>
         current.includes(path) ? current : [...current, path],

@@ -1,9 +1,10 @@
-import { onCleanup, For, Show, type JSX } from "solid-js";
-import { settled } from "~/lib/resource";
+import { For } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { usePoll } from "~/lib/usePoll";
 import {
   Button,
-  LoadingText,
   Panel,
+  Resource,
   Row,
   Stack,
   StatusFlag,
@@ -13,6 +14,7 @@ import {
 } from "~/ui";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
 import {
+  refreshDiscordLinks,
   refreshDiscordStatus,
   saveDiscordConfig,
   unlinkDiscordChat,
@@ -42,8 +44,7 @@ function connectionFlag(status: DiscordStatus): JSX.Element {
 export function DiscordSection(props: PluginSettingsProps): JSX.Element {
   const status = useDiscordStatus();
   const links = useDiscordLinks();
-  const poll = setInterval(refreshDiscordStatus, STATUS_POLL_MS);
-  onCleanup(() => clearInterval(poll));
+  usePoll(refreshDiscordStatus, STATUS_POLL_MS);
 
   const save = async (config: DiscordConfig) => {
     try {
@@ -65,7 +66,7 @@ export function DiscordSection(props: PluginSettingsProps): JSX.Element {
     <Stack gap={6}>
       <SettingsPageHeader section="discord" />
 
-      <Show when={settled(status)} fallback={<LoadingText />}>
+      <Resource data={status} onRetry={refreshDiscordStatus}>
         {(current) => (
           <>
             <Panel label="Connection">
@@ -130,28 +131,23 @@ export function DiscordSection(props: PluginSettingsProps): JSX.Element {
             </Panel>
           </>
         )}
-      </Show>
+      </Resource>
 
       <Panel label="Linked chats" flush>
-        <Show
-          when={settled(links)}
-          fallback={
+        <Resource
+          data={links}
+          onRetry={refreshDiscordLinks}
+          isEmpty={(rows) => rows.length === 0}
+          empty={
             <div class="p-3">
-              <LoadingText />
+              <Text variant="caption" tone="dim">
+                No chats are linked yet. Message the bot to start one.
+              </Text>
             </div>
           }
         >
           {(rows) => (
-            <For
-              each={rows()}
-              fallback={
-                <div class="p-3">
-                  <Text variant="caption" tone="dim">
-                    No chats are linked yet. Message the bot to start one.
-                  </Text>
-                </div>
-              }
-            >
+            <For each={rows()}>
               {(link) => (
                 <Row align="center" justify="between" gap={3} class="px-3 py-2">
                   <Text variant="label" tone="bright">
@@ -168,7 +164,7 @@ export function DiscordSection(props: PluginSettingsProps): JSX.Element {
               )}
             </For>
           )}
-        </Show>
+        </Resource>
       </Panel>
     </Stack>
   );

@@ -2,14 +2,12 @@ import {
   Show,
   createEffect,
   createMemo,
-  createResource,
   createSignal,
-  on,
   onCleanup,
-  onMount,
-  untrack,
-  type JSX,
+  onFlush,
+  onSettled,
 } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   Composer,
   StatusBar,
@@ -24,6 +22,7 @@ import {
   chatDraftKey,
   consumePendingDraft,
   consumeRequestedSession,
+  entryIntentRevision,
   entrySessionId,
   fetchOwnCallsign,
   mainChat,
@@ -45,8 +44,8 @@ import {
 } from "~/lib/stores/stagedProject";
 import { createComposerAttachments } from "~/features/uploads/data";
 import { setStagedPrivate, stagedPrivate } from "~/features/private";
-import { useProjects } from "~/lib/stores/projects";
-import { settled } from "~/lib/resource";
+import { projectsListing } from "~/lib/stores/projects";
+import { createSettled } from "~/lib/settled";
 import { directoryLabel } from "../addDirectory";
 import { ChatRoomHeader } from "../components/ChatRoomHeader";
 import { ChatViewportMounts } from "../components/ChatViewportMounts";
@@ -64,7 +63,7 @@ import { EffortControl } from "../components/EffortControl";
 import { PermissionControl } from "../components/PermissionControl";
 import { AgentControl } from "../components/AgentControl";
 import { ProjectControl } from "../components/ProjectControl";
-import { useAgents } from "~/features/agents/data";
+import { useAgentsSettled } from "~/features/agents/data";
 import { agentDisplayName, threadAgentName } from "~/features/agents/model";
 import { ThreadRecap } from "../components/ThreadRecap";
 import { TranscriptView } from "../components/TranscriptView";
@@ -119,7 +118,6 @@ export function ChatRoomScreen(): JSX.Element {
     agentChoice,
     setAgentChoice,
   } = mainChat();
-  const projects = useProjects();
 
   /** The project a staged thread would be scoped to; undefined once saved. Shared by the
    *  header subtitle and the composer picker.
@@ -130,7 +128,7 @@ export function ChatRoomScreen(): JSX.Element {
     if (openId() !== null) return undefined;
     const id = stagedProjectId();
     return id
-      ? settled(projects)?.projects.find((p) => p.id === id)
+      ? projectsListing()?.projects.find((p) => p.id === id)
       : undefined;
   });
 
@@ -164,39 +162,46 @@ export function ChatRoomScreen(): JSX.Element {
   };
 
   // Resolve the entry intent: new-from-overview › open-specific › recency.
-  createEffect(() => {
-    // Launchpad intents apply on every entry, even after the one-time warm resume below.
-    const draft = consumePendingDraft();
-    if (draft) {
-      // An empty draft (discovery unresolved on the overview) must not clobber the sticky selection.
-      if (draft.model) void setSelectedModel(draft.model);
-      // Applied before the thread is created so the first turn runs at this level.
-      if (draft.permissionLevel) setPermission(draft.permissionLevel);
-      setCurrentId(null);
-      queueMicrotask(
-        () =>
-          void stream.send(draft.text, draft.attachmentIds, {
-            // Without it the literal `/reviewer …` would be sent with nothing marking the token as a command.
-            command: draft.command ?? null,
-          }),
-      );
+  createEffect(
+    () => ({
+      list: sessions(),
+      warm: warmResolved(),
+      intent: entryIntentRevision(),
+      current: currentId(),
+    }),
+    ({ list, warm, current }) => {
+      // Launchpad intents apply on every entry, even after the one-time warm resume below.
+      const draft = consumePendingDraft();
+      if (draft) {
+        // An empty draft (discovery unresolved on the overview) must not clobber the sticky selection.
+        if (draft.model) void setSelectedModel(draft.model);
+        // Applied before the thread is created so the first turn runs at this level.
+        if (draft.permissionLevel) setPermission(draft.permissionLevel);
+        setCurrentId(null);
+        queueMicrotask(
+          () =>
+            void stream.send(draft.text, draft.attachmentIds, {
+              // Without it the literal `/reviewer …` would be sent with nothing marking the token as a command.
+              command: draft.command ?? null,
+            }),
+        );
+        markWarmResolved();
+        return;
+      }
+      const requested = consumeRequestedSession();
+      if (requested) {
+        setCurrentId(requested);
+        markWarmResolved();
+        return;
+      }
+      // Once per session: room state persists across navigation, so a remount must not
+      // move the operator off the thread (or fresh composer) they left open.
+      if (warm) return;
+      if (!list) return;
+      if (current === null) setCurrentId(entrySessionId(list));
       markWarmResolved();
-      return;
-    }
-    const requested = consumeRequestedSession();
-    if (requested) {
-      setCurrentId(requested);
-      markWarmResolved();
-      return;
-    }
-    // Once per session: room state persists across navigation, so a remount must not
-    // move the operator off the thread (or fresh composer) they left open.
-    if (warmResolved()) return;
-    const list = sessions();
-    if (!list) return;
-    if (untrack(currentId) === null) setCurrentId(entrySessionId(list));
-    markWarmResolved();
-  });
+    },
+  );
 
   /** The staged project as the header names it; none for a saved thread (its branch chip covers that). */
   const workspaceHint = (): string | undefined => {
@@ -259,7 +264,7 @@ export function ChatRoomScreen(): JSX.Element {
     if (!(await sendTurn(correction, []))) stream.stashDraft(correction);
   };
 
-  onMount(() => {
+  onSettled(() => {
     // The sessions list is a singleton not refetched per mount; catch out-of-band changes.
     refreshSessions();
   });
@@ -280,16 +285,22 @@ export function ChatRoomScreen(): JSX.Element {
   );
 
   const browser = createBrowserState(currentId, browserOpenedSeq);
-  const [ownCallsign] = createResource(
-    () => {
+  // Tagged with its thread, so a slow or failed read never names another thread's agent.
+  const callsignRead = createSettled(
+    createMemo(async () => {
       const id = currentId();
       const parentId = currentSummary()?.parentId;
-      return id && parentId ? ([id, parentId] as const) : undefined;
-    },
-    ([id, parentId]) => fetchOwnCallsign(id, parentId),
+      if (!id || !parentId) return undefined;
+      const name = await fetchOwnCallsign(id, parentId).catch(() => undefined);
+      return { id, name };
+    }),
   );
+  const ownCallsign = (): string | undefined => {
+    const read = callsignRead.value();
+    return read?.id === currentId() ? read.name : undefined;
+  };
   const speaker = (): string =>
-    (currentSummary()?.parentId ? settled(ownCallsign) : undefined) ??
+    (currentSummary()?.parentId ? ownCallsign() : undefined) ??
     agentDisplayName(threadAgentName(currentSummary()?.agentName));
   const viewport = useChatViewport(currentId, {
     ...stream,
@@ -318,10 +329,12 @@ export function ChatRoomScreen(): JSX.Element {
     openId() === null ? stagedPrivate() : (currentSummary()?.private ?? false),
   );
   createEffect(
-    on(currentId, (id, prev) => {
-      if (isNamedInPlace(id, prev, stream.conversationId())) return;
+    () => ({ id: currentId(), bound: stream.conversationId() }),
+    ({ id, bound }, prev) => {
+      if (prev && id === prev.id) return;
+      if (isNamedInPlace(id, prev?.id, bound)) return;
       attachments.clear();
-    }),
+    },
   );
 
   const rename = createRenameConversation({
@@ -345,7 +358,7 @@ export function ChatRoomScreen(): JSX.Element {
   const savedProjectLabel = (): string | undefined => {
     const summary = currentSummary();
     if (!summary?.projectId) return undefined;
-    const project = settled(projects)?.projects.find(
+    const project = projectsListing()?.projects.find(
       (p) => p.id === summary.projectId,
     );
     return project ? directoryLabel(project) : summary.workspace;
@@ -358,7 +371,7 @@ export function ChatRoomScreen(): JSX.Element {
     null;
 
   // Every `/` action reuses a relay this room already owns. `fork` takes the newest turn.
-  const agents = useAgents(() => composerProjectId() ?? undefined);
+  const agents = useAgentsSettled(() => composerProjectId() ?? undefined).value;
   const agentValue = (): string =>
     agentChoice() ?? threadAgentName(currentSummary()?.agentName);
 
@@ -426,28 +439,38 @@ export function ChatRoomScreen(): JSX.Element {
     stash: stream.stashDraft,
   });
   // Leaving the thread releases the hold, or its run would stall on a message nobody edits.
-  createEffect(on(currentId, () => recall.cancel(), { defer: true }));
+  // The cancel runs after the flush: it reads the edit and the inbox as they are then.
+  createEffect(
+    () => currentId(),
+    () => {
+      onFlush(recall.cancel);
+    },
+    { defer: true },
+  );
   // A park releases it too: the dock replaces the composer and has its own editor, so a
   // second invisible hold would stall the run.
   createEffect(
-    on(
-      () => Boolean(stream.park()),
-      (parked) => parked && recall.cancel(),
-    ),
+    () => Boolean(stream.park()),
+    (parked) => {
+      if (parked) onFlush(recall.cancel);
+    },
   );
 
   // The dock opens from the count chip, and on its own when a Stop leaves the inbox waiting.
   const inbox = stream.inbox;
   const [dockOpen, setDockOpen] = createSignal(false);
   createEffect(
-    on(
-      () => inbox().waiting,
-      (waiting) => waiting && setDockOpen(true),
-    ),
+    () => inbox().waiting,
+    (waiting) => {
+      if (waiting) setDockOpen(true);
+    },
   );
-  createEffect(() => {
-    if (inbox().items.length === 0) setDockOpen(false);
-  });
+  createEffect(
+    () => inbox().items.length === 0,
+    (empty) => {
+      if (empty) setDockOpen(false);
+    },
+  );
   const dockVisible = () => dockOpen() && inbox().items.length > 0;
   const inboxActions = {
     onEdit: (id: string, text: string) => void stream.editQueued(id, text),
@@ -487,16 +510,15 @@ export function ChatRoomScreen(): JSX.Element {
   /** Height of the title block over the transcript. Measured because it grows with the
    *  workspace hint and the recap. */
   const [overlayHeight, setOverlayHeight] = createSignal(0);
-  const measureOverlay = (el: HTMLElement) => {
-    const observer = new ResizeObserver(() =>
-      setOverlayHeight(el.offsetHeight),
-    );
-    observer.observe(el);
-    onCleanup(() => observer.disconnect());
-  };
+  const overlayObserver = new ResizeObserver((entries) => {
+    for (const { target } of entries)
+      if (target instanceof HTMLElement) setOverlayHeight(target.offsetHeight);
+  });
+  onCleanup(() => overlayObserver.disconnect());
+  const measureOverlay = (el: HTMLElement) => overlayObserver.observe(el);
 
   return (
-    <AllowHostContext.Provider value={allowHost}>
+    <AllowHostContext value={allowHost}>
       <div ref={viewport.rowRef} class="flex h-full min-h-0">
         <section class="flex min-h-full min-w-0 flex-1 flex-col">
           {/* The title block overlays the transcript, which fades out under it through
@@ -686,7 +708,7 @@ export function ChatRoomScreen(): JSX.Element {
                         enabled={effectiveUsesEffort()}
                       />
                       <AgentControl
-                        agents={settled(agents) ?? []}
+                        agents={agents() ?? []}
                         value={agentValue()}
                         onChange={setAgentChoice}
                       />
@@ -701,7 +723,7 @@ export function ChatRoomScreen(): JSX.Element {
                         }
                       >
                         <ProjectControl
-                          projects={settled(projects)?.projects ?? []}
+                          projects={projectsListing()?.projects ?? []}
                           value={stagedProjectId()}
                           onChange={setStagedProjectId}
                         />
@@ -737,6 +759,6 @@ export function ChatRoomScreen(): JSX.Element {
 
         {rename.element}
       </div>
-    </AllowHostContext.Provider>
+    </AllowHostContext>
   );
 }

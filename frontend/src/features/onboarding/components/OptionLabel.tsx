@@ -1,4 +1,4 @@
-import { type JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Text } from "~/ui";
 
 /** A choice row's label with its reason under it: what the option is, then why you'd

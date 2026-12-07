@@ -1,4 +1,5 @@
-import { createResource, createSignal, type Resource } from "solid-js";
+import { query, revalidate } from "@solidjs/router";
+import { createMemo, type Accessor } from "solid-js";
 import { api, isApiError } from "~/lib/api";
 import type { Workflow } from "./model";
 
@@ -32,24 +33,23 @@ function toWorkflow(dto: WorkflowOut): Workflow {
 
 /* ── List (the seam) ──────────────────────────────────────────────────────── */
 
-const [listTick, setListTick] = createSignal(0);
-
 async function fetchWorkflows(): Promise<Workflow[]> {
   const rows = await api.get<WorkflowOut[]>("/commands/workflows");
   return rows.map(toWorkflow);
 }
 
+const getWorkflows = query(fetchWorkflows, "workflows");
+
 /** Every saved workflow, disabled ones included — this is the editor's list, not the
  *  composer's menu. The menu is a different read entirely (`GET /commands`), because it
  *  is a *merge* of five sources and the backend decides what it contains. */
-export function useWorkflows(): Resource<Workflow[]> {
-  const [data] = createResource(listTick, fetchWorkflows);
-  return data;
+export function useWorkflows(): Accessor<Workflow[]> {
+  return createMemo(() => getWorkflows());
 }
 
 /** Invalidate the list after a mutation. */
 export function refreshWorkflows(): void {
-  setListTick((n) => n + 1);
+  revalidate(getWorkflows.key);
 }
 
 /* ── Mutations ────────────────────────────────────────────────────────────── */

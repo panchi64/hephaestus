@@ -1,68 +1,45 @@
-import { createEffect, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   Button,
-  confirm,
+  confirmThen,
   LoadingText,
   Panel,
   Stack,
   StatusFlag,
-  toast,
 } from "~/ui";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
 import { SettingRow } from "./SettingRow";
-import {
-  forgetBrowserProfile,
-  refreshVmState,
-  resetVm,
-  useVmState,
-} from "../data";
-import { vmNeedsPolling, vmStateLabel, vmStateTone } from "../vmDto";
+import { forgetBrowserProfile, resetVm, useVmState } from "../data";
+import { vmStateLabel, vmStateTone } from "../vmDto";
 
-const POLL_MS = 3_000;
-
-/* The backend owns the VM's lifecycle, so this is a live read: one fetch on open, then
-   a poll only while the VM is starting. */
+/* The backend owns the VM's lifecycle, so this is a live read; the hook fetches on open
+   and polls while the VM is starting. */
 export function PlatformVmSection(): JSX.Element {
   const vm = useVmState();
-  onMount(() => void refreshVmState());
-  createEffect(() => {
-    if (!vmNeedsPolling(vm()?.state)) return;
-    const id = setInterval(() => void refreshVmState(), POLL_MS);
-    onCleanup(() => clearInterval(id));
-  });
 
-  const reset = async (): Promise<void> => {
-    const ok = await confirm({
+  const reset = (): Promise<boolean> =>
+    confirmThen({
       title: "Reset the VMs?",
       detail:
         "Restarts the services VM and deletes every conversation's VM. Running commands are interrupted; files stay on the host.",
       confirmLabel: "Reset VM",
       tone: "alert",
+      run: resetVm,
+      failure: "Couldn't reset the VM.",
     });
-    if (!ok) return;
-    try {
-      await resetVm();
-    } catch {
-      toast.error("Couldn't reset the VM.");
-    }
-  };
 
-  const forgetLogins = async (): Promise<void> => {
-    const ok = await confirm({
+  const forgetLogins = (): Promise<boolean> =>
+    confirmThen({
       title: "Log the agent's browser out of every site?",
       detail:
         "Every conversation's browser closes and the shared logins are deleted. You will need to log in again.",
       confirmLabel: "Log out everywhere",
       tone: "alert",
+      run: forgetBrowserProfile,
+      success: "The agent's browser is logged out of every site.",
+      failure: "Couldn't clear the browser's logins.",
     });
-    if (!ok) return;
-    try {
-      await forgetBrowserProfile();
-      toast.success("The agent's browser is logged out of every site.");
-    } catch {
-      toast.error("Couldn't clear the browser's logins.");
-    }
-  };
 
   return (
     <Stack gap={6}>

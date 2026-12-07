@@ -1,4 +1,5 @@
-import { createSignal, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   Button,
   InstrumentBand,
@@ -9,8 +10,13 @@ import {
 } from "~/ui";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
 import { timestamp } from "~/lib/format";
-import { settled } from "~/lib/resource";
-import { useRuntime, useServiceHealth } from "../data";
+import { createSettled } from "~/lib/settled";
+import {
+  refreshRuntime,
+  refreshServiceHealth,
+  useRuntime,
+  useServiceHealth,
+} from "../data";
 import type { ServiceHealth } from "../model";
 import { RuntimeCard } from "../components/RuntimeCard";
 import { ServiceGrid } from "../components/ServiceGrid";
@@ -30,22 +36,33 @@ const overallTone: Record<OverallHealth, TextTone> = {
 export function HealthScreen(): JSX.Element {
   const services = useServiceHealth();
   const runtime = useRuntime();
+  const settledServices = createSettled(services);
+  const settledRuntime = createSettled(runtime);
   const [checkedAt, setCheckedAt] = createSignal(new Date().toISOString());
   const [refreshing, setRefreshing] = createSignal(false);
   const [drawerSvc, setDrawerSvc] = createSignal<ServiceHealth | null>(null);
 
-  async function refresh() {
-    if (refreshing()) return;
+  // Revalidation returns nothing to await, so "Checking…" ends once both reads have
+  // landed again since the click, whether they succeeded or failed.
+  let from: [number, number] | undefined;
+  function refresh() {
+    if (from) return;
+    from = [settledServices.landed(), settledRuntime.landed()];
     setRefreshing(true);
-    try {
-      await Promise.all([services.refetch(), runtime.refetch()]);
-      setCheckedAt(new Date().toISOString());
-    } finally {
-      setRefreshing(false);
-    }
+    refreshServiceHealth();
+    refreshRuntime();
   }
+  createEffect(
+    () => [settledServices.landed(), settledRuntime.landed()] as const,
+    ([services, runtime]) => {
+      if (!from || services <= from[0] || runtime <= from[1]) return;
+      from = undefined;
+      setRefreshing(false);
+      setCheckedAt(new Date().toISOString());
+    },
+  );
 
-  const rows = () => settled(services.data) ?? [];
+  const rows = () => settledServices.value() ?? [];
   const overall = () => overallHealth(rows());
   const count = (s: ServiceHealth["status"]) =>
     rows().filter((r) => r.status === s).length;
@@ -68,7 +85,7 @@ export function HealthScreen(): JSX.Element {
           <Button
             variant="ghost"
             leading="refresh"
-            onClick={() => void refresh()}
+            onClick={refresh}
             disabled={refreshing()}
           >
             {refreshing() ? "Checking…" : "Refresh"}
@@ -76,13 +93,13 @@ export function HealthScreen(): JSX.Element {
         }
       />
 
-      <Resource data={runtime.data} onRetry={() => void runtime.refetch()}>
+      <Resource data={runtime} onRetry={refreshRuntime}>
         {(info) => <RuntimeCard runtime={info()} />}
       </Resource>
 
       <Resource
-        data={services.data}
-        onRetry={() => void services.refetch()}
+        data={services}
+        onRetry={refreshServiceHealth}
         loadingLabel="Checking services"
         isEmpty={(s) => s.length === 0}
         emptyMessage="No services"

@@ -1,4 +1,5 @@
-import { For, Show, type JSX } from "solid-js";
+import { For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Button, Tooltip } from "~/ui";
 import type { ChatViewport } from "../useChatViewport";
 import { SURFACES } from "../viewport/surfaces";
@@ -46,7 +47,7 @@ export function ViewportSurfaceBar(props: {
               variant="ghost"
               leading={spec.icon}
               aria-label={`Toggle ${spec.label} surface`}
-              aria-pressed={props.viewport.isOpen(spec.id)}
+              aria-pressed={props.viewport.isOpen(spec.id) ? "true" : "false"}
               active={props.viewport.isOpen(spec.id)}
               onClick={() => props.viewport.toggleSurface(spec.id)}
             >

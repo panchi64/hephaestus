@@ -6,7 +6,8 @@
  * how one source presents itself. They change for different reasons, which is the split.
  */
 
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Chip, Text } from "~/ui";
 import { hostLabel, relativeTime } from "~/lib/format";
 import type { SourceItem } from "../viewport/sourceItems";

@@ -1,4 +1,5 @@
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Text } from "~/ui";
 
 /** One ruled row of a fold's panel: an engraved legend over what it names.

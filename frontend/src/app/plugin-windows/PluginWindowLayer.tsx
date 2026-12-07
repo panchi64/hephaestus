@@ -1,14 +1,5 @@
-import {
-  createEffect,
-  createMemo,
-  For,
-  on,
-  onCleanup,
-  onMount,
-  Show,
-  type JSX,
-} from "solid-js";
-import { Portal } from "solid-js/web";
+import { createEffect, createMemo, For, onSettled, Show } from "solid-js";
+import { Portal, type JSX } from "@solidjs/web";
 import { readLS, writeLS } from "~/lib/storage";
 import { PluginWindow } from "./PluginWindow";
 import {
@@ -50,35 +41,38 @@ function loadSaved(): PluginWindowState[] {
  *  and popovers' click-out backdrop, below modals and toasts, and clear of the pointer
  *  everywhere a window isn't. Which windows are open, and where, survives a reload. */
 export function PluginWindowLayer(): JSX.Element {
-  const persist = (): void =>
-    writeLS(STORAGE_KEY, JSON.stringify(pluginWindows()));
+  const save = (windows: readonly PluginWindowState[]): void =>
+    writeLS(STORAGE_KEY, JSON.stringify(windows));
+  const persist = (): void => save(pluginWindows());
 
   // Opening, closing and raising are saved as they happen; geometry once a drag settles.
+  const keysOf = (windows: readonly PluginWindowState[]): string =>
+    windows.map((w) => w.key).join();
+  const opened = createMemo(() => pluginWindows(), {
+    equals: (a, b) => keysOf(a) === keysOf(b),
+  });
   createEffect(
-    on(
-      () =>
-        pluginWindows()
-          .map((w) => w.key)
-          .join(),
-      persist,
-      { defer: true },
-    ),
+    () => opened(),
+    (windows) => {
+      save(windows);
+    },
+    { defer: true },
   );
 
-  onMount(() => {
+  onSettled(() => {
     windowActions.restore(loadSaved(), viewport());
     const onResize = (): void => windowActions.fit(viewport());
     window.addEventListener("resize", onResize);
-    onCleanup(() => window.removeEventListener("resize", onResize));
+    return () => window.removeEventListener("resize", onResize);
   });
 
   // Rendered by key in the order they opened, never re-sorted: moving an iframe in the
   // DOM reloads it, so raising a window changes its z-index, not its place.
   const mounted = createMemo<string[]>((previous) => {
     const open = pluginWindows().map((w) => w.key);
-    const kept = previous.filter((key) => open.includes(key));
+    const kept = (previous ?? []).filter((key) => open.includes(key));
     return [...kept, ...open.filter((key) => !kept.includes(key))];
-  }, []);
+  });
   const stacking = (key: string): number =>
     pluginWindows().findIndex((w) => w.key === key);
 

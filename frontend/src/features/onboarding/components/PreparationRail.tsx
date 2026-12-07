@@ -1,4 +1,5 @@
-import { For, type JSX } from "solid-js";
+import { For } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { ASSET_IDS, RailRow, StatusBar, Text, type RailRowState } from "~/ui";
 import { LockCell, RailFrame } from "~/app/sidebar";
 import { STEPS, stepCounter, type StepId } from "../model";

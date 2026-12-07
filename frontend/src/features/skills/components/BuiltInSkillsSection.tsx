@@ -1,5 +1,5 @@
-import { For, Show, type JSX } from "solid-js";
-import { settled } from "~/lib/resource";
+import { Errored, For, Loading, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   Disclosure,
   Markdown,
@@ -33,9 +33,20 @@ async function handleToggle(skill: BuiltInSkill): Promise<void> {
 /** The skills shipped with the app. Read-only: a row can be switched on or off
  *  and opened to read, never edited or deleted. */
 export function BuiltInSkillsSection(): JSX.Element {
-  const resource = useBuiltInSkills();
-  // A failed load leaves the section out rather than tripping the boundary.
-  const skills = (): BuiltInSkill[] => settled(resource) ?? [];
+  const skills = useBuiltInSkills();
+
+  // A failed load leaves the section out rather than tripping the route's boundary.
+  return (
+    <Errored fallback={<></>}>
+      <Loading>
+        <BuiltInPanel skills={skills()} />
+      </Loading>
+    </Errored>
+  );
+}
+
+function BuiltInPanel(props: { skills: BuiltInSkill[] }): JSX.Element {
+  const skills = () => props.skills;
 
   return (
     <Show when={skills().length > 0}>

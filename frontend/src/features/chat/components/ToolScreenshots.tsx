@@ -1,4 +1,5 @@
-import { For, createSignal, type JSX } from "solid-js";
+import { For, createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Lightbox } from "~/ui";
 import type { ToolImage } from "../model";
 

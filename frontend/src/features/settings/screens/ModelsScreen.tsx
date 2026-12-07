@@ -1,4 +1,5 @@
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
 import { Button, Stack, Tabs, toast } from "~/ui";
 import { isApiError } from "~/lib/api";

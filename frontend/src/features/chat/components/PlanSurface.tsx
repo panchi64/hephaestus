@@ -1,4 +1,5 @@
-import { For, Show, type JSX } from "solid-js";
+import { For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { EmptyState, Markdown, Text } from "~/ui";
 import type { PlanDocument, PlanStatus } from "../model";
 import { SurfaceBody, SurfaceSection } from "./surfaceChrome";

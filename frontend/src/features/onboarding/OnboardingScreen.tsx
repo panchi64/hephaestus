@@ -1,18 +1,17 @@
-import {
-  createEffect,
-  createResource,
-  createSignal,
-  Match,
-  Show,
-  Switch,
-  type JSX,
-} from "solid-js";
-import { settled } from "~/lib/resource";
+import { createEffect, createSignal, Match, Show, Switch } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { isApiError } from "~/lib/api";
+import { createSettled } from "~/lib/settled";
 import { ConstructionReveal, toast } from "~/ui";
-import { refreshEndpoints, refreshRoles } from "~/lib/stores/models";
-import { useEndpoints, useRoles } from "~/features/settings/data";
-import { completeOnboarding, fetchLocalServers } from "./data";
+import {
+  endpointsLanded,
+  endpointsListing,
+  refreshEndpoints,
+  refreshRoles,
+  rolesLanded,
+  rolesListing,
+} from "~/lib/stores/models";
+import { completeOnboarding, useLocalServers } from "./data";
 import {
   chatReady,
   endpointReady,
@@ -38,35 +37,35 @@ const RAIL_WIDTH = 260;
  *  time in the column. Opens where the workspace stands, so a reload or a reopen from
  *  Settings resumes at the first unmet requirement. */
 export function OnboardingScreen(): JSX.Element {
-  const endpoints = useEndpoints();
-  const roles = useRoles();
-  // A failed scan is an empty one: the operator can still point at a server by hand.
-  const [scan] = createResource(() => fetchLocalServers().catch(() => []));
-  const servers = (): LocalServer[] => settled(scan) ?? [];
+  const endpoints = endpointsListing;
+  const roles = rolesListing;
+  const scan = createSettled(useLocalServers());
+  const servers = (): LocalServer[] => scan.value() ?? [];
+  const scanning = (): boolean => scan.value() === undefined;
   const [step, setStep] = createSignal<StepId | null>(null);
   const [visited, setVisited] = createSignal<Set<StepId>>(new Set());
   const [briefing, setBriefing] = createSignal("");
-  /** A refused finish, waiting for fresh data to say which step to reopen. */
-  const [resyncing, setResyncing] = createSignal(false);
 
-  createEffect(() => {
-    const eps = settled(endpoints);
-    const bindings = settled(roles);
-    if (step() === null && eps && bindings)
+  let placed = false;
+  createEffect(
+    () => ({ eps: endpoints(), bindings: roles() }),
+    ({ eps, bindings }) => {
+      if (placed || !eps || !bindings) return;
+      placed = true;
       setStep(resumeStep(eps, bindings.main));
-  });
-  createEffect(() => {
-    const s = step();
+    },
+  );
+  createEffect(step, (s) => {
     if (s) setVisited((v) => new Set(v).add(s));
   });
 
-  const okEndpoints = () => workingEndpoints(settled(endpoints) ?? []);
+  const okEndpoints = () => workingEndpoints(endpoints() ?? []);
   const isDone = (id: StepId): boolean => {
     switch (id) {
       case "endpoint":
-        return endpointReady(settled(endpoints) ?? []);
+        return endpointReady(endpoints() ?? []);
       case "chat":
-        return chatReady(settled(roles)?.main, settled(endpoints) ?? []);
+        return chatReady(roles()?.main, endpoints() ?? []);
       case "ready":
         return false;
       default:
@@ -78,7 +77,7 @@ export function OnboardingScreen(): JSX.Element {
 
   const boundCount = (): number =>
     (["utility", "embedding"] as const).filter(
-      (r) => (settled(roles)?.[r]?.endpointIds.length ?? 0) > 0,
+      (r) => (roles()?.[r]?.endpointIds.length ?? 0) > 0,
     ).length;
 
   const entries = (): Record<StepId, RailEntry> => ({
@@ -115,6 +114,9 @@ export function OnboardingScreen(): JSX.Element {
     if (previous) setStep(previous.id);
   };
 
+  /** A refused finish: the read counts at the refusal, until both reads land again and
+   *  say which step to reopen. */
+  let resyncFrom: [number, number] | undefined;
   const enter = async (): Promise<void> => {
     try {
       await completeOnboarding();
@@ -122,17 +124,28 @@ export function OnboardingScreen(): JSX.Element {
       toast.error(
         isApiError(e) ? e.detail : "Unable to finish the walkthrough.",
       );
-      // Refresh first so both resources are loading by the time the resync effect reads them.
+      resyncFrom = [endpointsLanded(), rolesLanded()];
       refreshEndpoints();
       refreshRoles();
-      setResyncing(true);
     }
   };
-  createEffect(() => {
-    if (!resyncing() || endpoints.loading || roles.loading) return;
-    setResyncing(false);
-    setStep(resumeStep(settled(endpoints) ?? [], settled(roles)?.main));
-  });
+  createEffect(
+    () => ({
+      landed: [endpointsLanded(), rolesLanded()] as const,
+      eps: endpoints(),
+      bindings: roles(),
+    }),
+    ({ landed, eps, bindings }) => {
+      if (
+        !resyncFrom ||
+        landed[0] <= resyncFrom[0] ||
+        landed[1] <= resyncFrom[1]
+      )
+        return;
+      resyncFrom = undefined;
+      setStep(resumeStep(eps ?? [], bindings?.main));
+    },
+  );
 
   return (
     <div class="flex h-screen overflow-hidden text-text">
@@ -142,7 +155,7 @@ export function OnboardingScreen(): JSX.Element {
       >
         <PreparationRail
           current={step() ?? "endpoint"}
-          scanning={scan.loading}
+          scanning={scanning()}
           found={servers().length}
           entries={entries()}
           reachable={reachable}
@@ -157,14 +170,14 @@ export function OnboardingScreen(): JSX.Element {
           contentClass="flex flex-col gap-4 p-6"
         >
           <TalosBriefing text={briefing()} />
-          <BriefingSlot.Provider value={setBriefing}>
+          <BriefingSlot value={setBriefing}>
             <Show when={step()} keyed>
               {(current) => (
                 <Switch>
                   <Match when={current === "endpoint"}>
                     <EndpointStep
-                      servers={settled(scan)}
-                      scanning={scan.loading}
+                      servers={scan.value()}
+                      scanning={scanning()}
                       onContinue={next}
                     />
                   </Match>
@@ -191,7 +204,7 @@ export function OnboardingScreen(): JSX.Element {
                 </Switch>
               )}
             </Show>
-          </BriefingSlot.Provider>
+          </BriefingSlot>
         </ConstructionReveal>
       </main>
     </div>

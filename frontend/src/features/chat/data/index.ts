@@ -31,6 +31,7 @@ export { REVEAL_SPEED_MS, titleReveals } from "./titleReveals";
 export {
   consumePendingDraft,
   consumeRequestedSession,
+  entryIntentRevision,
   openConversation,
   startConversation,
 } from "./entry";
@@ -49,7 +50,7 @@ export {
   revokeGrant,
   setAutoCompactOverride,
   setConversationPrivate,
-  useChatSession,
+  useChatSessionSettled,
 } from "./conversations";
 
 export {

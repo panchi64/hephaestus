@@ -1,9 +1,13 @@
-import { createSignal, For, Show, type JSX } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Button, Chip, Combobox, Input, Row, Stack, Text, toast } from "~/ui";
 import { isApiError } from "~/lib/api";
-import { settled } from "~/lib/resource";
-import { decodeModelValue, modelPickerGroups } from "~/lib/stores/models";
-import { saveChoosableModels, useChoosableModels, useEndpoints } from "../data";
+import {
+  decodeModelValue,
+  endpointsListing,
+  modelPickerGroups,
+} from "~/lib/stores/models";
+import { saveChoosableModels, useChoosableModelsSettled } from "../data";
 import { CHOOSABLE_NOTE_MAX, type ChoosableModel } from "../model";
 
 type Entry = Pick<ChoosableModel, "endpointId" | "model" | "note">;
@@ -12,14 +16,14 @@ type Entry = Pick<ChoosableModel, "endpointId" | "model" | "note">;
  *  so only a model the operator listed here can ever be chosen; the note tells Talos
  *  what each one is for. */
 export function ChoosableModels(): JSX.Element {
-  const list = useChoosableModels();
-  const endpoints = useEndpoints();
+  const list = useChoosableModelsSettled();
+  const endpoints = endpointsListing;
   const [picked, setPicked] = createSignal("");
   const [note, setNote] = createSignal("");
 
-  const entries = (): ChoosableModel[] => settled(list) ?? [];
+  const entries = (): ChoosableModel[] => list.value() ?? [];
   const endpointName = (id: string): string =>
-    (settled(endpoints) ?? []).find((e) => e.id === id)?.name ?? "missing";
+    (endpoints() ?? []).find((e) => e.id === id)?.name ?? "missing";
 
   const save = async (next: Entry[], done: string): Promise<boolean> => {
     try {
@@ -88,7 +92,7 @@ export function ChoosableModels(): JSX.Element {
             <Input
               fieldClass="min-w-48 flex-1"
               value={entry.note}
-              maxLength={CHOOSABLE_NOTE_MAX}
+              maxlength={CHOOSABLE_NOTE_MAX}
               placeholder="What it is for"
               aria-label={`Note for ${entry.model}`}
               onChange={(e) => editNote(entry, e.currentTarget.value)}
@@ -114,7 +118,7 @@ export function ChoosableModels(): JSX.Element {
         <Input
           fieldClass="min-w-48 flex-1"
           value={note()}
-          maxLength={CHOOSABLE_NOTE_MAX}
+          maxlength={CHOOSABLE_NOTE_MAX}
           placeholder="What it is for, e.g. fast local file sweeps"
           aria-label="Note for the new model"
           onInput={(e) => setNote(e.currentTarget.value)}

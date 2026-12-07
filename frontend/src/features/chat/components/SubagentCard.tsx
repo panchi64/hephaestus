@@ -1,4 +1,5 @@
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Button, MetClock, RailTag, Text, cx } from "~/ui";
 import { isLive, modelText, type Subagent, type SubagentStatus } from "../data";
 import { fullness, gaugeTone, latestLine } from "../subagentRoster";

@@ -1,6 +1,6 @@
-import { createSignal, Show, type JSX } from "solid-js";
-import { settled } from "~/lib/resource";
-import { StatusFlag, confirm, toast } from "~/ui";
+import { createSignal, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { StatusFlag, confirmThen, toast } from "~/ui";
 import { compareByName, LibraryDirectory } from "~/features/library";
 import {
   agentErrorMessage,
@@ -8,8 +8,9 @@ import {
   exportAgent,
   importAgent,
   setAgentPublished,
-  useAgentClasses,
+  useAgentClassesSettled,
   useAgents,
+  useAgentsSettled,
 } from "../data";
 import {
   agentDisplayName,
@@ -28,21 +29,17 @@ export function AgentsDirectoryScreen(props: {
   /** Open an agent straight into editing. */
   onEdit: (id: string) => void;
 }): JSX.Element {
-  const agentsResource = useAgents();
-  const agents = (): Agent[] => settled(agentsResource) ?? [];
-  const classesResource = useAgentClasses();
+  const agents = useAgents();
+  const agentsRead = useAgentsSettled();
+  const classesRead = useAgentClassesSettled();
   // Until the class table arrives (or if it can't), the list stays flat rather than
   // filing every agent under an unknown class.
   const grouping = () => {
-    const table = settled(classesResource)?.classes;
+    const table = classesRead.value()?.classes;
     return table
       ? (visible: Agent[]) => agentHierarchy(visible, table)
       : undefined;
   };
-  const loadError = (): string | null =>
-    agentsResource.error
-      ? agentErrorMessage(agentsResource.error, "Could not load agents.")
-      : null;
   const [newOpen, setNewOpen] = createSignal(false);
   const [importing, setImporting] = createSignal(false);
 
@@ -61,22 +58,18 @@ export function AgentsDirectoryScreen(props: {
     }
   }
 
-  async function handleDelete(agent: Agent): Promise<void> {
-    const ok = await confirm({
+  const handleDelete = (agent: Agent) =>
+    confirmThen({
       title: `Delete "${agent.name}"?`,
       detail:
         "The agent is permanently removed. Threads already running as it keep their record, but can no longer be sent to it. Export it first if you want a copy.",
       confirmLabel: "Delete",
       tone: "alert",
+      run: () => deleteAgent(agent.id),
+      success: `Deleted "${agent.name}"`,
+      failure: (err) =>
+        agentErrorMessage(err, `Could not delete "${agent.name}"`),
     });
-    if (!ok) return;
-    try {
-      await deleteAgent(agent.id);
-      toast.success(`Deleted "${agent.name}"`);
-    } catch (err) {
-      toast.error(agentErrorMessage(err, `Could not delete "${agent.name}"`));
-    }
-  }
 
   async function handlePublishToggle(agent: Agent): Promise<void> {
     const next = !agent.published;
@@ -116,7 +109,8 @@ export function AgentsDirectoryScreen(props: {
     }
   }
 
-  const awaiting = () => agents().filter(isAwaitingPublish).length;
+  const awaiting = () =>
+    (agentsRead.value() ?? []).filter(isAwaitingPublish).length;
 
   return (
     <LibraryDirectory
@@ -125,7 +119,6 @@ export function AgentsDirectoryScreen(props: {
       nouns="agents"
       icon="layers"
       items={agents()}
-      loadError={loadError()}
       sorts={{
         name: {
           label: "Name",

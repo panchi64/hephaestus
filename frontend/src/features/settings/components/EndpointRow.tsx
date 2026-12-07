@@ -1,5 +1,6 @@
-import { Show, type JSX } from "solid-js";
-import { Button, Row, Stack, StatusFlag, Text, Toggle } from "~/ui";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { Button, cx, Row, Stack, StatusFlag, Text, Toggle } from "~/ui";
 import type { EndpointDiscovery, ModelEndpoint } from "~/lib/stores/models";
 import { EndpointDiscoveryFlag } from "./EndpointDiscoveryFlag";
 import { EndpointHealthFlag } from "./EndpointHealthFlag";
@@ -23,7 +24,7 @@ export function EndpointRow(props: {
 
   return (
     <Row align="center" justify="between" gap={3} class="py-2">
-      <Stack gap={1} class={`min-w-0 ${ep().enabled ? "" : "opacity-40"}`}>
+      <Stack gap={1} class={cx("min-w-0", { "opacity-40": !ep().enabled })}>
         <Row gap={2} align="center">
           <Text variant="label" tone="bright">
             {ep().name}

@@ -20,8 +20,8 @@ export function useEndpointDiscovery(): (
   // Discovery failed and no default is set, so the operator isn't left guessing.
   // Once per endpoint while this surface is open.
   const toasted = new Set<string>();
-  createEffect(() => {
-    for (const d of endpointDiscovery()) {
+  createEffect(endpointDiscovery, (discovery) => {
+    for (const d of discovery) {
       if (d.status !== "unavailable") {
         // Recovered (or never failed) — re-arm so a later regression re-toasts.
         toasted.delete(d.endpointId);

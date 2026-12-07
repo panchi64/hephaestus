@@ -1,4 +1,5 @@
-import { Show, createSignal, onCleanup, untrack, type JSX } from "solid-js";
+import { Show, createEffect, createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { api } from "~/lib/api";
 import { streamRun, type RunEvent } from "~/lib/stream";
 import { ActionButtons, ActionFrame, LoadingText, toast } from "~/ui";
@@ -35,44 +36,45 @@ export function SubagentApproval(props: {
   const [ready, setReady] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
 
-  // One id for the read and the answer, so a decision can only go to the run whose
-  // requests are on screen.
-  const runId = untrack(() => props.runId);
-  const controller = new AbortController();
-  onCleanup(() => controller.abort());
-
-  void streamRun(runId, {
-    fromSeq: 0,
-    signal: controller.signal,
-    onEvent: (event: RunEvent) => {
-      if (event.type === "approval.required") {
-        setApprovals((prev) =>
-          prev.some((a) => a.toolCallId === event.tool_call_id)
-            ? prev
-            : [...prev, approvalFromEvent(event)],
-        );
-      }
-      // A decided call is no longer a request, though it may still be running; the replay
-      // also carries these frames for approvals settled in an earlier park of the run.
-      if (
-        event.type === "approval.decided" ||
-        event.type === "tool.completed" ||
-        event.type === "tool.failed"
-      ) {
-        setApprovals((prev) =>
-          prev.filter((a) => a.toolCallId !== event.tool_call_id),
-        );
-      }
+  createEffect(
+    () => props.runId,
+    (runId) => {
+      const controller = new AbortController();
+      void streamRun(runId, {
+        fromSeq: 0,
+        signal: controller.signal,
+        onEvent: (event: RunEvent) => {
+          if (event.type === "approval.required") {
+            setApprovals((prev) =>
+              prev.some((a) => a.toolCallId === event.tool_call_id)
+                ? prev
+                : [...prev, approvalFromEvent(event)],
+            );
+          }
+          // A decided call is no longer a request, though it may still be running; the replay
+          // also carries these frames for approvals settled in an earlier park of the run.
+          if (
+            event.type === "approval.decided" ||
+            event.type === "tool.completed" ||
+            event.type === "tool.failed"
+          ) {
+            setApprovals((prev) =>
+              prev.filter((a) => a.toolCallId !== event.tool_call_id),
+            );
+          }
+        },
+      }).catch(() => {
+        // Not reported: the card still says blocked, and the next poll re-opens this.
+      });
+      return () => controller.abort();
     },
-  }).catch(() => {
-    // Not reported: the card still says blocked, and the next poll re-opens this.
-  });
+  );
 
   const submit = async (settled?: ApprovalDecision[]): Promise<void> => {
     if (busy()) return;
     setBusy(true);
     try {
-      await api.post(`/runs/${runId}/approve`, {
+      await api.post(`/runs/${props.runId}/approve`, {
         decisions: settled ?? decisions(),
         answers: [],
       });

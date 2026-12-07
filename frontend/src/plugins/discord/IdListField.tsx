@@ -1,4 +1,5 @@
-import { createSignal, For, type JSX } from "solid-js";
+import { createSignal, For } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Button, Chip, Input, Row, Stack, Text } from "~/ui";
 
 const SNOWFLAKE = /^\d+$/;

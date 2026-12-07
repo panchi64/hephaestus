@@ -6,7 +6,7 @@
  *  keeps a large repository from arriving in the browser.
  */
 
-import { createResource, type Resource } from "solid-js";
+import { createMemo, type Accessor } from "solid-js";
 import { api } from "~/lib/api";
 
 export interface ProjectFile {
@@ -42,14 +42,12 @@ export function useProjectFiles(
   projectId: () => string | null,
   conversationId: () => string | null,
   query: () => string | null,
-): Resource<ProjectFiles> {
-  const [data] = createResource(
-    () => {
-      const q = query();
-      // A null query means the menu is closed — no source, so no fetch at all.
-      return q === null ? false : ([projectId(), conversationId(), q] as const);
-    },
-    (key) => fetchFiles(key),
-  );
-  return data;
+): Accessor<ProjectFiles | undefined> {
+  return createMemo(() => {
+    const q = query();
+    // A null query means the menu is closed — no fetch at all.
+    return q === null
+      ? undefined
+      : fetchFiles([projectId(), conversationId(), q]);
+  });
 }

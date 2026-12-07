@@ -1,19 +1,12 @@
-import {
-  For,
-  Show,
-  createEffect,
-  createMemo,
-  createSignal,
-  type JSX,
-} from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   Combobox,
   EmptyState,
   Modal,
   StatusFlag,
   Text,
-  confirm,
-  toast,
+  confirmThen,
 } from "~/ui";
 import {
   MessageItem,
@@ -67,21 +60,25 @@ export function ComparePaneView(props: {
     }
     return n;
   });
-  createEffect(() => {
-    tick();
-    if (!pinned) return;
-    queueMicrotask(() => {
-      if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
-    });
-  });
+  createEffect(
+    () => tick(),
+    () => {
+      if (!pinned) return;
+      queueMicrotask(() => {
+        if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
+      });
+    },
+  );
   // A new turn re-attaches the follow, so a just-sent answer is tracked even if
   // the operator had scrolled up during the previous one.
   let wasSending = false;
-  createEffect(() => {
-    const isSending = stream().sending();
-    if (isSending && !wasSending) pinned = true;
-    wasSending = isSending;
-  });
+  createEffect(
+    () => stream().sending(),
+    (isSending) => {
+      if (isSending && !wasSending) pinned = true;
+      wasSending = isSending;
+    },
+  );
 
   const value = () => {
     const sel = props.pane.selection();
@@ -103,17 +100,15 @@ export function ComparePaneView(props: {
   const [wide, setWide] = createSignal(false);
 
   const deleteMessage = async (id: string): Promise<void> => {
-    if (
-      await confirm({
-        title: "Delete this message?",
-        detail: "This removes it and everything after it.",
-        confirmLabel: "Delete",
-        tone: "alert",
-      })
-    ) {
-      await stream().removeMessage(id);
-      toast.success("Message deleted");
-    }
+    await confirmThen({
+      title: "Delete this message?",
+      detail: "This removes it and everything after it.",
+      confirmLabel: "Delete",
+      tone: "alert",
+      run: () => stream().removeMessage(id),
+      success: "Message deleted",
+      failure: "Could not delete the message.",
+    });
   };
 
   return (

@@ -1,5 +1,4 @@
-import { type JSX } from "solid-js";
-import { settled } from "~/lib/resource";
+import type { JSX } from "@solidjs/web";
 import { Stack, toast } from "~/ui";
 import {
   decodeModelValue,
@@ -24,7 +23,7 @@ import { ModelRoleCard } from "./ModelRoleCard";
 export function ModelAssignments(): JSX.Element {
   const a = useModelAssignments();
   const roleWindow = (role: AssignableRole): number | null =>
-    settled(a.roles)?.[role]?.contextWindow ?? null;
+    a.roles()?.[role]?.contextWindow ?? null;
 
   const pickChat = async (value: string): Promise<void> => {
     const sel = decodeModelValue(value);
@@ -49,7 +48,7 @@ export function ModelAssignments(): JSX.Element {
         placeholder="No model"
         endpoint={a.chatEndpoint()}
         contextWindow={roleWindow("main")}
-        implicit={settled(a.roles)?.main?.implicit ?? false}
+        implicit={a.roles()?.main?.implicit ?? false}
         warning={sendBlockedReason() ?? undefined}
       />
 

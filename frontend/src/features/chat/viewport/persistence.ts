@@ -321,7 +321,13 @@ function seedState(
 }
 
 // Module-level so the panel's state survives the screen remounting on navigation.
-const [v4Map, setV4Map] = createSignal<PersistedMap>(readV4Map());
+// The map is a plain variable so a read straight after a write sees it; the signal only
+// tells readers to run again.
+let v4Map: PersistedMap = readV4Map();
+const [revision, setRevision] = createSignal(0);
+const storeChanged = (): void => {
+  setRevision((n) => n + 1);
+};
 
 /** Per-conversation viewport state, backed by localStorage. `state()` is reactive
  *  (tracks the module-level store); `patch` merges and persists immediately. */
@@ -329,19 +335,22 @@ export function useViewportPersistence(conversationId: () => string): {
   state: () => ViewportPersistedState;
   patch: (p: Partial<ViewportPersistedState>) => void;
 } {
-  const state = (): ViewportPersistedState =>
-    seedState(conversationId(), v4Map());
+  const state = (): ViewportPersistedState => {
+    revision();
+    return seedState(conversationId(), v4Map);
+  };
   const patch = (p: Partial<ViewportPersistedState>): void => {
     const id = conversationId();
-    const next: ViewportPersistedState = { ...seedState(id, v4Map()), ...p };
-    const nextMap = { ...v4Map(), [id]: next };
-    setV4Map(nextMap);
-    writeLS(V4_KEY, JSON.stringify(nextMap));
+    const next: ViewportPersistedState = { ...seedState(id, v4Map), ...p };
+    v4Map = { ...v4Map, [id]: next };
+    storeChanged();
+    writeLS(V4_KEY, JSON.stringify(v4Map));
   };
   return { state, patch };
 }
 
 /** Test seam: drop the in-memory copy so the next read re-seeds from storage. */
 export function resetViewportPersistence(): void {
-  setV4Map(readV4Map());
+  v4Map = readV4Map();
+  storeChanged();
 }

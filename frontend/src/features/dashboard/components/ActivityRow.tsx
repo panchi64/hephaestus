@@ -1,5 +1,5 @@
-import { Show, type JSX } from "solid-js";
-import { Dynamic } from "solid-js/web";
+import { Show } from "solid-js";
+import { Dynamic, type JSX } from "@solidjs/web";
 import { MetClock, StatusDot, StatusFlag, Text, cx } from "~/ui";
 import { relativeTime } from "~/lib/format";
 import { useNow } from "~/lib/useNow";

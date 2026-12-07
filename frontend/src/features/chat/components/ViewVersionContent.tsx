@@ -1,27 +1,22 @@
 import {
   createEffect,
   createMemo,
-  createResource,
   Match,
+  refresh,
   Show,
   Switch,
-  type JSX,
 } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { api, useAuthedBlobUrl } from "~/lib/api";
 import { bytes } from "~/lib/format";
-import {
-  Button,
-  CodeBlock,
-  ErrorState,
-  LoadingText,
-  Markdown,
-  Text,
-} from "~/ui";
+import { createSettled } from "~/lib/settled";
+import { Button, CodeBlock, Markdown, Resource, Text } from "~/ui";
 import type { ViewPreviewRef } from "../model";
 import { detectContentKind, extensionOf } from "../viewport/viewItems";
 import { createDownloadSlot, downloadBlob } from "../viewport/downloadRegistry";
+import { BlobRead, readBlobText } from "./renderers/BlobRead";
 import { CsvTable } from "./renderers/CsvTable";
-import { rememberScroll } from "../scrollMemory";
+import { createScrollMemory } from "../scrollMemory";
 import { fontStepStyle, frameZoom } from "./renderers/fontStep";
 import { JsonTree } from "./renderers/JsonTree";
 import { MediaPlayer } from "./renderers/MediaPlayer";
@@ -29,7 +24,6 @@ import { PdfViewer } from "./renderers/PdfViewer";
 import { RawTextViewer } from "./renderers/RawTextViewer";
 import { SandboxedFrame } from "./SandboxedFrame";
 import { SvgContent } from "./renderers/SvgContent";
-import { settled } from "~/lib/resource";
 
 /** Text and code under this size render inline; at or over it, the bytes go to
  *  `RawTextViewer`'s virtualized rendering. */
@@ -62,6 +56,7 @@ export function ViewVersionContent(props: {
   const contentPath = (): string =>
     `/views/${props.preview.artifactId}/content`;
   const scrollKey = (): string => `view:${props.preview.artifactId}`;
+  const scrollRef = createScrollMemory(scrollKey);
 
   const kind = createMemo(() =>
     detectContentKind(props.title, props.preview.kind),
@@ -75,58 +70,89 @@ export function ViewVersionContent(props: {
 
   // Every other kind — plus the panel-level download button, for every kind — wants
   // the raw bytes, fetched once per artifact independent of the url-kind path above.
-  const [blob, { refetch: refetchBlob }] = createResource(
-    () => props.preview.artifactId,
-    () => api.getBlob(contentPath()),
-  );
+  const blob = createMemo(() => api.getBlob(contentPath()));
+  const fetched = createSettled(blob);
 
   // Whenever this component has an artifact's bytes in hand, arm the panel-level
   // download button with them — a relay of what's already been fetched, not a
   // decision the frontend makes on its own.
   const armDownload = createDownloadSlot();
-  createEffect(() => {
-    const b = blob();
-    if (!b) return;
-    armDownload({ name: props.title, getBlob: async () => b });
-  });
+  createEffect(
+    () => ({ b: fetched.value(), name: props.title }),
+    ({ b, name }) => {
+      if (!b) return;
+      armDownload({ name, getBlob: async () => b });
+    },
+  );
 
   const isTextLike = (): boolean =>
     kind() === "text" || kind() === "code" || kind() === "markdown";
-  // Assume inline while the size isn't known yet, so the small/common case never
-  // flashes the RawTextViewer arm first; a genuinely large file flips this once
-  // `blob()` resolves with its real size.
-  const inline = (): boolean =>
-    (settled(blob)?.size ?? 0) <
-    (kind() === "markdown" ? INLINE_MARKDOWN_THRESHOLD : INLINE_TEXT_THRESHOLD);
-
-  const [text] = createResource(
-    () => (isTextLike() && inline() ? settled(blob) : undefined),
-    (b) => b.text(),
-  );
-  const body = (): string => settled(text) ?? "";
 
   const codeLang = (): string | undefined =>
     extensionOf(props.title) ?? undefined;
 
   const urlArm = (render: (url: string) => JSX.Element): JSX.Element => (
-    <Switch fallback={<LoadingText label="Loading view" />}>
-      <Match when={objectUrl.error}>
-        <ErrorState message="Could not load this version." />
-      </Match>
-      <Match when={settled(objectUrl)}>{(url) => render(url())}</Match>
-    </Switch>
+    <Resource
+      data={objectUrl}
+      loadingLabel="Loading view"
+      errorMessage="Could not load this version."
+    >
+      {(url) => <Show when={url()}>{(u) => render(u())}</Show>}
+    </Resource>
   );
 
   const blobArm = (render: (b: Blob) => JSX.Element): JSX.Element => (
-    <Switch fallback={<LoadingText label="Loading view" />}>
-      <Match when={blob.error}>
-        <ErrorState
-          message="Could not load this version."
-          onRetry={() => void refetchBlob()}
-        />
-      </Match>
-      <Match when={settled(blob)}>{(b) => render(b())}</Match>
-    </Switch>
+    <Resource
+      data={blob}
+      loadingLabel="Loading view"
+      errorMessage="Could not load this version."
+      onRetry={() => void refresh(blob)}
+    >
+      {(b) => render(b())}
+    </Resource>
+  );
+
+  const inlineText = (b: Blob): JSX.Element => (
+    <BlobRead
+      data={b}
+      read={readBlobText}
+      loadingLabel="Loading view"
+      errorMessage="Could not load this version."
+    >
+      {(text) => (
+        <Show
+          when={kind() !== "code"}
+          fallback={
+            <CodeBlock
+              code={text()}
+              lang={codeLang()}
+              fontStep={props.fontStep}
+              softWrap={props.softWrap}
+            />
+          }
+        >
+          <div ref={scrollRef} class="h-full overflow-auto p-3">
+            <Show
+              when={kind() === "markdown"}
+              fallback={
+                <Text
+                  as="pre"
+                  variant="code"
+                  class="block whitespace-pre-wrap break-words"
+                  style={fontStepStyle(props.fontStep)}
+                >
+                  {text()}
+                </Text>
+              }
+            >
+              <div style={{ zoom: frameZoom(props.fontStep) }}>
+                <Markdown dense>{text()}</Markdown>
+              </div>
+            </Show>
+          </div>
+        </Show>
+      )}
+    </BlobRead>
   );
 
   return (
@@ -205,58 +231,27 @@ export function ViewVersionContent(props: {
           />
         ))}
       </Match>
-      <Match when={isTextLike() && inline()}>
-        <Switch fallback={<LoadingText label="Loading view" />}>
-          <Match when={text.error}>
-            <ErrorState message="Could not load this version." />
-          </Match>
-          <Match when={settled(text) !== undefined}>
-            <Show
-              when={kind() !== "code"}
-              fallback={
-                <CodeBlock
-                  code={body()}
-                  lang={codeLang()}
-                  fontStep={props.fontStep}
-                  softWrap={props.softWrap}
-                />
-              }
-            >
-              <div
-                ref={(el) => rememberScroll(el, scrollKey)}
-                class="h-full overflow-auto p-3"
-              >
-                <Show
-                  when={kind() === "markdown"}
-                  fallback={
-                    <Text
-                      as="pre"
-                      variant="code"
-                      class="block whitespace-pre-wrap break-words"
-                      style={fontStepStyle(props.fontStep)}
-                    >
-                      {body()}
-                    </Text>
-                  }
-                >
-                  <div style={{ zoom: frameZoom(props.fontStep) }}>
-                    <Markdown dense>{body()}</Markdown>
-                  </div>
-                </Show>
-              </div>
-            </Show>
-          </Match>
-        </Switch>
-      </Match>
-      <Match when={isTextLike() && !inline()}>
+      <Match when={isTextLike()}>
         {blobArm((b) => (
-          <RawTextViewer
-            data={b}
-            name={props.title}
-            fontStep={props.fontStep}
-            softWrap={props.softWrap}
-            scrollKey={scrollKey()}
-          />
+          <Show
+            when={
+              b.size <
+              (kind() === "markdown"
+                ? INLINE_MARKDOWN_THRESHOLD
+                : INLINE_TEXT_THRESHOLD)
+            }
+            fallback={
+              <RawTextViewer
+                data={b}
+                name={props.title}
+                fontStep={props.fontStep}
+                softWrap={props.softWrap}
+                scrollKey={scrollKey()}
+              />
+            }
+          >
+            {inlineText(b)}
+          </Show>
         ))}
       </Match>
       <Match when={kind() === "other"}>

@@ -1,4 +1,5 @@
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Collapse, Text, copyToClipboard, Icon, REVEAL_BASE } from "~/ui";
 import { compactCount } from "~/lib/format";
 import { INJECTION_ICON, segmentLabel } from "../contextLabels";

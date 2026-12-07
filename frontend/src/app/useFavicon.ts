@@ -72,28 +72,30 @@ function iconLink(): HTMLLinkElement {
 export function useFavicon(): void {
   const theme = useTheme();
   const notifications = useNotifications();
-  createEffect(() => {
-    const status = platformStatus();
-    const attention =
-      status !== "error" && (awaitingInput() || notifications.unreadCount > 0);
-    const accentVar = attention ? ATTENTION_ACCENT_VAR : ACCENT_VAR[status];
-    // Track the active palette so the effect re-runs on a theme toggle / OS change.
-    void theme.resolved;
-    // Defer the token read to a microtask. A theme change that triggers this effect
-    // (notably the OS flipping under "system" preference, via a raw, un-batched
-    // matchMedia listener) writes `data-theme` on the same tick but *after* this effect
-    // flushes — reading now would resolve the previous palette. The microtask runs once
-    // that attribute write has landed, so getComputedStyle sees the current theme.
-    queueMicrotask(() => {
-      const cs = getComputedStyle(document.documentElement);
-      const tok = (name: string) => cs.getPropertyValue(name).trim();
-      const svg = reticleSvg({
-        bg: tok("--bg"),
-        line: tok("--line"),
-        dim: tok("--text-dim"),
-        accent: tok(accentVar),
+  createEffect(
+    () => {
+      const status = platformStatus();
+      const attention =
+        status !== "error" &&
+        (awaitingInput() || notifications.unreadCount > 0);
+      // Track the active palette so the effect re-runs on a theme toggle / OS change.
+      void theme.resolved;
+      return attention ? ATTENTION_ACCENT_VAR : ACCENT_VAR[status];
+    },
+    (accentVar) => {
+      // Deferred to a microtask: a theme change writes `data-theme` after this effect
+      // flushes, so reading tokens now would resolve the previous palette.
+      queueMicrotask(() => {
+        const cs = getComputedStyle(document.documentElement);
+        const tok = (name: string) => cs.getPropertyValue(name).trim();
+        const svg = reticleSvg({
+          bg: tok("--bg"),
+          line: tok("--line"),
+          dim: tok("--text-dim"),
+          accent: tok(accentVar),
+        });
+        iconLink().href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
       });
-      iconLink().href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
-    });
-  });
+    },
+  );
 }

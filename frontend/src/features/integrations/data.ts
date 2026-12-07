@@ -1,4 +1,5 @@
-import { createResource, createSignal, type Resource } from "solid-js";
+import { query, revalidate } from "@solidjs/router";
+import { createMemo, type Accessor } from "solid-js";
 import { api, isApiError } from "~/lib/api";
 import type {
   Integration,
@@ -95,33 +96,35 @@ function toIntegration(dto: IntegrationOut): Integration {
 
 /* ── List (the seam) ──────────────────────────────────────────────────────── */
 
-const [listTick, setListTick] = createSignal(0);
-
 async function fetchIntegrations(): Promise<Integration[]> {
   const rows = await api.get<IntegrationOut[]>("/integrations");
   return rows.map(toIntegration);
 }
 
-export function useIntegrations(): Resource<Integration[]> {
-  const [data] = createResource(listTick, fetchIntegrations);
-  return data;
+const getIntegrations = query(fetchIntegrations, "integrations:list");
+
+export function useIntegrations(): Accessor<Integration[]> {
+  return createMemo(() => getIntegrations());
 }
 
 /** Invalidate the connector list after a mutation. */
 export function refreshIntegrations(): void {
-  setListTick((n) => n + 1);
+  revalidate(getIntegrations.key);
 }
 
 /* ── Presets ──────────────────────────────────────────────────────────────── */
 
+async function fetchPresets(): Promise<IntegrationPreset[]> {
+  const rows = await api.get<IntegrationPresetOut[]>("/integrations/presets");
+  return rows.map(toPreset);
+}
+
+const getIntegrationPresets = query(fetchPresets, "integrations:presets");
+
 /** The catalog a connector can be instantiated from. Static on the backend, so it
- *  is fetched once rather than invalidated with the list. */
-export function useIntegrationPresets(): Resource<IntegrationPreset[]> {
-  const [data] = createResource(async () => {
-    const rows = await api.get<IntegrationPresetOut[]>("/integrations/presets");
-    return rows.map(toPreset);
-  });
-  return data;
+ *  is never invalidated with the list. */
+export function useIntegrationPresets(): Accessor<IntegrationPreset[]> {
+  return createMemo(() => getIntegrationPresets());
 }
 
 /* ── Mutations ────────────────────────────────────────────────────────────── */

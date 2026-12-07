@@ -29,8 +29,7 @@ import {
   createEffect,
   createMemo,
   createSignal,
-  onCleanup,
-  onMount,
+  onSettled,
   type Accessor,
 } from "solid-js";
 import { createPanelResize, observeAvailableWidth } from "./panelResize";
@@ -475,14 +474,18 @@ export function useChatViewport(
   //
   // Which of them the operator lands on is `arrivalClaims`' answer, not this loop's —
   // see there for why the last to arrive must not be the one that wins.
-  createEffect(() => {
-    const conversation = currentId();
-    if (conversation === null) return;
-    for (const claim of arrivalClaims(sources, (key) =>
-      claimAutoOpen(`${conversation}:${key}`),
-    ))
-      show(claim.id, { focus: claim.focus });
-  });
+  createEffect(
+    () => {
+      const conversation = currentId();
+      if (conversation === null) return [];
+      return arrivalClaims(sources, (key) =>
+        claimAutoOpen(`${conversation}:${key}`),
+      );
+    },
+    (claims) => {
+      for (const claim of claims) show(claim.id, { focus: claim.focus });
+    },
+  );
 
   // Items minted after the "seen through" pointer. Counting from a key's *position* —
   // not a raw count — means a rewind that shrinks the list and a later regrow past the
@@ -495,30 +498,31 @@ export function useChatViewport(
   };
   // Cleared whenever the panel is visible and following the latest — a pinned older
   // version leaves later unseen items counted until the operator returns to latest.
-  createEffect(() => {
-    if (shown() && viewState().pinnedKey === null) {
-      const latest = items().at(-1)?.key ?? null;
+  createEffect(
+    () =>
+      shown() && viewState().pinnedKey === null
+        ? (items().at(-1)?.key ?? null)
+        : null,
+    (latest) => {
       if (latest !== null && state().seen.view !== latest)
         patch({ seen: { ...state().seen, view: latest } });
-    }
-  });
+    },
+  );
 
   // How much width the conversation and the pane have to share — measured off the row
   // itself rather than the window (see `panelResize.ts`).
   let rowEl: HTMLDivElement | undefined;
-  onMount(() => {
-    if (rowEl) observeAvailableWidth(rowEl);
-  });
+  onSettled(() => (rowEl ? observeAvailableWidth(rowEl) : undefined));
 
   // The pane renders in a desktop-only aside above `lg`; below it (or in fullscreen at
   // any width) it renders in a full-screen sheet instead.
   const [isDesktop, setIsDesktop] = createSignal(true);
-  onMount(() => {
+  onSettled(() => {
     const mq = window.matchMedia("(min-width: 64rem)");
     const update = () => setIsDesktop(mq.matches);
     update();
     mq.addEventListener("change", update);
-    onCleanup(() => mq.removeEventListener("change", update));
+    return () => mq.removeEventListener("change", update);
   });
   const sheetOpen = () => shown() && (state().fullscreen || !isDesktop());
   const asideOpen = () => shown() && !sheetOpen();

@@ -1,16 +1,17 @@
 import {
   createEffect,
-  createResource,
+  createMemo,
   createSignal,
   Match,
+  refresh,
   Show,
   Switch,
-  untrack,
-  type JSX,
 } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { createSettled } from "~/lib/settled";
 import { EmptyState } from "~/ui";
 import { fetchSnapshotFiles } from "../data";
-import type { ViewSnapshotRef } from "../model";
+import type { SnapshotFile, ViewSnapshotRef } from "../model";
 import type { ViewItem, PriorVersion } from "../viewport/viewItems";
 import { ViewLiveContent } from "./ViewLiveContent";
 import { ViewVersionContent } from "./ViewVersionContent";
@@ -95,18 +96,21 @@ function SnapshotStage(props: {
   fontStep?: number;
   softWrap?: boolean;
 }): JSX.Element {
-  const [files, { refetch: refetchFiles }] = createResource(
-    () => props.snapshot.snapshotId,
-    fetchSnapshotFiles,
+  const files = createMemo<SnapshotFile[]>(() =>
+    fetchSnapshotFiles(props.snapshot.snapshotId),
   );
+  const listed = createSettled(files);
+  const refetchFiles = (): void => void refresh(files);
   const [selectedPath, setSelectedPath] = createSignal<string | null>(null);
 
   // Default-select the first file once the list resolves and nothing is picked.
-  createEffect(() => {
-    const list = files();
-    if (!list || list.length === 0) return;
-    if (untrack(selectedPath) === null) setSelectedPath(list[0].path);
-  });
+  createEffect(
+    () => ({ list: listed.value(), picked: selectedPath() }),
+    ({ list, picked }) => {
+      if (!list || list.length === 0) return;
+      if (picked === null) setSelectedPath(list[0].path);
+    },
+  );
 
   return (
     <Switch>
@@ -124,7 +128,7 @@ function SnapshotStage(props: {
         <ViewSnapshotPreview
           snapshot={props.snapshot}
           files={files}
-          onRetryFiles={() => void refetchFiles()}
+          onRetryFiles={refetchFiles}
           reloadKey={props.reloadKey}
           fontStep={props.fontStep}
         />
@@ -135,7 +139,7 @@ function SnapshotStage(props: {
         <ViewSnapshotCode
           snapshot={props.snapshot}
           files={files}
-          onRetryFiles={() => void refetchFiles()}
+          onRetryFiles={refetchFiles}
           selectedPath={selectedPath()}
           onSelectPath={setSelectedPath}
           priorVersions={props.priorVersions}

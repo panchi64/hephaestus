@@ -1,29 +1,29 @@
-import { createSignal, For, onMount, Show, type JSX } from "solid-js";
-import { settled } from "~/lib/resource";
+import { createSignal, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
 import {
   Button,
   EmptyState,
   Field,
   Input,
-  LoadingText,
   Modal,
   Panel,
+  Resource,
   Row,
   Stack,
   StatusFlag,
   Text,
   Textarea,
   Toggle,
-  confirm,
+  confirmThen,
   toast,
 } from "~/ui";
 import {
   createSearchProvider,
   deleteSearchProvider,
-  refreshCapabilityHealth,
   updateSearchProvider,
   useSearchProviders,
+  useSearchProvidersSettled,
   useWebSearchReadout,
 } from "../data";
 import type { SearchProvider } from "../model";
@@ -33,8 +33,7 @@ import type { SearchProvider } from "../model";
  *  it. Enabled/disabled reads by brightness, not hue; the API key is write-only. */
 export function SearchProvidersPanel(): JSX.Element {
   const providers = useSearchProviders();
-  const readout = useWebSearchReadout(providers);
-  onMount(() => void refreshCapabilityHealth());
+  const readout = useWebSearchReadout(useSearchProvidersSettled().value);
 
   const [formOpen, setFormOpen] = createSignal(false);
   const [editing, setEditing] = createSignal<SearchProvider | null>(null);
@@ -145,24 +144,17 @@ export function SearchProvidersPanel(): JSX.Element {
     }
   };
 
-  const remove = async (p: SearchProvider) => {
-    if (
-      !(await confirm({
-        title: `Delete provider "${p.name}"?`,
-        detail:
-          "Web search falls back to the next enabled provider, or to the built-in SearXNG if none remain.",
-        confirmLabel: "Delete",
-        tone: "alert",
-      }))
-    )
-      return;
-    try {
-      await deleteSearchProvider(p.id);
-      toast.success("Provider deleted");
-    } catch {
-      toast.error("Unable to delete the provider.");
-    }
-  };
+  const remove = (p: SearchProvider): Promise<boolean> =>
+    confirmThen({
+      title: `Delete provider "${p.name}"?`,
+      detail:
+        "Web search falls back to the next enabled provider, or to the built-in SearXNG if none remain.",
+      confirmLabel: "Delete",
+      tone: "alert",
+      run: () => deleteSearchProvider(p.id),
+      success: "Provider deleted",
+      failure: "Unable to delete the provider.",
+    });
 
   return (
     <Stack gap={6}>
@@ -208,19 +200,20 @@ export function SearchProvidersPanel(): JSX.Element {
               {readout().source === "built-in" ? readout().label : "Standby"}
             </Text>
           </Row>
-          <Show when={settled(providers)} fallback={<LoadingText />}>
-            <Show
-              when={(settled(providers) ?? []).length}
-              fallback={
-                <EmptyState
-                  icon="search"
-                  message="No instance of your own"
-                  hint="Add a SearXNG instance to search through it instead of the built-in one."
-                />
-              }
-            >
+          <Resource
+            data={providers}
+            isEmpty={(list) => list.length === 0}
+            empty={
+              <EmptyState
+                icon="search"
+                message="No instance of your own"
+                hint="Add a SearXNG instance to search through it instead of the built-in one."
+              />
+            }
+          >
+            {(list) => (
               <Stack gap={0}>
-                <For each={settled(providers) ?? []}>
+                <For each={list()}>
                   {(p) => (
                     <Row align="center" justify="between" gap={3} class="py-2">
                       <Stack gap={1} class="min-w-0">
@@ -258,7 +251,7 @@ export function SearchProvidersPanel(): JSX.Element {
                           variant="ghost"
                           size="sm"
                           leading="trash"
-                          onClick={() => remove(p)}
+                          onClick={() => void remove(p)}
                         >
                           Delete
                         </Button>
@@ -267,8 +260,8 @@ export function SearchProvidersPanel(): JSX.Element {
                   )}
                 </For>
               </Stack>
-            </Show>
-          </Show>
+            )}
+          </Resource>
         </Stack>
 
         <Modal

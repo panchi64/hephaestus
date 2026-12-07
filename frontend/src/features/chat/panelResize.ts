@@ -24,7 +24,7 @@
  * drag-sizable and the window never fires for that.
  */
 
-import { createSignal, onCleanup } from "solid-js";
+import { createSignal } from "solid-js";
 import {
   clampWidth,
   panelWidth,
@@ -70,15 +70,15 @@ export function createPanelResize(
   };
 }
 
-/** Publish the row's width to the width store and keep it current. Call from `onMount`
- *  with the row element; the seed is synchronous because the panel is laid out from this
- *  number, and starting at "unmeasured" would paint one frame at a width the row cannot
- *  hold. */
-export function observeAvailableWidth(row: HTMLElement): void {
+/** Publish the row's width to the width store and keep it current. Call from `onSettled`
+ *  with the row element and return the result so the observer stops; the seed is
+ *  synchronous because the panel is laid out from this number, and starting at
+ *  "unmeasured" would paint one frame at a width the row cannot hold. */
+export function observeAvailableWidth(row: HTMLElement): () => void {
   setAvailableWidth(row.clientWidth);
   const observer = new ResizeObserver(([entry]) => {
     setAvailableWidth(entry.contentRect.width);
   });
   observer.observe(row);
-  onCleanup(() => observer.disconnect());
+  return () => observer.disconnect();
 }

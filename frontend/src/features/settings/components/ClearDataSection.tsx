@@ -1,5 +1,6 @@
-import { createSignal, For, type JSX } from "solid-js";
-import { Button, confirm, Panel, Stack, toast } from "~/ui";
+import { createSignal, For } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { Button, confirmThen, Panel, Stack, toast } from "~/ui";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
 import { clearData } from "../data";
 import { clearedMessage, type DataKind } from "../clearData";
@@ -49,24 +50,23 @@ const ROWS: ClearRow[] = [
 export function ClearDataSection(): JSX.Element {
   const [busy, setBusy] = createSignal<DataKind | null>(null);
 
-  const run = async (row: ClearRow): Promise<void> => {
-    const ok = await confirm({
+  const run = (row: ClearRow): Promise<boolean> =>
+    confirmThen({
       title: row.confirmTitle,
       detail: `${row.confirmDetail} This cannot be undone.`,
       confirmLabel: `Delete ${row.label.toLowerCase()}`,
       tone: "alert",
       requireText: "delete",
+      run: async () => {
+        setBusy(row.kind);
+        try {
+          toast.success(clearedMessage(row.kind, await clearData(row.kind)));
+        } finally {
+          setBusy(null);
+        }
+      },
+      failure: `Couldn't delete ${row.label.toLowerCase()}.`,
     });
-    if (!ok) return;
-    setBusy(row.kind);
-    try {
-      toast.success(clearedMessage(row.kind, await clearData(row.kind)));
-    } catch {
-      toast.error(`Couldn't delete ${row.label.toLowerCase()}.`);
-    } finally {
-      setBusy(null);
-    }
-  };
 
   return (
     <Stack gap={6}>

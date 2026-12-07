@@ -1,4 +1,5 @@
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { InfoHint, Text } from "~/ui";
 
 /** One headline number with its label, an optional sub-line, and its explanation on

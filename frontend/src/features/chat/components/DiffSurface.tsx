@@ -1,4 +1,5 @@
-import { For, Show, createMemo, createSignal, type JSX } from "solid-js";
+import { For, Show, createMemo, createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   Button,
   Collapse,
@@ -112,7 +113,7 @@ function FileRow(props: {
       <button
         type="button"
         onClick={() => props.onToggle()}
-        aria-expanded={open()}
+        aria-expanded={open() ? "true" : "false"}
         class="flex w-full min-w-0 flex-col gap-1 px-3 py-2 text-left hover:bg-raised"
       >
         <div class="flex min-w-0 items-baseline gap-2">

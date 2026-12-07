@@ -1,4 +1,5 @@
-import { createEffect, createSignal, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   Button,
   Input,
@@ -12,7 +13,7 @@ import {
 } from "~/ui";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
 import { inertBand } from "../contextBands";
-import { saveChatSettings, useChatSettings } from "../data";
+import { saveChatSettings, useChatSettingsSettled } from "../data";
 import { DEFAULT_SUBAGENT_LIMIT } from "../model";
 import { NumberSetting, SettingHeader, wholeNumber } from "./NumberSetting";
 
@@ -21,7 +22,7 @@ const Rule = (): JSX.Element => <div class="border-line border-t" />;
 /* Operator preferences for how a turn runs. Each value seeds from the backend resource
    and saves back to it. */
 export function ChatSection(): JSX.Element {
-  const chatSettings = useChatSettings();
+  const chatSettings = useChatSettingsSettled().value;
   // Off by default (null): a limit picked before the work's shape is known is mostly wrong.
   const [subagentCapOn, setSubagentCapOn] = createSignal(false);
   const [subagentCap, setSubagentCap] = createSignal("");
@@ -47,8 +48,7 @@ export function ChatSection(): JSX.Element {
         })
       : null;
   };
-  createEffect(() => {
-    const s = chatSettings();
+  createEffect(chatSettings, (s) => {
     if (!s) return;
     setSubagentCapOn(s.subagentMaxConcurrent !== null);
     setSubagentCap(String(s.subagentMaxConcurrent ?? DEFAULT_SUBAGENT_LIMIT));
@@ -218,7 +218,7 @@ export function ChatSection(): JSX.Element {
                 <div class="w-48">
                   <Input
                     type="number"
-                    inputMode="numeric"
+                    inputmode="numeric"
                     min="1"
                     value={subagentCap()}
                     onInput={(e) => setSubagentCap(e.currentTarget.value)}
@@ -254,7 +254,7 @@ export function ChatSection(): JSX.Element {
                 <div class="w-32">
                   <Input
                     type="number"
-                    inputMode="numeric"
+                    inputmode="numeric"
                     min="1"
                     max="99"
                     value={warnPct()}
@@ -270,7 +270,7 @@ export function ChatSection(): JSX.Element {
                 <div class="w-32">
                   <Input
                     type="number"
-                    inputMode="numeric"
+                    inputmode="numeric"
                     min="2"
                     max="100"
                     value={alertPct()}
@@ -322,7 +322,7 @@ export function ChatSection(): JSX.Element {
                 <div class="w-32">
                   <Input
                     type="number"
-                    inputMode="numeric"
+                    inputmode="numeric"
                     min="1"
                     max="100"
                     value={autoCompactPct()}
@@ -360,7 +360,7 @@ export function ChatSection(): JSX.Element {
                 <div class="w-32">
                   <Input
                     type="number"
-                    inputMode="numeric"
+                    inputmode="numeric"
                     min="1"
                     max="1440"
                     value={workSummaryMins()}

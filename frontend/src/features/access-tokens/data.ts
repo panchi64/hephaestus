@@ -1,4 +1,5 @@
-import { createResource, createSignal, type Resource } from "solid-js";
+import { query, revalidate } from "@solidjs/router";
+import { createMemo, type Accessor } from "solid-js";
 import { api } from "~/lib/api";
 import type { AccessToken, IssuedAccessToken, TokenScope } from "./model";
 
@@ -38,22 +39,29 @@ function toToken(dto: TokenDto): AccessToken {
   };
 }
 
-const [tick, setTick] = createSignal(0);
-
-export function useAccessTokens(): Resource<AccessToken[]> {
-  const [data] = createResource(tick, async () =>
+const getAccessTokens = query(
+  async (): Promise<AccessToken[]> =>
     (await api.get<TokenDto[]>("/tokens")).map(toToken),
-  );
-  return data;
+  "access-tokens",
+);
+
+const getTokenScopes = query(
+  async (): Promise<TokenScope[]> => api.get<ScopeDto[]>("/tokens/scopes"),
+  "access-token-scopes",
+);
+
+export function useAccessTokens(): Accessor<AccessToken[]> {
+  return createMemo(() => getAccessTokens());
+}
+
+function refreshAccessTokens(): void {
+  revalidate(getAccessTokens.key);
 }
 
 /** The scope catalog is the backend's declaration of what is grantable — fetched, not
  *  hardcoded here, so a new capability appears without a frontend change. */
-export function useTokenScopes(): Resource<TokenScope[]> {
-  const [data] = createResource(async () =>
-    api.get<ScopeDto[]>("/tokens/scopes"),
-  );
-  return data;
+export function useTokenScopes(): Accessor<TokenScope[]> {
+  return createMemo(() => getTokenScopes());
 }
 
 /** Mint a token. The plaintext in the response is the only copy that will ever exist. */
@@ -62,11 +70,11 @@ export async function issueAccessToken(
   scopes: string[],
 ): Promise<IssuedAccessToken> {
   const dto = await api.post<IssuedTokenDto>("/tokens", { label, scopes });
-  setTick((n) => n + 1);
+  refreshAccessTokens();
   return { ...toToken(dto), token: dto.token };
 }
 
 export async function revokeAccessToken(id: string): Promise<void> {
   await api.del(`/tokens/${id}`);
-  setTick((n) => n + 1);
+  refreshAccessTokens();
 }

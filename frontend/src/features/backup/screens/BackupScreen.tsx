@@ -1,4 +1,6 @@
-import { createSignal, For, Show, Suspense, type JSX } from "solid-js";
+import { createSignal, Errored, For, Loading, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { createSettled } from "~/lib/settled";
 import {
   Button,
   Checkbox,
@@ -11,6 +13,7 @@ import {
   LoadingText,
   Modal,
   Panel,
+  Resource,
   Row,
   Stack,
   StatusFlag,
@@ -23,6 +26,7 @@ import { bytes, timestamp, relativeTime } from "~/lib/format";
 import {
   exportBackup,
   importBackup,
+  refreshBackup,
   useBackupContents,
   useLastBackup,
 } from "../data";
@@ -46,17 +50,17 @@ function summarize(counts: Record<string, number>): string {
 
 export function BackupScreen(): JSX.Element {
   const lastBackup = useLastBackup();
-  const contents = useBackupContents();
+  const contents = createSettled(useBackupContents());
 
   /** Every discovered section is selected until the operator deselects one — the
    *  signal holds only the exclusions, so a section the backend adds later is
    *  included by default rather than silently dropped. */
   const [excluded, setExcluded] = createSignal<BackupInclude[]>([]);
-  const sections = (): BackupInclude[] => contents()?.sections ?? [];
+  const sections = (): BackupInclude[] => contents.value()?.sections ?? [];
   const includes = (): BackupInclude[] =>
     sections().filter((s) => !excluded().includes(s));
   const countOf = (section: string): number | undefined =>
-    contents()?.items.find((i) => i.name === section)?.count;
+    contents.value()?.items.find((i) => i.name === section)?.count;
 
   // Export state
   const [exportSecret, setExportSecret] = createSignal("");
@@ -151,42 +155,50 @@ export function BackupScreen(): JSX.Element {
       <SettingsPageHeader
         section="backup"
         status={
-          <Suspense fallback={<LoadingText />}>
-            <Show when={lastBackup()}>
-              {(b) => (
-                <StatusFlag status="nominal" dot>
-                  {`LAST: ${relativeTime(b().createdAt)}`}
-                </StatusFlag>
-              )}
-            </Show>
-          </Suspense>
+          <Errored fallback={<></>}>
+            <Loading fallback={<LoadingText />}>
+              <Show when={lastBackup()}>
+                {(b) => (
+                  <StatusFlag status="nominal" dot>
+                    {`LAST: ${relativeTime(b().createdAt)}`}
+                  </StatusFlag>
+                )}
+              </Show>
+            </Loading>
+          </Errored>
         }
       />
 
       {/* ── LAST BACKUP BAND ─────────────────────────────────── */}
-      <Suspense fallback={<LoadingText />}>
-        <Show
-          when={lastBackup()}
-          fallback={
-            <EmptyState
-              message="No backups yet"
-              hint="Run your first export to get started. Choose a recovery passphrase below and click EXPORT BACKUP."
-            />
-          }
-        >
-          {(b) => (
-            <InstrumentBand
-              items={[
-                { label: "Last backup", value: timestamp(b().createdAt) },
-                ...b().items.map((item) => ({
-                  label: item.name.toUpperCase(),
-                  value: String(item.count),
-                })),
-              ]}
-            />
-          )}
-        </Show>
-      </Suspense>
+      <Resource
+        data={lastBackup}
+        isEmpty={(b) => b === null}
+        empty={
+          <EmptyState
+            message="No backups yet"
+            hint="Run your first export to get started. Choose a recovery passphrase below and click EXPORT BACKUP."
+          />
+        }
+      >
+        {(b) => (
+          <Show when={b()}>
+            {(manifest) => (
+              <InstrumentBand
+                items={[
+                  {
+                    label: "Last backup",
+                    value: timestamp(manifest().createdAt),
+                  },
+                  ...manifest().items.map((item) => ({
+                    label: item.name.toUpperCase(),
+                    value: String(item.count),
+                  })),
+                ]}
+              />
+            )}
+          </Show>
+        )}
+      </Resource>
 
       <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* ── EXPORT ───────────────────────────────────────── */}
@@ -221,7 +233,17 @@ export function BackupScreen(): JSX.Element {
                   </Button>
                 </Row>
               </Row>
-              <Suspense fallback={<LoadingText />}>
+              <Show
+                when={contents.value()}
+                fallback={
+                  <Show when={contents.failed()} fallback={<LoadingText />}>
+                    <ErrorState
+                      message="Could not read what this host holds."
+                      onRetry={refreshBackup}
+                    />
+                  </Show>
+                }
+              >
                 <For each={sections()}>
                   {(item) => (
                     <Row gap={2} align="center">
@@ -238,7 +260,7 @@ export function BackupScreen(): JSX.Element {
                     </Row>
                   )}
                 </For>
-              </Suspense>
+              </Show>
             </Stack>
             <Divider />
             <Row gap={2} align="center">

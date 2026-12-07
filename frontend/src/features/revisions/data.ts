@@ -1,5 +1,7 @@
-import { createSignal } from "solid-js";
+import { query, revalidate } from "@solidjs/router";
+import { createMemo, type Accessor } from "solid-js";
 import { api } from "~/lib/api";
+import { createSettled, type Settled } from "~/lib/settled";
 
 /* ── Backend DTOs → seam types ────────────────────────────────────────────── */
 
@@ -61,15 +63,6 @@ export function patchStats(patch: string): { added: number; removed: number } {
 
 /* ── Requests ─────────────────────────────────────────────────────────────── */
 
-/** Bumped whenever history may have changed; the history view refetches. */
-const [tick, setTick] = createSignal(0);
-
-export const revisionsTick = tick;
-
-export function refreshRevisions(): void {
-  setTick((n) => n + 1);
-}
-
 /** `kind` is the collection the item lives in; `id` is the item's id. */
 export function revisionsBase(
   kind: "skills" | "agents" | "plugins",
@@ -95,6 +88,43 @@ export async function getRevisionDiff(
   n: number,
 ): Promise<FileChange[]> {
   return (await api.get<FileChangeOut[]>(`${base}/${n}`)).map(toFileChange);
+}
+
+const getRevisions = query(listRevisions, "revisions:list");
+const getPendingChanges = query(getUnpublishedChanges, "revisions:changes");
+const getDiff = query(getRevisionDiff, "revisions:diff");
+
+export function useRevisions(base: Accessor<string>): Accessor<Revision[]> {
+  return createMemo(() => getRevisions(base()));
+}
+
+export function usePendingChanges(
+  base: Accessor<string>,
+): Accessor<FileChange[]> {
+  return createMemo(() => getPendingChanges(base()));
+}
+
+/** The pending changes for a view that must not wait on them; never waits. */
+export function usePendingChangesSettled(
+  base: Accessor<string>,
+): Settled<FileChange[]> {
+  return createSettled(usePendingChanges(base));
+}
+
+/** `undefined` while no version is selected. */
+export function useRevisionDiff(
+  base: Accessor<string>,
+  n: Accessor<number | null>,
+): Accessor<FileChange[] | undefined> {
+  return createMemo(() => {
+    const selected = n();
+    return selected === null ? undefined : getDiff(base(), selected);
+  });
+}
+
+/** Re-reads the history, pending changes and diffs; call after anything that may change them. */
+export function refreshRevisions(): void {
+  revalidate([getRevisions.key, getPendingChanges.key, getDiff.key]);
 }
 
 export async function restoreRevision(base: string, n: number): Promise<void> {

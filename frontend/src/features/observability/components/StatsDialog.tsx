@@ -1,12 +1,6 @@
-import {
-  createMemo,
-  createResource,
-  Match,
-  Show,
-  Switch,
-  type JSX,
-} from "solid-js";
-import { settled } from "~/lib/resource";
+import { createMemo, Match, Show, Switch } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { createSettled } from "~/lib/settled";
 import { FramedOverlay, Icon, Panel, Tabs, Text } from "~/ui";
 import type { ConversationStats } from "~/features/chat/model";
 import { fetchConversationTurns } from "../data";
@@ -42,14 +36,14 @@ export function StatsDialog(props: {
   // Open, not the whole dialog state, so switching tab or turn doesn't refetch.
   const open = createMemo(() => statsDialog() !== null);
   // Keyed on the stats too: a turn's rollup lands when its run reports its metrics.
-  const [turnsResource] = createResource(
-    () => {
+  const turnsRead = createSettled(
+    createMemo((): Promise<TurnSummary[]> | TurnSummary[] => {
       const id = props.conversationId();
-      return open() && id ? { id, stats: props.stats() } : null;
-    },
-    ({ id }) => fetchConversationTurns(id),
+      void props.stats();
+      return open() && id ? fetchConversationTurns(id) : [];
+    }),
   );
-  const turns = (): TurnSummary[] => settled(turnsResource) ?? [];
+  const turns = (): TurnSummary[] => turnsRead.value() ?? [];
   const tab = (): StatsTab => statsDialog()?.tab ?? "overview";
 
   return (

@@ -1,4 +1,5 @@
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { BranchState, ThreadChanges } from "../data";
 import { DiffSurface } from "./DiffSurface";
 import { ProjectChangesList } from "./ProjectChangesList";

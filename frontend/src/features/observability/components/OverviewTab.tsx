@@ -1,4 +1,5 @@
-import { createMemo, Show, type JSX } from "solid-js";
+import { createMemo, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   compactCount,
   duration,

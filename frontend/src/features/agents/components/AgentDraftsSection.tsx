@@ -1,6 +1,6 @@
-import type { JSX } from "solid-js";
+import { Errored, Loading } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { DraftsPanel } from "~/features/library";
-import { settled } from "~/lib/resource";
 import {
   agentErrorMessage,
   discardAgentDraft,
@@ -12,13 +12,17 @@ import {
 export function AgentDraftsSection(): JSX.Element {
   const drafts = useAgentDrafts();
   return (
-    <DraftsPanel
-      noun="agent"
-      kind="agents"
-      drafts={settled(drafts) ?? []}
-      publish={(draft, digest) => publishAgentDraft(draft.name, digest)}
-      discard={(draft) => discardAgentDraft(draft.name)}
-      errorMessage={agentErrorMessage}
-    />
+    <Errored fallback={<></>}>
+      <Loading>
+        <DraftsPanel
+          noun="agent"
+          kind="agents"
+          drafts={drafts()}
+          publish={(draft, digest) => publishAgentDraft(draft.name, digest)}
+          discard={(draft) => discardAgentDraft(draft.name)}
+          errorMessage={agentErrorMessage}
+        />
+      </Loading>
+    </Errored>
   );
 }

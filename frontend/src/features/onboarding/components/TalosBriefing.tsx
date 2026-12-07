@@ -1,11 +1,5 @@
-import {
-  createEffect,
-  createSignal,
-  For,
-  onCleanup,
-  untrack,
-  type JSX,
-} from "solid-js";
+import { createEffect, createSignal, For, onSettled } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Text } from "~/ui";
 import { AnswerText } from "~/features/chat/components/AnswerText";
 
@@ -24,30 +18,33 @@ function SpokenParagraph(props: {
   ready: boolean;
   onDone: () => void;
 }): JSX.Element {
-  const [shown, setShown] = createSignal(
-    reducedMotion() ? untrack(() => props.text) : "",
+  const [shown, setShown] = createSignal(() =>
+    reducedMotion() ? props.text : "",
   );
   let timer: ReturnType<typeof setInterval> | null = null;
-  onCleanup(() => {
+  onSettled(() => () => {
     if (timer !== null) clearInterval(timer);
   });
 
-  createEffect(() => {
-    if (!props.ready || timer !== null) return;
-    if (shown() === props.text) {
-      props.onDone();
-      return;
-    }
-    let at = 0;
-    timer = setInterval(() => {
-      at = Math.min(props.text.length, at + CHUNK);
-      setShown(props.text.slice(0, at));
-      if (at >= props.text.length && timer !== null) {
-        clearInterval(timer);
+  createEffect(
+    () => props.ready,
+    (ready) => {
+      if (!ready || timer !== null) return;
+      if (shown() === props.text) {
         props.onDone();
+        return;
       }
-    }, TICK_MS);
-  });
+      let at = 0;
+      timer = setInterval(() => {
+        at = Math.min(props.text.length, at + CHUNK);
+        setShown(props.text.slice(0, at));
+        if (at >= props.text.length && timer !== null) {
+          clearInterval(timer);
+          props.onDone();
+        }
+      }, TICK_MS);
+    },
+  );
 
   return (
     <AnswerText

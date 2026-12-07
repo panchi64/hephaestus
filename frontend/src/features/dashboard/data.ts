@@ -1,13 +1,9 @@
-import {
-  createEffect,
-  createResource,
-  on,
-  onCleanup,
-  type Resource,
-} from "solid-js";
+import { query, revalidate } from "@solidjs/router";
+import { createEffect, createMemo, type Accessor } from "solid-js";
 import { api } from "~/lib/api";
 import { num } from "~/lib/format";
 import { useNotifications } from "~/lib/stores/notifications";
+import { usePoll } from "~/lib/usePoll";
 import type { ActionTone } from "~/ui";
 import type {
   ActiveRun,
@@ -134,15 +130,6 @@ async function fetchOverview(): Promise<Overview> {
   return toOverview(await api.get<OverviewDTO>("/overview"));
 }
 
-export interface UseOverviewResult {
-  data: Resource<Overview>;
-  refetch: () => void;
-}
-
-export function useOverview(): UseOverviewResult {
-  return useLiveResource(fetchOverview);
-}
-
 async function fetchActiveRuns(): Promise<ActiveRun[]> {
   // The backend already defaults to active-only; pass it explicitly so this
   // call reads as scoped rather than relying on an implicit server default.
@@ -150,9 +137,15 @@ async function fetchActiveRuns(): Promise<ActiveRun[]> {
   return rows.map(toActiveRun);
 }
 
-export interface UseActiveRunsResult {
-  data: Resource<ActiveRun[]>;
-  refetch: () => void;
+const getOverview = query(fetchOverview, "dashboard-overview");
+const getActiveRuns = query(fetchActiveRuns, "dashboard-active-runs");
+
+export function refreshOverview(): void {
+  revalidate(getOverview.key);
+}
+
+export function refreshActiveRuns(): void {
+  revalidate(getActiveRuns.key);
 }
 
 /** How often a mounted dashboard re-polls. Neither runs nor capabilities have a list
@@ -160,39 +153,31 @@ export interface UseActiveRunsResult {
  *  page honest without a second SSE subscription. */
 const POLL_INTERVAL_MS = 15_000;
 
-export function useActiveRuns(): UseActiveRunsResult {
-  return useLiveResource(fetchActiveRuns);
+export function useOverview(): Accessor<Overview> {
+  return useLiveRead(() => getOverview(), refreshOverview);
 }
 
-/** A dashboard read kept fresh by a poll while visible, a refetch on focus, and a refetch
+export function useActiveRuns(): Accessor<ActiveRun[]> {
+  return useLiveRead(() => getActiveRuns(), refreshActiveRuns);
+}
+
+/** A dashboard read kept fresh by a poll while visible, a refresh on focus, and a refresh
  *  on any notification (a run ending, an approval needed, the VM going down). */
-function useLiveResource<T>(fetcher: () => Promise<T>): {
-  data: Resource<T>;
-  refetch: () => void;
-} {
-  const [data, { refetch }] = createResource(fetcher);
-
-  const onFocus = () => refetch();
-  window.addEventListener("focus", onFocus);
-  onCleanup(() => window.removeEventListener("focus", onFocus));
-
-  const interval = window.setInterval(() => {
-    if (document.visibilityState === "visible") void refetch();
-  }, POLL_INTERVAL_MS);
-  onCleanup(() => window.clearInterval(interval));
+function useLiveRead<T>(
+  read: () => Promise<T>,
+  refresh: () => void,
+): Accessor<T> {
+  usePoll(refresh, POLL_INTERVAL_MS, { visibleOnly: true, onFocus: true });
 
   // `items` is a fresh array on every created/updated notification (the store's
   // upsert always replaces it — see `~/lib/stores/notifications`), so tracking its
   // reference is enough to catch both kinds without inspecting event types.
-  // `defer: true` skips the run this effect's own subscription triggers on mount.
   const notifications = useNotifications();
   createEffect(
-    on(
-      () => notifications.items,
-      () => refetch(),
-      { defer: true },
-    ),
+    () => notifications.items,
+    () => refresh(),
+    { defer: true },
   );
 
-  return { data, refetch };
+  return createMemo(read);
 }

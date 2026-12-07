@@ -1,4 +1,5 @@
-import { createResource, createSignal, type Resource } from "solid-js";
+import { query, revalidate } from "@solidjs/router";
+import { createMemo, type Accessor } from "solid-js";
 import { api, downloadContent, isApiError } from "~/lib/api";
 import type {
   BuiltInSkill,
@@ -102,8 +103,6 @@ function toSkill(dto: SkillOut): Skill {
 
 /* ── List (the seam) ──────────────────────────────────────────────────────── */
 
-const [listTick, setListTick] = createSignal(0);
-
 async function fetchSkills(): Promise<SkillSummary[]> {
   // Pull drafts too — the directory's tabs filter what's already loaded, and a
   // draft is precisely what the operator came here to review and publish.
@@ -111,43 +110,42 @@ async function fetchSkills(): Promise<SkillSummary[]> {
   return rows.map(toSummary);
 }
 
-export function useSkills(): Resource<SkillSummary[]> {
-  const [data] = createResource(listTick, fetchSkills);
-  return data;
+const getSkills = query(fetchSkills, "skills:list");
+
+export function useSkills(): Accessor<SkillSummary[]> {
+  return createMemo(() => getSkills());
 }
 
 /** Invalidate the library list after a mutation. */
 export function refreshSkills(): void {
-  setListTick((n) => n + 1);
+  revalidate(getSkills.key);
 }
 
 /* ── Detail (the seam) ────────────────────────────────────────────────────── */
-
-const [detailTick, setDetailTick] = createSignal(0);
 
 async function fetchSkill(id: string): Promise<Skill | undefined> {
   try {
     return toSkill(await api.get<SkillOut>(`/skills/${id}`));
   } catch (err) {
     // An unknown id is a state the editor renders (NOT FOUND), not a failure to
-    // throw at Suspense. Anything else still is.
+    // throw at the error boundary. Anything else still is.
     if (isApiError(err) && err.status === 404) return undefined;
     throw err;
   }
 }
 
+const getSkill = query(fetchSkill, "skills:detail");
+
 /** Single skill for the editor. Resolves `undefined` for an unknown id. */
-export function useSkillDetail(id: () => string): Resource<Skill | undefined> {
-  const [data] = createResource(
-    () => [id(), detailTick()] as const,
-    ([skillId]) => fetchSkill(skillId),
-  );
-  return data;
+export function useSkillDetail(
+  id: Accessor<string>,
+): Accessor<Skill | undefined> {
+  return createMemo(() => getSkill(id()));
 }
 
 /** Invalidate the open skill's detail after a mutation. */
 export function refreshSkillDetail(): void {
-  setDetailTick((n) => n + 1);
+  revalidate(getSkill.key);
 }
 
 /* ── Mutations ────────────────────────────────────────────────────────────── */
@@ -347,21 +345,20 @@ export function toBuiltIn(dto: PlatformSkillOut): BuiltInSkill {
   };
 }
 
-const [builtInTick, setBuiltInTick] = createSignal(0);
-
 async function fetchBuiltIns(): Promise<BuiltInSkill[]> {
   const rows = await api.get<PlatformSkillOut[]>("/skills/platform");
   return rows.map(toBuiltIn);
 }
 
-export function useBuiltInSkills(): Resource<BuiltInSkill[]> {
-  const [data] = createResource(builtInTick, fetchBuiltIns);
-  return data;
+const getBuiltInSkills = query(fetchBuiltIns, "skills:built-in");
+
+export function useBuiltInSkills(): Accessor<BuiltInSkill[]> {
+  return createMemo(() => getBuiltInSkills());
 }
 
 /** Invalidate the built-in list after a mutation. */
 export function refreshBuiltInSkills(): void {
-  setBuiltInTick((n) => n + 1);
+  revalidate(getBuiltInSkills.key);
 }
 
 export async function setBuiltInSkillEnabled(
@@ -376,20 +373,19 @@ export async function setBuiltInSkillEnabled(
 
 /* ── Drafts the agent wrote (~/drafts/skills) ─────────────────────────────── */
 
-const [draftTick, setDraftTick] = createSignal(0);
-
 async function fetchDrafts(): Promise<SkillDraft[]> {
   return api.get<SkillDraft[]>("/skills/drafts");
 }
 
-export function useSkillDrafts(): Resource<SkillDraft[]> {
-  const [data] = createResource(draftTick, fetchDrafts);
-  return data;
+const getSkillDrafts = query(fetchDrafts, "skills:drafts");
+
+export function useSkillDrafts(): Accessor<SkillDraft[]> {
+  return createMemo(() => getSkillDrafts());
 }
 
 /** Invalidate the draft list after a mutation. */
 export function refreshSkillDrafts(): void {
-  setDraftTick((n) => n + 1);
+  revalidate(getSkillDrafts.key);
 }
 
 /** Publish what the agent drafted; it replaces a stored skill of the same name. */

@@ -1,4 +1,5 @@
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Button, Row, StatusFlag, Text } from "~/ui";
 import { AllowHostContext, type AllowHost } from "../allowHostContext";
 import { allowDomain } from "../data/egress";
@@ -102,9 +103,9 @@ export function SubagentDetail(props: {
         >
           <div ref={follow.contentRef}>
             {/* Its commands run in its own thread, so an allowed host applies to that thread. */}
-            <AllowHostContext.Provider value={allowHost}>
+            <AllowHostContext value={allowHost}>
               <SubagentTranscript subagent={props.subagent} />
-            </AllowHostContext.Provider>
+            </AllowHostContext>
           </div>
         </div>
         <Show when={!follow.pinned()}>

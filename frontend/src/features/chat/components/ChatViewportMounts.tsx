@@ -1,4 +1,5 @@
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Button, ConstructionReveal, ResizeHandle, Reveal, cx } from "~/ui";
 import { emptyLayout } from "../viewport/layout";
 import { surfaceSpec } from "../viewport/surfaces";

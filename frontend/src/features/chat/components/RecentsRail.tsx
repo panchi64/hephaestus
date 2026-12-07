@@ -1,12 +1,5 @@
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  on,
-  onCleanup,
-  Show,
-  type JSX,
-} from "solid-js";
+import { createEffect, createMemo, createSignal, flush, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   ensureUnlocked,
   lockPrivate,
@@ -24,7 +17,7 @@ import {
   StatusCell,
   StatusField,
   Tooltip,
-  confirm,
+  confirmThen,
   createContextMenu,
   toast,
   type MenuItem,
@@ -34,8 +27,9 @@ import { useNotifications } from "~/lib/stores/notifications";
 import {
   activeProjectId,
   deleteProject,
+  projectsFailed,
+  projectsListing,
   updateProject,
-  useProjects,
   type Project,
 } from "~/lib/stores/projects";
 import {
@@ -57,7 +51,7 @@ import {
 import { refreshUploads } from "~/features/uploads/data";
 import { createRenameConversation } from "./RenameConversationModal";
 import { directoryLabel, useAddDirectory } from "../addDirectory";
-import { settled } from "~/lib/resource";
+import { usePoll } from "~/lib/usePoll";
 import type { ChatActivity } from "../model";
 import { TURN_LOCK_HINT } from "../turnLock";
 import type { WorkspaceDirectory } from "../sessionGroups";
@@ -94,7 +88,6 @@ export function RecentsRail(props: {
   onExpand?: () => void;
 }): JSX.Element {
   const sessions = useChatSessions();
-  const projects = useProjects();
   const { currentId, openId, setCurrentId, stream } = mainChat();
   const location = useLocation();
   const navigate = useNavigate();
@@ -140,13 +133,13 @@ export function RecentsRail(props: {
    *  a rail drawing every directory would draw headings whose threads are being
    *  filtered away underneath them. Archived projects drop out of the listing itself. */
   const visible = createMemo((): Project[] | undefined => {
-    const dto = settled(projects);
-    // Undefined means *still loading*, and the list holds its loading arm on it. An
-    // errored resource never populates `latest`, so returning undefined there would
-    // hold that arm forever — a rail stuck on LOADING with no error, no retry and no
-    // way to reach ADD DIRECTORY. A failed read is no directories, which at least
-    // leaves the operator somewhere they can act.
-    if (!dto) return projects.error ? [] : undefined;
+    const dto = projectsListing();
+    // Undefined means *still loading*, and the list holds its loading arm on it. A
+    // failed read never lands a listing, so returning undefined there would hold that
+    // arm forever — a rail stuck on LOADING with no error, no retry and no way to
+    // reach ADD DIRECTORY. A failed read is no directories, which at least leaves the
+    // operator somewhere they can act.
+    if (!dto) return projectsFailed() ? [] : undefined;
     // `activeProjectId` already answers null while unscoped; asking twice would leave
     // two copies of the scope rule to keep in agreement.
     const active = activeProjectId();
@@ -175,21 +168,11 @@ export function RecentsRail(props: {
   // `rows`, so the echo above opens the gate too: that is what lets the poll
   // correct and then clear the row it lit optimistically.
   const anyActive = createMemo(() => rows()?.some((s) => s.activity) ?? false);
-  createEffect(() => {
-    if (!anyActive()) return;
-    // Nobody is looking at a hidden tab's rail, so it asks nothing; coming back to the
-    // tab reads once straight away rather than waiting out the interval.
-    const timer = setInterval(() => {
-      if (document.visibilityState === "visible") refreshSessions();
-    }, ACTIVITY_POLL_MS);
-    const onVisible = () => {
-      if (document.visibilityState === "visible") refreshSessions();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    onCleanup(() => {
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisible);
-    });
+  // Nobody is looking at a hidden tab's rail, so it asks nothing; coming back to the
+  // tab reads once straight away rather than waiting out the interval.
+  usePoll(refreshSessions, ACTIVITY_POLL_MS, {
+    while: anyActive,
+    visibleOnly: true,
   });
 
   const toChat = () => {
@@ -216,24 +199,29 @@ export function RecentsRail(props: {
   // The backend lists private threads and files only while the area is open, so every
   // change of lock re-reads both lists. A private thread on screen when it shuts is cleared, and
   // unless the operator locked it themselves, the PIN prompt offers to bring it back.
+  const openPrivate = createMemo(() => {
+    const open = currentId();
+    return open !== null && rows()?.find((s) => s.id === open)?.private
+      ? open
+      : null;
+  });
   createEffect(
-    on(
-      privateUnlocked,
-      (unlocked) => {
-        const open = currentId();
-        const wasPrivate =
-          open !== null && rows()?.find((s) => s.id === open)?.private;
-        refreshSessions();
-        refreshUploads();
-        if (unlocked || !wasPrivate) return;
-        setCurrentId(null);
-        if (lockedByOperator()) return;
-        void requestPin("unlock").then((opened) => {
-          if (opened && currentId() === null) setCurrentId(open);
-        });
-      },
-      { defer: true },
-    ),
+    () => ({
+      unlocked: privateUnlocked(),
+      open: openPrivate(),
+      byOperator: lockedByOperator(),
+    }),
+    ({ unlocked, open, byOperator }, prev) => {
+      if (!prev || unlocked === prev.unlocked) return;
+      refreshSessions();
+      refreshUploads();
+      if (unlocked || open === null) return;
+      setCurrentId(null);
+      if (byOperator) return;
+      void requestPin("unlock").then((opened) => {
+        if (opened && currentId() === null) setCurrentId(open);
+      });
+    },
   );
 
   /* ── The per-thread actions menu ────────────────────────────────────────────
@@ -283,6 +271,7 @@ export function RecentsRail(props: {
         icon: "edit",
         onSelect: () => {
           setRenameTarget({ id, title });
+          flush();
           rename.open();
         },
       },
@@ -349,52 +338,46 @@ export function RecentsRail(props: {
    *  deleted and they are not loose in the list — they come back with the directory. */
   const archive = async (projectId: string, name: string) => {
     const held = rows()?.filter((s) => s.projectId === projectId).length ?? 0;
-    const ok = await confirm({
+    await confirmThen({
       title: `Archive ${name}?`,
       detail: held
         ? `Its ${held} thread${held === 1 ? "" : "s"} leave the rail with it. Nothing is deleted — adding the directory again brings both back.`
         : "It leaves the rail. Adding the directory again brings it back.",
       tone: "alert",
-    });
-    if (!ok) return;
-    try {
-      await updateProject(projectId, { archived: true });
-      if (stagedProjectId() === projectId) setStagedProjectId(undefined);
-      // The open thread goes with its directory. Archiving hides the section *and* the
-      // threads under it, so leaving one mounted in the room would strand it: a
-      // transcript on screen with no row anywhere in the rail, and no way back to it
-      // once the operator navigates away.
-      const open = currentId();
-      if (open && rows()?.find((s) => s.id === open)?.projectId === projectId)
-        setCurrentId(null);
-    } catch (err) {
-      toast.error(
+      run: async () => {
+        await updateProject(projectId, { archived: true });
+        if (stagedProjectId() === projectId) setStagedProjectId(undefined);
+        // The open thread goes with its directory. Archiving hides the section *and* the
+        // threads under it, so leaving one mounted in the room would strand it: a
+        // transcript on screen with no row anywhere in the rail, and no way back to it
+        // once the operator navigates away.
+        const open = currentId();
+        if (open && rows()?.find((s) => s.id === open)?.projectId === projectId)
+          setCurrentId(null);
+      },
+      failure: (err) =>
         (err as { detail?: string })?.detail ??
-          "Couldn't archive that directory",
-      );
-    }
+        "Couldn't archive that directory",
+    });
   };
 
   /** Deleting keeps the threads and unfiles them — the backend's own rule, and the
    *  difference from archiving that decides which one the operator wants. */
   const remove = async (projectId: string, name: string) => {
-    const ok = await confirm({
+    await confirmThen({
       title: `Delete ${name}?`,
       detail:
         "The directory on disk is untouched. Its threads are kept, with no project.",
       tone: "alert",
-    });
-    if (!ok) return;
-    try {
-      await deleteProject(projectId);
-      if (stagedProjectId() === projectId) setStagedProjectId(undefined);
-      refreshSessions();
-    } catch (err) {
-      toast.error(
+      run: async () => {
+        await deleteProject(projectId);
+        if (stagedProjectId() === projectId) setStagedProjectId(undefined);
+        refreshSessions();
+      },
+      failure: (err) =>
         (err as { detail?: string })?.detail ??
-          "Couldn't delete that directory",
-      );
-    }
+        "Couldn't delete that directory",
+    });
   };
 
   // The rail's search, in the command strip above the list. `/` focuses it from

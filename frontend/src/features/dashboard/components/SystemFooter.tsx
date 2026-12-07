@@ -1,5 +1,5 @@
-import { For, Show, type JSX, type Resource as SolidResource } from "solid-js";
-import { Dynamic } from "solid-js/web";
+import { For, Show, type Accessor } from "solid-js";
+import { Dynamic, type JSX } from "@solidjs/web";
 import { Marquee, Resource, StatusDot, Text, Tooltip } from "~/ui";
 import { unconfigured } from "../activity";
 import type { CapabilityHealth, Overview, SystemStat } from "../model";
@@ -8,7 +8,7 @@ import type { CapabilityHealth, Overview, SystemStat } from "../model";
  *  the ones the operator hasn't set up dim, so the footer is grayscale unless something
  *  is wrong (§10.15). */
 export function SystemFooter(props: {
-  overview: SolidResource<Overview>;
+  overview: Accessor<Overview>;
   /** The degraded capabilities, alerts first, as the screen already derived them. */
   degraded: CapabilityHealth[];
   onRetry: () => void;

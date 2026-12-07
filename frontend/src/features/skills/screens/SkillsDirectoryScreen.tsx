@@ -1,6 +1,7 @@
-import { createSignal, Show, type JSX } from "solid-js";
-import { settled } from "~/lib/resource";
-import { StatusFlag, Text, confirm, toast } from "~/ui";
+import { createSignal, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { createSettled } from "~/lib/settled";
+import { StatusFlag, Text, confirmThen, toast } from "~/ui";
 import {
   compareByName,
   compareByUpdated,
@@ -35,17 +36,8 @@ export function SkillsDirectoryScreen(props: {
   /** Open a skill straight into editing. */
   onEdit: (id: string) => void;
 }): JSX.Element {
-  const skillsResource = useSkills();
-  // Reading a Solid resource accessor re-throws its error (same hazard GalleryScreen
-  // documents). A 500 from /skills would otherwise trip the shell's ErrorBoundary and
-  // replace the whole page with one message — InstrumentBand reads this and sits outside
-  // the Suspense. Derive from `settled` so a failed load degrades to an empty
-  // library with a message, and the boundary stays the net rather than the plan.
-  const skills = (): SkillSummary[] => settled(skillsResource) ?? [];
-  const loadError = (): string | null =>
-    skillsResource.error
-      ? skillErrorMessage(skillsResource.error, "Could not load skills.")
-      : null;
+  const skills = useSkills();
+  const skillsRead = createSettled(skills);
   const [newOpen, setNewOpen] = createSignal(false);
   const [importing, setImporting] = createSignal(false);
 
@@ -74,22 +66,18 @@ export function SkillsDirectoryScreen(props: {
 
   // ── row actions ─────────────────────────────────────────────────────────
 
-  async function handleDelete(skill: SkillSummary): Promise<void> {
-    const ok = await confirm({
+  const handleDelete = (skill: SkillSummary) =>
+    confirmThen({
       title: `Delete "${skill.name}"?`,
       detail:
         "The skill and every file in its bundle are permanently removed. Export it first if you want a copy.",
       confirmLabel: "Delete",
       tone: "alert",
+      run: () => deleteSkill(skill.id),
+      success: `Deleted "${skill.name}"`,
+      failure: (err) =>
+        skillErrorMessage(err, `Could not delete "${skill.name}"`),
     });
-    if (!ok) return;
-    try {
-      await deleteSkill(skill.id);
-      toast.success(`Deleted "${skill.name}"`);
-    } catch (err) {
-      toast.error(skillErrorMessage(err, `Could not delete "${skill.name}"`));
-    }
-  }
 
   async function handlePublishToggle(skill: SkillSummary): Promise<void> {
     const next = !skill.published;
@@ -161,7 +149,8 @@ export function SkillsDirectoryScreen(props: {
 
   // ── derived ─────────────────────────────────────────────────────────────
 
-  const totalBytes = () => skills().reduce((sum, s) => sum + s.sizeBytes, 0);
+  const totalBytes = () =>
+    (skillsRead.value() ?? []).reduce((sum, s) => sum + s.sizeBytes, 0);
 
   return (
     <LibraryDirectory
@@ -170,7 +159,6 @@ export function SkillsDirectoryScreen(props: {
       nouns="skills"
       icon="layers"
       items={skills()}
-      loadError={loadError()}
       sorts={{
         recent: { label: "Newest", compare: compareByUpdated },
         name: { label: "Name", compare: compareByName },

@@ -1,12 +1,12 @@
-import { createMemo, createSignal, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Icon, Menu, Tooltip, toast } from "~/ui";
-import { settled } from "~/lib/resource";
 import {
   activeProjectId,
   isUnscoped,
+  projectsListing,
   setActiveProject,
   setUnscoped,
-  useProjects,
 } from "~/lib/stores/projects";
 import { useSettingsRoute } from "~/app/settings-dialog";
 
@@ -23,11 +23,10 @@ const MANAGE = "__manage__";
  *  scopes nothing is just a row of vertical space explaining a feature they haven't
  *  used, and the app before projects is exactly the app with none. */
 export function ProjectSwitcher(): JSX.Element {
-  const projects = useProjects();
   const settings = useSettingsRoute();
 
   const options = createMemo(() => {
-    const rows = (settled(projects)?.projects ?? []).filter((p) => !p.archived);
+    const rows = (projectsListing()?.projects ?? []).filter((p) => !p.archived);
     return [
       { value: NONE, label: "Unfiled only" },
       { value: ALL, label: "All projects" },
@@ -93,7 +92,7 @@ export function ProjectSwitcher(): JSX.Element {
   // the first cleanly, and a switcher disabled on a hung request would be dead with
   // no way back.
   return (
-    <Show when={(settled(projects)?.projects ?? []).length > 0}>
+    <Show when={(projectsListing()?.projects ?? []).length > 0}>
       <Tooltip label={`Project filter: ${label()}`} side="bottom" delay={600}>
         <Menu
           align="right"

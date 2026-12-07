@@ -1,4 +1,5 @@
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Frames, Icon, RailIconButton, StatusCell, toast } from "~/ui";
 import { createInFlight } from "~/lib/inFlight";
 import { useSession } from "~/lib/stores/session";

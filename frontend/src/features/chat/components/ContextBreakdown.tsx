@@ -1,4 +1,5 @@
-import { For, Show, createSignal, type JSX } from "solid-js";
+import { For, Show, createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { compactCount, pct } from "~/lib/format";
 import { Icon, Text } from "~/ui";
 import type { ContextUsage, LastRequest } from "../model";
@@ -168,9 +169,10 @@ function Bar(props: {
           // is not a severity.
           <div
             aria-hidden="true"
-            class={`absolute -top-0.5 h-2 w-px -translate-x-1/2 ${
-              mark().active ? "bg-bright" : "bg-mark"
-            }`}
+            class={[
+              "absolute -top-0.5 h-2 w-px -translate-x-1/2",
+              mark().active ? "bg-bright" : "bg-mark",
+            ]}
             style={{ left: `${mark().pct}%` }}
           />
         )}
@@ -192,7 +194,7 @@ function Row(props: { row: ContextRow }): JSX.Element {
       <button
         type="button"
         disabled={!expandable()}
-        aria-expanded={expandable() ? open() : undefined}
+        aria-expanded={expandable() ? (open() ? "true" : "false") : undefined}
         onClick={() => setOpen(!open())}
         class="group flex w-full items-center gap-2 py-1 text-left enabled:cursor-pointer"
       >

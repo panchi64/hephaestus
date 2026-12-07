@@ -1,4 +1,5 @@
-import { createSignal, type JSX } from "solid-js";
+import { createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Select } from "~/ui";
 import { SettingRow } from "~/features/settings/components/SettingRow";
 

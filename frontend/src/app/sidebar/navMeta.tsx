@@ -1,4 +1,5 @@
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { ACTION_TONES, StatusDot, Text, type Status } from "~/ui";
 import { awaitingKind, chatBusy } from "~/lib/stores/chatActivity";
 import type { NavArea, NavItem } from "../nav";

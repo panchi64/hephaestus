@@ -7,25 +7,16 @@
 import {
   createEffect,
   createMemo,
-  createResource,
   createSignal,
   For,
-  onCleanup,
+  onSettled,
   Show,
-  type JSX,
 } from "solid-js";
-import {
-  cx,
-  EmptyState,
-  ErrorState,
-  Icon,
-  Input,
-  LoadingText,
-  Text,
-} from "~/ui";
-import { rememberScroll } from "../../scrollMemory";
+import type { JSX } from "@solidjs/web";
+import { cx, EmptyState, Icon, Input, Text } from "~/ui";
+import { createScrollMemory } from "../../scrollMemory";
+import { BlobRead, type RendererProps } from "./BlobRead";
 import { fontStepMetrics, fontStepStyle } from "./fontStep";
-import { settled } from "~/lib/resource";
 
 const MAX_BYTES = 10 * 1024 * 1024; // 10 MB
 const MAX_LINES = 200_000;
@@ -58,24 +49,25 @@ function bytesLabel(n: number): string {
   return `${n} B`;
 }
 
-export function RawTextViewer(props: {
-  data: Blob;
-  name: string;
-  fontStep?: number;
-  softWrap?: boolean;
-  scrollKey?: string;
-}): JSX.Element {
-  const [loaded] = createResource(() => props.data, loadText);
+export function RawTextViewer(props: RendererProps): JSX.Element {
+  return (
+    <BlobRead data={props.data} read={loadText} loadingLabel="Loading view">
+      {(loaded) => <RawTextView {...props} loaded={loaded()} />}
+    </BlobRead>
+  );
+}
 
+function RawTextView(
+  props: RendererProps & { loaded: LoadedText },
+): JSX.Element {
   const font = createMemo(() => fontStepMetrics(props.fontStep));
 
   const lines = createMemo(() => {
-    const l = settled(loaded);
-    if (!l) return [];
-    return l.lines.length > MAX_LINES ? l.lines.slice(0, MAX_LINES) : l.lines;
+    const l = props.loaded.lines;
+    return l.length > MAX_LINES ? l.slice(0, MAX_LINES) : l;
   });
   const lineCountTruncated = createMemo(
-    () => (settled(loaded)?.lines.length ?? 0) > MAX_LINES,
+    () => props.loaded.lines.length > MAX_LINES,
   );
 
   const wrapCapped = createMemo(
@@ -100,10 +92,12 @@ export function RawTextViewer(props: {
     return out;
   });
   const [matchIdx, setMatchIdx] = createSignal(0);
-  createEffect(() => {
-    query();
-    setMatchIdx(0);
-  });
+  createEffect(
+    () => query(),
+    () => {
+      setMatchIdx(0);
+    },
+  );
   const currentMatchLine = createMemo(() => {
     const m = matches();
     return m.length ? m[matchIdx() % m.length] : null;
@@ -138,34 +132,44 @@ export function RawTextViewer(props: {
 
   const scrollKey = (): string => props.scrollKey ?? `raw:${props.name}`;
 
-  createEffect(() => {
-    const line = currentMatchLine();
-    if (line === null || !containerEl || props.softWrap) return;
-    const h = rowH();
-    const target = line * h - viewportH() / 2 + h / 2;
-    containerEl.scrollTop = Math.max(0, target);
-  });
+  createEffect(
+    () => ({
+      line: currentMatchLine(),
+      wrap: props.softWrap,
+      h: rowH(),
+      viewport: viewportH(),
+    }),
+    ({ line, wrap, h, viewport }) => {
+      if (line === null || !containerEl || wrap) return;
+      const target = line * h - viewport / 2 + h / 2;
+      containerEl.scrollTop = Math.max(0, target);
+    },
+  );
 
-  createEffect(() => {
-    const line = currentMatchLine();
-    if (line === null || !props.softWrap || !containerEl) return;
-    const row = containerEl.querySelector<HTMLElement>(`[data-line="${line}"]`);
-    row?.scrollIntoView({ block: "center" });
-  });
+  createEffect(
+    () => ({ line: currentMatchLine(), wrap: props.softWrap }),
+    ({ line, wrap }) => {
+      if (line === null || !wrap || !containerEl) return;
+      const row = containerEl.querySelector<HTMLElement>(
+        `[data-line="${line}"]`,
+      );
+      row?.scrollIntoView({ block: "center" });
+    },
+  );
 
   let resizeObserver: ResizeObserver | undefined;
+  const scrollRef = createScrollMemory(scrollKey);
   const attachContainer = (el: HTMLElement): void => {
     // softWrap toggling swaps `<Show>` branches and calls this a second time on
     // the same live component instance — disconnect any prior observer first so
-    // it isn't leaked.
+    // it isn't leaked. The observer reports the first size as soon as it observes.
     resizeObserver?.disconnect();
     containerEl = el;
-    setViewportH(el.clientHeight);
     resizeObserver = new ResizeObserver(() => setViewportH(el.clientHeight));
     resizeObserver.observe(el);
-    rememberScroll(el, scrollKey);
+    scrollRef(el);
   };
-  onCleanup(() => resizeObserver?.disconnect());
+  onSettled(() => () => resizeObserver?.disconnect());
 
   const onScroll = (e: Event): void => {
     setScrollTop((e.currentTarget as HTMLDivElement).scrollTop);
@@ -179,8 +183,7 @@ export function RawTextViewer(props: {
   };
 
   const truncationBanner = (): string | null => {
-    const l = settled(loaded);
-    if (!l) return null;
+    const l = props.loaded;
     if (l.truncatedBytes) {
       return `SHOWING FIRST ${bytesLabel(MAX_BYTES)} OF ${bytesLabel(l.originalBytes)} — DOWNLOAD FOR THE FULL FILE`;
     }
@@ -194,147 +197,137 @@ export function RawTextViewer(props: {
   };
 
   return (
-    <Show
-      when={!loaded.error}
-      fallback={<ErrorState message="Could not load this file." />}
-    >
-      <Show
-        when={settled(loaded)}
-        fallback={<LoadingText label="Loading view" />}
-      >
-        <div class="flex h-full min-h-0 flex-col">
-          <div class="flex shrink-0 items-center gap-2 px-2 py-1.5">
-            <Input
-              leading="search"
-              placeholder="Search…"
-              aria-label="Search file contents"
-              value={query()}
-              onInput={(e) => setQuery(e.currentTarget.value)}
-              onKeyDown={onSearchKeydown}
-              class="h-6 max-w-48"
-            />
-            <button
-              type="button"
-              class="text-dim transition-colors hover:text-bright disabled:opacity-40"
-              disabled={matches().length === 0}
-              onClick={() => goToMatch(-1)}
-              aria-label="Previous match"
-            >
-              <Icon name="chevron-up" size={14} />
-            </button>
-            <button
-              type="button"
-              class="text-dim transition-colors hover:text-bright disabled:opacity-40"
-              disabled={matches().length === 0}
-              onClick={() => goToMatch(1)}
-              aria-label="Next match"
-            >
-              <Icon name="chevron-down" size={14} />
-            </button>
-            <Text variant="micro" tone="dim" class="tabular-nums">
-              {matches().length > 0
-                ? `${matchIdx() + 1}/${matches().length}`
-                : "0/0"}
+    <div class="flex h-full min-h-0 flex-col">
+      <div class="flex shrink-0 items-center gap-2 px-2 py-1.5">
+        <Input
+          leading="search"
+          placeholder="Search…"
+          aria-label="Search file contents"
+          value={query()}
+          onInput={(e) => setQuery(e.currentTarget.value)}
+          onKeyDown={onSearchKeydown}
+          class="h-6 max-w-48"
+        />
+        <button
+          type="button"
+          class="text-dim transition-colors hover:text-bright disabled:opacity-40"
+          disabled={matches().length === 0}
+          onClick={() => goToMatch(-1)}
+          aria-label="Previous match"
+        >
+          <Icon name="chevron-up" size={14} />
+        </button>
+        <button
+          type="button"
+          class="text-dim transition-colors hover:text-bright disabled:opacity-40"
+          disabled={matches().length === 0}
+          onClick={() => goToMatch(1)}
+          aria-label="Next match"
+        >
+          <Icon name="chevron-down" size={14} />
+        </button>
+        <Text variant="micro" tone="dim" class="tabular-nums">
+          {matches().length > 0
+            ? `${matchIdx() + 1}/${matches().length}`
+            : "0/0"}
+        </Text>
+      </div>
+      <Show when={truncationBanner()}>
+        {(banner) => (
+          <div class="shrink-0 px-2 py-1">
+            <Text variant="micro" tone="warn">
+              {banner()}
             </Text>
           </div>
-          <Show when={truncationBanner()}>
-            {(banner) => (
-              <div class="shrink-0 px-2 py-1">
-                <Text variant="micro" tone="warn">
-                  {banner()}
-                </Text>
-              </div>
-            )}
-          </Show>
-          <Show
-            when={renderLines().length > 0}
-            fallback={<EmptyState message="Empty file" />}
-          >
-            <Show
-              when={!props.softWrap}
-              fallback={
-                <Text
-                  as="div"
-                  variant="code"
-                  ref={attachContainer}
-                  class="block h-full min-h-0 overflow-auto"
-                  style={fontStepStyle(props.fontStep)}
-                >
-                  <table class="w-full border-collapse">
-                    <tbody>
-                      <For each={renderLines()}>
-                        {(line, i) => (
-                          <tr data-line={i()}>
-                            <td
-                              class="select-none whitespace-nowrap px-2 py-0 text-right align-top text-dim tabular-nums"
-                              style={{ width: `${gutterChars()}ch` }}
-                            >
-                              {i() + 1}
-                            </td>
-                            <td
-                              class={cx(
-                                "w-full whitespace-pre-wrap break-all py-0 pr-2 align-top text-text",
-                                currentMatchLine() === i() &&
-                                  "bg-raised text-bright",
-                              )}
-                            >
-                              {line || " "}
-                            </td>
-                          </tr>
-                        )}
-                      </For>
-                    </tbody>
-                  </table>
-                </Text>
-              }
+        )}
+      </Show>
+      <Show
+        when={renderLines().length > 0}
+        fallback={<EmptyState message="Empty file" />}
+      >
+        <Show
+          when={!props.softWrap}
+          fallback={
+            <Text
+              as="div"
+              variant="code"
+              ref={attachContainer}
+              class="block h-full min-h-0 overflow-auto"
+              style={fontStepStyle(props.fontStep)}
             >
-              <Text
-                as="div"
-                variant="code"
-                ref={attachContainer}
-                class="relative block h-full min-h-0 overflow-auto"
-                style={fontStepStyle(props.fontStep)}
-                onScroll={onScroll}
-              >
-                <div
-                  class="relative"
-                  style={{
-                    height: `${renderLines().length * rowH()}px`,
-                    width: `${maxChars() + gutterChars() + 2}ch`,
-                  }}
-                >
-                  <For each={visibleRange()}>
-                    {(i) => (
-                      <div
-                        class="absolute left-0 flex w-full whitespace-pre"
-                        style={{
-                          top: `${i * rowH()}px`,
-                          height: `${rowH()}px`,
-                        }}
-                      >
-                        <span
-                          class="select-none shrink-0 px-2 text-right text-dim tabular-nums"
+              <table class="w-full border-collapse">
+                <tbody>
+                  <For each={renderLines()}>
+                    {(line, i) => (
+                      <tr data-line={i()}>
+                        <td
+                          class="select-none whitespace-nowrap px-2 py-0 text-right align-top text-dim tabular-nums"
                           style={{ width: `${gutterChars()}ch` }}
                         >
-                          {i + 1}
-                        </span>
-                        <span
+                          {i() + 1}
+                        </td>
+                        <td
                           class={cx(
-                            "pr-2 text-text",
-                            currentMatchLine() === i && "bg-raised text-bright",
+                            "w-full whitespace-pre-wrap break-all py-0 pr-2 align-top text-text",
+                            currentMatchLine() === i() &&
+                              "bg-raised text-bright",
                           )}
                         >
-                          {renderLines()[i] || " "}
-                        </span>
-                      </div>
+                          {line || " "}
+                        </td>
+                      </tr>
                     )}
                   </For>
-                </div>
-              </Text>
-            </Show>
-          </Show>
-        </div>
+                </tbody>
+              </table>
+            </Text>
+          }
+        >
+          <Text
+            as="div"
+            variant="code"
+            ref={attachContainer}
+            class="relative block h-full min-h-0 overflow-auto"
+            style={fontStepStyle(props.fontStep)}
+            onScroll={onScroll}
+          >
+            <div
+              class="relative"
+              style={{
+                height: `${renderLines().length * rowH()}px`,
+                width: `${maxChars() + gutterChars() + 2}ch`,
+              }}
+            >
+              <For each={visibleRange()}>
+                {(i) => (
+                  <div
+                    class="absolute left-0 flex w-full whitespace-pre"
+                    style={{
+                      top: `${i * rowH()}px`,
+                      height: `${rowH()}px`,
+                    }}
+                  >
+                    <span
+                      class="select-none shrink-0 px-2 text-right text-dim tabular-nums"
+                      style={{ width: `${gutterChars()}ch` }}
+                    >
+                      {i + 1}
+                    </span>
+                    <span
+                      class={cx(
+                        "pr-2 text-text",
+                        currentMatchLine() === i && "bg-raised text-bright",
+                      )}
+                    >
+                      {renderLines()[i] || " "}
+                    </span>
+                  </div>
+                )}
+              </For>
+            </div>
+          </Text>
+        </Show>
       </Show>
-    </Show>
+    </div>
   );
 }

@@ -1,4 +1,4 @@
-import { createEffect, on, onCleanup } from "solid-js";
+import { createEffect, createMemo, onSettled } from "solid-js";
 import { ACTION_TONES, strikePoint, type StrikeTone } from "~/ui";
 import { useChatSessions } from "~/features/chat/data";
 import {
@@ -42,7 +42,7 @@ export function useAmbientSignals(): void {
   const ownStruck = new Map<StrikeTone, number>();
 
   // Signed out, nothing is running as far as the field can say.
-  onCleanup(() => {
+  onSettled(() => () => {
     setAmbientLoad(0);
     setAmbientAurora(0);
   });
@@ -52,58 +52,70 @@ export function useAmbientSignals(): void {
     return id ? sessions()?.find((s) => s.id === id) : undefined;
   };
   // A spawned thread open in the room shows as aurora, never as lightning or load.
-  const openIsSpawned = () => !!openRow()?.parentId;
+  const openIsSpawned = createMemo(() => !!openRow()?.parentId);
 
   const strikeOwn = (tone: StrikeTone): void => {
-    if (openIsSpawned()) return;
     ownStruck.set(tone, performance.now());
     strike(tone);
   };
   createEffect(
-    on(chatBusy, (busy) => busy && strikeOwn("info"), { defer: true }),
+    () => ({ busy: chatBusy(), spawned: openIsSpawned() }),
+    ({ busy, spawned }, prev) => {
+      if (prev && busy && !prev.busy && !spawned) strikeOwn("info");
+    },
   );
   createEffect(
-    on(awaitingKind, (kind) => kind && strikeOwn(ACTION_TONES[kind].status), {
-      defer: true,
-    }),
+    () => ({ kind: awaitingKind(), spawned: openIsSpawned() }),
+    ({ kind, spawned }, prev) => {
+      if (prev && kind && kind !== prev.kind && !spawned)
+        strikeOwn(ACTION_TONES[kind].status);
+    },
   );
 
   // The open thread's own run counts before the list catches up with it.
-  createEffect(() => {
-    const rows = sessions() ?? [];
-    const own = openIsSpawned()
-      ? 0
-      : (chatBusy() ? 1 : 0) + (awaitingInput() ? 1 : 0);
-    setAmbientLoad(Math.max(activityLoad(rows), own));
-    setAmbientAurora(liveSubagents(rows));
-  });
+  createEffect(
+    () => {
+      const rows = sessions() ?? [];
+      const own = openIsSpawned()
+        ? 0
+        : (chatBusy() ? 1 : 0) + (awaitingInput() ? 1 : 0);
+      return { rows, own };
+    },
+    ({ rows, own }) => {
+      setAmbientLoad(Math.max(activityLoad(rows), own));
+      setAmbientAurora(liveSubagents(rows));
+    },
+  );
 
   let previous: Parameters<typeof diffActivity>[0];
-  createEffect(() => {
-    const rows = sessions();
-    if (!rows) return;
-    const { strikes, snapshot } = diffActivity(previous, rows);
-    previous = snapshot;
-    const now = performance.now();
-    const open = chatThreadId();
-    for (const { threadId, tone } of strikes) {
-      const own = ownStruck.get(tone);
-      if (threadId === open && own !== undefined && now - own < OWN_STRIKE_MS) {
-        // The list catching up with a strike the open thread already made.
-        ownStruck.delete(tone);
-        continue;
+  createEffect(
+    () => ({ rows: sessions(), open: chatThreadId() }),
+    ({ rows, open }) => {
+      if (!rows) return;
+      const { strikes, snapshot } = diffActivity(previous, rows);
+      previous = snapshot;
+      const now = performance.now();
+      for (const { threadId, tone } of strikes) {
+        const own = ownStruck.get(tone);
+        if (
+          threadId === open &&
+          own !== undefined &&
+          now - own < OWN_STRIKE_MS
+        ) {
+          // The list catching up with a strike the open thread already made.
+          ownStruck.delete(tone);
+          continue;
+        }
+        strike(tone);
       }
-      strike(tone);
-    }
-  });
+    },
+  );
 
   createEffect(
-    on(
-      () => notifications.lastCreated,
-      (n) => {
-        if (n && BELL_KINDS.has(n.kind)) strike("neutral");
-      },
-      { defer: true },
-    ),
+    () => notifications.lastCreated,
+    (n) => {
+      if (n && BELL_KINDS.has(n.kind)) strike("neutral");
+    },
+    { defer: true },
   );
 }

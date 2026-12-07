@@ -1,13 +1,5 @@
-import {
-  For,
-  Show,
-  createEffect,
-  createMemo,
-  createSignal,
-  on,
-  untrack,
-  type JSX,
-} from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Reveal } from "~/ui";
 import type { AssistantBlock } from "../model";
 import {
@@ -102,11 +94,11 @@ export function TurnBlocks(
   // command of every log.
   const [openLogs, setOpenLogs] = createSignal<Record<string, boolean>>({});
   createEffect(
-    on(
-      () => props.forceOpen,
-      () => setOpenLogs({}),
-      { defer: true },
-    ),
+    () => props.forceOpen,
+    () => {
+      setOpenLogs({});
+    },
+    { defer: true },
   );
   const logOpen = (id: string): boolean =>
     openLogs()[id] ?? props.forceOpen ?? false;
@@ -116,12 +108,14 @@ export function TurnBlocks(
 
   /* Whether a row should materialize as it arrives.
 
-     Latched at mount, and deliberately not reactive. A live turn's blocks appear
-     one at a time, and each one popping into place would jolt the reply. A turn
-     read from history mounts all of its rows at once, and animating those would
-     be a whole transcript moving on load, which §8 forbids. Read reactively, the
+     Latched at mount, so it never changes. A live turn's blocks appear one at a
+     time, and each one popping into place would jolt the reply. A turn read from
+     history mounts all of its rows at once, and animating those would be a whole
+     transcript moving on load, which §8 forbids. Following `streaming`, the
      wrapper element would change when the run ended and flash the entire turn. */
-  const revealRows = untrack(() => Boolean(props.streaming));
+  const revealRows = createMemo<boolean | undefined>(
+    (latched) => latched ?? Boolean(props.streaming),
+  );
 
   return (
     <div>
@@ -185,7 +179,7 @@ export function TurnBlocks(
           );
           /* A plain fade, not a rise: a work log is a continuous trunk of
              hairlines, and anything that moved would drag the trunk with it. */
-          return revealRows ? <Reveal>{row}</Reveal> : row;
+          return <>{revealRows() ? <Reveal>{row}</Reveal> : row}</>;
         }}
       </For>
     </div>

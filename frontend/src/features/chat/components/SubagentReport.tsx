@@ -1,4 +1,5 @@
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Collapse, Markdown, Text } from "~/ui";
 import { markdownPreview } from "../markdownPreview";
 import type { ChatMessage } from "../model";
@@ -32,7 +33,7 @@ export function SubagentReport(props: {
   return (
     <div class="my-1 w-full">
       {/* The schematic is what draws the framed inbound socket. */}
-      <SchematicContext.Provider value={true}>
+      <SchematicContext value={true}>
         <ProcessRow
           open={open()}
           onToggle={toggle}
@@ -51,7 +52,7 @@ export function SubagentReport(props: {
             )}
           </Show>
         </ProcessRow>
-      </SchematicContext.Provider>
+      </SchematicContext>
       <Collapse open={open()}>
         <div class="px-2 py-1.5">
           <Markdown>{props.message.content}</Markdown>

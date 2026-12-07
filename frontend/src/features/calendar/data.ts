@@ -1,4 +1,5 @@
-import { createResource, createSignal, type Resource } from "solid-js";
+import { query, revalidate } from "@solidjs/router";
+import { createMemo, type Accessor } from "solid-js";
 import { api } from "~/lib/api";
 import type { Calendar, CalendarEvent, RecurrenceRule } from "./model";
 
@@ -127,20 +128,19 @@ function splitOccurrenceId(id: string): { eventId: string; start: string } {
 
 /* ── Calendars (the seam) ─────────────────────────────────────────────────── */
 
-const [calendarTick, setCalendarTick] = createSignal(0);
-
 async function fetchCalendars(): Promise<Calendar[]> {
   const out = await api.get<{ items: CalendarOut[] }>("/calendar/calendars");
   return out.items.map(toCalendar);
 }
 
-export function useCalendars(): Resource<Calendar[]> {
-  const [data] = createResource(calendarTick, fetchCalendars);
-  return data;
+const getCalendars = query(fetchCalendars, "calendar:calendars");
+
+export function useCalendars(): Accessor<Calendar[]> {
+  return createMemo(() => getCalendars());
 }
 
 export function refreshCalendars(): void {
-  setCalendarTick((n) => n + 1);
+  revalidate(getCalendars.key);
 }
 
 /* ── Events (the seam) ────────────────────────────────────────────────────── */
@@ -152,27 +152,29 @@ export interface EventWindow {
   end: string;
 }
 
-const [eventTick, setEventTick] = createSignal(0);
-
-async function fetchEvents(window: EventWindow): Promise<CalendarEvent[]> {
+async function fetchEvents(
+  start: string,
+  end: string,
+): Promise<CalendarEvent[]> {
   const out = await api.get<{ items: OccurrenceOut[] }>(
-    `/calendar/occurrences?start=${encodeURIComponent(window.start)}&end=${encodeURIComponent(window.end)}`,
+    `/calendar/occurrences?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
   );
   return out.items.map(toEvent);
 }
 
+const getCalendarEvents = query(fetchEvents, "calendar:events");
+
 export function useCalendarEvents(
-  window: () => EventWindow,
-): Resource<CalendarEvent[]> {
-  const [data] = createResource(
-    () => [window(), eventTick()] as const,
-    ([w]) => fetchEvents(w),
-  );
-  return data;
+  window: Accessor<EventWindow>,
+): Accessor<CalendarEvent[]> {
+  return createMemo(() => {
+    const w = window();
+    return getCalendarEvents(w.start, w.end);
+  });
 }
 
 export function refreshCalendarEvents(): void {
-  setEventTick((n) => n + 1);
+  revalidate(getCalendarEvents.key);
 }
 
 /* ── Mutations ────────────────────────────────────────────────────────────── */

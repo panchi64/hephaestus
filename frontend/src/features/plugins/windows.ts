@@ -1,5 +1,4 @@
 /** Plugin windows: which ones the live plugins offer, and a session to show one. */
-import { createResource, type Resource } from "solid-js";
 import type { WindowSpec } from "~/lib/stores/pluginWindows";
 import { api } from "~/lib/api";
 import { apiUrl } from "~/lib/config";
@@ -47,13 +46,6 @@ export function toWindowSpec(dto: WindowOut): WindowSpec {
 
 export async function fetchPluginWindows(): Promise<WindowSpec[]> {
   return (await api.get<WindowOut[]>("/plugins/windows")).map(toWindowSpec);
-}
-
-/** The windows on offer, and a refresh that keeps the current list until the next
- *  one arrives. */
-export function usePluginWindows(): [Resource<WindowSpec[]>, () => void] {
-  const [data, { refetch }] = createResource(fetchPluginWindows);
-  return [data, () => void refetch()];
 }
 
 export async function openWindowSession(

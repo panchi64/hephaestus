@@ -14,7 +14,7 @@
  * without one having to tell the other when it's done.
  */
 
-import { createStore, produce } from "solid-js/store";
+import { createStore } from "solid-js";
 
 /** Milliseconds per character for a title reveal — shared by the typewriter and
  *  the clear-scheduling below so they stay in lockstep. */
@@ -31,8 +31,16 @@ const [titleReveals, setTitleReveals] = createStore<
 export { titleReveals };
 
 export function revealTitle(id: string, title: string): void {
-  setTitleReveals(id, title);
+  setTitleReveals((s) => {
+    s[id] = title;
+  });
   const delay = title.length * REVEAL_SPEED_MS + REVEAL_CLEAR_BUFFER_MS;
   // Idempotent: clearing a since-deleted/renamed thread is a harmless no-op.
-  setTimeout(() => setTitleReveals(produce((s) => void delete s[id])), delay);
+  setTimeout(
+    () =>
+      setTitleReveals((s) => {
+        delete s[id];
+      }),
+    delay,
+  );
 }

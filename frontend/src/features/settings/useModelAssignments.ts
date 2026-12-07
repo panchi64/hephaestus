@@ -1,21 +1,17 @@
-import { settled } from "~/lib/resource";
 import { isApiError } from "~/lib/api";
 import { toast } from "~/ui";
 import {
   decodeModelValue,
   effectiveSelection,
   encodeModelValue,
+  endpointsListing,
   refreshEndpoints,
   refreshModels,
+  rolesListing,
   type ModelEndpoint,
   type ModelSelection,
 } from "~/lib/stores/models";
-import {
-  setRoleBinding,
-  setSelectedModel,
-  useEndpoints,
-  useRoles,
-} from "./data";
+import { setRoleBinding, setSelectedModel } from "./data";
 
 /** The jobs a model can be given, by the backend's role id. */
 export type AssignableRole = "main" | "utility" | "subagent" | "embedding";
@@ -43,11 +39,11 @@ const INHERITING: Record<InheritingRole, { name: string; cleared: string }> = {
  *  first-run walkthrough. Every write goes through the store's role actions, and the chat
  *  pick through the same action the composer's picker uses, so no surface can disagree. */
 export function useModelAssignments() {
-  const endpoints = useEndpoints();
-  const roles = useRoles();
+  const endpoints = endpointsListing;
+  const roles = rolesListing;
 
   const endpointById = (id: string | undefined): ModelEndpoint | undefined =>
-    id ? (settled(endpoints) ?? []).find((e) => e.id === id) : undefined;
+    id ? (endpoints() ?? []).find((e) => e.id === id) : undefined;
 
   /** Re-ask the endpoints what they serve whenever a picker opens: a model loaded since
    *  the page did is otherwise invisible, since no endpoint row changes when it appears. */
@@ -70,14 +66,14 @@ export function useModelAssignments() {
   };
 
   const roleEndpoint = (role: AssignableRole): ModelEndpoint | undefined =>
-    endpointById(settled(roles)?.[role]?.endpointIds?.[0]);
+    endpointById(roles()?.[role]?.endpointIds?.[0]);
 
   /** The role's chain with `head` promoted to primary and every other member kept behind
    *  it: picking a model must not silently drop the fallbacks configured on the ENDPOINTS
    *  tab (the invariant `FallbackChainsSection` holds when reordering). */
   const chainHeadedBy = (role: AssignableRole, head: string): string[] => [
     head,
-    ...(settled(roles)?.[role]?.endpointIds ?? []).filter((id) => id !== head),
+    ...(roles()?.[role]?.endpointIds ?? []).filter((id) => id !== head),
   ];
 
   /** A role's pick as one picker value: the pinned model, else the head endpoint's own
@@ -85,7 +81,7 @@ export function useModelAssignments() {
   const roleValue = (role: AssignableRole): string => {
     const ep = roleEndpoint(role);
     if (!ep) return "";
-    const model = settled(roles)?.[role]?.model ?? ep.model;
+    const model = roles()?.[role]?.model ?? ep.model;
     return model ? encodeModelValue({ endpointId: ep.id, model }) : "";
   };
 

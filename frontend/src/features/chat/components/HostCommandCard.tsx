@@ -1,4 +1,5 @@
-import { For, Show, createSignal, type JSX } from "solid-js";
+import { For, Show, createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { ActionButtons, ActionFrame, Row, Stack, Text } from "~/ui";
 import { duration } from "~/lib/format";
 import type { ApprovalDecision, HostCommand, HostCommandPhase } from "../model";
@@ -124,7 +125,7 @@ function Terminal(props: {
   const flag = () =>
     phaseFlag[c().phase] ?? { tone: "dim" as const, label: c().phase };
   // Rests open, since its output is the point; yields to the turn's expand-all/collapse-all.
-  const { open: showOutput } = createAdoptedOpen(props, true);
+  const { open: showOutput } = createAdoptedOpen(props, () => true);
   // Decided locally, before the optimistic transition off "pending".
   const decidedPending = () =>
     c().phase === "pending" && props.decided !== undefined;

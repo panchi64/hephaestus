@@ -2,11 +2,11 @@ import {
   createEffect,
   createSignal,
   For,
+  Loading,
   Show,
-  Suspense,
   type Accessor,
-  type JSX,
 } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   ASSET_IDS,
   Button,
@@ -26,6 +26,7 @@ import {
   toast,
 } from "~/ui";
 import { relativeTime } from "~/lib/format";
+import { createSettled } from "~/lib/settled";
 import {
   markMessage,
   replyToMessage,
@@ -37,7 +38,7 @@ import {
   useEmailSpamCount,
   useReplySuggestions,
 } from "../data";
-import type { EmailAccount, EmailFolder } from "../model";
+import type { EmailAccount, EmailFolder, EmailMessage } from "../model";
 
 const urgencyStatus = {
   low: "idle",
@@ -50,8 +51,8 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // ─── Account / Folder Rail ────────────────────────────────────────────────────
 
 interface AccountFolderRailProps {
-  accounts: Accessor<EmailAccount[] | undefined>;
-  folders: Accessor<EmailFolder[] | undefined>;
+  accounts: Accessor<EmailAccount[]>;
+  folders: Accessor<EmailFolder[]>;
   selectedAccountId: Accessor<string>;
   selectedFolderId: Accessor<string>;
   onAccountSelect: (acc: EmailAccount) => void;
@@ -60,14 +61,12 @@ interface AccountFolderRailProps {
 
 function AccountFolderRail(props: AccountFolderRailProps): JSX.Element {
   const accountFolders = () =>
-    (props.folders() ?? []).filter(
-      (f) => f.accountId === props.selectedAccountId(),
-    );
+    props.folders().filter((f) => f.accountId === props.selectedAccountId());
 
   return (
     <Stack gap={4}>
       <Panel label="Accounts" flush>
-        <Suspense
+        <Loading
           fallback={
             <div class="p-3">
               <LoadingText />
@@ -89,11 +88,11 @@ function AccountFolderRail(props: AccountFolderRailProps): JSX.Element {
               />
             )}
           </For>
-        </Suspense>
+        </Loading>
       </Panel>
 
       <Panel label="Folders" flush>
-        <Suspense
+        <Loading
           fallback={
             <div class="p-3">
               <LoadingText />
@@ -116,7 +115,7 @@ function AccountFolderRail(props: AccountFolderRailProps): JSX.Element {
               />
             )}
           </For>
-        </Suspense>
+        </Loading>
       </Panel>
     </Stack>
   );
@@ -136,21 +135,25 @@ export function EmailInboxScreen(): JSX.Element {
   const messages = useEmailMessages(selectedAccountId, selectedFolderId);
   const spamCount = useEmailSpamCount(selectedAccountId);
   // The listing carries no body — opening a message fetches it (and its EMAIL-4 split).
-  const openMessage = useEmailMessage(selectedMessageId);
+  const openMessage = createSettled(useEmailMessage(selectedMessageId));
   const replySuggestions = useReplySuggestions(selectedMessageId);
 
   // Nothing is selected until the backend says what exists. Land on the first account
   // and its inbox once they arrive, and re-land whenever the account changes.
-  createEffect(() => {
-    const first = accounts()?.[0];
-    if (first && !selectedAccountId()) setSelectedAccountId(first.id);
-  });
-  createEffect(() => {
-    const available = folders() ?? [];
-    if (!available.length) return;
-    if (available.some((f) => f.id === selectedFolderId())) return;
-    setSelectedFolderId(available[0].id);
-  });
+  createEffect(
+    () => ({ firstId: accounts()[0]?.id, selected: selectedAccountId() }),
+    ({ firstId, selected }) => {
+      if (firstId && !selected) setSelectedAccountId(firstId);
+    },
+  );
+  createEffect(
+    () => ({ available: folders(), selected: selectedFolderId() }),
+    ({ available, selected }) => {
+      if (!available.length) return;
+      if (available.some((f) => f.id === selected)) return;
+      setSelectedFolderId(available[0].id);
+    },
+  );
 
   // Compose drawer state
   const [composeOpen, setComposeOpen] = createSignal(false);
@@ -247,25 +250,24 @@ export function EmailInboxScreen(): JSX.Element {
     }
   }
 
-  const unreadCount = () => (messages() ?? []).filter((m) => !m.read).length;
+  const unreadCount = () => messages().filter((m) => !m.read).length;
   const highUrgencyCount = () =>
-    (messages() ?? []).filter((m) => m.urgency === "high").length;
+    messages().filter((m) => m.urgency === "high").length;
 
   const currentAccountAddress = () =>
-    accounts()?.find((a) => a.id === selectedAccountId())?.address ?? "—";
+    accounts().find((a) => a.id === selectedAccountId())?.address ?? "—";
 
   const currentFolderName = () =>
-    (folders() ?? [])
+    folders()
       .find((f) => f.id === selectedFolderId())
       ?.name.toUpperCase() ?? "—";
 
-  function openMessageById(id: string): void {
-    setSelectedMessageId(id);
+  function openMessageRow(row: EmailMessage): void {
+    setSelectedMessageId(row.id);
     // Opening a message marks it read — the backend writes it through to the provider,
     // and the listing refreshes from that outcome rather than a local guess.
-    const row = (messages() ?? []).find((m) => m.id === id);
-    if (row && !row.read) {
-      markMessage(id, { read: true }).catch(() =>
+    if (!row.read) {
+      markMessage(row.id, { read: true }).catch(() =>
         toast.error("Could not mark as read"),
       );
     }
@@ -342,7 +344,7 @@ export function EmailInboxScreen(): JSX.Element {
         </div>
       </Show>
 
-      <Suspense fallback={<LoadingText label="Loading triage" />}>
+      <Loading fallback={<LoadingText label="Loading triage" />}>
         <InstrumentBand
           items={[
             {
@@ -357,8 +359,8 @@ export function EmailInboxScreen(): JSX.Element {
             },
             {
               label: "Spam flagged",
-              value: String(spamCount() ?? 0),
-              tone: (spamCount() ?? 0) > 0 ? "bright" : "dim",
+              value: String(spamCount()),
+              tone: spamCount() > 0 ? "bright" : "dim",
             },
             {
               label: "Account",
@@ -370,7 +372,7 @@ export function EmailInboxScreen(): JSX.Element {
             },
           ]}
         />
-      </Suspense>
+      </Loading>
 
       {/* Mobile: accounts/folders slide-in drawer */}
       <Drawer
@@ -406,7 +408,7 @@ export function EmailInboxScreen(): JSX.Element {
         <section class="flex min-h-0 w-72 shrink-0 flex-col">
           <Panel label="Messages" flush class="flex min-h-0 flex-1 flex-col">
             <div class="min-h-0 flex-1 overflow-y-auto">
-              <Suspense
+              <Loading
                 fallback={
                   <div class="p-3">
                     <LoadingText />
@@ -414,7 +416,7 @@ export function EmailInboxScreen(): JSX.Element {
                 }
               >
                 <Show
-                  when={(messages() ?? []).length}
+                  when={messages().length}
                   fallback={
                     <EmptyState
                       icon="mail"
@@ -427,11 +429,11 @@ export function EmailInboxScreen(): JSX.Element {
                     {(msg) => (
                       <button
                         type="button"
-                        class="w-full text-left transition-colors hover:bg-raised"
-                        classList={{
-                          "bg-raised": msg.id === selectedMessageId(),
-                        }}
-                        onClick={() => openMessageById(msg.id)}
+                        class={[
+                          "w-full text-left transition-colors hover:bg-raised",
+                          { "bg-raised": msg.id === selectedMessageId() },
+                        ]}
+                        onClick={() => openMessageRow(msg)}
                       >
                         <div class="px-3 py-2">
                           <Row justify="between" align="start" gap={2}>
@@ -480,7 +482,7 @@ export function EmailInboxScreen(): JSX.Element {
                     )}
                   </For>
                 </Show>
-              </Suspense>
+              </Loading>
             </div>
           </Panel>
         </section>
@@ -488,7 +490,7 @@ export function EmailInboxScreen(): JSX.Element {
         {/* Reading pane */}
         <section class="flex min-h-0 min-w-0 flex-1 flex-col gap-4">
           <Show
-            when={openMessage()}
+            when={openMessage.value()}
             fallback={
               <div class="flex flex-1 items-center justify-center">
                 <EmptyState
@@ -546,7 +548,7 @@ export function EmailInboxScreen(): JSX.Element {
                 </Panel>
 
                 <Panel label="Suggested replies">
-                  <Suspense fallback={<LoadingText />}>
+                  <Loading fallback={<LoadingText />}>
                     <Row gap={2} wrap>
                       <For each={replySuggestions()}>
                         {(suggestion) => (
@@ -582,7 +584,7 @@ export function EmailInboxScreen(): JSX.Element {
                         Compose reply
                       </Button>
                     </Row>
-                  </Suspense>
+                  </Loading>
                 </Panel>
               </>
             )}

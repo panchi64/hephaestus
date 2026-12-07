@@ -1,4 +1,5 @@
-import { createMemo, Index, Show, type JSX } from "solid-js";
+import { createMemo, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cx, EmptyState, ListGroupHeader } from "~/ui";
 import type { TaskItem } from "~/lib/stream/events";
 import type { Subagent } from "../data";
@@ -71,13 +72,11 @@ export function TasksSurface(props: {
             fill() ? undefined : { "max-height": `${props.maxRows * 1.75}rem` }
           }
         >
-          {/* `Index`, not `For`: `groupTasks` builds fresh objects every time it
-              runs, and it runs on every sub-agent poll — a reference-keyed `For`
-              would therefore dispose and rebuild every `TaskRows` a few seconds
-              apart, collapsing a list the operator had just expanded with +N MORE.
-              Indexing by position keeps each group's rows alive and lets the new
-              items through them. */}
-          <Index each={groups()}>
+          {/* Keyed by position (`keyed={false}`): `groupTasks` builds fresh objects every
+              time it runs, and it runs on every sub-agent poll — reference keying would
+              dispose and rebuild every `TaskRows` a few seconds apart, collapsing a list
+              the operator had just expanded with +N MORE. */}
+          <For each={groups()} keyed={false}>
             {(group) => (
               <>
                 <Show when={group().label}>
@@ -86,7 +85,7 @@ export function TasksSurface(props: {
                 <TaskRows items={() => group().items} all={fill()} />
               </>
             )}
-          </Index>
+          </For>
         </div>
       </Show>
     </div>

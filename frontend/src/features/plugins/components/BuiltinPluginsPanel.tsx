@@ -1,5 +1,6 @@
-import { For, Show, type JSX } from "solid-js";
-import { settled } from "~/lib/resource";
+import { For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { createSettled } from "~/lib/settled";
 import { Panel, Text, Toggle, toast } from "~/ui";
 import {
   switchBuiltinPlugin,
@@ -16,8 +17,8 @@ function contributionSummary(plugin: BuiltinPluginOut): string {
 /** The plugins that ship with the platform, each with its switch. Switching one off
  *  takes its pages, tools and background work away until it is switched back on. */
 export function BuiltinPluginsPanel(): JSX.Element {
-  const resource = useBuiltinPlugins();
-  const plugins = (): BuiltinPluginOut[] => settled(resource) ?? [];
+  const loaded = createSettled(useBuiltinPlugins());
+  const plugins = (): BuiltinPluginOut[] => loaded.value() ?? [];
 
   async function flip(
     plugin: BuiltinPluginOut,

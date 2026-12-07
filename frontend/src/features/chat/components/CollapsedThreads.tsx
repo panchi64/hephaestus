@@ -1,4 +1,5 @@
-import { For, createMemo, type JSX } from "solid-js";
+import { For, createMemo } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { RailIconButton, Tooltip, type RailRowState } from "~/ui";
 import type { ChatSummary } from "../model";
 import { resolveRunState } from "../runState";

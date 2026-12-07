@@ -1,4 +1,5 @@
-import { createMemo, type JSX } from "solid-js";
+import { createMemo } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Select, Tooltip } from "~/ui";
 import {
   PERMISSION_LEVELS,

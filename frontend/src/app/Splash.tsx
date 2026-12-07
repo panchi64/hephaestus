@@ -1,21 +1,17 @@
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  onCleanup,
-  Show,
-  type JSX,
-} from "solid-js";
+import { createMemo, createSignal, onSettled, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { useSession } from "~/lib/stores/session";
 import { LoadingText, Reveal, Stack, Text } from "~/ui";
 
 const [holds, setHolds] = createSignal(0);
 
-/** Holds the splash up while mounted. Counted in the body rather than on mount, so a
- *  fallback handing over to the next one lands in the same update and the splash never drops. */
+/** Holds the splash up while mounted. A fallback handing over to the next one
+ *  releases and takes the hold in the same update, so the splash never drops. */
 export function SplashHold(): JSX.Element {
-  setHolds((n) => n + 1);
-  onCleanup(() => setHolds((n) => n - 1));
+  onSettled(() => {
+    setHolds((n) => n + 1);
+    return () => setHolds((n) => n - 1);
+  });
   return null;
 }
 
@@ -31,10 +27,8 @@ export function SplashHold(): JSX.Element {
 export function SplashHost(): JSX.Element {
   const session = useSession();
   const held = createMemo(() => holds() > 0);
-  const [up, setUp] = createSignal(held());
-  createEffect(() => {
-    if (held()) setUp(true);
-  });
+  // Raised by any hold; only the fade-out's end lowers it.
+  const [up, setUp] = createSignal<boolean>((prev) => held() || prev === true);
   const [lifted, setLifted] = createSignal(false);
 
   const content = (): JSX.Element => (
@@ -53,8 +47,10 @@ export function SplashHost(): JSX.Element {
       {/* A sibling of the screens, never their ancestor: its animating opacity
           would make it a backdrop root, and their glass would frost nothing. */}
       <div
-        class="fixed inset-0 z-50 flex items-center justify-center bg-bg"
-        classList={{ "pointer-events-none": !held() }}
+        class={[
+          "fixed inset-0 z-50 flex items-center justify-center bg-bg",
+          { "pointer-events-none": !held() },
+        ]}
         style={
           held()
             ? undefined

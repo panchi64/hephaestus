@@ -1,4 +1,5 @@
-import { For, Show, type JSX } from "solid-js";
+import { For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   Button,
   Icon,
@@ -124,7 +125,7 @@ export function ViewActionRow(props: {
         leading={a.icon}
         active={a.pressed?.()}
         aria-label={a.label()}
-        aria-pressed={a.pressed ? a.pressed() : undefined}
+        aria-pressed={a.pressed ? (a.pressed() ? "true" : "false") : undefined}
         disabled={a.disabled?.()}
         onClick={() => a.onSelect()}
       >

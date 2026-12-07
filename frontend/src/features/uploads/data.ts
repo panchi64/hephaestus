@@ -1,17 +1,10 @@
-import {
-  createEffect,
-  createResource,
-  createRoot,
-  createSignal,
-  onCleanup,
-  untrack,
-  type Accessor,
-  type Resource,
-} from "solid-js";
-import { createStore, produce } from "solid-js/store";
+import { query, revalidate } from "@solidjs/router";
+import { createEffect, createMemo, createStore, type Accessor } from "solid-js";
 import type { ComposerAttachment, ComposerAttachmentsApi } from "~/ui";
 import { withPrivateAccess } from "~/features/private";
 import { api } from "~/lib/api";
+import { createSettled, type Settled } from "~/lib/settled";
+import { usePoll } from "~/lib/usePoll";
 import type { Upload, UploadStatus } from "./model";
 
 /* ── Backend DTOs → seam types ────────────────────────────────────────────── */
@@ -77,32 +70,27 @@ function toUploadDetail(dto: UploadOut): Upload {
 
 /* ── List (the seam) ──────────────────────────────────────────────────────── */
 
-const [listTick, setListTick] = createSignal(0);
-
 async function fetchUploads(): Promise<Upload[]> {
   const rows = await api.get<UploadSummaryOut[]>("/uploads");
   return rows.map(toUpload);
 }
 
-// One shared list resource for every consumer (the composer's chips, the sent-message
-// attachments) so they don't each spin a duplicate `/uploads` fetch.
-// Created under a detached root (like the chat stream) so it outlives any single
-// component and stays live across navigation; keyed on `listTick`.
-let uploadsResource: Resource<Upload[]> | undefined;
+// The query cache is the one shared list for every consumer (the composer's chips, the
+// sent-message attachments), so they don't each spin a duplicate `/uploads` fetch.
+const getUploads = query(fetchUploads, "uploads");
 
-export function useUploads(): Resource<Upload[]> {
-  if (!uploadsResource) {
-    uploadsResource = createRoot(() => {
-      const [data] = createResource(listTick, fetchUploads);
-      return data;
-    });
-  }
-  return uploadsResource;
+export function useUploads(): Accessor<Upload[]> {
+  return createMemo(() => getUploads());
+}
+
+/** The list for a consumer that must not wait on it; never waits. */
+export function useUploadsSettled(): Settled<Upload[]> {
+  return createSettled(useUploads());
 }
 
 /** Invalidate the list after a mutation (or while polling in-flight extractions). */
 export function refreshUploads(): void {
-  setListTick((n) => n + 1);
+  revalidate(getUploads.key);
 }
 
 /* ── Mutations ────────────────────────────────────────────────────────────── */
@@ -174,75 +162,55 @@ export function createComposerAttachments(
   const accessor: Accessor<ComposerAttachment[]> = () => items;
 
   const patch = (id: string, fn: (a: ComposerAttachment) => void): void => {
-    setItems(
-      produce((list) => {
-        const a = list.find((x) => x.id === id);
-        if (a) fn(a);
-      }),
-    );
+    setItems((list) => {
+      const a = list.find((x) => x.id === id);
+      if (a) fn(a);
+    });
   };
 
   // Track extraction off the shared uploads *list* — its summaries already carry
   // `status` with no extracted-text decrypt, so a chip's progress costs the same
   // one cheap list read every consumer shares, never a per-file detail
   // GET that would decrypt the whole document just to read a status enum.
-  const uploads = useUploads();
-  // Extracting chips the latest list left out: a private file while the area is locked.
-  // They stop driving the poll, and settle when unlocking re-reads the list.
-  let hidden = new Set<string>();
-  const inFlight = () =>
-    items.some((a) => a.status === "extracting" && !hidden.has(a.id));
-
-  // Reconcile each still-extracting chip against the freshest list row whenever
-  // the list resolves (re-runs after each `refreshUploads()` below). The list is
-  // the only tracked dependency; `items` is read untracked so reconciling a chip
-  // doesn't re-trigger this effect off its own write.
-  createEffect(() => {
+  const uploads = createSettled(useUploads()).value;
+  const listing = createMemo(() => {
     const rows = uploads();
-    if (!rows) return;
-    const index = new Map(rows.map((u) => [u.id, u]));
-    untrack(() => {
-      hidden = new Set(
-        items
-          .filter((a) => a.status === "extracting" && !index.has(a.id))
-          .map((a) => a.id),
-      );
-      for (const a of items) {
-        if (a.status !== "extracting") continue;
-        const row = index.get(a.id);
-        if (row)
-          patch(a.id, (x) => {
-            x.status = toAttachmentStatus(row.status);
-            x.kbExcluded = row.kbExcluded ?? false;
-            // A failed extraction explains itself in `note` ("could not read the
-            // file"); the chip shows it rather than a bare "Failed".
-            x.error = x.status === "error" ? row.note : undefined;
-          });
-      }
-    });
+    return rows && new Map(rows.map((u) => [u.id, u]));
+  });
+  // Extracting chips the latest list left out (a private file while the area is locked)
+  // stop driving the poll until a re-read lists them; every upload and retry re-reads.
+  const inFlight = createMemo(() => {
+    const index = listing();
+    return items.some(
+      (a) => a.status === "extracting" && (!index || index.has(a.id)),
+    );
   });
 
-  // Drive the list refresh only while something is extracting; the interval is
-  // created on demand and torn down the moment every chip settles, so an idle
-  // composer issues no polling traffic at all.
-  let timer: ReturnType<typeof setInterval> | undefined;
-  const stopPolling = () => {
-    if (timer) {
-      clearInterval(timer);
-      timer = undefined;
-    }
-  };
-  const ensurePolling = () => {
-    if (timer || !inFlight()) return;
-    timer = setInterval(() => {
-      if (!inFlight()) {
-        stopPolling();
-        return;
-      }
-      refreshUploads();
-    }, 1500);
-  };
-  onCleanup(stopPolling);
+  // Carry each still-extracting chip to the status its freshest list row reports.
+  createEffect(
+    () => {
+      const index = listing();
+      if (!index) return [];
+      return items.flatMap((a) => {
+        const row = a.status === "extracting" ? index.get(a.id) : undefined;
+        return row ? [{ id: a.id, row }] : [];
+      });
+    },
+    (landed) => {
+      for (const { id, row } of landed)
+        patch(id, (x) => {
+          x.status = toAttachmentStatus(row.status);
+          x.kbExcluded = row.kbExcluded ?? false;
+          // A failed extraction explains itself in `note` ("could not read the
+          // file"); the chip shows it rather than a bare "Failed".
+          x.error = x.status === "error" ? row.note : undefined;
+        });
+    },
+  );
+
+  // Refresh the list only while something is extracting, so an idle composer
+  // issues no polling traffic at all.
+  usePoll(refreshUploads, 1500, { while: inFlight });
 
   // A chip whose POST never landed has no server row to retry, so the file itself is
   // kept against its provisional id until the upload succeeds.
@@ -260,8 +228,6 @@ export function createComposerAttachments(
           x.kbExcluded = u.kbExcluded ?? false;
           x.error = x.status === "error" ? u.note : undefined;
         });
-        // A still-extracting upload needs the list poll running to settle it.
-        ensurePolling();
       })
       .catch((err: unknown) =>
         patch(tempId, (x) => {
@@ -276,16 +242,14 @@ export function createComposerAttachments(
       // A provisional chip id keyed off the uploading file, swapped for the real
       // upload id once the POST resolves. Lets the chip show "UPLOADING" instantly.
       const tempId = `pending-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      setItems(
-        produce((list) =>
-          list.push({
-            id: tempId,
-            name: file.name,
-            status: "uploading",
-            kbExcluded: false,
-          }),
-        ),
-      );
+      setItems((list) => {
+        list.push({
+          id: tempId,
+          name: file.name,
+          status: "uploading",
+          kbExcluded: false,
+        });
+      });
       startUpload(tempId, file);
     }
   };
@@ -310,7 +274,6 @@ export function createComposerAttachments(
       x.status = "extracting";
       x.error = undefined;
     });
-    ensurePolling();
     void retryUpload(id).catch((err: unknown) =>
       patch(id, (x) => {
         x.status = "error";
@@ -330,24 +293,28 @@ export function createComposerAttachments(
   const snapshot = (): ComposerAttachment[] => items.map((a) => ({ ...a }));
 
   const restore = (saved: ComposerAttachment[]): void => {
-    setItems(saved.map((a) => ({ ...a })));
-    ensurePolling();
+    setItems(() => saved.map((a) => ({ ...a })));
   };
 
   const toggleKbExcluded = (id: string): void => {
     const current = items.find((a) => a.id === id);
     if (!current) return;
-    const next = !current.kbExcluded;
-    patch(id, (x) => (x.kbExcluded = next)); // optimistic echo
+    const previous = current.kbExcluded;
+    const next = !previous;
+    patch(id, (x) => {
+      x.kbExcluded = next; // optimistic echo
+    });
     void setUploadKbExcluded(id, next).catch(() =>
-      patch(id, (x) => (x.kbExcluded = current.kbExcluded)),
+      patch(id, (x) => {
+        x.kbExcluded = previous;
+      }),
     );
   };
 
   const clear = (): void => {
     // The failed files kept for a retry go with their chips.
     unsent.clear();
-    setItems([]);
+    setItems(() => []);
   };
 
   return {

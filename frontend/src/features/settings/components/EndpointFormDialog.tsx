@@ -1,4 +1,5 @@
-import { createEffect, createSignal, type JSX } from "solid-js";
+import { createEffect, createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Button, Modal, Stack } from "~/ui";
 import type { ModelEndpoint } from "~/lib/stores/models";
 import { useEndpointEditor } from "../useEndpointEditor";
@@ -15,9 +16,12 @@ export function EndpointFormDialog(props: {
   const editor = useEndpointEditor();
 
   // Seed the fields each time it opens, on whichever endpoint.
-  createEffect(() => {
-    if (props.open) editor.seed(props.endpoint);
-  });
+  createEffect(
+    () => (props.open ? props.endpoint : undefined),
+    (endpoint) => {
+      if (endpoint !== undefined) editor.seed(endpoint);
+    },
+  );
 
   const [saving, setSaving] = createSignal(false);
   const save = async () => {

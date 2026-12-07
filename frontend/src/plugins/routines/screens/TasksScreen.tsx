@@ -1,5 +1,7 @@
-import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { useNavigate } from "@solidjs/router";
+import { createSettled } from "~/lib/settled";
 import {
   ASSET_IDS,
   Button,
@@ -50,8 +52,9 @@ const KIND_ICON: Record<TaskKind, "chat" | "bell"> = {
 export function TasksScreen(): JSX.Element {
   const tasksResource = useScheduledTasks();
   const navigate = useNavigate();
-  const templatesResource = useRoutineTemplates();
-  const routineDrafts = useRoutineDrafts();
+  const tasksListing = createSettled(tasksResource);
+  const templates = createSettled(useRoutineTemplates());
+  const routineDrafts = createSettled(useRoutineDrafts());
 
   const [expandedId, setExpandedId] = createSignal<string | null>(null);
   const [formOpen, setFormOpen] = createSignal(false);
@@ -62,7 +65,7 @@ export function TasksScreen(): JSX.Element {
   const [rotatingId, setRotatingId] = createSignal<string | null>(null);
   const [approvingId, setApprovingId] = createSignal<string | null>(null);
 
-  const tasks = () => tasksResource() ?? [];
+  const tasks = () => tasksListing.value() ?? [];
   const draftCount = createMemo(() => tasks().filter(isDraft).length);
   const enabledCount = createMemo(
     () => tasks().filter((t) => t.enabled && !isDraft(t)).length,
@@ -213,15 +216,15 @@ export function TasksScreen(): JSX.Element {
       <DraftsPanel
         noun="routine"
         kind="tasks"
-        drafts={routineDrafts() ?? []}
+        drafts={routineDrafts.value() ?? []}
         publish={(draft, digest) => publishRoutineDraft(draft.name, digest)}
         discard={(draft) => discardRoutineDraft(draft.name)}
         errorMessage={taskErrorMessage}
       />
 
-      <Show when={(templatesResource() ?? []).length > 0}>
+      <Show when={(templates.value() ?? []).length > 0}>
         <Panel label="From a plugin" flush>
-          <For each={templatesResource()}>
+          <For each={templates.value()}>
             {(t) => (
               <div class="flex items-center gap-3 px-3 py-2">
                 <Stack gap={0} class="min-w-0 flex-1">
@@ -266,8 +269,10 @@ export function TasksScreen(): JSX.Element {
                 return (
                   <div>
                     <div
-                      class="flex cursor-pointer items-center gap-3 px-3 py-2 transition-colors hover:bg-raised"
-                      classList={{ "bg-raised": expanded() }}
+                      class={[
+                        "flex cursor-pointer items-center gap-3 px-3 py-2 transition-colors hover:bg-raised",
+                        { "bg-raised": expanded() },
+                      ]}
                       onClick={() => setExpandedId(expanded() ? null : task.id)}
                     >
                       <div class="flex min-w-0 flex-1 items-center gap-3">

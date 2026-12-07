@@ -1,4 +1,5 @@
-import { createEffect, createSignal, type JSX } from "solid-js";
+import { createEffect, createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Button, Input, Row, Stack, Text, toast } from "~/ui";
 
 /** A whole number within `[min, max]`, or null when the field can't supply one.
@@ -50,8 +51,11 @@ export function NumberSetting(props: {
 }): JSX.Element {
   const [draft, setDraft] = createSignal("");
   const [saving, setSaving] = createSignal(false);
-  createEffect(() =>
-    setDraft(props.stored === null ? "" : String(props.stored)),
+  createEffect(
+    () => props.stored,
+    (stored) => {
+      setDraft(stored === null ? "" : String(stored));
+    },
   );
   const save = async () => {
     const n = wholeNumber(draft(), { min: props.min ?? 1, max: props.max });
@@ -77,7 +81,7 @@ export function NumberSetting(props: {
         <div class="w-48">
           <Input
             type="number"
-            inputMode="numeric"
+            inputmode="numeric"
             min={String(props.min ?? 1)}
             max={props.max === undefined ? undefined : String(props.max)}
             value={draft()}

@@ -1,7 +1,8 @@
-import { createSignal, For, Show, type JSX } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   Button,
-  confirm,
+  confirmThen,
   EmptyState,
   Input,
   ListRow,
@@ -57,23 +58,17 @@ export function ProjectsScreen(): JSX.Element {
     }
   };
 
-  const remove = async (id: string, label: string): Promise<void> => {
-    const ok = await confirm({
+  const remove = (id: string, label: string) =>
+    confirmThen({
       title: `Remove ${label}?`,
       detail:
         "This only removes the project. The directory and its files are left exactly as they are, and anything filed under it — conversations, tasks, indexed folders — becomes unfiled rather than being deleted.",
       tone: "alert",
-    });
-    if (!ok) return;
-    try {
-      await deleteProject(id);
-      toast.success(`Removed ${label}`);
-    } catch (err) {
-      toast.error(
+      run: () => deleteProject(id),
+      success: `Removed ${label}`,
+      failure: (err) =>
         err instanceof Error ? err.message : "Could not remove the project",
-      );
-    }
-  };
+    });
 
   const activate = (id: string): void => {
     void setActiveProject(id).catch((err: unknown) => {
@@ -125,7 +120,7 @@ export function ProjectsScreen(): JSX.Element {
 
       <Resource
         data={projects}
-        isEmpty={(d) => d.projects.length === 0}
+        isEmpty={(d) => !d || d.projects.length === 0}
         empty={
           <EmptyState
             message="No projects"
@@ -138,7 +133,7 @@ export function ProjectsScreen(): JSX.Element {
             <Text variant="label" tone="dim">
               Your projects
             </Text>
-            <For each={data().projects}>
+            <For each={data()?.projects}>
               {(project) => (
                 <ListRow
                   label={project.name}

@@ -1,6 +1,7 @@
-import { createEffect, on, Show, type JSX } from "solid-js";
-import { usePluginWindows } from "~/features/plugins/windows";
-import { settled } from "~/lib/resource";
+import { createEffect, createMemo, createSignal, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { fetchPluginWindows } from "~/features/plugins/windows";
+import { createSettled } from "~/lib/settled";
 import { Icon, Menu, RAIL_ICON_BUTTON_CLASS, StatusCell } from "~/ui";
 import { pluginWindows, windowActions } from "~/lib/stores/pluginWindows";
 
@@ -10,9 +11,22 @@ import { pluginWindows, windowActions } from "~/lib/stores/pluginWindows";
 export function PluginLauncher(props: {
   variant: "cell" | "square";
 }): JSX.Element {
-  const [resource, refresh] = usePluginWindows();
-  const windows = () => settled(resource) ?? [];
-  createEffect(on(() => pluginWindows().length, refresh, { defer: true }));
+  const [revision, setRevision] = createSignal(0);
+  const refresh = (): void => {
+    setRevision((n) => n + 1);
+  };
+  const listing = createSettled(
+    createMemo(() => {
+      revision();
+      return fetchPluginWindows();
+    }),
+  );
+  const windows = () => listing.value() ?? [];
+  createEffect(
+    () => pluginWindows().length,
+    () => refresh(),
+    { defer: true },
+  );
 
   return (
     <Show when={windows().length > 0}>
