@@ -1,12 +1,5 @@
-import {
-  For,
-  Show,
-  createSignal,
-  onCleanup,
-  onMount,
-  type JSX,
-} from "solid-js";
-import { createStore, produce } from "solid-js/store";
+import { For, Show, createSignal, createStore, onSettled } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { DEV } from "~/lib/config";
 import { MessageItem } from "~/features/chat/components/MessageItem";
 import type { ChatMessage, TextBlock } from "~/features/chat/model";
@@ -312,15 +305,12 @@ function BenchPage(): JSX.Element {
     cursor = Math.min(PROSE.length, cursor + chars);
     const at = turn;
     const done = cursor >= PROSE.length;
-    setMessages(
-      produce((list) => {
-        const m = list[at];
-        m.streaming = !done;
-        const block = m.blocks?.find((b) => b.kind === "text") as
-          TextBlock | undefined;
-        if (block) block.text = PROSE.slice(0, cursor);
-      }),
-    );
+    setMessages((list) => {
+      const m = list[at];
+      m.streaming = !done;
+      const block = m.blocks?.find((b): b is TextBlock => b.kind === "text");
+      if (block) block.text = PROSE.slice(0, cursor);
+    });
     if (done) {
       turn += 2;
       cursor = 0;
@@ -328,35 +318,36 @@ function BenchPage(): JSX.Element {
     return true;
   };
 
-  onMount(() => {
+  onSettled(() => {
     if (!legibility) document.documentElement.style.textRendering = "auto";
-    onCleanup(() => {
+    let raf = 0;
+    if (streamed) {
+      // Paced against the clock, not the frame, so the fixture streams at a rate a model
+      // could plausibly produce — see `DEFAULT_CPS`. It is deliberately NOT the only way to
+      // drive it: `requestAnimationFrame` does not fire in a hidden page, and
+      // `__bench.pump()` plays the same steps on microtasks for a caller that has no
+      // frames to wait on.
+      let owed = 0;
+      let last = performance.now();
+      raf = requestAnimationFrame(function frame(now) {
+        owed += ((now - last) / 1000) * cps;
+        last = now;
+        let more = true;
+        while (owed >= 1 && more) {
+          const took = Math.min(CHUNK, Math.floor(owed));
+          more = step(took);
+          owed -= took;
+        }
+        raf = more ? requestAnimationFrame(frame) : 0;
+      });
+    }
+    return () => {
       document.documentElement.style.textRendering = "";
-    });
-
-    if (!streamed) return;
-    // Paced against the clock, not the frame, so the fixture streams at a rate a model
-    // could plausibly produce — see `DEFAULT_CPS`. It is deliberately NOT the only way to
-    // drive it: `requestAnimationFrame` does not fire in a hidden page, and
-    // `__bench.pump()` plays the same steps on microtasks for a caller that has no
-    // frames to wait on.
-    let owed = 0;
-    let last = performance.now();
-    let raf = requestAnimationFrame(function frame(now) {
-      owed += ((now - last) / 1000) * cps;
-      last = now;
-      let more = true;
-      while (owed >= 1 && more) {
-        const took = Math.min(CHUNK, Math.floor(owed));
-        more = step(took);
-        owed -= took;
-      }
-      raf = more ? requestAnimationFrame(frame) : 0;
-    });
-    onCleanup(() => cancelAnimationFrame(raf));
+      cancelAnimationFrame(raf);
+    };
   });
 
-  onMount(() => {
+  onSettled(() => {
     const api = {
       ready,
       /** Play the fixture to the end without waiting on frames, yielding between chunks
@@ -576,13 +567,13 @@ function BenchPage(): JSX.Element {
           requestAnimationFrame(tick);
         }),
     };
-    (window as unknown as { __bench: typeof api }).__bench = api;
+    Object.assign(window, { __bench: api });
 
     // `&auto=1` arms the comparison to run the first time the page is genuinely on
     // screen. Frames do not tick in a hidden page, so a profiler driving this from
     // outside cannot start the scroll and then ask the operator to look — the page has
     // to notice it is being looked at and start itself.
-    if (!params.get("auto")) return;
+    if (!params.get("auto")) return undefined;
     let running = false;
     let settled = false;
     const stop = () => document.removeEventListener("visibilitychange", armed);
@@ -603,13 +594,12 @@ function BenchPage(): JSX.Element {
         settled = true;
         stop();
         setResult(result);
-        (window as unknown as { __benchResult: unknown }).__benchResult =
-          result;
+        Object.assign(window, { __benchResult: result });
       });
     };
     document.addEventListener("visibilitychange", armed);
-    onCleanup(stop);
     armed();
+    return stop;
   });
 
   return (

@@ -1,6 +1,5 @@
-import { Router } from "@solidjs/router";
-import { Routes } from "./routes";
-import { Suspense } from "solid-js";
+import { Loading } from "solid-js";
+import { Router } from "./routes";
 import { ThemeProvider, Toaster, ConfirmHost, DitherField } from "~/ui";
 import { usePageTitle } from "~/app/usePageTitle";
 import { useFavicon } from "~/app/useFavicon";
@@ -13,18 +12,18 @@ import {
 import "./app.css";
 
 /**
- * Root: theme bootstrap + per-route document title + Suspense + the ambient field
+ * Root: theme bootstrap + per-route document title + Loading + the ambient field
  * behind every page (§11.1). Per-section chrome (app shell vs bare auth) is applied
  * by the route-group layout files in src/routes, not here.
  *
- * The root Suspense's fallback holds the splash because it is the boundary the rail's
- * own cold reads land on — the project switcher and the thread list sit outside
- * AppShell's inner boundary. Without it, the first paint after unlock is a blank frame.
+ * The root Loading's fallback holds the splash while the route's lazy chunk and any
+ * read outside AppShell's inner boundary load. The rail's own lists never hold it:
+ * they read settled copies and fill in once they land.
  */
 export default function App() {
   return (
-    <Router
-      root={(props) => {
+    <Router>
+      {(props) => {
         usePageTitle();
         useFavicon();
         return (
@@ -34,15 +33,13 @@ export default function App() {
               aurora={ambientAurora}
               strikes={ambientStrikes}
             />
-            <Suspense fallback={<SplashHold />}>{props.children}</Suspense>
+            <Loading fallback={<SplashHold />}>{props.children}</Loading>
             <SplashHost />
             <Toaster />
             <ConfirmHost />
           </ThemeProvider>
         );
       }}
-    >
-      <Routes />
     </Router>
   );
 }

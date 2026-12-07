@@ -1,4 +1,5 @@
-import { createSignal, For, onCleanup, Show, type JSX } from "solid-js";
+import { createSignal, For, onSettled, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { DEV } from "~/lib/config";
 import { refresh } from "~/lib/stores/session";
 import { OnboardingGate } from "~/features/onboarding";
@@ -37,7 +38,7 @@ function OnboardingBenchPage(): JSX.Element {
   const scenario = scenarioById(params.get("scenario"));
   // Installed during setup, before any child creates a resource that would fetch.
   const restore = installFakeBackend(scenario);
-  onCleanup(restore);
+  onSettled(() => restore);
 
   const [ready, setReady] = createSignal(false);
   void refresh().then(() => setReady(true));

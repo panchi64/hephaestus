@@ -1,57 +1,44 @@
-import { Route } from "@solidjs/router";
-import { lazy, type JSX } from "solid-js";
-
-const AppGroupLayout = lazy(() => import("./routes/(app)"));
+import { createRouter } from "@solidjs/router";
+import { lazy } from "solid-js";
 
 /** Every URL the app answers. `(app)` wraps its children in the auth gate and the shell;
  *  the rest render bare. */
-export function Routes(): JSX.Element {
-  return (
-    <>
-      <Route component={AppGroupLayout}>
-        <Route
-          path="/"
-          component={lazy(() => import("./routes/(app)/index"))}
-        />
-        <Route
-          path="/calendar"
-          component={lazy(() => import("./routes/(app)/calendar"))}
-        />
-        <Route
-          path="/chat"
-          component={lazy(() => import("./routes/(app)/chat"))}
-        />
-        <Route
-          path="/compare"
-          component={lazy(() => import("./routes/(app)/compare"))}
-        />
-        <Route
-          path="/email"
-          component={lazy(() => import("./routes/(app)/email"))}
-        />
-        <Route
-          path="/rag"
-          component={lazy(() => import("./routes/(app)/rag"))}
-        />
-        <Route
-          path="/tasks"
-          component={lazy(() => import("./routes/(app)/tasks"))}
-        />
-      </Route>
-      <Route
-        path="/login"
-        component={lazy(() => import("./routes/(auth)/login"))}
-      />
-      <Route
-        path="/signup"
-        component={lazy(() => import("./routes/(auth)/signup"))}
-      />
-      <Route path="/bench" component={lazy(() => import("./routes/bench"))} />
-      <Route
-        path="/dev/onboarding"
-        component={lazy(() => import("./routes/dev/onboarding"))}
-      />
-      <Route path="*404" component={lazy(() => import("./routes/[...404]"))} />
-    </>
-  );
-}
+export const Router = createRouter({
+  routes: [
+    {
+      path: "/",
+      component: lazy(() => import("./routes/(app)")),
+      children: [
+        { path: "/", component: lazy(() => import("./routes/(app)/index")) },
+        {
+          path: "/calendar",
+          component: lazy(() => import("./routes/(app)/calendar")),
+        },
+        { path: "/chat", component: lazy(() => import("./routes/(app)/chat")) },
+        {
+          path: "/compare",
+          component: lazy(() => import("./routes/(app)/compare")),
+        },
+        {
+          path: "/email",
+          component: lazy(() => import("./routes/(app)/email")),
+        },
+        { path: "/rag", component: lazy(() => import("./routes/(app)/rag")) },
+        {
+          path: "/tasks",
+          component: lazy(() => import("./routes/(app)/tasks")),
+        },
+      ],
+    },
+    {
+      path: ["/login", "/signup"],
+      component: lazy(() => import("./routes/(auth)/login")),
+    },
+    { path: "/bench", component: lazy(() => import("./routes/bench")) },
+    {
+      path: "/dev/onboarding",
+      component: lazy(() => import("./routes/dev/onboarding")),
+    },
+    { path: "*404", component: lazy(() => import("./routes/[...404]")) },
+  ],
+});
