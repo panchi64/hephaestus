@@ -1,15 +1,12 @@
 /**
  * The thread list — one shared reading of it, and the two rules that reorder it.
  *
- * The chat room and the nav rail's RECENTS both render this list. A resource per surface
- * would double-fetch and, worse, drift: one would still be showing yesterday's activity
- * edge while the other had refetched. So the read is a singleton under its own
- * never-disposed root, and `refreshSessions()` is the one way anything asks for a re-read.
+ * The chat room and the nav rail's RECENTS both render this list. A read per surface
+ * would double-fetch and drift, so the read is a singleton under its own never-disposed
+ * root, and `refreshSessions()` is the one way anything asks for a re-read.
  *
- * Ordering lives here rather than in a component for the same reason the resource does:
- * pins are the operator's own arrangement of the list, they are read by every surface that
- * renders it, and a component that sorted its own copy would disagree with the one beside
- * it the moment a pin was toggled.
+ * Ordering lives here too: a component that sorted its own copy would disagree with the
+ * one beside it the moment a pin was toggled.
  */
 
 import { createMemo, createSignal, type Accessor } from "solid-js";
@@ -87,10 +84,7 @@ async function fetchSessions(): Promise<ChatSummary[]> {
   return rows.map(toSummary);
 }
 
-/** The app-wide conversation list — one shared read for both the chat room and the
- *  nav rail's RECENTS. A singleton (under an app root, like `mainChat`) so the two
- *  surfaces can't double-fetch or drift, and so
- *  `refreshSessions()` after a turn updates the single list both render.
+/** The app-wide conversation list, shared by the chat room and the nav rail's RECENTS.
  *
  *  It never waits: `refreshSessions()` runs after every turn, and a read that
  *  suspended would blank the page for each one. Before the first read it is

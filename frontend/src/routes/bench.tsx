@@ -322,11 +322,9 @@ function BenchPage(): JSX.Element {
     if (!legibility) document.documentElement.style.textRendering = "auto";
     let raf = 0;
     if (streamed) {
-      // Paced against the clock, not the frame, so the fixture streams at a rate a model
-      // could plausibly produce — see `DEFAULT_CPS`. It is deliberately NOT the only way to
-      // drive it: `requestAnimationFrame` does not fire in a hidden page, and
-      // `__bench.pump()` plays the same steps on microtasks for a caller that has no
-      // frames to wait on.
+      // Paced against the clock, not the frame, at a rate a model could produce (see
+      // `DEFAULT_CPS`). `requestAnimationFrame` doesn't fire in a hidden page, so
+      // `__bench.pump()` plays the same steps on microtasks.
       let owed = 0;
       let last = performance.now();
       raf = requestAnimationFrame(function frame(now) {

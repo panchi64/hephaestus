@@ -126,17 +126,13 @@ export function foldCompaction(ev: RunEvent, c: FoldContext): boolean {
       let inserted = false;
       let misplaced = false;
       setMessages((list) => {
-        // The live turn goes, whether or not the settled one is seated below: it is
-        // the model's raw working and this frame carries the real thing. Dropped
-        // even on the idempotent path, since a replay re-opens it from the same
-        // `compaction.started` and nothing else would ever close it.
+        // Dropped even on the idempotent path: a replay re-opens the live turn from the
+        // same `compaction.started`, and nothing else would ever close it.
         dropLiveFolds(list);
         if (list.some((m) => m.id === divider.id)) return;
-        // The backend's boundary is authoritative; a null one is its own statement
-        // that the checkpoint follows everything. A boundary naming a turn this
-        // transcript does not hold is not a licence to guess — appended at the
-        // bottom the divider would claim to have folded turns it kept — so the
-        // thread is re-read instead (below).
+        // A null boundary means the checkpoint follows everything. One naming a turn this
+        // transcript lacks is not guessed at (appended, the divider would claim to have
+        // folded turns it kept), so the thread is re-read instead (below).
         if (!ev.after_message_id) {
           list.push(divider);
           inserted = true;

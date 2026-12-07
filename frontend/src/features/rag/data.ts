@@ -17,7 +17,6 @@ const getIndexStats = query(
   "corpus-stats",
 );
 
-/** Refetch the source list + stats. */
 export function refreshCorpus(): void {
   revalidate([getRagSources.key, getIndexStats.key]);
 }

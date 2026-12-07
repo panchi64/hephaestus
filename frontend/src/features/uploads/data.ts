@@ -186,7 +186,6 @@ export function createComposerAttachments(
     );
   });
 
-  // Carry each still-extracting chip to the status its freshest list row reports.
   createEffect(
     () => {
       const index = listing();

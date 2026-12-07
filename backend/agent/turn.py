@@ -528,8 +528,8 @@ async def drive_turn(
             message_history = resume
             deferred_results = None
             continue
-        # After the arm above: an empty or unreadable response is both types, and is
-        # classified there as a model failure.
+        # Must follow the ModelAPIError arm: an empty or unreadable response is both types
+        # and is classified there as a model failure.
         except UnexpectedModelBehavior as exc:
             # Only the library's tool-retry ceiling is a bound; anything else it raises
             # under this type (a cut-off tool call) stays an error.

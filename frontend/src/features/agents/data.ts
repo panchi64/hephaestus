@@ -139,8 +139,6 @@ export function useAgentClassesSettled(): Settled<AgentClasses> {
   return createSettled(useAgentClasses());
 }
 
-/* ── Detail ───────────────────────────────────────────────────────────────── */
-
 async function fetchAgent(id: string): Promise<Agent | undefined> {
   try {
     return toAgent(

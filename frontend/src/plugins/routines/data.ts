@@ -91,9 +91,7 @@ const getTaskRuns = query(async (id: string | null): Promise<TaskRun[]> => {
   return items;
 }, "routine-task-runs");
 
-/** A task's own run history — kept separate from the list because the real
- *  endpoint is per-task (`GET /tasks/{id}/runs`); the screen reads it when a row
- *  expands. `runTaskNow` revalidates it so an open panel picks up the new run. */
+/** A task's run history, read per task (`GET /tasks/{id}/runs`) when a row expands. `runTaskNow` revalidates it. */
 export function useTaskRuns(taskId: () => string | null): Accessor<TaskRun[]> {
   return createMemo(() => getTaskRuns(taskId()));
 }

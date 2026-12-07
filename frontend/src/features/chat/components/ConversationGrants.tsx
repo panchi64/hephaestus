@@ -25,16 +25,13 @@ export function ConversationGrants(props: {
   conversationId: () => string | null;
   revalidate?: () => unknown;
 }): JSX.Element {
-  // Tag the grants with the conversation they belong to. On a thread switch the settled
-  // value stays the *previous* thread's until the re-read lands; without the tag the
-  // panel would show stale chips and a click would revoke against the now-current
-  // (wrong) conversation.
+  // Tag the grants with their conversation: on a thread switch the settled value stays
+  // the previous thread's until the re-read lands, and a click would revoke against the
+  // now-current (wrong) conversation.
   //
-  // The fetcher swallows its own failure rather than rejecting. This row is a
-  // secondary read in a portalled panel, outside the transcript's boundary: a
-  // rejected read would take the whole chat screen down with it. An unreachable
-  // grants endpoint should cost the operator the row, nothing more — the next
-  // decision re-ticks `revalidate` and it comes back.
+  // The fetcher swallows its own failure: this panel is portalled outside the
+  // transcript's boundary, so a rejected read would take the whole chat screen down.
+  // The next decision re-ticks `revalidate` and the row comes back.
   const [tick, setTick] = createSignal(0);
   const read = createMemo(async () => {
     props.revalidate?.();

@@ -3,7 +3,6 @@ import { createEffect, createSignal, type Accessor } from "solid-js";
 export interface Settled<T> {
   /** The last value the read landed, or undefined before the first; never waits. */
   value: Accessor<T | undefined>;
-  /** Whether the latest attempt failed. */
   failed: Accessor<boolean>;
   /** Counts every attempt that ended, success or failure, so a caller can tell a repeat
    *  of the same outcome from no answer at all. */

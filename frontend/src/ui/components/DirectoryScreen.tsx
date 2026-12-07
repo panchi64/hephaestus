@@ -13,7 +13,6 @@ import { Resource } from "./Resource";
 
 /** Per-row delete: a confirmation, the call, and a toast for either outcome. */
 export interface DirectoryRemove<T> {
-  /** The confirmation dialog for one row. */
   confirm: (item: T) => ConfirmOptions;
   run: (item: T) => Promise<unknown>;
   success: (item: T) => string;
@@ -44,7 +43,6 @@ export interface DirectoryScreenProps<T> {
   items: Accessor<T[]>;
   /** Work to run before the boundary retries a failed read, e.g. `refreshX`. */
   onRetry?: () => void;
-  /** Label of the loading affordance. */
   loadingLabel?: string;
   /** Rendered between the header and the list, given the loaded items (an
    *  `InstrumentBand`). */
@@ -71,14 +69,12 @@ export interface DirectoryScreenProps<T> {
   /** The toolbar appears once there are more rows than this. Default: always. */
   toolbarThreshold?: number;
 
-  /** No rows at all. */
   empty: DirectoryEmpty;
   /** Rows exist but the search hides them all. Falls back to `empty`'s icon and message
    *  with a generic hint. */
   noMatch?: Partial<Pick<DirectoryEmpty, "icon" | "message" | "hint">>;
 
   remove?: DirectoryRemove<T>;
-  /** Draws one row. */
   children: (item: T, actions: DirectoryRowActions<T>) => JSX.Element;
   /** Replaces the flat list with another arrangement of the visible rows, such as
    *  headed groups. `row` draws one row exactly as `children` does. */

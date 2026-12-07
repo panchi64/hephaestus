@@ -37,11 +37,9 @@ export function ConversationCompactionToggle(props: {
   // Tag the fetched state with its conversation, so a thread switch can't show the previous
   // thread's value (or write against the wrong conversation) before the re-read lands.
   //
-  // The fetcher swallows its own failure rather than rejecting, for the same reason
-  // `ConversationGrants` does: this row is a secondary read in a portalled panel, which
-  // sits *outside* the transcript's boundary, and a rejected read would blank the whole
-  // chat screen over an unreachable toggle endpoint. Losing the row until the next thread
-  // switch is the right cost.
+  // The fetcher swallows its own failure, as in `ConversationGrants`: this panel sits
+  // outside the transcript's boundary, so a rejected read would blank the whole chat
+  // screen. Losing the row until the next thread switch is the right cost.
   const read = createMemo(async () => {
     const id = props.conversationId();
     if (!id) return null;
