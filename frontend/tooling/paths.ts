@@ -6,6 +6,10 @@ export const DIST = join(ROOT, "dist");
 export const PUBLIC = join(ROOT, "public");
 
 export const API_BASE = process.env.PUBLIC_API_BASE ?? DEFAULT_API_BASE;
+if (!URL.canParse(API_BASE))
+  throw new Error(
+    `PUBLIC_API_BASE must be an absolute URL such as http://127.0.0.1:8000, not "${API_BASE}"`,
+  );
 
 /** The generated page shell both the dev server and the build bundle from. It bakes in
  *  the backend address, so each address gets its own file: a smoke run's dev server
@@ -13,7 +17,7 @@ export const API_BASE = process.env.PUBLIC_API_BASE ?? DEFAULT_API_BASE;
 export const DOCUMENT = join(
   ROOT,
   ".build",
-  new URL(API_BASE).host.replace(":", "-"),
+  new URL(API_BASE).host.replaceAll(/[^\w.-]/g, "-"),
   "index.html",
 );
 

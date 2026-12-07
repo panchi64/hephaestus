@@ -18,7 +18,7 @@ import {
   type LightboxItem,
 } from "~/ui";
 import { useAuthedBlobUrl } from "~/lib/api";
-import { useUploads } from "~/features/uploads/data";
+import { useUploadsSettled } from "~/features/uploads/data";
 import type { Upload } from "~/features/uploads/model";
 
 interface MessageAttachmentsProps {
@@ -83,7 +83,7 @@ function ImageThumb(props: {
 export function MessageAttachments(
   props: MessageAttachmentsProps,
 ): JSX.Element {
-  const uploads = createSettled(useUploads());
+  const uploads = useUploadsSettled();
   // One keyed index rebuilt per list change — O(1) lookups across every item,
   // not a linear scan on every reactive update.
   const byId = createMemo(
@@ -119,7 +119,7 @@ export function MessageAttachments(
   const items = createMemo<LightboxItem[]>(() =>
     images().map((id, i) => ({
       src: i === lightbox() && !activePending() ? active.value() : undefined,
-      error: i === lightbox() ? active.failed() : false,
+      error: i === lightbox() && !activePending() ? active.failed() : false,
       filename: byId().get(id)?.name ?? id,
     })),
   );

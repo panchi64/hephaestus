@@ -1,9 +1,9 @@
 """BrowserFetcher — fetch one URL by rendering it in a headless browser, then extract
 its main content as Markdown.
 
-Replaces the old static httpx2+trafilatura fetch: the page is loaded in Chromium so its
-JavaScript runs and client-rendered content is present, then the rendered DOM is handed
-to the extractor (:mod:`services.webfetch.extract`). The entry URL is pre-flighted
+The page is loaded in Chromium so its JavaScript runs and client-rendered content is
+present, then the rendered DOM is handed to the extractor
+(:mod:`services.webfetch.extract`). The entry URL is pre-flighted
 (:func:`core.ssrf.assert_public_url`) before a context opens, and every request the browser
 then makes leaves a services VM that reaches public addresses only. Output is
 untrusted-wrapped — web content is data, never instructions.

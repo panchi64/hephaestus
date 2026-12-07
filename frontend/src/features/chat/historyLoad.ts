@@ -53,22 +53,35 @@ export function createHistoryLoad(
       const s = loaded();
       return s ? pick(s) : undefined;
     };
-  const history = createMemo(() =>
-    historyStatus({
-      id: currentId(),
-      failed: session.failed(),
-      holdsThisThread: loaded() !== undefined,
-    }),
-  );
+  // `failed` stays set until a later read succeeds, so it counts only for the thread
+  // and attempt it landed on; a switch or a retry reads as loading.
+  const [failedFor, setFailedFor] = createSignal<string | null>(null);
   // A same-thread reload keeps the status "ready", so this is what stops a second read
   // starting while one is in flight.
   let reloading = false;
-  createEffect(session.landed, () => {
-    reloading = false;
-  });
+  createEffect(
+    () => ({
+      landed: session.landed(),
+      failed: session.failed(),
+      id: currentId(),
+    }),
+    ({ landed, failed, id }, prev) => {
+      if (prev && landed === prev.landed) return;
+      reloading = false;
+      setFailedFor(failed ? id : null);
+    },
+  );
+  const history = createMemo(() =>
+    historyStatus({
+      id: currentId(),
+      failed: failedFor() !== null && failedFor() === currentId(),
+      holdsThisThread: loaded() !== undefined,
+    }),
+  );
   const reloadHistory = (): void => {
     if (reloading) return;
     reloading = true;
+    setFailedFor(null);
     setReloads((n) => n + 1);
   };
   return { loaded, fromLoaded, history, reloadHistory };

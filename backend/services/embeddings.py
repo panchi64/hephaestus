@@ -83,16 +83,10 @@ class RegistryEmbedder:
         # The OpenAI client refuses a None key; a keyless local server gets a
         # placeholder header it ignores (same adapter-boundary quirk as the chat path).
         #
-        # `async with`, like `probe_embedding` below and every other transient client in
-        # the services layer, because a client that isn't closed strands its httpx2
-        # connection pool and sockets — on the *failure* path most of all, which is the
-        # one that repeats. It stays per-call rather than becoming one pooled client even
-        # though this is hot (once per stored item and once per recall): the spec is
-        # re-resolved every call and legitimately changes under us when the operator
-        # rebinds the embedding role or a managed server returns on a new port, so a
-        # shared client would need keying, invalidation, and a close at shutdown that
-        # nothing here owns. What that buys is one connection setup on a call otherwise
-        # dominated by model inference.
+        # Closed on every path, failure included, or its pool and sockets leak. Per-call
+        # despite being hot: the spec changes when the embedding role is rebound or a
+        # managed server returns on a new port, and a shared client would need keying,
+        # invalidation and a shutdown close nothing here owns.
         async with AsyncOpenAI(base_url=spec.base_url, api_key=spec.api_key or "unused") as client:
             try:
                 response = await client.embeddings.create(model=spec.model, input=texts)

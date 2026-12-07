@@ -32,14 +32,17 @@ export function useAuthedBlobUrl(
     return objectUrl;
   });
 
-  createEffect(url, (current) => {
+  const revokeAllBut = (current?: string): void => {
     for (const u of minted) {
       if (u !== current) {
         URL.revokeObjectURL(u);
         minted.delete(u);
       }
     }
-  });
+  };
+  // This effect sits in the caller's owner, above the boundary that renders the URL,
+  // so a failed fetch must end here rather than reach the boundary above the caller.
+  createEffect(url, { effect: revokeAllBut, error: () => revokeAllBut() });
 
   onCleanup(() => {
     for (const u of minted) URL.revokeObjectURL(u);

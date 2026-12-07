@@ -9,7 +9,7 @@
     "test": "bun test --path-ignore-patterns \"**/*.smoke.test.ts\" --path-ignore-patterns \"**/*.reactive.test.ts\" && bun run test:reactive",
     "test:reactive": "bun test --conditions browser --conditions development --preload ./test/reactive.ts reactive.test",
     "test:smoke": "bun test smoke",
-    "test:changed": "bun test --changed --path-ignore-patterns \"**/*.smoke.test.ts\"",
+    "test:changed": "bun test --changed --path-ignore-patterns \"**/*.smoke.test.ts\" --path-ignore-patterns \"**/*.reactive.test.ts\"",
     "lint": "bun run --parallel --no-exit-on-error \"lint:*\"",
     "lint:es": "eslint .",
     "lint:fmt": "bun fmt --check \"src/**/*.{ts,tsx,css}\" \"tooling/**/*.ts\"",
