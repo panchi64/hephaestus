@@ -21,7 +21,7 @@ import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import cast
+from typing import Literal, cast
 
 import httpx2
 from pydantic import JsonValue
@@ -33,11 +33,23 @@ from core.db import get_owned, in_session
 from core.exceptions import DegradedCapabilityError
 from core.net import borrowed_client
 from core.serde import parse_json
+from core.throttle import DomainThrottle
 from core.untrusted import unfence, untrusted_fence, untrusted_preamble
 from core.vault import Vault
 from models.search import SearchProvider
 
+from .shaping import coverage, pick
+
 type _QueryValue = str | int | float | bool | None
+
+type SearchCategory = Literal["web", "news", "code", "science"]
+
+_SEARXNG_CATEGORY: dict[SearchCategory, str] = {
+    "web": "general",
+    "news": "news",
+    "code": "it",
+    "science": "science",
+}
 
 
 def _text(value: JsonValue) -> str:
@@ -62,15 +74,17 @@ class SearchResults:
     """A whole search call's results. ``instruction`` is the single untrusted-content
     preamble for the batch (``""`` when there were no hits); each result's ``snippet`` is
     a bare fence sharing that call's one nonce — so a batch of N results carries the
-    "treat as data" instruction once, not once per snippet."""
+    "treat as data" instruction once, not once per snippet. ``note`` names the engines
+    that didn't answer when that left the results to one engine at most, else ``""``."""
 
     instruction: str
     results: list[SearchResult]
+    note: str = ""
 
     def citations(self) -> list[Citation]:
         """The hits, in result order — how the run stream learns a search's sources
         without the event translator having to know what a search result is. Already
-        URL-unique from the service, so nothing is deduped here.
+        URL-unique from :func:`~services.search.shaping.pick`, so nothing is deduped here.
 
         ``listed`` and not a stronger claim: a search hit is a title, a URL and whatever
         the engine chose to show of the page. The page itself was not opened, and a row
@@ -82,10 +96,9 @@ class SearchResults:
         ``<untrusted id="…">`` is tag noise in front of the sentence they
         wanted. Nothing is more trusted for the unwrap — it never leaves this row.
 
-        **A hit with no URL is dropped rather than cited.** The parse above keeps such a
-        hit deliberately — ``if url and url in seen`` never dedups the empty string, so
-        every URL-less result an engine returns is passed to the model, which can still
-        use the snippet. A citation cannot survive the same way: it is a row the operator
+        **A hit with no URL is dropped rather than cited.** ``pick`` keeps such hits for
+        the model, which can still use the snippet. A citation cannot survive the same
+        way: it is a row the operator
         clicks, :class:`~core.citations.Citation` refuses a web source without an address,
         and letting one through would raise here — inside the translator's citation pass,
         taking every *other* source in the same search down with it.
@@ -122,6 +135,7 @@ class SearchService:
     one); None ⇒ a transient client per call (the path tests take). ``managed_url`` returns
     the backend's self-managed SearXNG URL (or ``None`` until it is ready) — the zero-config
     default used when the operator has configured no provider of their own.
+    ``min_interval_s`` queues queries to one instance with that gap between them.
     """
 
     def __init__(
@@ -133,6 +147,7 @@ class SearchService:
         managed_url: Callable[[], str | None] | None = None,
         timeout_s: float = 15.0,
         result_limit: int = 10,
+        min_interval_s: float = 0.0,
     ) -> None:
         self._engine: Engine = engine
         self._vault: Vault = vault
@@ -140,10 +155,18 @@ class SearchService:
         self._managed_url: Callable[[], str | None] | None = managed_url
         self._timeout_s: float = timeout_s
         self._result_limit: int = result_limit
+        self._throttle: DomainThrottle = DomainThrottle(min_interval_s=min_interval_s)
+        self._engine_trouble: tuple[str, ...] = ()
 
     @property
     def engine(self) -> Engine:
         return self._engine
+
+    @property
+    def engine_trouble(self) -> tuple[str, ...]:
+        """The engines that didn't answer the latest search, for the health row. Cleared
+        by a failed search and by any provider change, which can switch the instance."""
+        return self._engine_trouble
 
     @property
     def vault(self) -> Vault:
@@ -196,6 +219,7 @@ class SearchService:
             session.refresh(provider)
             return provider
 
+        self._engine_trouble = ()
         return await in_session(self._engine, work)
 
     async def update_provider(
@@ -219,6 +243,7 @@ class SearchService:
             session.refresh(provider)
             return provider
 
+        self._engine_trouble = ()
         return await in_session(self._engine, work)
 
     async def delete_provider(self, owner_id: str, provider_id: str) -> None:
@@ -229,6 +254,7 @@ class SearchService:
             if provider is not None:
                 session.delete(provider)
 
+        self._engine_trouble = ()
         await in_session(self._engine, work)
 
     async def _resolve_target(self, owner_id: str) -> _SearchTarget:
@@ -258,17 +284,24 @@ class SearchService:
         *,
         limit: int | None = None,
         time_range: str | None = None,
+        category: SearchCategory = "web",
     ) -> SearchResults:
         """Query the active SearXNG provider's JSON API. An empty result list is a
         valid answer (the model concludes, rather than looping); an unreachable
         provider or non-JSON response is a degraded capability. ``time_range``, when one
         of ``day``/``week``/``month``/``year``, restricts results to recent pages (any
-        other value is ignored)."""
+        other value is ignored). ``category`` picks the SearXNG category queried, unless
+        the provider names its own engines: SearXNG adds a category's engines to an
+        engine list rather than narrowing it. The configured timeout bounds the wait in
+        the instance's queue and the request, each."""
         target = await self._resolve_target(owner_id)
-        limit = self._result_limit if limit is None else limit
-        params: dict[str, object] = {"q": query, "format": "json", **target.params}
+        limit = max(1, self._result_limit if limit is None else limit)
+        params: dict[str, object] = {"q": query, "format": "json"}
         if target.engines:
             params["engines"] = ",".join(target.engines)
+        else:
+            params["categories"] = _SEARXNG_CATEGORY[category]
+        params.update(target.params)
         if time_range in ("day", "week", "month", "year"):
             params["time_range"] = time_range
         headers: dict[str, str] = {}
@@ -276,8 +309,12 @@ class SearchService:
             headers["Authorization"] = f"Bearer {target.api_key}"
         url = target.base_url.rstrip("/") + "/search"
 
+        self._engine_trouble = ()
         try:
-            async with borrowed_client(self._http_client) as client:
+            async with (
+                self._throttle.slot(url, wait_s=self._timeout_s),
+                borrowed_client(self._http_client) as client,
+            ):
                 # No redirect-following: the provider answers /search?format=json
                 # directly, and an unguarded redirect would be an SSRF hole — so refuse it.
                 resp = await client.get(
@@ -289,6 +326,10 @@ class SearchService:
                 )
         except httpx2.HTTPError as exc:
             raise DegradedCapabilityError(f"search provider unreachable: {exc}") from exc
+        except TimeoutError as exc:
+            raise DegradedCapabilityError(
+                "web search is busy with earlier queries; try again shortly"
+            ) from exc
         if resp.status_code >= 400 or resp.is_redirect:
             raise DegradedCapabilityError(f"search provider returned HTTP {resp.status_code}")
         try:
@@ -307,27 +348,19 @@ class SearchService:
         # fence sharing it, so a batch of N results doesn't repeat the "treat as data"
         # instruction N times.
         nonce = secrets.token_hex(8)
-        # Dedupe exact-URL repeats (two engines agreeing) *before* the limit, so the cap
-        # yields `limit` distinct pages rather than being spent on duplicates.
-        seen: set[str] = set()
+        hits = pick(results, limit)
         out: list[SearchResult] = []
-        for r in results:
-            if not isinstance(r, dict):
-                continue
-            url = _text(r.get("url"))
-            if url and url in seen:
-                continue
-            seen.add(url)
+        for r in hits:
+            hit_url = _text(r.get("url"))
             out.append(
                 SearchResult(
                     # The page wrote its title too, so it is fenced like the snippet.
-                    title=untrusted_fence(_text(r.get("title")), nonce, source=url),
-                    url=url,
-                    snippet=untrusted_fence(_text(r.get("content")), nonce, source=url),
+                    title=untrusted_fence(_text(r.get("title")), nonce, source=hit_url),
+                    url=hit_url,
+                    snippet=untrusted_fence(_text(r.get("content")), nonce, source=hit_url),
                     published=_text(r.get("publishedDate")) or None,
                 )
             )
-            if len(out) >= limit:
-                break
+        self._engine_trouble, note = coverage(data.get("unresponsive_engines"), results)
         instruction = untrusted_preamble(nonce) if out else ""
-        return SearchResults(instruction=instruction, results=out)
+        return SearchResults(instruction=instruction, results=out, note=note)

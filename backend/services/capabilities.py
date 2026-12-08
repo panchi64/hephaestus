@@ -28,16 +28,26 @@ _MANAGED_SEARCH_DETAIL: dict[SearxngState, str] = {
 
 
 def search_detail(
-    *, offline: bool, provider_enabled: bool, vm_ready: bool, managed: SearxngState
+    *,
+    offline: bool,
+    provider_enabled: bool,
+    vm_ready: bool,
+    managed: SearxngState,
+    trouble: tuple[str, ...] = (),
 ) -> str:
-    """The web-search row's detail. An enabled provider wins over the managed instance."""
+    """The web-search row's detail. An enabled provider wins over the managed instance;
+    ``trouble`` names the engines that didn't answer the latest search."""
     if offline:
         return "offline mode — paused"
     if provider_enabled:
-        return "SearXNG configured"
-    if managed != "ready" and not vm_ready:
+        detail = "SearXNG configured"
+    elif managed != "ready" and not vm_ready:
         return "VM not ready — disabled"
-    return _MANAGED_SEARCH_DETAIL[managed]
+    else:
+        detail = _MANAGED_SEARCH_DETAIL[managed]
+    if trouble and (provider_enabled or managed == "ready"):
+        detail += " · not answering: " + ", ".join(trouble)
+    return detail
 
 
 class Capability(BaseModel):
@@ -172,6 +182,7 @@ async def build_capabilities(request: Request) -> list[Capability]:
                 provider_enabled=provider_enabled,
                 vm_ready=vm_ready,
                 managed=searxng.state,
+                trouble=deps.search(request).engine_trouble,
             ),
         )
     )

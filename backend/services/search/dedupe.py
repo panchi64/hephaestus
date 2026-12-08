@@ -6,10 +6,10 @@ scoped to one run (a fresh :class:`DedupeSets` per run, carried on ``RunDeps``),
 "already read" is a fact about *this* investigation and not a durable one: the page may
 well have changed by tomorrow.
 
-**A search's key is its whole request, not just its words.** ``limit`` and ``time_range``
-change which results come back, so two calls that differ only there are two different
-reads of the web. Keying on the query alone would refuse the second one and tell the model
-its evidence is already above — when what is above answers a different question.
+**A search's key is its whole request, not just its words.** ``limit``, ``time_range`` and
+``category`` change which results come back, so two calls that differ only there are two
+different reads of the web. Keying on the query alone would refuse the second one and tell
+the model its evidence is already above — when what is above answers a different question.
 
 **Claim first, release if the call never happened.** The check has to run before the
 network call, so a repeat costs nothing rather than merely "isn't recorded twice"; and
@@ -26,10 +26,6 @@ results reach the model only if the script returns, so its keys dedupe only its 
 calls until then. Any other call runs its read itself rather than being told the results
 went to a script that may yet fail; a delivered script's keys then join the run's, and a
 failed one's are dropped.
-
-This began as the deep-research pipeline's own bookkeeping, where one orchestrator owned
-the whole gathering loop. Gathering is now something any thread does through the ordinary
-web tools, so the discipline moved down beside the capability it constrains.
 """
 
 from __future__ import annotations
@@ -47,7 +43,7 @@ def normalize_query(query: str) -> str:
     return " ".join(query.strip().lower().split())
 
 
-def search_key(query: str, *, limit: int, time_range: str | None) -> str:
+def search_key(query: str, *, limit: int, time_range: str | None, category: str = "web") -> str:
     """The key for one search: the folded query plus every argument that changes which
     results it returns. A blank query keys to ``""`` (never a searchable key), so callers
     can treat it like a repeat. See the module docstring on why the arguments are in
@@ -55,7 +51,7 @@ def search_key(query: str, *, limit: int, time_range: str | None) -> str:
     folded = normalize_query(query)
     if not folded:
         return ""
-    return _KEY_SEP.join((folded, str(limit), time_range or ""))
+    return _KEY_SEP.join((folded, str(limit), time_range or "", category))
 
 
 def canonicalize_url(url: str) -> str:
@@ -83,12 +79,19 @@ class DedupeSets:
     held: dict[str, set[str]] = field(default_factory=dict)
 
     def claim_search(
-        self, query: str, *, limit: int, time_range: str | None, script: str | None = None
+        self,
+        query: str,
+        *,
+        limit: int,
+        time_range: str | None,
+        category: str = "web",
+        script: str | None = None,
     ) -> str | None:
         """Take the key for this search, returning it the first time and None when it is
         already taken (or the query is blank). Hand the key back to :meth:`release` if the
         search then didn't happen."""
-        return self._claim(search_key(query, limit=limit, time_range=time_range), script)
+        key = search_key(query, limit=limit, time_range=time_range, category=category)
+        return self._claim(key, script)
 
     def claim_url(self, url: str, *, script: str | None = None) -> str | None:
         """Take the key for this URL — :meth:`claim_search` for a page."""

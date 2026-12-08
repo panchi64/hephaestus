@@ -57,6 +57,7 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
         managed_url=lambda: searxng.base_url,
         timeout_s=settings.web_search_timeout_s,
         result_limit=settings.web_search_result_limit,
+        min_interval_s=settings.web_search_min_interval_s,
     )
     # Web fetch — a headless Chromium in the services VM + the render-and-extract
     # fetcher. Bring-up is best-effort: without the VM the browser is unavailable
