@@ -9,6 +9,7 @@ failed to answer, because a batch from a single engine is thinner than it looks.
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from urllib.parse import urlsplit
 
@@ -20,6 +21,11 @@ from .dedupe import canonicalize_url
 PER_HOST = 2
 
 type Hit = dict[str, JsonValue]
+
+# An operator-configured provider can be any SearXNG, so its engine report is untrusted:
+# only names of this shape and reasons from this list reach the model and the health row.
+_ENGINE_NAME = re.compile(r"[a-z0-9][a-z0-9 ._-]{0,39}")
+_REASONS = ("captcha", "access denied", "too many requests", "timeout", "http error")
 
 
 def pick(results: list[JsonValue], limit: int) -> list[Hit]:
@@ -56,11 +62,11 @@ def coverage(unresponsive: JsonValue, hits: list[Hit]) -> tuple[tuple[str, ...],
     if not isinstance(unresponsive, list):
         return (), ""
     failures = [
-        (name, reason)
+        (name, _reason_word(reason))
         for pair in unresponsive
         if isinstance(pair, list) and len(pair) == 2
         for name, reason in [pair]
-        if isinstance(name, str) and isinstance(reason, str)
+        if isinstance(name, str) and _ENGINE_NAME.fullmatch(name) and isinstance(reason, str)
     ]
     names = tuple(name for name, _ in failures)
     if not failures or len(_engines(hits)) >= 2:
@@ -71,6 +77,11 @@ def coverage(unresponsive: JsonValue, hits: list[Hit]) -> tuple[tuple[str, ...],
         + "come from one engine at most and may be thin."
     )
     return names, note
+
+
+def _reason_word(reason: str) -> str:
+    folded = reason.lower()
+    return next((word for word in _REASONS if word in folded), "no answer")
 
 
 def _engines(hits: list[Hit]) -> set[str]:
