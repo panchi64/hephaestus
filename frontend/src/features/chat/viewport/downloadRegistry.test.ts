@@ -39,9 +39,13 @@ function mount(): { arm: DownloadSlot; dispose: () => void } {
   });
 }
 
-afterEach(() => {
+/** Disposal releases a claim on the next microtask. */
+const settle = (): Promise<void> => Promise.resolve();
+
+afterEach(async () => {
   for (const dispose of [...open]) dispose();
   open.clear();
+  await settle();
 });
 
 describe("download claims", () => {
@@ -65,26 +69,29 @@ describe("download claims", () => {
     expect(activeDownload()?.name).toBe("a2");
   });
 
-  test("disposing an owner releases only its own claim", () => {
+  test("disposing an owner releases only its own claim", async () => {
     const a = mount();
     const b = mount();
     a.arm(file("a"));
     b.arm(file("b"));
 
     b.dispose();
+    await settle();
     expect(activeDownload()?.name).toBe("a");
 
     a.dispose();
+    await settle();
     expect(activeDownload()).toBeNull();
   });
 
-  test("disposing the owner that is NOT on offer leaves the offer standing", () => {
+  test("disposing the owner that is NOT on offer leaves the offer standing", async () => {
     const a = mount();
     const b = mount();
     a.arm(file("a"));
     b.arm(file("b"));
 
     a.dispose();
+    await settle();
     expect(activeDownload()?.name).toBe("b");
   });
 

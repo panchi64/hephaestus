@@ -9,6 +9,7 @@
  */
 
 import { createSignal, onCleanup } from "solid-js";
+import { toast } from "~/ui";
 
 /** A file the panel's DOWNLOAD control can fetch on demand. `getBlob` is a thunk
  *  because the bytes are usually already in hand and should not be re-fetched, but
@@ -24,11 +25,9 @@ export interface ActiveDownload {
 export type DownloadSlot = (download: ActiveDownload | null) => void;
 
 /** Insertion-ordered, so the last entry is the most recently armed claim. Replaced,
- *  never mutated: Solid tracks the reference, not the contents. `ownedWrite` because a
- *  claim is released on disposal, which runs inside the parent's computation. */
+ *  never mutated: Solid tracks the reference, not the contents. */
 const [claims, setClaims] = createSignal<ReadonlyMap<number, ActiveDownload>>(
   new Map(),
-  { ownedWrite: true },
 );
 
 let nextToken = 0;
@@ -46,7 +45,9 @@ export function createDownloadSlot(): DownloadSlot {
     });
   };
 
-  onCleanup(release);
+  // A branch change disposes the view inside its parent's computation, where signal
+  // writes are rejected, so the release lands just after.
+  onCleanup(() => queueMicrotask(release));
 
   return (download) => {
     if (download === null) {
@@ -55,8 +56,7 @@ export function createDownloadSlot(): DownloadSlot {
     }
     setClaims((prev) => {
       const next = new Map(prev);
-      // Delete before set so re-arming moves this claim to the end — plain Map key
-      // order is insertion order, and "most recently armed" is read off it.
+      // Delete before set so re-arming moves this claim to the end of insertion order.
       next.delete(token);
       next.set(token, download);
       return next;
@@ -78,11 +78,13 @@ export function activeDownload(): ActiveDownload | null {
 export function triggerDownload(): void {
   const download = activeDownload();
   if (!download) return;
-  void (async () => downloadBlob(download.name, await download.getBlob()))();
+  download.getBlob().then(
+    (blob) => downloadBlob(download.name, blob),
+    () => toast.error(`Could not download ${download.name}.`),
+  );
 }
 
-/** Triggers a browser download of `blob` as `name` via a throwaway anchor +
- *  object URL. */
+/** Saves `blob` as `name` through a throwaway anchor. */
 export function downloadBlob(name: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -91,5 +93,7 @@ export function downloadBlob(name: string, blob: Blob): void {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  // Safari and Firefox start the download after click() returns; revoking now can
+  // cancel it or save an empty file.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }

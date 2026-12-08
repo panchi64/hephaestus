@@ -8,7 +8,7 @@ import {
 
 // Regression: a `Switch` branch change disposes the view from inside the parent's
 // computation, so the release write runs in an owned scope.
-test("a claim torn down by a re-running parent releases cleanly", () => {
+test("a claim torn down by a re-running parent releases cleanly", async () => {
   const [shown, setShown] = createSignal(true);
   let arm: DownloadSlot | undefined;
   const dispose = createRoot((dispose) => {
@@ -25,6 +25,8 @@ test("a claim torn down by a re-running parent releases cleanly", () => {
   expect(activeDownload()?.name).toBe("branch");
 
   setShown(false);
+  flush();
+  await Promise.resolve();
   flush();
   expect(activeDownload()).toBeNull();
   dispose();

@@ -1,4 +1,10 @@
-import { createEffect, createMemo, Show, type Accessor } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  isPending,
+  Show,
+  type Accessor,
+} from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { api, useAuthedBlobUrl } from "~/lib/api";
 import { createSettled } from "~/lib/settled";
@@ -77,11 +83,18 @@ function EntryFrame(props: {
   );
   const downloadable = createSettled(entryBlob);
   const armDownload = createDownloadSlot();
+  // The settled blob is the previous entry's while the next one loads or after it
+  // fails, so the button stands down rather than offer it under the new name.
   createEffect(
-    () => ({ name: props.entry, blob: downloadable.value() }),
+    () => ({
+      name: props.entry,
+      blob:
+        isPending(() => entryBlob()) || downloadable.failed()
+          ? undefined
+          : downloadable.value(),
+    }),
     ({ name, blob }) => {
-      if (!blob) return;
-      armDownload({ name, getBlob: async () => blob });
+      armDownload(blob ? { name, getBlob: async () => blob } : null);
     },
   );
 

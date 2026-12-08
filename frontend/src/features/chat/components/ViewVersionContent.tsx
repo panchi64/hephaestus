@@ -1,6 +1,7 @@
 import {
   createEffect,
   createMemo,
+  isPending,
   Match,
   refresh,
   Show,
@@ -73,15 +74,19 @@ export function ViewVersionContent(props: {
   const blob = createMemo(() => api.getBlob(contentPath()));
   const fetched = createSettled(blob);
 
-  // Whenever this component has an artifact's bytes in hand, arm the panel-level
-  // download button with them — a relay of what's already been fetched, not a
-  // decision the frontend makes on its own.
+  // The settled blob is the previous artifact's while the next one loads or after it
+  // fails, so the button stands down rather than offer it under the new title.
   const armDownload = createDownloadSlot();
   createEffect(
-    () => ({ b: fetched.value(), name: props.title }),
+    () => ({
+      b:
+        isPending(() => blob()) || fetched.failed()
+          ? undefined
+          : fetched.value(),
+      name: props.title,
+    }),
     ({ b, name }) => {
-      if (!b) return;
-      armDownload({ name, getBlob: async () => b });
+      armDownload(b ? { name, getBlob: async () => b } : null);
     },
   );
 
