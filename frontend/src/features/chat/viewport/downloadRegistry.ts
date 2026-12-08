@@ -1,27 +1,11 @@
 /**
  * Who has armed the panel's download control, and with what.
  *
- * The panel shows one DOWNLOAD button, but the thing it downloads is chosen several
- * layers down — by whichever content view currently has an artifact's bytes in hand. That
- * is a genuine cross-component seam, and it used to be a single module-level signal with a
- * bare setter: whoever called last won, and every caller's `onCleanup` cleared the signal
- * outright.
- *
- * **That works only while exactly one content view can be mounted.** Today that holds —
- * `SnapshotStage` picks one of the preview/version/code views with a `Switch`, so they are
- * mutually exclusive and the last writer is also the only writer. It stops holding the
- * moment the panel can show two surfaces at once, where an unconditional clear means a
- * view being torn down in one pane disarms the button for a view still mounted in another.
- *
- * So a claim is **owned**. `createDownloadSlot` hands a component its own slot, keyed by a
- * token nobody else holds: arming replaces only that component's entry, and standing down
- * — explicitly, or by being disposed — removes only that entry. A component cannot clear
- * another's claim, and cannot forget to release its own.
- *
- * Which of several live claims the button follows is deliberately left as "the most
- * recently armed". With one pane that is the only one; with several it is a placeholder
- * for the real answer, which is the focused surface's — a question this module cannot
- * answer yet because there are no surfaces.
+ * The panel has one DOWNLOAD button, but whichever content view holds an artifact's bytes
+ * chooses what it downloads. Each view owns a slot keyed by a private token, so arming or
+ * releasing (explicitly or on disposal) touches only that view's claim. With several live
+ * claims the button follows the most recently armed one; once the panel can show several
+ * surfaces, it should follow the focused one instead.
  */
 
 import { createSignal, onCleanup } from "solid-js";
@@ -39,11 +23,12 @@ export interface ActiveDownload {
  *  the owning component is disposed. */
 export type DownloadSlot = (download: ActiveDownload | null) => void;
 
-/** Insertion-ordered, so the last entry is the most recently armed claim. Held in a
- *  signal and replaced rather than mutated, mirroring the persisted-map idiom in
- *  `viewport/persistence.ts` — Solid tracks the reference, not the contents. */
+/** Insertion-ordered, so the last entry is the most recently armed claim. Replaced,
+ *  never mutated: Solid tracks the reference, not the contents. `ownedWrite` because a
+ *  claim is released on disposal, which runs inside the parent's computation. */
 const [claims, setClaims] = createSignal<ReadonlyMap<number, ActiveDownload>>(
   new Map(),
+  { ownedWrite: true },
 );
 
 let nextToken = 0;
