@@ -187,6 +187,9 @@
   --dither-tint: 4%;
   --line: #212121;
   --line-strong: #333333;
+  /* Text selection fill under `--text-bright`. A solid hex, not a color-mix: Bun's
+     CSS lowering falls back to the mix's base colour, which is the text colour. */
+  --selection: #3a3a3a; /* 11.4:1 under text-bright */
   /* Quiet text the operator still reads. Holds 4.5:1 on every ground it sits
      on (bg, surface, surface-sunken, surface-raised); contrast.test.ts asserts it. */
   --text-dim: #858585; /* 5.7:1 on bg, 4.9:1 on surface-raised */
@@ -272,6 +275,7 @@
   --dither-tint: 3%;
   --line: #e4e4e1;
   --line-strong: #cfcfcb;
+  --selection: #c8c8c4; /* 12.5:1 under text-bright */
   --text-dim: #6b6b67; /* 5.4:1 on bg, 4.8:1 on surface-sunken */
   --mark-dim: #8a8a85; /* 3.5:1 on bg, 3.1:1 on surface-sunken */
   --text: #3d3d3a; /* 10.9:1 on bg */

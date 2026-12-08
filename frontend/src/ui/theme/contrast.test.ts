@@ -265,6 +265,21 @@ describe("dim tones", () => {
   });
 });
 
+describe("text selection", () => {
+  for (const mode of ["phosphor", "paper"] as const)
+    test(`${mode} · selected text stays legible and the fill stays visible`, () => {
+      const fill = token(mode, "selection");
+      expect(
+        contrastRatio(token(mode, "text-bright"), fill)!,
+      ).toBeGreaterThanOrEqual(7);
+      for (const ground of ["bg", "surface", "surface-raised"])
+        expect(
+          contrastRatio(fill, token(mode, ground))!,
+          `selection on ${ground}`,
+        ).toBeGreaterThanOrEqual(1.5);
+    });
+});
+
 describe("severity fills", () => {
   test("a caution tint keeps its label legible in both themes", () => {
     // Caution is a TINT and alert is a solid fill — fill weight, not hue, so the
