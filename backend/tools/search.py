@@ -73,6 +73,7 @@ def web_toolset() -> FunctionToolset[RunDeps]:
         query: str,
         limit: int = 10,
         time_range: Literal["day", "week", "month", "year"] | None = None,
+        category: Literal["web", "news", "code", "science"] = "web",
     ) -> SearchResults | str:
         """Searches the web and returns up to `limit` ranked results, each with a title,
         URL and snippet, and `published` when the engine knows the page's date.
@@ -95,18 +96,26 @@ def web_toolset() -> FunctionToolset[RunDeps]:
             limit: The most results to return. Default 10.
             time_range: Restrict results to pages from the last day, week, month or
                 year, for a question about recent events.
+            category: Which engines answer. `web` is general search; `news` searches
+                news sites; `code` searches GitHub, Stack Overflow, documentation and
+                package registries; `science` searches papers (arXiv, PubMed, Semantic
+                Scholar).
         """
         svc = ctx.deps.caps.get_optional(SearchService)
         if svc is None:
             raise unavailable("web search is unavailable")
         dedupe, script = ctx.deps.web_dedupe, script_call_of(ctx)
-        claim = dedupe.claim_search(query, limit=limit, time_range=time_range, script=script)
+        claim = dedupe.claim_search(
+            query, limit=limit, time_range=time_range, category=category, script=script
+        )
         if claim is None:
             # The query isn't repeated: this result is a source of seen addresses, and the
             # query is the model's own text.
             return ALREADY_SEARCHED
         try:
-            results = await svc.search(ctx.deps.owner_id, query, limit=limit, time_range=time_range)
+            results = await svc.search(
+                ctx.deps.owner_id, query, limit=limit, time_range=time_range, category=category
+            )
         except DegradedCapabilityError as exc:
             dedupe.release(claim, script=script)
             raise unavailable("web search is unavailable", cause=str(exc)) from exc

@@ -518,9 +518,15 @@ class _FakeSearch:
         self.queries: list[str] = []
 
     async def search(
-        self, _owner_id: str, query: str, *, limit: int = 10, time_range: str | None = None
+        self,
+        _owner_id: str,
+        query: str,
+        *,
+        limit: int = 10,
+        time_range: str | None = None,
+        category: str = "web",
     ) -> SearchResults:
-        _ = (limit, time_range)
+        _ = (limit, time_range, category)
         self.queries.append(query)
         return SearchResults(instruction="", results=[])
 

@@ -210,8 +210,12 @@ class Settings(BaseSettings):
 
     # Web search. `web_search_result_limit` caps results from the SearXNG provider;
     # `web_search_timeout_s` bounds one query (its own budget, not the fetch timeout).
+    # `web_search_min_interval_s` (>0 enables) queues queries to one instance with this
+    # gap between them: each query reaches every engine from the same IP, and a burst gets
+    # that IP blocked.
     web_search_result_limit: int = 10
     web_search_timeout_s: float = 15.0
+    web_search_min_interval_s: float = 2.0
 
     # Web fetch. Every page is rendered in a headless Chromium in the services VM (isolating
     # page JS from the host), driven over CDP, and the DOM is extracted to Markdown.

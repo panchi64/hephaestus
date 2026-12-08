@@ -3,7 +3,10 @@ through the toolset stack. (Page fetching lives in test_webfetch.py.)"""
 
 from __future__ import annotations
 
+import asyncio
+import itertools
 import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -17,6 +20,7 @@ from core.untrusted import unfence
 from core.vault import Vault
 from models.search import SearchProvider
 from services.search import SearchService
+from services.search.service import SearchCategory
 
 OWNER = "operator"
 
@@ -29,6 +33,7 @@ async def _make_service(
     handler: Callable[[httpx2.Request], httpx2.Response],
     *,
     managed_url: Callable[[], str | None] | None = None,
+    min_interval_s: float = 0.0,
 ) -> SearchService:
     engine = make_engine("sqlite:///:memory:")
     init_db(engine)
@@ -36,7 +41,15 @@ async def _make_service(
     vault = Vault(Path(tmp) / "keyfile.json")
     await vault.setup("pw")
     client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler), follow_redirects=False)
-    return SearchService(engine, vault, http_client=client, managed_url=managed_url)
+    return SearchService(
+        engine, vault, http_client=client, managed_url=managed_url, min_interval_s=min_interval_s
+    )
+
+
+def _hits(*urls: str) -> Callable[[httpx2.Request], httpx2.Response]:
+    """A SearXNG that answers every query with one hit per URL, in order."""
+    results = [{"title": u, "url": u, "content": "c"} for u in urls]
+    return lambda _request: httpx2.Response(200, json={"results": results})
 
 
 # --- provider catalog + encryption ----------------------------------------
@@ -189,6 +202,111 @@ async def test_search_dedupes_exact_urls_before_limit():
     # limit=2 must yield two *distinct* pages, not spend a slot on the duplicate.
     results = await svc.search(OWNER, "q", limit=2)
     assert [r.url for r in results.results] == ["https://a.example", "https://b.example"]
+
+
+async def test_search_dedupes_tracking_and_www_variants_keeping_the_first_url():
+    svc = await _make_service(
+        _hits(
+            "https://www.a.example/post?utm_source=x",
+            "https://a.example/post/",
+            "https://a.example/post?fbclid=1#top",
+            "https://b.example/",
+        )
+    )
+    _ = await svc.create_provider(OWNER, name="searx", base_url="http://searx.local")
+    results = await svc.search(OWNER, "q")
+    assert [r.url for r in results.results] == [
+        "https://www.a.example/post?utm_source=x",
+        "https://b.example/",
+    ]
+
+
+async def test_search_caps_hits_per_site_and_backfills_from_the_overflow():
+    svc = await _make_service(
+        _hits(
+            "https://a.example/1",
+            "https://a.example/2",
+            "https://a.example/3",
+            "https://b.example/1",
+            "https://a.example/4",
+        )
+    )
+    _ = await svc.create_provider(OWNER, name="searx", base_url="http://searx.local")
+    capped = await svc.search(OWNER, "q", limit=3)
+    assert [r.url for r in capped.results] == [
+        "https://a.example/1",
+        "https://a.example/2",
+        "https://b.example/1",
+    ]
+    # With room left after every other site, the overflow fills it in rank order.
+    full = await svc.search(OWNER, "q", limit=10)
+    assert [r.url for r in full.results][3:] == ["https://a.example/3", "https://a.example/4"]
+
+
+def _answered_by(*engines: str) -> Callable[[httpx2.Request], httpx2.Response]:
+    """A SearXNG where ``engines`` each returned a hit and bing and mojeek failed."""
+    results = [
+        {"title": e, "url": f"https://{e}.example", "content": "c", "engines": [e]} for e in engines
+    ]
+    unresponsive = [["bing", "CAPTCHA"], ["mojeek", "access denied"]]
+    return lambda _request: httpx2.Response(
+        200, json={"results": results, "unresponsive_engines": unresponsive}
+    )
+
+
+async def test_search_notes_failed_engines_when_one_engine_answered():
+    svc = await _make_service(_answered_by("yahoo"))
+    _ = await svc.create_provider(OWNER, name="searx", base_url="http://searx.local")
+    results = await svc.search(OWNER, "q")
+    assert "bing: CAPTCHA" in results.note and "mojeek: access denied" in results.note
+    assert svc.engine_trouble == ("bing", "mojeek")
+
+
+async def test_search_with_two_engines_answering_has_no_note_but_records_trouble():
+    svc = await _make_service(_answered_by("yahoo", "mwmbl"))
+    _ = await svc.create_provider(OWNER, name="searx", base_url="http://searx.local")
+    results = await svc.search(OWNER, "q")
+    assert results.note == ""
+    assert svc.engine_trouble == ("bing", "mojeek")
+
+
+async def test_search_without_engine_failures_has_no_note():
+    svc = await _make_service(_hits("https://a.example"))
+    _ = await svc.create_provider(OWNER, name="searx", base_url="http://searx.local")
+    results = await svc.search(OWNER, "q")
+    assert results.note == ""
+    assert svc.engine_trouble == ()
+
+
+@pytest.mark.parametrize(
+    ("category", "searxng"),
+    [("web", "general"), ("news", "news"), ("code", "it"), ("science", "science")],
+)
+async def test_search_maps_category_to_searxng(category: SearchCategory, searxng: str):
+    seen: dict[str, str] = {}
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen["categories"] = request.url.params.get("categories", "")
+        return httpx2.Response(200, json={"results": []})
+
+    svc = await _make_service(handler)
+    _ = await svc.create_provider(OWNER, name="searx", base_url="http://searx.local")
+    _ = await svc.search(OWNER, "q", category=category)
+    assert seen["categories"] == searxng
+
+
+async def test_concurrent_searches_are_queued_with_a_gap():
+    started: list[float] = []
+
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        started.append(time.monotonic())
+        return httpx2.Response(200, json={"results": []})
+
+    svc = await _make_service(handler, min_interval_s=0.1)
+    _ = await svc.create_provider(OWNER, name="searx", base_url="http://searx.local")
+    _ = await asyncio.gather(*(svc.search(OWNER, f"q{i}") for i in range(3)))
+    gaps = [b - a for a, b in itertools.pairwise(started)]
+    assert len(gaps) == 2 and all(gap >= 0.09 for gap in gaps)
 
 
 async def test_search_carries_published_date():

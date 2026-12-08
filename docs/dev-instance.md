@@ -199,6 +199,19 @@ beat keyword retrieval and help an agent, and whether a Claude thread caches acr
 `uv run pytest evals/bench -n0` runs them against the endpoints named in `HEPH_EVAL_*`,
 and skips each one whose endpoint isn't set.
 
+`devkit/search_probe.py` measures web search: which SearXNG engines answer a fixed set of
+24 queries, and how many distinct sites the hits span. It needs the instance up with
+`--with-vm`, and talks to SearXNG directly, so it measures engines rather than the backend's
+pacing. SearXNG's port is published by the worktree's `smol-vmm` process (`lsof -iTCP
+-sTCP:LISTEN -p <pid>`; it is the one whose `/config` answers). Every query leaves from this
+machine's IP, which the operator's instance shares, so keep the default 2s `--delay` and
+never point it at the operator's instance.
+
+```bash
+uv run python -m devkit.search_probe --url http://127.0.0.1:<port>
+uv run python -m devkit.search_probe --url ... --per-engine bing,mojeek --limit 8
+```
+
 ## The VMs, and why they are off
 
 The VMs — the per-conversation machines behind the shell and `code_execute`, and the

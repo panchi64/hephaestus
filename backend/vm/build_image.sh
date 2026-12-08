@@ -85,8 +85,14 @@ ln -sf "/opt/hephaestus/browsers/chrome-headless-shell-$platform/chrome-headless
 test -x /opt/hephaestus/bin/headless_shell
 
 # SearXNG, from source as its own docs install it. The editable install imports searx to
-# build its metadata, so its runtime dependencies go in first.
-git clone --depth 1 https://github.com/searxng/searxng.git /opt/hephaestus/searxng-src
+# build its metadata, so its runtime dependencies go in first. Pinned: which engines load
+# and answer changes between upstream commits, and the settings template in
+# `services/searxng.py` is tuned against this one.
+searxng_commit=a7163d091037cae586c444b05f22ecca162bb492
+git init -q /opt/hephaestus/searxng-src
+git -C /opt/hephaestus/searxng-src fetch -q --depth 1 \
+    https://github.com/searxng/searxng.git "$searxng_commit"
+git -C /opt/hephaestus/searxng-src checkout -q FETCH_HEAD
 python3 -m venv /opt/hephaestus/searxng
 /opt/hephaestus/searxng/bin/pip install --no-cache-dir -U pip setuptools wheel pyyaml \
     msgspec typing_extensions

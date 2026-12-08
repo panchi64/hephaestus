@@ -45,7 +45,6 @@ from services.webfetch.fetcher import (
     WaitUntil,
     looks_like_challenge,
 )
-from services.webfetch.throttle import DomainThrottle
 
 OWNER = "operator"
 
@@ -203,54 +202,6 @@ def test_cookie_jar_evicts_on_ttl(monkeypatch: pytest.MonkeyPatch):
     assert [c.get("name") for c in jar.seed_for("https://x.com/")] == ["s"]  # within TTL
     clock["t"] += 10
     assert jar.seed_for("https://x.com/") == []  # past TTL → evicted
-
-
-# --- per-domain throttle (no browser) --------------------------------------
-
-
-async def test_throttle_spaces_same_host():
-    throttle = DomainThrottle(min_interval_s=0.05)
-    start = asyncio.get_event_loop().time()
-    async with throttle.slot("https://x.com/a"):
-        pass
-    async with throttle.slot("https://x.com/b"):
-        pass
-    assert asyncio.get_event_loop().time() - start >= 0.05  # second waited out the gap
-
-
-async def test_throttle_does_not_block_distinct_hosts():
-    throttle = DomainThrottle(min_interval_s=10.0)
-    start = asyncio.get_event_loop().time()
-    async with throttle.slot("https://a.com/"):
-        pass
-    async with throttle.slot("https://b.com/"):  # different host → no wait
-        pass
-    assert asyncio.get_event_loop().time() - start < 1.0
-
-
-async def test_throttle_disabled_is_noop():
-    async with DomainThrottle(min_interval_s=0.0).slot("https://a.com/"):
-        pass  # never waits, never raises
-
-
-async def test_throttle_prune_keeps_a_locked_host(monkeypatch: pytest.MonkeyPatch):
-    # At the tracking cap, pruning must skip a host whose lock is held — else two same-host
-    # fetches would acquire different locks and run in parallel (the race the throttle prevents).
-    monkeypatch.setattr("services.webfetch.throttle._MAX_TRACKED", 1)
-    throttle = DomainThrottle(min_interval_s=0.01)
-    release = asyncio.Event()
-
-    async def hold_a() -> None:
-        async with throttle.slot("https://a.com/"):
-            _ = await release.wait()
-
-    task = asyncio.create_task(hold_a())
-    await asyncio.sleep(0.05)  # let it acquire a.com's slot
-    async with throttle.slot("https://b.com/"):  # at cap ⇒ triggers a prune
-        pass
-    assert throttle.tracks("a.com")  # locked host survived the prune
-    release.set()
-    await task
 
 
 # --- challenge-interstitial detection (no browser) -------------------------

@@ -49,6 +49,9 @@ _SETTINGS_TEMPLATE = """\
 # Managed by Hephaestus — regenerated on each boot. Enables the JSON API the agent
 # queries and disables the limiter (a single local operator, not a public instance).
 use_default_settings: true
+general:
+  # Wikipedia refuses to load without a contact in its User-Agent.
+  contact_url: "https://github.com/panchi64/hephaestus"
 server:
   secret_key: "{secret_key}"
   bind_address: "0.0.0.0"
@@ -59,6 +62,24 @@ search:
   formats:
     - html
     - json
+outgoing:
+  # Requests leave through the VM; the 3s default drops engines that answer slowly.
+  request_timeout: 5.0
+  max_request_timeout: 10.0
+# Enabled because they answer a single residential IP; Brave, Google, Qwant, Startpage
+# and Mojeek refuse it, and Wikidata rate-limits it while adding only infoboxes.
+engines:
+  - name: bing
+    disabled: false
+  - name: yahoo
+    disabled: false
+  - name: mwmbl
+    disabled: false
+  - name: wikidata
+    disabled: true
+hostnames:
+  low_priority:
+    - '(.*\\.)?cloudfront\\.net$'
 """
 
 

@@ -21,14 +21,29 @@ def test_search_key_separates_requests_that_return_different_results():
         "cpi release", limit=5, time_range="day"
     )
     assert base != search_key("cpi release", limit=20, time_range=None)
+    assert base != search_key("cpi release", limit=5, time_range=None, category="news")
     # A blank query has no key at all, so a caller can treat it like a repeat.
     assert search_key("   ", limit=5, time_range=None) == ""
+
+
+def test_a_search_in_another_category_is_a_new_claim():
+    dedupe = DedupeSets()
+    assert dedupe.claim_search("rust async", limit=5, time_range=None) is not None
+    assert dedupe.claim_search("rust async", limit=5, time_range=None, category="code") is not None
+    assert dedupe.claim_search("rust async", limit=5, time_range=None, category="code") is None
 
 
 def test_canonicalize_url_folds_scheme_trailing_slash_and_fragment():
     assert canonicalize_url("https://Example.com/Path/") == canonicalize_url(
         "http://example.com/Path#section"
     )
+    assert canonicalize_url("https://www.example.com/a") == canonicalize_url(
+        "https://example.com/a"
+    )
+    # Tracking parameters go; the rest of the query stays in its order.
+    assert canonicalize_url(
+        "https://example.com/a?utm_source=x&id=7&fbclid=1&UTM_Medium=y"
+    ) == canonicalize_url("https://example.com/a?id=7")
     # A different path is still a different resource.
     assert canonicalize_url("https://example.com/a") != canonicalize_url("https://example.com/b")
     # The query string is kept — it can change what a page serves.

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import cast, override
 
 import pytest
+import yaml
 
 from services.searxng import ManagedSearxng
 from services.vm import VMError
@@ -270,6 +271,12 @@ def test_settings_enable_json_and_keep_a_stable_secret_key():
     text = m.settings()
     assert "json" in text  # the JSON API the agent queries is enabled
     assert "limiter: false" in text  # a single local operator, not a public instance
+    settings = yaml.safe_load(text)
+    assert settings["general"]["contact_url"]  # Wikipedia loads only with one
+    assert settings["outgoing"]["request_timeout"] == 5.0
+    toggled = {e["name"]: e["disabled"] for e in settings["engines"]}
+    assert toggled == {"bing": False, "yahoo": False, "mwmbl": False, "wikidata": True}
+    assert settings["hostnames"]["low_priority"] == [r"(.*\.)?cloudfront\.net$"]
 
     key_first = (data_dir / "searxng" / "secret_key").read_text()
     _ = m.settings()  # a re-boot rewrites settings...

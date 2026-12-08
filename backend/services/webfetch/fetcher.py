@@ -29,6 +29,7 @@ from core.citations import Citation
 from core.exceptions import WebFetchError
 from core.ssrf import assert_public_url
 from core.text import tokens_to_chars, truncate_on_boundary
+from core.throttle import DomainThrottle
 from core.untrusted import new_nonce, unfence, untrusted_fence, untrusted_preamble
 
 from .distill import WebDistiller
@@ -36,7 +37,6 @@ from .extract import extract
 from .pdf import fetch_pdf_text
 from .provenance import keep_page_links
 from .status import ERROR_BODY_BYTES, served_by_cloudflare, status_hint
-from .throttle import DomainThrottle
 
 WaitUntil = Literal["commit", "domcontentloaded", "load", "networkidle"]
 

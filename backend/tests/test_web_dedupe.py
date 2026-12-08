@@ -50,8 +50,15 @@ class _FakeSearch:
         self._gate: asyncio.Event | None = gate
 
     async def search(
-        self, _owner_id: str, query: str, *, limit: int = 5, time_range: str | None = None
+        self,
+        _owner_id: str,
+        query: str,
+        *,
+        limit: int = 5,
+        time_range: str | None = None,
+        category: str = "web",
     ) -> SearchResults:
+        _ = category
         self.queries.append(query)
         self.calls.append((query, limit, time_range))
         if self._gate is not None:

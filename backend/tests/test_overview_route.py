@@ -88,6 +88,27 @@ def test_search_detail_names_the_managed_state(
     assert got == detail
 
 
+@pytest.mark.parametrize(
+    ("provider", "managed", "detail"),
+    [
+        (False, "ready", "SearXNG (managed) · not answering: bing, mojeek"),
+        (True, "off", "SearXNG configured · not answering: bing, mojeek"),
+        (False, "starting", "starting"),
+    ],
+)
+def test_search_detail_names_engines_that_are_not_answering(
+    provider: bool, managed: SearxngState, detail: str
+):
+    got = search_detail(
+        offline=False,
+        provider_enabled=provider,
+        vm_ready=True,
+        managed=managed,
+        trouble=("bing", "mojeek"),
+    )
+    assert got == detail
+
+
 async def test_overview_chat_model_nominal_with_a_tool_calling_endpoint():
     """A native-tool-calling endpoint is the precondition for chat — no `main`
     role binding required (the picker chooses the live model)."""
