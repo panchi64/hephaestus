@@ -21,6 +21,9 @@ from urllib.parse import urlsplit
 
 import httpx2
 
+from core.serde import parse_json
+from services.shapes import as_dict, as_list, as_str, dict_list
+
 QUERIES: tuple[tuple[str, str], ...] = (
     ("fact", "boiling point of water at 3000 m altitude"),
     ("fact", "who designed the Eiffel Tower"),
@@ -89,22 +92,27 @@ def run_query(
     try:
         resp = client.get(f"{base}/search", params=params)
         _ = resp.raise_for_status()
-        data = resp.json()
+        data = as_dict(parse_json(resp.content)) or {}
     except (httpx2.HTTPError, ValueError) as exc:
         return QueryReport(kind, query, 0, 0, 0, 0, {}, [], 0, error=str(exc))
-    hits = data.get("results", [])[:top]
-    hosts = Counter(_host(r.get("url", "")) for r in hits)
-    engine_counts = Counter(e for r in hits for e in r.get("engines", []))
+    hits = dict_list(data.get("results"))[:top]
+    engines_of = [[e for e in as_list(r.get("engines")) or [] if isinstance(e, str)] for r in hits]
+    hosts = Counter(_host(as_str(r.get("url")) or "") for r in hits)
+    unresponsive = [
+        f"{pair[0]}: {pair[1]}"
+        for pair in map(as_list, as_list(data.get("unresponsive_engines")) or [])
+        if pair is not None and len(pair) == 2
+    ]
     return QueryReport(
         kind=kind,
         query=query,
         results=len(hits),
         distinct_hosts=len(hosts),
         top_host_share=max(hosts.values(), default=0),
-        multi_engine=sum(1 for r in hits if len(r.get("engines", [])) > 1),
-        engines=dict(engine_counts),
-        unresponsive=[f"{name}: {reason}" for name, reason in data.get("unresponsive_engines", [])],
-        suggestions=len(data.get("suggestions", [])),
+        multi_engine=sum(1 for names in engines_of if len(names) > 1),
+        engines=dict(Counter(e for names in engines_of for e in names)),
+        unresponsive=unresponsive,
+        suggestions=len(as_list(data.get("suggestions")) or []),
     )
 
 
@@ -150,12 +158,22 @@ def _print_summary(label: str, s: Summary) -> None:
     print(f"\n## {label}")
     print(
         f"queries {s.queries}, empty {s.empty}, mean results {s.mean_results:.1f}, "
-        f"mean distinct hosts {s.mean_distinct_hosts:.1f}, "
-        f"mean multi-engine hits {s.mean_multi_engine:.1f}"
+        + f"mean distinct hosts {s.mean_distinct_hosts:.1f}, "
+        + f"mean multi-engine hits {s.mean_multi_engine:.1f}"
     )
     print(f"engine hits (results): {s.engine_hits}")
     print(f"engine reach (queries answered): {s.engine_queries}")
     print(f"unresponsive (queries): {s.unresponsive}")
+
+
+class _Args(argparse.Namespace):
+    url: str = ""
+    engines: str | None = None
+    per_engine: str | None = None
+    delay: float = 2.0
+    top: int = 10
+    limit: int | None = None
+    json: bool = False
 
 
 def main() -> None:
@@ -169,12 +187,12 @@ def main() -> None:
     _ = parser.add_argument("--top", type=int, default=10, help="hits counted per query")
     _ = parser.add_argument("--limit", type=int, help="run only the first N queries")
     _ = parser.add_argument("--json", action="store_true", help="print the raw reports as JSON")
-    args = parser.parse_args()
-    base = str(args.url).rstrip("/")
+    args = parser.parse_args(namespace=_Args())
+    base = args.url.rstrip("/")
 
     runs: list[tuple[str, str | None]]
     if args.per_engine:
-        runs = [(name, name) for name in str(args.per_engine).split(",")]
+        runs = [(name, name) for name in args.per_engine.split(",")]
     else:
         runs = [(args.engines or "instance defaults", args.engines)]
 

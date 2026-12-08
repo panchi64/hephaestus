@@ -78,3 +78,16 @@ async def test_cancelled_waiter_leaves_the_queue():
     async with asyncio.timeout(1.0):  # the next caller is not stuck behind the cancelled one
         async with throttle.slot("https://x.com/"):
             pass
+
+
+async def test_wait_s_bounds_the_queue_and_the_gap_and_frees_the_slot():
+    throttle = DomainThrottle(min_interval_s=0.3)
+    async with throttle.slot("https://x.com/"):
+        pass
+    # The lock is free, but the gap since the last request outlasts the deadline.
+    with pytest.raises(TimeoutError):
+        async with throttle.slot("https://x.com/", wait_s=0.05):
+            pytest.fail("ran inside the gap")
+    async with asyncio.timeout(1.0):  # the timed-out caller released the lock
+        async with throttle.slot("https://x.com/"):
+            pass

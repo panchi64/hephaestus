@@ -164,7 +164,8 @@ class SearchService:
 
     @property
     def engine_trouble(self) -> tuple[str, ...]:
-        """The engines that didn't answer the latest search, for the health row."""
+        """The engines that didn't answer the latest search, for the health row. Cleared
+        by a failed search and by any provider change, which can switch the instance."""
         return self._engine_trouble
 
     @property
@@ -218,6 +219,7 @@ class SearchService:
             session.refresh(provider)
             return provider
 
+        self._engine_trouble = ()
         return await in_session(self._engine, work)
 
     async def update_provider(
@@ -241,6 +243,7 @@ class SearchService:
             session.refresh(provider)
             return provider
 
+        self._engine_trouble = ()
         return await in_session(self._engine, work)
 
     async def delete_provider(self, owner_id: str, provider_id: str) -> None:
@@ -251,6 +254,7 @@ class SearchService:
             if provider is not None:
                 session.delete(provider)
 
+        self._engine_trouble = ()
         await in_session(self._engine, work)
 
     async def _resolve_target(self, owner_id: str) -> _SearchTarget:
@@ -286,17 +290,18 @@ class SearchService:
         valid answer (the model concludes, rather than looping); an unreachable
         provider or non-JSON response is a degraded capability. ``time_range``, when one
         of ``day``/``week``/``month``/``year``, restricts results to recent pages (any
-        other value is ignored). ``category`` picks the SearXNG category queried."""
+        other value is ignored). ``category`` picks the SearXNG category queried, unless
+        the provider names its own engines: SearXNG adds a category's engines to an
+        engine list rather than narrowing it. The configured timeout bounds the wait in
+        the instance's queue and the request, each."""
         target = await self._resolve_target(owner_id)
-        limit = self._result_limit if limit is None else limit
-        params: dict[str, object] = {
-            "q": query,
-            "format": "json",
-            "categories": _SEARXNG_CATEGORY[category],
-            **target.params,
-        }
+        limit = max(1, self._result_limit if limit is None else limit)
+        params: dict[str, object] = {"q": query, "format": "json"}
         if target.engines:
             params["engines"] = ",".join(target.engines)
+        else:
+            params["categories"] = _SEARXNG_CATEGORY[category]
+        params.update(target.params)
         if time_range in ("day", "week", "month", "year"):
             params["time_range"] = time_range
         headers: dict[str, str] = {}
@@ -304,8 +309,12 @@ class SearchService:
             headers["Authorization"] = f"Bearer {target.api_key}"
         url = target.base_url.rstrip("/") + "/search"
 
+        self._engine_trouble = ()
         try:
-            async with self._throttle.slot(url), borrowed_client(self._http_client) as client:
+            async with (
+                self._throttle.slot(url, wait_s=self._timeout_s),
+                borrowed_client(self._http_client) as client,
+            ):
                 # No redirect-following: the provider answers /search?format=json
                 # directly, and an unguarded redirect would be an SSRF hole — so refuse it.
                 resp = await client.get(
@@ -317,6 +326,10 @@ class SearchService:
                 )
         except httpx2.HTTPError as exc:
             raise DegradedCapabilityError(f"search provider unreachable: {exc}") from exc
+        except TimeoutError as exc:
+            raise DegradedCapabilityError(
+                "web search is busy with earlier queries; try again shortly"
+            ) from exc
         if resp.status_code >= 400 or resp.is_redirect:
             raise DegradedCapabilityError(f"search provider returned HTTP {resp.status_code}")
         try:
@@ -348,6 +361,6 @@ class SearchService:
                     published=_text(r.get("publishedDate")) or None,
                 )
             )
-        self._engine_trouble, note = coverage(data.get("unresponsive_engines"), hits)
+        self._engine_trouble, note = coverage(data.get("unresponsive_engines"), results)
         instruction = untrusted_preamble(nonce) if out else ""
         return SearchResults(instruction=instruction, results=out, note=note)

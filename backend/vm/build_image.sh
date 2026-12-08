@@ -90,9 +90,11 @@ test -x /opt/hephaestus/bin/headless_shell
 # `services/searxng.py` is tuned against this one.
 searxng_commit=a7163d091037cae586c444b05f22ecca162bb492
 git init -q /opt/hephaestus/searxng-src
-git -C /opt/hephaestus/searxng-src fetch -q --depth 1 \
-    https://github.com/searxng/searxng.git "$searxng_commit"
-git -C /opt/hephaestus/searxng-src checkout -q FETCH_HEAD
+git -C /opt/hephaestus/searxng-src remote add origin https://github.com/searxng/searxng.git
+git -C /opt/hephaestus/searxng-src fetch -q --depth 1 origin "$searxng_commit"
+# SearXNG reads its version from the checkout's upstream branch and logs an error without one.
+git -C /opt/hephaestus/searxng-src update-ref refs/remotes/origin/master FETCH_HEAD
+git -C /opt/hephaestus/searxng-src checkout -q -B master --track origin/master
 python3 -m venv /opt/hephaestus/searxng
 /opt/hephaestus/searxng/bin/pip install --no-cache-dir -U pip setuptools wheel pyyaml \
     msgspec typing_extensions

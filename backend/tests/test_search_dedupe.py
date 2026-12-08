@@ -37,13 +37,10 @@ def test_canonicalize_url_folds_scheme_trailing_slash_and_fragment():
     assert canonicalize_url("https://Example.com/Path/") == canonicalize_url(
         "http://example.com/Path#section"
     )
-    assert canonicalize_url("https://www.example.com/a") == canonicalize_url(
+    # `www.` can serve a different site, so a fetch of one is not a fetch of the other.
+    assert canonicalize_url("https://www.example.com/a") != canonicalize_url(
         "https://example.com/a"
     )
-    # Tracking parameters go; the rest of the query stays in its order.
-    assert canonicalize_url(
-        "https://example.com/a?utm_source=x&id=7&fbclid=1&UTM_Medium=y"
-    ) == canonicalize_url("https://example.com/a?id=7")
     # A different path is still a different resource.
     assert canonicalize_url("https://example.com/a") != canonicalize_url("https://example.com/b")
     # The query string is kept — it can change what a page serves.

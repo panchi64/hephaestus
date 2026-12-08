@@ -48,9 +48,10 @@ class DomainThrottle:
         return host in self._slots
 
     @asynccontextmanager
-    async def slot(self, url: str) -> AsyncGenerator[None]:
+    async def slot(self, url: str, *, wait_s: float | None = None) -> AsyncGenerator[None]:
         """Acquire this host's slot: wait for earlier same-host requests, then for any
-        remaining gap since the last one finished, then run."""
+        remaining gap since the last one finished, then run. Raises :class:`TimeoutError`
+        when the slot isn't free within ``wait_s`` seconds."""
         if self._min_interval_s <= 0:
             yield
             return
@@ -66,11 +67,17 @@ class DomainThrottle:
                 for h in [h for h, s in self._slots.items() if not s.lock.locked()]:
                     del self._slots[h]
             slot = self._slots.setdefault(host, _Slot())
-        async with slot.lock:
-            wait = self._min_interval_s - (time.monotonic() - slot.last)
-            if wait > 0:
-                await asyncio.sleep(wait)
+        deadline = None if wait_s is None else asyncio.get_running_loop().time() + wait_s
+        async with asyncio.timeout_at(deadline):
+            _ = await slot.lock.acquire()
+        try:
+            async with asyncio.timeout_at(deadline):
+                wait = self._min_interval_s - (time.monotonic() - slot.last)
+                if wait > 0:
+                    await asyncio.sleep(wait)
             try:
                 yield
             finally:
                 slot.last = time.monotonic()
+        finally:
+            slot.lock.release()

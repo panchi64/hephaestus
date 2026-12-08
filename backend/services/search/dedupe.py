@@ -37,8 +37,6 @@ from urllib.parse import urlsplit, urlunsplit
 #: the operator could type, so no query can spell a key that collides with another one's.
 _KEY_SEP = "\x1f"
 
-_TRACKING_PARAMS = frozenset({"fbclid", "gclid", "msclkid", "ref_src"})
-
 
 def normalize_query(query: str) -> str:
     """Case/whitespace-folded query key — ``"  Foo   bar"`` and ``"foo bar"`` collide."""
@@ -56,26 +54,19 @@ def search_key(query: str, *, limit: int, time_range: str | None, category: str 
     return _KEY_SEP.join((folded, str(limit), time_range or "", category))
 
 
-def _is_tracking(param: str) -> bool:
-    name = param.split("=", 1)[0].lower()
-    return name.startswith("utm_") or name in _TRACKING_PARAMS
-
-
 def canonicalize_url(url: str) -> str:
     """A URL key stripped of the parts that don't change what gets fetched: the
-    scheme (http/https are the same resource for dedupe purposes), a leading ``www.``,
-    a trailing slash, the fragment and tracking parameters (``utm_*``, click ids). The
-    host is lower-cased; the rest of the query string is kept as-is — it can change what
-    a page serves, so it stays part of the key. A blank input canonicalizes to ``""``
-    (never a fetchable URL), so callers can treat it like a repeat."""
+    scheme (http/https are the same resource for dedupe purposes), a trailing slash,
+    and the fragment. The host is lower-cased; the query string is kept as-is — it can
+    change what a page serves, so it stays part of the key. A blank input canonicalizes
+    to ``""`` (never a fetchable URL), so callers can treat it like a repeat."""
     url = url.strip()
     if not url:
         return ""
     parts = urlsplit(url)
-    netloc = parts.netloc.lower().removeprefix("www.")
+    netloc = parts.netloc.lower()
     path = parts.path.rstrip("/") or "/"
-    query = "&".join(p for p in parts.query.split("&") if p and not _is_tracking(p))
-    return urlunsplit(("http", netloc, path, query, ""))
+    return urlunsplit(("http", netloc, path, parts.query, ""))
 
 
 @dataclass
