@@ -67,6 +67,15 @@ describe.each(["America/Puerto_Rico", "Europe/Madrid"])("in %s", (zone) => {
     });
   });
 
+  test("a new start brings the end along, even one that didn't change", () => {
+    const from = formFromEvent(stored());
+    const startTime = from.startTime.replace(":30", ":00");
+    expect(toPatch(from, { ...from, startTime }, zone)).toEqual({
+      start: "2026-12-23T01:00:00.000Z",
+      end: "2026-12-23T02:30:00.000Z",
+    });
+  });
+
   test("a time is stored as the instant on the operator's clock", () => {
     const form = {
       ...newEventForm(new Date(2026, 11, 22), new Date(2026, 5, 1), "c"),

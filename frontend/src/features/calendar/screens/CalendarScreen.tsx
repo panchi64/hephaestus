@@ -16,23 +16,24 @@ import {
 import { monthHeading, plural } from "~/lib/format";
 import { createInFlight } from "~/lib/inFlight";
 import { createSettled } from "~/lib/settled";
+import { useSession } from "~/lib/stores/session";
 import { useNow } from "~/lib/useNow";
 import { CalendarSidebar } from "../components/CalendarSidebar";
 import { EventDetail } from "../components/EventDetail";
-import { EventEditor, type EditorSeed } from "../components/EventEditor";
+import { EventEditor } from "../components/EventEditor";
 import { MonthGrid } from "../components/MonthGrid";
 import { QuickAdd } from "../components/QuickAdd";
 import {
   createLocalCalendar,
-  fetchStoredEvent,
   refreshCalendarEvents,
   syncCalendars,
   useCalendarEvents,
   useCalendars,
 } from "../data";
 import { addMonths, eventsInMonth, monthOf, monthWindow } from "../days";
-import { formFromEvent, newEventForm, writableCalendars } from "../eventForm";
-import type { CalendarEvent, SyncFailure } from "../model";
+import { chooseEdit, type EditorSeed } from "../editEvent";
+import { newEventForm, writableCalendars } from "../eventForm";
+import type { Occurrence, SyncFailure } from "../model";
 import { deletionOf, removeEvent } from "../removeEvent";
 import { failureText, overallSync } from "../syncState";
 
@@ -52,14 +53,16 @@ export function CalendarScreen(): JSX.Element {
   // Its own window, so paging to another month doesn't empty the list.
   const upcoming = useCalendarEvents(() => monthWindow(new Date(thisMonth())));
 
-  const [selected, setSelected] = createSignal<CalendarEvent | null>(null);
+  const session = useSession();
+  const unlocked = () => session.isAuthenticated;
+  const [selected, setSelected] = createSignal<Occurrence | null>(null);
   const [editor, setEditor] = createSignal<EditorSeed | null>(null);
   const [failedSyncs, setFailedSyncs] = createSignal<SyncFailure[]>([]);
   const busy = createInFlight<
     "sync" | "open" | "calendar" | `delete:${string}`
   >();
 
-  const calendarOf = (evt: CalendarEvent) =>
+  const calendarOf = (evt: Occurrence) =>
     calendarsNow.value()?.find((c) => c.id === evt.calendarId);
 
   const heading = () => monthHeading(month(), new Date(now()));
@@ -99,22 +102,26 @@ export function CalendarScreen(): JSX.Element {
     setEditor({ form: newEventForm(day, new Date(), calendar.id) });
   }
 
-  async function openEdit(evt: CalendarEvent): Promise<void> {
+  async function openEdit(evt: Occurrence): Promise<void> {
+    // Closed meanwhile, another form may be open in its place.
+    const open = () => selected() === evt;
     try {
-      const stored = evt.recurring
-        ? await busy.run("open", () => fetchStoredEvent(evt.eventId))
-        : evt;
-      // Closed meanwhile, and another form may be open in its place.
-      if (!stored || selected() !== evt) return;
-      setEditor({ form: formFromEvent(stored), event: stored });
+      const seed = await chooseEdit(
+        evt,
+        (read) => busy.run("open", read),
+        open,
+        unlocked,
+      );
+      if (!seed || !open()) return;
+      setEditor(seed);
       setSelected(null);
     } catch (err) {
       toast.error(`Couldn't open the series: ${errorText(err)}`);
     }
   }
 
-  async function remove(evt: CalendarEvent): Promise<void> {
-    if (await removeEvent(evt, calendarOf(evt), busy))
+  async function remove(evt: Occurrence): Promise<void> {
+    if (await removeEvent(evt, calendarOf(evt), busy, unlocked))
       setSelected((now) => (now === evt ? null : now));
   }
 
@@ -295,6 +302,7 @@ export function CalendarScreen(): JSX.Element {
           <EventEditor
             seed={seed}
             calendars={writable()}
+            during={unlocked}
             onClose={() => setEditor(null)}
           />
         )}

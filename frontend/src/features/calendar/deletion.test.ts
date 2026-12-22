@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { deletionDetail } from "./deletion";
-import type { Calendar, CalendarEvent } from "./model";
+import type { Calendar, CalendarEvent, StoredEvent } from "./model";
 
 const occurrence: CalendarEvent = {
   id: "e@2020-06-15",
@@ -13,7 +13,12 @@ const occurrence: CalendarEvent = {
   recurrence: "weekly",
   recurring: true,
 };
-const series = { ...occurrence, id: "e", start: "2020-06-01T00:00:00Z" };
+const series: StoredEvent = {
+  ...occurrence,
+  id: "e",
+  start: "2020-06-01T00:00:00Z",
+  changedDates: 0,
+};
 const linked: Calendar = {
   id: "c",
   name: "Work",

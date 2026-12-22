@@ -3,21 +3,24 @@ import type { JSX } from "@solidjs/web";
 import { cx, Panel, Text } from "~/ui";
 import { localDay, shortDate } from "~/lib/format";
 import { eventsByDay, monthGrid, startTimeOn } from "../days";
-import type { Calendar, CalendarEvent } from "../model";
+import type { Calendar, Occurrence } from "../model";
+import { changedAlone } from "../series";
 import { CalendarMark } from "./CalendarMark";
 
 const DAYS_OF_WEEK = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const EVENTS_PER_DAY = 3;
 
 function EventLine(props: {
-  event: CalendarEvent;
+  event: Occurrence;
   day: Date;
   tone?: Calendar["tone"];
   onOpen: () => void;
 }): JSX.Element {
   const time = () => startTimeOn(props.event, props.day);
-  const name = () =>
-    [time(), props.event.title].filter((part) => part).join(" ");
+  const name = () => {
+    const what = [time(), props.event.title].filter((part) => part).join(" ");
+    return changedAlone(props.event) ? `${what}, changed on its own` : what;
+  };
   return (
     <button
       type="button"
@@ -46,16 +49,16 @@ function EventLine(props: {
 export function MonthGrid(props: {
   month: Date;
   now: number;
-  events: CalendarEvent[];
+  events: Occurrence[];
   calendars: Calendar[];
-  onEvent: (event: CalendarEvent) => void;
+  onEvent: (event: Occurrence) => void;
   /** Absent when there is no calendar to add an event to. */
   onDay?: (day: Date) => void;
 }): JSX.Element {
   const days = createMemo(() => monthGrid(props.month));
   const placed = createMemo(() => eventsByDay(props.events, days()));
   const today = createMemo(() => localDay(new Date(props.now))?.getTime());
-  const toneOf = (evt: CalendarEvent) =>
+  const toneOf = (evt: Occurrence) =>
     props.calendars.find((c) => c.id === evt.calendarId)?.tone;
   const [expanded, setExpanded] = createSignal<number | null>(null);
 

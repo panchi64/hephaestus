@@ -2,7 +2,7 @@ import { choose, errorText, toast } from "~/ui";
 import type { InFlight } from "~/lib/inFlight";
 import { deleteEvent, deleteOccurrence, fetchStoredEvent } from "./data";
 import { deletionDetail } from "./deletion";
-import type { Calendar, CalendarEvent } from "./model";
+import type { Calendar, CalendarEvent, Occurrence } from "./model";
 
 /** The in-flight key of one event's deletion. */
 export const deletionOf = (evt: CalendarEvent): `delete:${string}` =>
@@ -12,12 +12,14 @@ export const deletionOf = (evt: CalendarEvent): `delete:${string}` =>
  * Asks, then deletes the event, or for a series the occurrence or the whole of it.
  *
  * @param busy Holds `deletionOf(evt)` while a request is out, never while the question is.
+ * @param during Whether the question may stay on screen. Reactive.
  * @returns Whether it was deleted.
  */
 export async function removeEvent(
-  evt: CalendarEvent,
+  evt: Occurrence,
   calendar: Calendar | undefined,
   busy: Pick<InFlight<`delete:${string}`>, "run">,
+  during: () => boolean,
 ): Promise<boolean> {
   const key = deletionOf(evt);
   try {
@@ -28,6 +30,7 @@ export async function removeEvent(
     const choice = await choose({
       title: `Delete "${evt.title}"?`,
       detail: deletionDetail(evt, series, calendar),
+      during,
       tone: "alert",
       confirmLabel: series ? "Delete series" : "Delete",
       alternateLabel: series ? "Delete occurrence" : "",

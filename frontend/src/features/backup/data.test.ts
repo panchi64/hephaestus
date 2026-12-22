@@ -38,7 +38,7 @@ test("the export is saved byte for byte, with the passphrase only in the body", 
 
 test("a refused export carries the backend's reason", async () => {
   answer(Response.json({ detail: "Leave out Uploads." }, { status: 413 }));
-  expect(exportBackup("x", [])).rejects.toEqual({
+  await expect(exportBackup("x", [])).rejects.toMatchObject({
     status: 413,
     detail: "Leave out Uploads.",
   });

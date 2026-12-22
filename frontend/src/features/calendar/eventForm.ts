@@ -199,8 +199,10 @@ export function toPatch(
     patch.location = to.location.trim();
   if (to.calendarId !== from.calendarId) patch.calendarId = to.calendarId;
   if (switched) patch.allDay = to.allDay;
-  if (switched || startKey(to) !== startKey(from)) patch.start = wireStart(to);
-  if (switched || endKey(to) !== endKey(from)) patch.end = wireEnd(to);
+  const starts = switched || startKey(to) !== startKey(from);
+  if (starts) patch.start = wireStart(to);
+  // A single date sent a start without an end keeps its length, not its end.
+  if (starts || endKey(to) !== endKey(from)) patch.end = wireEnd(to);
   if (to.recurrence !== from.recurrence) {
     if (to.recurrence === "none") patch.clearRrule = true;
     else patch.rrule = toRrule(to.recurrence);

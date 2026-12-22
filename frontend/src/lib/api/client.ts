@@ -39,6 +39,8 @@ export interface ApiError {
    *  Lets a form attach `detail` to the control it names instead of only
    *  toasting it. Absent for errors that name no field. */
   field?: string;
+  /** The whole JSON body, for a refusal that carries data beside its `detail`. */
+  body?: unknown;
 }
 
 export function isApiError(value: unknown): value is ApiError {
@@ -121,14 +123,15 @@ function normalizeDetail(body: unknown, fallback: string): string {
 export async function toApiError(res: Response): Promise<ApiError> {
   let detail = res.statusText;
   let field: string | undefined;
+  let body: unknown;
   try {
-    const body = await res.json();
+    body = await res.json();
     detail = normalizeDetail(body, detail);
     field = fieldDetail(body)?.field;
   } catch {
     /* non-JSON error body — keep the status text */
   }
-  return { status: res.status, detail, field };
+  return { status: res.status, detail, field, body };
 }
 
 export interface RequestOptions {

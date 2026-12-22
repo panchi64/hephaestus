@@ -3,7 +3,7 @@ import { flush } from "solid-js";
 import { createInFlight } from "~/lib/inFlight";
 import { toast } from "~/ui";
 import { current, settle } from "~/ui/components/confirmState";
-import type { CalendarEvent } from "./model";
+import type { Occurrence } from "./model";
 import { deletionOf, removeEvent } from "./removeEvent";
 
 const real = globalThis.fetch;
@@ -18,20 +18,22 @@ beforeEach(() => {
   Object.assign(globalThis, {
     fetch: (url: string, init?: RequestInit) =>
       new Promise<Response>((resolve) => {
+        const { pathname, search } = new URL(String(url));
         out.push({
-          path: `${init?.method ?? "GET"} ${new URL(String(url)).pathname}`,
+          path: `${init?.method ?? "GET"} ${pathname}${decodeURIComponent(search)}`,
           answer: () =>
             resolve(
               init?.method === "DELETE"
                 ? new Response(null, { status: 204 })
                 : Response.json({
                     id: "e1",
-                    calendar_id: "c1",
+                    calendarId: "c1",
                     title: "Standup",
                     start: "2026-12-01T10:00:00Z",
                     end: "2026-12-01T10:30:00Z",
-                    all_day: false,
+                    allDay: false,
                     rrule: "FREQ=DAILY",
+                    changedDates: [],
                   }),
             ),
         });
@@ -49,7 +51,9 @@ const pause = async (): Promise<void> => {
   flush();
 };
 
-const event = (id: string, recurring: boolean): CalendarEvent => ({
+const shown = (): boolean => true;
+
+const event = (id: string, recurring: boolean): Occurrence => ({
   id,
   eventId: id,
   calendarId: "c1",
@@ -61,12 +65,30 @@ const event = (id: string, recurring: boolean): CalendarEvent => ({
   allDay: false,
   recurrence: recurring ? "daily" : "none",
   recurring,
+  originalStart: "2026-12-21T10:00:00Z",
+  changed: recurring,
+});
+
+test("one date is deleted by its original start, wherever it was moved to", async () => {
+  const busy = createInFlight<`delete:${string}`>();
+  const done = removeEvent(event("e1", true), undefined, busy, shown);
+  await pause();
+  out[0]?.answer();
+  await pause();
+  settle("alternate");
+  await pause();
+  expect(out[1]?.path).toBe(
+    "DELETE /calendar/events/e1/occurrences?originalStart=2026-12-21T10:00:00Z",
+  );
+  out[1]?.answer();
+  expect(await done).toBe(true);
+  expect(success).toHaveBeenCalledWith("Occurrence deleted");
 });
 
 test("a deletion is under way only while a request is out", async () => {
   const busy = createInFlight<`delete:${string}`>();
   const evt = event("e1", true);
-  const done = removeEvent(evt, undefined, busy);
+  const done = removeEvent(evt, undefined, busy, shown);
   await pause();
   expect(busy.has(deletionOf(evt))).toBe(true);
 
@@ -89,11 +111,11 @@ test("a deletion is under way only while a request is out", async () => {
 
 test("one event's slow deletion holds up no other's", async () => {
   const busy = createInFlight<`delete:${string}`>();
-  const first = removeEvent(event("e1", false), undefined, busy);
+  const first = removeEvent(event("e1", false), undefined, busy, shown);
   await pause();
   settle("confirm");
   await pause();
-  const second = removeEvent(event("e2", false), undefined, busy);
+  const second = removeEvent(event("e2", false), undefined, busy, shown);
   await pause();
   settle("confirm");
   await pause();
@@ -107,7 +129,7 @@ test("one event's slow deletion holds up no other's", async () => {
 
 test("a question answered with Cancel deletes nothing", async () => {
   const busy = createInFlight<`delete:${string}`>();
-  const done = removeEvent(event("e1", false), undefined, busy);
+  const done = removeEvent(event("e1", false), undefined, busy, shown);
   await pause();
   settle("cancel");
   expect(await done).toBe(false);
