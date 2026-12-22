@@ -55,6 +55,7 @@ async def test_serves_the_image_inert(monkeypatch: pytest.MonkeyPatch):
         assert resp.headers["x-content-type-options"] == "nosniff"
         assert "default-src 'none'" in resp.headers["content-security-policy"]
         assert resp.headers["referrer-policy"] == "no-referrer"
+        assert resp.headers["cache-control"] == "no-store"
 
 
 async def test_a_refused_target_is_distinct_from_a_failed_fetch(monkeypatch: pytest.MonkeyPatch):

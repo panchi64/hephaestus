@@ -102,6 +102,7 @@ class UploadHead:
     mime: str
     sha256: str
     size_bytes: int
+    private: bool
 
 
 @dataclass(frozen=True)
@@ -448,7 +449,12 @@ class UploadStore:
             upload = session.get(Upload, upload_id)
             if upload is None or upload.owner_id != owner_id:
                 return None
-            return UploadHead(mime=upload.mime, sha256=upload.sha256, size_bytes=upload.size_bytes)
+            return UploadHead(
+                mime=upload.mime,
+                sha256=upload.sha256,
+                size_bytes=upload.size_bytes,
+                private=upload.private,
+            )
 
         return await in_session(self._engine, work)
 

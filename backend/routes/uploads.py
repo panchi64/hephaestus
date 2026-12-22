@@ -235,7 +235,8 @@ async def thumbnail_upload(
     original per tile would be wasteful). The ETag is content-addressed (the upload's
     clear ``sha256`` + the requested size), so a conditional re-request is answered ``304``
     **without** unsealing the bytes — the per-request decrypt + decode is paid only on a
-    cold load. Falls back to the original bytes for an image Pillow can't open."""
+    cold load. A private upload is never cached, so it gets no ETag and no 304. Falls
+    back to the original bytes for an image Pillow can't open."""
     if size not in _THUMB_SIZES:
         size = _DEFAULT_THUMB
     store = deps.uploads(request)
@@ -246,9 +247,13 @@ async def thumbnail_upload(
         raise HTTPException(status_code=415, detail="not an image")
 
     etag = f'"{head.sha256}.t{size}"'
-    cache = "private, max-age=86400"
-    if if_none_match == etag:
-        return Response(status_code=304, headers={"ETag": etag, "Cache-Control": cache})
+    cache = (
+        {"Cache-Control": "no-store"}
+        if head.private
+        else {"Cache-Control": "private, max-age=86400", "ETag": etag}
+    )
+    if not head.private and if_none_match == etag:
+        return Response(status_code=304, headers=cache)
 
     blob = await store.content(OPERATOR_ID, upload_id)
     try:
@@ -262,11 +267,7 @@ async def thumbnail_upload(
     return Response(
         content=thumb,
         media_type=media_type,
-        headers={
-            "ETag": etag,
-            "Cache-Control": cache,
-            "X-Content-Type-Options": "nosniff",
-        },
+        headers={**cache, "X-Content-Type-Options": "nosniff"},
     )
 
 

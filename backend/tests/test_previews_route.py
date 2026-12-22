@@ -197,6 +197,15 @@ async def test_upstream_cannot_weaken_the_preview_sandbox():
             assert "default-src *" not in resp.headers["content-security-policy"]
 
 
+async def test_upstream_cannot_make_a_preview_cacheable():
+    record: dict[str, str | None] = {}
+    with _http_upstream(record, extra_headers={"Cache-Control": "public, max-age=600"}) as port:
+        async with client_app() as (client, app):
+            app_state(app).previews = _previews("tok", port)
+            resp = await client.get("/previews/tok/app.js")
+            assert resp.headers.get_list("cache-control") == ["no-store"]
+
+
 async def test_unknown_token_is_404():
     async with client_app() as (client, app):
         app_state(app).previews = _previews("tok", 1)

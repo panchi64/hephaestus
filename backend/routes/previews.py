@@ -109,6 +109,10 @@ def _response_headers(headers: httpx2.Headers, prefix: str) -> dict[str, str]:
         out[key] = _rewrite_location(value, prefix) if lower == "location" else value
     out["x-content-type-options"] = "nosniff"
     out["content-security-policy"] = _PREVIEW_POLICY
+    # The page a thread's VM serves is never cached, whatever the dev server asks for.
+    for key in [k for k in out if k.lower() in ("cache-control", "expires")]:
+        del out[key]
+    out["cache-control"] = "no-store"
     return out
 
 

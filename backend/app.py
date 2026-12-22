@@ -22,6 +22,7 @@ from fastapi.middleware.cors import CORSMiddleware
 import core.volume
 from core.api_scopes import CORE_CLAIMS, ScopeTable
 from core.auth import AuthManager, AuthMiddleware
+from core.cache_control import NoStoreByDefaultMiddleware
 from core.config import Settings, get_settings
 from core.devserver import UNGUARDED_RELOAD_WARNING, reload_watches_runtime_state
 from core.http_errors import install_error_handlers
@@ -300,6 +301,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    # Added last ⇒ outermost, so preflights and auth refusals are covered too.
+    app.add_middleware(NoStoreByDefaultMiddleware)
 
     app.include_router(health.router)
     app.include_router(auth.router)
