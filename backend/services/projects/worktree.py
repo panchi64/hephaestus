@@ -37,7 +37,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass, field
+import tempfile
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from core.exceptions import InvalidInputError
@@ -63,6 +65,7 @@ from .repo import (
     commit_worktree,
     run_git,
     run_git_ok,
+    stage_all,
 )
 
 logger = logging.getLogger(__name__)
@@ -99,6 +102,24 @@ class Diff:
     #: The branch tip's committer date, ISO 8601 with offset, or None before the branch has
     #: commits of its own. The other half of staleness: how long ago, not just how far.
     last_commit_at: str | None = None
+
+
+async def _read_diff(branch: str, read: Callable[..., Awaitable[str]]) -> Diff:
+    """A :class:`Diff` from ``read``, which runs one ``git diff`` with the flags it is given.
+    Counts come from git rather than the possibly megabyte patch; ``-M`` makes a moved file
+    read as a move, not a whole-file delete plus add."""
+    patch = await read()
+    stat = await read("--shortstat")
+    numstat = await read("--numstat", "-M", "-z")
+    name_status = await read("--name-status", "-M", "-z")
+    return Diff(
+        branch=branch,
+        files_changed=_stat_field(stat, "file"),
+        insertions=_stat_field(stat, "insertion"),
+        deletions=_stat_field(stat, "deletion"),
+        patch=patch,
+        files=file_changes(numstat, name_status),
+    )
 
 
 class WorktreeManager:
@@ -317,6 +338,42 @@ class WorktreeManager:
             )
             return await child_changes(root=root, child=child.path, base_ref=base_ref)
 
+    async def child_diff(
+        self,
+        *,
+        project_id: str,
+        root: Path,
+        conversation_id: str,
+        delegation_id: str,
+        base_ref: str,
+    ) -> Diff:
+        """What a sub-agent's worktree holds beyond ``base_ref``, uncommitted and new files
+        included. Staged into a scratch index: the agent may be at work in the tree, and a
+        commit or a change to its own index would land under it."""
+        child = self.reopen_child(
+            project_id=project_id, conversation_id=conversation_id, delegation_id=delegation_id
+        )
+        with tempfile.TemporaryDirectory() as scratch:
+            index = Path(scratch) / "index"
+            _ = await run_git_ok(
+                child.path, "read-tree", "HEAD", root=root, writes=(index.parent,), index=index
+            )
+            await stage_all(child.path, root=root, index=index)
+
+            async def read(*flags: str) -> str:
+                return await run_git_ok(
+                    child.path,
+                    "diff",
+                    "--cached",
+                    *flags,
+                    base_ref,
+                    root=root,
+                    writes=(index.parent,),
+                    index=index,
+                )
+
+            return await _read_diff(child.branch, read)
+
     async def discard_child(
         self, *, project_id: str, root: Path, conversation_id: str, delegation_id: str
     ) -> None:
@@ -360,26 +417,19 @@ class WorktreeManager:
         """What this conversation changed: the patch, the per-file rows, and how the
         branch stands against the base.
 
-        Snapshots first so the review includes the agent's latest work. Counts come from git
-        rather than the possibly megabyte patch; ``-M`` makes a moved file read as a move,
-        not a whole-file delete plus add.
+        Snapshots first so the review includes the agent's latest work.
         """
         _ = await self.snapshot(root, project_id, conversation_id=conversation_id)
         branch = branch_for(conversation_id)
         # Three dots: the branch's changes since divergence, not the operator's own.
         spec = f"{base_ref}...{branch}"
-        patch = await run_git_ok(root, "diff", spec)
-        stat = await run_git_ok(root, "diff", "--shortstat", spec)
-        numstat = await run_git_ok(root, "diff", "--numstat", "-M", "-z", spec)
-        name_status = await run_git_ok(root, "diff", "--name-status", "-M", "-z", spec)
+
+        async def read(*flags: str) -> str:
+            return await run_git_ok(root, "diff", *flags, spec)
+
         ahead, behind = await self.divergence(root, base_ref=base_ref, branch=branch)
-        return Diff(
-            branch=branch,
-            files_changed=_stat_field(stat, "file"),
-            insertions=_stat_field(stat, "insertion"),
-            deletions=_stat_field(stat, "deletion"),
-            patch=patch,
-            files=file_changes(numstat, name_status),
+        return replace(
+            await _read_diff(branch, read),
             ahead=ahead,
             behind=behind,
             last_commit_at=await self._last_commit_at(root, branch),

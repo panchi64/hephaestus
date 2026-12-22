@@ -1,172 +1,147 @@
 /**
- * The one place a surface id becomes a component.
+ * The one place a view's id becomes a component, and the figures its tab and its bar show.
  *
- * `surfaces.ts` says what exists and in what order; this says what each entry renders,
- * and nothing else knows both — so adding a surface is one row in each file. The map is
- * keyed by `SurfaceId`, which is itself derived from the registry array, so a surface
- * declared without a renderer is a **compile error** rather than a pane that mounts
- * blank. (The settings dialog's equivalent map settles for a dev-time warning, because
- * importing it constructs sixteen features' resources; these are chat components already
- * in the bundle, so the type error is free and strictly better.)
- *
- * Every value is a **thunk**, not an element. Solid evaluates JSX eagerly, so a map of
- * elements would construct every surface — and every resource behind it — the moment this
- * module is read, rather than when one is actually on screen.
- *
- * A renderer takes the context and reaches into it for what its own surface needs. That
- * is deliberately not a per-surface prop bag: the context carries what is true of *any*
- * surface, and a surface's own data is its business to fetch from the facade.
+ * Every value is a thunk: Solid evaluates JSX eagerly, so a map of elements would build
+ * every view, and every resource behind it, the moment this module is read.
  */
 
 import { createMemo, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { StatusFlag, Text } from "~/ui";
 import { plural } from "~/lib/format";
-import { SubagentsSurface } from "../components/SubagentsSurface";
 import { BrowserSurface } from "../components/BrowserSurface";
-import { CommandsSurface } from "../components/CommandsSurface";
-import { SourcesSurface } from "../components/SourcesSurface";
 import { ChangesSurface } from "../components/ChangesSurface";
+import { CommandsSurface } from "../components/CommandsSurface";
 import { FilesSurface } from "../components/FilesSurface";
 import { PlanSurface, planStatusOf } from "../components/PlanSurface";
+import { SourcesSurface } from "../components/SourcesSurface";
+import { SubagentsSurface } from "../components/SubagentsSurface";
 import { TasksSurface } from "../components/TasksSurface";
 import { ViewportPanel } from "../components/ViewportPanel";
 import { countLabel, rosterCounts } from "../subagentRoster";
 import { flattenGroups, groupTasks } from "../taskGroups";
 import { taskSummary } from "../taskItems";
-import { failedCount } from "./commandItems";
 import type { ChatViewport } from "../useChatViewport";
-import { SURFACE_BY_ID, type SurfaceId } from "./surfaces";
-
-/** What every surface is handed. Generic on purpose — see the module note. */
-export interface SurfaceContext {
-  viewport: ChatViewport;
-  /** Dismiss the panel from this surface's close control. The mount supplies it,
-   *  because leaving the aside and leaving the full-screen sheet are different acts. */
-  onClose: () => void;
-  onToggleFullscreen: () => void;
-}
+import { failedCount } from "./commandItems";
+import type { SurfaceId } from "./surfaces";
 
 export const SURFACE_RENDERERS: Record<
   SurfaceId,
-  (ctx: SurfaceContext) => JSX.Element
+  (viewport: ChatViewport) => JSX.Element
 > = {
-  tasks: (ctx) => {
-    const spec = SURFACE_BY_ID.tasks;
-    return (
-      <TasksSurface
-        items={ctx.viewport.tasks}
-        subagents={ctx.viewport.subagents}
-        maxRows={spec.shape === "strip" ? spec.maxRows : 8}
-      />
-    );
-  },
-  plan: (ctx) => (
-    <PlanSurface plan={ctx.viewport.plan} speaker={ctx.viewport.speaker()} />
+  tasks: (vp) => <TasksSurface items={vp.tasks} subagents={vp.subagents} />,
+  plan: (vp) => <PlanSurface plan={vp.plan} speaker={vp.speaker()} />,
+  agents: (vp) => <SubagentsSurface viewport={vp} />,
+  commands: (vp) => (
+    <CommandsSurface commands={vp.commands} speaker={vp.speaker()} />
   ),
-  agents: (ctx) => (
-    <SubagentsSurface
-      subagents={ctx.viewport.subagents}
-      speaker={ctx.viewport.speaker()}
-      onSettled={ctx.viewport.refetchSubagents}
-    />
-  ),
-  commands: (ctx) => (
-    <CommandsSurface
-      commands={ctx.viewport.commands}
-      speaker={ctx.viewport.speaker()}
-    />
-  ),
-  diff: (ctx) => (
+  diff: (vp) => (
     <ChangesSurface
-      conversationId={ctx.viewport.conversationId}
-      changes={ctx.viewport.changes}
-      branch={ctx.viewport.branch}
-      onChanged={ctx.viewport.refetchChanges}
-      speaker={ctx.viewport.speaker()}
-      fontStep={ctx.viewport.state().fontStep}
-      softWrap={ctx.viewport.state().softWrap}
+      conversationId={vp.conversationId}
+      changes={vp.changes}
+      branch={vp.branch}
+      onChanged={vp.refetchChanges}
+      speaker={vp.speaker()}
+      fontStep={vp.state().fontStep}
+      softWrap={vp.state().softWrap}
     />
   ),
-  sources: (ctx) => <SourcesSurface inventory={ctx.viewport.sources} />,
-  browser: (ctx) => (
+  sources: (vp) => <SourcesSurface inventory={vp.sources} />,
+  browser: (vp) => (
     <BrowserSurface
-      conversationId={ctx.viewport.conversationId}
-      browser={ctx.viewport.browser}
-      speaker={ctx.viewport.speaker()}
+      conversationId={vp.conversationId}
+      browser={vp.browser}
+      speaker={vp.speaker()}
     />
   ),
-  files: (ctx) => (
+  files: (vp) => (
     <FilesSurface
-      branch={ctx.viewport.branch}
-      fontStep={ctx.viewport.state().fontStep}
-      softWrap={ctx.viewport.state().softWrap}
+      branch={vp.branch}
+      fontStep={vp.state().fontStep}
+      softWrap={vp.state().softWrap}
     />
   ),
-  view: (ctx) => (
+  view: (vp) => (
     <ViewportPanel
-      items={ctx.viewport.items()}
-      selectedKey={ctx.viewport.viewState().pinnedKey}
-      onSelect={ctx.viewport.selectView}
-      activeTab={ctx.viewport.viewState().activeTab}
-      onSelectTab={ctx.viewport.requestTab}
-      fontStep={ctx.viewport.state().fontStep}
-      onFontStep={(step) => ctx.viewport.patch({ fontStep: step })}
-      softWrap={ctx.viewport.state().softWrap}
-      onToggleWrap={() =>
-        ctx.viewport.patch({ softWrap: !ctx.viewport.state().softWrap })
-      }
-      fullscreen={ctx.viewport.state().fullscreen}
-      onToggleFullscreen={ctx.onToggleFullscreen}
-      onKeeper={ctx.viewport.toggleKeeper}
+      items={vp.items()}
+      selectedKey={vp.viewState().pinnedKey}
+      onSelect={vp.selectView}
+      activeTab={vp.viewState().activeTab}
+      onSelectTab={vp.requestTab}
+      fontStep={vp.state().fontStep}
+      onFontStep={(step) => vp.patch({ fontStep: step })}
+      softWrap={vp.state().softWrap}
+      onToggleWrap={() => vp.patch({ softWrap: !vp.state().softWrap })}
+      fullscreen={vp.state().fullscreen}
+      onToggleFullscreen={vp.toggleFullscreen}
+      onKeeper={vp.toggleKeeper}
     />
   ),
 };
 
-/**
- * What a pane's header says about itself beside its name — a progress figure, a count.
- *
- * A **second map rather than a second field on the renderer**, and the reason is
- * mechanical: the header and the body are drawn in different places (a leaf's frame, a
- * stack's tab strip), so a single renderer returning both would have to be *called* in
- * both — and calling it twice constructs the surface twice, resources and all. Meta is
- * cheap and derived; a body is not.
- *
- * Partial on purpose. A surface with nothing to report says nothing, and having to write
- * `undefined` into this map to add one would be a row that carries no information.
- */
-export const SURFACE_META: Partial<
-  Record<SurfaceId, (ctx: SurfaceContext) => JSX.Element>
+/** The short figure on a view's tab. */
+export interface SurfaceCount {
+  text: string;
+  /** Said in full for a screen reader, where the figure alone is ambiguous. */
+  spoken: string;
+  failed?: boolean;
+}
+
+const count = (n: number, noun: string): SurfaceCount | null =>
+  n > 0 ? { text: String(n), spoken: plural(n, noun) } : null;
+
+/** Null where a view has no figure worth a glance. */
+export const SURFACE_COUNT: Record<
+  SurfaceId,
+  (viewport: ChatViewport) => SurfaceCount | null
 > = {
-  tasks: (ctx) => {
-    // The same derivation the surface itself used to print, moved rather than
-    // rewritten — `groupTasks` is what puts a sub-agent's list beside the thread's,
-    // and a count over the raw items would disagree with the rows below it.
-    //
-    // Memoized because it is not cheap and the template reads it twice: `groupTasks`
-    // builds fresh group objects on every call, and the sub-agent poll invalidates it
-    // every few seconds.
-    const summary = createMemo(() =>
-      taskSummary(
-        flattenGroups(
-          groupTasks(ctx.viewport.tasks(), ctx.viewport.subagents()),
-        ),
-      ),
+  tasks: (vp) => {
+    const { done, total } = taskSummary(
+      flattenGroups(groupTasks(vp.tasks(), vp.subagents())),
     );
-    // An empty list has no progress to report, and "0/0" read as one.
-    return (
-      <Show when={summary().total > 0}>
-        <Text variant="micro" tone="dim" class="tabular-nums">
-          {`${summary().done}/${summary().total}`}
-        </Text>
-      </Show>
-    );
+    return total > 0
+      ? { text: `${done}/${total}`, spoken: `${done} of ${total} done` }
+      : null;
   },
-  plan: (ctx) => {
-    // The status is the pane's, like every other surface's figure — the body is the
-    // document, and a flag above its title read as the document's first line.
+  plan: () => null,
+  agents: (vp) => {
+    const counts = rosterCounts(vp.subagents());
+    const live =
+      counts.asking + counts.waiting + counts.working + counts.queued;
+    return live > 0
+      ? { text: String(live), spoken: countLabel(counts) }
+      : count(vp.subagents().length, "finished agent");
+  },
+  commands: (vp) => {
+    const failed = failedCount(vp.commands());
+    return failed > 0
+      ? { text: `${failed} failed`, spoken: `${failed} failed`, failed: true }
+      : count(vp.commands().length, "command");
+  },
+  diff: (vp) =>
+    count(
+      (vp.branch()?.filesChanged ?? 0) +
+        (vp.changes()?.projects ?? []).reduce((n, p) => n + p.files.length, 0),
+      "changed file",
+    ),
+  view: (vp) => {
+    const unseen = vp.unseenCount();
+    return unseen > 0
+      ? { text: `${unseen} new`, spoken: `${unseen} new` }
+      : null;
+  },
+  files: () => null,
+  sources: (vp) => count(vp.sources().items.length, "source"),
+  browser: () => null,
+};
+
+/** What a view's bar says beside its controls, for the views whose tab can't hold it. */
+export const SURFACE_META: Partial<
+  Record<SurfaceId, (viewport: ChatViewport) => JSX.Element>
+> = {
+  plan: (vp) => {
     const status = createMemo(() => {
-      const plan = ctx.viewport.plan();
+      const plan = vp.plan();
       return plan ? planStatusOf(plan.status) : null;
     });
     return (
@@ -179,55 +154,15 @@ export const SURFACE_META: Partial<
       </Show>
     );
   },
-  agents: (ctx) => {
-    const label = createMemo(() =>
-      countLabel(rosterCounts(ctx.viewport.subagents())),
-    );
-    return (
-      <Show when={label()}>
-        <Text variant="micro" tone="dim">
-          {label()}
-        </Text>
-      </Show>
-    );
-  },
-  sources: (ctx) => {
-    // **Two figures, because either alone misleads.** A source count says how much was
-    // read; an origin count says how much of it is independent, and five pages off one
-    // site is a different piece of evidence from five sites agreeing. The header has
-    // room for both only because both are short.
-    const count = createMemo(() => {
-      const inv = ctx.viewport.sources();
-      return { total: inv.items.length, origins: inv.originCount };
-    });
-    return (
-      <Show when={count().total > 0}>
-        <Text variant="micro" tone="dim" class="tabular-nums">
-          {`${plural(count().total, "source")} · ${plural(count().origins, "origin")}`}
-        </Text>
-      </Show>
-    );
-  },
-  commands: (ctx) => {
-    // **Failures first, and the total only where there are none.** A pane header has
-    // room for one figure, and "3 failed" is the one that would make an operator open
-    // it; the running total is what they read once they are already inside. The word
-    // carries it as well as the tone, so the figure still says which kind it is when
-    // the colour does not reach the reader (§12).
-    const count = createMemo(() => {
-      const all = ctx.viewport.commands();
-      return { total: all.length, failed: failedCount(all) };
-    });
-    return (
-      <Show when={count().total > 0}>
-        <Text
-          variant="micro"
-          tone={count().failed > 0 ? "alert" : "dim"}
-          class="tabular-nums"
-        >
-          {count().failed > 0 ? `${count().failed} failed` : `${count().total}`}
-        </Text>
-      </Show>
-    );
-  },
+  agents: (vp) => (
+    <Text variant="micro" tone="dim">
+      {countLabel(rosterCounts(vp.subagents()))}
+    </Text>
+  ),
+  // Both figures: five pages off one site are different evidence from five sites agreeing.
+  sources: (vp) => (
+    <Text variant="micro" tone="dim" class="tabular-nums">
+      {`${plural(vp.sources().items.length, "source")} · ${plural(vp.sources().originCount, "origin")}`}
+    </Text>
+  ),
 };

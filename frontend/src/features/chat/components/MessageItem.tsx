@@ -35,60 +35,39 @@ import { TurnProgressRail } from "./TurnProgressRail";
 
 export interface MessageItemProps {
   message: ChatMessage;
-  /** Decide a turn's pending host-command approvals (terminal blocks). */
   onResolveHostCommands?: (
     messageId: string,
     decisions: ApprovalDecision[],
   ) => void | Promise<void>;
-  /** Re-answer this assistant turn with the current model selection. */
   onRegenerate?: () => void;
-  /** Re-ask an edited user turn as a new version. */
   onEditMessage?: (id: string, text: string) => void | Promise<boolean>;
-  /** Delete this turn and everything after it. */
+  /** Deletes this turn and everything after it. */
   onDelete?: () => void;
-  /** Rewind the thread to (and including) this turn. */
+  /** Rewinds to and including this turn. */
   onRewind?: () => void;
-  /** Put back what this turn changed in the project folders. */
+  /** Puts back what this turn changed in the project folders. */
   onPutBack?: () => void;
-  /** Open a new conversation carrying history up to this turn. */
   onFork?: () => void;
-  /** Switch this turn to a sibling version (branch). */
   onSwitchVersion?: (id: string, index: number) => void;
-  /** Pin/unpin this turn (backend-owned flag). */
   onTogglePin?: () => void;
-  /** Open a View item (a version or the live head) in the side viewport, by key. */
   onOpenInView?: (key: string) => void;
-  /** Re-attach to this turn's run after its transport detached; the run may still be alive server-side. */
   onReattach?: () => void;
-  /** Resume a bound-stopped turn by sending a fresh "Continue." turn; shown beside the "Stopped:" marker. */
   onContinue?: () => void;
-  /** Fold the thread, then resume; offered for the one stop Continue cannot clear (request refused as too large). */
+  /** Offered only for a request refused as too large. */
   onCompactAndRetry?: () => void;
-  /** A fold is already running on this thread. It must reach the button: a second press
-   *  makes the fold decline (thread claimed) while the continue fires anyway, re-sending
-   *  the oversized request. Owned by the room; a turn cannot know it. */
+  /** A second press during a fold would resend the oversized request. */
   compacting?: boolean;
-  /** The consolidated View list, so inline chips (`TurnBlocks`) show the same metadata as `ViewTimelineRail`. */
   viewItems?: () => ViewItem[];
-  /** Key of the newest View item seen; items after it render their inline chip tagged NEW. */
   seenKey?: () => string | null;
-  /** This turn sits above the newest compaction divider: still shown, no longer replayed
-   *  to the model. Derived by the transcript. */
+  /** Above the newest compaction divider, so no longer replayed to the model. */
   dimmed?: boolean;
-  /** For a sub-agent report or message: the callsign of the agent that sent it. */
-  subagentCallsign?: string;
-  /** Whether the turn plays its arrival when it mounts. Read once. Default true. */
+  /** Read once; default true. */
   arriving?: boolean;
 }
-
-/** A single chat turn. A compaction entry is a full-width divider with no actions or bubble. */
 export function MessageItem(props: MessageItemProps): JSX.Element {
   return (
-    // Two nodes: the entry's animated opacity (`heph-message-in`) outranks the `dimmed`
-    // utility while it runs, so the outer node owns the dim and the inner one the movement.
-    // `data-message-id` is how the transcript finds a turn to scroll to. A turn under
-    // the pointer or holding focus is raised, so an answer's control row, which hangs
-    // into the gap below it, is not covered by the next turn's padding.
+    // Two nodes: `heph-message-in` opacity would outrank `dimmed`. Hover and focus raise the
+    // turn so its control row isn't covered by the next turn.
     <div
       data-message-id={props.message.id}
       class={cx(
@@ -96,8 +75,7 @@ export function MessageItem(props: MessageItemProps): JSX.Element {
         props.dimmed && "opacity-50",
       )}
     >
-      {/* Fires once per mounted turn, so a streaming turn never re-animates mid-delta. */}
-      {/* Class set once at creation: a turn that loses its arrival class mid-animation would snap in. */}
+      {/* Set once at creation: removing the arrival class mid-animation would snap the turn in. */}
       <div
         ref={(el) => {
           if (props.arriving ?? true) el.classList.add("heph-message-in");
@@ -129,10 +107,7 @@ export function MessageItem(props: MessageItemProps): JSX.Element {
             <CompactionTurn message={props.message} />
           </Match>
           <Match when={props.message.role === "subagent"}>
-            <SubagentReport
-              message={props.message}
-              callsign={props.subagentCallsign}
-            />
+            <SubagentReport message={props.message} />
           </Match>
           <Match when={props.message.role === "notice"}>
             <EnvelopeRow
@@ -160,7 +135,6 @@ export function MessageItem(props: MessageItemProps): JSX.Element {
   );
 }
 
-/** Compact `‹ n/total ›` cycler shown when a turn has sibling versions. */
 function VersionCycler(props: {
   message: ChatMessage;
   onSwitchVersion?: (id: string, index: number) => void;
@@ -174,8 +148,7 @@ function VersionCycler(props: {
   };
   return (
     <Show when={count() > 1}>
-      {/* `heph-fade-in`, not a `Reveal` wrapper, which would change inline layout. Version
-          metadata arrives a round-trip after the answer settles and would otherwise pop in. */}
+      {/* Not a `Reveal` wrapper, which would change inline layout. */}
       <span class="heph-fade-in flex items-center gap-1">
         <Button
           variant="ghost"
@@ -203,7 +176,6 @@ function VersionCycler(props: {
   );
 }
 
-/** Small marker shown in a turn header when the operator has pinned it. */
 function PinMarker(props: { message: ChatMessage }): JSX.Element {
   return (
     <Show when={props.message.pinned}>
@@ -214,15 +186,8 @@ function PinMarker(props: { message: ChatMessage }): JSX.Element {
   );
 }
 
-/** The persistent "Stopped:" marker with a Continue button, shown on whichever message
- *  carries the turn's `blocked_reason` (the answer, or the operator's own message if the
- *  bound tripped before any response).
- *
- *  A turn refused as too large would be refused again on Continue, so that stop also
- *  offers Compact and retry (fold, then continue) for when the chassis's own attempt
- *  could not run (compaction off, no background model, a fold that freed nothing).
- *  Keyed on the backend's exact detail string, which arrives live on `run.ended` and
- *  on cold load from `blocked_reason`; any other detail reads as a plain bound. */
+/** Shown on whichever message carries the turn's `blocked_reason`. A request refused as too
+ *  large, matched on the backend's exact detail string, also offers Compact and retry. */
 function BlockedFooter(props: {
   detail: string | undefined;
   onContinue?: () => void;
@@ -237,8 +202,7 @@ function BlockedFooter(props: {
         Stopped: {props.detail ?? "a run limit was reached"}
       </Text>
       <Show when={overflowed() && props.onCompactAndRetry}>
-        {/* Must show pending: a second press finds the thread claimed, the fold returns at
-            once and the continue re-sends the oversized request. */}
+        {/* Must show pending: a second press skips the fold and resends the oversized request. */}
         <Button
           variant="ghost"
           size="sm"
@@ -263,25 +227,20 @@ function BlockedFooter(props: {
   );
 }
 
-/** Longer turns collapse behind a SHOW MORE. */
 const USER_TURN_CLAMP_LINES = 12;
 
-/** A user turn's text: the bubble is right-aligned, the words `text-left` (right-aligned
- *  lists and snippets read as ragged). A long turn clamps with a fade and a SHOW MORE;
- *  that state is deliberately not persisted. */
+/** A long user turn clamps behind SHOW MORE; that state is deliberately not persisted. */
 function UserText(props: { text: string; parts?: ContentPart[] }): JSX.Element {
   const [expanded, setExpanded] = createSignal(false);
   const [clampable, setClampable] = createSignal(false);
   let ref: HTMLDivElement | undefined;
 
-  // Measured, not counted (wrapped lines take more rows than newlines), and re-measured on
-  // resize: `Markdown` fills the node via `innerHTML` from its own effect, so nothing is
-  // there to measure at mount. Also covers late font reflow and in-place edits.
+  // Re-measured on resize: `Markdown` fills the node from its own effect, so it is empty at
+  // mount.
   onSettled(() => {
     if (!ref) return;
     const measure = () => {
-      // Skipped while expanded: `clientHeight` grows to the content and would clear the
-      // flag drawing the control just used.
+      // Skipped while expanded, or the flag would clear and remove the SHOW LESS control.
       if (!expanded()) setClampable(ref!.scrollHeight > ref!.clientHeight + 1);
     };
     measure();
@@ -301,8 +260,6 @@ function UserText(props: { text: string; parts?: ContentPart[] }): JSX.Element {
             : `calc(${USER_TURN_CLAMP_LINES} * 1.5em)`,
         }}
       >
-        {/* Rendered markdown so both speakers read alike; the reading scale is `.heph-prose` only.
-            No `streamStable`: that is for the answer stream's block caching and this turn arrives whole. */}
         <Markdown class="text-left break-words text-bright!">
           {props.text}
         </Markdown>
@@ -320,7 +277,7 @@ function UserText(props: { text: string; parts?: ContentPart[] }): JSX.Element {
           {expanded() ? "Show less" : "Show more"}
         </Button>
       </Show>
-      {/* Text the operator did not write (attachment text, a routine's previous run) gets its own row. */}
+      {/* Text the operator did not write gets its own row. */}
       <For each={props.parts}>
         {(part) => (
           <div class="w-full text-left">
@@ -365,8 +322,6 @@ function UserTurn(props: {
   };
 
   return (
-    // No speaker label: the stamp and actions reveal on hover beside the block (absolutely
-    // placed, so nothing reflows) and stay shown on touch.
     <div class="group flex flex-col items-end gap-1 px-4 py-3">
       <div
         class={cx(
@@ -375,7 +330,7 @@ function UserTurn(props: {
         )}
         title={longTimestamp(m().createdAt)}
       >
-        {/* In the margin left of the block: a shrink-to-fit block has no room, and over it the stamp crosses the outline. */}
+        {/* In the left margin: a shrink-to-fit block has no room for it. */}
         <time
           class={cx(
             "pointer-events-none absolute top-2.5 right-full mr-2 font-mono text-[10px] leading-none whitespace-nowrap text-dim",
@@ -386,7 +341,6 @@ function UserTurn(props: {
         >
           {longTimestamp(m().createdAt)}
         </time>
-        {/* Same margin, level with the foot, so the stamp and actions never meet. */}
         <Show when={!editing()}>
           <div class="absolute right-full bottom-0 mr-2">
             <MessageActions
@@ -398,7 +352,6 @@ function UserTurn(props: {
             />
           </div>
         </Show>
-        {/* The row exists only when it has state to show; no empty band over every message. */}
         <Show when={m().pinned || (m().versionCount ?? 1) > 1}>
           <div class="relative flex items-center justify-end gap-2 px-2.5 pt-[7px]">
             <PinMarker message={m()} />
@@ -464,8 +417,6 @@ function UserTurn(props: {
 
 const SOURCES_PREVIEW_COUNT = 3;
 
-/** Chips for the sources a turn's `web_search`/`web_fetch` calls surfaced, collapsed
- *  behind a toggle past SOURCES_PREVIEW_COUNT. */
 function SourcesRow(props: { citations: Citation[] }): JSX.Element {
   const [expanded, setExpanded] = createSignal(false);
   const hidden = () =>
@@ -534,10 +485,8 @@ function AssistantTurn(props: {
   const toggleAll = () => setForceOpen((v) => !v);
 
   return (
-    // `py-3` is the whole gap between turns; no list gap sits between them.
     <div class="group relative px-4 py-3">
       <Stack gap={TURN_GAP}>
-        {/* Live state only; once settled, the work log's header (`WorkLogHeader`) says what it took. */}
         <TurnProgressRail
           blocks={m().blocks}
           streaming={m().streaming}
@@ -587,12 +536,8 @@ function AssistantTurn(props: {
           </div>
         </Show>
       </Stack>
-      {/* The turn's controls and stamp, in the 24px gap under the answer: out of flow,
-          so the gap above an answer equals the gap below it and revealing moves
-          nothing. Half the row lies over the next turn's top padding, which is why
-          `MessageItem` raises a hovered turn. With no hover the row is always shown,
-          so it takes its own line instead. The stamp is absolute rather than relative
-          (`5D AGO`) because a scrolled-back transcript makes relative stamps arithmetic. */}
+      {/* Out of flow so revealing moves nothing; it overlaps the next turn, hence the hover
+          raise in `MessageItem`. Without hover it takes its own line. */}
       <div class="absolute inset-x-4 top-full -mt-3 flex h-6 items-center gap-2 no-hover:static no-hover:mt-2">
         <MessageActions
           message={m()}

@@ -157,7 +157,7 @@ describe("the phrase shown while a call's arguments are being written", () => {
 
   test("the browser tools are in the table", () => {
     expect(toolPresentation("browse_navigate").label).toBe("Navigate");
-    expect(toolPresentation("browse_unlisted").icon).toBe("eye");
+    expect(toolPresentation("browse_unlisted").icon).toBe("browser");
   });
 
   test("an unlisted tool falls back to its category", () => {

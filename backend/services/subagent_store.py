@@ -9,6 +9,7 @@ title: they are the agent's words about the operator's work.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import UTC, datetime
 
 from pydantic import TypeAdapter
@@ -20,7 +21,7 @@ from core.serde import as_utc
 from core.vault import Vault
 from models.parked_turn import ParkedTurnRecord
 from models.subagent import SubagentRecord
-from services.subagents.launcher import SubagentView
+from services.subagents.launcher import BranchState, SubagentView
 
 #: Statuses a sub-agent is still expected to report from. Both count against the cap: one
 #: that waits on an answer would otherwise let the model pile up work behind the question.
@@ -210,6 +211,21 @@ class SubagentStore:
 
         await in_session(self._db, work)
 
+    async def settle_worktree(self, conversation_id: str, outcome: BranchState) -> None:
+        """Record what became of the worktree of the agent whose thread this is."""
+
+        def work(session: Session) -> None:
+            row = session.exec(
+                select(SubagentRecord).where(
+                    SubagentRecord.child_conversation_id == conversation_id
+                )
+            ).first()
+            if row is not None:
+                row.worktree_outcome = outcome
+                session.add(row)
+
+        await in_session(self._db, work)
+
     async def owe_report(self, subagent_id: str) -> None:
         """Make the agent's current turn owe a report, so its earlier status no longer stands."""
 
@@ -310,6 +326,25 @@ class SubagentStore:
                 query = query.where(SubagentRecord.root_conversation_id == root_conversation_id)
             rows = session.exec(query).all()
             return sorted(rows, key=lambda row: row.started_at)
+
+        return await in_session(self._db, work)
+
+    async def at_work(self, owner_id: str, running: Collection[str]) -> list[SubagentRecord]:
+        """Every live agent, and any whose own thread is in ``running``: a message from the
+        operator starts a finished one without reopening its record."""
+
+        def work(session: Session) -> list[SubagentRecord]:
+            query = (
+                select(SubagentRecord)
+                .where(SubagentRecord.owner_id == owner_id)
+                .where(
+                    or_(
+                        col(SubagentRecord.status).in_(LIVE_STATUSES),
+                        col(SubagentRecord.child_conversation_id).in_(running),
+                    )
+                )
+            )
+            return list(session.exec(query).all())
 
         return await in_session(self._db, work)
 

@@ -1,7 +1,6 @@
 /**
- * The tool family: a call's life (started, progress, completed, failed), the review the
- * chassis runs on it at Auto, and the two ways a run parks on the operator — an approval
- * and a question.
+ * The tool family: a call's life, and the two ways a run parks on the operator — an
+ * approval and a question.
  */
 
 import type { RunEvent } from "~/lib/stream";
@@ -35,7 +34,7 @@ import type { FoldContext } from "./types";
 
 const SETTINGS_CHANGE_TOOL = "settings_change";
 
-/** Fold one tool, review or park event; false when the event is not in this family. */
+/** Fold one tool or park event; false when the event is not in this family. */
 export function foldTools(ev: RunEvent, c: FoldContext): boolean {
   const { deps, assistantId } = c;
   const { patchById, setMessages } = deps;
@@ -105,35 +104,11 @@ export function foldTools(ev: RunEvent, c: FoldContext): boolean {
         } else if (t.status === "preparing") t.argsChars = ev.args_chars;
       });
       return true;
-    case "tool.progress":
-      // The existing block decides the reading: a terminal's frames are deltas and
-      // APPEND, any other tool's frame is a status note and REPLACES. The event carries
-      // no tool name, and the block already encodes the table's answer.
-      patchById(assistantId, (m) => {
-        const host = findHost(m, ev.tool_call_id);
-        if (host) {
-          if (ev.partial)
-            host.command.streamed = (host.command.streamed ?? "") + ev.partial;
-          // The settled result carries the authoritative figure and overwrites it.
-          if (ev.elapsed_s != null)
-            host.command.elapsedMs = Math.round(ev.elapsed_s * 1000);
-          return;
-        }
-        const t = findTool(m, ev.tool_call_id);
-        if (t) {
-          t.progress = ev.partial ?? undefined;
-          if (ev.elapsed_s != null)
-            t.elapsedMs = Math.round(ev.elapsed_s * 1000);
-        }
-      });
-      return true;
     case "tool.completed": {
       // Retire the prompt the call parked on so a replay doesn't re-ask it.
       patchById(assistantId, (m) => clearPark(m, ev.tool_call_id));
       if (ev.name === SETTINGS_CHANGE_TOOL) deps.onSettingsChanged?.();
       if (!ev.parent_tool_call_id && isTerminalTool(ev.name)) {
-        // The result keeps the streams apart, so the concatenated streamed text is
-        // dropped in the same patch.
         const outcome =
           toTerminalOutcome(ev.result) ?? plainShellOutcome(ev.name, ev.result);
         // No outcome plus a string means a guard refused the call and it never ran; the
@@ -145,10 +120,7 @@ export function foldTools(ev: RunEvent, c: FoldContext): boolean {
             : null);
         if (patch)
           patchById(assistantId, (m) =>
-            upsertHost(m, ev.tool_call_id, ev.name, {
-              ...patch,
-              streamed: undefined,
-            }),
+            upsertHost(m, ev.tool_call_id, ev.name, patch),
           );
         return true;
       }
@@ -159,8 +131,8 @@ export function foldTools(ev: RunEvent, c: FoldContext): boolean {
           t.result = stringifyResult(ev.result);
           t.resultParts = toContentParts(ev.result_parts);
           t.diff = ev.diff ?? undefined;
+          t.agent = ev.agent ?? undefined;
           t.outcome = describeToolResult(ev.name, ev.result);
-          t.progress = undefined; // the run is over — drop the spin-up note
           t.images = toolImages(ev.images);
           // Same read as the cold mapper, so a reload keeps the declaration and fence.
           t.boundary = commandBoundary(ev.result);
@@ -188,7 +160,6 @@ export function foldTools(ev: RunEvent, c: FoldContext): boolean {
           t.platform = ev.platform || undefined;
           t.denied = ev.denied || undefined;
           t.revised = ev.revised || undefined;
-          t.progress = undefined; // the run is over — drop the spin-up note
         }
       });
       return true;

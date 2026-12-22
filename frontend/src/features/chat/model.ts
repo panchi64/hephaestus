@@ -10,22 +10,13 @@ import type {
   ViewPreviewKind,
 } from "~/lib/stream";
 
-/** Why a fold happened, as the wire spells it. */
 export type { CompactionReason };
 
-/** The context-window state, computed by the backend (live over the run stream, or
- *  rebuilt on conversation load). The UI renders it and never computes it. */
+/** Computed by the backend; the UI never computes it. */
 export type ContextUsage = ContextWindow;
 
-/** What the thread has cost so far — the stats panel behind the composer's `Stats`.
- *
- *  Cumulative over the conversation, not the last run. Every figure is the backend's
- *  (the live `run.metrics` frame and the conversation load's `stats` share this shape);
- *  nothing is derived in the UI.
- *
- *  `null` means unmeasured, not `0`: a provider with no cache figure, turns that predate
- *  the stopwatch, an endpoint that leaves token counts at zero. The strip omits a null
- *  segment rather than print a number that reads as a measurement. */
+/** Cumulative over the conversation and derived only by the backend.
+ *  `null` means unmeasured, not `0`; the UI omits it. */
 export interface ConversationStats {
   /** Completed operator exchanges on the active path. */
   turns: number;
@@ -35,8 +26,7 @@ export interface ConversationStats {
   /** Prompt and generation tokens summed across the path. */
   inputTokens: number | null;
   outputTokens: number | null;
-  /** Prompt tokens served from the provider's cache, 0–1. Provider-reported, so
-   *  null on the many endpoints that don't send one. */
+  /** Provider-reported cached share of prompt tokens, 0–1. */
   cacheHitRatio: number | null;
   /** Wall-clock the model was working, and the tools were running, in ms. */
   llmMs: number | null;
@@ -48,9 +38,7 @@ export interface ConversationStats {
   /** Dollars at list price, and what caching saved; null without a published price. */
   costUsd: number | null;
   savedUsd: number | null;
-  /** The last model request on its own: its route and what the provider's cache did.
-   *  Separate from the totals because a sum hides a fallback model and a cold cache.
-   *  Null before the first response. */
+  /** Totals would hide a fallback model or a cold cache. Null before the first response. */
   lastRequest: LastRequest | null;
 }
 
@@ -65,24 +53,16 @@ export interface LastRequest {
   cacheReadTokens: number | null;
   cacheWriteTokens: number | null;
   costUsd: number | null;
-  /** Where the prompt diverged from the previous request's (`system_changed`, …), as
-   *  Anthropic's cache diagnostics report it, and roughly the tokens it cost. */
+  /** Anthropic cache diagnostics, e.g. `system_changed`. */
   cacheMissReason: string | null;
   cacheMissedTokens: number | null;
 }
 
-/** "compaction" is the chassis marking where earlier turns were folded into a summary:
- *  a full-width divider, not a bubble, carrying the summary in `content`.
- *
- *  "subagent" is a report from a sub-agent the agent launched, shown as a report rather
- *  than a bubble because the operator did not write it and is not replying to it.
- *
- *  Both carry their text in `content` and have no actions. */
+/** `compaction` (a fold divider) and `subagent` (a report, not the operator's words) carry
+ *  their text in `content` and have no actions. */
 export type Role = "user" | "assistant" | "compaction" | "subagent" | "notice";
 
-/** One typed slice of a payload the backend wrapped. `untrusted` came from outside and
- *  was fenced for the model (`source` is the fence's attribute); `context_file` is a
- *  project instruction file (`path`). */
+/** `source` is the untrusted fence's attribute, `path` a context file's location. */
 export interface ContentPart {
   kind: "text" | "untrusted" | "context_file";
   text: string;
@@ -92,7 +72,6 @@ export interface ContentPart {
 
 export type ToolStatus = "preparing" | "running" | "ok" | "error";
 
-/** A call still out: its arguments are streaming or it is executing. */
 export function isLiveStatus(status: ToolStatus): boolean {
   return status === "preparing" || status === "running";
 }
@@ -101,89 +80,62 @@ export interface ToolInvocation {
   id: string;
   /** Namespaced tool name, e.g. "memory.recall". */
   name: string;
-  /** Human-readable summary of every argument, shown when the card is expanded. */
+  /** Summary of every argument. */
   args: string;
-  /** The one argument that says what the call is about (path, query, command), for the
-   *  collapsed row. Undefined when none stands out; the row shows `args` instead. */
+  /** The salient argument for the collapsed row; the row falls back to `args`. */
   detail?: string;
-  /** Why the model made this call, in its own words (the `narration` argument the
-   *  backend injects into every tool). Takes the collapsed row's detail slot when
-   *  present: it says what the call was *for*. Absent for read-only calls and for a
-   *  model that skipped the optional argument; `detail` is then the fallback. */
+  /** The model's `narration` argument; takes precedence over `detail` in the row. */
   narration?: string;
   status: ToolStatus;
   /** Characters of arguments streamed so far while `status='preparing'`. */
   argsChars?: number;
-  /** Latest progress note while `status='running'` (`tool.progress`), e.g. the sandbox
-   *  spinning up. */
-  progress?: string;
-  /** What came back in a few characters ("12 entries", "exit 0"); undefined when
-   *  the result has no shape worth summarizing. */
+  /** A short result summary, e.g. "12 entries" or "exit 0". */
   outcome?: string;
-  /** Result preview shown when expanded. */
   result?: string;
-  /** The result split into typed parts, when the backend sent them. `result` stays the
-   *  raw text for copy and as the fallback. */
+  /** `result` stays the raw text, for copy and as the fallback. */
   resultParts?: ContentPart[];
-  /** A file write's unified diff; the expanded card shows it in place of the arguments. */
+  /** A file write's unified diff, shown in place of the arguments. */
   diff?: string;
-  /** Error detail shown when status='error'. */
   error?: string;
-  /** The failure was the platform's own fault, not the call's or the environment's.
-   *  The model was told and carried on; the card marks it so the bug stays visible. */
+  /** The platform's own fault; marked so the bug stays visible. */
   platform?: boolean;
-  /** With status='error': the call never ran because the operator or the permission
-   *  level refused it, and `error` is what the model was told. */
+  /** Refused by the operator or permission level, so it never ran. */
   denied?: boolean;
   /** With `denied`: the operator sent it back for a revised attempt. */
   revised?: boolean;
-  /** How long the call took: `tool.progress` elapsed seconds while out, then the result's
-   *  own measurement. Never a client stopwatch, which would time the stream. */
-  elapsedMs?: number;
-  /** What the call saw (a browser screenshot). The backend routes pixels here rather than
-   *  letting the wire's user-role carrier surface as a turn the operator never took. */
+  /** The handle of the sub-agent a delegation call was about, once it has returned. */
+  agent?: string;
   images?: ToolImage[];
-  /** For a command-running call that is not a terminal, such as a backgrounded shell
-   *  process whose result is a handle. Absent for nearly every tool. */
+  /** For a command call that is not a terminal, such as a backgrounded shell process. */
   boundary?: CommandBoundaryFacts;
-  /** The program a call ran, for a tool whose argument is code (`run_code`). Separate
-   *  from `args` so the open card shows it as code. */
+  /** The code a `run_code` call ran, separate from `args`. */
   script?: string;
-  /** The calls a script made, in start order. Only `run_code` has them; each keeps its
-   *  own lifecycle and nests here instead of sitting on the turn's rail. */
+  /** The calls a `run_code` script made, in start order. */
   children?: ToolInvocation[];
 }
 
-/** One image a tool returned: base64 payload plus its media type. The scheme is the
- *  renderer's to add, so nothing stores a data URI it would have to re-parse. */
+/** `data` is base64 without the data-URI scheme. */
 export interface ToolImage {
   mediaType: string;
   data: string;
 }
 
-/** A sensitive action the agent paused to ask about (`approval.required`). The
- *  operator approves or denies; the run resumes on the same stream. */
+/** From `approval.required`; the run resumes on the same stream. */
 export interface Approval extends ApprovalCautions {
   toolCallId: string;
   name: string;
-  /** Full call arguments, shown so the operator can judge the action. */
   args: Record<string, unknown>;
-  /** One-line summary of what will happen. */
   summary: string;
-  /** Longer plain-language explanation, when the tool provides one. */
   explanation?: string;
   /** Why the Auto level parked this call ("it runs on the host"). Absent at other levels. */
   autoReason?: string;
-  /** True once a decision for this approval 409'd: the run had already resumed elsewhere
-   *  (a second tab, a retried request). Non-interactive; a refetch reconciles the
-   *  transcript with the winning decision. */
+  /** A decision 409'd because the run resumed elsewhere. Non-interactive; a refetch
+   *  reconciles. */
   stale?: boolean;
 }
 
-/** One answer the agent offered for a question. */
 export interface QuestionOption {
   label: string;
-  /** One short line on what choosing this would mean, when the agent supplied one. */
   description?: string;
 }
 
@@ -193,34 +145,28 @@ export interface QuestionSpec {
   header: string;
   question: string;
   options: QuestionOption[];
-  /** Whether several options may be chosen together. Writing an answer instead is
-   *  always allowed, so it is not a mode and not a flag. */
+  /** Writing an answer instead is always allowed. */
   multiSelect: boolean;
 }
 
-/** What the operator said to one question, as the transcript reads it back. The backend
- *  pairs the question text from the parked call's own arguments, never from the client,
- *  so a card cannot restate a question as something other than what was asked. */
+/** The backend takes `question` from the parked call's arguments, never from the client. */
 export interface AnsweredQuestion {
   question: string;
   selections: string[];
   text?: string;
 }
 
-/** Whether a parked call has been answered. Tests length, not truthiness: a malformed
- *  `ask_user` can parse to no questions, and its empty reply list is not an answer. */
+/** Tests length: a malformed `ask_user` parses to no questions and an empty reply list. */
 export const isAnswered = (question: Question): boolean =>
   (question.answers?.length ?? 0) > 0;
 
-/** A parked `ask_user` call, answered in one submit: the run resumes on the call, not on
- *  a question. */
+/** A parked `ask_user` call, answered in one submit. */
 export interface Question {
   toolCallId: string;
   questions: QuestionSpec[];
   /** Same meaning and reconciliation as `Approval.stale`. */
   stale?: boolean;
-  /** One entry per question, positionally. Present means answered: the call stops being
-   *  a park in the dock and becomes a transcript row. */
+  /** Positional per question; present moves the call from the dock to the transcript. */
   answers?: AnsweredQuestion[];
 }
 
@@ -233,120 +179,92 @@ export type HostCommandPhase =
   | "denied" // the operator refused it
   | "stale"; // a decision 409'd — already resolved elsewhere (see `Approval.stale`)
 
-/** How far a command declared it needs to reach: the VM with no network, the VM with the
- *  allowed domains, or the operator's own machine. Checked against every path the
- *  command names before anything runs. */
+/** The reach a command declared (VM offline, VM with allowed domains, host), checked
+ *  against every path it names before it runs. */
 export type CommandReach = "offline" | "network" | "host";
 
-/** What a command-running call declared and what held it to that. Shared by the
- *  foreground terminal and by backgrounded shell calls, which render as ordinary tool
- *  cards, so one component renders both. */
+/** A command's declared reach and what enforced it, for terminals and background calls. */
 export interface CommandBoundaryFacts {
   reach?: CommandReach;
-  /** Whether an OS fence built from the declaration was applied. Not implied by `reach`:
-   *  a host with no sandbox primitive has no fence to build. */
+  /** Not implied by `reach`: a host with no sandbox primitive has no fence. */
   fenced?: boolean;
-  /** Why it ran unfenced; present only when `fenced` is false. */
+  /** Present only when `fenced` is false. */
   unfencedReason?: string;
-  /** Whether a VM command ran with the network, which an `offline` declaration can
-   *  differ from. Absent for a host command and on older results. */
+  /** Whether a VM command actually had the network, which can differ from `reach`. */
   network?: boolean;
-  /** A permission failure in the output caused by the fence, in words, so a denied write
-   *  reads as the fence holding rather than a broken command. */
+  /** Explains a permission failure as the fence holding, not a broken command. */
   fenceNote?: string;
-  /** The host the gateway refused a VM command, when it named one; the operator can allow
-   *  it for this thread. */
+  /** A host the gateway refused; the operator can allow it for this thread. */
   deniedHost?: string;
 }
 
-/** What made an approval ask on every call: the backend's own sentence, verbatim. */
 export interface ApprovalCautions {
-  /** Why this call always asks. Set, it is once-only: no standing approval is offered. */
+  /** Why this call always asks; when set, no standing approval is offered. */
   guard?: string;
 }
 
-/** A shell command rendered as a persistent terminal: the command, the approval gate
- *  and, once it runs, its captured output. Folded from `tool.started` /
- *  `approval.required` / `tool.completed` (warm) or the persisted tool call (cold),
- *  keyed by `toolCallId`. */
+/** A terminal row, folded from run events or the persisted tool call, keyed by `toolCallId`. */
 export interface HostCommand extends CommandBoundaryFacts, ApprovalCautions {
   toolCallId: string;
-  /** The namespaced tool that asked. More than one tool renders as a terminal and a
-   *  conversation grant is recorded per tool name, so the card cannot assume which. */
+  /** Several tools render as terminals and grants are recorded per tool name. */
   name: string;
-  /** The exact command line the agent asked to run. */
   command: string;
-  /** Plain-language description of the effect, shown for the approval decision. */
   explanation?: string;
   /** As on `Approval`. */
   autoReason?: string;
   phase: HostCommandPhase;
-  /** Captured output, present once the command has run. `exitCode` null means it timed
-   *  out (never exited), which differs from not having run (undefined). */
+  /** Null means it timed out; undefined means it has not run. */
   exitCode?: number | null;
   stdout?: string;
   stderr?: string;
   timedOut?: boolean;
   /** A short failure hint, or a launch error. */
   error?: string;
-  /** Wall clock around the spawn, from the result's own measurement. */
+  /** Wall clock around the spawn. */
   elapsedMs?: number;
-  /** Output appended from `tool.progress` deltas while `phase` is `running`.
-   *
-   *  One string where the settled command has two: mid-flight the wire interleaves stdout
-   *  and stderr with no field to tell them apart. The card prefers `stdout`/`stderr` once
-   *  the call completes. */
-  streamed?: string;
 }
 
-/** How a View version previews on stage: a captured static file rendered by kind,
- *  with its bytes at `/views/{artifactId}/content`. Absent ⇒ a live/auto preview
- *  (a running head, or the frontend auto-picks an entry HTML page from the tree). */
+/** A captured static preview, its bytes at `/views/{artifactId}/content`.
+ *  Absent means a live or auto-picked preview. */
 export interface ViewPreviewRef {
   kind: ViewPreviewKind;
   artifactId: string;
 }
 
-/** The live, interactive head of the View — a running server (`view.live`). */
+/** The View's running server (`view.live`). */
 export interface ViewLiveRef {
   url: string;
   title?: string;
 }
 
-/** A version of the conversation's View (`view.snapshot`), minted by a `show`: a
- *  point-in-time capture of the agent's sandbox tree (browsed and diffed via
- *  `/views/snapshots/{id}/…`) plus how it previews. Conversation-scoped; the inline chip
- *  references it by id. `summary` is a change tally, e.g. `"+2 ~1 -0"`. */
+/** A conversation-scoped View version minted by a `show`, browsed at `/views/snapshots/{id}/…`.
+ *  `summary` is a change tally, e.g. `"+2 ~1 -0"`. */
 export interface ViewSnapshotRef {
   snapshotId: string;
   title?: string;
   createdAt: string;
   filesChanged: number;
   summary: string;
-  /** The static preview the version was shown with, or null for a live/auto preview. */
   preview: ViewPreviewRef | null;
-  /** Whether the operator pinned this version (`POST /views/snapshots/{id}/keeper`). */
+  /** Pinned by the operator (`POST /views/snapshots/{id}/keeper`). */
   keeper?: boolean;
 }
 
-/** One file in a workspace snapshot's tree, with its change status vs. the prior
- *  snapshot. */
+/** `status` is relative to the prior snapshot. */
 export interface SnapshotFile {
   path: string;
   status: "added" | "modified" | "unchanged";
 }
 
-/** A file's unified diff within a snapshot. `diff` is empty for binary files or
- *  files that didn't change. */
+/** `diff` is empty for binary or unchanged files. */
 export interface SnapshotDiff {
   path: string;
   status: "added" | "modified" | "removed";
   diff: string;
 }
 
-/** One renderable unit of an assistant turn. A turn is an ordered list of these in the
- *  agent's emission sequence. Thinking and text deltas fold onto a trailing block of the
- *  same kind; a kind change starts a new block. `id` is stable for keyed rendering. */
+/** A turn's blocks are in emission order; deltas fold onto a trailing block of the same
+ *  kind. `id` is stable for keyed rendering. */
 export type AssistantBlock =
   | ThinkingBlock
   | TextBlock
@@ -360,38 +278,29 @@ export type AssistantBlock =
 
 export type BlockKind = AssistantBlock["kind"];
 
-/** A private reasoning passage (`thinking.delta`). */
 export interface ThinkingBlock {
   kind: "thinking";
   id: string;
   text: string;
 }
-/** A passage of the answer the operator reads (`answer.delta`). */
 export interface TextBlock {
   kind: "text";
   id: string;
   text: string;
 }
-/** A single generic tool invocation, rendered as a call card. */
 export interface ToolBlock {
   kind: "tool";
   id: string;
   tool: ToolInvocation;
 }
-/** Text the chassis put in front of the model that nobody in the thread wrote: project
- *  instruction files, the skill catalog, the plan reminder, the date (`context.injected`).
- *
- *  It sits on the rail in sequence but must read as not the model's work;
- *  `ContextInjectionCard` carries that distinction. */
+/** Text the chassis injected (`context.injected`); it must not read as the model's work. */
 export interface ContextBlock {
   kind: "context";
   id: string;
   injection: ContextInjection;
 }
 
-/** One injected block: which contributor put it there, where in the request it landed,
- *  what it cost, and what it said. `truncated` marks a `text` the wire capped — the
- *  `tokens` figure is always over the whole block. */
+/** `truncated` marks a wire-capped `text`; `tokens` always covers the whole block. */
 export interface ContextInjection {
   contributor: string;
   placement: ContextInjected["placement"];
@@ -400,89 +309,69 @@ export interface ContextInjection {
   truncated: boolean;
 }
 
-/** One fold in flight: its trigger, roughly what is going into it, the summary as it is
- *  written, and whether it has landed.
- *
- *  Rides on a compaction turn (`ChatMessage.compaction`), not on the assistant's rail: a
- *  hand-started fold has no assistant turn, and a rail row would duplicate the divider
- *  it settles into. */
+/** One fold in flight. It rides a compaction turn because a hand-started fold has no
+ *  assistant turn. */
 export interface CompactionProgress {
   reason: CompactionReason;
-  /** Messages about to be folded. */
   messages: number;
-  /** Char-based estimate of their cost, the same proxy the gauge uses. */
+  /** Char-based, like the gauge. */
   tokensEstimate: number;
-  /** The summary as the model writes it, accumulated from `compaction.delta`.
-   *
-   *  Unstripped, unanchored and unfenced: display only, discarded when the fold settles.
-   *  The operator keeps the parsed summary on the compaction turn. */
+  /** Raw `compaction.delta` text (unfenced): display only, discarded when the fold settles. */
   summary?: string;
   done?: boolean;
 }
 
-/** A host-machine command, rendered as a persistent terminal. */
 export interface HostCommandBlock {
   kind: "host_command";
   id: string;
   command: HostCommand;
 }
-/** A sensitive action paused for the operator's decision.
- *
- *  Folded into the turn but not rendered on the rail: the dock that takes over the
- *  composer (`ParkDock`) answers it and reads its pending set from these blocks, which
- *  the transcript grouping filters out (`blocks.ts`). The tool call itself stays behind. */
+/** Not rendered on the rail: `ParkDock` reads pending approvals from these blocks, and
+ *  `blocks.ts` filters them out of the transcript. */
 export interface ApprovalBlock {
   kind: "approval";
   id: string;
   approval: Approval;
 }
-/** A question paused for the operator's answer; rendered in the dock like `ApprovalBlock`. */
+/** Rendered in the dock while unanswered. */
 export interface QuestionBlock {
   kind: "question";
   id: string;
   question: Question;
 }
-/** An inline chip for a version the agent `show`ed during the turn; opens it in the
- *  viewport. References the conversation-scoped `ViewSnapshotRef` by id. */
+/** An inline chip referencing a `ViewSnapshotRef` by id. */
 export interface ViewVersionBlock {
   kind: "view_version";
   id: string;
   snapshotId: string;
   title?: string;
-  /** The preview kind, for the chip icon (null/absent ⇒ a live/auto preview). */
+  /** Null or absent means a live/auto preview. */
   previewKind?: ViewPreviewKind | null;
 }
-/** The View's live head, started during the turn; rendered as a LIVE chip. */
 export interface ViewLiveBlock {
   kind: "view_live";
   id: string;
   live: ViewLiveRef;
 }
-/** A source the turn's `web_search`/`web_fetch` calls surfaced (`citation.added`),
- *  rendered in a deduped Sources row beneath the answer; its display number is its
- *  position there. */
+/** From `citation.added`; its display number is its position in the Sources row. */
 export interface Citation {
-  /** Null for a corpus passage, which has a locator, not an address; read `kind` before
-   *  rendering a link. */
+  /** Null for a corpus passage; read `kind` before rendering a link. */
   url: string | null;
   title?: string;
-  /** Backend-supplied identity that repeat sightings fold by (web sources and corpus
-   *  passages fold by different fields). Optional only on the cold path. */
+  /** Repeat sightings fold by this. Absent only on the cold path. */
   key?: string;
   kind?: "web" | "corpus";
-  /** `listed` (returned by a search, never opened) < `read` (text reached the model) <
-   *  `cited`. A source may be emitted several times as it climbs; the highest wins. */
+  /** `listed` < `read` (reached the model) < `cited`; the highest sighting wins. */
   engagement?: "listed" | "read" | "cited";
   snippet?: string;
-  /** The provider's own date string, unparsed and in any format. */
+  /** Unparsed provider date, any format. */
   published?: string;
   retrievedAt?: string;
   sourceId?: string;
   ref?: string;
 }
 
-/** Folds several sightings of one source. Mirrors `core/citations.ENGAGEMENT_ORDER`,
- *  which owns the vocabulary. */
+/** Mirrors `core/citations.ENGAGEMENT_ORDER`. */
 export const ENGAGEMENT_ORDER: Record<
   NonNullable<Citation["engagement"]>,
   number
@@ -491,94 +380,64 @@ export const ENGAGEMENT_ORDER: Record<
 export interface ChatMessage {
   id: string;
   role: Role;
-  /** `subagent` rows: the agent that sent the message, when it is one agent messaging
-   *  another and not a report. */
+  /** `subagent` rows: the sender of an agent-to-agent message. */
   author?: string;
-  /** `subagent` rows that are a report: the agent that reported. */
+  /** `subagent` rows: the agent that reported. */
   reporter?: string;
-  /** User turns: the operator's prompt. Assistant turns: "" (the answer lives in the
-   *  `text` blocks) so copy/edit/version paths stay role-agnostic. */
+  /** Empty for assistant turns, whose answer lives in the `text` blocks. */
   content: string;
-  /** User turns: non-text parts split out of the bubble (attachment text, a routine's
-   *  previous run) that `content` no longer holds. */
+  /** User turns: parts split out of the bubble, such as attachment text. */
   parts?: ContentPart[];
-  /** `notice` rows: the kind (`open-tasks`); `content` is the notice body. */
+  /** `notice` rows: the kind, e.g. `open-tasks`. */
   notice?: string;
-  /** Assistant turns: the ordered block sequence, the single source of truth for what
-   *  the turn rendered. */
+  /** Assistant turns: the source of truth for what the turn rendered. */
   blocks?: AssistantBlock[];
-  /** Assistant turns: sources surfaced by `web_search`/`web_fetch`, in citation order. */
+  /** In citation order. */
   citations?: Citation[];
-  /** The run ended with `outcome: "blocked"` (a usage/loop/context/time bound); shown as
-   *  a persistent inline notice, not only the transient `limit.notice` toast.
-   *  `blockedDetail` is the human-readable reason. */
+  /** A bound stopped the run; shown inline with `blockedDetail`. */
   blocked?: boolean;
   blockedDetail?: string;
-  /** The run this assistant turn streams from, needed to approve or cancel it. */
+  /** Needed to approve or cancel the run. */
   runId?: string;
-  /** True while tokens are still streaming in. */
   streaming?: boolean;
-  /** True from submit until the run's first event: `run.started` is emitted only after
-   *  the concurrency semaphore clears. Shown as "queued" so the wait is not read as a
-   *  stalled model. */
+  /** True until the first event: `run.started` waits on the concurrency semaphore. */
   queued?: boolean;
-  /** The SSE transport exhausted its reconnect budget without a terminal event, so the
-   *  run may still be alive server-side. Neither streaming nor settled; it gets its own
-   *  re-attach affordance. */
+  /** Reconnects ran out with no terminal event, so the run may be alive; offers re-attach. */
   detached?: boolean;
   createdAt: string;
-  /** Model/endpoint that produced an assistant message. */
   model?: string;
   /** 0-based position among sibling versions (branches). */
   versionIndex?: number;
   /** Total sibling versions (≥1); >1 means it can be cycled. */
   versionCount?: number;
   pinned?: boolean;
-  /** User turns: ids of attached uploads, shown as read-only chips. */
   attachmentIds?: string[];
-  /** User turns: workspace-relative paths named with `@`, shown as read-only chips. */
+  /** Workspace-relative paths named with `@`. */
   fileRefs?: string[];
-  /** Compaction dividers only. `foldedMessages` counts messages, not exchanges (a plain
-   *  exchange is two, a tool-heavy turn many), so it is not called turns: the backend
-   *  does not count turns at fold time. `tokensBefore` estimates the folded messages and
-   *  `tokensAfter` the summary replacing them, not the next turn's footprint. Both are
-   *  char-based proxies, hence the `~` on screen.
-   *
-   *  The backend always sends all three (0 for nothing), so guard with `> 0`, not
-   *  presence. */
+  /** Compaction dividers: messages (not turns) and char-based estimates of the folded text
+   *  and its summary. Always sent, so guard with `> 0`, not presence. */
   foldedMessages?: number;
   tokensBefore?: number;
   tokensAfter?: number;
-  /** Compaction dividers only: what triggered the fold, live (`conversation.compacted`)
-   *  and cold (stored on the checkpoint). A checkpoint folded before reasons were
-   *  recorded has none, so the divider shows it as an extra segment. */
+  /** Absent on checkpoints stored without a reason. */
   compactionReason?: CompactionReason;
-  /** Compaction dividers only: the summary split into sections by the backend. `content`
-   *  stays the stored text; the divider falls back to it when this is empty.
-   *
-   *  Parsed backend-side because the section roster is a security boundary: a heading
-   *  quoted from a fetched page must not open a section and carry what follows out of the
-   *  untrusted fence. Live and cold reads call the same function. */
+  /** Parsed only by the backend (a security boundary); the divider falls back to `content`. */
   summarySections?: SummarySection[];
-  /** Compaction dividers only: the files (and `plan`) the fold re-read after the briefing. */
+  /** Files (and `plan`) the fold re-read after the briefing. */
   restored?: string[];
-  /** Compaction turns only, and only while the fold is in flight: what it is doing and
-   *  the summary as the model writes it. The turn exists from the fold's start; when
-   *  `conversation.compacted` lands it is dropped and the settled one is seated at the
-   *  fold boundary (`foldAnchor.ts`). Absent on settled compaction turns. */
+  /** Only while a fold is in flight; on `conversation.compacted` this turn is dropped and the
+   *  settled one seated at the fold boundary (`foldAnchor.ts`). */
   compaction?: CompactionProgress;
 }
 
-/** The in-flight run driving a conversation, present on a cold read taken mid-stream so
- *  the client can reattach and replay what it missed. */
+/** Present on a cold read taken mid-stream, so the client can reattach and replay. */
 export interface ActiveRun {
   id: string;
-  /** What the run is: a chat turn, or a fold, which has no assistant turn to seed. */
+  /** A fold has no assistant turn to seed. */
   kind: string;
   status: string;
   lastSeq: number;
-  /** The persisted prompt row this run is answering; the streaming answer goes directly
-   *  after it. Null for a fold, and briefly before a chat run has recorded one. */
+  /** The streaming answer goes directly after this row. Null for a fold, or until recorded. */
   promptMessageId: string | null;
 }
 
@@ -588,83 +447,67 @@ export interface ChatSession {
   /** No stored title yet, so `title` is the derived fallback. */
   untitled: boolean;
   messages: ChatMessage[];
-  /** Context-window state rebuilt from the last turn, or null. Seeds the header meter. */
   context: ContextUsage | null;
-  /** The cumulative readout rebuilt by the backend; null for a thread that never ran.
-   *  Seeds the composer's readout so it matches the live totals. */
+  /** Null for a thread that never ran. */
   stats: ConversationStats | null;
   /** Set only while a turn is still streaming server-side. */
   activeRun: ActiveRun | null;
-  /** Workspace snapshots across the thread (newest last), seeding the viewport history. */
+  /** Newest last. */
   snapshots: ViewSnapshotRef[];
-  /** Seeded on load so the composer's control returns where the operator left it. */
   permission: PermissionLevel;
-  /** The thread's own effort level; "" runs at the endpoint's. Seeded the same way. */
+  /** "" runs at the endpoint's effort. */
   effort: string;
 }
 
-/** The backend's status for a live run, derived from the run registry.
- *  `awaiting_input` is parked on the operator's approval; the rest are in-flight work. */
+/** `awaiting_input` is parked on the operator. */
 export type ChatActivity = "queued" | "running" | "awaiting_input";
 
-/** How the most recent terminal run for a thread ended.
- *
- *  Absent means "nothing known", never "nothing happened": the backend derives it from a
- *  bounded in-memory run registry, so a restart or enough traffic erases it. Do not read
- *  absence as idle, unfinished, or never run. */
+/** How the last terminal run ended. Absent means unknown, not idle or never run: it comes
+ *  from a bounded in-memory registry. */
 export type ChatOutcome = "done" | "error" | "blocked" | "cancelled";
 
 export interface ChatSummary {
   id: string;
   title: string;
   updatedAt: string;
-  /** When the thread was opened (ISO-8601), the session clock's input. Unlike
-   *  `updatedAt` it does not move with each turn. */
   createdAt: string;
   messageCount: number;
-  /** Last-message snippet for preview cards. */
   preview?: string;
-  /** Two or three sentences from the backend's utility model on what the agent did,
-   *  written once the thread has idled; replaced on each regeneration. Absent until the
-   *  sweep has run (normal for a thread still in use), so render without it. */
+  /** Written by the backend once the thread idles; often absent. */
   workSummary?: string;
-  /** The model of the conversation's most recent answer. */
+  /** The model of the latest answer. */
   model?: string;
-  /** Set while a run drives this thread. */
   activity?: ChatActivity;
-  /** What an `awaiting_input` thread is parked on; absent for any other activity. */
+  /** Set only for an `awaiting_input` thread. */
   awaitingKind?: ActionTone;
-  /** How the last terminal run ended, when remembered. Read only at rest: `activity`
-   *  takes precedence and both can be set (a finished thread sent to again). */
+  /** Read only at rest: it can be set alongside `activity`, which wins. */
   lastOutcome?: ChatOutcome;
-  /** The basename of the project directory the thread is filed under; absent when
-   *  unfiled or the project was deleted. Never a path. */
+  /** The project directory's basename, never a path. */
   workspace?: string;
-  /** The project the thread is scoped to. The rail groups by this, not by `workspace`:
-   *  two directories can share a basename, and it lists directories with no threads. */
+  /** The rail groups by this, since two directories can share a basename. */
   projectId?: string;
-  /** The custom agent the thread runs as. Absent for the default agent. */
+  /** Absent for the default agent. */
   agentName?: string;
-  /** The thread this one was opened from, when it belongs to an agent tree. */
   parentId?: string;
   /** Filed in the PIN-locked Private area. */
   private?: boolean;
+  /** Sub-agents outlive the thread's turn, so `activity` says nothing of them. */
+  agentsWorking?: number;
+  agentsWaiting?: number;
 }
 
-/** How far the model may go in a thread (the backend's `services/permissions`
- *  vocabulary). Persisted on the thread and changed by sending at a different level. */
+/** The backend's `services/permissions` vocabulary, persisted on the thread and changed by
+ *  sending at a different level. */
 export type PermissionLevel = "plan" | "auto" | "full";
 
 export interface PermissionLevelSpec {
   id: PermissionLevel;
-  /** Sentence case, in plain words ("Ask first"); the id is backend vocabulary the
-   *  operator should not need to know. */
+  /** Plain words; the id is backend vocabulary. */
   label: string;
-  /** What the model may do, as the operator would say it. */
   description: string;
 }
 
-/** The three levels, ordered by how much latitude they give. */
+/** Ordered by latitude. */
 export const PERMISSION_LEVELS: readonly PermissionLevelSpec[] = [
   {
     id: "plan",
@@ -677,8 +520,7 @@ export const PERMISSION_LEVELS: readonly PermissionLevelSpec[] = [
     description:
       "Works on its own inside its computer; asks before anything that leaves it.",
   },
-  // The one description that is a warning, not a summary: the last thing an operator
-  // reads before choosing it.
+  // A warning rather than a summary: it is read just before choosing this level.
   {
     id: "full",
     label: "Full access",
@@ -687,9 +529,7 @@ export const PERMISSION_LEVELS: readonly PermissionLevelSpec[] = [
   },
 ];
 
-/** The level a free-typed word names (id or label, any case), or null. For `/level` in
- *  the composer. The label must work as well as the id because the control shows only
- *  labels. The backend re-validates the resulting id. */
+/** For `/level`: accepts id or label, since the control shows only labels. */
 export function parsePermissionLevel(value: string): PermissionLevel | null {
   const word = value.trim().toLowerCase();
   return (
@@ -699,10 +539,8 @@ export function parsePermissionLevel(value: string): PermissionLevel | null {
   );
 }
 
-/** The level after `level` for the composer's Shift+Tab cycle.
- *
- *  Never lands on `full`: it asks nothing, so it is reachable only by naming it. From
- *  `full` the cycle wraps to the strictest level. */
+/** The composer's Shift+Tab cycle. It never lands on `full`, which asks nothing and must be
+ *  named. */
 export function nextPermissionLevel(level: PermissionLevel): PermissionLevel {
   const cycle = PERMISSION_LEVELS.filter((spec) => spec.id !== "full");
   const at = cycle.findIndex((spec) => spec.id === level);
@@ -710,20 +548,15 @@ export function nextPermissionLevel(level: PermissionLevel): PermissionLevel {
   return cycle[(at + 1) % cycle.length]!.id;
 }
 
-/** The level a new thread starts at: the backend's `DEFAULT_PERMISSION`. Existing
- *  threads keep their stored level. */
+/** Mirrors the backend's `DEFAULT_PERMISSION` for new threads. */
 export const DEFAULT_PERMISSION_LEVEL: PermissionLevel = "auto";
 
-/** The level that does the least (the backend's `STRICTEST_PERMISSION`), where every
- *  not-yet-known reading lands. A level rides every send and the backend persists it, so
- *  an unknown one must not widen a thread the operator already narrowed. */
+/** The backend's `STRICTEST_PERMISSION`, used for unknown readings: every send persists its
+ *  level, so an unknown one must not widen a narrowed thread. */
 export const STRICTEST_PERMISSION_LEVEL: PermissionLevel = "plan";
 
-/** Whatever the wire said, as a level this build has a rule for.
- *
- *  Nothing means a fresh thread (or an older backend) and gets the default. A present but
- *  unreadable value degrades to the strictest level, as the backend does; conflating the
- *  two would make every new thread read-only or let an unknown string widen access. */
+/** No value gets the default; an unreadable one degrades to the strictest, as the backend
+ *  does, so it can never widen access. */
 export function permissionLevel(value: string | undefined): PermissionLevel {
   if (!value) return DEFAULT_PERMISSION_LEVEL;
   return PERMISSION_LEVELS.some((spec) => spec.id === value)
@@ -731,15 +564,13 @@ export function permissionLevel(value: string | undefined): PermissionLevel {
     : STRICTEST_PERMISSION_LEVEL;
 }
 
-/** What the operator said to one question: the labels chosen exactly as offered, and any
- *  text written instead of or as well. The server checks both against the parked call
- *  and renders the prose itself. */
+/** `selections` are labels exactly as offered; the server checks them against the call. */
 export interface QuestionReply {
   selections: string[];
   text?: string;
 }
 
-/** One parked `ask_user` call, answered. `replies` is positional, one per question. */
+/** `replies` is positional, one per question. */
 export interface QuestionAnswer {
   tool_call_id: string;
   replies: QuestionReply[];
@@ -751,19 +582,13 @@ export interface ApprovalDecision {
   approved: boolean;
   message?: string;
   override_args?: Record<string, unknown>;
-  /** How long a yes lasts. "once" (default) is this call. "conversation" also records a
-   *  grant on the tool so it isn't re-prompted for the thread. Acted on only when
-   *  `approved` is true. */
+  /** Read only on approval: "conversation" also records a grant on the tool for the thread. */
   scope?: "once" | "conversation";
-  /** Which kind of no, read only when `approved` is false. Both stop the call; they differ
-   *  in what the model is told: "deny" (default) is a refusal, "revise" asks for a
-   *  different version of the same act (mainly for a submitted plan). */
+  /** Read only on refusal: "deny" (default) refuses, "revise" asks for a new version. */
   intent?: "deny" | "revise";
 }
 
-/** The written plan a plan-mode turn submitted: the document, not the checklist.
- *  `revision` counts resubmissions, so the panel can tell a revised plan from a
- *  re-render. */
+/** The submitted plan document. `revision` tells a resubmission from a re-render. */
 export interface PlanDocument {
   title: string;
   body: string;
@@ -772,20 +597,16 @@ export interface PlanDocument {
   revision: number;
 }
 
-/** Where a plan stands. `pending` is the only one waiting on the operator; `revising`
- *  means they asked for changes and the agent is writing the next version. */
+/** Only `pending` waits on the operator. */
 export type PlanStatus = "pending" | "approved" | "revising" | "denied";
 
-/** A live conversation-scoped auto-approval grant: the operator's visible, revocable
- *  record of what auto-approves for the rest of the thread. The TTL stays backend-side. */
+/** A revocable per-thread auto-approval grant; its TTL stays backend-side. */
 export interface ApprovalGrant {
-  /** The namespaced tool name that auto-approves, e.g. "calendar_create_event". */
+  /** Namespaced, e.g. "calendar_create_event". */
   toolName: string;
 }
 
-/** A conversation's compaction state, same shape for both reductions. `override` is the
- *  stored per-chat choice (`null` inherits the global setting); `effective` is the
- *  backend-resolved on/off the UI renders. */
+/** `override` is the per-chat choice (`null` inherits); `effective` is what the UI renders. */
 export interface CompactionState {
   override: boolean | null;
   effective: boolean;

@@ -25,15 +25,8 @@ const MODE_OPTIONS: SegmentedOption<Mode>[] = [
   { value: "code", label: "Code" },
 ];
 
-/** The chat workspace's viewport — the conversation's **View** rendered beside the
- *  transcript (or, below `lg` / in fullscreen, in a full-screen sheet — the caller
- *  mounts this same component in either slot). One consolidated list of
- *  **versions**: a dropdown + a horizontal timeline rail, a PREVIEW / CODE toggle,
- *  and an action row (download, keeper, font size, wrap, refresh, fullscreen) lent
- *  to the pane header. The newest version is followed by default and shows its HTML
- *  preview first. The frontend only renders what the run's events describe; it
- *  decides nothing — all state (pin, tab, font, wrap, fullscreen) is the operator's
- *  own view preference, owned by the caller via `useViewerPersistence`. */
+/** The conversation's View, mounted beside the transcript or in the full-screen sheet. It
+ *  follows the newest version unless pinned; all view preferences are owned by the caller. */
 export function ViewportPanel(props: {
   items: ViewItem[];
   selectedKey: string | null;
@@ -46,11 +39,9 @@ export function ViewportPanel(props: {
   onToggleWrap: () => void;
   fullscreen: boolean;
   onToggleFullscreen: () => void;
-  /** Rendered only when provided — P5 wires the backend keeper flip. */
   onKeeper?: (item: ViewItem) => void;
 }): JSX.Element {
-  // The version actually shown: the selection if still present, else the newest
-  // (last) — so a stale selection or a fresh thread always lands on the latest.
+  // A stale or missing selection falls back to the newest.
   const selected = createMemo<ViewItem | undefined>(() => {
     const items = props.items;
     if (items.length === 0) return undefined;
@@ -58,38 +49,26 @@ export function ViewportPanel(props: {
       items.find((i) => i.key === props.selectedKey) ?? items[items.length - 1]
     );
   });
-  // Manual reload nonce: bumping it reloads only the live/preview iframe in place
-  // (the one-click equivalent of closing and reopening), without tearing down the
-  // surrounding stage — so a refresh no longer refetches the file tree or flashes.
+  // Bumping reloads only the preview iframe, not the stage around it.
   const [reloadKey, setReloadKey] = createSignal(0);
 
-  // Versions for the dropdown, newest first.
   const versionOptions = createMemo<SelectOption[]>(() =>
     [...props.items].reverse().map((i) => ({ value: i.key, label: i.label })),
   );
 
-  // Prior snapshots the selected version's CODE can diff against.
   const priorVersions = createMemo<PriorVersion[]>(() => {
     const sel = selected();
     return sel ? priorSnapshots(props.items, sel.key) : [];
   });
-  // PREVIEW-only refresh, same condition the old loose header button used.
   const refreshVisible = () =>
     Boolean(selected()) && props.activeTab === "preview";
 
-  // Keeper only makes sense for a version the backend can actually bookmark — a
-  // captured snapshot, not a standalone live entry with none.
+  // The backend can only bookmark a captured snapshot.
   const keeperEligible = (): boolean => Boolean(selected()?.snapshot);
 
   return (
-    // No `tabindex` and no focus ring: the focusable container is the panel itself
-    // (`ChatViewportMounts`), which is what "focus is in the panel" has to mean once
-    // the panel can hold more than this one surface.
+    // Not focusable: the focus container is the whole panel (`ChatViewportMounts`).
     <div class="flex h-full min-h-0 flex-col">
-      {/* The actions are a toolbar, not a title, so they ride the pane's own header
-          rather than a row of their own under it — while staying here, since they
-          read stage state (the selected version, the reload nonce) only this
-          component holds. */}
       <PaneToolbar>
         <ViewActionRow
           keeper={selected()?.keeper}
@@ -113,15 +92,12 @@ export function ViewportPanel(props: {
         when={props.items.length > 0}
         fallback={
           <EmptyState
-            icon="eye"
+            icon="artifact"
             message="Nothing to show yet"
             hint="Pages, charts, files, and live servers from this conversation appear here."
           />
         }
       >
-        {/* Which version, and which face of it — one row, wrapping when the pane is
-            too narrow for both. With a single version the dropdown collapses to its
-            label. */}
         <div class="flex shrink-0 flex-wrap items-center gap-2 px-3 py-2">
           <Show
             when={props.items.length > 1}
@@ -156,9 +132,7 @@ export function ViewportPanel(props: {
         />
 
         <div class="min-h-0 flex-1">
-          {/* The stage stays mounted and reacts to the selected version in place
-              (the live head's iframe survives a relabel when a newer version is
-              minted on the same server); only the refresh nonce reloads the iframe. */}
+          {/* Stays mounted across versions so the live iframe survives a relabel. */}
           <Show when={selected()}>
             {(entry) => (
               <ViewStage

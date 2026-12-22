@@ -1,6 +1,7 @@
 import { For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Button, Text, Textarea, cx } from "~/ui";
+import { useAgentName } from "../agentDirectory";
 import {
   idleReason,
   isOperatorItem,
@@ -11,15 +12,7 @@ import {
 import { createQueuedEdit } from "../queuedEdit";
 import type { InboxActions } from "./InboxDock";
 
-/**
- * **What is queued behind the running turn, at the foot of the thread** where it will
- * land.
- *
- * Dimmed, because none of it has reached the model: the operator's own messages as
- * bubbles marked QUEUED, and everything else as one compact line. A row leaves when its
- * message is injected and the real row arrives through the stream, so nothing here is a
- * second copy of a delivered message.
- */
+/** Queued messages at the foot of the thread, dimmed until they reach the model. */
 export function InboxRows(
   props: { inbox: InboxState } & InboxActions,
 ): JSX.Element {
@@ -41,10 +34,11 @@ function WaitingLine(props: {
   inbox: InboxState;
   item: InboxItem;
 }): JSX.Element {
+  const nameOf = useAgentName();
   return (
     <div class="flex items-center gap-2 px-4 py-1 opacity-70">
       <Text variant="meta" tone="dim" class="min-w-0 truncate">
-        Waiting · {waitingLabel(props.item)}
+        Waiting · {waitingLabel(props.item, nameOf(props.item.sender))}
       </Text>
       <Show when={idleReason(props.inbox, props.item)}>
         {(reason) => (
@@ -108,7 +102,6 @@ function QueuedBubble(props: {
               After this turn
             </Text>
           </Show>
-          {/* A stalled queue says why; silence reads as the agent having stalled. */}
           <Show when={idleReason(props.inbox, props.item)}>
             {(reason) => (
               <Text variant="meta" tone="dim">

@@ -102,6 +102,7 @@ async def test_a_scripted_reply_is_matched_on_the_operators_words_not_the_platfo
                 + " to this turn's message.</system>",
             },
             {"role": "user", "content": '<turn_context topic="tasks">- [ ] ship</turn_context>'},
+            {"role": "user", "content": '<pyai:data kind="projects">\n- repo\n</pyai:data>'},
         ],
     )
     assert answer.choices[0].message.content == "It is raining."

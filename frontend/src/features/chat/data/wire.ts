@@ -55,6 +55,9 @@ export interface ConversationSummaryDTO {
   agent_name?: string | null;
   /** Filed in the PIN-locked Private area. The listing omits these while it is locked. */
   private?: boolean;
+  /** Live agents below the thread: those at work, and those waiting on the operator. */
+  agents_working?: number;
+  agents_waiting?: number;
 }
 
 /** The REST detail and the SSE `tool.completed` event carry this identical shape, so
@@ -95,6 +98,8 @@ export interface ToolCallDTO {
   denied?: boolean;
   /** With `denied`: the operator sent the call back for a revised attempt. */
   revised?: boolean;
+  /** The handle of the sub-agent a delegation call was about. */
+  agent?: string | null;
 }
 
 /** An inline View chip re-attached to the message that minted it, by version id. */

@@ -1,6 +1,7 @@
 import { For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Button, ConsoleGroup, Row, Stack, Text, Textarea } from "~/ui";
+import { useAgentName } from "../agentDirectory";
 import {
   idleReason,
   isOperatorItem,
@@ -93,6 +94,7 @@ function WaitingRow(props: {
   inbox: InboxState;
   item: InboxItem;
 }): JSX.Element {
+  const nameOf = useAgentName();
   return (
     <Row
       justify="between"
@@ -101,7 +103,7 @@ function WaitingRow(props: {
       class="border-t border-line px-3 py-2"
     >
       <Text variant="meta" tone="dim" class="min-w-0 flex-1 truncate">
-        {waitingLabel(props.item)}
+        {waitingLabel(props.item, nameOf(props.item.sender))}
       </Text>
       <IdleNote inbox={props.inbox} item={props.item} />
     </Row>

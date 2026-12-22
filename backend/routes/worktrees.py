@@ -25,6 +25,7 @@ from routes import deps
 from routes.camel import CamelModel
 from routes.deps import OPERATOR_ID
 from services.projects import ProjectView, WorktreeError, branch_for
+from services.projects.diffstat import FileChange
 
 router = APIRouter(
     prefix="/worktrees", tags=["projects"], dependencies=[Depends(deps.private_gate)]
@@ -57,6 +58,20 @@ class FileChangeOut(CamelModel):
     risk: str
     #: The one-phrase reason for the band, authored server-side and shown verbatim.
     reason: str
+
+    @classmethod
+    def of(cls, change: FileChange) -> FileChangeOut:
+        return cls(
+            path=change.path,
+            old_path=change.old_path,
+            status=change.status,
+            insertions=change.insertions,
+            deletions=change.deletions,
+            binary=change.binary,
+            category=change.category,
+            risk=change.risk,
+            reason=change.reason,
+        )
 
 
 class BranchOut(CamelModel):
@@ -129,20 +144,7 @@ async def read_branch(request: Request, conversation_id: str) -> BranchOut:
         deletions=diff.deletions if diff else 0,
         patch=diff.patch if diff else "",
         active=worktrees.holder(project.id) == conversation_id,
-        files=[
-            FileChangeOut(
-                path=change.path,
-                old_path=change.old_path,
-                status=change.status,
-                insertions=change.insertions,
-                deletions=change.deletions,
-                binary=change.binary,
-                category=change.category,
-                risk=change.risk,
-                reason=change.reason,
-            )
-            for change in (diff.files if diff else [])
-        ],
+        files=[FileChangeOut.of(change) for change in (diff.files if diff else [])],
         ahead=diff.ahead if diff else 0,
         behind=diff.behind if diff else 0,
         last_commit_at=diff.last_commit_at if diff else None,

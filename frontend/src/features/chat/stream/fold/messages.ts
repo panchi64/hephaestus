@@ -1,21 +1,33 @@
-/**
- * The inbox family: messages waiting in the conversation's inbox, and the moment one
- * reaches the model.
- *
- * Everything but the last is inbox bookkeeping and touches no transcript row. Only
- * `message.injected` does, because from there the message is part of the turn.
- */
+/** Inbox events. Only `message.injected` touches the transcript. */
 
 import type { RunEvent } from "~/lib/stream";
+import type { MessageInjected } from "~/lib/stream/events";
 import { foldInboxEvent, type InboxItem } from "../../inbox";
 import type { ChatMessage } from "../../model";
 import { nextId } from "../patch";
 import type { FoldContext } from "./types";
 
-/** The row an injected item becomes. Nothing for a turn item — it opens its own turn,
- *  whose prompt arrives with that turn. A system item becomes a notice row. */
-function injectedRow(item: InboxItem, ts: string): ChatMessage | null {
-  if (item.turn) return null;
+/** From the queued item, or from the event for a message never seen queued. */
+type Injected = Pick<InboxItem, "text" | "source" | "sender" | "notice">;
+
+function injectedItem(
+  ev: MessageInjected,
+  item: InboxItem | undefined,
+): Injected | null {
+  // A message that opened the turn is its prompt row already.
+  if (ev.opens_turn || item?.turn) return null;
+  if (item) return item;
+  return ev.text
+    ? {
+        text: ev.text,
+        source: ev.source ?? "operator",
+        sender: ev.sender ?? null,
+        notice: ev.notice ?? null,
+      }
+    : null;
+}
+
+function injectedRow(item: Injected, ts: string): ChatMessage {
   if (item.source === "system")
     return {
       id: nextId("n"),
@@ -36,7 +48,7 @@ function injectedRow(item: InboxItem, ts: string): ChatMessage | null {
   };
 }
 
-/** Fold one inbox event; false when the event is not in this family. */
+/** False when the event is not an inbox event. */
 export function foldMessages(ev: RunEvent, c: FoldContext): boolean {
   const { deps, assistantId } = c;
   const { state, setMessages, inbox } = deps;
@@ -49,13 +61,14 @@ export function foldMessages(ev: RunEvent, c: FoldContext): boolean {
       if (inbox) inbox.set(foldInboxEvent(inbox.get(), ev));
       return true;
     case "message.injected": {
-      const item = inbox?.get().items.find((i) => i.id === ev.message_id);
+      const item = injectedItem(
+        ev,
+        inbox?.get().items.find((i) => i.id === ev.message_id),
+      );
       if (inbox) inbox.set(foldInboxEvent(inbox.get(), ev));
-      const bubble = item ? injectedRow(item, ev.ts) : null;
-      if (!bubble) return true;
-      // Split the assistant flow around the message, mirroring how the backend
-      // persists the steered turn (…assistant segment, user message, next assistant
-      // segment…) so the live transcript and a reload agree.
+      if (!item) return true;
+      const bubble = injectedRow(item, ev.ts);
+      // Split the assistant turn around the message, as the backend persists it.
       setMessages((list) => {
         const target = list.find((m) => m.id === assistantId);
         const targetIsFresh =

@@ -140,8 +140,7 @@ function Terminal(props: {
 
   const plate = () => (c().reach ? `Host · ${c().reach}` : "Host");
 
-  /** The backend's measurement around the spawn (a local stopwatch would time the stream);
-   *  while running it comes from the progress ticks. */
+  /** The backend's measurement around the spawn; a local stopwatch would time the stream. */
   const elapsed = () =>
     c().elapsedMs !== undefined ? duration(c().elapsedMs!) : undefined;
 
@@ -207,28 +206,10 @@ function Terminal(props: {
       {/* Shown from the moment the declaration exists, before the command runs. */}
       <CommandBoundary command={c()} />
 
-      {/* Live output, streamed in deltas. One stream here, two once settled: mid-flight
-            the wire concatenates stdout and stderr with no field to tell them apart, and
-            guessing would file half a stack trace under the wrong heading. The result
-            separates them, so this arm disappears when the call completes. */}
       <Show when={c().phase === "running"}>
-        <Show
-          when={c().streamed}
-          fallback={
-            <Text variant="micro" tone="info">
-              Running…
-            </Text>
-          }
-        >
-          <Text
-            as="div"
-            variant="code"
-            tone="default"
-            class="max-h-64 overflow-y-auto whitespace-pre-wrap break-all"
-          >
-            {c().streamed}
-          </Text>
-        </Show>
+        <Text variant="micro" tone="info">
+          Running…
+        </Text>
       </Show>
 
       <Show when={c().phase === "denied"}>

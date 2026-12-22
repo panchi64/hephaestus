@@ -72,7 +72,9 @@
         "parent_tool_call_id": null,
         "platform": false,
         "denied": false,
-        "revised": false
+        "revised": false,
+        "diff": null,
+        "agent": null
       },
       {
         "id": "c2",
@@ -87,7 +89,9 @@
         "parent_tool_call_id": null,
         "platform": false,
         "denied": false,
-        "revised": false
+        "revised": false,
+        "diff": null,
+        "agent": null
       }
     ],
     "versions": [],

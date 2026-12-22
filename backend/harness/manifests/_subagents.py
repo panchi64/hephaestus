@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import override
 from uuid import uuid4
 
+from agent import awaiting_kind
 from agent.recompose import ParkedFacts, Recomposed, register_recompose
 from core.exceptions import InvalidInputError, NotFoundError
 from harness.manifest import HarnessContext
@@ -51,7 +52,7 @@ from services.agents.thread import (
 from services.conversations import ConversationBinding, ConversationStore, ModelChoice
 from services.permissions import DEFAULT_PERMISSION, permission_level, stricter_permission
 from services.projects import ProjectStore, WorktreeManager
-from services.projects.repo import WorktreeError
+from services.projects.repo import WorktreeError, child_branch_for
 from services.projects.worktree import WorktreeBusyError
 from services.registry import ModelRegistry
 from services.settings_store import (
@@ -662,7 +663,7 @@ class ConversationSubagents(SubagentLauncher):
     @override
     async def below(self, owner_id: str, conversation_id: str) -> list[SubagentView]:
         rows = await self._records.descendants(conversation_id, owner_id)
-        return [self._live_view(row) for row in rows]
+        return [self._with_branch(row, self._live_view(row)) for row in rows]
 
     @override
     async def awaiting_reports(self, owner_id: str, conversation_id: str) -> bool:
@@ -726,6 +727,21 @@ class ConversationSubagents(SubagentLauncher):
             delegation_id=delegation,
         )
 
+    def _with_branch(self, row: SubagentRecord, view: SubagentView) -> SubagentView:
+        """``view`` with the branch its worktree is on and what became of it; unchanged for an
+        agent without one, and for one retired before outcomes were recorded."""
+        if not row.delegation_id:
+            return view
+        holder, _ = split_workspace_key(row.workspace_key or "")
+        branch = child_branch_for(holder, row.delegation_id)
+        if self._child_worktree(row) is not None:
+            return replace(view, branch=branch, branch_state="open")
+        match row.worktree_outcome:
+            case "merged" | "discarded" as outcome:
+                return replace(view, branch=branch, branch_state=outcome)
+            case _:
+                return view
+
     async def _position(self, owner_id: str, conversation_id: str) -> _Position:
         if not conversation_id:
             return _Position(root="", depth=0, record=None)
@@ -763,7 +779,8 @@ class ConversationSubagents(SubagentLauncher):
         """A stored row, corrected by the agent's running turn if it has one."""
         run = self._runs.active_run_for(row.child_conversation_id, row.owner_id)
         if run is None or run.is_terminal:
-            return self._records.view(row)
+            view = self._records.view(row)
+            return replace(view, waiting_on="parent") if view.status == "blocked" else view
         metrics = run.metrics
         match run.status:
             case RunStatus.awaiting_input:
@@ -772,11 +789,20 @@ class ConversationSubagents(SubagentLauncher):
                 status = "queued"
             case _:
                 status = "running"
-        return self._records.view(
+        view = self._records.view(
             row,
             status=status,
             context_used=getattr(metrics, "context_used", None) if metrics else None,
             context_window=run.context_window,
+        )
+        # A message from the operator starts a finished agent without reopening its row, so
+        # the row still holds the last run and when it ended.
+        return replace(
+            view,
+            run_id=run.id,
+            waiting_on=awaiting_kind(run),
+            started_at=run.created_at if row.ended_at is not None else view.started_at,
+            ended_at=None,
         )
 
     async def _latest_answer(self, conversation_id: str) -> str | None:

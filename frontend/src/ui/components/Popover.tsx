@@ -1,4 +1,4 @@
-import { Show, createEffect, createSignal, onSettled } from "solid-js";
+import { Show, createEffect, createSignal, onSettled, untrack } from "solid-js";
 import { Portal, type JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import {
@@ -122,22 +122,10 @@ export interface FloatingPanelProps {
  *  Escape, and a panel kept placed against a moving anchor. `Popover` wraps it with a
  *  trigger and open state; `ContextMenu` drives it from a cursor point.
  *
- *  **The panel is portalled to `document.body` and positioned `fixed`.** It used to be
- *  an `absolute` child of the trigger, which had two failure modes that looked like
- *  one: near the bottom of the window it ran off-screen, and inside any scroll
- *  container — the chat transcript, a modal body, the viewport panel — it was *clipped*
- *  by that ancestor's `overflow`, which no amount of `align` tuning could fix. A portal
- *  escapes every ancestor's overflow and stacking context; fixed coordinates measured
- *  from the anchor keep it in place.
- *
- *  Placement flips above the anchor when there is more room there, and shifts
- *  horizontally to stay inside the viewport. It is recomputed on scroll (capture phase,
- *  so scroll containers fire it too, not just the window), on resize, and **whenever the
- *  panel's own content changes size** — a disclosure opening inside it, a list filtering
- *  down. That last one is not a refinement: a placement measured once is wrong in the
- *  one direction that hurts, since a panel placed below an anchor with just enough room
- *  keeps growing *downward* off the bottom of the window, and the clamp that would have
- *  made it scroll was decided when it was still small. */
+ *  Portalled to `document.body` and positioned `fixed`, since a scroll container would clip
+ *  it. It flips above the anchor when there is more room there and shifts to stay on
+ *  screen, and is placed again on scroll, on resize and when its own content changes size,
+ *  which would otherwise grow it off the bottom of the window. */
 export function FloatingPanel(props: FloatingPanelProps): JSX.Element {
   let panelRef: HTMLDivElement | undefined;
   const [placement, setPlacement] = createSignal<Placement | null>(null);
@@ -145,15 +133,8 @@ export function FloatingPanel(props: FloatingPanelProps): JSX.Element {
   const measure = (): void => {
     const anchor = props.anchor();
     if (!anchor) return;
-    // Before the panel has rendered there is no height to flip on, so the first pass
-    // places it below and a second (from the panel's own onSettled) corrects it.
-    //
-    // The measurement has to be of the panel's **natural** height, which is why the
-    // inline `max-height` comes off first. Measuring through it feeds the previous
-    // pass's clamp back in: a 400px panel clamped to 200 measures 200 next time, `200 >
-    // 200` is false, the clamp is dropped, the panel springs open off-screen, and the
-    // pass after that clamps it again — a visible flicker on every scroll, with the
-    // flip decision oscillating alongside it because it reads the same height.
+    // The natural height, so the inline `max-height` comes off first: measured through it,
+    // the last pass's clamp would be dropped and reapplied on every other scroll.
     let panel: { width: number; height: number } | null = null;
     if (panelRef) {
       const restore = panelRef.style.maxHeight;
@@ -188,9 +169,8 @@ export function FloatingPanel(props: FloatingPanelProps): JSX.Element {
         setPlacement(null);
         return;
       }
-      measure();
-      // Capture phase: a scroll inside the transcript doesn't bubble to window, and that
-      // is exactly the case the portal has to keep up with.
+      untrack(measure);
+      // Capture phase, since a scroll inside a container doesn't bubble to the window.
       window.addEventListener("scroll", measure, true);
       window.addEventListener("resize", measure);
       return () => {

@@ -1,30 +1,13 @@
 /**
- * Reconciling the optimistic transcript with what the backend actually persisted.
+ * Reconciling the optimistic transcript with what the backend persisted: read the
+ * conversation's detail, then reseat from it or attach to the run it names.
  *
- * Five moments need it and they are all the same move: read the conversation's detail,
- * and act on what came back. What differs is only *what* they do with it — reseat the
- * transcript from it after a run ends, re-attach to a run that turned out to be live,
- * reseat wholesale after a decision was made somewhere else, or find the row a run is
- * answering.
- *
- * **The backend's rows are the transcript.** A turn's prompt is persisted when the turn
- * begins, and everything else when it finishes, so at the end of a run the detail holds
- * the whole turn under ids the backend minted. This used to adopt those ids onto the
- * optimistic messages by *position*, which only worked while the two lists happened to
- * line up — and quietly addressed an id the backend did not know when they did not. Now
- * the transcript is reseated from the detail, and the optimistic echo (the operator's
- * own words, shown before the backend had answered) is simply replaced by the row the
- * backend confirmed.
- *
- * **The guard is why they live together.** Every one of these has an `await` in the
- * middle of it, and the store it writes into belongs to whatever thread is open when the
- * answer arrives — not to the one that was open when the request went out. Reseating one
- * thread's history over another's is not a cosmetic slip: it replaces the transcript of
- * a turn that is still streaming and freezes it. Written per caller, that guard came out
- * three slightly different ways and was missing from the fourth. Written once, it is the
- * only way to get at a detail at all.
+ * Each has an `await` in the middle, and the store it writes to belongs to whatever thread
+ * is open when the answer arrives. Reseating over another thread's streaming turn freezes
+ * it, so every read goes through `withFreshDetail`, which checks.
  */
 
+import { untrack } from "solid-js";
 import { toActiveRun } from "../data/summaries";
 import type { ConversationDetailDTO } from "../data/wire";
 import type { ActiveRun, ChatMessage } from "../model";
@@ -33,10 +16,6 @@ import { attachOptions, type ReattachOptions } from "./drive";
 export interface ResumeDeps {
   /** The thread the stream is bound to *right now* — read again after every await. */
   conversationId: () => string | null;
-  /** How a conversation's persisted detail is read. Handed in rather than reached
-   *  for, so the guard above is exercisable against a read that resolves whenever
-   *  the test says it does — which is the only way to write down what happens when
-   *  the operator switches threads mid-flight. */
   fetchDetail: (id: string) => Promise<ConversationDetailDTO>;
   messages: ChatMessage[];
   /** Replace the transcript wholesale from a persisted detail. */
@@ -47,12 +26,16 @@ export interface ResumeDeps {
   reattachRun: (runId: string, opts: ReattachOptions) => Promise<void>;
 }
 
+export interface ReconcileOptions extends Pick<ReattachOptions, "seat"> {
+  /** Whether nothing is streaming. Given, the answer is dropped if that stopped being so
+   *  while the thread was read. */
+  onlyIfIdle?: () => boolean;
+}
+
 export interface ResumeOps {
   reseatAfterRun: () => Promise<void>;
   reattachToLiveRun: (conversationId: string) => Promise<void>;
-  reconcileStaleDecision: (
-    opts?: Pick<ReattachOptions, "seat">,
-  ) => Promise<void>;
+  reconcileStaleDecision: (opts?: ReconcileOptions) => Promise<void>;
   recoverLostRun: () => Promise<void>;
   /** Re-read the thread and return the run (if it is still live) that is answering. */
   refetchRun: (runId: string) => Promise<ActiveRun | null>;
@@ -78,27 +61,18 @@ export function createResumeOps(deps: ResumeDeps): ResumeOps {
     await fn(detail);
   };
 
-  /** A run has ended: take the backend's account of the turn. Every id, version count,
-   *  pin and stop marker comes from the rows it returns, so a later edit, pin or
-   *  regenerate addresses an id the backend knows — and a turn that stopped with only
-   *  its prompt on record (a cancel before the first token) shows exactly that, rather
-   *  than an answer that never existed. */
+  /** A run has ended: take the backend's account of the turn, so a later edit, pin or
+   *  regenerate addresses an id the backend knows. */
   async function reseatAfterRun(): Promise<void> {
     const lenAtStart = deps.messages.length;
     await withFreshDetail(deps.conversationId(), (detail) => {
-      // The store moved under us: the operator started another turn (the composer
-      // re-enabled the instant streaming stopped). Reseating now would write over the
-      // new turn's optimistic messages and freeze its stream; that turn reseats itself
-      // when it completes.
+      // The operator started another turn, which reseats itself when it completes.
       if (deps.messages.length !== lenAtStart) return;
       deps.reseatMessages(detail);
     });
   }
 
-  /** When the backend has a run active on this conversation that this client is not
-   *  driving (a second tab/device, a stale UI) look up the conversation's current
-   *  active run and reattach to it, so the turn that's actually in flight becomes
-   *  visible instead of silently going nowhere. */
+  /** Attach to a run on this conversation that this client is not driving. */
   async function reattachToLiveRun(conversationId: string): Promise<void> {
     await withFreshDetail(conversationId, async (detail) => {
       const ar = toActiveRun(detail.active_run);
@@ -106,35 +80,37 @@ export function createResumeOps(deps: ResumeDeps): ResumeOps {
     });
   }
 
-  /** After a submitted approval/host-command decision 409s (the run had already
-   *  resumed elsewhere — a second tab, a retried request — by the time this one
-   *  landed), the pending card's decision is moot. Refetch so the transcript
-   *  reconciles with whatever the winning decision actually did, re-attaching to the
-   *  run if it's still in flight. Unlike `reattachToLiveRun`, this always reseats —
-   *  the winning decision may have already finished the run entirely, not just still
-   *  be running. */
+  /** Take what a run left that this client did not follow, attaching if it is still going:
+   *  a decision that 409'd because it was made elsewhere, or a turn that started unheard. */
   async function reconcileStaleDecision(
-    opts: Pick<ReattachOptions, "seat"> = {},
+    opts: ReconcileOptions = {},
   ): Promise<void> {
+    const { seat, onlyIfIdle } = opts;
+    // Called from effects as well as handlers.
+    const lenAtStart = untrack(() => deps.messages.length);
     await withFreshDetail(deps.conversationId(), async (detail) => {
+      // A send made during the read is in neither the detail nor the run it names, and
+      // reseating would drop its rows from under its stream.
+      if (onlyIfIdle && (!onlyIfIdle() || deps.messages.length !== lenAtStart))
+        return;
       deps.reseat(detail);
       const ar = toActiveRun(detail.active_run);
-      if (ar) await deps.reattachRun(ar.id, { ...attachOptions(ar), ...opts });
+      if (ar)
+        await deps.reattachRun(ar.id, {
+          ...attachOptions(ar),
+          ...(seat === undefined ? {} : { seat }),
+        });
     });
   }
 
-  /** A reattach that seeded a turn and then folded nothing means the run was gone
-   *  (evicted, or lost to a server restart): render what the backend has, which is the
-   *  prompt and whatever of the turn was recorded — the thread is never reset to empty
-   *  on the strength of a run that cannot be replayed. */
+  /** A reattach folded nothing, so the run is gone (evicted, or lost to a restart): show
+   *  what the backend recorded of the turn. */
   async function recoverLostRun(): Promise<void> {
     await withFreshDetail(deps.conversationId(), deps.reseat);
   }
 
-  /** A reattach found the run's prompt missing from the transcript it holds — the run
-   *  began after this thread was loaded, or the prompt was still being recorded when
-   *  the detail was read. Re-read once and reseat, so the row exists to seat the
-   *  streaming answer after, and hand back the run as the backend now describes it. */
+  /** A reattach found the run's prompt missing from the transcript. Re-read once and
+   *  reseat, so the row exists to seat the streaming answer after. */
   async function refetchRun(runId: string): Promise<ActiveRun | null> {
     let found: ActiveRun | null = null;
     await withFreshDetail(deps.conversationId(), (detail) => {

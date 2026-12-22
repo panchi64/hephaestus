@@ -30,6 +30,10 @@ from services.subagents.stopper import Stopped
 #: ``unavailable`` for a missing capability, ``failed`` when the act did not go through.
 FailureKind = Literal["retry", "refused", "unavailable", "failed"]
 
+WaitingOn = Literal["approval", "question", "parent"]
+
+BranchState = Literal["open", "merged", "discarded"]
+
 
 class SubagentUnavailableError(Exception):
     """A delegation call that cannot go ahead: a state, not a bug (a misconfigured registry,
@@ -117,6 +121,9 @@ class SubagentView:
     #: ``failed`` | ``cancelled`` | ``stopped`` (cut off by a limit or a restart). ``queued``
     #: is only ever read off a live run, never stored.
     status: str
+    #: Who a ``blocked`` agent waits on: the operator, for an ``approval`` or an answer to
+    #: a ``question``, or its ``parent``. None for every other status.
+    waiting_on: WaitingOn | None = None
     #: The operator's name for it, and its class's key. Empty on rows from before either.
     callsign: str = ""
     agent_class: str = ""
@@ -137,6 +144,10 @@ class SubagentView:
     #: (``services.subagents.models.ModelSource``). Empty on rows from before either.
     model_label: str = ""
     model_source: str = ""
+    #: The branch it was given a worktree on, and what became of it. Both None for an agent
+    #: that worked in its parent's files, and on every read but :meth:`SubagentLauncher.below`.
+    branch: str | None = None
+    branch_state: BranchState | None = None
     started_at: datetime | None = None
     ended_at: datetime | None = None
 

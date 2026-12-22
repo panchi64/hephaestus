@@ -39,7 +39,7 @@ from agent.code_mode import (
 from agent.factory import build_agent
 from core.config import Settings
 from core.container import ServiceContainer
-from runs import Run, RunStream, ToolCompleted, ToolFailed, ToolProgress, ToolStarted
+from runs import Run, RunStream, ToolCompleted, ToolFailed, ToolStarted
 from services.conversation_view import ToolView, project_tree
 from services.permissions import PermissionLevel, blocked_message
 from services.search import SearchResults, SearchService
@@ -263,7 +263,6 @@ async def _drive(
 
 def _frames(run: Run) -> list[ToolStarted | ToolCompleted | ToolFailed]:
     bodies = [e.body for e in run.stream.replay() if e.body.type.startswith("tool.")]
-    assert not any(isinstance(b, ToolProgress) for b in bodies)
     return [b for b in bodies if isinstance(b, ToolStarted | ToolCompleted | ToolFailed)]
 
 

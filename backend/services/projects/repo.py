@@ -260,9 +260,13 @@ async def run_git(
     root: Path | None = None,
     reads: Sequence[Path] = (),
     writes: Sequence[Path] = (),
+    index: Path | None = None,
 ) -> tuple[int, str, str]:
     """One git invocation in ``tree`` with a fixed argv and no shell, so a project path is
     never word-split or interpolated, inside the git fence.
+
+    ``index`` replaces the tree's own index, so a call can stage without touching what the
+    agent staged; its folder must be among ``writes``, since git locks beside it.
 
     ``root`` is the project a linked worktree belongs to, and is required for one: the git
     directory is read from the root's side (:func:`linked_git_dir`). ``reads`` and
@@ -281,6 +285,8 @@ async def run_git(
     if refusal is not None:
         return 1, "", refusal
     env = host_git_env(os.environ)
+    if index is not None:
+        env["GIT_INDEX_FILE"] = str(index)
     common: Path | None = None
     if root is not None and tree.resolve() != root.resolve():
         # A worktree's admin directory is writable from the VM, so its `commondir` file
@@ -386,8 +392,9 @@ async def run_git_ok(
     root: Path | None = None,
     reads: Sequence[Path] = (),
     writes: Sequence[Path] = (),
+    index: Path | None = None,
 ) -> str:
-    code, out, err = await run_git(tree, *args, root=root, reads=reads, writes=writes)
+    code, out, err = await run_git(tree, *args, root=root, reads=reads, writes=writes, index=index)
     if code != 0:
         raise WorktreeError((err or out).strip() or f"git {' '.join(args)} failed")
     return out
@@ -429,6 +436,17 @@ def describe_changes(label: str, name_status: str) -> tuple[str, str]:
     return subject, body
 
 
+async def stage_all(path: Path, *, root: Path, index: Path | None = None) -> None:
+    """Stage every change in ``path`` except new cache files, into ``index`` when given."""
+    writes = () if index is None else (index.parent,)
+    # Tracked files first, cache or not, so a branch that already tracks one ends clean.
+    # No pathspec: `-- .` fails in a tree that tracks nothing yet.
+    _ = await run_git_ok(path, "add", "-u", root=root, writes=writes, index=index)
+    _ = await run_git_ok(
+        path, "add", "-A", "--", ".", *_NEVER_STAGED, root=root, writes=writes, index=index
+    )
+
+
 async def commit_worktree(path: Path, *, root: Path, message: str | None = None) -> bool:
     """Stage and commit every change in ``path``, a worktree of ``root`` or ``root`` itself,
     except new cache files, or return False if it was clean or isn't there.
@@ -440,10 +458,7 @@ async def commit_worktree(path: Path, *, root: Path, message: str | None = None)
     """
     if not (path / ".git").exists():
         return False
-    # Tracked files first, cache or not, so a branch that already tracks one ends clean.
-    # No pathspec: `-- .` fails in a tree that tracks nothing yet.
-    _ = await run_git_ok(path, "add", "-u", root=root)
-    _ = await run_git_ok(path, "add", "-A", "--", ".", *_NEVER_STAGED, root=root)
+    await stage_all(path, root=root)
     # Exits 0 when nothing is staged.
     clean, _, _ = await run_git(path, "diff", "--cached", "--quiet", root=root)
     if clean == 0:

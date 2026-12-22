@@ -128,8 +128,8 @@ class ScriptBook:
 
 
 #: A block the platform puts on the user channel: a typed part's frame (``core/parts.py``)
-#: or a ``<system>`` note, each a whole lowercase snake_case tag pair.
-_PLATFORM_BLOCK = re.compile(r"<([a-z][a-z0-9_]*)(?: [^>]*)?>.*?</\1>", re.DOTALL)
+#: such as ``<pyai:data>``, or a ``<system>`` note, each a whole lowercase tag pair.
+_PLATFORM_BLOCK = re.compile(r"<([a-z][a-z0-9_:]*)(?: [^>]*)?>.*?</\1>", re.DOTALL)
 
 
 def last_user_prompt(messages: list[JsonValue]) -> str:

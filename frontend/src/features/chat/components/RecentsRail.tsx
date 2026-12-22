@@ -49,6 +49,7 @@ import {
   retitleConversation,
 } from "../conversationActions";
 import { refreshUploads } from "~/features/uploads/data";
+import { railActivity } from "../runState";
 import { createRenameConversation } from "./RenameConversationModal";
 import { directoryLabel, useAddDirectory } from "../addDirectory";
 import { usePoll } from "~/lib/usePoll";
@@ -58,29 +59,13 @@ import type { WorkspaceDirectory } from "../sessionGroups";
 import { CollapsedThreads } from "./CollapsedThreads";
 import { SessionList, type WorkspaceStatus } from "./SessionList";
 
-/** How often to re-read the list while a thread is working. A run in a thread the
- *  operator navigated away from ends server-side with nothing to tell this client,
- *  so the activity edges would otherwise stay lit until the next turn. */
+/** A run in a thread the operator left ends with nothing telling this client, so poll. */
 const ACTIVITY_POLL_MS = 3000;
 
-/** RECENTS — the conversation list, and the body of the nav rail itself. It was
- *  hoisted out of the chat page so the chat body is free for the conversation
- *  plus a viewport pane, and it is now what the rail *is*: mounted on every
- *  route, not only `/chat`, because threads are the work and everything that was
- *  configuration went to the settings dialog. It owns its chat-seam wiring (the shared sessions resource + the
- *  persistent room controller), so the app shell only positions it — no chat
- *  state or logic leaks into the shell. Selecting a thread drives the same
- *  `currentId` the room renders; opening from off the chat route navigates there
- *  first.
- *
- *  **The header has two buttons that make different things.** NEW starts a thread with
- *  no project; ADD DIRECTORY points the app at a directory and stages it as the project
- *  of the next thread. A thread is started in a project from the project's own section
- *  below, or by choosing it in the composer. They do not share a glyph: a plus here and
- *  on the section's row, a folder for the directory. */
+/** The conversation list that is the nav rail's body, on every route. It owns its chat wiring
+ *  so none leaks into the shell. */
 export function RecentsRail(props: {
-  /** The project filter, at the right end of the list's heading. The shell's to
-   *  supply — the project scope is app-wide, not chat's. */
+  /** Supplied by the shell: the project scope is app-wide, not chat's. */
   filter?: JSX.Element;
   /** Folds the list to the strip of state squares (`CollapsedThreads`). */
   collapsed?: boolean;
@@ -93,25 +78,11 @@ export function RecentsRail(props: {
   const navigate = useNavigate();
   const addDirectory = useAddDirectory();
 
-  /** The rows to render: the server's list, plus an echo of the run this client
-   *  is already streaming.
-   *
-   *  Activity is server-derived, and the refresh that fires when a turn starts
-   *  races the backend recording the run — so the read comes back saying nothing
-   *  is active. That alone would be a brief miss, except the poll below is gated
-   *  on the list showing activity, so nothing was left to discover it: the row
-   *  stayed dark for the whole run and only lit after a reload. A list that has
-   *  to already know something is running in order to find out that something is
-   *  running can never light the first one.
-   *
-   *  So echo what this client plainly knows about its own stream, over whatever
-   *  the listing last said: the stream hears a run leave the queue the moment it
-   *  does, where the listing is a poll behind. A run started on another device
-   *  still arrives the normal way. */
+  /** The list plus an echo of this client's own run: the refresh at turn start races the
+   *  backend recording it, and the poll below only runs once a row shows activity. */
   const rows = createMemo(() => {
     const list = sessions();
-    // `openId`, not `currentId`: a new thread's first turn is not seated until it ends,
-    // so keyed on the seat its row stayed dark for the whole of that turn.
+    // `openId`, not `currentId`, which isn't seated until a new thread's first turn ends.
     const id = openId();
     if (!list || !id || !stream.sending()) return list;
     const awaitingKind = stream.awaitingKind() ?? undefined;
@@ -125,23 +96,12 @@ export function RecentsRail(props: {
     );
   });
 
-  /** The projects threads file under, or undefined while the listing is in flight — the
-   *  list treats the two differently, and must.
-   *
-   *  Scoped the way the backend scopes the conversations listing: with a project
-   *  active it returns that project's threads and the unfiled ones and nothing else, so
-   *  a rail drawing every directory would draw headings whose threads are being
-   *  filtered away underneath them. Archived projects drop out of the listing itself. */
+  /** Undefined while loading. Scoped like the backend's conversation listing, so no heading
+   *  has its threads filtered away. */
   const visible = createMemo((): Project[] | undefined => {
     const dto = projectsListing();
-    // Undefined means *still loading*, and the list holds its loading arm on it. A
-    // failed read never lands a listing, so returning undefined there would hold that
-    // arm forever — a rail stuck on LOADING with no error, no retry and no way to
-    // reach ADD DIRECTORY. A failed read is no directories, which at least leaves the
-    // operator somewhere they can act.
+    // A failed read is an empty list, or the rail would stay on LOADING forever.
     if (!dto) return projectsFailed() ? [] : undefined;
-    // `activeProjectId` already answers null while unscoped; asking twice would leave
-    // two copies of the scope rule to keep in agreement.
     const active = activeProjectId();
     return active ? dto.projects.filter((p) => p.id === active) : dto.projects;
   });
@@ -163,13 +123,10 @@ export function RecentsRail(props: {
       : undefined;
   };
 
-  // Poll only while something is actually running — an idle rail makes no
-  // requests, and the poll stops on its own once the last edge clears. Read off
-  // `rows`, so the echo above opens the gate too: that is what lets the poll
-  // correct and then clear the row it lit optimistically.
-  const anyActive = createMemo(() => rows()?.some((s) => s.activity) ?? false);
-  // Nobody is looking at a hidden tab's rail, so it asks nothing; coming back to the
-  // tab reads once straight away rather than waiting out the interval.
+  // Read off `rows`, so the echo opens the poll too and the poll can then clear it.
+  const anyActive = createMemo(
+    () => rows()?.some((s) => railActivity(s).activity) ?? false,
+  );
   usePoll(refreshSessions, ACTIVITY_POLL_MS, {
     while: anyActive,
     visibleOnly: true,
@@ -196,9 +153,8 @@ export function RecentsRail(props: {
     toChat();
   };
 
-  // The backend lists private threads and files only while the area is open, so every
-  // change of lock re-reads both lists. A private thread on screen when it shuts is cleared, and
-  // unless the operator locked it themselves, the PIN prompt offers to bring it back.
+  // Private items are listed only while unlocked, so a lock change re-reads both lists. A
+  // private thread on screen is cleared and, unless the operator locked it, offered back.
   const openPrivate = createMemo(() => {
     const open = currentId();
     return open !== null && rows()?.find((s) => s.id === open)?.private
@@ -224,20 +180,10 @@ export function RecentsRail(props: {
     },
   );
 
-  /* ── The per-thread actions menu ────────────────────────────────────────────
-   *
-   * One instance for the whole list. Every row drives it — a right-click at the
-   * cursor, or its own "···" against the button — and the items are rebuilt for
-   * whichever row opened it. A menu per row would mount one portal, one backdrop and
-   * one Escape listener per thread in the history.
-   *
-   * Its sibling below (`actions`) is the *directory* menu, and the two stay apart on
-   * purpose: one acts on a project, this one on a conversation. */
+  // One menu for every row, so the list doesn't mount a portal and listeners per thread.
   const threadMenu = createContextMenu();
 
-  // The thread a rename is for, captured when the item is chosen. It cannot be read
-  // from the menu at dialog time: selecting an item closes the menu first, so the open
-  // key is already null by the time the modal asks.
+  // Captured on select: the menu closes first, so its open key is null at dialog time.
   const [renameTarget, setRenameTarget] = createSignal<{
     id: string;
     title: string;
@@ -247,12 +193,7 @@ export function RecentsRail(props: {
     currentTitle: () => renameTarget()?.title,
   });
 
-  /** What a thread's own menu offers, built per opening against the row that opened it.
-   *
-   *  Deliberately not the room header's full set: COPY CONVERSATION, FORK and COMPACT
-   *  all need the thread's messages, and the rail holds only summaries — offering them
-   *  here would mean loading a thread the operator did not ask to open, to serve a menu
-   *  they may dismiss. What is left acts on the thread by id alone. */
+  /** Only actions that work by id: copy, fork and compact need messages the rail lacks. */
   const threadActions = (): MenuItem[] => {
     const id = threadMenu.openKey();
     if (!id) return [];
@@ -278,7 +219,6 @@ export function RecentsRail(props: {
       {
         label: "Regenerate title",
         icon: "refresh",
-        // No refresh of our own — `regenerateTitle` already re-reads the list.
         onSelect: () => void retitleConversation(id),
       },
       {
@@ -294,17 +234,11 @@ export function RecentsRail(props: {
         label: "Delete conversation",
         icon: "trash",
         danger: true,
-        // A thread with a live run is not deleted: the run would keep generating into
-        // a conversation that no longer exists. Nothing stops it on the operator's
-        // behalf, so the row says what to do first.
+        // Deleting under a live run would leave it generating into nothing.
         disabled: staticRow?.activity !== undefined,
         hint: TURN_LOCK_HINT,
         onSelect: () => {
           void deleteConversationFlow(id).then((deleted) => {
-            // Only the open thread's disappearance restages the composer. Deleting
-            // some other row must leave the operator where they were — that is the
-            // whole point of being able to act on a thread without opening it.
-            // (`deleteConversation` re-reads the list itself.)
             if (deleted && currentId() === id) setCurrentId(null);
           });
         },
@@ -312,9 +246,6 @@ export function RecentsRail(props: {
     ];
   };
 
-  /** What a directory's own menu offers. Everything here acts on the *project*, which
-   *  is why the list does not build it: filing and unfiling a directory is the projects
-   *  seam's business, and the rail is only where the operator happens to be standing. */
   const actions = (projectId: string): MenuItem[] => {
     const project = byId().get(projectId);
     const name = project?.name ?? "this directory";
@@ -333,9 +264,7 @@ export function RecentsRail(props: {
     ];
   };
 
-  /** Archiving takes the directory *and its threads* out of the rail. Said plainly
-   *  before it happens, because the threads are the part that surprises: they are not
-   *  deleted and they are not loose in the list — they come back with the directory. */
+  /** Archiving hides the directory and its threads, which return with it. */
   const archive = async (projectId: string, name: string) => {
     const held = rows()?.filter((s) => s.projectId === projectId).length ?? 0;
     await confirmThen({
@@ -347,10 +276,7 @@ export function RecentsRail(props: {
       run: async () => {
         await updateProject(projectId, { archived: true });
         if (stagedProjectId() === projectId) setStagedProjectId(undefined);
-        // The open thread goes with its directory. Archiving hides the section *and* the
-        // threads under it, so leaving one mounted in the room would strand it: a
-        // transcript on screen with no row anywhere in the rail, and no way back to it
-        // once the operator navigates away.
+        // Leaving an archived thread open would strand it with no row in the rail.
         const open = currentId();
         if (open && rows()?.find((s) => s.id === open)?.projectId === projectId)
           setCurrentId(null);
@@ -361,8 +287,7 @@ export function RecentsRail(props: {
     });
   };
 
-  /** Deleting keeps the threads and unfiles them — the backend's own rule, and the
-   *  difference from archiving that decides which one the operator wants. */
+  /** Unlike archiving, deleting keeps the threads and unfiles them. */
   const remove = async (projectId: string, name: string) => {
     await confirmThen({
       title: `Delete ${name}?`,
@@ -380,8 +305,6 @@ export function RecentsRail(props: {
     });
   };
 
-  // The rail's search, in the command strip above the list. `/` focuses it from
-  // anywhere a bare key is not typing.
   const [query, setQuery] = createSignal("");
   let searchField: HTMLInputElement | undefined;
   let list: HTMLDivElement | undefined;
@@ -390,8 +313,7 @@ export function RecentsRail(props: {
     // After the unfold has rendered: a field inside a hidden column takes no focus.
     queueMicrotask(() => searchField?.focus());
   };
-  /** Opens the thread drawn above or below the open one. Read off the rendered rows,
-   *  so a collapsed section or a folded agent thread is skipped exactly as shown. */
+  /** Steps through the rendered rows, so collapsed ones are skipped. */
   const step = (delta: 1 | -1) => {
     const ids = Array.from(
       list?.querySelectorAll<HTMLElement>("[data-row-id]") ?? [],
@@ -421,8 +343,6 @@ export function RecentsRail(props: {
 
   const count = () => rows()?.length ?? 0;
 
-  // The unread set, from the backend's own notification read state: a thread with an
-  // unread notification has something the operator has not seen.
   const notifications = useNotifications();
   const unreadIds = createMemo(
     () =>
@@ -448,8 +368,6 @@ export function RecentsRail(props: {
       {/* Hidden rather than unmounted while folded: the thread shortcuts step
           through these rows, and the search keeps its query. */}
       <div class={props.collapsed ? "hidden" : "contents"}>
-        {/* The command strip: the composer's own receded strip turned upside down —
-          dim mono cells, no dividers, brightening only under the pointer or focus. */}
         <StatusBar
           variant="recede"
           edge="block"
@@ -501,14 +419,7 @@ export function RecentsRail(props: {
           count={count()}
           aside={props.filter}
         />
-        {/* The list takes whatever height is left rather than a fixed cap. The cap
-          was right when six area sections sat beneath it and a long history would
-          have pushed them off-screen; the rail is the thread list now, so a cap
-          would leave dead space under it instead.
-
-          No rule above the list (§7): a hairline here sat directly on top of the
-          first row and read as a border belonging to *that item* rather than as
-          a divider under the header. The header's own spacing separates them. */}
+        {/* No rule above the list (design §7): it would read as the first row's border. */}
         <div
           ref={(el) => {
             list = el;
@@ -517,9 +428,7 @@ export function RecentsRail(props: {
         >
           <SessionList
             sessions={rows}
-            // Which row is *marked* open — `openId`, so a thread created by the turn
-            // still running is highlighted the moment it is listed, rather than sitting
-            // unselected under a transcript that is plainly its own.
+            // `openId` highlights a thread the running turn has only just created.
             currentId={openId()}
             menu={threadMenu}
             onSelect={select}
@@ -527,10 +436,7 @@ export function RecentsRail(props: {
             status={status}
             actions={actions}
             onNewThread={startNew}
-            // `openId` for the same reason the selection above uses it: a thread the
-            // running turn has already created is not staged anywhere, and marking its
-            // directory as staging while highlighting its row is the rail naming two
-            // places for the next turn to land.
+            // `openId` again: a thread already created is not staged anywhere.
             stagedProjectId={
               openId() === null ? (stagedProjectId() ?? null) : null
             }
@@ -551,9 +457,6 @@ export function RecentsRail(props: {
           />
         </div>
       </div>
-      {/* Both render nothing where they sit — the panel is portalled and the modal
-          opens over the app — so they live at the end of the rail rather than inside
-          the scroll body they act on. */}
       <ContextMenu api={threadMenu} items={threadActions} />
       {rename.element}
     </div>

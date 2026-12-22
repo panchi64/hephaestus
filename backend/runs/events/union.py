@@ -49,18 +49,11 @@ from .metrics import RunMetrics
 from .plan import PermissionChanged, PlanUpdated, TasksUpdated
 from .plugins import PluginWindowOpened
 from .spans import SpanCompleted
-from .tools import ToolCompleted, ToolFailed, ToolPreparing, ToolProgress, ToolStarted
+from .tools import ToolCompleted, ToolFailed, ToolPreparing, ToolStarted
 from .view import ViewLive, ViewLiveStopped, ViewSnapshot
 
-#: The ``subagent.*`` family that used to live here is gone with the blocking delegation
-#: that emitted it. It existed because a delegation was a multi-minute silence *inside*
-#: one tool call, so the parent's own stream had to narrate a child it was holding open.
-#: A sub-agent is now a run of its own: it has a stream, a transcript and a register row,
-#: and the panel reads those directly. Relaying a second copy of them onto whichever
-#: parent run happened to be open would be a feed that stops the moment the parent's turn
-#: ends — which is most of a sub-agent's life.
-
-
+# Nothing here reports a sub-agent's progress: it is a run with a stream of its own, and a
+# copy relayed onto its parent's would stop when the parent's turn ends.
 EventBody = Annotated[
     RunStarted
     | RunQueued
@@ -74,7 +67,6 @@ EventBody = Annotated[
     | AnswerRetracted
     | ToolPreparing
     | ToolStarted
-    | ToolProgress
     | ToolCompleted
     | ToolFailed
     | SpanCompleted

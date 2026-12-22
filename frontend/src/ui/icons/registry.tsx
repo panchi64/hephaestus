@@ -1,29 +1,10 @@
 import type { JSX } from "@solidjs/web";
 
 /**
- * Geometric, stroke-based icons (design system §9). Each entry returns the inner
- * SVG markup; the Icon primitive supplies the <svg> wrapper, sizing, stroke,
- * currentColor, and round caps/joins. No fills, no skeuomorphism, no emoji.
- *
- * Two rules keep a hand-authored glyph consistent with the Iconoir set:
- * - **Corners are smoothed, not square.** A rect-based glyph carries `rx="1"` on
- *   the 16px grid, the one exception to the square corners of §7. Hard corners
- *   survive only where the shape *is* a hard corner — a registration mark, a
- *   crosshair.
- * - **Every glyph fills ~75% of its box.** That is where the Iconoir set sits, so
- *   a bespoke glyph drawn edge-to-edge reads a full size step larger than its
- *   neighbours even though both render at 16px.
- *
- * Two grids coexist behind one uniform look:
- * - **Bespoke HUD glyphs** (reticle, cross, diff panels, …) are hand-authored on
- *   the native **16px** grid — a bare `() => JSX`.
- * - **Iconoir-sourced glyphs** carry geometry on Iconoir's **24px** grid, wrapped
- *   in `g24(...)`. The Icon primitive normalizes stroke weight across grids so a
- *   24-grid glyph renders at the same visual 1.5px as a 16-grid one.
- *
- * To pull more Iconoir icons: add a mapping in `scripts/gen-iconoir.ts`, run it,
- * and paste the emitted `g24(...)` entries here (Iconoir is a devDependency only —
- * only the inlined markup ships).
+ * Stroke icons (design §9): each entry is inner SVG markup, wrapped by the Icon primitive.
+ * A hand-authored glyph sits on the 16px grid, fills ~75% of its box like Iconoir, and gives
+ * rects `rx="1"`. 24px-grid Iconoir geometry is wrapped in `g24(...)`.
+ * For more, add a mapping in `scripts/gen-iconoir.ts`, run it and paste the output here.
  */
 type IconGlyph = () => JSX.Element;
 export type IconEntry = IconGlyph | { viewBox: number; glyph: IconGlyph };
@@ -93,6 +74,14 @@ export type IconName =
   | "compare"
   | "branch"
   | "research"
+  | "tasks"
+  | "route"
+  | "agents"
+  | "diff"
+  | "artifact"
+  | "folder"
+  | "globe"
+  | "browser"
   | "copy"
   | "pin"
   | "sun"
@@ -100,11 +89,7 @@ export type IconName =
   | "system";
 
 export const icons: Record<IconName, IconEntry> = {
-  // ── Bespoke HUD glyphs (native 16px grid) ─────────────────────────────
   cross: () => <path d="M8 3v10M3 8h10" />,
-  // A registration mark, and one of the system's signatures — kept, but pulled
-  // in to the shared ~75% optical box. At 1..15 it filled 87% of the frame and
-  // read a full step larger than every Iconoir glyph beside it.
   reticle: () => (
     <>
       <circle cx="8" cy="8" r="4.5" />
@@ -112,10 +97,8 @@ export const icons: Record<IconName, IconEntry> = {
     </>
   ),
   dot: () => <circle cx="8" cy="8" r="2" />,
-  // A funnel — a list filtered by a scope, where the scope's name has no room.
   filter: () => <path d="M2.5 3.5h11L9.5 8.5v4l-3 1.5V8.5z" />,
-  // A trunk with one line breaking off it — a forked conversation and a git
-  // branch are the same shape, so they share the glyph.
+  // Shared by conversation forks and git branches.
   branch: () => (
     <>
       <circle cx="5" cy="4" r="1.6" />
@@ -152,25 +135,55 @@ export const icons: Record<IconName, IconEntry> = {
       <path d="M10 10l4 4M7 5v4M5 7h4" />
     </>
   ),
-  /* Redrawn, and moved off the 24 grid to sit beside the other glyphs, which is
-     where the borrowed one gave itself away. Iconoir's bubble was a circle of r=10 with a nub: the one fully round
-     form in a system whose corners are chamfered, filling 83% of its box against
-     `code`'s 75%, so it read a full size step larger than the glyph next to it
-     (§9). Both faults are the same fault — it was a stock mark, and a round
-     speech bubble is to a chat control what the paper plane was to send.
-
-     A bubble is a frame, and a frame in this hand carries `rx="1"`. So: one
-     closed outline, chamfered at all four corners, its tail cut out of the
-     bottom edge rather than stuck under it, at 75% of the box. */
+  // The side panel's views share a strip, so each needs a distinct silhouette.
+  tasks: () => (
+    <>
+      <path d="M2 4.5l1.25 1.25L5.5 3.5M2 11l1.25 1.25L5.5 10" />
+      <path d="M8 4.75h6M8 11.25h6" />
+    </>
+  ),
+  route: () => (
+    <>
+      <rect x="2" y="2" width="4" height="4" rx="1" />
+      <rect x="10" y="10" width="4" height="4" rx="1" />
+      <path d="M6 4h5a1 1 0 0 1 1 1v5" />
+    </>
+  ),
+  agents: () => (
+    <>
+      <rect x="6" y="2" width="4" height="4" rx="1" />
+      <rect x="2" y="10" width="4" height="4" rx="1" />
+      <rect x="10" y="10" width="4" height="4" rx="1" />
+      <path d="M8 6v2M4 10V9a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v1" />
+    </>
+  ),
+  diff: () => <path d="M8 2.5v7M4.5 6h7M4.5 13h7" />,
+  artifact: () => (
+    <>
+      <rect x="2" y="2.5" width="12" height="11" rx="1" />
+      <path d="M2.5 11.5l3-3.5 2.5 2.5 2-2 3.5 3.5M10.5 5.5h.01" />
+    </>
+  ),
+  folder: () => (
+    <path d="M2 12.5v-9a1 1 0 0 1 1-1h3.2l1.6 2H13a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z" />
+  ),
+  globe: () => (
+    <>
+      <circle cx="8" cy="8" r="6" />
+      <path d="M2 8h12M8 2c2 1.8 2.8 3.8 2.8 6S10 12.2 8 14C6 12.2 5.2 10.2 5.2 8S6 3.800 8 2z" />
+    </>
+  ),
+  browser: () => (
+    <>
+      <rect x="2" y="2.5" width="12" height="11" rx="1" />
+      <path d="M2 6h12M4.25 4.25h.01M6.5 4.25h5" />
+    </>
+  ),
   chat: () => (
     <path d="M3 3h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H8l-3 2.5V12H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" />
   ),
   pen: () => <path d="M2 14s1-3 3-5l5-5 2 2-5 5c-2 2-5 3-5 3z" />,
-  // Something placed *into* a frame from outside it: an open-sided box with an arrow
-  // entering. Drawn rather than borrowed because the meaning it has to carry — context
-  // the chassis put in front of the model, as opposed to a call the model made — is one
-  // no icon set has a word for, and the whole job of the glyph is to be unmistakably not
-  // one of the tool families beside it on the rail.
+  // Context the chassis injected; must not resemble any tool family's glyph.
   inject: () => (
     <>
       <path d="M9.5 3H12.5a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H9.5" />
@@ -179,7 +192,6 @@ export const icons: Record<IconName, IconEntry> = {
     </>
   ),
 
-  // ── Iconoir-sourced glyphs (24px grid, via scripts/gen-iconoir.ts) ─────
   "chevron-right": g24(() => (
     <>
       <path d="m9 6l6 6l-6 6" />
@@ -205,13 +217,7 @@ export const icons: Record<IconName, IconEntry> = {
       <path d="M3 12h18m0 0l-8.5-8.5M21 12l-8.5 8.5" />
     </>
   )),
-  /* A U-turn laid on its side: the line runs right, loops back around, and returns
-     along the top with the head pointing the way it came. `arrow-right` on a RETURN
-     control pointed the operator forward, at the one control on the screen whose
-     whole job is retracing a wrong turn — and the upright U-turn that replaced it
-     read as a road sign, because a vertical loop is a direction you drive, not a
-     direction you go back in. Horizontal is what makes it a *return*: the axis is
-     the one the reader's own eye travels. */
+  // Horizontal on purpose: an upright U-turn reads as a road sign, not "return".
   "u-turn": g24(() => (
     <>
       <path d="M4.5 8H15q0 0 0 0s5 0 5 4.706C20 18 15 18 15 18H6.286" />
@@ -248,7 +254,7 @@ export const icons: Record<IconName, IconEntry> = {
       <path d="M3 5h18M3 12h18M3 19h18" />
     </>
   )),
-  // Three dots: zero-length strokes, which the round caps draw as points.
+  // Zero-length strokes, drawn as points by the round caps.
   more: () => <path d="M3.5 8h.01M8 8h.01M12.5 8h.01" />,
   warning: g24(() => (
     <>
@@ -299,14 +305,8 @@ export const icons: Record<IconName, IconEntry> = {
       </g>
     </>
   )),
-  /* A matched pair, and they only work as one — redraw both or neither.
-     Iconoir's stock version hangs the arrow over a bare floating dash, which at
-     our weight reads as an underline rather than a destination. These give it a
-     tray instead: a bracket with the house 0.6-unit corner (§7 — smoothed, not
-     rounded), the same idiom `file` and `archive` already use. The arrowhead is
-     narrowed from 7 units to 6.2 so it reads as a point rather than a wedge.
-     Mind the gap between shaft and tray: stroke is 2.25 units on this grid, so
-     anything under ~2.5 units of clearance closes up at 16px. */
+  // `download` and `upload` are a pair; redraw both or neither. Under ~2.5 units between
+  // shaft and tray, the gap closes up at 16px.
   download: g24(() => (
     <>
       <path d="M12 3.6v9.9m-3.1-3.1L12 13.5l3.1-3.1M4.5 16v4.4a.6.6 0 0 0 .6.6h13.8a.6.6 0 0 0 .6-.6V16" />
@@ -317,11 +317,7 @@ export const icons: Record<IconName, IconEntry> = {
       <path d="M12 13.5V3.6M8.9 6.7L12 3.6l3.1 3.1M4.5 16v4.4a.6.6 0 0 0 .6.6h13.8a.6.6 0 0 0 .6-.6V16" />
     </>
   )),
-  /* Attaching a file to a message is not uploading one. `upload` says "this
-     goes to the server"; here the operator is adding a document to what they
-     are about to say, and an arrow-into-a-tray reads as the former. Built on
-     `file`'s exact body so it is a member of that family rather than a new
-     shape, with `plus` in the page instead of the text rules. */
+  // Shares `file`'s body; distinct from `upload`, which means sending to the server.
   attach: g24(() => (
     <>
       <g>
@@ -331,10 +327,6 @@ export const icons: Record<IconName, IconEntry> = {
       </g>
     </>
   )),
-  /* A departure arrow, not a paper plane. The plane is the single most generic
-     mark in messaging UI — the thing this system is trying not to look like —
-     and its interior fold made it the busiest glyph in the set at 16px. The
-     diagonal says "off it goes" with three straight lines. */
   send: g24(() => (
     <>
       <path d="M6.5 17.5L17.5 6.5M10 6.5h7.5V14" />

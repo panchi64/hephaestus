@@ -149,6 +149,33 @@ describe("a run's end takes the backend's rows", () => {
   });
 });
 
+describe("catching up on a turn this client never heard of", () => {
+  test("leaves alone a message sent while the thread was being read", async () => {
+    const messages = [{ id: "u-1" }] as ChatMessage[];
+    const h = harness({
+      messages,
+      detail: (id) => {
+        messages.push({ id: "u-2" } as ChatMessage);
+        return detailFor(id);
+      },
+    });
+    await h.ops.reconcileStaleDecision({ onlyIfIdle: () => true });
+    expect(h.reseated).toEqual([]);
+  });
+
+  test("leaves alone a turn that began streaming meanwhile", async () => {
+    const h = harness();
+    await h.ops.reconcileStaleDecision({ onlyIfIdle: () => false });
+    expect(h.reseated).toEqual([]);
+  });
+
+  test("reseats an idle thread", async () => {
+    const h = harness();
+    await h.ops.reconcileStaleDecision({ onlyIfIdle: () => true });
+    expect(h.reseated).toEqual(["A"]);
+  });
+});
+
 describe("finding the run that is answering", () => {
   const withRun = (id: string, prompt: string | null) => (thread: string) =>
     ({

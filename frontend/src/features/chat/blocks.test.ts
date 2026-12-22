@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   WORK_LOG_MIN_RUN,
+  launchCount,
   layoutItemKey,
   liveToolGroupIds,
   groupBlocks,
@@ -371,6 +372,39 @@ describe("a blank passage does not segment the log", () => {
       "t",
     ]);
   });
+});
+
+test("a settled launch stays on screen in the log, since its row follows the agent", () => {
+  const launch = (id: string, agent?: string): AssistantBlock => ({
+    kind: "tool",
+    id,
+    tool: { id, name: "agents_spawn", args: "", status: "ok", agent },
+  });
+  expect(
+    rows([launch("a", "finder"), launch("refused"), text("t")], false),
+  ).toEqual(["a!", "refused"]);
+  const script: AssistantBlock = {
+    kind: "tool",
+    id: "s",
+    tool: {
+      id: "s",
+      name: "run_code",
+      args: "",
+      status: "ok",
+      children: [
+        {
+          id: "c",
+          name: "agents_spawn",
+          args: "",
+          status: "ok",
+          agent: "reader",
+        },
+      ],
+    },
+  };
+  expect(launchCount([launch("a", "finder"), launch("refused"), script])).toBe(
+    2,
+  );
 });
 
 describe("a lone run folds, but a View chip never does", () => {

@@ -1,11 +1,7 @@
 /**
- * A conversation's inbox as the client holds it: what waits for the model, in delivery
- * order, and whether the operator's Stop is holding all of it.
- *
- * Built from the `GET` read (on load, after a send, on run end and after a resume) and
- * the run's `message.*` / `inbox.waiting` events. Messages queued while no run is live
- * emit nothing, hence the read. Every transition is idempotent so a replay and a read
- * can overlap.
+ * A conversation's inbox as the client holds it, built from the `GET` read and run events.
+ * Messages queued with no live run emit nothing, hence the read; every transition is
+ * idempotent so a replay and a read can overlap.
  */
 
 import type { RunEvent } from "~/lib/stream";
@@ -15,13 +11,12 @@ export interface InboxItem {
   id: string;
   text: string;
   source: InboxSourceDTO;
-  /** The agent or sub-agent it came from, or for the operator's own the plugin that
-   *  posted it on their behalf. */
+  /** The sending agent, or the plugin that posted an operator message. */
   sender: string | null;
   held: boolean;
   /** Opens a turn of its own after the current one instead of joining it. */
   turn: boolean;
-  /** For a system item, which notice it is. */
+  /** Set for `system` items. */
   notice: string | null;
   queuedAt: string;
 }
@@ -60,18 +55,18 @@ export function inboxFromDto(dto: InboxDTO): InboxState {
   };
 }
 
-/** The operator's own, which is the only kind they can edit, hold or withdraw. */
+/** Only these can be edited, held or withdrawn. */
 export const isOperatorItem = (item: InboxItem): boolean =>
   item.source === "operator";
 
-/** What a waiting item is, in the words its row reads. The operator's own show their
- *  text instead, so this is only asked of the rest. */
-export function waitingLabel(item: InboxItem): string {
+/** A non-operator row's label. `sender` is the sending agent's full name, when known. */
+export function waitingLabel(item: InboxItem, sender?: string): string {
+  const from = sender ?? item.sender;
   switch (item.source) {
     case "subagent":
-      return `Report from ${item.sender ?? "a sub-agent"}`;
+      return `Report from ${from ?? "a sub-agent"}`;
     case "agent":
-      return `Message from ${item.sender ?? "an agent"}`;
+      return `Message from ${from ?? "an agent"}`;
     case "system": {
       const notice = (item.notice ?? "notice").replace(/[-_]+/g, " ");
       return notice.charAt(0).toUpperCase() + notice.slice(1);
@@ -81,8 +76,7 @@ export function waitingLabel(item: InboxItem): string {
   }
 }
 
-/** Why a waiting item is not on its way, or null when it is. Held is the item's own;
- *  the other two are the inbox's, and paused agents stop only what an agent sent. */
+/** Why a waiting item is not on its way, or null. Paused agents stop only agent items. */
 export function idleReason(state: InboxState, item: InboxItem): string | null {
   if (item.held) return "Held";
   if (state.waiting) return "Waiting for you";
@@ -90,8 +84,7 @@ export function idleReason(state: InboxState, item: InboxItem): string | null {
   return null;
 }
 
-/** Whether a turn for something queued is on its way: an item nothing holds back, which
- *  the backend starts a turn for once the thread is idle. */
+/** The backend starts a turn for an unheld item once the thread is idle. */
 export const deliveryDue = (state: InboxState): boolean =>
   state.items.some((item) => idleReason(state, item) === null);
 
@@ -129,7 +122,7 @@ export function holdItem(
   return patchItem(state, id, { held });
 }
 
-/** Fold one run event into the inbox; the state itself when the event is not about it. */
+/** Returns `state` itself for an unrelated event. */
 export function foldInboxEvent(state: InboxState, ev: RunEvent): InboxState {
   switch (ev.type) {
     case "message.queued":

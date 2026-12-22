@@ -18,6 +18,7 @@ import type {
 const KIND_ICON: Record<NotificationKind, IconName> = {
   approval_needed: "warning",
   run_failed: "close",
+  run_restore_failed: "close",
   save_failed: "warning",
   vm_down: "cpu",
   run_completed: "check",
@@ -29,6 +30,7 @@ const KIND_ICON: Record<NotificationKind, IconName> = {
 const KIND_TONE: Record<NotificationKind, string> = {
   approval_needed: "text-warn",
   run_failed: "text-alert",
+  run_restore_failed: "text-alert",
   save_failed: "text-alert",
   vm_down: "text-alert",
   run_completed: "text-dim",

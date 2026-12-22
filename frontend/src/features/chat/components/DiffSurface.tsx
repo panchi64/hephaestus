@@ -24,50 +24,19 @@ import {
 import { PaneToolbar } from "./PaneFrame";
 
 /**
- * What a worktree thread has changed, and the two ways it ends.
- *
- * This was a modal over a raw `<pre>`, opened from the header chip. Two things were
- * wrong with that. A patch is something you read *against* the conversation that
- * produced it — a dialog covers the very transcript you are checking it against — and
- * a unified diff rendered as preformatted text is the one thing in the product with a
- * purpose-built renderer sitting unused three files away.
- *
- * **MERGE is the operator's approval.** It is the only action in the product that
- * writes their own checkout, which is exactly why it is a button they press and not a
- * tool the agent can call: everything the agent does stays on a branch they can throw
- * away, and the one step off that branch is theirs. Moving the patch into a pane does
- * not move that decision — the buttons come with it.
- *
- * **The triage is the backend's ruling, rendered.** A fourteen-file diff read top to
- * bottom is fourteen files in git's order, which is alphabetical and therefore says
- * nothing about which of them can hurt. The backend now ships each file's category,
- * its risk band and a phrase saying why, already sorted — and this surface's whole
- * contract is to render that order and that verdict **verbatim**. It never sorts, never
- * re-bands, and never infers a category from a path. The one thing it derives is where
- * to draw a separator, and it derives that from two adjacent rows disagreeing about a
- * risk the server assigned — a rule about the list it was handed, not a second opinion
- * on its contents.
+ * A worktree thread's changes, merged or discarded here.
+ * Merge is the only action that writes the operator's checkout, so no agent tool can call it.
+ * File order, category and risk come from the backend verbatim: never sort or re-band.
  */
 
-/* Every map below is keyed by plain `string` and falls back, although the seam
- * types these three fields as closed unions. The union is the frontend's read of
- * a wire field, not a guarantee about it: a backend that grows an eighth category
- * would otherwise render a blank cell, and a blank cell beside a file the server
- * flagged is the worst possible failure for this surface. An unrecognized value
- * shows its own slug instead. */
-
-/** Ordered high → elevated → normal, which is the order the server sends rows
- *  in. `normal` names no band of its own — the run it heads is the residue, and
- *  captioning it "normal risk" spends a heading saying nothing. A risk the
- *  server grows later still gets one, so an unknown verdict stays visible. */
+// The maps fall back to the raw slug: a value the backend adds later must not render blank.
 const RISK_BAND: Record<string, { label: string; tone: TextTone }> = {
   high: { label: "High risk", tone: "alert" },
   elevated: { label: "Elevated risk", tone: "warn" },
   normal: { label: "The rest", tone: "dim" },
 };
 
-/** The word beside each row's marker. Never a tone on its own (§12): the status
- *  is spelled out, and the colour only reinforces it. */
+/** The status is spelled out; colour only reinforces it (design §12). */
 const STATUS_WORD: Record<string, { word: string; tone: TextTone }> = {
   added: { word: "ADD", tone: "nominal" },
   modified: { word: "MOD", tone: "default" },
@@ -78,7 +47,6 @@ const STATUS_WORD: Record<string, { word: string; tone: TextTone }> = {
   unmerged: { word: "CONF", tone: "warn" },
 };
 
-/** A status the server grows later still reads: its own slug, upper-cased. */
 function statusOf(status: string): { word: string; tone: TextTone } {
   return (
     STATUS_WORD[status] ?? {
@@ -88,8 +56,6 @@ function statusOf(status: string): { word: string; tone: TextTone } {
   );
 }
 
-/** Uppercased for the plate voice, with the server's own slug left legible —
- *  this is a machine label naming a class, not a phrase. */
 function bandOf(risk: string): { label: string; tone: TextTone } {
   return RISK_BAND[risk] ?? { label: `${risk} risk`, tone: "dim" };
 }
@@ -97,8 +63,7 @@ function bandOf(risk: string): { label: string; tone: TextTone } {
 function FileRow(props: {
   file: FileChange;
   patch: string;
-  /** Held by the list, keyed by path — a refetch rebuilds every row, and a row
-   *  that owned its own disclosure would snap shut on each one. */
+  /** Held by the list by path: a refetch rebuilds every row. */
   open: boolean;
   onToggle: () => void;
   fontStep?: number;
@@ -159,8 +124,6 @@ function FileRow(props: {
           />
         </div>
 
-        {/* A rename's old path is the half that answers "where did this go?",
-            and nothing else on the row carries it. */}
         <Show when={props.file.oldPath}>
           {(from) => (
             <Text
@@ -177,7 +140,6 @@ function FileRow(props: {
           <Text variant="plate" tone="dim" class="shrink-0">
             {props.file.category}
           </Text>
-          {/* The server's phrase, verbatim. */}
           <Text
             variant="micro"
             tone={deleted() ? "alert" : "dim"}
@@ -189,10 +151,7 @@ function FileRow(props: {
       </button>
 
       <Collapse open={open()}>
-        {/* A bounded peek, with its own scroller — the one place a diff nests
-            inside another scroll region, and capped precisely so it cannot
-            swallow the list it was opened from. A file too long to read here is
-            read in PATCH. */}
+        {/* Capped so a long diff can't swallow the list; PATCH shows it all. */}
         <div class="border-t border-line">
           <DiffView
             diff={props.patch}
@@ -208,11 +167,8 @@ function FileRow(props: {
   );
 }
 
-/** The risk-ranked list, in the order it arrived. A heading is drawn wherever
- *  the row's risk differs from the one above it — so the bands are exactly the
- *  server's runs, and a list that arrives in some other order would render as
- *  that order with more headings, never as a re-sort. */
-function FileList(props: {
+/** Rows in arrival order, with a heading wherever the risk changes. */
+export function FileList(props: {
   files: FileChange[];
   patch: string;
   fontStep?: number;
@@ -223,7 +179,6 @@ function FileList(props: {
     for (const f of props.files) runs.set(f.risk, (runs.get(f.risk) ?? 0) + 1);
     return props.files.map((file, i) => ({
       file,
-      /** First of its run, so it opens a band. */
       opens: i === 0 || props.files[i - 1].risk !== file.risk,
       count: runs.get(file.risk) ?? 0,
     }));
@@ -244,9 +199,7 @@ function FileList(props: {
         {(row) => (
           <>
             <Show when={row.opens}>
-              {/* Above the sticky bands an expanded diff brings with it — those
-                  stick inside their own row's scroller, and without this the
-                  later DOM order would paint them over the band. */}
+              {/* `z-30` keeps an expanded diff's sticky bands from painting over this. */}
               <div class="sticky top-0 z-30 flex items-baseline gap-2 border-y border-line bg-raised px-3 py-1">
                 <Text variant="plate" tone={bandOf(row.file.risk).tone}>
                   {bandOf(row.file.risk).label}
@@ -283,8 +236,7 @@ export function DiffSurface(props: {
 
   const stat = (b: BranchState): string => `+${b.insertions} −${b.deletions}`;
 
-  /** `files` is [] when there is no branch yet, and absent entirely from a
-   *  backend that predates it — either way there is no list to render. */
+  /** `files` is absent from older backends. */
   const files = (b: BranchState): FileChange[] => b.files ?? [];
 
   const merge = async (b: BranchState): Promise<void> => {
@@ -298,8 +250,7 @@ export function DiffSurface(props: {
     } catch (err) {
       toast.error(
         isApiError(err)
-          ? // A conflict is git's own message and the operator's to resolve —
-            // paraphrasing it would make it less actionable, not more.
+          ? // Git's conflict message verbatim: the operator resolves it.
             err.detail
           : "Unable to merge this branch.",
       );
@@ -357,11 +308,6 @@ export function DiffSurface(props: {
               )}
             </Show>
 
-            {/* Staleness, where the merge is pressed. `behind` is the number
-                that decides whether this patch still applies to the thing it
-                claims to change; a 0 says nothing and stays absent, so the
-                warn tone only ever appears on a branch that has actually
-                drifted. */}
             <Show when={b().behind}>
               {(behind) => (
                 <Text variant="micro" tone="warn" class="shrink-0">
@@ -378,9 +324,6 @@ export function DiffSurface(props: {
             </Show>
           </div>
 
-          {/* Which view of the change is a control over this pane, so it rides
-              the pane's header; the figures above stay with the body they
-              describe. */}
           <Show when={files(b()).length}>
             <PaneToolbar>
               <Segmented
@@ -415,8 +358,6 @@ export function DiffSurface(props: {
                 />
               }
             >
-              {/* Without per-file rows there is no list to show, so the patch
-                  is the only arm — which is also what an older backend gives. */}
               <Show
                 when={files(b()).length && tab() === "files"}
                 fallback={
@@ -438,8 +379,6 @@ export function DiffSurface(props: {
             </Show>
           </div>
 
-          {/* The two endings, at the bottom where a decision belongs — after the
-              thing being decided about, not above it. */}
           <div class="flex shrink-0 flex-wrap items-center gap-2 px-3 py-2">
             <Button
               onClick={() => void merge(b())}

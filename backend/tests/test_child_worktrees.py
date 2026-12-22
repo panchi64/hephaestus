@@ -3,6 +3,7 @@ or drops its work when it judges it ready. Against real git."""
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import override
 
@@ -25,6 +26,7 @@ from services.projects.repo import WorktreeError, WorktreeState, run_git, run_gi
 from services.projects.store import ProjectStore
 from services.projects.worktree import WorktreeManager
 from services.settings_store import SettingsStore
+from services.subagent_store import SubagentStore
 from services.subagents import (
     ChildWorktree,
     FiledReport,
@@ -324,6 +326,31 @@ async def test_a_blocked_child_names_how_to_settle_it(tmp_path: Path):
 
     assert raised.value.message.startswith("error[refused]: `fixer` is blocked on a question")
     assert "agents_stop" in raised.value.message
+
+
+@pytest.mark.parametrize(
+    ("settle", "outcome"), [(merge_child, "merged"), (discard_child, "discarded")]
+)
+async def test_what_became_of_the_worktree_is_recorded(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    settle: Callable[[RunContext[RunDeps], str], Awaitable[dict[str, object]]],
+    outcome: str,
+):
+    world = await _world(tmp_path)
+    _ = await world.cut(None)
+    records = SubagentStore(make_engine("sqlite:///:memory:"), Vault(tmp_path / "k.json"))
+    recorded: list[tuple[str, str]] = []
+
+    async def record(conversation_id: str, became: str) -> None:
+        recorded.append((conversation_id, became))
+
+    monkeypatch.setattr(records, "settle_worktree", record)
+    world.caps.add(records)
+
+    _ = await settle(world.ctx(), "fixer")
+
+    assert recorded == [("child", outcome)]
 
 
 async def test_discarding_drops_the_worktree_and_its_branch(tmp_path: Path):

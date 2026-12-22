@@ -21,7 +21,7 @@ Safety comes from the boundary, not from judging each act:
 A tool in `tools/` validates its arguments (Pydantic AI does this), reaches a capability through `RunContext.deps`, and shapes the result. The work lives in `services/`, where a route reaches the same capability directly.
 
 - **A failed call is never a success.** A tool returns data only when it succeeded, with no `ok` flag or per-verb boolean. Input the model can correct raises `ModelRetry`. A missing capability, a policy refusal or a domain failure raises `ToolFailed` built in `tools/failures.py` (`error[unavailable]`, `error[refused]` or a plain `error:`). An operator or level denial reads `error[denied]:` (`core/diagnostics.py:render_denial`), with the operator's words on their own line.
-- **Tools reach the run, not globals.** `RunDeps` (`tools/deps.py`) carries the `Run`, the owner, the thread's project, worktree and level, and the capability container. A slow tool emits `tool.progress` through `deps.run`.
+- **Tools reach the run, not globals.** `RunDeps` (`tools/deps.py`) carries the `Run`, the owner, the thread's project, worktree and level, and the capability container.
 
 Each tool's description is its manual: when to use it, its limits, what it refuses. The system prompt keeps principles; the how-to lives on the tool (`tools/describe.py` rewrites harness tools' descriptions, and our own tools carry theirs in their docstrings).
 
@@ -170,6 +170,10 @@ A call the level asks about is deferred by Pydantic AI before it runs. `agent/ga
 `agents_spawn` starts an agent on a self-contained task and returns at once; its report arrives as a wake, so a parent never blocks on its child. The roster in its description is built per run from built-ins, the project's agent files (`.claude/agents/`, `.agents/`) and the published agents. A spawned agent works in its parent's files by default; `worktree=true` gives it its own branch, which the parent merges with `agents_merge` or drops with `agents_discard`. Its model is, first match wins: the agent's pin, the model the spawner chose from the operator's choosable list, the `subagent` role, the spawner's own (`services/subagents/models.py`).
 
 A filed `subagent_report` ends the agent's turn: no model request follows it (`agent/turn.py`). Where a request still runs with a report already filed (a verifier re-attempt), it is offered the same tools, so its prefix and capability catalog don't change, and every call in it fails (`agent/code_mode.py`). A stopped agent reaches its parent as a stop, saying who or what stopped it, whether it filed a report first, and where a worktree agent's work was left (`harness/manifests/_subagent_wake.py`). Every report ends by naming the parent's agents still working, and `agents_list` marks a queued, running or blocked agent as one whose report will arrive, so there is nothing to poll.
+
+A delegation call names the agent it reached: `services/subagents/links.py` reads the handle off the call's own result, and `tool.completed` and a reloaded tool call carry it as `agent`. The model sees nothing extra, and transcripts written before the field existed have it too. `GET /conversations/{id}/subagents` says whom a blocked agent waits on (`waiting_on`: the operator's approval, the operator's answer, or its parent) and names the thread's newest run, which is how an open chat finds a turn a report woke. `GET /conversations/{id}/agent/changes` reads a worktree agent's diff, uncommitted work included, without touching its index.
+
+The operator can message a sub-agent from its own view. The agent keeps its model, level and tools, and its parent is told nothing of the exchange, only what the agent then reports.
 
 A turn that changes nothing the parent was told ends without a report:
 

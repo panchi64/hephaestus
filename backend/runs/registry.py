@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from contextlib import suppress
 from enum import Enum
 from functools import partial
@@ -309,14 +309,20 @@ class RunRegistry:
         How a reloading client finds the run to replay: a streaming answer isn't persisted
         until it finishes (its prompt is).
         """
-        candidates = [
+        live = (r for r in self._runs_of(conversation_id, owner_id) if not r.is_terminal)
+        return max(live, key=lambda r: r.created_at, default=None)
+
+    def latest_run_for(self, conversation_id: str, owner_id: str) -> Run | None:
+        """The most recent run on ``conversation_id``, live or ended, that is still held."""
+        runs = self._runs_of(conversation_id, owner_id)
+        return max(runs, key=lambda r: r.created_at, default=None)
+
+    def _runs_of(self, conversation_id: str, owner_id: str) -> Iterator[Run]:
+        return (
             r
             for r in self._runs.values()
-            if r.owner_id == owner_id and r.conversation_id == conversation_id and not r.is_terminal
-        ]
-        if not candidates:
-            return None
-        return max(candidates, key=lambda r: r.created_at)
+            if r.owner_id == owner_id and r.conversation_id == conversation_id
+        )
 
     def busy(self, owner_id: str) -> bool:
         """Whether any of the owner's runs is live or about to start."""

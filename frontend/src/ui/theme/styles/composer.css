@@ -1,18 +1,11 @@
-/* ==========================================================================
-   THE COMPOSER (§10.12) — one ruled unit, square, no shadow: a plate row
-   saying what the thread is doing, the field, the attachment chips, and a
-   receded strip of cells (`StatusBar variant="recede"`) carrying the pickers,
-   the context bar and Send.
-   ========================================================================== */
+/* The composer (design §10.12). */
 .heph-composer {
   position: relative;
   display: flex;
   flex-direction: column;
   border: var(--line-w) solid var(--line-strong);
 }
-/* The plate: mono, uppercase, dim, a 7px square glyph at its head. While a run
-   streams it turns info and the square blinks — state said in the plate, not
-   by light around the frame. */
+/* Run state is said in the plate, not by light around the frame. */
 .heph-composer-plate {
   display: flex;
   align-items: center;
@@ -60,10 +53,8 @@
   background: var(--accent-queue);
   animation: none;
 }
-/* The echo of the action tier (§10.18): while the thread waits on the
-   operator the plate is replaced by a solid strip in the ask's tone (`--action`,
-   from action-tier.css) with the tier's own blinking square, and its Jump takes
-   the operator to the ask. */
+/* Replaces the plate while the thread waits on the operator (design §10.18);
+   `--action` comes from action-tier.css. */
 .heph-composer-wait {
   display: flex;
   align-items: center;
@@ -89,9 +80,7 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-/* Send, outlined rather than a white slab under the words: dim while there is
-   nothing to send, bright once there is, filled only under the pointer. Stop is
-   the same key in the alert tone, its square in front. */
+/* Outlined, filled only on hover, so it doesn't outshine the words above. */
 .heph-send {
   display: inline-flex;
   align-items: center;
@@ -141,8 +130,6 @@
   outline-offset: -2px;
   box-shadow: none;
 }
-/* The drop target: the console's own vocabulary — a ruled frame and a plate —
-   rather than a dashed tinted zone. */
 .heph-composer-drop {
   position: absolute;
   inset: 0;
@@ -154,19 +141,8 @@
   background: color-mix(in srgb, var(--surface) 88%, transparent);
 }
 
-/* --- Composer tokens ----------------------------------------------------
-   A `/command` or `@file` in the field is a sigil cell welded to a raised name
-   cell. A command's sigil is solid inverse inside a bright outline; a file's is
-   outlined, its directory dim and its basename bright. No accent is spent.
-
-   **Nothing here may change a glyph's position, or reach past its advance.**
-   The token is painted on the layer *behind* a transparent textarea, and any
-   padding, border or margin would push the colours off the words the caret is
-   moving through. So the box is drawn entirely with fills and inset shadows,
-   which occupy no layout and stay inside the glyphs' own cells: the sigil
-   draws its top, bottom and left edges, the name its top, bottom and right,
-   and the two meet at the glyph boundary — that is the weld. Inline
-   `box-decoration-break: clone` keeps the edges whole when a long path wraps. */
+/* `/command` and `@file` tokens paint behind a transparent textarea, so nothing here may
+   move a glyph: only fills and inset shadows, never padding, border or margin. */
 .heph-tok {
   --tok-line: var(--line-strong);
 }
@@ -203,13 +179,14 @@
   color: var(--text-dim);
 }
 
-/* --- The receded strip ---------------------------------------------------
-   `StatusBar variant="recede"`: a sunken fill, a hairline, no cell dividers,
-   dim mono at a 28px row — so the words being written stay the brightest thing
-   in the unit. It comes up to normal contrast only while the pointer or focus
-   is in it. The rail's command strip and footer are the same strip. */
+/* `StatusBar variant="recede"`, shared with the rail: dim until hovered or focused, so the
+   words being written stay brightest. */
 .heph-status-recede {
   background: var(--surface-sunken);
+}
+/* Send stretches to the strip, so a strip holding nothing else still needs the row. */
+.heph-composer .heph-status-recede {
+  min-height: calc(var(--space-1) * 7);
 }
 .heph-status-recede .heph-status-cell {
   height: calc(var(--space-1) * 7);

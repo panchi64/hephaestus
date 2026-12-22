@@ -3,7 +3,7 @@
 The frozen v1 typed event union. Framing: SSE, each frame's ``id:`` is the
 per-run monotonic ``seq`` and ``data:`` is the flat JSON envelope
 ``{type, seq, ts, ...payload}``. Naming is ``entity.event``, dot.lowercase —
-past-tense verbs for things that happened, ``delta``/``progress`` for streams.
+past-tense verbs for things that happened, ``delta`` for streams.
 
 Producers build a typed body (e.g. ``AnswerDelta(text=...)``); the Run stamps
 ``seq``/``ts`` at emit time and wraps it in an :class:`Event`.
@@ -89,7 +89,6 @@ from .tools import (
     ToolFailed,
     ToolImage,
     ToolPreparing,
-    ToolProgress,
     ToolStarted,
 )
 from .union import (
@@ -159,7 +158,6 @@ __all__ = [
     "ToolFailed",
     "ToolImage",
     "ToolPreparing",
-    "ToolProgress",
     "ToolStarted",
     "ViewLive",
     "ViewLiveStopped",

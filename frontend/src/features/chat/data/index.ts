@@ -87,13 +87,17 @@ export {
 } from "./changes";
 
 export {
+  fetchAgentChanges,
   fetchOwnCallsign,
   fetchSubagents,
   isLive,
   modelText,
   openSubagentThread,
   stopSubagent,
-  designationText,
+  subagentName,
+  subagentShortName,
+  type ReportFindings,
+  type ReportSource,
   type Subagent,
   type SubagentModelSource,
   type SubagentsRead,

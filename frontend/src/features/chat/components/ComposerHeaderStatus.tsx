@@ -4,6 +4,7 @@ import { MetClock, type ActionTone, type Status } from "~/ui";
 import type { ChatActivity, ChatOutcome } from "../model";
 import type { RunClock, RunQueue } from "../stream/fold";
 import { resolveRunState, runStateSpec } from "../runState";
+import { activityLabel, type RosterCounts } from "../subagentRoster";
 
 export interface ComposerHeaderStatusProps {
   /** The thread's name, or null for one not yet created. */
@@ -24,6 +25,10 @@ export interface ComposerHeaderStatusProps {
   awaitingKind: () => ActionTone | undefined;
   /** How this thread's last terminal run ended, when the backend still remembers. */
   lastOutcome: () => ChatOutcome | undefined;
+  /** The thread's live sub-agents, which go on after its own turn has ended. */
+  agents: () => RosterCounts;
+  /** Show them. */
+  onAgents: () => void;
 }
 
 /* One Status → text colour, as the plate's pieces carry their own tone. The plate is
@@ -49,8 +54,9 @@ const STATUS_CLASS: Record<Status, string> = {
  * - A run waiting in line for its model endpoint: `waiting for <endpoint> · #<place>`,
  *   until `run.started` ends the wait.
  * - The live run: `Streaming` (or `Folding` for a hand-started fold, which is a run of
- *   its own) and the step it is on, once the stream has reported one. The plate turns
- *   info with a blinking square around it; the clock is the plate's aside.
+ *   its own), the step it is on once the stream has reported one, and its sub-agents.
+ * - Sub-agents still at it after the turn has ended, so the thread never reads `ready`
+ *   while work goes on in it.
  * - The resolved run state from the same `runState.ts` table the rail reads — except
  *   `done`, which is the ordinary ending and says nothing `ready` does not. So a
  *   failed, blocked or cancelled run, and one the backend reports live that this room
@@ -66,9 +72,22 @@ export function ComposerHeaderStatus(
       : undefined;
   });
   const name = () => props.title() ?? "New thread";
+  const agents = createMemo(() => activityLabel(props.agents()));
+  const agentsButton = (): JSX.Element => (
+    <button
+      type="button"
+      class={[
+        "uppercase hover:text-bright",
+        props.agents().asking > 0 ? "text-warn" : "",
+      ]}
+      onClick={() => props.onAgents()}
+    >
+      {agents()}
+    </button>
+  );
 
   return (
-    <Switch fallback={`${name()} · ready`}>
+    <Switch fallback={<Named name={name()}>ready</Named>}>
       <Match when={props.detached()}>
         <span class="text-alert">Disconnected</span>
       </Match>
@@ -82,16 +101,29 @@ export function ComposerHeaderStatus(
         <Show when={props.runClock()?.step}>
           {(step) => <>{` · step ${step()}`}</>}
         </Show>
+        <Show when={agents()}> · {agentsButton()}</Show>
+      </Match>
+      <Match when={agents()}>
+        <Named name={name()}>{agentsButton()}</Named>
       </Match>
       <Match when={atRest()}>
         {(s) => (
-          <>
-            {name()} ·{" "}
+          <Named name={name()}>
             <span class={STATUS_CLASS[s().status]}>{s().readout}</span>
-          </>
+          </Named>
         )}
       </Match>
     </Switch>
+  );
+}
+
+/** The thread's name, then how it stands. The name is what gives way on a narrow plate. */
+function Named(props: { name: string; children: JSX.Element }): JSX.Element {
+  return (
+    <span class="flex min-w-0">
+      <span class="min-w-0 truncate">{props.name}</span>
+      <span class="shrink-0 whitespace-pre"> · {props.children}</span>
+    </span>
   );
 }
 

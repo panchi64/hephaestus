@@ -1,0 +1,32 @@
+import type { Subagent } from "../data/subagents";
+
+/** A working sub-agent of the thread `root`, for tests. */
+export const agent = (id: string, over: Partial<Subagent> = {}): Subagent => ({
+  id,
+  conversationId: `c-${id}`,
+  runId: `r-${id}`,
+  handle: id,
+  callsign: "",
+  agentClass: "",
+  name: "explorer",
+  task: "",
+  tasks: [],
+  status: "running",
+  waitingOn: null,
+  summary: null,
+  findings: null,
+  earlierReports: [],
+  error: null,
+  branch: null,
+  branchState: null,
+  contextUsed: null,
+  contextWindow: null,
+  model: "",
+  modelSource: "",
+  startedAt: "2026-10-16T10:00:00Z",
+  endedAt: null,
+  parentConversationId: "root",
+  depth: 1,
+  opened: false,
+  ...over,
+});

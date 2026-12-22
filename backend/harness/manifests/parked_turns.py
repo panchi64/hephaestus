@@ -18,6 +18,7 @@ from agent.parked_codec import decode_park, encode_park
 from agent.parking import ParkedTurn, announcements
 from agent.recompose import ParkedFacts, Recomposed, register_recompose
 from harness.manifest import FeatureManifest, FeatureRuntime, HarnessContext
+from models.notification import NotificationKind
 from routes.chat.submit import recompose_chat
 from runs import ParkedJournal, Run, RunRegistry, RunStream
 from services.conversations import ConversationStore
@@ -175,7 +176,7 @@ async def _restore(
             runs.end_unrestorable(run, reason)
             _ = await notifications.notify(
                 run.owner_id,
-                "run_restore_failed",
+                NotificationKind.RUN_RESTORE_FAILED,
                 "A run could not be restored",
                 body=reason,
                 conversation_id=run.conversation_id,

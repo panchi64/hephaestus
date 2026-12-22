@@ -47,6 +47,24 @@ def _inbox() -> tuple[ConversationInbox, list[EventBody]]:
     return ConversationInbox(OPERATOR_ID, "c1", sink=events.append), events
 
 
+def test_a_delivery_carries_its_row_and_says_when_a_turn_opened_on_it():
+    inbox, events = _inbox()
+    lead = inbox.enqueue("It is done.", source="subagent", sender="fixer")
+    _ = inbox.enqueue("Three tasks are open.", source="system", notice="open-tasks")
+
+    inbox.take(lead)
+    _ = inbox.drain()
+
+    opening, joining = [e for e in events if isinstance(e, MessageInjected)]
+    assert (opening.text, opening.sender, opening.opens_turn) == ("It is done.", "fixer", True)
+    assert (joining.text, joining.notice, joining.opens_turn) == (
+        "Three tasks are open.",
+        "open-tasks",
+        False,
+    )
+    assert joining.queued_at is not None
+
+
 def test_a_plugins_post_waits_as_the_operators_but_reads_as_the_plugins():
     inbox, _events = _inbox()
     typed = inbox.enqueue("my own words")

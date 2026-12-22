@@ -15,6 +15,20 @@ function plainLine(line: string): string {
     .trim();
 }
 
+/** `report_heading` in `backend/services/subagents/report.py`: who reports, then how it
+ *  ended. */
+const REPORT_HEADING = /^`[^`\n]+`(?: \([^\n]*\))?: ([^\n]+)\.(?:\n|$)/;
+
+/** A report's preview without the name its row already carries. How it ended leads, unless
+ *  it simply finished. */
+export function reportPreview(report: string): string {
+  const status = REPORT_HEADING.exec(report)?.[1];
+  const body = markdownPreview(report.replace(REPORT_HEADING, ""));
+  return [status === "done" ? undefined : status, body]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 /** The first line of a markdown text with its syntax stripped, as a one-row preview. */
 export function markdownPreview(markdown: string): string | undefined {
   const line = markdown

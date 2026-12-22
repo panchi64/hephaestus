@@ -23,45 +23,25 @@ import { PLAN_SUBMIT_TOOL } from "../stream/approvals";
 import { AutoReason, CautionsAndGrant } from "./ApprovalCautions";
 import { createGrantToggle } from "./ConversationGrantToggle";
 
-/** Caps the opened call's height; `formatArgs` doesn't truncate, so a whole file's contents
- *  would push the buttons off the dock. Same cap as `ToolCallCard`'s argument block. */
+/** `formatArgs` doesn't truncate, so a whole file would push the buttons off the dock. */
 const ARGS_MAX_HEIGHT = "max-h-40";
 
 /**
- * The operator's decision point for sensitive actions the agent paused on.
- *
- * Reports decisions upward rather than submitting: a park may also hold questions and the
- * run resumes on one body covering all of it. `ParkDock` owns the submit; this owns the
- * approve/deny state and the grant opt-in.
- *
- * Each approval offers an opt-in (off by default) "allow for the rest of this
- * conversation" grant; the backend derives its scope from the parked call.
- *
- * The call itself sits behind a toggle: a plan's whole document must not be the
- * headline, yet a command the operator cannot see is a decision they cannot make.
- *
- * A submitted plan is a branch, not a component: same park and resume, differing only in
- * presentation (toggle content, no standing grant, "revise" on offer), all read off the
- * call's tool name.
+ * Approve or deny parked calls. Reports upward: `ParkDock` submits one body for the whole
+ * park. The conversation grant is off by default and the backend derives its scope. A
+ * submitted plan differs only in presentation, keyed off the tool name.
  */
 export function ApprovalPanel(props: {
   approvals: Approval[];
-  /** Collected upward on every change; complete only once every call is decided.
-   *  A `revise` decision arrives with no message: the note is composed in the dock's
-   *  composer and attached on send. */
+  /** A `revise` decision carries no message; the dock attaches the note on send. */
   onChange: (decisions: ApprovalDecision[], allDecided: boolean) => void;
-  /** Opens the Plan panel, offered beside a submitted plan. Omit where there is no
-   *  panel (a compare pane has no viewport) and the button is hidden. */
+  /** Omit where there is no viewport to hold the Plan panel. */
   onReadPlan?: () => void;
-  /** The frame already names the one call it holds (the dock band reads
-   *  `Approval needed · <tool>`), so the card does not repeat it. */
+  /** The surrounding frame already names the single call. */
   named?: boolean;
-  /** Set when this panel holds everything a submit would send and exactly one call: a
-   *  verdict settles it on the spot, with the grant tick as it stood. Not called for a
-   *  request for changes, which still needs its note. */
+  /** For a lone call: a verdict settles at once. Not called for a request for changes. */
   onSettle?: (decisions: ApprovalDecision[]) => void | Promise<void>;
-  /** Bind Y / N to Approve / Deny while the lone call is unanswered. Off where a second
-   *  panel may be on screen (a sub-agent's); one key cannot answer two. */
+  /** Bind Y / N. Off where a second panel may be on screen; one key can't answer two. */
   keys?: boolean;
 }): JSX.Element {
   const [answers, setAnswers] = createSignal<Record<string, Answer>>({});
@@ -118,7 +98,6 @@ export function ApprovalPanel(props: {
     ];
   });
 
-  /** The title is the one line of a plan that belongs on the card; the Plan panel renders the body. */
   const planTitle = (approval: Approval): string =>
     typeof approval.args.title === "string" ? approval.args.title : "Untitled";
   const planSteps = (approval: Approval): number =>
@@ -138,7 +117,6 @@ export function ApprovalPanel(props: {
               : { tone: "alert", label: "Denied" };
           };
           return (
-            // The approval pads its own body; the frame imposes none.
             <Stack gap={3} class="px-3 py-3">
               <Show when={!props.named || verdict()}>
                 <Row gap={2} align="center" class="flex-wrap">
@@ -163,14 +141,11 @@ export function ApprovalPanel(props: {
                 </Row>
               </Show>
 
-              {/* A plan is a document: the card names it and points at its panel. */}
               <Show
                 when={isPlan(approval)}
                 fallback={
-                  /* The backend's one-line summary stands in where the tool has no
-                     `explanation` argument (most tools), or a `shell_run_command` card would
-                     say nothing about what it runs. Safe because `summarize_call` elides at
-                     the source, and a plan never reaches this branch. */
+                  /* Most tools have no `explanation`; the summary is safe to show because
+                     `summarize_call` elides at the source. */
                   <Show when={approval.explanation || approval.summary}>
                     {(line) => (
                       <Text variant="body" tone="bright">
@@ -193,7 +168,7 @@ export function ApprovalPanel(props: {
                     <Button
                       variant="ghost"
                       size="sm"
-                      leading="note"
+                      leading="route"
                       onClick={() => props.onReadPlan?.()}
                     >
                       Read the plan
@@ -204,8 +179,7 @@ export function ApprovalPanel(props: {
 
               <AutoReason reason={approval.autoReason} />
 
-              {/* `formatArgs`, not `approval.summary`: the summary is elided to fit a
-                  notification, and "Show call" must show the call as made. */}
+              {/* Not `approval.summary`, which is elided: show the call as made. */}
               <Show when={Object.keys(approval.args).length > 0}>
                 <Disclosure label="Show call">
                   <div
@@ -226,7 +200,7 @@ export function ApprovalPanel(props: {
                 </Disclosure>
               </Show>
 
-              {/* A plan is answered once; there is no recurring act for a grant to cover. */}
+              {/* A plan is answered once, so there is nothing to grant. */}
               <CautionsAndGrant
                 cautions={approval}
                 grantable={!isPlan(approval)}
@@ -238,8 +212,7 @@ export function ApprovalPanel(props: {
                 }}
               />
 
-              {/* The filled cell is the verdict given (Approve until one is). "Request
-                  changes" is offered only for a plan, a draft; a refused command is refused. */}
+              {/* The filled cell is the verdict given, Approve until then. */}
               <ActionButtons
                 buttons={[
                   {

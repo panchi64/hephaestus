@@ -5,7 +5,11 @@ import { IS_MAC, SEND_CHORD } from "./sendChord";
 
 /** A commit key's chord, quieter than its label. Hidden from assistive tech, which gets `aria-keyshortcuts`. */
 function KeyHint(props: { children: string }): JSX.Element {
-  return <kbd aria-hidden="true">{props.children}</kbd>;
+  return (
+    <kbd aria-hidden="true" class="@max-composer-tight/composer:hidden">
+      {props.children}
+    </kbd>
+  );
 }
 
 export interface ComposerActionsProps {
@@ -115,8 +119,14 @@ export function ComposerActions(props: ComposerActionsProps): JSX.Element {
         onClick={() => props.onStop()}
       >
         <span class="heph-send-sq" aria-hidden="true" />
-        {props.hasDraft && props.streaming ? "Stop & correct" : "Stop"}
-        <Show when={props.streaming}>
+        <Show
+          when={props.streaming}
+          fallback={
+            // The square alone where the strip is narrowest; the word stays for a reader.
+            <span class="@max-composer-narrow/composer:sr-only">Stop</span>
+          }
+        >
+          {props.hasDraft ? "Stop & correct" : "Stop"}
           <KeyHint>esc</KeyHint>
         </Show>
       </button>

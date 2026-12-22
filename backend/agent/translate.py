@@ -1,15 +1,4 @@
-"""Translate Pydantic AI's native run into our event protocol.
-
-The run is driven via ``agent.iter()`` and each graph node becomes domain events:
-
-- a ``ModelRequestNode`` is one step (step.started/completed around it);
-- text parts → ``answer.delta``, thinking parts → ``thinking.delta``;
-- a ``CallToolsNode`` → ``tool.started`` / ``tool.completed`` / ``tool.failed`` with full
-  args and results inline;
-- a tool call's streaming arguments → throttled ``tool.preparing`` frames.
-
-Step boundaries, citations and run metrics are ours; the library doesn't know them.
-"""
+"""Translate Pydantic AI's native run into our event protocol."""
 
 from __future__ import annotations
 
@@ -55,6 +44,7 @@ from runs import (
     ToolStarted,
 )
 from services.conversation_view import file_diff, tool_images
+from services.subagents.links import agent_of
 from tools.emit import RunEventEmitted
 from tools.narration import strip_narration
 
@@ -67,8 +57,7 @@ from .emit import (
 )
 from .meta import LoopBreaker
 
-#: Snippet length on the wire. A citation is a pointer for recognising the source; the full
-#: passage is already in the adjacent tool result, so a generous cap would pay twice.
+#: Kept short: the full passage is already in the adjacent tool result.
 SNIPPET_MAX_CHARS = 400
 
 PREPARING_STEP_CHARS = 256
@@ -86,19 +75,9 @@ def _clip(text: str | None) -> str | None:
 def citations_from_tool_result(
     content: object, *, at: datetime | None = None
 ) -> list[CitationAdded]:
-    """Sources a completed tool call surfaced, in the order the result gave them.
+    """Sources a :class:`~core.citations.Citable` result surfaced; folding is the consumer's.
 
-    A result declares its sources by implementing :class:`~core.citations.Citable`; anything
-    else yields none (additive, never load-bearing). Asking the result rather than matching
-    tool names keeps this translator ignorant of which features cite, so a new citable tool
-    surfaces without importing its service types.
-
-    Folding and Sources-row numbering belong to the consumer (repeat sightings fold by
-    ``key`` keeping the highest ``engagement``; rows number by position), so this neither
-    folds nor indexes.
-
-    ``retrieved_at`` is stamped here for producers that set none: the result arrives within
-    milliseconds of the read. ``at`` lets tests pin the stamp.
+    ``retrieved_at`` defaults to now, and ``at`` lets tests pin it.
     """
     if not isinstance(content, Citable):
         return []
@@ -121,12 +100,7 @@ def citations_from_tool_result(
 
 
 def on_chassis_event(event: object, run: Run) -> bool:
-    """Land an event a tool or capability emitted, and say whether it was ours.
-
-    Both node streams call this first: a tool emits while its call runs
-    (``CallToolsNode``), a capability hook while its request goes out
-    (``ModelRequestNode``). Everything else falls through to the handlers below.
-    """
+    """Land an event a tool or capability emitted, and say whether it was ours."""
     if isinstance(event, RunEventEmitted | ChassisEvent):
         _ = run.emit(event.body)
         return True
@@ -166,7 +140,7 @@ def on_chassis_event(event: object, run: Run) -> bool:
 
 
 def _started_frame(part: ToolCallPart, *, parent: str | None = None) -> ToolStarted:
-    """The ``tool.started`` frame for one call — a direct one, or one a script made."""
+    """The ``tool.started`` frame for a direct call or a script's."""
     return ToolStarted(
         tool_call_id=part.tool_call_id,
         name=part.tool_name,
@@ -185,13 +159,8 @@ def _emit_result(
     parent: str | None = None,
     diff: str | None = None,
 ) -> None:
-    """``tool.completed`` for a call that returned, then the sources it surfaced.
-
-    Shared by direct calls and `run_code` script calls, so both cite pages alike.
-    ``user_content`` is what the tool handed back for the model rather than as its result
-    (pixels, today); it rides the frame beside the call id so the warm render pairs image to
-    call exactly, while the cold projection recovers the pairing positionally
-    (``_attach_tool_images``)."""
+    """``tool.completed`` then its sources. ``user_content`` (pixels) rides the same frame
+    so images pair with calls; the cold projection pairs them by position."""
     result = jsonable(content)
     _ = run.emit(
         ToolCompleted(
@@ -205,6 +174,7 @@ def _emit_result(
             ],
             parent_tool_call_id=parent,
             diff=diff,
+            agent=agent_of(name, result),
         )
     )
     for citation in citations_from_tool_result(content):
@@ -275,14 +245,8 @@ def _on_tool_call_delta(run: Run, index: int, delta: ToolCallPartDelta) -> None:
 
 
 def _on_model_event(event: object, run: Run, mark_first_token: Callable[[], None]) -> None:
-    """``mark_first_token`` is called for the first output of any kind and counts once
-    (``TurnTimer.model_request``).
-
-    Reasoning counts because on a thinking model it arrives first, and timing to the first
-    answer token would bill the whole thinking pass as latency. Tool calls count too: a
-    response that only calls a tool has finished prefill, and without a mark its whole
-    duration would land in the generating side of the throughput calculation, understating
-    the decode rate of tool-heavy threads. The mark is driven by any event arriving."""
+    """``mark_first_token`` fires on any output, reasoning and tool calls included, or
+    latency and decode-rate figures would be skewed. It counts once."""
     if isinstance(event, PartStartEvent | PartDeltaEvent):
         mark_first_token()
     if isinstance(event, PartStartEvent):
@@ -313,13 +277,8 @@ def on_tool_event(
             return
         if announced is not None:
             announced.add(part.tool_call_id)
-        # No-progress guard, after the dedupe above so a re-fired deferred call isn't counted
-        # twice (which would halve the threshold for grant-approved tools, whose hops share
-        # one LoopBreaker).
-        #
-        # Shown the call without its narration: that prose is reworded each time, so keeping
-        # it in the signature would make every repeat look novel and disable the guard. The
-        # frame below carries the narration for the operator.
+        # After the dedupe, so a re-fired deferred call isn't counted twice. Narration is
+        # stripped: reworded each time, it would make every repeat look novel.
         if loop_breaker is not None:
             loop_breaker.check(
                 part.tool_name, strip_narration(part.args_as_dict()), part.tool_call_id
@@ -328,9 +287,7 @@ def on_tool_event(
     elif isinstance(event, FunctionToolResultEvent):
         part = event.part
         if loop_breaker is not None:
-            # A repeated call loops only while its answer stops changing, so progress is
-            # unknown until this event. A failure is an answer too: the same error three
-            # times is a loop, and one of the commonest.
+            # A repeat is a loop only if its result, errors included, stops changing.
             loop_breaker.observe(part.tool_call_id, part.content)
         if part.outcome in ERROR_OUTCOMES or part.outcome == "denied":
             error = part.model_response_str(wrap_if_error=False)
@@ -367,18 +324,10 @@ async def stream_agent_run[DepsT](
 ) -> None:
     """Iterate the AgentRun's graph nodes, emitting our events as they happen.
 
-    ``announced`` (tool_call_ids already surfaced as ``tool.started``) is threaded across a
-    turn-chain so an approval-deferred call is announced once though its event re-fires on
-    resume. ``loop_breaker`` raises :class:`LoopDetected` to abort a no-progress turn.
-    ``on_step`` receives the accumulated history after each model response (the engine
-    emits a live context/usage frame from it). ``on_request_node`` receives each
-    ``ModelRequestNode`` before it streams, while ``node.request.parts`` can still be
-    amended (the engine injects mid-run operator messages). ``first_event_bounded`` says
-    the agent's requests carry ``first_event_timeout``, so the silent wait before a first
-    part is kept from the inactivity watchdog.
-
-    Wall-clock is collected into ``run.timer`` here, the only place seeing both node
-    boundaries; the run owns it so a turn split by approvals accumulates one total.
+    ``announced`` spans a turn-chain so a deferred call is announced once. ``loop_breaker``
+    raises :class:`LoopDetected`. ``on_step`` gets the history after each response.
+    ``on_request_node`` runs before a request streams, while its parts can be amended.
+    ``first_event_bounded`` means requests carry ``first_event_timeout``.
     """
     step = 0
     timer = run.timer
@@ -389,9 +338,8 @@ async def stream_agent_run[DepsT](
             step += 1
             _settle_step(run)
             _ = run.emit(StepStarted(index=step))
-            # Until the first part streams the server is reading the prompt, minutes on a
-            # cold local model. Held open only when the request has its own first-event
-            # bound, so a server that never answers is still stopped.
+            # A cold local model reads the prompt for minutes. Keep the watchdog off only if
+            # the request has its own first-event bound to stop a dead server.
             waiting = AsyncExitStack()
             if first_event_bounded:
                 await waiting.enter_async_context(run.keepalive())
@@ -408,9 +356,7 @@ async def stream_agent_run[DepsT](
                 await waiting.aclose()
             _settle_step(run)
             _ = run.emit(StepCompleted(index=step))
-            # The request's overhead and the brief's contributors arrive as capability events
-            # at the head of the stream (`agent/overhead.py`, `agent/injections.py`, from
-            # `before_model_request`); `on_chassis_event` has landed them by here.
+            # `on_step` needs the overhead events that `on_chassis_event` has landed by now.
             if on_step is not None:
                 on_step(agent_run.ctx.state.message_history)
         elif Agent.is_call_tools_node(node):
@@ -420,4 +366,3 @@ async def stream_agent_run[DepsT](
                     async for event in stream:
                         if not on_chassis_event(event, run):
                             on_tool_event(event, run, announced, loop_breaker)
-        # UserPromptNode / End nodes have nothing to stream.

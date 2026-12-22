@@ -1,7 +1,9 @@
 import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Collapse, Markdown, Text } from "~/ui";
-import { markdownPreview } from "../markdownPreview";
+import { Button, Collapse, Markdown, Text } from "~/ui";
+import { useAgentDirectory } from "../agentDirectory";
+import { subagentName } from "../data";
+import { reportPreview } from "../markdownPreview";
 import type { ChatMessage } from "../model";
 import {
   ProcessRow,
@@ -11,24 +13,18 @@ import {
 } from "./ProcessRow";
 
 /**
- * A report or message from another agent, where the thread received it.
- *
- * It arrives as a request message, but it isn't the operator's words, so it is neither a
- * bubble nor full prose: one inbound row in the work log's schematic voice, the mirror of
- * the outbound `agents_message` call, resting closed with the text one click away. No
- * actions: edit, fork and retry act on what the operator said, and the sender may already
- * have ended.
+ * A report or message from another agent, where the thread received it: one inbound row,
+ * the mirror of the outbound launch and message rows, with the text one click away. It has
+ * none of a turn's actions, since those act on what the operator said.
  */
-export function SubagentReport(props: {
-  message: ChatMessage;
-  /** The sending agent's callsign, when the thread's sub-agent list knows it. */
-  callsign?: string;
-}): JSX.Element {
+export function SubagentReport(props: { message: ChatMessage }): JSX.Element {
   const { open, toggle } = createAdoptedOpen({});
-  const plate = (): string => {
-    const { author, reporter } = props.message;
-    if (author) return `Message · ${props.callsign || author}`;
-    return `Report · ${props.callsign || reporter || "sub-agent"}`;
+  const directory = useAgentDirectory();
+  const handle = () => props.message.author ?? props.message.reporter;
+  const agent = () => directory?.find(handle());
+  const name = (): string => {
+    const who = agent();
+    return who ? subagentName(who) : (handle() ?? "sub-agent");
   };
   return (
     <div class="my-1 w-full">
@@ -37,11 +33,34 @@ export function SubagentReport(props: {
         <ProcessRow
           open={open()}
           onToggle={toggle}
-          icon="users"
+          icon="agents"
           frame="in"
-          label={plate()}
+          label={props.message.author ? "Message" : "Report"}
+          class="hover:bg-raised"
+          trailing={
+            <Show when={agent()}>
+              {(who) => (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label={`Open ${subagentName(who())}`}
+                  onClick={() => directory?.open(who())}
+                >
+                  Open agent
+                </Button>
+              )}
+            </Show>
+          }
         >
-          <Show when={markdownPreview(props.message.content)}>
+          <Sep />
+          <Text
+            variant="micro"
+            tone="bright"
+            class="max-w-2/5 shrink-0 truncate"
+          >
+            {name()}
+          </Text>
+          <Show when={reportPreview(props.message.content)}>
             {(line) => (
               <>
                 <Sep />
