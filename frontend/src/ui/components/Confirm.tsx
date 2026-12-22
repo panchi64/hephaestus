@@ -25,6 +25,7 @@ export function ConfirmHost(): JSX.Element {
   return (
     <Modal
       open={current() !== null}
+      dirty={false}
       onClose={() => settle("cancel")}
       onSubmit={() => {
         if (enterConfirms()) settle("confirm");

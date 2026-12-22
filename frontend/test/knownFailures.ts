@@ -64,6 +64,11 @@ export const KNOWN_FAILURES: KnownFailure[] = [
     reason: "Stays on “Loading”.",
   },
   {
+    pages: ["/chat/sample", "/rag", "settings: backup"],
+    check: "reason left out",
+    reason: "The error says what failed but not why.",
+  },
+  {
     pages: ["/", "/chat", "/chat/sample"],
     check: "overlap at 420px",
     reason: "The composer's controls run into each other beside the open rail.",

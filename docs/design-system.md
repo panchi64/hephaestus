@@ -891,7 +891,45 @@ Everything above is texture the eye skips. The field behind every page is textur
 
 ---
 
-## 13. Token summary
+## 13. Consistency
+
+One thing has one name, one format and one way of behaving on every screen. Most of this is enforced by a check; the rest is marked *by review*. An exception is an entry in that check's own list with a reason, never an inline comment, and an entry that no longer matches anything fails too.
+
+### Words
+
+| Say | For | Not |
+|---|---|---|
+| Thread | one chat with Talos | conversation, chat, session ("Chat" is only the page's name and part of "Chat model") |
+| Talos | the main assistant | the agent |
+| Agent | a definition in Settings → Agents | |
+| Sub-agent | a running child | agent, automaton |
+| Task; routine | a checklist item; scheduled work | "task" for a routine |
+| Project; folder | the scoped unit; a path on disk | workspace, directory ("workspace" is only the whole install) |
+| Endpoint | a model server | provider, except the "Provider" type field and search providers |
+| Chat, Background, Sub-agent, Search & memory model | the four model roles | main, utility, helper, embedding |
+| Compact; collapse | a thread's context; the rail | fold |
+| Put back | reverting files | re-enabling something |
+| Delete; remove | destroy it; detach it and leave the original | both for one action |
+
+A run is Queued, Running, Waiting, Done, Failed, Stopped or Limit reached, and running is always `info`. *Checks: the word and status rows in `frontend/tooling/lint/bans.ts`; `lib/runState` holds the status words. Task against routine, and delete against remove, by review.*
+
+### Behaviour
+
+- **Times and numbers** are local and 12-hour, through `~/lib/format`. *Check: `bans.ts`.*
+- **Saving.** A toggle, select or picker saves at once, stays silent on success, and reverts with a toast on failure. Typed fields have a Save button that is enabled only when something changed, then a toast. *By review.*
+- **Unsaved edits.** Closing or leaving asks "Discard your changes?" only when something was typed. *Check: `dirty` is a required prop of `Modal`, `Drawer` and `FramedOverlay`. A page calls `useUnsavedGuard`, by review.*
+- **Confirming.** Ask first when an action can't be undone or writes outside Hephaestus. If it can be undone, act at once and offer Undo. The confirm button repeats the trigger's verb. *By review.*
+- **Success toasts** appear only after the work succeeded. *Check: `bans.ts` for one in a `finally`; otherwise by review.*
+- **Errors** read "Couldn't …" and give the backend's reason. *Checks: `bans.ts` for `instanceof Error`; the page walk for a failed read's reason.*
+- **Loading, empty, failed.** Use `Resource` or `DirectoryScreen`. A failed first read shows an error with Retry, never a spinner, an empty state or a zero. *Check: the page walk (`src/app/boot.smoke.test.ts`).* An empty state offers the control it mentions. *By review.*
+- **Copy** that names a button, page or setting uses its exact label. Settings paths read "Settings → Models". *By review.*
+- **Links and shortcuts.** Page paths and settings sections are types, so a wrong one doesn't compile, and a key bound through `lib/keymap` has to be listed in `lib/shortcuts.ts`. *Check: the type check.*
+- **Layers.** Dialogs come from `~/ui`, so Esc closes the top one only. *Check: `bans.ts`.*
+- **Small screens.** Every page works at 420px: nothing scrolls sideways and no control covers another. *Check: the page walk, at 420, 900 and 1440px.*
+
+---
+
+## 14. Token summary
 
 ```css
 :root {

@@ -231,6 +231,7 @@ function Page(): JSX.Element {
 
       <FramedOverlay
         open={location.search.includes("settings=")}
+        dirty={false}
         onClose={() => setParams({ settings: undefined })}
         class="max-w-xl"
       >

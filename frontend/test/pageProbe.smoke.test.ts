@@ -14,11 +14,16 @@ const show = (body: string): Promise<void> =>
     `data:text/html,${encodeURIComponent(`<!doctype html><style>* { margin: 0; box-sizing: border-box } button, input { width: 100px; height: 30px }</style><main>${body}</main>`)}`,
   );
 
-const RETRY = `<div data-read="error">Couldn't load it <button>Retry</button></div>`;
+const RETRY = `<div data-read="error">Couldn't load it: refused <button>Retry</button></div>`;
 
 test.each([
   ["an error with Retry", RETRY, []],
-  ["an error alone", `<div data-read="error">No</div>`, ["no error with"]],
+  ["an error alone", `<div data-read="error">refused</div>`, ["no error with"]],
+  [
+    "an error without the reason",
+    `<div data-read="error">Couldn't load it <button>Retry</button></div>`,
+    ["Couldn't load it Retry"],
+  ],
   ["a spinner", `<i data-read="loading">Loading</i>`, ["no error", "loading"]],
   ["an empty state", `${RETRY}<p data-read="empty">None</p>`, ["empty: None"]],
   ["a zero", `${RETRY}<p>Drafts <b>0</b></p>`, ["zero: Drafts 0"]],
@@ -26,7 +31,7 @@ test.each([
   ["a hidden spinner", `${RETRY}<i hidden data-read="loading">x</i>`, []],
 ])("a failed read shown as %s", async (_, body, expected) => {
   await show(body);
-  const details = (await inPage(view, failedReads, "main")).map(
+  const details = (await inPage(view, failedReads, "main", "refused")).map(
     ({ detail }) => detail,
   );
   expect(details).toHaveLength(expected.length);

@@ -100,6 +100,7 @@ export function EditorShell(props: EditorShellProps): JSX.Element {
         {/* Tools aside — mobile drawer */}
         <Drawer
           open={asideOpen()}
+          dirty={false}
           onClose={() => setAsideOpen(false)}
           title={asideLabel()}
           side="right"

@@ -1,6 +1,6 @@
 /**
  * Every page of the real app, opened once in a headless WebView while the backend refuses
- * every read. Each has to say so and offer Retry, fit the window at three widths, and raise
+ * every read. Each has to say so with the backend's reason and offer Retry, fit the window at three widths, and raise
  * no Solid diagnostic. The pages come from the route table and the settings sections, so a
  * new one is walked without being named here; what doesn't pass yet is in
  * `test/knownFailures.ts`.
@@ -41,11 +41,12 @@ const ANSWERED: Record<string, unknown> = {
   })),
 };
 
+const REASON = "The backend refused this read.";
 const refused = new Set<string>();
 useStandInBackend(ANSWERED, (pathname) => {
   if (pathname in ANSWERED) return undefined;
   refused.add(pathname);
-  return json({ detail: "The backend refused this read." }, 500);
+  return json({ detail: REASON }, 500);
 });
 const ORIGIN = useDevServer();
 
@@ -162,7 +163,7 @@ test("every page opens, reports a failed read and fits the window", async () => 
     // A redirect to a page that is walked under its own name.
     if (landed !== asked && pages.some(({ path }) => path === landed)) continue;
     if (!(page.name in READS_NOTHING))
-      await note(page, () => inPage(view, failedReads, page.region));
+      await note(page, () => inPage(view, failedReads, page.region, REASON));
     refusedOn.set(page.name, new Set(refused));
     for (const width of WIDTHS) {
       const at = ` at ${width}px`;

@@ -2,7 +2,7 @@
  *  declared outside itself. */
 
 export interface Finding {
-  check: "failed read" | "sideways scroll" | "overlap";
+  check: "failed read" | "reason left out" | "sideways scroll" | "overlap";
   detail: string;
 }
 
@@ -38,8 +38,9 @@ export function picture(region: string): string {
 }
 
 /** What in `region` hides that its reads failed: nothing offers Retry, or some of it still
- *  loads, looks empty or counts zero. */
-export function failedReads(region: string): Finding[] {
+ *  loads, looks empty or counts zero. An error also has to give `reason`, the backend's
+ *  own words. */
+export function failedReads(region: string, reason: string): Finding[] {
   const root = document.querySelector<HTMLElement>(region);
   if (!root) return [{ check: "failed read", detail: "nothing on screen" }];
   const shown = (selector: string): HTMLElement[] =>
@@ -56,7 +57,15 @@ export function failedReads(region: string): Finding[] {
       found.push(
         `zero: ${el.parentElement?.innerText.trim().replaceAll(/\s+/g, " ")}`,
       );
-  return found.map((detail) => ({ check: "failed read", detail }));
+  return [
+    ...found.map((detail): Finding => ({ check: "failed read", detail })),
+    ...shown('[data-read="error"]')
+      .filter((el) => !el.innerText.includes(reason))
+      .map((el): Finding => ({
+        check: "reason left out",
+        detail: el.innerText.trim().replaceAll(/\s+/g, " "),
+      })),
+  ];
 }
 
 /**

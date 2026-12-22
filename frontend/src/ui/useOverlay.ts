@@ -9,8 +9,9 @@ export const InDialog = createContext(false);
 export interface DismissProps {
   onClose: () => void;
   /** There are unsaved edits: Esc, the backdrop and the X ask before closing. A Cancel
-   *  button of the caller's own asks through `discardThen`. */
-  dirty?: boolean;
+   *  button of the caller's own asks through `discardThen`. Required, so a form can't
+   *  forget it; `false` where nothing can be typed. */
+  dirty: boolean;
   /** `false` when only a button of the caller's own may close it: Esc and the backdrop do
    *  nothing, and there is no X. */
   dismissible?: boolean;
@@ -20,7 +21,7 @@ export interface DismissProps {
 export function dismissal(props: DismissProps): () => void {
   return () => {
     if (props.dismissible === false) return;
-    void discardThen(props.dirty ?? false, props.onClose);
+    void discardThen(props.dirty, props.onClose);
   };
 }
 
