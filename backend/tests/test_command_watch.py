@@ -9,15 +9,15 @@ import re
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import override
+from typing import cast, override
 
 import pytest
 from fastapi import FastAPI
 from pydantic_ai import ModelMessage
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
+from harness.manifests._inbox_dispatch import InboxDispatcher
 from routes.deps import OPERATOR_ID, app_state
-from services.private_area import PrivateArea
 from services.registry import ModelRegistry
 from services.subagents import SubagentParent
 from services.vm.command_watch import KEEPALIVE_S, MAX_WATCHED, CommandWatch, Machines
@@ -364,32 +364,46 @@ async def test_a_command_pending_at_shutdown_is_told_at_the_next_boot(
     assert "ended with its computer" in notice
 
 
-async def test_an_ended_vm_does_not_wake_a_locked_private_thread(
+async def test_a_locked_private_thread_hears_once_its_area_opens(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
     gate = asyncio.Event()
     gate.set()
     seen = _model(monkeypatch, gate)
-    async with client_app() as (client, app):
+    home = tmp_path / "home"
+    home.mkdir()
+    async with client_app(home=home) as (client, app):
         sent = json_body(await client.post("/chat", json={"prompt": "build it"}))
         conversation_id = s(sent["conversation_id"])
         await settle(app)
-
-        async def private(*_args: object) -> bool:
-            return True
-
-        monkeypatch.setattr(PrivateArea, "is_private", private)
+        _ = await client.post("/private/pin", json={"pin": "4821"})
+        moved = await client.put(
+            f"/conversations/{conversation_id}/private", json={"private": True}
+        )
+        assert moved.status_code == 200
+        _ = await client.post("/private/lock")
         _watch_one(_wired(app), tmp_path, conversation_id=conversation_id)
         _ = _publish(tmp_path, '{"pid": 4, "exit_code": 0}')
-        runs = app_state(app).runs
-        before = len(runs.list())
 
         await _wired(app).sweep()
         await settle(app)
-
-        assert len(runs.list()) == before
         assert _notices(seen) == []
-        assert len(runs.inbox(conversation_id, OPERATOR_ID).messages) == 1
+
+    async with client_app(home=home) as (client, app):
+        inbox = app_state(app).runs.inbox(conversation_id, OPERATOR_ID)
+        async with asyncio.timeout(5):
+            while not inbox.messages:
+                await asyncio.sleep(0.01)
+        await _dispatcher(app).dispatch(OPERATOR_ID, conversation_id)
+        await settle(app)
+        assert _notices(seen) == []
+
+        opened = await client.post("/private/unlock", json={"pin": "4821"})
+        assert opened.status_code == 200
+        await _dispatcher(app).drain()
+        await settle(app)
+        assert len(_notices(seen)) == 1
+        assert inbox.messages == ()
 
 
 async def test_the_oldest_is_dropped_past_the_bound(tmp_path: Path):
@@ -436,6 +450,12 @@ def _model(monkeypatch: pytest.MonkeyPatch, gate: asyncio.Event) -> list[list[st
 
 def _notices(seen: list[list[str]]) -> list[str]:
     return [text for request in seen for text in request if COMMAND_ID in text]
+
+
+def _dispatcher(app: FastAPI) -> InboxDispatcher:
+    dispatcher = cast(object, app.state.inbox_dispatcher)
+    assert isinstance(dispatcher, InboxDispatcher)
+    return dispatcher
 
 
 def _wired(app: FastAPI) -> CommandWatch:

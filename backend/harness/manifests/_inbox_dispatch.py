@@ -9,11 +9,13 @@ exactly as if they had just sent it (``routes/chat/queued.py``). Anything else o
 unattended turn, the same kind a sub-agent wake opens. Everything else deliverable rides
 into that turn's first request, in delivery order.
 
-**Three things keep a thread idle with messages waiting.** The operator's Stop holds it
-until they act again. A delegation tree that has taken :data:`WAKE_CHAIN_LIMIT` turns
-without the operator stops driving itself. And a thread no turn can be opened on (its
-endpoint or agent is gone) stops trying. In the last two, deliveries wait in their inboxes
-and go out with the operator's next turn in the tree. None of them drops anything.
+**Four things keep a thread idle with messages waiting.** The operator's Stop holds it
+until they act again. A private thread waits while the Private area is locked, since its
+files are unmounted, and goes on when the area opens. A delegation tree that has taken
+:data:`WAKE_CHAIN_LIMIT` turns without the operator stops driving itself. And a thread no
+turn can be opened on (its endpoint or agent is gone) stops trying. In the last two,
+deliveries wait in their inboxes and go out with the operator's next turn in the tree. None
+of them drops anything.
 """
 
 from __future__ import annotations
@@ -42,6 +44,7 @@ from runs.stop import StopCause
 from services.agents.definition import ToolAccess
 from services.conversations import ConversationStore
 from services.notifications import NotificationService
+from services.private_area import PrivateArea
 from services.subagent_store import REPORTED_STATUSES, SubagentStore
 from services.subagents import ROOT_HANDLE
 from services.workspace import split_workspace_key
@@ -96,6 +99,11 @@ class InboxDispatcher:
         self._message_ledger: OrderedDict[str, tuple[str, str]] = OrderedDict()
         # Threads of each tree left waiting at the ceiling, by root.
         self._stalled: dict[str, set[tuple[str, str]]] = {}
+        self._private: PrivateArea | None = ctx.services.get_optional(PrivateArea)
+        if self._private is not None:
+            self._private.on_open(self._private_opened)
+        # Private threads whose next turn waits for the area to open.
+        self._locked_away: set[tuple[str, str]] = set()
         self._kicks: set[asyncio.Task[None]] = set()
         # What may still start a turn on each thread: its scheduled dispatches, and each
         # ended run whose dispatch hook hasn't finished (keyed by run id in `_ending`).
@@ -296,6 +304,8 @@ class InboxDispatcher:
             lead = inbox.lead()
             if lead is None or (lead.source != "operator" and self.stalled(conversation_id)):
                 return
+            if await self._waits_for_unlock(owner_id, conversation_id):
+                return
             try:
                 if lead.source == "operator":
                     _ = await submit_queued(self._app, conversation_id, lead)
@@ -314,6 +324,21 @@ class InboxDispatcher:
             if lead.source != "operator":
                 return
             await self._hold_failed(owner_id, conversation_id, lead, reason)
+
+    async def _waits_for_unlock(self, owner_id: str, conversation_id: str) -> bool:
+        """Whether this is a private thread whose area is locked, noted to go on once it opens."""
+        area = self._private
+        if area is None or area.is_unlocked() or not await area.is_private(conversation_id):
+            return False
+        if area.is_unlocked():
+            return False  # opened during the lookup, after `_private_opened` ran
+        self._locked_away.add((owner_id, conversation_id))
+        return True
+
+    def _private_opened(self) -> None:
+        waiting, self._locked_away = self._locked_away, set()
+        for owner_id, conversation_id in waiting:
+            self.kick(owner_id, conversation_id)
 
     async def _hold_failed(
         self, owner_id: str, conversation_id: str, lead: QueuedMessage, reason: str
@@ -353,9 +378,11 @@ class InboxDispatcher:
     ) -> bool:
         """Open the one short turn a limit-stopped agent gets to file its report, on ``note``
         rather than the inbox's lead: capped at :data:`GRACE_REQUESTS` requests, outside the
-        tree's budget, and taking no message. False when it could not open, or the agent
-        was stopped."""
+        tree's budget, and taking no message. False when it could not open, the agent was
+        stopped, or its private thread is locked."""
         async with self._lock_for(conversation_id):
+            if await self._waits_for_unlock(owner_id, conversation_id):
+                return False
             if self._runs.closing or self._runs.active_run_for(conversation_id, owner_id):
                 return False
             try:

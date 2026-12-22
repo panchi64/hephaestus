@@ -99,7 +99,7 @@ Three readers ask it:
 
 Before a machine is deleted, every process of the agent's is killed until none is left, and a last barrier is taken, so nothing it ran writes unreported. Its window closes only once the delete is confirmed.
 
-**The Private area** has its own encrypted volume under the vault's `private` subkey (`services/private_container.py`). It holds private threads' session folders, is mounted only while the area is open, and only a private thread's machine mounts it; closing the area, locking the vault or stopping releases those machines first.
+**The Private area** has its own encrypted volume under the vault's `private` subkey (`services/private_container.py`). It holds private threads' session folders, is mounted only while the area is open, and only a private thread's machine mounts it; closing the area, locking the vault or stopping releases those machines first. While it is closed no turn starts on a private thread by itself: reports, messages and notices wait in its inbox and go out when the area opens. A turn already running is not stopped.
 
 **File operations the backend makes in VM-writable folders follow no link.** Every read, write, listing, stat, removal and move there goes through `services/home/within.py`, which opens each folder from the one before with `O_NOFOLLOW` and refuses anything but a regular file at the leaf. A link the agent plants, or swaps in between two calls, can't point a host-side operation at the operator's files, and a FIFO can't hang one. Project slash-commands, project skills and the files carried into a worktree child are read and written the same way.
 
@@ -173,13 +173,13 @@ A filed `subagent_report` ends the agent's turn: no model request follows it (`a
 
 A turn that changes nothing the parent was told ends without a report:
 
-- The operator talking to the agent in its own thread. If the agent files a report there, the parent gets it.
+- The operator talking to the agent in its own thread. If the agent files a report there, the parent gets it. If its task was still open and it files none, a `report-due` notice sets it going again.
 - An agent waiting on agents it spawned. It stays `running`, their reports wake it, and it can't report `done` while one works.
 - An agent woken after it had reported by a message its parent did not send. Its report stands. One that a new report replaces is kept, up to five.
 
 An agent whose work ended with the process is reported at the next start as stopped by a restart, and `agents_message` continues it. One blocked on a question or parked on an approval waits as before.
 
-A background command announces its end the same way (`services/vm/command_watch.py`): a notice with the exit code, which a running turn takes at its next request and an idle operator thread is woken by. A pending command keeps its machine for up to two hours.
+A background command announces its end the same way (`services/vm/command_watch.py`): a notice with the exit code, which a running turn takes at its next request and an idle operator thread is woken by. A pending command keeps its machine from idling out for up to two hours, though not from eviction when room is needed. If the machine or the app ends within that time, the thread is told that too.
 
 ---
 
