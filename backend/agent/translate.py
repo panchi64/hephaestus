@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Protocol
 
 from pydantic_ai import (
     Agent,
@@ -14,6 +16,7 @@ from pydantic_ai import (
     FunctionToolResultEvent,
     ModelMessage,
     ModelRequestNode,
+    ModelResponse,
     PartDeltaEvent,
     PartStartEvent,
     TextPart,
@@ -312,6 +315,23 @@ def on_tool_event(
             )
 
 
+class _Streaming(Protocol):
+    @property
+    def response(self) -> ModelResponse: ...
+
+
+@dataclass
+class InFlightResponse:
+    """The response being streamed, which the history holds only once its step ends. Read
+    synchronously, by a stop landing while the turn's task is suspended."""
+
+    stream: _Streaming | None = None
+
+    def read(self) -> ModelResponse | None:
+        """The response so far, or None between model requests."""
+        return self.stream.response if self.stream is not None else None
+
+
 async def stream_agent_run[DepsT](
     agent_run: AgentRun[DepsT, object],
     run: Run,
@@ -321,14 +341,17 @@ async def stream_agent_run[DepsT](
     on_step: Callable[[list[ModelMessage]], None] | None = None,
     on_request_node: Callable[[ModelRequestNode[DepsT, object]], Awaitable[None]] | None = None,
     first_event_bounded: bool = False,
+    in_flight: InFlightResponse | None = None,
 ) -> None:
     """Iterate the AgentRun's graph nodes, emitting our events as they happen.
 
     ``announced`` spans a turn-chain so a deferred call is announced once. ``loop_breaker``
     raises :class:`LoopDetected`. ``on_step`` gets the history after each response.
     ``on_request_node`` runs before a request streams, while its parts can be amended.
-    ``first_event_bounded`` means requests carry ``first_event_timeout``.
+    ``first_event_bounded`` means requests carry ``first_event_timeout``. ``in_flight`` holds
+    each response while it streams.
     """
+    in_flight = in_flight or InFlightResponse()
     step = 0
     timer = run.timer
     async for node in agent_run:
@@ -346,6 +369,7 @@ async def stream_agent_run[DepsT](
             try:
                 with timer.model_request() as mark_first_token:
                     async with node.stream(agent_run.ctx) as stream:
+                        in_flight.stream = stream
                         async for event in stream:
                             if on_chassis_event(event, run):
                                 continue
@@ -353,6 +377,7 @@ async def stream_agent_run[DepsT](
                                 await waiting.aclose()
                             _on_model_event(event, run, mark_first_token)
             finally:
+                in_flight.stream = None
                 await waiting.aclose()
             _settle_step(run)
             _ = run.emit(StepCompleted(index=step))

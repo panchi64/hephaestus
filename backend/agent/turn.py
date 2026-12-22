@@ -68,7 +68,7 @@ from .compaction_context import CompactionContext
 from .factory import TurnAgent
 from .folding import compact_and_retry
 from .gating import settle_deferred
-from .history import TurnStart
+from .history import TurnStart, stopped_history
 from .injected import injected_part
 from .meta import LoopBreaker, LoopDetected
 from .metrics import turn_metrics
@@ -83,7 +83,7 @@ from .model_errors import (
 from .open_tasks import open_tasks_notice
 from .park_notice import ParkNotices
 from .parking import DEFAULT_BINDING, park_for_input
-from .translate import stream_agent_run
+from .translate import InFlightResponse, stream_agent_run
 
 logger = logging.getLogger(__name__)
 
@@ -354,6 +354,18 @@ async def drive_turn(
     def _partial_history() -> list[ModelMessage]:
         return list(agent_run.ctx.state.message_history) if agent_run is not None else []
 
+    in_flight = InFlightResponse()
+    # The history a failed request is about to be re-sent from. It stands in for the run's
+    # own, which still ends on the partial answer the retry took off the screen.
+    resending: list[ModelMessage] | None = None
+
+    def _stopped_history() -> list[ModelMessage]:
+        """The turn so far as a stop records it. Sync, since the flush hooks call it from
+        outside this task."""
+        if resending is not None:
+            return list(resending)
+        return stopped_history(_partial_history(), in_flight.read())
+
     def _stop(
         notice: LimitNotice,
         detail: str,
@@ -365,7 +377,7 @@ async def drive_turn(
         run.block(detail)
         run.end_code = code
         run.stop_cause = cause
-        kept = _partial_history() if history is None else history
+        kept = _stopped_history() if history is None else history
         return TurnResult(answer=None, messages=kept, blocked_reason=detail)
 
     def _first_token_stop(waited_s: float) -> TurnResult:
@@ -421,9 +433,9 @@ async def drive_turn(
             node.request.parts = [*node.request.parts, *(injected_part(m) for m in queued)]
 
     if partial_history_ref is not None:
-        # Lets an external timeout flush the partial state at any point, even before the
-        # first step lands (`build_chat_orchestrator`'s `on_timeout` hook).
-        partial_history_ref[:] = [_partial_history]
+        # Lets a stop from outside flush the partial state at any point, even mid-response or
+        # before the first step lands (`TurnFlush`).
+        partial_history_ref[:] = [_stopped_history]
 
     # One recovery per turn: a second overflow after a fold means something folding can't
     # reach (one enormous tool result, an attachment), and re-folding would strip the
@@ -444,6 +456,7 @@ async def drive_turn(
                 usage_limits=usage_limits,
                 usage=usage,
             ) as agent_run:
+                resending = None
                 await stream_agent_run(
                     agent_run,
                     run,
@@ -452,6 +465,7 @@ async def drive_turn(
                     on_step=report_progress,
                     on_request_node=_inject_queued,
                     first_event_bounded=settings.first_token_timeout_s is not None,
+                    in_flight=in_flight,
                 )
                 result = agent_run.result
                 assert result is not None
@@ -554,6 +568,7 @@ async def drive_turn(
                 # The group's own message names none of its failures.
                 raise exc from caught
             transient_retries += 1
+            resending = resume
             run.preparing_calls.clear()
             if run.step_text_chars or run.step_thinking_chars:
                 _ = run.emit(
