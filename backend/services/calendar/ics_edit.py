@@ -13,6 +13,7 @@ override whose occurrence is gone goes too.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import Literal
@@ -25,8 +26,10 @@ from services.calendar.ics import ParsedEvent, exdate_stamps, moment_of, parse_e
 from services.calendar.ics_document import (
     Document,
     EventLines,
+    Line,
     SeriesMismatch,
     param_names,
+    param_value,
     without_param,
 )
 from services.calendar.recurrence import (
@@ -37,6 +40,7 @@ from services.calendar.recurrence import (
     parse_zone,
 )
 from services.calendar.service import EventView
+from services.calendar.zones import named_zone
 
 _DAY = timedelta(days=1)
 # Other apps' second form of a text, which they show instead of it.
@@ -225,12 +229,13 @@ def _refuse_unsafe(
     form: _Form,
 ) -> None:
     """Refuse a change of schedule that the store's model of the series can't carry over."""
+    # Dates can also repeat by a list alone, without a rule.
+    if master.named("RDATE") or master.named("EXRULE") or (overrides and present.rrule is None):
+        raise SeriesMismatch("the series has extra dates Hephaestus can't carry over")
     if present.rrule is None:
         return
     if form.kind == "wall" and not form.is_named(present.timezone):
         raise SeriesMismatch("the series is in a time zone Hephaestus can't read")
-    if master.named("RDATE") or master.named("EXRULE"):
-        raise SeriesMismatch("the series has extra dates Hephaestus can't carry over")
     written = sum(line.parts[2].count(",") + 1 for line in master.named("EXDATE"))
     if written != len(_exdates(master, form)):
         raise SeriesMismatch("the series cancels dates in a form Hephaestus can't carry over")
@@ -349,23 +354,11 @@ def has_guests(document: str) -> bool:
     return any(event.named("ORGANIZER") or event.named("ATTENDEE") for event in _events(document))
 
 
-def organized_elsewhere(document: str, address: str | None) -> bool | None:
-    """Whether someone other than ``address`` organizes the event, or ``None`` when the
-    document can't tell."""
-    organizers = {
-        _mailbox(line.parts[2]) for event in _events(document) for line in event.named("ORGANIZER")
-    }
-    if not organizers:
-        return False
-    if address is None or "@" not in address:
-        return None
-    if address.lower() in organizers:
-        return False
-    guests = {
-        _mailbox(line.parts[2]) for event in _events(document) for line in event.named("ATTENDEE")
-    }
-    # The operator may be known to the server by another address than the one they sign in with.
-    return True if address.lower() in guests else None
+def organized_by(document: str, addresses: Iterable[str]) -> bool:
+    """Whether the event has no organizer, or one who goes by one of these addresses."""
+    mine = {_mailbox(address) for address in addresses} - {""}
+    organizers = [line for event in _events(document) for line in event.named("ORGANIZER")]
+    return all(mine & _organizer_addresses(line) for line in organizers)
 
 
 def only_some_dates(document: str, uid: str) -> bool:
@@ -383,6 +376,13 @@ def only_a_server_holds(document: str) -> bool:
 
 def _events(document: str) -> list[EventLines]:
     return Document(document).events
+
+
+def _organizer_addresses(line: Line) -> set[str]:
+    """The addresses an ``ORGANIZER`` goes by, and that of whoever acts for them."""
+    _, params, value = line.parts
+    named = (param_value(params, name) for name in ("EMAIL", "SENT-BY"))
+    return {_mailbox(address) for address in (value, *named) if address}
 
 
 def _mailbox(value: str) -> str:
@@ -441,7 +441,8 @@ def _form(event: EventLines, name: str) -> _Form:
     if value.strip().upper().endswith("Z"):
         return _Form("utc", params, UTC)
     # A floating time is read as UTC, as the import does.
-    return _Form("wall", params, moment.tzinfo or UTC)
+    zone = named_zone(event.component.get(name), moment) or moment.tzinfo or UTC
+    return _Form("wall", params, zone)
 
 
 def _instant_of(event: EventLines, name: str) -> datetime:

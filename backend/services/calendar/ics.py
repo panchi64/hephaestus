@@ -33,6 +33,7 @@ from core.serde import as_utc
 from models.calendar import DEFAULT_TIMEZONE, UTC_TIMEZONE
 from services.calendar.recurrence import parse_zone
 from services.calendar.service import CalendarService, EventView
+from services.calendar.zones import forget_names, named_zone
 from services.shapes import as_list
 
 logger = logging.getLogger(__name__)
@@ -81,6 +82,7 @@ def export_ics(events: Sequence[EventView], *, calendar_name: str | None = None)
 
 def read_components(data: bytes | str) -> list[IEvent]:
     """Every ``VEVENT`` in document order. Raises :class:`ValueError` when it isn't ICS."""
+    forget_names()
     try:
         document = ICalendar.from_ical(data)
     except ValueError as exc:
@@ -257,7 +259,7 @@ def parse_event(component: IEvent) -> ParsedEvent:
     raw_start = moment_of(start_prop)
     all_day = not isinstance(raw_start, datetime)
 
-    zone_name = _zone_name(start_prop, raw_start, all_day)
+    zone_name = _zone_name(start_prop, raw_start)
     start = _instant(raw_start, all_day)
     end = _end_instant(component, start, all_day)
 
@@ -278,27 +280,19 @@ def parse_event(component: IEvent) -> ParsedEvent:
     )
 
 
-def _zone_name(start_prop: object, raw_start: date | datetime, all_day: bool) -> str:
-    """The event's IANA zone. The ``TZID`` parameter is preferred over the parsed
-    ``tzinfo`` — it is the name the file's author *wrote*, and it is the thing a recurrence
-    has to be expanded in. All-day events are date-based and are always stored in UTC."""
-    if all_day:
+def _zone_name(start_prop: object, raw_start: date | datetime) -> str:
+    """The event's IANA zone, which a recurrence is expanded in. All-day events are
+    date-based and are always stored in UTC. In a zone with no IANA name, the instant is kept
+    and the event falls back to UTC, rather than being lost."""
+    if not isinstance(raw_start, datetime):
         return UTC_TIMEZONE
-    tzinfo = raw_start.tzinfo if isinstance(raw_start, datetime) else None
-    key: object = getattr(tzinfo, "key", None)
+    zone = named_zone(start_prop, raw_start)
+    if zone is not None:
+        return zone.key
     tzid = start_prop.params.get("TZID") if isinstance(start_prop, vDDDTypes) else None
-    if not tzid:
-        return str(key) if key else UTC_TIMEZONE
-    try:
-        _ = parse_zone(str(tzid))
-    except ValueError:
-        # The parser knows the Windows names Outlook writes. For any other name the instant
-        # is kept and the event falls back to UTC, rather than being lost.
-        if key:
-            return str(key)
+    if tzid:
         logger.warning("calendar: unknown TZID %r on import; falling back to UTC", tzid)
-        return UTC_TIMEZONE
-    return str(tzid)
+    return UTC_TIMEZONE
 
 
 def _instant(value: date | datetime, all_day: bool) -> datetime:

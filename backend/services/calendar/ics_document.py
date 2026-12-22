@@ -21,6 +21,7 @@ from services.calendar.ics import read_components
 _PHYSICAL_LINE = re.compile(r"[^\n]*\n|[^\n]+\Z")
 # A name, its parameters, whose quoted parts may hold any separator, and the value.
 _CONTENT = re.compile(r'([A-Za-z0-9-]+)((?:;[A-Za-z0-9-]+=(?:"[^"]*"|[^";:])*)*):(.*)', re.DOTALL)
+_NAME = re.compile(r"([A-Za-z0-9-]+)[;:]")
 _FOLD_OCTETS = 75
 
 
@@ -39,6 +40,13 @@ class Line:
         """The line unfolded, without its ending."""
         first, *rest = (part.rstrip("\r") for part in self.raw.removesuffix("\n").split("\n"))
         return first + "".join(part[1:] for part in rest)
+
+    @property
+    def name(self) -> str:
+        """The name in capitals. Read apart from the rest, so a line whose parameters can't be
+        read, as with an unbalanced quote, is still known for what it is."""
+        found = _NAME.match(self.text)
+        return found[1].upper() if found else ""
 
     @property
     def parts(self) -> tuple[str, str, str]:
@@ -60,7 +68,7 @@ class EventLines:
         self._ending: str = ending
 
     def named(self, name: str) -> list[Line]:
-        return [line for line in self.own if line.parts[0] == name]
+        return [line for line in self.own if line.name == name]
 
     def write(self, name: str, *contents: tuple[str, str], after: str = "DTSTART") -> None:
         """Make ``contents``, each the parameters and the value, all the event's ``name``
@@ -81,7 +89,7 @@ class EventLines:
 
     def add(self, name: str, params: str, value: str) -> None:
         """Add one more ``name`` line behind the last of the event's repetition lines."""
-        anchor = [line for line in self.own if line.parts[0] in ("DTSTART", "RRULE", "EXDATE")][-1]
+        anchor = [line for line in self.own if line.name in ("DTSTART", "RRULE", "EXDATE")][-1]
         line = Line(_folded(f"{name}{params}:{value}", self._ending))
         for lines in (self.lines, self.own):
             at = next(n for n, each in enumerate(lines) if each is anchor)
@@ -201,6 +209,12 @@ def param_names(params: str) -> Sequence[str]:
     """The names in a line's parameters, in capitals."""
     found = re.finditer(r';([A-Za-z0-9-]+)=(?:"[^"]*"|[^";:])*', params)
     return [name[1].upper() for name in found]
+
+
+def param_value(params: str, name: str) -> str | None:
+    """The value of a line's parameter, without its quotes."""
+    found = re.search(rf';{name}=(?:"([^"]*)"|([^";:]*))', params, re.IGNORECASE)
+    return (found[1] or found[2]) if found else None
 
 
 def without_param(params: str, name: str) -> str:

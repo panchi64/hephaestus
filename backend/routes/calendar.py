@@ -36,7 +36,7 @@ from routes.deps import OPERATOR_ID
 from services.calendar import CalendarView, EventView, OccurrenceView
 from services.calendar.caldav import CalDavSync, SyncResult
 from services.calendar.dav import DavError
-from services.calendar.exclusive import CalendarBusy, exclusively
+from services.calendar.exclusive import CalendarBusy
 from services.calendar.ics import ICS_MEDIA_TYPE, export_calendar, import_into
 from services.calendar.nl import EventDraft
 from services.calendar.remote import failure_reason
@@ -260,14 +260,16 @@ async def update_calendar(calendar_id: str, body: CalendarUpdate, request: Reque
         )
 
     with _mapped():
-        return _calendar_out(await exclusively([calendar_id], work))
+        return _calendar_out(await service.writes.run([calendar_id], work))
 
 
 @router.delete("/calendars/{calendar_id}", status_code=204)
 async def delete_calendar(calendar_id: str, request: Request) -> Response:
     service = deps.calendar(request)
     with _mapped():
-        await exclusively([calendar_id], lambda: service.delete_calendar(OPERATOR_ID, calendar_id))
+        await service.writes.run(
+            [calendar_id], lambda: service.delete_calendar(OPERATOR_ID, calendar_id)
+        )
     return Response(status_code=204)
 
 
@@ -362,7 +364,7 @@ async def import_ics_file(calendar_id: str, request: Request, file: UploadFile) 
         raise HTTPException(status_code=413, detail="That calendar file is too large.")
     service = deps.calendar(request)
     with _mapped():
-        result = await exclusively(
+        result = await service.writes.run(
             [calendar_id], lambda: import_into(service, OPERATOR_ID, calendar_id, raw)
         )
     return ImportOut(created=result.created, updated=result.updated, skipped=result.skipped)

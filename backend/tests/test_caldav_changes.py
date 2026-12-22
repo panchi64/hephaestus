@@ -6,19 +6,26 @@ from __future__ import annotations
 import asyncio
 import tempfile
 from collections.abc import Callable, Coroutine
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import httpx2
 import pytest
+from fastapi import FastAPI
+from sqlalchemy import Engine
 
 from core.db import init_db, make_engine
-from core.vault import Vault
+from core.exceptions import SSRFError
+from core.vault import Vault, VaultLocked
+from routes.deps import app_state
 from services.calendar import CalendarService, CalendarView, EventView
 from services.calendar.caldav import CalDavSync
 from services.calendar.dav import DavCollection, DavError, DavRefused, OutcomeUnknown
 from services.calendar.exclusive import CalendarBusy
+
+from ._helpers import client_app
 
 OWNER = "operator"
 ME = "me@x.example"
@@ -29,6 +36,35 @@ GUESTS = f"ORGANIZER:mailto:{ME}\r\nATTENDEE:mailto:ana@x.example\r\n"
 INVITED = f"ORGANIZER:mailto:boss@x.example\r\nATTENDEE:mailto:{ME}\r\n"
 ALARM = "BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT5M\r\nEND:VALARM\r\n"
 NINE = datetime(2026, 6, 1, 9, tzinfo=UTC)
+
+PARIS = ZoneInfo("Europe/Paris")
+#: A series as Outlook writes one, with its own definition of a zone it names Windows' way.
+OUTLOOK = """BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VTIMEZONE
+TZID:Romance Standard Time
+BEGIN:STANDARD
+DTSTART:16010101T030000
+TZOFFSETFROM:+0200
+TZOFFSETTO:+0100
+RRULE:FREQ=YEARLY;INTERVAL=1;BYDAY=-1SU;BYMONTH=10
+END:STANDARD
+BEGIN:DAYLIGHT
+DTSTART:16010101T020000
+TZOFFSETFROM:+0100
+TZOFFSETTO:+0200
+RRULE:FREQ=YEARLY;INTERVAL=1;BYDAY=-1SU;BYMONTH=3
+END:DAYLIGHT
+END:VTIMEZONE
+BEGIN:VEVENT
+UID:a@remote
+SUMMARY:Standup
+DTSTART;TZID=Romance Standard Time:20260907T090000
+DTEND;TZID=Romance Standard Time:20260907T093000
+RRULE:FREQ=WEEKLY;BYDAY=MO
+END:VEVENT
+END:VCALENDAR
+""".replace("\n", "\r\n")
 
 type Rule = Callable[[httpx2.Request], httpx2.Response | None]
 
@@ -42,11 +78,16 @@ def _event(extra: str = ALARM, title: str = "Standup", rule: str = "RRULE:FREQ=D
 
 
 class Gate:
-    """Holds one request at the server until it is opened."""
+    """Holds one request at the server until it is opened, before or after it is carried out."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, carried_out: bool = False) -> None:
+        self.carried_out: bool = carried_out
         self.reached: asyncio.Event = asyncio.Event()
         self.opened: asyncio.Event = asyncio.Event()
+
+    async def hold(self) -> None:
+        self.reached.set()
+        _ = await self.opened.wait()
 
 
 @dataclass
@@ -60,10 +101,16 @@ class Servers:
     #: Whether the servers stay unreachable after a lost answer, until `restore`.
     stay_down: bool = False
     down: bool = False
+    #: Methods whose request gets no answer and is carried out only at `catch_up`.
+    delaying: set[str] = field(default_factory=set)
+    late: list[httpx2.Request] = field(default_factory=list)
     #: What the next request of a method waits for, once it has been noticed.
     held: dict[str, Gate] = field(default_factory=dict)
     #: Whether a write is answered without the new etag.
     silent: bool = False
+    #: Where the signed-in user's account is, and the addresses it lists.
+    principal: str | None = "/principals/me/"
+    addresses: list[str] = field(default_factory=list)
     #: Answers instead of the server when it returns one.
     rule: Rule | None = None
 
@@ -79,24 +126,62 @@ class Servers:
     def restore(self) -> None:
         self.losing, self.down, self.rule = set(), False, None
 
+    def catch_up(self) -> None:
+        self.delaying = set()
+        for request in self.late:
+            _ = self.answer(request)
+
+    def fail(self, method: str, status: int, at: str = "", *, carried_out: bool = False) -> None:
+        """Answer a method's requests at an address with a status, until `restore`."""
+
+        def rule(request: httpx2.Request) -> httpx2.Response | None:
+            if request.method != method or not str(request.url).startswith(at):
+                return None
+            if carried_out:
+                _ = self.answer(request)
+            return httpx2.Response(status)
+
+        self.add_rule(rule)
+
+    def repeat(self, method: str) -> None:
+        """Carry out a method's requests twice and give the second answer, as a proxy may."""
+
+        def rule(request: httpx2.Request) -> httpx2.Response | None:
+            if request.method != method:
+                return None
+            _ = self.answer(request)
+            return self.answer(request)
+
+        self.add_rule(rule)
+
+    def add_rule(self, rule: Rule) -> None:
+        earlier = self.rule
+        self.rule = lambda request: (earlier(request) if earlier else None) or rule(request)
+
     async def handle(self, request: httpx2.Request) -> httpx2.Response:
         self.seen.append((request.method, str(request.url)))
         if self.down:
             raise httpx2.ConnectError("unreachable", request=request)
         gate = self.held.pop(request.method, None)
-        if gate is not None:
-            gate.reached.set()
-            _ = await gate.opened.wait()
-        response = (self.rule(request) if self.rule else None) or self._answer(request)
+        if gate is not None and not gate.carried_out:
+            await gate.hold()
+        if request.method in self.delaying:
+            self.late.append(request)
+            raise httpx2.ReadTimeout("timed out", request=request)
+        response = (self.rule(request) if self.rule else None) or self.answer(request)
+        if gate is not None and gate.carried_out:
+            await gate.hold()
         if request.method in self.losing:
             self.down = self.stay_down
             raise httpx2.ReadTimeout("timed out", request=request)
         return response
 
-    def _answer(self, request: httpx2.Request) -> httpx2.Response:
+    def answer(self, request: httpx2.Request) -> httpx2.Response:
         url = str(request.url)
         if request.method == "REPORT":
             return httpx2.Response(207, content=self._listing(url))
+        if request.method == "PROPFIND":
+            return httpx2.Response(207, content=self._account(request.content.decode()))
         held = self.objects.get(url)
         expected = request.headers.get("if-match")
         if expected and (held is None or expected != f'"{held[1]}"'):
@@ -115,6 +200,18 @@ class Servers:
             self.objects[request.headers["destination"]] = held
         del self.objects[url]
         return httpx2.Response(204)
+
+    def _account(self, query: str) -> bytes:
+        if "current-user-principal" in query:
+            name, hrefs = "d:current-user-principal", [self.principal] if self.principal else []
+        else:
+            name, hrefs = "c:calendar-user-address-set", self.addresses
+        held = "".join(f"<d:href>{href}</d:href>" for href in hrefs)
+        return (
+            '<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response>'
+            + f"<d:href>/</d:href><d:propstat><d:prop><{name}>{held}</{name}></d:prop>"
+            + "<d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"
+        ).encode()
 
     def _listing(self, collection: str) -> bytes:
         found = "".join(
@@ -177,13 +274,20 @@ async def _desk(document: str, *, read_only: bool = False) -> Desk:
     init_db(engine)
     vault = Vault(Path(tempfile.mkdtemp()) / "keyfile.json")
     await vault.setup("pw")
-    service, servers = CalendarService(engine, vault), Servers()
-    servers.put(f"{WORK}a.ics", document)
+    return await _desk_on(CalendarService(engine, vault), document, read_only=read_only)
 
+
+def _syncer(service: CalendarService, servers: Servers) -> CalDavSync:
     def connect(url: str, username: str | None, password: str | None) -> DavCollection:
         client = httpx2.AsyncClient(transport=httpx2.MockTransport(servers.handle))
         return DavCollection(url, username, password, client=client)
 
+    return CalDavSync(service, connector=connect)
+
+
+async def _desk_on(service: CalendarService, document: str, *, read_only: bool = False) -> Desk:
+    servers = Servers()
+    servers.put(f"{WORK}a.ics", document)
     work = await service.create_calendar(
         OWNER,
         "Work",
@@ -192,7 +296,7 @@ async def _desk(document: str, *, read_only: bool = False) -> Desk:
         caldav_password="pw",
         read_only=read_only,
     )
-    desk = Desk(service, servers, CalDavSync(service, connector=connect), work)
+    desk = Desk(service, servers, _syncer(service, servers), work)
     await desk.sync_all()
     servers.seen.clear()
     return desk
@@ -371,6 +475,32 @@ async def test_a_change_the_server_never_got_is_not_made_here(act: Act, method: 
     assert desk.servers.text(f"{WORK}a.ics") == _event()
 
 
+@ACTS
+@pytest.mark.parametrize("status", [None, 504])
+async def test_a_change_the_server_may_still_make_is_unknown(
+    act: Act, method: str, status: int | None
+):
+    desk = await _desk(_event())
+    event = await desk.event()
+    if status is None:
+        desk.servers.delaying = {method}
+    else:
+        desk.servers.fail(method, status)
+    with pytest.raises(OutcomeUnknown, match="sync to find out"):
+        _ = await act(desk, event.id)
+    assert await desk.event() == event
+
+
+@ACTS
+async def test_a_change_a_proxy_sent_twice_was_made(act: Act, method: str):
+    desk = await _desk(_event())
+    desk.servers.repeat(method)
+    _ = await act(desk, (await desk.event()).id)
+    result = await desk.sync.sync(OWNER, desk.work.id)
+    assert (result.pulled_created, result.pulled_updated) == (0, 0)
+    assert (desk.servers.objects == {}) is (act is _delete)
+
+
 async def test_a_server_that_tells_no_etag_keeps_older_local_edits():
     desk = await _desk(_event())
     event = await desk.event()
@@ -425,6 +555,32 @@ async def test_a_refused_change_of_an_occurrence_leaves_only_the_original():
     desk.servers.restore()
     await desk.sync_all()
     assert await _shown(desk) == [9]
+
+
+async def test_a_changed_occurrence_survives_a_late_cancellation():
+    desk = await _desk(_event())
+    desk.servers.delaying = {"PUT"}
+    with pytest.raises(OutcomeUnknown, match="the changed event was added"):
+        _ = await _later(desk, (await desk.event()).id)
+    desk.servers.catch_up()
+    await desk.sync_all()
+    assert await _shown(desk) == [15]
+
+
+async def test_a_changed_occurrence_is_kept_when_only_the_server_has_the_cancellation(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    desk = await _desk(_event())
+
+    async def locked(*_args: object, **_kwargs: object) -> EventView:
+        raise VaultLocked
+
+    with monkeypatch.context() as patched:
+        patched.setattr(desk.service, "cancel_occurrence", locked)
+        with pytest.raises(VaultLocked):
+            _ = await _later(desk, (await desk.event()).id)
+    await desk.sync_all()
+    assert await _shown(desk) == [15]
 
 
 async def test_a_change_goes_on_after_its_caller_is_stopped():
@@ -538,6 +694,58 @@ async def test_events_of_an_earlier_server_are_not_uploaded_to_the_next(read_onl
     assert (await desk.service.get_event(OWNER, await _named(desk, "Standup"))).remote_href
 
 
+async def test_an_event_listed_without_its_content_is_kept():
+    desk = await _desk(_event())
+    broken = (
+        '<d:multistatus xmlns:d="DAV:"><d:response>'
+        + f"<d:href>{WORK}a.ics</d:href><d:status>HTTP/1.1 503 Busy</d:status></d:response>"
+        + "</d:multistatus>"
+    )
+    desk.servers.add_rule(
+        lambda r: httpx2.Response(207, text=broken) if r.method == "REPORT" else None
+    )
+    result = await desk.sync.sync(OWNER, desk.work.id)
+    assert (result.removed_locally, result.skipped) == (0, 1)
+    assert await desk.where() == ["Work"]
+
+
+@pytest.mark.parametrize("failure", ["lost", "failed", "repeated"])
+async def test_an_upload_that_went_through_is_linked(failure: str):
+    desk = await _desk(_event())
+    own = await desk.service.create_event(OWNER, desk.work.id, title="Own", starts_at=NINE)
+    if failure == "lost":
+        desk.servers.lose("PUT", stay_down=False)
+    elif failure == "failed":
+        desk.servers.fail("PUT", 502, carried_out=True)
+    else:
+        desk.servers.repeat("PUT")
+    result = await desk.sync.sync(OWNER, desk.work.id)
+    assert result.pushed == 1
+
+    desk.servers.restore()
+    _ = await desk.sync.update_event(OWNER, own.id, title="Renamed")
+    assert "SUMMARY:Renamed" in desk.servers.text(f"{WORK}{own.uid}.ics")
+    await desk.sync_all()
+    assert (await desk.service.get_event(OWNER, own.id)).title == "Renamed"
+
+
+async def test_a_series_stored_in_utc_for_want_of_its_zone_gets_it():
+    desk = await _desk(OUTLOOK)
+    stored = await desk.event()
+    _ = await desk.service.update_event(OWNER, stored.id, timezone="UTC")
+    await desk.sync_all()
+    healed = await desk.event()
+    assert healed.timezone == "Europe/Paris"
+    assert (healed.starts_at, healed.rrule) == (stored.starts_at, stored.rrule)
+
+    november = datetime(2026, 11, 2, 9, tzinfo=PARIS)
+    found = await desk.service.occurrences(OWNER, november, november + timedelta(hours=9))
+    assert [o.starts_at for o in found] == [november.astimezone(UTC)]
+    _ = await desk.sync.cancel_occurrence(OWNER, healed.id, november)
+    text = desk.servers.text(f"{WORK}a.ics")
+    assert "EXDATE;TZID=Romance Standard Time:20261102T090000\r\n" in text
+
+
 async def test_an_event_that_cannot_be_read_is_kept():
     desk = await _desk(_event())
     desk.servers.put(f"{WORK}a.ics", _event().replace("DTSTART:20260601T090000Z", "DTSTART:soon"))
@@ -549,15 +757,86 @@ async def test_an_event_that_cannot_be_read_is_kept():
 async def test_an_invitation_is_not_changed():
     desk = await _desk(_event(INVITED))
     event = await desk.event()
+    desk.servers.addresses = [f"mailto:{ME}", "mailto:my.alias@x.example"]
     with pytest.raises(DavRefused, match="only the event's organizer"):
         _ = await desk.sync.update_event(OWNER, event.id, starts_at=NINE + timedelta(hours=1))
+    with pytest.raises(DavRefused, match="only the event's organizer"):
+        _ = await _later(desk, event.id)
+    assert "PUT" not in {method for method, _ in desk.servers.seen}
     assert await desk.event() == event
 
 
-async def test_a_change_the_server_quietly_undoes_is_reported():
-    """The operator is a guest by an address the server knows and Hephaestus doesn't."""
-    desk = await _desk(_event(INVITED.replace(ME, "alias@x.example")))
+async def test_an_invitation_can_still_be_declined():
+    desk = await _desk(_event(INVITED))
     event = await desk.event()
+    _ = await _cancel(desk, event.id)
+    assert "EXDATE:20260603T090000Z" in desk.servers.text(f"{WORK}a.ics")
+    await desk.sync.delete_event(OWNER, event.id)
+    assert desk.servers.objects == {} and await desk.where() == []
+    assert "PROPFIND" not in {method for method, _ in desk.servers.seen}
+
+
+ALIASED = INVITED.replace("boss@", "My.Alias@")
+
+
+async def test_an_event_organized_under_another_address_is_changed():
+    desk = await _desk(_event(ALIASED))
+    desk.servers.addresses = [f"mailto:{ME}", "MAILTO:my.alias@x.example"]
+    edited = await desk.sync.update_event(OWNER, (await desk.event()).id, title="Mine")
+    assert edited.title == "Mine" and "SUMMARY:Mine" in desk.servers.text(f"{WORK}a.ics")
+    _ = await _later(desk, edited.id)
+    assert await _shown(desk) == [15]
+
+
+@pytest.mark.parametrize(
+    ("principal", "status", "asked"),
+    [
+        ("/principals/me/", 503, 2),
+        ("/principals/me/", 404, 2),
+        (None, 207, 1),
+        ("https://other.example.net/principals/me/", 207, 1),
+        ("http://dav.example.com:8080/principals/me/", 207, 1),
+        ("https://[broken/", 207, 1),
+    ],
+)
+async def test_an_event_is_not_changed_when_the_server_does_not_say_whose_it_is(
+    principal: str | None, status: int, asked: int
+):
+    desk = await _desk(_event(ALIASED))
+    event = await desk.event()
+    desk.servers.addresses = ["mailto:my.alias@x.example"]
+    desk.servers.principal = principal
+    if status != 207:
+        desk.servers.fail("PROPFIND", status, "https://dav.example.com/principals/")
+    with pytest.raises(DavRefused, match="only the event's organizer"):
+        _ = await desk.sync.update_event(OWNER, event.id, title="Mine")
+    sent = [url for method, url in desk.servers.seen if method == "PROPFIND"]
+    assert len(sent) == asked
+    assert all(url.startswith("https://dav.example.com/") for url in sent)
+    assert "PUT" not in {method for method, _ in desk.servers.seen}
+    assert await desk.event() == event
+
+
+async def test_the_servers_account_address_is_checked_before_it_is_asked(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    desk = await _desk(_event(ALIASED))
+    desk.servers.addresses = ["mailto:my.alias@x.example"]
+
+    async def guard(url: str) -> None:
+        if "/principals/" in url:
+            raise SSRFError("refused")
+
+    monkeypatch.setattr("services.calendar.dav.assert_public_url", guard)
+    with pytest.raises(DavRefused, match="only the event's organizer"):
+        _ = await _rename(desk, (await desk.event()).id)
+    assert not any("/principals/" in url for _, url in desk.servers.seen)
+
+
+async def test_a_change_the_server_quietly_undoes_is_reported():
+    desk = await _desk(_event(ALIASED))
+    event = await desk.event()
+    desk.servers.addresses = ["mailto:my.alias@x.example"]
 
     def revert(request: httpx2.Request) -> httpx2.Response | None:
         return httpx2.Response(204) if request.method == "PUT" else None
@@ -641,6 +920,108 @@ async def test_a_move_whose_answer_was_lost_is_read_back(method: str):
     desk.servers.restore()
     await desk.sync_all()
     assert await desk.where() == ["Other"] and len(desk.servers.objects) == 1
+
+
+@pytest.mark.parametrize("status", [502, 503])
+async def test_a_move_that_went_through_a_failing_gateway_is_seen(status: int):
+    desk = await _desk(_event(GUESTS))
+    event = await desk.event()
+    home = await desk.calendar("Home", HOME)
+    desk.servers.fail("MOVE", status, carried_out=True)
+    moved = await desk.sync.update_event(OWNER, event.id, calendar_id=home)
+    assert moved.calendar_id == home
+    await desk.sync_all()
+    assert await desk.where() == ["Home"] and len(desk.servers.objects) == 1
+
+
+async def test_a_server_whose_gateway_refuses_every_move_has_the_event_copied():
+    desk = await _desk(_event())
+    event = await desk.event()
+    home = await desk.calendar("Home", HOME)
+    desk.servers.fail("MOVE", 502)
+    _ = await desk.sync.update_event(OWNER, event.id, calendar_id=home)
+    assert [url.startswith(HOME) for url in desk.servers.objects] == [True]
+
+    guests = await _desk(_event(GUESTS))
+    event = await guests.event()
+    home = await guests.calendar("Home", HOME)
+    guests.servers.fail("MOVE", 502)
+    with pytest.raises(DavError, match="HTTP 502"):
+        _ = await guests.sync.update_event(OWNER, event.id, calendar_id=home)
+    assert list(guests.servers.objects) == [f"{WORK}a.ics"]
+    assert await guests.event() == event
+
+
+@pytest.mark.parametrize("unreachable", [True, False])
+async def test_a_move_whose_arrival_cannot_be_seen_is_unknown(unreachable: bool):
+    desk = await _desk(_event())
+    event = await desk.event()
+    home = await desk.calendar("Home", HOME)
+
+    def silent(request: httpx2.Request) -> httpx2.Response | None:
+        if request.method != "GET" or not str(request.url).startswith(HOME):
+            return None
+        if unreachable:
+            raise httpx2.ConnectError("unreachable", request=request)
+        return httpx2.Response(503)
+
+    desk.servers.add_rule(silent)
+    desk.servers.lose("MOVE", stay_down=False)
+    with pytest.raises(OutcomeUnknown, match="see whether it arrived there; sync both"):
+        _ = await desk.sync.update_event(OWNER, event.id, calendar_id=home)
+    desk.servers.restore()
+    await desk.sync_all()
+    assert await desk.where() == ["Home"]
+
+
+@pytest.mark.parametrize("failure", ["lost", "failed", "repeated", "late"])
+async def test_a_copy_that_may_have_been_made_is_said_to_be_in_both(failure: str):
+    desk = await _desk(_event())
+    event = await desk.event()
+    away = await desk.calendar("Away", ELSEWHERE)
+    if failure == "lost":
+        desk.servers.lose("PUT", stay_down=False)
+    elif failure == "failed":
+        desk.servers.fail("PUT", 500, carried_out=True)
+    elif failure == "repeated":
+        desk.servers.repeat("PUT")
+    else:
+        desk.servers.delaying = {"PUT"}
+    if failure != "late":
+        desk.servers.fail("GET", 503, ELSEWHERE)
+    with pytest.raises(DavError, match="may now be in both calendars"):
+        _ = await desk.sync.update_event(OWNER, event.id, calendar_id=away)
+
+    desk.servers.restore()
+    desk.servers.catch_up()
+    _ = await desk.sync.update_event(OWNER, event.id, calendar_id=away)
+    await desk.sync_all()
+    assert await desk.where() == ["Away"] and len(desk.servers.objects) == 1
+
+
+@pytest.mark.parametrize(("status", "readable"), [(412, True), (412, False), (403, True)])
+async def test_a_move_whose_deletion_only_looked_refused_keeps_the_copy(
+    status: int, readable: bool
+):
+    desk = await _desk(_event())
+    event = await desk.event()
+    away = await desk.calendar("Away", ELSEWHERE)
+    desk.servers.fail("DELETE", status, WORK, carried_out=True)
+
+    def unread(request: httpx2.Request) -> httpx2.Response | None:
+        deleted = f"{WORK}a.ics" not in desk.servers.objects
+        at_work = request.method == "GET" and str(request.url).startswith(WORK)
+        return httpx2.Response(503) if at_work and deleted and not readable else None
+
+    desk.servers.add_rule(unread)
+    if readable:
+        _ = await desk.sync.update_event(OWNER, event.id, calendar_id=away)
+    else:
+        with pytest.raises(DavError, match="may now be in both calendars"):
+            _ = await desk.sync.update_event(OWNER, event.id, calendar_id=away)
+    desk.servers.restore()
+    await desk.sync_all()
+    assert await desk.where() == ["Away"] and len(desk.servers.objects) == 1
 
 
 async def test_a_move_to_another_server_takes_the_whole_document():
@@ -745,6 +1126,43 @@ async def test_a_move_off_the_server_whose_answer_was_lost_loses_nothing(deleted
     assert await desk.where() == ["Local"] and desk.servers.objects == {}
 
 
+@pytest.mark.parametrize("status", [503, 403])
+@pytest.mark.parametrize("then", [_rename, _cancel, _delete])
+async def test_a_change_after_a_failed_move_off_the_server_reaches_it(status: int, then: Act):
+    desk = await _desk(_event())
+    event = await desk.event()
+    local = await desk.calendar("Local", None)
+    desk.servers.fail("DELETE", status)
+    with pytest.raises(DavError, match=f"HTTP {status}"):
+        _ = await desk.sync.update_event(OWNER, event.id, calendar_id=local)
+    assert await desk.event() == event
+
+    desk.servers.restore()
+    _ = await then(desk, event.id)
+    result = await desk.sync.sync(OWNER, desk.work.id)
+    assert (result.pulled_created, result.pulled_updated, result.pushed) == (0, 0, 0)
+    if then is _delete:
+        assert desk.servers.objects == {} and await desk.where() == []
+    elif then is _rename:
+        assert "SUMMARY:Daily" in desk.servers.text(f"{WORK}a.ics")
+        assert (await desk.event()).title == "Daily"
+    else:
+        assert len((await desk.event()).exdates) == 1
+
+
+async def test_a_deletion_made_after_the_move_gave_up_loses_nothing():
+    desk = await _desk(_event())
+    event = await desk.event()
+    local = await desk.calendar("Local", None)
+    desk.servers.delaying = {"DELETE"}
+    with pytest.raises(DavError, match="sync, then move the event again"):
+        _ = await desk.sync.update_event(OWNER, event.id, calendar_id=local)
+    desk.servers.catch_up()
+    assert desk.servers.objects == {}
+    await desk.sync_all()
+    assert await desk.where() == ["Work"] and len(desk.servers.objects) == 1
+
+
 async def test_a_local_event_moved_to_a_synced_calendar_is_uploaded_by_the_next_sync():
     desk = await _desk(_event())
     local = await desk.calendar("Local", None)
@@ -764,3 +1182,123 @@ async def test_an_event_does_not_join_a_calendar_that_has_it():
     with pytest.raises(ValueError, match="already has this event"):
         _ = await desk.sync.update_event(OWNER, event.id, calendar_id=local)
     assert len(desk.servers.objects) == 1
+
+
+# --- the workspace locks -----------------------------------------------------
+
+
+LOGIN = {"password": "correct horse"}
+
+
+def _to(name: str, url: str | None) -> Act:
+    async def move(desk: Desk, event_id: str) -> object:
+        target = await desk.calendar(name, url)
+        return await desk.sync.update_event(OWNER, event_id, calendar_id=target)
+
+    return move
+
+
+LONG_ACTS = pytest.mark.parametrize(
+    ("act", "method", "ends"),
+    [
+        (_later, "PUT", "Work"),
+        (_to("Local", None), "DELETE", "Local"),
+        (_to("Home", HOME), "MOVE", "Home"),
+        (_to("Away", ELSEWHERE), "PUT", "Away"),
+        (_to("Away", ELSEWHERE), "DELETE", "Away"),
+    ],
+)
+
+
+@dataclass
+class Locking:
+    """An app being locked while a change waits at the server."""
+
+    client: httpx2.AsyncClient
+    app: FastAPI
+    desk: Desk
+    gate: Gate
+    changing: asyncio.Task[object]
+    locked: asyncio.Task[httpx2.Response]
+    engine: Engine
+
+    @classmethod
+    async def during(
+        cls, client: httpx2.AsyncClient, app: FastAPI, act: Act, method: str, gate: Gate
+    ) -> Locking:
+        assert (await client.post("/setup", json=LOGIN)).status_code == 200
+        state = app_state(app)
+        desk = await _desk_on(state.calendar, _event())
+        desk.servers.held[method] = gate
+
+        async def change() -> object:
+            return await act(desk, (await desk.event()).id)
+
+        changing = asyncio.create_task(change())
+        _ = await gate.reached.wait()
+        locked = asyncio.create_task(client.post("/auth/lock"))
+        return cls(client, app, desk, gate, changing, locked, state.db_engine)
+
+    async def unlocked(self) -> Desk:
+        """The same calendars once the lock is done and the operator is back, synced."""
+        assert (await self.locked).status_code == 200
+        assert not app_state(self.app).vault.is_unlocked
+        assert "Connections in pool: 0" in self.engine.pool.status()
+        assert (await self.client.post("/auth/login", json=LOGIN)).status_code == 200
+        service = app_state(self.app).calendar
+        assert service is not self.desk.service
+        desk = replace(self.desk, service=service, sync=_syncer(service, self.desk.servers))
+        await desk.sync_all()
+        return desk
+
+
+@LONG_ACTS
+async def test_a_change_under_way_finishes_before_the_workspace_locks(
+    act: Act, method: str, ends: str, tmp_path: Path
+):
+    async with client_app(auth_enabled=True, passphrase=None, home=tmp_path) as (client, app):
+        locking = await Locking.during(client, app, act, method, Gate())
+        await asyncio.sleep(0.05)
+        assert not locking.locked.done() and not locking.changing.done()
+        locking.gate.opened.set()
+        _ = await locking.changing
+
+        desk = await locking.unlocked()
+        assert set(await desk.where()) == {ends}
+        assert await _shown(desk) == [15 if act is _later else 9]
+
+
+@LONG_ACTS
+@pytest.mark.parametrize("carried_out", [True, False])
+async def test_a_change_that_outlasts_the_lock_loses_nothing(
+    act: Act,
+    method: str,
+    ends: str,
+    carried_out: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("HEPHAESTUS_SHUTDOWN_DRAIN_TIMEOUT_S", "0.05")
+    async with client_app(auth_enabled=True, passphrase=None, home=tmp_path) as (client, app):
+        gate = Gate(carried_out=carried_out)
+        locking = await Locking.during(client, app, act, method, gate)
+        with pytest.raises(OutcomeUnknown, match="locked before .* unlock it and sync"):
+            _ = await asyncio.wait_for(locking.changing, 10)
+
+        desk = await locking.unlocked()
+        hour = 15 if act is _later else 9
+        assert hour in await _shown(desk)
+        assert set(await desk.where()) <= {"Work", ends}
+
+
+async def test_a_change_that_waits_while_the_workspace_locks_is_not_started(tmp_path: Path):
+    async with client_app(auth_enabled=True, passphrase=None, home=tmp_path) as (client, app):
+        gate = Gate()
+        locking = await Locking.during(client, app, _rename, "PUT", gate)
+        waiting = asyncio.create_task(_delete(locking.desk, (await locking.desk.event()).id))
+        await asyncio.sleep(0.05)
+        gate.opened.set()
+        with pytest.raises(CalendarBusy, match="being locked"):
+            _ = await waiting
+        _ = await locking.changing
+        assert (await (await locking.unlocked()).event()).title == "Daily"

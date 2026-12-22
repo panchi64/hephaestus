@@ -4,6 +4,7 @@
 - ``recurrence`` — RFC 5545 ``RRULE`` expansion, done in the event's own time zone.
 - ``cancellations`` — which occurrences stay cancelled when a series changes.
 - ``ics`` — import/export of standard calendar files (`CAL-2`).
+- ``zones`` — the IANA zone behind a document's own name for one.
 - ``ics_document``/``ics_edit`` — changes to a server's own document that leave the rest alone.
 - ``event_changes`` — the operator's edits, deletions and moves, on the server and here.
 - ``remote``/``caldav_move`` — an event's copy on its server: rewriting it, and moving it.

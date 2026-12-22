@@ -1,9 +1,11 @@
-"""The calendar (`CAL-1..3`). Nothing to start or stop: no worker, no held
-connections — CalDAV sync runs per request. Its natural-language parser resolves
-the background model per call, so a role rebound at runtime takes effect without
-rebuilding anything."""
+"""The calendar (`CAL-1..3`). Nothing to start: no worker, no held connections — CalDAV sync
+runs per request. A change to a server outlives its request, so closing waits for those. The
+natural-language parser resolves the background model per call, so a role rebound at runtime
+takes effect without rebuilding anything."""
 
 from __future__ import annotations
+
+from functools import partial
 
 from harness.manifest import (
     FeatureManifest,
@@ -39,6 +41,10 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
 
     calendar = CalendarService(
         ctx.engine, ctx.vault, nl=CalendarNaturalLanguage(resolve_model=_resolve_model)
+    )
+    ctx.lifecycle.on_stop(
+        "calendar-writes",
+        partial(calendar.writes.drain, ctx.settings.shutdown_drain_timeout_s),
     )
     return FeatureRuntime(
         services=(calendar,), capabilities=(calendar,), state={"calendar": calendar}

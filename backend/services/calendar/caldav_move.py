@@ -10,25 +10,31 @@
 - **From a calendar with no server**, the next sync uploads it, as it does any event made here.
 
 When a server's answer to the last step is lost, the event is left so that the next sync, or
-moving it again, finishes: never deleted from both, and never doubled without saying so.
+moving it again, finishes: never deleted from both, and never doubled without saying so. The
+same holds when the move is cut off after any step (`exclusive.py`). So a copy is deleted only
+while another is known to exist: on the other server, or here without a link to the one deleted.
 """
 
 from __future__ import annotations
 
 from core.exceptions import SSRFError
-from services.calendar.dav import DavError, DavGone, DavRefused
+from services.calendar.dav import DavError, DavFailed, DavGone, DavRefused, OutcomeUnknown
 from services.calendar.ics import parse_ics
 from services.calendar.ics_edit import has_guests, only_a_server_holds
 from services.calendar.remote import (
     RemoteCalendar,
     Remotes,
     failure_reason,
+    holds,
+    may_be_late,
+    raise_if_late,
     read_back,
-    same_events,
+    surely_not_made,
 )
 from services.calendar.service import CalendarService, CalendarView, EventView, ServerCopy
 
 _IN_BOTH = "the event may now be in both calendars, so move it again to finish"
+_ANOTHER_VERSION = "that calendar already has another version of this event"
 
 
 class EventMove:
@@ -84,7 +90,7 @@ class EventMove:
             return None
         moved = None
         if twin is None:
-            moved = await self._move_within(owner_id, source, event, href, target, etag)
+            moved = await self._move_within(owner_id, source, event, href, target, document, etag)
         return moved or await self._copy_over(
             owner_id, source, event, href, target, twin, document, etag
         )
@@ -92,7 +98,8 @@ class EventMove:
     async def _already_moved(
         self, owner_id: str, event: EventView, target: CalendarView, twin: EventView | None
     ) -> ServerCopy | None:
-        """The copy that an earlier try made before its last answer was lost, if there is one."""
+        """The copy on ``target`` of an event that is gone from its own calendar's server, or
+        ``None`` when it isn't there either. Raises `OutcomeUnknown` when that can't be told."""
         if not target.synced:
             return None
         async with await self._remotes.opened(owner_id, target.id) as destination:
@@ -100,8 +107,13 @@ class EventMove:
             try:
                 document, _ = await destination.fetch(there)
                 found = any(entry.uid == event.uid for entry in parse_ics(document))
-            except DavRefused, ValueError:
+            except DavGone:
                 return None
+            except (DavError, SSRFError, ValueError) as exc:
+                raise OutcomeUnknown(
+                    "the event has left its calendar on the server, and the other calendar can't "
+                    + "be read to see whether it arrived there; sync both to find out"
+                ) from exc
         return ServerCopy(there, None) if found else None
 
     async def _move_within(
@@ -111,6 +123,7 @@ class EventMove:
         event: EventView,
         href: str,
         target: CalendarView,
+        document: str,
         etag: str | None,
     ) -> ServerCopy | None:
         """Have the server move its object, or ``None`` when that isn't possible."""
@@ -120,9 +133,9 @@ class EventMove:
             return None
         try:
             moved = await source.move(href, etag, event.uid, url)
-        except DavRefused:
-            raise
         except DavError as exc:
+            if surely_not_made(exc):
+                raise
             try:
                 _ = await read_back(source, href, exc)
             except DavGone:
@@ -130,6 +143,11 @@ class EventMove:
                 if copy is None:
                     raise
                 return copy
+            raise_if_late(exc)
+            # Behind a gateway, some servers answer every move so (RFC 4918 §9.9.4). Copying
+            # does it instead, but not for guests, who would be told of a cancellation.
+            if isinstance(exc, DavFailed) and exc.status == 502 and not has_guests(document):
+                return None
             raise
         return None if moved is None else ServerCopy(moved, None)
 
@@ -149,32 +167,29 @@ class EventMove:
                 "the event is with other people, and moving it would tell them it is cancelled"
             )
         async with await self._remotes.opened(owner_id, target.id) as destination:
-            created = False
+            # The version this call made, when it surely made the copy and may delete it again.
+            made: tuple[str, str | None] | None = None
             there = twin.remote_href if twin else None
             if there is None:
+                there = destination.address_for(event.uid)
                 try:
-                    there, _ = await destination.put(event.uid, document)
-                    created = True
+                    made = await destination.put(event.uid, document)
+                    there = made[0]
                 except DavError as exc:
-                    there = destination.address_for(event.uid)
-                    created = not isinstance(exc, DavRefused)
-                    try:
-                        held = await _holds(destination, there, document)
-                    except DavError, SSRFError:
-                        if not created:
-                            raise exc from None
-                        raise DavError(f"{_IN_BOTH}: {failure_reason(exc)}") from exc
-                    if not held:
-                        raise
-            elif not await _holds(destination, there, document):
-                raise DavRefused("that calendar already has another version of this event")
+                    await _require_copy(destination, there, document, exc)
+            else:
+                try:
+                    same = await holds(destination, there, document)
+                except DavGone as exc:
+                    raise DavRefused("the other calendar has changed; sync it, then retry") from exc
+                if not same:
+                    raise DavRefused(_ANOTHER_VERSION)
             try:
                 await self._remotes.remove(source, href, etag)
             except DavRefused as exc:
-                if not created:
+                if made is None:
                     raise DavError(f"{_IN_BOTH}: {exc}") from exc
-                await _undo(destination, there, exc)
-                raise
+                await _undo(source, href, destination, made, exc)
             except (DavError, SSRFError) as exc:
                 raise DavError(f"{_IN_BOTH}: {failure_reason(exc)}") from exc
         return ServerCopy(there, None)
@@ -188,7 +203,12 @@ class EventMove:
         document: str,
         etag: str | None,
     ) -> None:
-        """Delete the server's copy of an event that is to live only here."""
+        """Delete the server's copy of an event that is to live only here.
+
+        The event is unlinked from the copy first. A sync deletes a linked event whose copy is
+        gone, and matches or uploads an unlinked one. The link comes back only once the copy is
+        seen to have stayed, so that later changes reach it.
+        """
         if has_guests(document):
             raise DavRefused(
                 "the event is with other people, and taking it off the server would tell them "
@@ -196,31 +216,71 @@ class EventMove:
             )
         if only_a_server_holds(document):
             raise DavRefused("the series has changed dates that only its server can hold")
+        await self._calendars.record_copy(owner_id, event.id, href=None, etag=None, exdates=None)
         try:
             await self._remotes.remove(source, href, etag)
-        except DavRefused:
-            raise
-        except DavError as exc:
-            # The deletion may still happen. Unlinked, the event is matched again or uploaded
-            # by the next sync; linked, that sync would delete the last copy.
-            _ = await self._calendars.update_event(
-                owner_id, event.id, server=ServerCopy(None, None)
+        except (DavError, SSRFError) as exc:
+            # The guard on addresses stops a request before it is sent.
+            stayed = isinstance(exc, SSRFError)
+            if not isinstance(exc, SSRFError | OutcomeUnknown):
+                stayed = await _is_there(source, href)
+                if stayed is False:
+                    return
+            if not stayed:
+                raise DavError(f"{failure_reason(exc)}; sync, then move the event again") from exc
+            await self._calendars.record_copy(
+                owner_id,
+                event.id,
+                href=href,
+                etag=event.remote_etag,
+                exdates=event.remote_exdates,
             )
-            raise DavError(f"{failure_reason(exc)}; sync, then move the event again") from exc
+            raise
 
 
-async def _undo(destination: RemoteCalendar, href: str, cause: DavRefused) -> None:
-    """Delete the copy just made, since the original could not be deleted."""
+async def _is_there(remote: RemoteCalendar, href: str) -> bool | None:
+    """Whether the server has an object at ``href``, or ``None`` when that can't be told."""
     try:
-        await destination.delete(href, None)
-    except DavError, SSRFError:
-        raise DavError(f"{_IN_BOTH}: {cause}") from cause
-
-
-async def _holds(remote: RemoteCalendar, href: str, document: str) -> bool:
-    """Whether the server has the same event at ``href``."""
-    try:
-        there, _ = await remote.fetch(href)
-    except DavRefused:
+        _ = await remote.fetch(href)
+    except DavGone:
         return False
-    return same_events(there, document)
+    except DavError, SSRFError:
+        return None
+    return True
+
+
+async def _require_copy(
+    destination: RemoteCalendar, there: str, document: str, failure: DavError
+) -> None:
+    """Return if the copy is at ``there`` although creating it failed. Raises what is known of
+    it otherwise."""
+    try:
+        held = await holds(destination, there, document)
+    except (DavError, SSRFError) as exc:
+        settled = not may_be_late(failure) if isinstance(exc, DavGone) else surely_not_made(failure)
+        if settled:
+            raise failure from None
+        raise DavError(f"{_IN_BOTH}: {failure_reason(failure)}") from failure
+    if not held:
+        raise DavRefused(_ANOTHER_VERSION) from failure
+
+
+async def _undo(
+    source: RemoteCalendar,
+    href: str,
+    destination: RemoteCalendar,
+    made: tuple[str, str | None],
+    refusal: DavRefused,
+) -> None:
+    """Delete the copy just made and raise ``refusal``, once the original is seen to have
+    stayed. Return if it is gone after all."""
+    stayed = await _is_there(source, href)
+    if stayed is False:
+        return
+    if stayed is None:
+        raise DavError(f"{_IN_BOTH}: {refusal}") from refusal
+    try:
+        await destination.delete(*made)
+    except DavError, SSRFError:
+        raise DavError(f"{_IN_BOTH}: {refusal}") from refusal
+    raise refusal
