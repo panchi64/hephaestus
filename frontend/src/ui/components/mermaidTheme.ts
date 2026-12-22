@@ -1,4 +1,4 @@
-import type { MermaidConfig } from "mermaid";
+import type { InitializeConfig } from "mermaid";
 import {
   contrastRatio,
   normalizeHex,
@@ -9,8 +9,8 @@ import {
  * The design system, expressed as something mermaid can be configured with.
  *
  * Mermaid takes **literal colours** — `themeVariables` has no idea what a custom
- * property is, and `themeCSS` is serialised into the generated `<svg>`, which is
- * a subtree the cascade reaches but which must still carry its own values for the
+ * property is, and the sheet `styleDiagram` puts inside the `<svg>` sits in a
+ * subtree the cascade reaches but which must still carry its own values for the
  * lightbox (where the same markup is handed to an `<img>` and stops inheriting
  * anything at all). Hephaestus has two themes and per-theme operator accent overrides on
  * top of them, so a hardcoded palette would be wrong two different ways.
@@ -329,17 +329,38 @@ export function emphasesInSource(source: string): Set<string> {
   return found;
 }
 
+/** JetBrains Mono's advance plus `plate`'s tracking, in ems. */
+const LABEL_ADVANCE = 0.6 + 0.16;
+
+/** CJK, Hangul, fullwidth forms and emoji, which a fallback font draws 1em wide. */
+const WIDE =
+  /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\uff00-\uff60]|\p{Extended_Pictographic}/u;
+
+/** Label widths as `diagramThemeCss` sets them. Mermaid sizes its boxes before that
+ *  sheet applies, so its own measurer misses the tracking and long labels overflow. */
+export const labelMeasurer: NonNullable<InitializeConfig["measurer"]> = {
+  id: "heph-label",
+  width: (text, font) => {
+    let ems = 0;
+    for (const char of text) ems += WIDE.test(char) ? 1.16 : LABEL_ADVANCE;
+    return ems * font.size;
+  },
+  metrics: (font) => ({
+    ascent: 1.02 * font.size,
+    descent: 0.3 * font.size,
+    lineHeight: 1.32 * font.size,
+  }),
+};
+
 /** Mermaid's own config, minus the theme values (see `mermaidThemeVariables`). */
-export function diagramMermaidConfig(theme: DiagramTheme): MermaidConfig {
+export function diagramMermaidConfig(theme: DiagramTheme): InitializeConfig {
   return {
     startOnLoad: false,
-    // The model authors the source. `strict` runs every label through mermaid's
-    // own sanitizer and refuses click bindings; `htmlLabels: false` keeps labels
-    // as SVG `<text>` rather than a `<foreignObject>` full of HTML, which is the
-    // construct that would carry markup out of a label and into the document.
-    // `hydrateMermaid` sanitizes the result a second time regardless — this is
-    // the first of the two fences, not the only one.
+    // The model authors the source. `strict` refuses click bindings and unsafe links.
+    // `hydrateMermaid` sanitizes the result regardless: this is the first of the two
+    // fences, not the only one.
     securityLevel: "strict",
+    measurer: labelMeasurer,
     // A parse failure must never paint. Mermaid's built-in error diagram is a
     // cartoon bomb appended to the page; the caller renders its own quiet
     // fallback instead.
@@ -347,16 +368,8 @@ export function diagramMermaidConfig(theme: DiagramTheme): MermaidConfig {
     theme: "base",
     darkMode: theme.dark,
     fontFamily: MONO_STACK,
-    // Set at the TOP level as well as per-diagram, and both are needed: the
-    // flowchart renderer reads its own key, and several of the other families
-    // read only this one. With just the per-diagram key mermaid still emitted
-    // `<foreignObject>` labels — a block of HTML inside the SVG, which is both
-    // the construct `securityLevel` is least able to vouch for and markup the
-    // strict XML parse on the way back in rejects outright.
-    htmlLabels: false,
     themeVariables: mermaidThemeVariables(theme),
     flowchart: {
-      htmlLabels: false,
       useMaxWidth: true,
       // Straight segments. The system's register is engineered, and a splined
       // edge reads as decoration in a diagram whose whole job is to be exact.
@@ -442,7 +455,7 @@ export function mermaidThemeVariables(
 }
 
 /**
- * The stylesheet mermaid serialises into the `<svg>` it generates.
+ * The stylesheet a drawn diagram carries (see `styleDiagram`).
  *
  * This is where the four violations are actually closed — `themeVariables` can
  * say what colour a node is, but only CSS can say that it has no stroke, that
@@ -477,55 +490,50 @@ export function diagramThemeCss(
 .node.${name} ellipse,
 .node.${name} polygon,
 .node.${name} path { fill: ${bg} !important; stroke: none !important; }
-.node.${name} .nodeLabel,
-.node.${name} .nodeLabel *,
 .node.${name} text { fill: ${fg} !important; }`;
   };
 
   return `
 /* EVERY declaration in here is !important, and that is a decision rather than
-   sloppiness. Mermaid styles its output three ways at once — a stylesheet it
-   serialises into the <svg>, presentation attributes, and inline style
-   attributes on individual elements — and the inline ones win against any
-   selector that can be written. This sheet is not participating in a cascade
-   with a peer; it is a system overriding a foreign widget wholesale, and a rule
-   here that loses silently is a node rendered in mermaid's palette. */
+   sloppiness. Mermaid styles its output with presentation attributes and with
+   inline style attributes a diagram's own style statements add, and the inline
+   ones win against any selector that can be written. This sheet is a system
+   overriding a foreign widget wholesale, and a rule here that loses silently is
+   a node rendered in mermaid's palette. */
 
 /* A node is a surface, not a box: no stroke at any size, and no drop shadow.
-   Mermaid v12 hangs a light-grey drop-shadow filter off every node — decoration
-   in a system where elevation is surface value and the shadow's own ring.
 
    Every selector here ends in an ELEMENT, never in one of mermaid's own class
-   names (.basic.label-container and friends). With everything !important the
-   winner is decided on specificity, and a three-class selector in this block
-   would quietly outrank the two-class severity rules at the bottom — which is
-   exactly how an alert node renders in the ordinary node fill. */
+   names. With everything !important the winner is decided on specificity, and a
+   three-class selector in this block would quietly outrank the two-class
+   severity rules at the bottom — which is exactly how an alert node renders in
+   the ordinary node fill. */
 .node rect,
 .node circle,
 .node ellipse,
 .node polygon,
 .node path,
 rect.actor,
-.statediagram-state rect,
-.classGroup rect,
-.er.entityBox,
-.note rect {
+rect.note {
   fill: ${theme.node} !important;
   stroke: none !important;
   filter: none !important;
 }
 
+/* The rules between a table's or a class's rows are one closed path drawn over
+   the text, so it takes no fill. Three classes, to outrank the severity fills. */
+.nodes .node path.divider {
+  fill: none !important;
+  stroke: ${theme.line} !important;
+  stroke-width: 1px !important;
+}
+
 /* Node labels are identifiers naming a region -- the plate step: 10px mono,
    500, uppercase, +0.16em. */
-.nodeLabel,
-.nodeLabel *,
 .node text,
 .node text tspan,
 text.actor,
 text.actor tspan,
-.classTitle,
-.statediagram-state text,
-.er.entityLabel,
 .noteText,
 .noteText tspan {
   font-family: ${MONO_STACK} !important;
@@ -557,17 +565,12 @@ text.actor tspan,
 }
 /* The plate behind an edge label, so an edge passing under it does not read
    through the type. It is the group's own ground, not a third surface. */
-.edgeLabel rect,
-.edgeLabel .label-container,
-.labelBkg,
-.edgeLabel .background {
+.edgeLabel rect {
   fill: ${theme.bg} !important;
   stroke: none !important;
 }
 
 /* Edges are content. 1.5px mark-dim, solid arrowheads. */
-.edgePath .path,
-.edgePath path,
 .flowchart-link,
 .messageLine0,
 .messageLine1,
@@ -581,16 +584,17 @@ text.actor tspan,
   fill: none !important;
   filter: none !important;
 }
-.edgePath .arrowheadPath,
-.arrowheadPath,
 .marker,
-.marker path,
-marker path,
-marker polygon,
-marker circle {
+.marker path {
   fill: ${theme.edge} !important;
   stroke: ${theme.edge} !important;
   stroke-width: 1px !important;
+}
+/* A crow's foot is drawn in open strokes; filled, it reads as a blob. */
+.relationshipLine .marker path { fill: none !important; }
+.relationshipLine .marker circle {
+  fill: ${theme.bg} !important;
+  stroke: ${theme.edge} !important;
 }
 
 /* A subgraph is a region, so it takes the hairline a region takes. */
@@ -602,12 +606,19 @@ marker circle {
   filter: none !important;
 }
 .cluster text,
-.cluster text tspan,
-.cluster .nodeLabel { fill: ${theme.edge} !important; }
+.cluster text tspan { fill: ${theme.edge} !important; }
 ${emphasis("alert", theme.alert, onAlert)}
 ${emphasis("caution", caution, theme.nodeText)}
 ${emphasis("focus", theme.accent, onAccent)}
 `;
+}
+
+/** Put `css` inside `svg`, scoped to it by id: a `<style>` in an inline SVG otherwise
+ *  applies to the whole document. Inside, so the lightbox's `<img>` copy keeps it. */
+export function styleDiagram(svg: SVGSVGElement, css: string): void {
+  const style = document.createElementNS("http://www.w3.org/2000/svg", "style");
+  style.textContent = `#${svg.id} {${css}}`;
+  svg.append(style);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -628,7 +639,7 @@ const NODE_LABEL =
   /\b([A-Za-z0-9_](?:[\w-]*[A-Za-z0-9_])?)(\[\[|\(\(|\[\(|\[\/|\[\\|\{\{|\[|\(|\{|>)("(?:[^"\\]|\\.)*"|[^\])}>|\n]*?)(\]\]|\)\)|\)\]|\/\]|\\\]|\}\}|\]|\)|\})/g;
 
 /** The character that holds the reserved line open. A no-break space, not an
- *  entity: with `htmlLabels: false` a label is SVG `<text>`, and `&nbsp;` there
+ *  entity: a label is SVG `<text>`, and `&nbsp;` there
  *  is six visible characters rather than one invisible one. */
 const RESERVED_LINE = " ";
 

@@ -14,6 +14,7 @@ import {
   readDiagramTheme,
   reserveSecondLine,
   showsLiteralBreak,
+  styleDiagram,
   themeSignature,
   type DiagramTheme,
 } from "./mermaidTheme";
@@ -44,7 +45,7 @@ import {
  * is. Arrival goes through `Reveal`, opening large through `Lightbox`.
  *
  * **The SVG is sanitized before it is adopted.** Mermaid renders under
- * `securityLevel: "strict"` with `htmlLabels: false`, which is the first fence;
+ * `securityLevel: "strict"` with labels as SVG text, which is the first fence;
  * the walk in `sanitize` is the second. Model-authored source reaching a layout
  * engine that emits markup is exactly the shape that wants two.
  */
@@ -173,9 +174,7 @@ function makeResponsive(svg: SVGSVGElement): void {
  *  in the header band's readout, which is what a console group's right-hand slot
  *  is for — the frame says what this is, the readout says how big it got. */
 function countNodes(svg: SVGSVGElement): number {
-  return svg.querySelectorAll(
-    "g.node, rect.actor-top, g.statediagram-state, g.classGroup, .er.entityBox",
-  ).length;
+  return svg.querySelectorAll("g.node, g.actor-top").length;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -210,13 +209,11 @@ async function drawOnce(
   theme: DiagramTheme,
 ): Promise<SVGSVGElement | null> {
   const { default: mermaid } = await import("mermaid");
-  mermaid.initialize({
-    ...diagramMermaidConfig(theme),
-    themeCSS: diagramThemeCss(
-      theme,
-      budgetedEmphases(emphasesInSource(source)),
-    ),
-  });
+  mermaid.initialize(diagramMermaidConfig(theme));
+  const css = diagramThemeCss(
+    theme,
+    budgetedEmphases(emphasesInSource(source)),
+  );
 
   const attempts = [reserveSecondLine(source), source];
   for (const [index, text] of attempts.entries()) {
@@ -229,6 +226,7 @@ async function drawOnce(
       // wrong: a diagram that rendered with the markup on screen is discarded
       // and redrawn from the source the model actually wrote.
       if (index === 0 && showsLiteralBreak(element)) continue;
+      styleDiagram(element, css);
       return element;
     } catch {
       // Falls through to the untransformed source, and past it to the caller's
