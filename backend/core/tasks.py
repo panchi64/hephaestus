@@ -1,10 +1,9 @@
-"""Stopping a background task without trusting it to stop.
+"""Keeping a background task alive, and stopping one without trusting it to stop.
 
-``task.cancel()`` followed by ``await task`` was written out by hand in a dozen places, and
-every copy shared one assumption: that a cancelled task gets out of the way promptly. A task
-that catches ``CancelledError`` and carries on — or sits in a cleanup that itself blocks —
-turns that ``await`` into a shutdown that never ends. :func:`cancel_and_wait` is the one
-spelling, and it bounds the wait.
+A cancelled task is assumed to get out of the way promptly, but one that catches
+``CancelledError`` and carries on, or sits in a cleanup that itself blocks, turns
+``await task`` into a shutdown that never ends. :func:`cancel_and_wait` bounds that wait.
+:class:`TaskSet` holds the tasks nothing awaits.
 """
 
 from __future__ import annotations
@@ -12,6 +11,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from collections.abc import Collection, Coroutine, Iterator
+from contextvars import Context
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +45,7 @@ async def cancel_and_wait(task: asyncio.Task[object] | None, timeout: float) -> 
         _ = task.exception()  # retrieve, so an error here never warns as never-retrieved
 
 
-async def wait_all(tasks: set[asyncio.Task[None]]) -> None:
+async def wait_all(tasks: Collection[asyncio.Task[object]]) -> None:
     """Wait until every task in ``tasks`` is done, including tasks added while waiting.
 
     Only unfinished tasks are awaited. A finished one leaves such a set through its done
@@ -53,3 +54,86 @@ async def wait_all(tasks: set[asyncio.Task[None]]) -> None:
     """
     while pending := [task for task in tasks if not task.done()]:
         _ = await asyncio.wait(pending)
+
+
+class TaskSet:
+    """Background tasks one owner started and nothing awaits.
+
+    The loop holds a task only weakly, so one nobody keeps can be collected mid-flight;
+    this keeps each until it is done. A task that ends in an exception is logged under
+    ``name``, since no caller is left to hear it; ``log_failures`` is off for an owner whose
+    callers do await the task.
+    """
+
+    def __init__(self, name: str, *, log_failures: bool = True) -> None:
+        self._name: str = name
+        self._log_failures: bool = log_failures
+        self._tasks: set[asyncio.Task[object]] = set()
+
+    def spawn[T](
+        self,
+        work: Coroutine[object, object, T],
+        *,
+        name: str | None = None,
+        context: Context | None = None,
+    ) -> asyncio.Task[T]:
+        task = asyncio.create_task(work, name=name, context=context)
+        self.adopt(task)
+        return task
+
+    def adopt(self, task: asyncio.Task[object]) -> None:
+        """Keep a task started elsewhere."""
+        self._tasks.add(task)
+        task.add_done_callback(self._done)
+
+    def __len__(self) -> int:
+        return len(self._tasks)
+
+    def __iter__(self) -> Iterator[asyncio.Task[object]]:
+        return iter(list(self._tasks))
+
+    async def wait(self, timeout: float | None = None) -> bool:
+        """Until every task is done, those started meanwhile included, or ``timeout`` seconds
+        pass. False when some were still running. Never from one of the set's own tasks,
+        which would be waiting for itself."""
+        try:
+            async with asyncio.timeout(timeout):
+                await wait_all(self._tasks)
+        except TimeoutError:
+            return False
+        return True
+
+    async def stop(self, timeout: float = STOP_TIMEOUT_S) -> None:
+        """Give the tasks ``timeout`` seconds to finish, then cancel what is left, those
+        started meanwhile included, and wait the same again for each round to unwind."""
+        if await self.wait(timeout):
+            return
+        while late := self._unfinished():
+            logger.warning("%s: cancelling %d task(s) still running at stop", self._name, len(late))
+            for task in late:
+                _ = task.cancel()
+            _, stuck = await asyncio.wait(late, timeout=timeout)
+            if stuck:
+                logger.warning(
+                    "%s: %d task(s) did not stop within %.1fs of being cancelled",
+                    self._name,
+                    len(stuck),
+                    timeout,
+                )
+                return
+
+    def cancel(self) -> None:
+        """Cancel every task without waiting for any."""
+        for task in list(self._tasks):
+            _ = task.cancel()
+
+    def _unfinished(self) -> list[asyncio.Task[object]]:
+        return [task for task in self._tasks if not task.done()]
+
+    def _done(self, task: asyncio.Task[object]) -> None:
+        self._tasks.discard(task)
+        if task.cancelled() or not self._log_failures:
+            return
+        failure = task.exception()
+        if failure is not None:
+            logger.error("%s: a background task failed", self._name, exc_info=failure)
