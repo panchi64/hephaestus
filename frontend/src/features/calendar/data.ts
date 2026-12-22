@@ -14,8 +14,6 @@ import type {
 } from "./model";
 import { toRecurrence } from "./recurrence";
 
-/* ── Backend DTOs → seam types ────────────────────────────────────────────── */
-
 interface CalendarOut {
   id: string;
   name: string;
@@ -104,8 +102,6 @@ function toCalendar(dto: CalendarOut): Calendar {
   };
 }
 
-/* ── Calendars (the seam) ─────────────────────────────────────────────────── */
-
 async function fetchCalendars(): Promise<Calendar[]> {
   const out = await api.get<{ items: CalendarOut[] }>("/calendar/calendars");
   return out.items.map(toCalendar);
@@ -126,8 +122,6 @@ export async function createLocalCalendar(name: string): Promise<void> {
   await api.post("/calendar/calendars", { name });
   refreshCalendars();
 }
-
-/* ── Events (the seam) ────────────────────────────────────────────────────── */
 
 /** ISO instants bounding what to load. Recurrences are expanded inside it, so the window
  *  is what keeps an open-ended rule finite. */
@@ -170,8 +164,6 @@ export async function fetchStoredEvent(eventId: string): Promise<StoredEvent> {
   });
   return { ...stored, changedDates };
 }
-
-/* ── Mutations ────────────────────────────────────────────────────────────── */
 
 export async function createEvent(input: NewEvent): Promise<void> {
   await api.post("/calendar/events", input);

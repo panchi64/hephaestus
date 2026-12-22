@@ -1,11 +1,5 @@
-/** Plugin data contracts and the pure rules around them.
- *
- *  A plugin is a set of Python tools that run in the conversation's VM, and may also
- *  contribute agents and skills. An agent's
- *  work is a draft; the operator reviews it and publishes it, which makes its
- *  tools callable and its agents and skills available. The helpers here shape what the screens show — the backend
- *  owns every validation rule.
- */
+/** A plugin's Python tools run in the conversation's VM. What an agent writes stays a draft
+ *  until the operator publishes it. The backend owns every validation rule. */
 
 import { plural } from "~/lib/format";
 import type { Status } from "~/ui";
@@ -69,8 +63,6 @@ export interface PluginSecret {
   domain: string;
   isSet: boolean;
 }
-
-/* ── Directory ────────────────────────────────────────────────────────────── */
 
 export type PluginState = "published" | "disabled" | "draft";
 
@@ -158,8 +150,6 @@ export function canPublish(plugin: Plugin): boolean {
   return plugin.draft !== null || (!plugin.published && plugin.active !== null);
 }
 
-/* ── Sensitivity ──────────────────────────────────────────────────────────── */
-
 const SENSITIVITY_RANK: Record<Sensitivity, number> = {
   read: 0,
   workspace_write: 1,
@@ -187,8 +177,6 @@ export function sensitivityFlag(s: Sensitivity): Status {
       return "alert";
   }
 }
-
-/* ── What publishing changes ──────────────────────────────────────────────── */
 
 export interface SecretUse {
   name: string;
@@ -366,8 +354,6 @@ export function accessSummary(manifest: PluginManifest): string[] {
   if (!lines.length) lines.push("It declares no hosts or secrets.");
   return lines;
 }
-
-/* ── Secrets ──────────────────────────────────────────────────────────────── */
 
 export interface SecretRow {
   name: string;

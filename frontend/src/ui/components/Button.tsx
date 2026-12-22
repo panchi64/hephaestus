@@ -28,11 +28,8 @@ export interface ButtonProps extends Omit<
   external?: boolean;
   type?: "button" | "submit" | "reset";
   block?: boolean;
-  /** Pressed/toggled state for a `variant="ghost"` control acting as a toggle
-   *  (font-size step, wrap, keeper pin, …) — swaps the variant's resting `dim`
-   *  tone for `bright` so brightness alone carries the state, matching the
-   *  rest of the design system's color discipline. Pair with `aria-pressed`.
-   *  No effect on other variants. */
+  /** Toggled state of a `ghost` button: brightness alone carries it. Pair with
+   *  `aria-pressed`. No effect on other variants. */
   active?: boolean;
   /** An action this button started is still running. Swaps the leading icon for the
    *  throbber and disables the control: a second press during a slow action is at
@@ -68,12 +65,8 @@ function DisabledReason(props: { id: string; reason: string }): JSX.Element {
   );
 }
 
-/* `primary` is an inverted Swiss-modernist slab — the brightest thing in its
-   region, which is the whole signal. It deliberately carries NO accent halo:
-   attention is drawn by luminance, not hue (§1.3, §5), and a green glow on the
-   Send button would have been the loudest thing on a chat screen whose composer
-   is intentionally neutral. Every other variant is quiet — no fill, and a
-   hairline only where the control's edge is its affordance. */
+/* `primary` draws attention by luminance alone, so it carries no accent halo (§1.3, §5).
+   Other variants have no fill, and a hairline only where the edge is the affordance. */
 const variantClass: Record<ButtonVariant, string> = {
   primary: "bg-bright text-bg hover:opacity-90",
   default: "border border-line text-text hover:bg-raised hover:text-bright",
@@ -105,8 +98,7 @@ const iconSize: Record<ButtonSize, number> = {
   lg: 16,
 };
 
-/** Foundational control. Cosmetic differences are the `variant`/`size` props —
- *  never a forked component. */
+/** Cosmetic differences are the `variant`/`size` props, never a forked component. */
 export function Button(props: ButtonProps): JSX.Element {
   const rest = omit(
     props,
@@ -168,9 +160,7 @@ export function Button(props: ButtonProps): JSX.Element {
       )}
       {...rest}
     >
-      {/* The throbber takes the leading icon's place rather than sitting beside it: a
-          control that grew a glyph while working would shift its own label, and the
-          leading icon is exactly the slot whose job is "what this button is about". */}
+      {/* The throbber takes the leading icon's place, so the label doesn't shift. */}
       <Show when={!props.pending} fallback={!props.pendingLabel && <Frames />}>
         <Show when={props.leading}>
           <Icon

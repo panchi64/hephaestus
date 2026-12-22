@@ -17,8 +17,7 @@ import type { ComposerAttachmentsApi } from "./types";
  *
  *  A plus, not a paperclip: what it means at the head of the strip is "add something
  *  to this message", and a `+` says that at a glance. Disabled rather than hidden while
- *  a run streams or a message is recalled, so the strip never reflows under the
- *  pointer. */
+ *  a message is recalled, so the strip never reflows under the pointer. */
 export function AttachButton(props: {
   attachments: ComposerAttachmentsApi | undefined;
   drop: FileDropApi;

@@ -17,7 +17,7 @@ import {
 } from "./sections";
 import { searchSettingsSections } from "./sections-search";
 
-/** The collapsed groups, kept while the app is open and not persisted: a view state. */
+/** The collapsed groups: view state, not persisted. */
 const [collapsed, setCollapsed] = createSignal<ReadonlySet<string>>(new Set());
 
 const NAV_COLLAPSED_KEY = "heph.settings.navCollapsed";

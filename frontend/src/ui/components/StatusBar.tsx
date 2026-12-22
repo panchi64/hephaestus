@@ -4,15 +4,9 @@ import { cx } from "../cx";
 import type { IconName } from "../icons/registry";
 import { Icon } from "../primitives/Icon";
 
-/** One cell's box, shared with every trigger that has to sit in a `StatusBar` as a
- *  cell of its own — `Select cell`, `Combobox cell`. Exported rather than restated so
- *  a picker in the bar and a plain cell beside it cannot drift a pixel apart: the bar
- *  reads as one ruled strip only while every cell has the same height and gutter.
- *
- *  Mono and snapping (§8): every cell is a value or a setting in the machine's own
- *  line, so the tone change on hover is a cut, not a fade. `lowercase` is the bar's
- *  voice — the text beneath the card is a line of telemetry, and a sentence-case
- *  label there ("Ask first", "Stats") reads as a heading over the row. */
+/** One cell's box, shared with the picker triggers that sit in a `StatusBar` so their
+ *  height and gutter match. Tone changes cut rather than fade (§8), and the text is
+ *  lowercase telemetry. */
 export const STATUS_CELL_CLASS =
   "heph-status-cell flex h-6 items-center gap-1.5 overflow-hidden px-2.5 font-mono text-meta lowercase whitespace-nowrap transition-none";
 
@@ -56,19 +50,9 @@ export interface StatusBarProps {
 }
 
 /**
- * **A ruled row of fixed cells** under a unit it reports on — the composer's
- * status bar. Cells sit edge to edge at one height, separated by `line` hairlines,
- * which is the one kind of border §7 keeps: a ruled strip of machine values, where the
- * rule is what makes a run of short readouts scan as a row of cells rather than as
- * words with odd gaps between them.
- *
- * It is not an `InstrumentBand` and deliberately so. A band is a readout —
- * label-over-value cells the operator reads; this is a control strip whose cells are
- * mostly things to press, one line tall, in the same mono as the readouts beside them.
- *
- * **Cells never overlap.** By default the row wraps: the end group drops to its own line,
- * still right-aligned, when the two no longer fit side by side. With `nowrap` the start
- * cells truncate instead.
+ * A one-line strip of control and readout cells, such as the composer's status bar (§7).
+ * Cells never overlap: the end group wraps to its own right-aligned line, or with `nowrap`
+ * the start cells truncate.
  */
 export function StatusBar(props: StatusBarProps): JSX.Element {
   const wrap = () => (props.nowrap ? "flex-nowrap" : "flex-wrap");

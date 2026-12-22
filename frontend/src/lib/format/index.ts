@@ -1,5 +1,3 @@
-/** Formatters for consistent, tabular, diegetic-feeling output. */
-
 export * from "./time";
 
 /** Fixed-decimal number as a tabular string (e.g. 42.7). */

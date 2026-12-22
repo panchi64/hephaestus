@@ -73,10 +73,8 @@ export interface LibraryDetailProps extends LibraryEditSource {
   history?: (edits: UnsavedEdits) => JSX.Element;
 }
 
-/** The read view both Skills and Agents open to: back link, a header with the
- *  item's name, state and actions, and Overview / Contents tabs. Edit does not
- *  navigate: it turns the Contents pane into an editor in place, and the
- *  header's Export / publish / Edit are replaced by Cancel and Save. */
+/** The read view of a skill or agent. Edit works in place: the Contents pane becomes an
+ *  editor and the header's actions become Cancel and Save. */
 export function LibraryDetail(props: LibraryDetailProps): JSX.Element {
   const [tab, setTab] = createSignal("overview");
   // The Preview/Source choice, which only lasts as long as one edit or read.

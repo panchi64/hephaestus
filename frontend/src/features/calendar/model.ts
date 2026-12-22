@@ -1,5 +1,3 @@
-/** Calendar feature data contracts. */
-
 /** The repetitions the picker offers, plus `custom` for a stored rule it can't express,
  *  such as an imported series. */
 export type RecurrenceRule =

@@ -1,18 +1,10 @@
 /**
- * Global notification store, separate from the per-run chat stream and alive for the
- * app's session.
- *
- * Read, emit and dedupe policy are the backend's. This store mirrors it — REST backfill
- * on (re)connect, live `notification.*` SSE events merged on top — and relays intent
- * (mark-read) back. A notification is read when the operator reads it: clicking a row,
- * MARK ALL READ, or opening the conversation it is about. Nothing here changes read state
- * on a timer.
+ * The notification feed, alive for the session: a REST backfill with live `notification.*`
+ * events merged on top. Read, emit and dedupe policy are the backend's, and nothing here
+ * changes read state on a timer.
  *
  * While the Private area is shut nothing about a private thread is held. The backend
  * leaves those out too, but what is held here can be older than the lock.
- *
- * `startNotifications()` once the session is authenticated, `stopNotifications()` on
- * logout/lock (`~/app/AppShell.tsx`). A module-level singleton: one operator, one feed.
  */
 import { createSignal } from "solid-js";
 import { api } from "~/lib/api";
@@ -33,9 +25,6 @@ import type {
   NotificationStreamEvent,
 } from "~/lib/stream/notificationEvents";
 
-/** How many notifications to backfill on connect, and how many each LOAD OLDER
- *  adds. The panel pages further back through the endpoint's own `before`
- *  cursor — see `loadOlder`. */
 const PAGE_SIZE = 50;
 
 const [items, setItems] = createSignal<Notification[]>([]);
@@ -96,10 +85,8 @@ let privateShut: boolean | undefined;
 
 const mayHold = (n: Notification): boolean => !(privateShut && n.private);
 
-/** Write the list and the badge in one synchronous frame, so they land as one change.
- *  Read-on-view reacts to the list by marking the open thread's rows read; run between
- *  two separate changes, its decrement would be overwritten and leave an unread count
- *  with no unread row. */
+/** Writes list and badge as one change: read-on-view reacts to the list, and run between
+ *  two writes its decrement would be overwritten, leaving a count with no unread row. */
 function commit(next: Notification[], count?: (c: number) => number): void {
   held = next;
   setItems(next);
@@ -270,12 +257,8 @@ export interface Refused {
   error: unknown;
 }
 
-/** Page one more window of history in behind the oldest item held — the way to reach
- *  unread rows the badge counts but the first page doesn't hold. Dedupes by id, since a
- *  live `created` may have landed meanwhile.
- *
- *  `unreadCount` is not re-read from the page: it is the same global figure, and writing
- *  it back would clobber the optimistic decrement of a `markRead` in flight. */
+/** Loads the page before the oldest item held. Its `unreadCount` is ignored, since writing
+ *  it back would undo the optimistic decrement of a `markRead` in flight. */
 export async function loadOlder(): Promise<Refused | void> {
   if (loadingOlder() || !hasOlder()) return;
   const oldest = held[held.length - 1];
@@ -382,11 +365,8 @@ export async function clearRead(): Promise<Refused | void> {
   });
 }
 
-/** Mark every one of the operator's unread notifications read.
- *
- *  It relays and zeroes unconditionally: the badge counts every notification the operator
- *  owns, including ones beyond the pages loaded here. A rollback restores the count that
- *  was on screen, and only the rows this call flipped. */
+/** Relays and zeroes even with no unread row held: the badge counts rows beyond the loaded
+ *  pages. */
 export async function markAllRead(): Promise<Refused | void> {
   const prevUnread = heldUnread;
   const { items: next, before: flipped } = setReadState(

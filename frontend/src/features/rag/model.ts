@@ -1,5 +1,3 @@
-/** Knowledge base (RAG) feature data contracts. */
-
 import { plural } from "~/lib/format";
 import type { IconName, Status } from "~/ui";
 

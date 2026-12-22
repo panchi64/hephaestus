@@ -15,9 +15,8 @@ const ALL = "__all__";
 const NONE = "__none__";
 const MANAGE = "__manage__";
 
-/** The project scope, as a dim filter at the right end of the rail's list heading
- *  (`RECENTS · 24   All projects ▾`). It draws nothing until there is a project to
- *  scope by. */
+/** The project scope filter on the rail's list heading; draws nothing until there is a
+ *  project. */
 export function ProjectSwitcher(): JSX.Element {
   const settings = useSettingsRoute();
 
@@ -31,9 +30,8 @@ export function ProjectSwitcher(): JSX.Element {
     ];
   });
 
-  /** The option just picked, while its activation is in the air. The store moves only once
-   *  the backend has answered, and showing the old project until then reads as a click
-   *  that didn't take. */
+  /** The pick still being activated: the store moves only once the backend answers, and the
+   *  old project until then reads as a dead click. */
   const [picking, setPicking] = createSignal<string | null>(null);
 
   const value = (): string =>

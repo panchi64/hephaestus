@@ -1,13 +1,8 @@
 /**
- * Every page of the real app, opened once in a headless WebView while the backend refuses
- * every read. Each has to say so with the backend's reason and offer Retry, fit the window at three widths, and raise
- * no Solid diagnostic. The pages come from the route table and the settings sections, so a
- * new one is walked without being named here; what doesn't pass yet is in
- * `test/knownFailures.ts`.
- *
- * It also catches what no unit test can see: a module that fails to resolve, a bundler
- * plugin that stops emitting, a throw while mounting. Excluded from `bun run test`;
- * `bun run test:smoke` runs it.
+ * Every page of the real app, opened in a headless WebView while the backend refuses every
+ * read: each must show its reason and Retry, fit three widths and raise no Solid diagnostic.
+ * Pages come from the route table and settings sections; `test/knownFailures.ts` lists what
+ * doesn't pass yet.
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { setPluginSwitches } from "~/lib/stores/builtinPlugins";

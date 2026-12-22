@@ -1,12 +1,6 @@
-/** The operator's projects and which one is active, for the rail's switcher, the Projects
- *  section and the composer's project picker.
- *
- *  The selection is the backend's: it persists what is activated and answers with the whole
- *  listing. What lives here is the echo, and the scope header the client sends
- *  (`~/lib/api/projectScope`), which the backend interprets on every request.
- *
- *  No active project is a real state: the operator sees their unfiled work. Activating one
- *  adds its items to the unfiled ones. */
+/** The selection is the backend's; this store echoes it and keeps the scope header the
+ *  client sends (`~/lib/api/projectScope`). With no active project the operator sees unfiled
+ *  work, and activating one adds its items to that. */
 
 import {
   createEffect,

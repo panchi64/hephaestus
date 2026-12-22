@@ -120,9 +120,8 @@ export function AppShell(props: { children: JSX.Element }): JSX.Element {
       {/* No top bar: notifications, plugin windows and the offline flag are in the
           rail's footer. */}
       <div class="relative flex min-w-0 flex-1 flex-col">
-        {/* No z-index: a stacking context here risks making this a backdrop root
-            in some engines, which would leave the glass surfaces inside it
-            blurring nothing (see the note on `.heph-glass`). */}
+        {/* No z-index: a stacking context here can become a backdrop root, leaving the
+            `.heph-glass` surfaces inside it blurring nothing. */}
         <div class="relative min-h-0 flex-1">
           {/* Scopes a loading or throwing screen to the content region, so the rail
               stays. The path is the reset key: leaving a broken screen clears it. */}
@@ -151,8 +150,7 @@ export function AppShell(props: { children: JSX.Element }): JSX.Element {
 
       {/* On every route, so `?settings=…` opens it over any of them. */}
       <SettingsDialog />
-      {/* App-lifetime like the dialog: a window the operator opened stays up across
-          every route change, so a game keeps going while they move around. */}
+      {/* Mounted for the app's lifetime, so an open plugin window survives route changes. */}
       <PluginWindowLayer />
       {/* Any surface that meets a locked private thread asks through this one prompt. */}
       <PinDialogHost />

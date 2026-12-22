@@ -41,7 +41,7 @@ export function ComparePaneView(props: {
     if (!scrollEl) return;
     const distance =
       scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight;
-    pinned = distance < 80; // within 80px of the bottom counts as attached
+    pinned = distance < 80;
   };
   const tick = createMemo(() => {
     const msgs = stream().messages;

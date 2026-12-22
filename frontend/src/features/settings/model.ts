@@ -1,7 +1,5 @@
-/** Settings feature data contracts: endpoint registry (`/models/endpoints`), role
- * bindings (`/models/roles`) and search providers (`/search/providers`). The endpoint
- * read shape (`ModelEndpoint`) lives in `~/lib/stores/models`, shared with the chat
- * picker. */
+// The endpoint read shape, `ModelEndpoint`, lives in `~/lib/stores/models`, shared with
+// the chat picker.
 
 import type { ReindexState } from "~/lib/api/models-types";
 
@@ -174,16 +172,9 @@ export interface SearchProviderInput {
   apiKey?: string;
 }
 
-/** Operator-tunable chat preferences.
- *  `autoCompactThreshold` is the fraction (0-1, as the context meter reports) of the
- *  window that triggers folding earlier turns into a utility-model summary.
- *  `inactivityTimeoutS` is how long (seconds) a run may emit nothing before the watchdog
- *  stops it.
- *  `contextWarnThreshold`/`contextAlertThreshold` are the fractions where the composer's
- *  context gauge turns amber and red; `warn` is strictly below `alert` (the backend
- *  refuses otherwise).
- *  `subagentMaxConcurrent` caps how many sub-agents the agent may have; `null` means the
- *  backend default of 8. Host-side execution concurrency is bounded separately. */
+/** The thresholds are fractions (0-1) of the context window: past `autoCompact` earlier turns
+ *  are summarized, and the backend refuses a `contextWarn` not below `contextAlert`.
+ *  `subagentMaxConcurrent` null means the backend default of 8. */
 export interface ChatSettings {
   autoCompactEnabled: boolean;
   autoCompactThreshold: number;
