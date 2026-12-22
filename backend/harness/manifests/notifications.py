@@ -145,6 +145,7 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
         # Agent-facing so the engine's park path can notify or hold, resolved from the bag.
         capabilities=(notifications, park_notices),
         state={"notifications": notifications},
+        run_terminal_sync=(park_notices.release,),
         run_terminal=(_resolve_dangling_approvals, _notify_conversation_terminal),
     )
 

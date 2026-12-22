@@ -28,6 +28,7 @@ from .projection import MESSAGE
 from .records import ConversationBinding, ConversationSummaryView, ModelChoice
 from .rows import EmbedJob, HydratedRow, PersistJob, defer_fk
 from .tree import Node, Tree
+from .usage import forget_priced
 
 # How many conversation trees stay decrypted in memory; a miss costs one rehydrate.
 _DEFAULT_MAX_CACHED_CONVERSATIONS = 64
@@ -142,6 +143,12 @@ class StoreCore:
         and with each thread that starts out private."""
         self._privacy_listeners.append(listener)
 
+    def refile(self, conversation_ids: set[str], private: bool) -> None:
+        """Tell the privacy listeners which side these threads are on, as their rows already
+        say. For rows written around the store, as a restored backup's are."""
+        if conversation_ids:
+            self._privacy_changed(conversation_ids, private)
+
     def _privacy_changed(self, conversation_ids: set[str], private: bool) -> None:
         for listener in self._privacy_listeners:
             listener(conversation_ids, private)
@@ -152,8 +159,12 @@ class StoreCore:
         self._attached_listeners.append(listener)
 
     async def stop(self) -> None:
+        """Drain the queued writes and forget everything decrypted."""
         await self._worker.stop()
         await self._vectors.stop()
+        self._cache.clear()
+        self._deleted_private.clear()
+        forget_priced()
 
     @property
     def engine(self) -> Engine:
@@ -202,6 +213,11 @@ class StoreCore:
     def memoized_owner_ids(self) -> list[str]:
         """Conversation ids whose owner is memoized, least recently used first."""
         return list(self._owners)
+
+    @property
+    def deleted_private_ids(self) -> set[str]:
+        """Private threads deleted since the store started."""
+        return set(self._deleted_private)
 
     @property
     def max_memoized_owners(self) -> int:

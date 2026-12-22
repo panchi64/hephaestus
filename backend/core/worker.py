@@ -118,6 +118,11 @@ class WriteBehindWorker[T]:
             )
         await cancel_and_wait(self._task, STOP_TIMEOUT_S)
         self._task = None
+        # Unflushed items hold decrypted content, which must not outlive the stop.
+        while not self._queue.empty():
+            _ = self._queue.get_nowait()
+            self._unfinished -= 1
+            self._queue.task_done()
 
     async def _run(self) -> None:
         while True:

@@ -184,7 +184,13 @@ class NotificationService:
         )
         self._rehydrate_task: asyncio.Task[None] | None = None
 
+    def _forget(self) -> None:
+        self._cache.clear()
+        self._buffer.clear()
+
     async def start(self) -> None:
+        # On lock rather than in `stop`, which leaves the record readable.
+        self._vault.register_on_lock(self._forget)
         await self._worker.start()
         await self._deliveries.start()
         # Best-effort, off the critical path: once unlocked, lift prior history into

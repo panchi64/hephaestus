@@ -4,6 +4,7 @@ and the active-path totals.
 
 from __future__ import annotations
 
+import weakref
 from collections import OrderedDict
 from dataclasses import dataclass, replace
 
@@ -99,21 +100,27 @@ def last_request_usage(messages: list[ModelMessage]) -> LastRequestUsage | None:
 
 
 #: Recently priced responses: the totals re-sum the whole path after every response.
-#: Each entry holds its response, so an id is never matched to a newer object.
-_PRICED: OrderedDict[int, tuple[ModelResponse, RequestUsage, Cost | None]] = OrderedDict()
+#: The weak reference keeps no content alive and stops a reused id matching a newer object.
+_PRICED: OrderedDict[int, tuple[weakref.ref[ModelResponse], RequestUsage, Cost | None]] = (
+    OrderedDict()
+)
 _PRICED_MAX = 4096
+
+
+def forget_priced() -> None:
+    _PRICED.clear()
 
 
 def response_cost(response: ModelResponse) -> Cost | None:
     """``response``'s price as it stood when the response ran (see `price_usage`)."""
     held = _PRICED.get(id(response))
-    if held is not None and held[0] is response and held[1] == response.usage:
+    if held is not None and held[0]() is response and held[1] == response.usage:
         _PRICED.move_to_end(id(response))
         return held[2]
     cost = price_usage(
         response.usage, response.model_name, response.provider_url, response.timestamp
     )
-    _PRICED[id(response)] = (response, replace(response.usage), cost)
+    _PRICED[id(response)] = (weakref.ref(response), replace(response.usage), cost)
     if len(_PRICED) > _PRICED_MAX:
         _ = _PRICED.popitem(last=False)
     return cost

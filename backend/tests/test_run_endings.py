@@ -621,3 +621,4 @@ async def test_stopping_with_the_vault_locked_warns_with_every_item_left(
 
     assert handled == []
     assert any(f"{count} item(s) left unflushed" in r.getMessage() for r in caplog.records)
+    assert worker.pending == 0

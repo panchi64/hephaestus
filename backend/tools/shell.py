@@ -148,9 +148,20 @@ class ShellCategory(ShellToolset[RunDeps]):
             if not in_vm(ctx):
                 raise not_in_vm()
             await _checkpoint_home(ctx.deps)
-        watch = await _watch(ctx.deps, name) if in_vm(ctx) else None
-        call = partial(super().call_tool, name, tool_args, ctx, tool)
-        result = await _watched(ctx, name, tool_args, call)
+        key = ctx.deps.workspace_key
+        baselines = ctx.deps.caps.get_optional(CommandBaselines)
+        starting = baselines if name == "start_command" else None
+        if starting is not None:
+            starting.starting(key)
+        result: object = None
+        try:
+            watch = await _watch(ctx.deps, name) if in_vm(ctx) else None
+            call = partial(super().call_tool, name, tool_args, ctx, tool)
+            result = await _watched(ctx, name, tool_args, call)
+        finally:
+            if starting is not None:
+                starting.started(key, _started_id(result))
+        ended = str(tool_args.get("command_id")) if _saw_end(name, result) else None
         if isinstance(result, str) and result.startswith(UNKNOWN_COMMAND):
             raise ModelRetry(
                 render_tool_error(
@@ -161,7 +172,9 @@ class ShellCategory(ShellToolset[RunDeps]):
         notes = [*await _quarantine_notes(ctx.deps), *_egress_notes(ctx.deps)]
         if isinstance(result, str):
             result = with_notes(framed_output(name, result), notes)
-        diff = await _changed(ctx.deps, name, watch) if watch is not None else None
+        diff = await _changed(ctx.deps, watch) if watch is not None else None
+        if watch is not None and baselines is not None and ended is not None:
+            baselines.ended(key, ended)
         if diff is not None:
             # Metadata rides the stored tool part to the work log and never reaches the model.
             return ToolReturn(return_value=result, metadata={FILE_DIFF_KEY: diff})
@@ -241,12 +254,9 @@ async def _watched(
     seen = False
     try:
         result = await call()
-        if isinstance(result, str):
-            if name == "start_command":
-                await _watch_started(ctx, watch, str(tool_args.get("command")), result)
-            seen = name == "stop_command" or (
-                name == "check_command" and _FINISHED.search(result) is not None
-            )
+        if name == "start_command" and isinstance(result, str):
+            await _watch_started(ctx, watch, str(tool_args.get("command")), result)
+        seen = _saw_end(name, result)
     finally:
         if held is not None:
             watch.release(held)
@@ -259,13 +269,27 @@ async def _watched(
     return result
 
 
+def _started_id(result: object) -> str | None:
+    found = _STARTED_ID.search(result) if isinstance(result, str) else None
+    return found.group(1) if found is not None else None
+
+
+def _saw_end(name: str, result: object) -> bool:
+    """Whether the call's result shows its command stopped or finished."""
+    if not isinstance(result, str) or result.startswith(UNKNOWN_COMMAND):
+        return False
+    return name == "stop_command" or (
+        name == "check_command" and _FINISHED.search(result) is not None
+    )
+
+
 async def _watch_started(
     ctx: RunContext[RunDeps], watch: CommandWatch, command: str, result: str
 ) -> None:
     """Watch the command ``result`` names, when its job folder is in the session folder."""
     deps = ctx.deps
-    found = _STARTED_ID.search(result)
-    if found is None or not deps.conversation_id:
+    command_id = _started_id(result)
+    if command_id is None or not deps.conversation_id:
         return
     if not isinstance(ctx.workspace.backend, HomeWorkspace):
         return
@@ -281,8 +305,8 @@ async def _watch_started(
         conversation_id=deps.conversation_id,
         key=deps.workspace_key,
         root=session.root,
-        folder=f"{_STATE_FOLDER}/{found.group(1)}",
-        command_id=found.group(1),
+        folder=f"{_STATE_FOLDER}/{command_id}",
+        command_id=command_id,
         command=command,
     )
 
@@ -326,7 +350,7 @@ async def _baseline(deps: RunDeps, store: Checkpoints, mounts: tuple[Mount, ...]
     return Baseline(await snapshot(store, mounts), seq)
 
 
-async def _changed(deps: RunDeps, name: str, watch: _Watch) -> str | None:
+async def _changed(deps: RunDeps, watch: _Watch) -> str | None:
     """The patch of what a process in a machine wrote during the call, leaving out the
     operator's and the file tools' changes (the operator's arrive as
     ``FileReads.outside_changes_notice``). Each file it shows must be read again before an edit."""
@@ -337,7 +361,7 @@ async def _changed(deps: RunDeps, name: str, watch: _Watch) -> str | None:
     start = writes.seq() if writes is not None else 0
     changes, after = await changes_since(watch.store, watch.mounts, watch.before.trees)
     baselines = deps.caps.get_optional(CommandBaselines)
-    if baselines is not None and (name != "run_command" or baselines.get(deps.workspace_key)):
+    if baselines is not None and baselines.get(deps.workspace_key) is not None:
         # A background command's changes made during this call are shown with it.
         baselines.set(deps.workspace_key, Baseline(after, start))
     reads = deps.caps.get_optional(FileReads)

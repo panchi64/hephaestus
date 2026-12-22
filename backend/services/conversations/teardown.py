@@ -49,6 +49,7 @@ class Purger(Protocol):
 class ClearOutcome:
     deleted: int
     # Threads a live run holds; deleting one would tear the tree out from beneath the run.
+    # A private thread the caller may not see is left in place and never named here.
     skipped_ids: list[str] = field(default_factory=list[str])
 
 
@@ -127,6 +128,7 @@ class ConversationTeardown:
         ``discard_branch``.
         """
         self._registry.claim(conversation_id, owner_id)
+        deleted = False
         try:
             if await self._store.get_summary(conversation_id, owner_id) is None:
                 raise gone("thread")
@@ -137,6 +139,7 @@ class ConversationTeardown:
             private = await self._store.private_among(sorted(thread_ids))
             await self._upload_privacy.settle_doomed(owner_id, thread_ids, private)
             await self._store.delete_conversation(conversation_id)
+            deleted = True
             # Queued messages, View history and its previews, the task list, the plan and the
             # originals of changed project files all restate the operator's content; none
             # outlives it.
@@ -159,18 +162,25 @@ class ConversationTeardown:
             if purge_images:
                 await self._release_uploads(owner_id, attached)
             await self._purge_disk_state(conversation_id)
+            await self._purge_session_folders(thread_ids - {conversation_id})
             if self._checkpoints is not None:
                 # After the purge: a place whose folder is gone has its snapshots dropped.
                 await self._checkpoints.forget(conversation_id)
                 await self._checkpoints.drop_orphans()
             return attached
         finally:
+            if deleted:
+                # Last, and under the claim: a sub-agent's report can arrive until here, and
+                # one left behind would start a turn on the deleted thread.
+                self._registry.inbox(conversation_id, owner_id).clear()
             self._registry.release_and_kick(conversation_id, owner_id, self._inbox_dispatcher)
 
-    async def clear_all(self, owner_id: str) -> ClearOutcome:
+    async def clear_all(self, owner_id: str, *, include_private: bool) -> ClearOutcome:
         """Delete every conversation the owner has, discarding unmerged branches. Threads
-        a live run holds are skipped, along with the sub-agent threads under them."""
+        a live run holds are skipped, along with the sub-agent threads under them, and so are
+        private ones unless ``include_private``."""
         summaries = await self._store.list_conversations(owner_id)
+        shut = {s.id for s in summaries if s.private and not include_private}
         parents = {summary.id: summary.parent_id for summary in summaries}
 
         def root(conversation_id: str) -> str:
@@ -180,24 +190,24 @@ class ConversationTeardown:
 
         attached: set[str] = set()
         deleted = 0
-        skipped: set[str] = set()
+        skipped: set[str] = {root(conversation_id) for conversation_id in shut}
         try:
             # Top-level threads first: each takes its sub-agent threads with it.
             for summary in summaries:
-                if summary.parent_id is not None:
+                if summary.parent_id is not None or summary.id in skipped:
                     continue
                 if await self._delete_for_clear(owner_id, summary.id, attached):
                     deleted += 1
                 else:
                     skipped.add(summary.id)
-            # What is left hangs under a skipped thread, whose live run still uses it, or
-            # under a parent that is already gone.
+            # What is left hangs under a skipped thread, which still uses it, or under a
+            # parent that is already gone.
             for summary in summaries:
                 if summary.parent_id is not None and root(summary.id) not in skipped:
                     _ = await self._delete_for_clear(owner_id, summary.id, attached)
         finally:
             await self._release_uploads(owner_id, attached)
-        return ClearOutcome(deleted=deleted, skipped_ids=sorted(skipped))
+        return ClearOutcome(deleted=deleted, skipped_ids=sorted(skipped - shut))
 
     async def _release_uploads(self, owner_id: str, attached: set[str]) -> None:
         """Purge the images deleted threads alone held, and file the rest by the threads that
@@ -269,6 +279,16 @@ class ConversationTeardown:
         except Exception:  # best-effort; the DB delete already succeeded
             logger.warning("egress purge failed for %s", conversation_id, exc_info=True)
 
+    async def _purge_session_folders(self, thread_ids: Collection[str]) -> None:
+        """The session folders of the sub-agent threads deleted with their parent."""
+        if self.sandbox is None:
+            return
+        for thread_id in thread_ids:
+            try:
+                await self.sandbox.purge(thread_id)
+            except Exception:  # best-effort; the DB delete already succeeded
+                logger.warning("sandbox purge failed for %s", thread_id, exc_info=True)
+
     async def _subagents(self, owner_id: str, conversation_id: str) -> list[SubagentRecord]:
         """Every agent below a thread, at any depth; empty when sub-agents aren't wired."""
         if self._subagent_records is None:
@@ -289,14 +309,11 @@ class ConversationTeardown:
         if self._subagent_records is None or not rows:
             return
         for row in rows:
+            # Before any run is stopped, or what waits here would open the thread's next turn.
+            self._registry.inbox(row.child_conversation_id, row.owner_id).clear()
+        for row in rows:
             try:
-                _ = await self._registry.cancel(row.run_id, cause=StopCause.deleted)
-                run = self._registry.get(row.run_id)
-                if run is not None:
-                    # Before its thread is deleted: a run finalising into a gone
-                    # conversation re-creates a cache entry nothing evicts. Bounded so a
-                    # wedged child never leaves the operator's delete hanging.
-                    await asyncio.wait_for(run.wait(), timeout=_SUBAGENT_STOP_S)
+                await self._stop_subagent(row)
             except Exception:  # one stuck child mustn't strand its siblings
                 logger.warning("could not stop sub-agent %s", row.id, exc_info=True)
         for row in rows:
@@ -310,6 +327,25 @@ class ConversationTeardown:
             await self._subagent_records.forget([row.id for row in rows])
         except Exception:  # best-effort; the DB delete already succeeded
             logger.warning("could not forget sub-agents of %s", conversation_id, exc_info=True)
+
+    async def _stop_subagent(self, row: SubagentRecord) -> None:
+        """Stop what runs on this agent's thread: its own turn, or the operator's chat with
+        it, which its row doesn't name. Returns once its report, if one was on its way, is in.
+
+        Raises ``TimeoutError`` for a run that doesn't stop, so it never holds up the delete.
+        """
+        thread, owner_id = row.child_conversation_id, row.owner_id
+        run = self._registry.get(row.run_id) or self._registry.active_run_for(thread, owner_id)
+        async with asyncio.timeout(_SUBAGENT_STOP_S):
+            while run is not None:
+                _ = await self._registry.cancel(run.id, cause=StopCause.deleted)
+                # A run finalising into a gone conversation re-creates a cache entry nothing
+                # evicts.
+                await run.wait()
+                if self._inbox_dispatcher is not None:
+                    await self._inbox_dispatcher.settle(thread)
+                # A turn a limit ended may have opened another, to file its report.
+                run = self._registry.active_run_for(thread, owner_id)
 
     async def _settle_code_branch(
         self, owner_id: str, conversation_id: str, *, discard: bool

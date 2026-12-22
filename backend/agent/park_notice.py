@@ -48,6 +48,16 @@ class ParkNotices:
         self._holds[run.id] = hold
         run.stream.when_unwatched(lambda: self._left(run, hold))
 
+    def holding(self, run_id: str) -> bool:
+        """Whether a notice, and so a parked turn, is still held for the run."""
+        return run_id in self._holds
+
+    def release(self, run: Run) -> None:
+        """Forget the run's hold once it has ended: a closing stream drops its callbacks."""
+        hold = self._holds.pop(run.id, None)
+        if hold is not None:
+            self._release(hold)
+
     async def flush(self) -> None:
         """Wait for every running grace timer to finish."""
         timers = [h.timer for h in self._holds.values() if h.timer is not None]

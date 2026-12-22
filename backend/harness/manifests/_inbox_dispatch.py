@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import OrderedDict
+from collections.abc import Collection
 from contextlib import suppress
 from dataclasses import replace
 from uuid import uuid4
@@ -135,6 +136,9 @@ class InboxDispatcher:
         register_recompose(self._runs, WAKE_KIND, self._recompose)
 
     async def _recompose(self, facts: ParkedFacts) -> Recomposed:
+        if facts.conversation_id is not None:
+            # `observed` cannot await, and it knows a root wake only by the root noted here.
+            _ = await self.root_of(facts.conversation_id)
         records = self._ctx.services.get_optional(SubagentStore)
         row = (
             await records.by_child(facts.conversation_id)
@@ -471,12 +475,14 @@ class InboxDispatcher:
             and not (lead.source == "agent" and lead.sender == parent)
         ):
             self.standing[run_id] = ended
-        if row is not None and records is not None:
-            # Before the run exists: one that ends at once settles the row, and a later write
-            # would leave the agent working forever.
-            await records.reopen(row.id, run_id, standing=self.standing.get(run_id))
-        opening = injected_part(lead)
+        reopened = False
         try:
+            if row is not None and records is not None:
+                # Before the run exists: one that ends at once settles the row, and a later
+                # write would leave the agent working forever.
+                await records.reopen(row.id, run_id, standing=self.standing.get(run_id))
+                reopened = True
+            opening = injected_part(lead)
             _ = await self._turns.submit(
                 run_id=run_id,
                 # The part a delivery injected into a running turn arrives as, so the model
@@ -507,7 +513,7 @@ class InboxDispatcher:
             )
         except BaseException:
             _ = self.standing.pop(run_id, None)
-            if row is not None and records is not None:
+            if reopened and row is not None and records is not None:
                 await records.restore(row.id, ended)
             raise
         inbox = self._runs.inbox(conversation_id, owner_id)
@@ -567,6 +573,21 @@ class InboxDispatcher:
             )
         except Exception:
             logger.exception("inbox: could not say the tree under %s paused", root)
+
+    async def threads_deleted(
+        self, _owner_id: str, thread_ids: Collection[str], _private: frozenset[str]
+    ) -> None:
+        self.forget_threads(set(thread_ids))
+
+    def forget_threads(self, thread_ids: set[str]) -> None:
+        """Drop what is noted as waiting on these threads or on a tree rooted at one."""
+        self._locked_away = {entry for entry in self._locked_away if entry[1] not in thread_ids}
+        for root, waiting in list(self._stalled.items()):
+            kept = {entry for entry in waiting if entry[1] not in thread_ids}
+            if root in thread_ids or not kept:
+                del self._stalled[root]
+            else:
+                self._stalled[root] = kept
 
     def stalled(self, conversation_id: str) -> bool:
         """Whether this thread's deliveries wait for the operator's next turn: the tree hit

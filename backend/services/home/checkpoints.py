@@ -208,17 +208,32 @@ class Checkpoints:
             self._ended.add(run_id)
 
     async def finish(self, run_id: str) -> None:
-        """Take the ``after`` snapshot of everything ``run_id`` began that no reader took."""
+        """Take the ``after`` snapshot of everything ``run_id`` began that no reader took.
+
+        Raises:
+            CheckpointError: A snapshot failed. The rest are still taken; the failed one is
+                never retried, as a later one would hold edits made since the run.
+        """
         pending = self._begun.get(run_id, set())
+        failure: CheckpointError | OSError | None = None
         try:
             for begun in list(pending):
-                async with self._lock(begun.project_id):
-                    if begun in pending:
-                        pending.discard(begun)
-                        await self._take_after(await self._store(begun.project_id), begun)
+                try:
+                    async with self._lock(begun.project_id):
+                        if begun in pending:
+                            # Before the attempt, so no reader retries one that fails.
+                            pending.discard(begun)
+                            await self._take_after(await self._store(begun.project_id), begun)
+                except (CheckpointError, OSError) as exc:
+                    failure = exc
         finally:
-            _ = self._begun.pop(run_id, None)
-            self._ended.discard(run_id)
+            self._drop_run(run_id)
+        if failure is not None:
+            raise failure
+
+    def _drop_run(self, run_id: str) -> None:
+        _ = self._begun.pop(run_id, None)
+        self._ended.discard(run_id)
 
     async def _take_after(self, store: Path, begun: _Begun) -> None:
         commit = await self._snapshot(store, begun.root, begun.turn)
@@ -233,8 +248,10 @@ class Checkpoints:
                 if run_id not in self._ended:
                     running = True
                     continue
-                pending.discard(begun)
                 await self._take_after(store, begun)
+                pending.discard(begun)
+            if not pending and run_id in self._ended:
+                self._drop_run(run_id)
         return running
 
     async def changes(self, turn: Turn, project_id: str, root: Path) -> list[TurnChange]:
@@ -293,11 +310,11 @@ class Checkpoints:
             self._pending_forgets.add(conversation_id)
         for store in self._all_stores(private=private_open):
             await self._forget_in(store, conversation_id)
-        if private_open and self._pending_forgets:
-            pending, self._pending_forgets = self._pending_forgets, set()
-            for store in self._private_stores():
-                for held in pending:
+        if private_open:
+            for held in list(self._pending_forgets):
+                for store in self._private_stores():
                     await self._forget_in(store, held)
+                self._pending_forgets.discard(held)
 
     async def _forget_in(self, store: Path, conversation_id: str) -> None:
         prefix = f"refs/turns/{_REF_UNSAFE.sub('_', conversation_id)}/"

@@ -48,9 +48,10 @@ class ImportAftercare:
             self.reindexer.trigger(owner_id)
 
     async def _announce_private(self, owner_id: str, threads: set[str]) -> None:
-        """File the private threads again, so whatever keeps their session folders apart
-        hears of them."""
+        """File every restored thread again, so whatever keeps the session folders apart
+        hears of them. An ordinary one may be a private thread deleted here and brought back."""
         waiting = threads & await self.conversations.private_ids(owner_id)
+        self.conversations.refile(threads - waiting, False)
         while waiting:
             waiting -= await self.conversations.set_private(waiting.pop(), True)
 

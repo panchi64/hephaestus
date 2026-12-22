@@ -26,7 +26,7 @@ from pathlib import Path
 from watchfiles import Change, awatch
 
 from core.tasks import STOP_TIMEOUT_S, cancel_and_wait
-from services.projects.own_git import OWN_GITS
+from services.projects.own_git import OWN_GITS, own_git_now
 from services.vm.machines import ConversationMachines
 from services.vm.spec import MachineSpec
 
@@ -245,8 +245,9 @@ class NestedRepoGuard:
         self._debounce_ms: int = debounce_ms
         self._watches: dict[str, _Watch] = {}
         self._pending: dict[str, list[Quarantined]] = {}
-        #: What each conversation moved out, by where it was, so a kept one goes back.
-        self._moved: dict[tuple[str, Path], Quarantined] = {}
+        #: What each conversation moved out, by where it was, oldest first, so a kept one
+        #: goes back.
+        self._moved: dict[tuple[str, Path], list[Quarantined]] = {}
         #: Repositories the operator let a conversation keep, left alone from then on.
         self._kept: dict[str, set[Path]] = {}
         #: Each watched admin folder's pointer files as they were at mount.
@@ -270,7 +271,11 @@ class NestedRepoGuard:
         resolved = frozenset(root.resolve() for root in roots if root.is_dir())
         admin_set = frozenset(admin.resolve() for admin in admins if admin.is_dir())
         current = self._watches.get(key)
-        if current is not None and (current.roots, current.admins) == (resolved, admin_set):
+        if (
+            current is not None
+            and not current.task.done()
+            and (current.roots, current.admins) == (resolved, admin_set)
+        ):
             return
         self.unwatch(key)
         for root in resolved:
@@ -318,17 +323,37 @@ class NestedRepoGuard:
     async def keep(self, key: str, nested: Path) -> Quarantined | None:
         """Let ``key``'s conversation keep the repository at ``nested`` (a host path): it is
         left alone from now on, and moved back if it was moved out. Returns what was moved
-        back, or None when nothing was waiting in quarantine for that place.
+        back, or None when nothing was waiting in quarantine for that place. Of several
+        moved out of one place, the newest goes back first.
 
         A root's own `.git` is kept in its record, so a restart or another conversation
-        leaves it too. Keeping is not trusting: the backend's git still refuses it."""
-        self._kept.setdefault(key, set()).add(nested)
-        if is_git_dir_name(nested.name):
-            _ = OWN_GITS.keep(nested.parent)
-        moved = self._moved.pop((key, nested), None)
-        if moved is None or not moved.kept_at.exists() or nested.exists():
+        leaves it too. Keeping is not trusting: the backend's git still refuses it.
+
+        Raises:
+            OSError: It could not be moved back; it stays in quarantine and is not kept.
+        """
+        kept = self._kept.setdefault(key, set())
+        newly_kept = nested not in kept
+        # Before the move, so the watch doesn't take out what is being moved back.
+        kept.add(nested)
+        own_kept = is_git_dir_name(nested.name) and OWN_GITS.keep(nested.parent)
+        records = self._moved.get((key, nested), [])
+        while records and not records[-1].kept_at.exists():
+            _ = records.pop()
+        if not records or nested.exists():
             return None
-        await asyncio.to_thread(move_in, moved.kept_at, moved.root, moved.rel.as_posix())
+        moved = records.pop()
+        try:
+            await asyncio.to_thread(move_in, moved.kept_at, moved.root, moved.rel.as_posix())
+        except BaseException as exc:
+            records.append(moved)
+            # A cancelled move carries on in its thread, so only a failed one is un-kept.
+            if isinstance(exc, OSError):
+                if newly_kept:
+                    kept.discard(nested)
+                if own_kept and own_git_now(nested.parent).kind == "none":
+                    _ = OWN_GITS.record(nested.parent)
+            raise
         return moved
 
     def is_kept(self, key: str, nested: Path) -> bool:
@@ -447,7 +472,7 @@ class NestedRepoGuard:
         moved = Quarantined(key=key, root=root, rel=nested.relative_to(root), kept_at=kept_at)
         logger.warning("git watch: moved nested repository %s to %s", nested, kept_at)
         self._pending.setdefault(key, []).append(moved)
-        self._moved[(key, nested)] = moved
+        self._moved.setdefault((key, nested), []).append(moved)
         if self._notify is not None:
             try:
                 await self._notify(moved)

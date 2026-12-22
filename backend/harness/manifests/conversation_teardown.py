@@ -12,6 +12,7 @@ from services.conversations.teardown import ConversationTeardown
 from services.egress import EgressPolicy
 from services.home.changes import ThreadChanges
 from services.home.checkpoints import Checkpoints
+from services.home.command_changes import CommandBaselines
 from services.home.scratch import ScratchDirs
 from services.notifications import NotificationService
 from services.plan_mode import PlanMode
@@ -49,6 +50,12 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
         browser=services.get_optional(BrowserSessionManager),
         machines=services.get_optional(ConversationMachines),
     )
+    baselines = services.get_optional(CommandBaselines)
+    if baselines is not None:
+        teardown.on_deleted(baselines.threads_deleted)
+    dispatcher = services.get_optional(InboxDispatcher)
+    if dispatcher is not None:
+        teardown.on_deleted(dispatcher.threads_deleted)
     return FeatureRuntime(services=(teardown,), state={"conversation_teardown": teardown})
 
 

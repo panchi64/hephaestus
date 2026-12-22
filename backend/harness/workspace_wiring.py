@@ -8,16 +8,19 @@ session's own lifecycle.
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from functools import partial
 from typing import cast
 
 import httpx2
 from fastapi import FastAPI
 from sqlalchemy import Engine
+from sqlmodel import Session, col, select
 
 import core.volume
 from agent.work_summary import summarize_work
 from core.config import Settings
+from core.db import in_session
 from core.periodic import PeriodicTask
 from core.vault import Vault
 from harness import LifecycleRegistry
@@ -52,6 +55,11 @@ from services.work_summaries import WorkSummaryService
 from services.worktree_switch import WorktreeSwitch
 
 logger = logging.getLogger(__name__)
+
+
+def _ordinary_threads(session: Session) -> Sequence[str]:
+    """Every thread outside the Private area, the hidden ones of sub-agents included."""
+    return session.exec(select(Conversation.id).where(col(Conversation.private).is_(False))).all()
 
 
 async def backfill_sealed_columns(engine: Engine, vault: Vault) -> None:
@@ -155,6 +163,7 @@ async def wire_workspace(
         excludes=settings.sandbox_walk_excludes,
         private_root=settings.private_sessions_dir,
     )
+    state.scratch.file(await in_session(engine, _ordinary_threads), False)
     state.scratch.file(await state.conversations.private_ids(OPERATOR_ID), True)
     state.conversations.on_privacy(state.scratch.file)
     state.machines = None

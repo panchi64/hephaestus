@@ -262,10 +262,13 @@ class SubagentWake:
         row instead when the turn changed nothing that thread was told."""
         if run.conversation_id is None or not is_chat_turn(run.kind):
             return None
+        # Before anything can fail: left behind, it would judge a later turn.
+        cut_short = self._graced.pop(run.conversation_id, None)
+        if run.stop_cause is StopCause.deleted:
+            return None  # the thread that spawned it is being deleted, so nobody is told
         row = await self._records.by_child(run.conversation_id)
         if row is None or row.owner_id != run.owner_id:
             return None  # an ordinary thread, not one of ours
-        cut_short = self._graced.pop(row.child_conversation_id, None)
         filed = run.id in self._filed
         if not filed and await self._ends_unheard(run, row, reporting=cut_short is not None):
             return row
@@ -483,9 +486,14 @@ class SubagentWake:
             notice="report-due",
         )
         self._graced[conversation_id] = outcome
-        if await self._dispatcher.open_report_turn(row.owner_id, conversation_id, note):
+        opened = False
+        try:
+            opened = await self._dispatcher.open_report_turn(row.owner_id, conversation_id, note)
+        finally:
+            if not opened:
+                _ = self._graced.pop(conversation_id, None)
+        if opened:
             return True
-        _ = self._graced.pop(conversation_id, None)
         if stop is not None:
             # The agent's next turn, whenever it comes, is the first to hear of the stop.
             inbox.note_stop(stop.cause, stop.detail)

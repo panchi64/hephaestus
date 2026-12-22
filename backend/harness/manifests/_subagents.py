@@ -452,8 +452,12 @@ class ConversationSubagents(SubagentLauncher):
                 for owner, _, name in self._reserved
                 if owner == owner_id and fold(stem_of(name)) in pool
             ]
-            carried = await self._records.callsigns_of(owner_id, agent.agent_class)
-            callsign = with_serial(stem, next_serial([*carried, *claimed]))
+            try:
+                carried = await self._records.callsigns_of(owner_id, agent.agent_class)
+                callsign = with_serial(stem, next_serial([*carried, *claimed]))
+            except BaseException:
+                self._reserved.discard((owner_id, root, handle))
+                raise
             self._reserved.add((owner_id, root, fold(stem)))
             self._reserved.add((owner_id, root, fold(callsign)))
             return handle, callsign

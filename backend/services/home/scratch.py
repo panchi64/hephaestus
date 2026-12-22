@@ -11,7 +11,7 @@ from core.exceptions import PrivateAreaLocked
 from services.sandbox.base import SandboxError, safe_key
 from services.sandbox.walk import walk_files
 
-from .within import move_out, read_file, read_within, stat_within, write_file
+from .within import PARKED_PREFIX, move_out, read_file, read_within, stat_within, write_file
 
 
 class HostFiles:
@@ -78,7 +78,9 @@ class ScratchDirs:
         self._root: Path = root
         self._excludes: tuple[str, ...] = excludes
         self._private_root: Path | None = private_root
-        self._private: set[str] = set()
+        # Every thread filed so far, and whether it is private.
+        self._filed: dict[str, bool] = {}
+        self._purged: set[str] = set()
         self._private_open: bool = False
 
     @property
@@ -91,10 +93,10 @@ class ScratchDirs:
         return self._excludes
 
     def is_private(self, key: str) -> bool:
-        return key in self._private
+        return self._filed.get(key, False)
 
     def private_keys(self) -> frozenset[str]:
-        return frozenset(self._private)
+        return frozenset(key for key, private in self._filed.copy().items() if private)
 
     def sessions_root(self, *, private: bool) -> Path | None:
         """The folder holding every ordinary session's folder, or every private one's; None
@@ -104,37 +106,48 @@ class ScratchDirs:
         return self._private_root if self._private_open else None
 
     def file(self, keys: Iterable[str], private: bool) -> None:
-        """Record threads filed in or out of the Private area; :meth:`settle` moves their
-        folders."""
-        if private:
-            self._private.update(keys)
-        else:
-            self._private.difference_update(keys)
+        """Record existing threads as in or out of the Private area; :meth:`settle` moves their
+        folders. Every stored thread must be filed before the container first opens, since a
+        folder in it that belongs to no filed thread is deleted."""
+        for key in keys:
+            self._filed[key] = private
+            self._purged.discard(key)
 
     def strays(self) -> bool:
         """Whether a private thread's folder sits among the ordinary ones."""
-        private = {safe_key(key) for key in self._private}
+        private = {safe_key(key) for key in self.private_keys()}
         return any(child.name in private for child in _children(self._root))
 
     def opened_private(self, is_open: bool) -> None:
         self._private_open = is_open
 
     def settle(self) -> None:
-        """Move each folder that sits on the wrong side of the Private area to the other.
-        Synchronous file IO, and only while the container is open."""
+        """Move each folder that sits on the wrong side of the Private area to the other, and
+        delete those in the container whose thread is gone. Synchronous file IO, and only
+        while the container is open."""
         if self._private_root is None or not self._private_open:
             return
-        private = {safe_key(key) for key in self._private}
+        private = {safe_key(key) for key in self.private_keys()}
         for plain in _children(self._root):
             if plain.name in private:
                 _move(plain, self._private_root / plain.name)
-        for sealed in _children(self._private_root):
-            if sealed.name not in private:
+        sealed_folders = _children(self._private_root)
+        # Read after the listing: a thread is filed before its folder is made, so one created
+        # meanwhile is never taken for a deleted thread's.
+        filed, purged = self._filed.copy(), self._purged.copy()
+        sides = {safe_key(key): private for key, private in filed.items() if key not in purged}
+        for sealed in sealed_folders:
+            if sealed.name.startswith(PARKED_PREFIX):
+                continue
+            is_private = sides.get(sealed.name)
+            if is_private is None:
+                shutil.rmtree(sealed, ignore_errors=True)
+            elif not is_private:
                 _move(sealed, self._root / sealed.name)
 
     def path(self, key: str) -> Path:
         """Raises ``PrivateAreaLocked`` for a private thread while the container is closed."""
-        if key in self._private:
+        if self.is_private(key):
             root = self.sessions_root(private=True)
             if root is None:
                 raise PrivateAreaLocked
@@ -150,6 +163,10 @@ class ScratchDirs:
         return path if path.is_dir() else None
 
     async def purge(self, key: str) -> None:
+        """Delete a deleted thread's folder. One in the closed container goes when it opens."""
+        self._purged.add(key)
+        if self.is_private(key) and not self._private_open:
+            return
         await asyncio.to_thread(shutil.rmtree, self.path(key), True)
 
 

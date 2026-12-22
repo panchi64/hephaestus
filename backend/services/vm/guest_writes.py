@@ -229,6 +229,8 @@ class GuestWrites:
         if not watch.escaped:
             self._seq += 1
             watch.alive = _close(watch.alive, self._seq)
+        if not watch.roots and not watch.escaped:
+            del self._watches[key]
 
     def seq(self) -> int:
         """The newest number the log has given, without waiting."""
@@ -443,3 +445,9 @@ class GuestWrites:
         for watch in self._watches.values():
             watch.gaps = [s for s in watch.gaps if s[1] is None or s[1] > number]
             watch.alive = [s for s in watch.alive if s[1] is None or s[1] > number]
+        # A key with no machine and no span left can't change any answer.
+        self._watches = {
+            key: w
+            for key, w in self._watches.items()
+            if w.machine is not None or w.escaped or w.gaps or w.alive
+        }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import datetime
 from typing import override
 
@@ -198,7 +199,13 @@ class ListingMixin(StoreCore):
         return {cid: title for cid, title in opened if title is not None}
 
     async def work_summary_candidates(
-        self, owner_id: str, *, idle_before: datetime, limit: int, min_messages: int = 2
+        self,
+        owner_id: str,
+        *,
+        idle_before: datetime,
+        limit: int,
+        min_messages: int = 2,
+        exclude: Collection[str] = (),
     ) -> list[str]:
         """Ids of threads whose work summary is worth (re)writing — the sweep's whole query.
 
@@ -214,7 +221,7 @@ class ListingMixin(StoreCore):
         workspace would otherwise queue one model call per thread the operator has ever
         opened, and the threads they are plausibly about to re-enter are the recent ones.
         Ephemeral threads are excluded like they are from every listing — nothing renders a
-        band over a compare pane.
+        band over a compare pane. Ids in ``exclude`` are left out before the cap applies.
         """
         if limit <= 0:
             return []
@@ -236,6 +243,7 @@ class ListingMixin(StoreCore):
                 select(Conversation.id)
                 .where(Conversation.owner_id == owner_id)
                 .where(col(Conversation.ephemeral).is_(False))
+                .where(col(Conversation.id).not_in(exclude))
                 .where(Conversation.updated_at < idle_before)
                 .where(message_count >= min_messages)
                 .where(

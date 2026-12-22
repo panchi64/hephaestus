@@ -102,6 +102,11 @@ class ExternalCategoryToolset(AbstractToolset[RunDeps]):
     def label(self) -> str:
         return "the external tool category"
 
+    # Every turn's stack holds the same registered instance, and concurrent runs enter it uncounted.
+    @override
+    async def for_run(self, ctx: RunContext[RunDeps]) -> ExternalCategoryToolset:
+        return ExternalCategoryToolset()
+
     @override
     async def __aenter__(self) -> ExternalCategoryToolset:
         self._stack = AsyncExitStack()
@@ -111,9 +116,6 @@ class ExternalCategoryToolset(AbstractToolset[RunDeps]):
     @override
     async def __aexit__(self, *args: object) -> bool | None:
         stack, self._stack = self._stack, None
-        self._inner = None
-        self._routes = {}
-        self._disabled = set()
         if stack is None:
             return None
         exc_type, exc, tb = cast(

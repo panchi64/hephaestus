@@ -33,10 +33,13 @@ async def _clear_uploads(request: Request) -> ClearResult:
 @router.post("/clear/{kind}", response_model=ClearResult)
 async def clear(kind: DataKind, request: Request) -> ClearResult:
     """Permanently delete every item of one kind. Chats go with their images and everything
-    kept for them; a chat with a live run is skipped and returned in ``skipped_ids``."""
+    kept for them; a chat with a live run is skipped and returned in ``skipped_ids``. Private
+    chats are left alone, unnamed, while the Private area is shut to the caller."""
     match kind:
         case "chats":
-            outcome = await deps.conversation_teardown(request).clear_all(OPERATOR_ID)
+            outcome = await deps.conversation_teardown(request).clear_all(
+                OPERATOR_ID, include_private=deps.private_visible(request)
+            )
             result = ClearResult(deleted=outcome.deleted, skipped_ids=outcome.skipped_ids)
         case "memories":
             result = ClearResult(deleted=await deps.memory(request).delete_all(OPERATOR_ID))
