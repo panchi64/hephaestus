@@ -127,6 +127,16 @@ def test_the_date_is_written_in_the_form_of_the_series_start(
     assert event.exdates == [start.astimezone(UTC).isoformat()]
 
 
+def test_a_value_folded_into_a_million_pieces_is_read_in_step_with_its_size():
+    """Anyone who can send an invitation can write one. Reading it again for every piece would
+    run into the time limit on a test."""
+    pieces = "DESCRIPTION:a\r\n" + " b\r\n" * 1_000_000
+    document = _simple(":20260601T090000Z", "RRULE:FREQ=DAILY", pieces.rstrip())
+    changed = without_occurrence(document, UID, datetime(2026, 6, 3, 9, tzinfo=UTC))
+    assert changed is not None
+    assert pieces.rstrip() in changed
+
+
 def test_an_occurrence_already_cancelled_changes_nothing():
     document = _simple(
         ":20260601T090000Z", "RRULE:FREQ=DAILY", "EXDATE:20260602T090000Z,20260603T090000Z"

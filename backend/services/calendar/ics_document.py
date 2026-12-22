@@ -72,10 +72,11 @@ class EventLines:
             Line(_folded(f"{name}{params}:{value}", self._ending)) for params, value in contents
         ]
         anchor = (present or self.named(after) or self.lines)[0]
+        replaced = {id(line) for line in present}
         for lines in (self.lines, self.own):
             at = next((n for n, line in enumerate(lines) if line is anchor), -1)
             lines[at + 1 : at + 1] = fresh
-            lines[:] = [line for line in lines if all(line is not gone for gone in present)]
+            lines[:] = [line for line in lines if id(line) not in replaced]
         self.changed = True
 
     def add(self, name: str, params: str, value: str) -> None:
@@ -170,17 +171,16 @@ def _begins_component(part: Line | EventLines) -> bool:
 
 
 def _content_lines(text: str) -> Iterator[Line]:
-    line: Line | None = None
+    # Joined once per line: a document may fold one value into millions of pieces.
+    pieces: list[str] = []
     for found in _PHYSICAL_LINE.finditer(text):
         raw = found.group()
-        if line is not None and raw[0] in " \t":
-            line.raw += raw
-            continue
-        if line is not None:
-            yield line
-        line = Line(raw)
-    if line is not None:
-        yield line
+        if pieces and raw[0] not in " \t":
+            yield Line("".join(pieces))
+            pieces = []
+        pieces.append(raw)
+    if pieces:
+        yield Line("".join(pieces))
 
 
 def _folded(text: str, ending: str) -> str:
