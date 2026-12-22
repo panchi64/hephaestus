@@ -8,7 +8,8 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from services.calendar.ics import parse_ics
-from services.calendar.ics_edit import SeriesMismatch, without_occurrence
+from services.calendar.ics_document import SeriesMismatch
+from services.calendar.ics_edit import without_occurrence
 
 UID = "s@remote"
 NEW_YORK = ZoneInfo("America/New_York")
@@ -137,7 +138,7 @@ def test_an_occurrence_already_cancelled_changes_nothing():
     ("document", "reason"),
     [
         ("nonsense", "can't be read"),
-        (_simple(":20260601T090000Z", "RRULE:FREQ=DAILY").replace(UID, "other"), "no such series"),
+        (_simple(":20260601T090000Z", "RRULE:FREQ=DAILY").replace(UID, "other"), "no such event"),
         (_simple(":20260601T090000Z"), "doesn't repeat"),
         (_simple(":20260601T100000Z", "RRULE:FREQ=DAILY"), "no occurrence at that time"),
         (_simple(":20260601T090000Z", "RRULE:FREQ=NEVER"), "can't be read"),

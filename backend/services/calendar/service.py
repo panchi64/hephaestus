@@ -26,9 +26,9 @@ the route maps both to HTTP.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict, Unpack
 
 from sqlalchemy import Engine, or_
 from sqlmodel import Session, col, select
@@ -37,13 +37,27 @@ from core.db import in_session
 from core.exceptions import NotFoundError
 from core.serde import as_utc
 from core.vault import Vault
-from models.calendar import DEFAULT_TIMEZONE, UTC_TIMEZONE, Calendar, CalendarEvent, new_uid
+from models.calendar import (
+    DEFAULT_TIMEZONE,
+    LEFT_BEHIND,
+    UTC_TIMEZONE,
+    Calendar,
+    CalendarEvent,
+    new_uid,
+)
 from services.calendar.cancellations import (
     Series,
     carry_cancellations,
+    carry_until,
     merge_server_cancellations,
 )
-from services.calendar.recurrence import canonical_rrule, expand, next_occurrence, parse_zone
+from services.calendar.recurrence import (
+    canonical_rrule,
+    expand,
+    following_start,
+    next_occurrence,
+    parse_zone,
+)
 
 if TYPE_CHECKING:
     # Only ever an annotation here — the store never parses anything, it just carries the
@@ -95,6 +109,36 @@ class EventView:
     remote_etag: str | None = None
     # The cancellations the server had at the last sync, or null when not recorded.
     remote_exdates: list[str] | None = None
+
+
+@dataclass(frozen=True)
+class ServerCopy:
+    """What to record about an event's copy on its calendar's server, all null for none.
+
+    A null ``etag`` makes the next sync read the copy. A null ``exdates`` leaves the recorded
+    cancellations as they are; otherwise the copy's are merged with those made only here.
+    """
+
+    href: str | None
+    etag: str | None
+    exdates: Sequence[str] | None = None
+
+
+class EventEdit(TypedDict, total=False):
+    """A partial edit of an event; a field left out or ``None`` stays as it is.
+
+    An empty ``description`` or ``location`` clears it, and ``clear_rrule`` the rule.
+    """
+
+    title: str | None
+    starts_at: datetime | None
+    ends_at: datetime | None
+    timezone: str | None
+    all_day: bool | None
+    description: str | None
+    location: str | None
+    rrule: str | None
+    clear_rrule: bool
 
 
 @dataclass(frozen=True)
@@ -218,7 +262,7 @@ class CalendarService:
         ``None`` already means "leave alone".
 
         At another ``caldav_url``, the calendar's events forget where they were on the old
-        server: the next sync matches them by ``UID`` or uploads them.
+        server (`LEFT_BEHIND`): the next sync matches them by ``UID``, and uploads none.
         """
         _ = await self._require_calendar(owner_id, calendar_id)
 
@@ -344,78 +388,104 @@ class CalendarService:
 
         return await in_session(self._engine, work)
 
+    async def preview_event(
+        self, owner_id: str, event_id: str, **edit: Unpack[EventEdit]
+    ) -> EventView:
+        """The event as an edit would leave it, its cancellations aside, storing nothing.
+        Raises :class:`ValueError` for an edit that can't be stored.
+
+        Timing fields are re-normalized **together** — moving an event's start without its
+        end, or flipping ``all_day``, changes what the other fields mean, so the effective
+        span is recomputed from the merged values rather than patched field by field.
+        """
+        event = await self.get_event(owner_id, event_id)
+        title = edit.get("title")
+        if title is not None and not title.strip():
+            raise ValueError("event title must not be empty")
+        switched = edit.get("all_day")
+        all_day = event.all_day if switched is None else switched
+        start, end, zone = _normalize_span(
+            edit.get("starts_at") or event.starts_at,
+            edit.get("ends_at") or event.ends_at,
+            edit.get("timezone") or event.timezone,
+            all_day,
+        )
+        rrule = None if edit.get("clear_rrule") else edit.get("rrule")
+        if rrule is None and event.rrule and not edit.get("clear_rrule"):
+            followed = following_start(
+                event.rrule,
+                event.starts_at.astimezone(parse_zone(event.timezone)),
+                start.astimezone(parse_zone(zone)),
+            )
+            rrule = carry_until(
+                Series(event.starts_at, event.timezone, event.all_day, event.rrule),
+                Series(start, zone, all_day, followed),
+            )
+        description, location = edit.get("description"), edit.get("location")
+        return replace(
+            event,
+            title=event.title if title is None else title.strip(),
+            description=event.description if description is None else description or None,
+            location=event.location if location is None else location or None,
+            starts_at=start,
+            ends_at=end,
+            timezone=zone,
+            all_day=all_day,
+            rrule=_validated_rrule(rrule, start, end, zone, all_day),
+        )
+
     async def update_event(
         self,
         owner_id: str,
         event_id: str,
         *,
         calendar_id: str | None = None,
-        title: str | None = None,
-        starts_at: datetime | None = None,
-        ends_at: datetime | None = None,
-        timezone: str | None = None,
-        all_day: bool | None = None,
-        description: str | None = None,
-        location: str | None = None,
-        rrule: str | None = None,
-        clear_rrule: bool = False,
         exdates: Sequence[str] | None = None,
-        server_exdates: Sequence[str] | None = None,
-        remote_href: str | None = None,
-        remote_etag: str | None = None,
+        server: ServerCopy | None = None,
+        **edit: Unpack[EventEdit],
     ) -> EventView:
-        """Apply a partial edit to the whole event (the series, when it recurs).
-
-        Timing fields are re-normalized **together** — moving an event's start without its
-        end, or flipping ``all_day``, changes what the other fields mean, so the effective
-        span is recomputed from the merged values rather than patched field by field.
+        """Apply a partial edit to the stored event (the series, when it recurs). A synced
+        event also needs it on its server, so callers go through `CalDavSync.update_event`.
 
         ``exdates`` replaces the cancellations outright, for an importer whose file is the
-        authority. ``server_exdates`` are the ones the server's copy holds, merged with those
-        made only here. With neither, they follow the series (`cancellations.py`).
+        authority. Left out, they follow the series (`cancellations.py`). An event put on
+        another calendar has no copy on a server unless ``server`` says so.
         """
-        existing = await self._require_event(owner_id, event_id)
+        after = await self.preview_event(owner_id, event_id, **edit)
         if calendar_id is not None:
             _ = await self._require_calendar(owner_id, calendar_id)
-        if title is not None and not title.strip():
-            raise ValueError("event title must not be empty")
-
-        merged_all_day = existing.all_day if all_day is None else all_day
-        merged_zone = timezone if timezone is not None else existing.timezone
-        merged_start = starts_at if starts_at is not None else as_utc(existing.starts_at)
-        merged_end = ends_at if ends_at is not None else as_utc(existing.ends_at)
-        start, end, zone_name = _normalize_span(
-            merged_start, merged_end, merged_zone, merged_all_day
-        )
-        merged_rule = None if clear_rrule else (rrule if rrule is not None else existing.rrule)
-        rule = _validated_rrule(merged_rule, start, end, zone_name, merged_all_day)
 
         def work(session: Session) -> EventView:
             event = session.get(CalendarEvent, event_id)
             assert event is not None
-            if calendar_id is not None:
+            if calendar_id is not None and calendar_id != event.calendar_id:
                 event.calendar_id = calendar_id
-            if title is not None:
-                event.title_enc = self._vault.encrypt_str(title.strip())
-            if description is not None:
-                event.description_enc = self._seal(description or None)
-            if location is not None:
-                event.location_enc = self._seal(location or None)
-            if remote_href is not None:
-                event.remote_href = remote_href
-            if remote_etag is not None:
-                event.remote_etag = remote_etag
+                if server is None or server.href is None:
+                    event.remote_href = event.remote_etag = event.remote_exdates = None
+            if edit.get("title") is not None:
+                event.title_enc = self._vault.encrypt_str(after.title)
+            if edit.get("description") is not None:
+                event.description_enc = self._seal(after.description)
+            if edit.get("location") is not None:
+                event.location_enc = self._seal(after.location)
+            if server is not None:
+                event.remote_href = server.href
+                event.remote_etag = server.etag
+                if server.href is None:
+                    event.remote_exdates = None
             _update_cancellations(
                 event,
-                Series(start, zone_name, merged_all_day, rule) if rule else None,
+                Series(after.starts_at, after.timezone, after.all_day, after.rrule)
+                if after.rrule
+                else None,
                 replacement=exdates,
-                server=server_exdates,
+                server=server.exdates if server else None,
             )
-            event.starts_at = start
-            event.ends_at = end
-            event.timezone = zone_name
-            event.all_day = merged_all_day
-            event.rrule = rule
+            event.starts_at = after.starts_at
+            event.ends_at = after.ends_at
+            event.timezone = after.timezone
+            event.all_day = after.all_day
+            event.rrule = after.rrule
             event.updated_at = datetime.now(UTC)
             session.add(event)
             session.flush()
@@ -652,7 +722,9 @@ def _forget_server(session: Session, calendar_id: str) -> None:
     for event in session.exec(
         select(CalendarEvent).where(CalendarEvent.calendar_id == calendar_id)
     ).all():
-        event.remote_href = event.remote_etag = event.remote_exdates = None
+        if event.remote_href is not None:
+            event.remote_href = LEFT_BEHIND
+        event.remote_etag = event.remote_exdates = None
         session.add(event)
 
 

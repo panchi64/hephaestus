@@ -43,6 +43,7 @@ from core.serde import as_utc
 # absurd window turning a read into an unbounded loop.
 MAX_OCCURRENCES = 1000
 
+_WEEKDAYS = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
 _UNTIL_RE = re.compile(r"(?i)(?<![A-Z])UNTIL=([0-9TZ]+)")
 
 
@@ -105,6 +106,26 @@ def parse_rule(rule: str, dtstart: datetime, *, all_day: bool) -> rrule | rrules
         return rrulestr(normalize_rrule(rule, zone, all_day=all_day), dtstart=dtstart)
     except (ValueError, TypeError) as exc:
         raise ValueError(f"invalid recurrence rule {rule!r}: {exc}") from exc
+
+
+def following_start(rule: str, old: datetime, new: datetime) -> str:
+    """The rule of a series whose start moved from ``old`` to ``new``, both on its own clock.
+
+    A rule that only names the day it starts on (`FREQ=WEEKLY;BYDAY=MO` from a Monday) names
+    the new day instead; otherwise the series would never fall on its own start.
+    """
+    pairs = (part.partition("=") for part in rule.upper().split(";"))
+    parts = {name: value for name, _, value in pairs}
+    named = {
+        "WEEKLY": ("BYDAY", _WEEKDAYS[old.weekday()], _WEEKDAYS[new.weekday()]),
+        "MONTHLY": ("BYMONTHDAY", str(old.day), str(new.day)),
+    }.get(parts.get("FREQ", ""))
+    if named is None or {part for part in parts if part.startswith("BY")} != {named[0]}:
+        return rule
+    name, was, now = named
+    if parts[name] != was:
+        return rule
+    return canonical_rrule(";".join(f"{k}={now if k == name else v}" for k, v in parts.items()))
 
 
 def expand(

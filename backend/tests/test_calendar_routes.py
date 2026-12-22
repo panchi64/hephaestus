@@ -666,6 +666,19 @@ async def test_changing_one_synced_occurrence_says_the_server_and_its_guests_are
         whole = {"event_id": event.id, "title": "Later"}
         _, run = await _run_call(service, deps.owner_id, "auto", whole, name="calendar_save")
         (asked,) = bodies_of(run, ApprovalRequired)
+        assert asked.explanation == (
+            "Changes every occurrence of “Standup”, on the calendar's server too. "
+            "If other people are invited, the server may tell them."
+        )
+
+        _, run = await _run_call(
+            service,
+            deps.owner_id,
+            "auto",
+            {"title": "New", "start": "2026-06-12T09:00:00Z"},
+            name="calendar_save",
+        )
+        (asked,) = bodies_of(run, ApprovalRequired)
         assert "invited" not in (asked.explanation or "")
 
 

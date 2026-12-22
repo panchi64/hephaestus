@@ -12,7 +12,7 @@ import pytest
 from core.db import init_db, make_engine
 from core.vault import Vault
 from services.calendar import CalendarService
-from services.calendar.ics import export_calendar, export_ics, import_into, parse_ics
+from services.calendar.ics import export_calendar, export_ics, import_into, parse_ics, read_ics
 
 OWNER = "operator"
 MADRID = ZoneInfo("Europe/Madrid")
@@ -224,6 +224,33 @@ END:VCALENDAR
 """
     )
     assert [event.uid for event in parsed] == ["fine@test"]
+
+
+async def test_a_cancelled_date_of_the_wrong_type_does_not_cost_the_event():
+    document = """BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Test//EN
+BEGIN:VEVENT
+UID:mixed@test
+DTSTART:20260608T090000Z
+RRULE:FREQ=DAILY
+EXDATE;VALUE=DATE:20260609
+EXDATE:20260610T090000Z
+END:VEVENT
+BEGIN:VEVENT
+UID:broken@test
+DTSTART:soon
+END:VEVENT
+BEGIN:VEVENT
+SUMMARY:Nameless
+END:VEVENT
+END:VCALENDAR
+"""
+    read = read_ics(document)
+    assert [(e.uid, e.exdates) for e in read.events] == [
+        ("mixed@test", ["2026-06-10T09:00:00+00:00"])
+    ]
+    assert read.unread == ["broken@test", None]
 
 
 async def test_an_event_the_store_rejects_is_counted_as_skipped():

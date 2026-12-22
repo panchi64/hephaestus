@@ -26,6 +26,7 @@ import {
 } from "../eventForm";
 import type { Calendar, CalendarEvent } from "../model";
 import { recurrenceOptions } from "../recurrence";
+import { saveNote } from "../serverNote";
 
 /** What the editor opens on. Without an `event` it creates one. */
 export interface EditorSeed {
@@ -55,6 +56,10 @@ export function EventEditor(props: {
   const problem = createMemo(() => formProblem(form()));
   const blocked = () =>
     problem() ?? (event() && !dirty() ? "Nothing has changed" : undefined);
+  const calendar = (id: string | undefined) =>
+    props.calendars.find((c) => c.id === id);
+  const note = () =>
+    saveNote(calendar(event()?.calendarId), calendar(form().calendarId));
   const datesWrong = () =>
     form().title.trim() !== "" && form().calendarId !== "" && !!problem();
 
@@ -198,6 +203,11 @@ export function EventEditor(props: {
           onChange={(calendarId) => set({ calendarId })}
           options={props.calendars.map((c) => ({ value: c.id, label: c.name }))}
         />
+        <Show when={note()}>
+          <Text variant="caption" tone="dim">
+            {note()}
+          </Text>
+        </Show>
         <Show when={!form().allDay}>
           <Text variant="caption" tone="dim">
             Times are in {browserZone()}.

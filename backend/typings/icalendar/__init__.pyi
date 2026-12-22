@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from datetime import date
 from typing import Literal, overload
 
 class Component:
@@ -24,3 +25,7 @@ class Component:
 
 class Calendar(Component): ...
 class Event(Component): ...
+
+class Timezone(Component):
+    @classmethod
+    def from_tzid(cls, tzid: str, *, first_date: date = ..., last_date: date = ...) -> Timezone: ...

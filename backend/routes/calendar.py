@@ -34,10 +34,12 @@ from routes import deps
 from routes.camel import CamelModel
 from routes.deps import OPERATOR_ID
 from services.calendar import CalendarView, EventView, OccurrenceView
-from services.calendar.caldav import CalDavSync, SyncResult, failure_reason
+from services.calendar.caldav import CalDavSync, SyncResult
 from services.calendar.dav import DavError
+from services.calendar.exclusive import CalendarBusy, exclusively
 from services.calendar.ics import ICS_MEDIA_TYPE, export_calendar, import_into
 from services.calendar.nl import EventDraft
+from services.calendar.remote import failure_reason
 
 logger = logging.getLogger(__name__)
 
@@ -244,8 +246,9 @@ async def create_calendar(body: CalendarCreate, request: Request) -> CalendarOut
 @router.patch("/calendars/{calendar_id}", response_model=CalendarOut)
 async def update_calendar(calendar_id: str, body: CalendarUpdate, request: Request) -> CalendarOut:
     service = deps.calendar(request)
-    with _mapped():
-        updated = await service.update_calendar(
+
+    async def work() -> CalendarView:
+        return await service.update_calendar(
             OPERATOR_ID,
             calendar_id,
             name=body.name,
@@ -255,14 +258,16 @@ async def update_calendar(calendar_id: str, body: CalendarUpdate, request: Reque
             caldav_password=body.caldav_password,
             read_only=body.read_only,
         )
-    return _calendar_out(updated)
+
+    with _mapped():
+        return _calendar_out(await exclusively([calendar_id], work))
 
 
 @router.delete("/calendars/{calendar_id}", status_code=204)
 async def delete_calendar(calendar_id: str, request: Request) -> Response:
     service = deps.calendar(request)
     with _mapped():
-        await service.delete_calendar(OPERATOR_ID, calendar_id)
+        await exclusively([calendar_id], lambda: service.delete_calendar(OPERATOR_ID, calendar_id))
     return Response(status_code=204)
 
 
@@ -357,7 +362,9 @@ async def import_ics_file(calendar_id: str, request: Request, file: UploadFile) 
         raise HTTPException(status_code=413, detail="That calendar file is too large.")
     service = deps.calendar(request)
     with _mapped():
-        result = await import_into(service, OPERATOR_ID, calendar_id, raw)
+        result = await exclusively(
+            [calendar_id], lambda: import_into(service, OPERATOR_ID, calendar_id, raw)
+        )
     return ImportOut(created=result.created, updated=result.updated, skipped=result.skipped)
 
 
@@ -435,9 +442,11 @@ async def get_event(event_id: str, request: Request) -> EventOut:
 
 @router.patch("/events/{event_id}", response_model=EventOut)
 async def update_event(event_id: str, body: EventUpdate, request: Request) -> EventOut:
-    service = deps.calendar(request)
+    """Edit an event, or move it to another calendar, here and on its calendar's server. A
+    server that can't do it is a 502, whose detail says what was saved."""
+    syncer = CalDavSync(deps.calendar(request))
     with _mapped():
-        updated = await service.update_event(
+        updated = await syncer.update_event(
             OPERATOR_ID,
             event_id,
             calendar_id=body.calendar_id,
@@ -497,11 +506,13 @@ async def parse_phrase(body: ParseIn, request: Request) -> DraftOut:
 
 @contextmanager
 def _mapped() -> Generator[None]:
-    """Map malformed input (a bad zone, an unparseable rule, an empty title) to a 422, and a
-    calendar server that failed or refused to a 502. An unknown id is a 404 already
-    (`core/http_errors.py`)."""
+    """Map malformed input (a bad zone, an unparseable rule, an empty title) to a 422, a
+    calendar that a sync or another change holds to a 409, and a calendar server that failed
+    or refused to a 502. An unknown id is a 404 already (`core/http_errors.py`)."""
     try:
         yield
+    except CalendarBusy as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (DavError, SSRFError) as exc:
         raise HTTPException(status_code=502, detail=failure_reason(exc)) from exc
     except ValueError as exc:

@@ -21,9 +21,10 @@ from core.text import clip
 from core.untrusted import new_nonce, untrusted_fence, untrusted_preamble, wrap_untrusted
 from models.calendar import DEFAULT_TIMEZONE
 from services.calendar import CalendarService, EventView, OccurrenceView
-from services.calendar.caldav import CalDavSync, failure_reason
-from services.calendar.dav import DavError
+from services.calendar.caldav import CalDavSync
+from services.calendar.dav import DavError, OutcomeUnknown
 from services.calendar.recurrence import parse_zone
+from services.calendar.remote import failure_reason
 from services.permissions import asks
 
 from .deps import RunDeps
@@ -89,7 +90,7 @@ def calendar_toolset() -> FunctionToolset[RunDeps]:
             ],
         }
 
-    @toolset.tool(args_validator=_name_the_split)
+    @toolset.tool(args_validator=_name_the_change)
     async def save(
         ctx: RunContext[RunDeps],
         title: str | None = None,
@@ -259,7 +260,7 @@ async def _update(
     rrule: str | None,
 ) -> dict[str, object]:
     try:
-        updated = await service.update_event(
+        updated = await CalDavSync(service).update_event(
             ctx.deps.owner_id,
             event_id,
             title=title,
@@ -272,6 +273,8 @@ async def _update(
         )
     except NotFoundError as exc:
         raise _no_such_event(exc) from exc
+    except (DavError, SSRFError) as exc:
+        raise _server_failed("the event was not changed", exc) from exc
     except ValueError as exc:
         raise ModelRetry(
             render_tool_error("the change could not be applied", cause=str(exc))
@@ -291,33 +294,17 @@ async def _move_occurrence(
     location: str | None,
     description: str | None,
 ) -> dict[str, object]:
-    """One occurrence of a series changed: cancelled in the series, on its server too, and
-    created again as a one-off with the changes, keeping the series' length where no new end
-    is given. The one-off reaches the server with the next sync, as any new event does."""
-    owner_id = ctx.deps.owner_id
     try:
-        series = await service.get_event(owner_id, event_id)
-        was = _moment(occurrence_start)
-        starts_at = _moment(start) if start else was
-        ends_at = _moment(end) if end else starts_at + (series.ends_at - series.starts_at)
-        created = await service.create_event(
-            owner_id,
-            series.calendar_id,
-            title=title or series.title,
-            starts_at=starts_at,
-            ends_at=ends_at,
-            timezone=series.timezone,
-            all_day=series.all_day,
-            location=location if location is not None else series.location,
-            description=description if description is not None else series.description,
-            rrule=None,
+        created = await CalDavSync(service).change_occurrence(
+            ctx.deps.owner_id,
+            event_id,
+            _moment(occurrence_start),
+            title=title,
+            starts_at=_moment(start) if start else None,
+            ends_at=_moment(end) if end else None,
+            location=location,
+            description=description,
         )
-        # Last, because the server's cancellation can't be taken back and the one-off can.
-        try:
-            _ = await CalDavSync(service).cancel_occurrence(owner_id, event_id, was)
-        except Exception:
-            await service.delete_event(owner_id, created.id)
-            raise
     except NotFoundError as exc:
         raise _no_such_event(exc) from exc
     except (DavError, SSRFError) as exc:
@@ -330,7 +317,9 @@ async def _move_occurrence(
 
 
 def _server_failed(what: str, exc: DavError | SSRFError) -> ToolFailed:
-    return failed(f"{what}: the calendar's server did not make it", cause=failure_reason(exc))
+    if isinstance(exc, OutcomeUnknown):
+        what = "it isn't known whether the calendar's server made the change"
+    return failed(what, cause=failure_reason(exc))
 
 
 def _no_such_event(exc: NotFoundError) -> ModelRetry:
@@ -367,7 +356,7 @@ async def _name_the_deletion(
     raise ApprovalRequired(metadata={"explanation": line})
 
 
-async def _name_the_split(
+async def _name_the_change(
     ctx: RunContext[RunDeps],
     title: str | None = None,
     start: str | None = None,
@@ -381,13 +370,13 @@ async def _name_the_split(
     description: str | None = None,
     rrule: str | None = None,
 ) -> None:
-    """At a level that asks, say on the operator's card that changing one occurrence of a synced
-    series changes its server's copy. Any other save asks with the level's own words."""
+    """At a level that asks, say on the operator's card that changing a synced event changes its
+    server's copy. Any other save asks with the level's own words."""
     _ = title, start, end, calendar_id, timezone, all_day, location, description, rrule
     if ctx.tool_call_approved or not asks(ctx.deps.permission, ctx.tool_name or ""):
         return
     service = ctx.deps.caps.get_optional(CalendarService)
-    if service is None or event_id is None or occurrence_start is None:
+    if service is None or event_id is None:
         return
     try:
         event = await service.get_event(ctx.deps.owner_id, event_id)
@@ -396,15 +385,17 @@ async def _name_the_split(
         raise _no_such_event(exc) from exc
     if not calendar.synced or not event.remote_href:
         return
-    was = _moment(occurrence_start)
-    when = _when(event, was, was + (event.ends_at - event.starts_at))
-    raise ApprovalRequired(
-        metadata={
-            "explanation": f"Takes the {when} occurrence of {_quoted_title(event)} out of its "
-            + "series, on the calendar's server too, and saves the changed one as its own "
-            + f"event. {_GUESTS_TOLD}"
-        }
-    )
+    if occurrence_start is None:
+        whole = "every occurrence of " if event.rrule else ""
+        line = f"Changes {whole}{_quoted_title(event)}, on the calendar's server too."
+    else:
+        was = _moment(occurrence_start)
+        when = _when(event, was, was + (event.ends_at - event.starts_at))
+        line = (
+            f"Takes the {when} occurrence of {_quoted_title(event)} out of its series, on the "
+            + "calendar's server too, and saves the changed one as its own event."
+        )
+    raise ApprovalRequired(metadata={"explanation": f"{line} {_GUESTS_TOLD}"})
 
 
 def _quoted_title(event: EventView) -> str:

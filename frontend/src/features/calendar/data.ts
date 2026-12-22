@@ -171,13 +171,17 @@ export async function createEvent(input: NewEvent): Promise<void> {
   refreshCalendarEvents();
 }
 
-/** Changes a stored event; a series changes as a whole. */
+/** Changes a stored event, on its server too; a series changes as a whole. */
 export async function updateEvent(
   eventId: string,
   patch: EventPatch,
 ): Promise<void> {
-  await api.patch(`/calendar/events/${eventId}`, patch);
-  refreshCalendarEvents();
+  try {
+    await api.patch(`/calendar/events/${eventId}`, patch);
+  } finally {
+    // A failed move to another calendar can come after the other changes were saved.
+    refreshCalendarEvents();
+  }
 }
 
 /** Deletes a stored event, every occurrence of a series included. One that was synced is

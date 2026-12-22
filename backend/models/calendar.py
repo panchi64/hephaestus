@@ -66,6 +66,11 @@ DEFAULT_TIMEZONE = _default_timezone()
 UTC_TIMEZONE = "UTC"
 
 
+#: The ``remote_href`` of an event that came from a server its calendar isn't linked to any
+#: more. Unlike null, it keeps a sync from uploading the event to the calendar's next server.
+LEFT_BEHIND = ""
+
+
 def new_uid() -> str:
     """A fresh iCalendar ``UID``. Globally unique and stable for the life of the event —
     it is the identity ICS export/import and CalDAV sync all match on, which is why it is
@@ -152,7 +157,7 @@ class CalendarEvent(Table, table=True):
 
     # --- remote sync bookkeeping (`CAL-2`) ---
     # Where this event lives on the CalDAV server, and the server's version stamp for
-    # it. Both null for a purely local event.
+    # it. Both null for a purely local event. See `LEFT_BEHIND` for an empty href.
     remote_href: str | None = Field(default=None)
     remote_etag: str | None = Field(default=None)
     # The `exdates` the server's copy had at the last sync, in the same form. What

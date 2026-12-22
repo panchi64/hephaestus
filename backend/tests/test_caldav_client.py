@@ -11,8 +11,8 @@ import pytest
 
 from core import ssrf
 from core.exceptions import SSRFError
-from services.calendar.caldav import failure_reason
 from services.calendar.dav import DavCollection, DavError, DavRefused
+from services.calendar.remote import failure_reason
 
 COLLECTION = "https://dav.example.com/calendars/operator/personal/"
 
@@ -216,6 +216,9 @@ async def test_a_refused_delete_raises(status: int, reason: str):
         "https://dav.example.com/calendars/operator/work/a.ics",
         f"{COLLECTION}../work/a.ics",
         f"{COLLECTION}%2e%2e/work/a.ics",
+        f"{COLLECTION}%2e",
+        f"{COLLECTION}/",
+        f"{COLLECTION}a.ics/",
         COLLECTION,
     ],
 )

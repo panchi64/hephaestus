@@ -88,25 +88,42 @@ def read_components(data: bytes | str) -> list[IEvent]:
     return [event for event in document.walk("VEVENT") if isinstance(event, IEvent)]
 
 
+@dataclass(frozen=True)
+class ReadIcs:
+    """What a document holds: the events that could be read, and the ``UID`` of each that
+    couldn't, or ``None`` when it has none."""
+
+    events: list[ParsedEvent]
+    unread: list[str | None]
+
+
 def parse_ics(data: bytes | str) -> list[ParsedEvent]:
+    """The events of `read_ics` alone."""
+    return read_ics(data).events
+
+
+def read_ics(data: bytes | str) -> ReadIcs:
     """Every ``VEVENT`` in an ICS document, normalized.
 
-    A component that can't be understood at all (no start, unparseable dates) is **skipped
-    with a log line** rather than failing the import — one malformed entry in a
+    A component that can't be understood at all (no start, unparseable dates) is **set
+    aside with a log line** rather than failing the import — one malformed entry in a
     thousand-event file the operator didn't write shouldn't cost them the other 999.
     """
     components = read_components(data)
     series = {str(c.get("uid")) for c in components if c.get("recurrence-id") is None}
     parsed: list[ParsedEvent] = []
+    unread: list[str | None] = []
     for component in components:
         # An override shares its series' UID, so an importer would store it over the series.
         if component.get("recurrence-id") is not None and str(component.get("uid")) in series:
             continue
         try:
-            parsed.append(_from_component(component))
+            parsed.append(parse_event(component))
         except ValueError, TypeError, AttributeError:
             logger.warning("calendar: skipping an unreadable VEVENT during import", exc_info=True)
-    return parsed
+            uid = component.get("uid")
+            unread.append(str(uid) if uid else None)
+    return ReadIcs(parsed, unread)
 
 
 @dataclass(frozen=True)
@@ -133,8 +150,10 @@ async def import_into(
     # doesn't exist is a bad request, not an empty result.
     _ = await service.get_calendar(owner_id, calendar_id)
 
-    created = updated = skipped = 0
-    for entry in parse_ics(data):
+    created = updated = 0
+    read = read_ics(data)
+    skipped = len(read.unread)
+    for entry in read.events:
         try:
             existing = (
                 await service.find_by_uid(owner_id, calendar_id, entry.uid) if entry.uid else None
@@ -230,7 +249,8 @@ def moment_of(prop: object) -> date | datetime:
     return prop.dt
 
 
-def _from_component(component: IEvent) -> ParsedEvent:
+def parse_event(component: IEvent) -> ParsedEvent:
+    """One ``VEVENT``. Raises ``ValueError`` or ``TypeError`` for one that can't be read."""
     start_prop = component.get("dtstart")
     if start_prop is None:
         raise ValueError("VEVENT has no DTSTART")
@@ -318,9 +338,9 @@ def exdate_stamps(component: IEvent, all_day: bool) -> list[str]:
         if not isinstance(group, vDDDLists):
             continue
         for value in group.dts:
-            # RFC 5545 allows only DATE or DATE-TIME here; an exporter's PERIOD value is
+            # RFC 5545 wants the type of DTSTART. A PERIOD, or a DATE on a timed series, is
             # dropped on its own rather than costing the whole event.
-            if isinstance(value.dt, date):
+            if isinstance(value.dt, datetime) or (all_day and isinstance(value.dt, date)):
                 stamps.append(_instant(value.dt, all_day).isoformat())
     return stamps
 

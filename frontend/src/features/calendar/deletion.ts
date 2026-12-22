@@ -1,13 +1,12 @@
 import { shortDate } from "~/lib/format";
 import { eventDays } from "./days";
 import type { Calendar, CalendarEvent } from "./model";
+import { GUESTS_TOLD } from "./serverNote";
 
 const dayOf = (evt: CalendarEvent): string => {
   const days = eventDays(evt);
   return days ? shortDate(days.first) : "an unknown date";
 };
-
-const GUESTS_TOLD = "If other people are invited, the server may tell them.";
 
 /**
  * What the delete dialog says before anything goes.

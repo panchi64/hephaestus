@@ -25,7 +25,9 @@ from core.ssrf import assert_public_url, bare_url
 # Read up to the object limit, so this only bounds a pathological listing.
 MAX_LISTING_BYTES = 64 * 1024 * 1024
 MAX_OBJECT_BYTES = 8 * 1024 * 1024
-CHANGED = "the event changed on the server; sync, then delete it again"
+CHANGED = "the event changed on the server; sync, then try again"
+# Answers of a server that doesn't move objects between these calendars.
+_NO_MOVE = (403, 405, 409, 501, 502)
 
 _TIMEOUT_S = 30.0
 _NS = {"d": "DAV:", "c": "urn:ietf:params:xml:ns:caldav"}
@@ -43,11 +45,24 @@ _OFFERS_BASIC = re.compile(r"(?:^|,)\s*basic\b", re.IGNORECASE)
 
 
 class DavError(Exception):
-    """The CalDAV server couldn't be used: unreachable, redirected, or an unusable answer."""
+    """The CalDAV server couldn't be used: unreachable, redirected, or an unusable answer.
+    From a write, it leaves open whether the server made the change."""
+
+
+class DavFailed(DavError):
+    """The server answered a write with an error of its own (5xx)."""
+
+
+class OutcomeUnknown(DavError):
+    """A write got no answer, and what the server holds now couldn't be read either."""
 
 
 class DavRefused(DavError):
     """The server answered, and refused this one request."""
+
+
+class DavGone(DavRefused):
+    """The object is not on the server any more."""
 
 
 @dataclass(frozen=True)
@@ -124,7 +139,7 @@ class DavCollection:
         headers = {"Accept": "text/calendar", "Accept-Encoding": "identity"}
         async with self._open("GET", address, headers, b"") as response:
             if response.status_code in (404, 410):
-                raise DavRefused("the event is no longer on the server; sync to remove it here")
+                raise DavGone("the event is no longer on the server; sync to remove it here")
             if response.status_code != 200:
                 raise DavRefused(f"the server refused to show the event: {_status(response)}")
             try:
@@ -142,10 +157,16 @@ class DavCollection:
         address = await self._address(href)
         headers = {"Content-Type": "text/calendar; charset=utf-8", **_unchanged_since(etag)}
         async with self._open("PUT", address, headers, ics.encode()) as response:
+            _raise_for_failure(response)
             if response.status_code == 412:
                 raise DavRefused(CHANGED)
             if response.status_code not in (200, 201, 204):
-                raise DavRefused(f"the server refused the change: {_status(response)}")
+                # RFC 6638 answers a guest's change to the organizer's event with a 403.
+                whose = ", as it does when someone else organizes the event"
+                raise DavRefused(
+                    f"the server refused the change: {_status(response)}"
+                    + (whose if response.status_code == 403 else "")
+                )
             return header(response.headers, "etag")
 
     async def put(self, uid: str, ics: str) -> tuple[str, str | None]:
@@ -154,11 +175,12 @@ class DavCollection:
         ``If-None-Match: *`` makes the server refuse to overwrite an existing object.
         Raises :class:`DavRefused` when the server declines this event.
         """
-        href = urljoin(self._url, _resource_name(uid))
+        href = self.address_for(uid)
         headers = {"Content-Type": "text/calendar; charset=utf-8", "If-None-Match": "*"}
         async with self._open("PUT", href, headers, ics.encode()) as response:
+            _raise_for_failure(response)
             if not 200 <= response.status_code < 300:
-                raise DavRefused(f"the server refused the event: HTTP {response.status_code}")
+                raise DavRefused(f"the server refused the event: {_status(response)}")
             return href, header(response.headers, "etag")
 
     async def delete(self, href: str, etag: str | None) -> None:
@@ -166,13 +188,45 @@ class DavCollection:
         Raises :class:`DavRefused` when the server declines."""
         address = await self._address(href)
         async with self._open("DELETE", address, _unchanged_since(etag), b"") as response:
-            if response.status_code == 412:
-                raise DavRefused(CHANGED)
+            _raise_for_failure(response)
             if response.status_code in (404, 410):
                 return
-            # A 207 reports what could not be deleted.
-            if response.status_code not in (200, 202, 204):
-                raise DavRefused(f"the server refused the deletion: {_status(response)}")
+            if response.status_code != 412:
+                # A 207 reports what could not be deleted.
+                if response.status_code not in (200, 202, 204):
+                    raise DavRefused(f"the server refused the deletion: {_status(response)}")
+                return
+        # An object that is gone matches no etag either (RFC 9110 §13.1.1).
+        async with self._open("GET", address, {}, b"") as response:
+            if response.status_code not in (404, 410):
+                raise DavRefused(CHANGED)
+
+    async def move(self, href: str, etag: str | None, uid: str, collection: str) -> str | None:
+        """Move one object, unless it changed since ``etag``, to another collection of the same
+        account, and return its new href, or ``None`` when the server can't.
+
+        A scheduling server tells no guest about a move between calendars (RFC 6638 §3.2.3.4),
+        as it would about a deletion.
+        """
+        address = await self._address(href)
+        await assert_public_url(collection)
+        target = urljoin(collection if collection.endswith("/") else f"{collection}/", _named(uid))
+        if _on_origin(self._url, target) != target:
+            return None
+        headers = {"Destination": target, "Overwrite": "F", **_unchanged_since(etag)}
+        async with self._open("MOVE", address, headers, b"") as response:
+            if response.status_code in _NO_MOVE:
+                return None
+            _raise_for_failure(response)
+            if response.status_code == 412:
+                raise DavRefused(CHANGED)
+            if response.status_code not in (200, 201, 204):
+                raise DavRefused(f"the server refused the move: {_status(response)}")
+            return target
+
+    def address_for(self, uid: str) -> str:
+        """Where `put` creates the event with this ``UID``."""
+        return urljoin(self._url, _named(uid))
 
     async def _address(self, href: str) -> str:
         """Where to reach an object by the ``href`` a listing gave.
@@ -193,7 +247,8 @@ class DavCollection:
         if _is_inside(self._url, address):
             return address
         # A listing may name the collection itself, which must never be written or deleted.
-        if not address.endswith("/") and address != self._url.rstrip("/"):
+        path = unquote(httpx2.URL(address).path)
+        if _is_plain(path.removeprefix("/")) and address != self._url.rstrip("/"):
             async with aclosing(self._listing()) as responses:
                 async for response in responses:
                     if self._listed_address(response) == address:
@@ -306,7 +361,12 @@ def _on_origin(collection: str, href: str) -> str | None:
 def _is_inside(collection: str, address: str) -> bool:
     """Whether ``address``, on the collection's origin, names an object under it."""
     root, path = (unquote(httpx2.URL(url).path) for url in (collection, address))
-    return path.startswith(root) and path != root and ".." not in path.split("/")
+    return path.startswith(root) and _is_plain(path.removeprefix(root))
+
+
+def _is_plain(path: str) -> bool:
+    """Whether a decoded path has no segment that a server could resolve to a collection."""
+    return not {"", ".", ".."} & set(path.split("/"))
 
 
 def _unchanged_since(etag: str | None) -> dict[str, str]:
@@ -326,11 +386,17 @@ def _target(url: str, response: httpx2.Response) -> str:
         return "an unreadable address"
 
 
+def _raise_for_failure(response: httpx2.Response) -> None:
+    """Raise for a 5xx. It is no refusal: a gateway answers so for a write that went through."""
+    if response.status_code >= 500:
+        raise DavFailed(f"the server failed: {_status(response)}")
+
+
 def _status(response: httpx2.Response) -> str:
     return f"HTTP {response.status_code}"
 
 
-def _resource_name(uid: str) -> str:
+def _named(uid: str) -> str:
     if _SAFE_NAME.fullmatch(uid):
         return f"{uid}.ics"
     return f"{hashlib.sha256(uid.encode()).hexdigest()}.ics"

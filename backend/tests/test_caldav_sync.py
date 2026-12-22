@@ -19,9 +19,10 @@ from core.exceptions import SSRFError
 from core.vault import Vault
 from models.calendar import CalendarEvent
 from services.calendar import CalendarService, EventView
-from services.calendar.caldav import CalDavSync, RemoteCalendar, failure_reason
+from services.calendar.caldav import CalDavSync
 from services.calendar.dav import CHANGED, DavError, DavRefused, RemoteListing
 from services.calendar.ics import export_ics
+from services.calendar.remote import RemoteCalendar, failure_reason
 
 OWNER = "operator"
 REMOTE_URL = "https://dav.example.com/calendars/operator/personal/"
@@ -102,6 +103,14 @@ class FakeRemoteCalendar(RemoteCalendar):
         if self.failure is not None:
             raise self.failure
         self.stored = [obj for obj in self.stored if obj.url != href]
+
+    @override
+    async def move(self, href: str, etag: str | None, uid: str, collection: str) -> str | None:
+        return None
+
+    @override
+    def address_for(self, uid: str) -> str:
+        return f"{REMOTE_URL}{uid}.ics"
 
 
 class RefusingRemoteCalendar(FakeRemoteCalendar):
@@ -479,7 +488,7 @@ async def test_an_occurrence_of_a_series_changed_on_the_server_is_not_cancelled(
     service, remote, sync, event = await _synced_series()
     remote.stored[0].etag = "etag-2"
 
-    with pytest.raises(DavRefused, match="changed on the server; sync, then delete it again"):
+    with pytest.raises(DavRefused, match="changed on the server; sync, then try again"):
         _ = await sync.cancel_occurrence(OWNER, event.id, _nine(2))
     assert remote.replaced == []
     assert (await service.get_event(OWNER, event.id)).exdates == []
@@ -500,7 +509,7 @@ async def test_an_occurrence_the_server_does_not_have_is_not_cancelled_here():
     at = datetime(2026, 6, 1, 12, tzinfo=UTC)
     _ = await service.update_event(OWNER, event.id, starts_at=at, ends_at=at)
 
-    with pytest.raises(DavRefused, match="no occurrence at that time"):
+    with pytest.raises(DavRefused, match="changed only here"):
         _ = await sync.cancel_occurrence(OWNER, event.id, at.replace(day=2))
     assert remote.replaced == []
     assert (await service.get_event(OWNER, event.id)).exdates == []
@@ -600,7 +609,7 @@ async def test_a_calendar_linked_elsewhere_forgets_where_its_events_were():
 
     _ = await service.update_calendar(OWNER, calendar_id, caldav_url="https://new.example/cal/")
     moved = await service.get_event(OWNER, event.id)
-    assert (moved.remote_href, moved.remote_etag, moved.remote_exdates) == (None, None, None)
+    assert (moved.remote_href, moved.remote_etag, moved.remote_exdates) == ("", None, None)
 
     _ = await sync.sync(OWNER, calendar_id)
     linked = await service.get_event(OWNER, event.id)

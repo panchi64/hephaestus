@@ -1,5 +1,5 @@
-"""Which occurrences of a series stay cancelled when the series, or the server's copy of it,
-changes.
+"""Which occurrences of a series stay cancelled, and which is its last, when the series or the
+server's copy of it changes.
 
 An occurrence of the changed series is cancelled exactly when the old occurrence it stands for
 was. Which one it stands for:
@@ -16,15 +16,21 @@ A series that can repeat within a day is matched by its wall-clock times instead
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass
+from collections import deque
+from collections.abc import Callable, Iterator, Sequence, Set
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from functools import cached_property
 from itertools import islice, takewhile
 from zoneinfo import ZoneInfo
 
 from core.serde import as_utc
-from services.calendar.recurrence import cancelled_instants, parse_rule, parse_zone
+from services.calendar.recurrence import (
+    cancelled_instants,
+    canonical_rrule,
+    parse_rule,
+    parse_zone,
+)
 
 # How far into a series its occurrences are matched: 270 years of a daily one. It bounds a
 # rule that repeats every second.
@@ -64,15 +70,24 @@ class Series:
     @property
     def shape(self) -> dict[str, object]:
         """What two rules must agree on for their nth occurrences to match: `BYDAY=MO` and
-        `BYDAY=TU` do, `BYDAY=MO` and `BYDAY=TU,TH` don't."""
+        `BYDAY=TU` do, `BYDAY=MO` and `BYDAY=TU,TH` don't. A rule that names no day repeats
+        on its start's, so it has the shape of one that names that day."""
+        freq = self.parts.get("FREQ", "")
         counted = {
             name: value.count(",")
             for name, value in self.parts.items()
             if name not in ("FREQ", "INTERVAL", "COUNT", "UNTIL", "WKST")
         }
+        if not counted:
+            implied = {
+                "WEEKLY": ("BYDAY",),
+                "MONTHLY": ("BYMONTHDAY",),
+                "YEARLY": ("BYMONTH", "BYMONTHDAY"),
+            }
+            counted = dict.fromkeys(implied.get(freq, ()), 0)
         return {
             **counted,
-            "FREQ": self.parts.get("FREQ"),
+            "FREQ": freq,
             "INTERVAL": self.parts.get("INTERVAL", "1"),
         }
 
@@ -91,25 +106,81 @@ def carry_cancellations(exdates: Sequence[str], old: Series, new: Series) -> lis
     cancelled = cancelled_instants(exdates)
     if old == new or not cancelled:
         return list(exdates)
-    first_old, first_new = next(old.starts(), None), next(new.starts(), None)
-    if first_old is None or first_new is None:
-        return []
+    kept = sorted(_utc(start) for start in counterparts(cancelled, old, new).values())
+    return [moment.isoformat() for moment in dict.fromkeys(kept)]
 
-    last = max(cancelled)
+
+def counterparts(moments: Set[datetime], old: Series, new: Series) -> dict[datetime, datetime]:
+    """The occurrence of ``new`` that each occurrence of ``old`` stands for, by the module's
+    rule: from the old one's instant to the new one's start on its series' clock. A moment
+    with no occurrence in either series is left out."""
+    first_old, first_new = next(old.starts(), None), next(new.starts(), None)
+    if not moments or first_old is None or first_new is None:
+        return {}
+
+    last = max(moments)
     # A day past the last one, because a clock change can put starts slightly out of order.
     reached = takewhile(lambda start: _utc(start) - _DAY <= last, old.starts())
-    gone = {number: start for number, start in enumerate(reached) if _utc(start) in cancelled}
-    if not gone:
-        return []
+    found = {number: start for number, start in enumerate(reached) if _utc(start) in moments}
+    if not found:
+        return {}
 
     key = _date if old.once_a_day and new.once_a_day else _wall
     if _numbers_match(old, new, first_old, first_new, key):
-        kept = (s for number, s in enumerate(islice(new.starts(), max(gone) + 1)) if number in gone)
+        numbered = enumerate(islice(new.starts(), max(found) + 1))
+        return {_utc(found[number]): start for number, start in numbered if number in found}
+    keys = {key(start): _utc(start) for start in found.values()}
+    until = max(keys)
+    shared = takewhile(lambda start: key(start) <= until, new.starts())
+    return {keys[key(start)]: start for start in shared if key(start) in keys}
+
+
+def carry_until(old: Series, new: Series) -> str:
+    """The rule of ``new``, a series that ``old`` was moved to, ending on the occurrence that
+    stands for the last one of ``old``.
+
+    An ``UNTIL`` that still ends it there stays as it is. Otherwise it becomes that
+    occurrence's start in the form it had, or in the one RFC 5545 wants after a switch to or
+    from all-day.
+    """
+    until = old.parts.get("UNTIL")
+    if until is None or old == new:
+        return new.rrule
+    last = next(iter(deque(old.starts(), maxlen=1)), None)
+    if last is None:
+        return new.rrule
+    unended = ";".join(f"{name}={v}" for name, v in new.parts.items() if name != "UNTIL")
+    endless = replace(new, rrule=unended)
+    end = counterparts({_utc(last)}, old, endless).get(_utc(last))
+    if end is None:
+        return new.rrule
+
+    utc = f"{_utc(end):%Y%m%dT%H%M%SZ}"
+    midnight = end.replace(hour=0, minute=0, second=0, microsecond=0)
+    # On a timed series a date ends at its first moment, so the last occurrence is before it.
+    day = end if new.all_day or end == midnight else end + _DAY
+    if old.all_day != new.all_day:
+        forms = [f"{end:%Y%m%d}" if new.all_day else utc]
+    elif len(until) == len("20260101"):
+        forms = [until, f"{day:%Y%m%d}", utc]
+    elif until.endswith("Z"):
+        forms = [until, utc]
     else:
-        keys = {key(start) for start in gone.values()}
-        until = max(keys)
-        kept = (s for s in takewhile(lambda s: key(s) <= until, new.starts()) if key(s) in keys)
-    return [_utc(start).isoformat() for start in kept]
+        forms = [until, f"{end:%Y%m%dT%H%M%S}", utc]
+    for form in forms:
+        ended = replace(new, rrule=canonical_rrule(f"{endless.rrule};UNTIL={form}"))
+        if _ends_at(ended, end, endless):
+            return ended.rrule
+    return new.rrule
+
+
+def _ends_at(series: Series, end: datetime, endless: Series) -> bool:
+    """Whether ``series``, which is ``endless`` cut short, has its last occurrence at ``end``."""
+    following = next((start for start in endless.starts() if start > end), None)
+    reached = deque(takewhile(lambda start: start <= end, series.starts()), maxlen=1)
+    if not reached or reached[-1] != end:
+        return False
+    return following is None or not _has(series, _wall(following), _wall)
 
 
 def merge_server_cancellations(
