@@ -22,10 +22,11 @@ export function pct(value: number, digits = 0): string {
  *  for figures that are compared with each other. */
 export function compactCount(n: number, precise = false): string {
   const abs = Math.abs(n);
-  if (abs >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (abs >= 10_000 && !precise) return `${Math.round(n / 1000)}K`;
-  if (abs >= 1_000) return `${(n / 1000).toFixed(1)}K`;
-  return `${n}`;
+  if (abs < 1_000) return `${n}`;
+  // Each unit is picked by the rounded figure, so none prints as 1000 of the one below.
+  const thousands = (n / 1000).toFixed(!precise && abs >= 9_950 ? 0 : 1);
+  if (Math.abs(Number(thousands)) < 1000) return `${thousands}K`;
+  return `${(n / 1_000_000).toFixed(1)}M`;
 }
 
 /** A model's context window as its vendor names it (`128K`, `200K`, `1M`). */
@@ -42,7 +43,8 @@ export function contextWindow(tokens: number): string {
  *  one request usually costs less than a cent. */
 export function usd(value: number): string {
   const abs = Math.abs(value);
-  return `${value < 0 ? "−" : ""}$${abs.toFixed(abs >= 1 ? 2 : 3)}`;
+  const digits = Number(abs.toFixed(3)) >= 1 ? 2 : 3;
+  return `${value < 0 ? "−" : ""}$${abs.toFixed(digits)}`;
 }
 
 /** A count and its noun, agreeing: `1 source`, `4 sources`, `0 topics`. `many` for the
@@ -56,11 +58,12 @@ export function bytes(n: number): string {
   const units = ["B", "KB", "MB", "GB", "TB"];
   let v = n;
   let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
+  const shown = () => v.toFixed(i === 0 ? 0 : 1);
+  while (Number(shown()) >= 1024 && i < units.length - 1) {
     v /= 1024;
     i++;
   }
-  return `${v.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+  return `${shown()} ${units[i]}`;
 }
 
 /** Coordinate pair to full precision (diegetic detail). */

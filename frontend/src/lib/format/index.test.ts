@@ -1,5 +1,62 @@
 import { describe, expect, it } from "bun:test";
-import { contextWindow, plural, usd } from "./index";
+import {
+  bytes,
+  compactCount,
+  contextWindow,
+  duration,
+  plural,
+  usd,
+} from "./index";
+
+describe("unit boundaries", () => {
+  it.each([
+    [999.7, "999ms"],
+    [1000, "1.0s"],
+    [2900, "2.9s"],
+    [59_960, "59.9s"],
+    [60_000, "1m0s"],
+    [3_599_999, "59m59s"],
+    [3_600_000, "1h00m"],
+  ])("duration(%d) is %s", (ms, text) => {
+    expect(duration(ms)).toBe(text);
+  });
+
+  it.each([
+    [999, false, "999"],
+    [1000, false, "1.0K"],
+    [9949, false, "9.9K"],
+    [9999, false, "10K"],
+    [999_499, false, "999K"],
+    [999_500, false, "1.0M"],
+    [999_949, true, "999.9K"],
+    [999_960, true, "1.0M"],
+  ])("compactCount(%i, %p) is %s", (n, precise, text) => {
+    expect(compactCount(n, precise)).toBe(text);
+  });
+
+  it.each([
+    [1023, "1023 B"],
+    [1024, "1.0 KB"],
+    [1_048_524, "1023.9 KB"],
+    [1_048_575, "1.0 MB"],
+    [1_073_741_823, "1.0 GB"],
+  ])("bytes(%i) is %s", (n, text) => {
+    expect(bytes(n)).toBe(text);
+  });
+
+  it.each([
+    [999, "999"],
+    [1000, "1K"],
+    [1023, "1023"],
+    [1_023_999, "1M"],
+  ])("contextWindow(%i) is %s", (tokens, text) => {
+    expect(contextWindow(tokens)).toBe(text);
+  });
+
+  it("moves to cents when a sub-dollar amount rounds up to one", () => {
+    expect(usd(0.9996)).toBe("$1.00");
+  });
+});
 
 describe("contextWindow", () => {
   it.each([

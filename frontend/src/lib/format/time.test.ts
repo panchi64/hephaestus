@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
+  calendarDay,
   clockTime,
   clockTimeSeconds,
   compactAge,
+  date,
   dateTime,
   dayLabel,
+  localDay,
   longTimestamp,
   met,
   monthHeading,
@@ -72,6 +75,38 @@ describe("local time in Europe/Madrid", () => {
     expect(
       compactAge("2026-03-29T00:30:00Z", new Date("2026-03-29T01:30:00Z")),
     ).toBe("1h");
+  });
+});
+
+describe.each([
+  ["America/Puerto_Rico", 24],
+  ["Europe/Madrid", 25],
+  ["Pacific/Kiritimati", 25],
+])("calendar days in %s", (zone, localDayOfNoonUtc) => {
+  inZone(zone);
+  const now = new Date("2026-06-01T12:00:00Z");
+
+  it("reads a date-only string as that day", () => {
+    expect(shortDate("2026-12-25", now)).toBe("Dec 25");
+    expect(dateTime("2026-12-25")).toBe("Dec 25 2026, 12:00 AM");
+    expect(date("2026-12-25")).toBe("2026-12-25");
+    expect(calendarDay("2026-12-25")).toEqual(new Date(2026, 11, 25));
+  });
+
+  it("keeps a UTC-midnight day, with or without the Z", () => {
+    for (const iso of ["2026-12-25T00:00:00Z", "2026-12-25T00:00:00"])
+      expect(calendarDay(iso)).toEqual(new Date(2026, 11, 25));
+    expect(calendarDay("nope")).toBeNull();
+  });
+
+  it("puts an ordinary instant on its local day", () => {
+    // 12:00 UTC on the 24th is the 25th from UTC+12 on; 23:00 UTC reaches Madrid's 25th.
+    const iso =
+      zone === "Europe/Madrid"
+        ? "2026-12-24T23:00:00Z"
+        : "2026-12-24T12:00:00Z";
+    expect(localDay(iso)).toEqual(new Date(2026, 11, localDayOfNoonUtc));
+    expect(localDay("nope")).toBeNull();
   });
 });
 
@@ -190,8 +225,8 @@ describe("parseInstant", () => {
       expect(parseInstant(iso)).toBe(utc);
   });
 
-  it("leaves a date-only string alone", () => {
-    expect(parseInstant("2026-09-19")).toBe(Date.UTC(2026, 8, 19));
+  it("reads a date-only string as local midnight", () => {
+    expect(parseInstant("2026-09-19")).toBe(new Date(2026, 8, 19).getTime());
   });
 
   it("hands back NaN for junk", () => {

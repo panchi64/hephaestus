@@ -1,15 +1,18 @@
 // Instants and durations. Everything the operator reads is local time on a 12-hour clock.
 
 const ZONED = /([Zz]|[+-]\d{2}:?\d{2})$/;
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const MINUTE_MS = 60_000;
 
 export type Instant = string | Date;
 
-/** An ISO-8601 instant from the backend as epoch milliseconds, `NaN` if unparseable. */
+/** An ISO-8601 instant from the backend as epoch milliseconds, `NaN` if unparseable. A
+ *  date-only string is local midnight of that day. */
 export function parseInstant(iso: string): number {
   if (!iso) return NaN;
+  // `Date.parse` alone reads a date-only string as UTC, the day before west of Greenwich.
+  if (DATE_ONLY.test(iso)) return Date.parse(`${iso}T00:00:00`);
   // The backend stores UTC but can omit the `Z`, which `Date.parse` reads as local time.
-  // A date-only string is already UTC by the spec.
   const needsZone = iso.includes("T") && !ZONED.test(iso);
   return Date.parse(needsZone ? `${iso}Z` : iso);
 }
@@ -24,6 +27,20 @@ const raw = (at: Instant): string => (typeof at === "string" ? at : "");
 
 const two = (n: number): string => n.toString().padStart(2, "0");
 
+/** Local midnight of the day an instant falls on, comparable by `getTime()`. */
+export function localDay(at: Instant): Date | null {
+  const d = toDate(at);
+  return d && new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
+/** Local midnight of the day named by a UTC-midnight instant, such as an all-day event's
+ *  start or exclusive end, so the day doesn't shift with the zone. */
+export function calendarDay(iso: string): Date | null {
+  const d = toDate(iso);
+  if (!d || DATE_ONLY.test(iso)) return d;
+  return new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+}
+
 /** A fixed-width, always three-field elapsed clock (`04:21:07`, `132:00:09`). Hours never
  *  wrap into days, and a negative input reads as zero. */
 export function met(ms: number): string {
@@ -33,11 +50,12 @@ export function met(ms: number): string {
   return `${two(hours)}:${two(minutes)}:${two(total % 60)}`;
 }
 
-/** A duration at its coarsest useful unit, two at most (`840ms`, `20.5s`, `39m44s`, `2h13m`). */
+/** A duration at its coarsest useful unit, two at most, rounded down (`840ms`, `20.5s`,
+ *  `39m44s`, `2h13m`). */
 export function duration(ms: number): string {
-  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (ms < 1000) return `${Math.floor(ms)}ms`;
   const totalSeconds = ms / 1000;
-  if (totalSeconds < 60) return `${totalSeconds.toFixed(1)}s`;
+  if (totalSeconds < 60) return `${(Math.floor(ms / 100) / 10).toFixed(1)}s`;
   const minutes = Math.floor(totalSeconds / 60);
   if (minutes < 60) return `${minutes}m${Math.floor(totalSeconds % 60)}s`;
   return `${Math.floor(minutes / 60)}h${two(minutes % 60)}m`;
@@ -64,7 +82,7 @@ export function timestamp(iso: string): string {
  */
 export function date(iso: string): string {
   const d = toDate(iso);
-  if (!d) return iso;
+  if (!d || DATE_ONLY.test(iso)) return iso;
   return `${d.getUTCFullYear()}-${two(d.getUTCMonth() + 1)}-${two(d.getUTCDate())}`;
 }
 
@@ -155,7 +173,7 @@ export function monthHeading(at: Date, now: Date): string {
     : `${month} ${at.getFullYear()}`;
 }
 
-/** The local calendar day an instant falls on, as a sortable key; `null` when it does
+/** The local calendar day an instant falls on, as an equality key; `null` when it does
  *  not parse. */
 export function localDayKey(iso: string): string | null {
   const d = toDate(iso);
