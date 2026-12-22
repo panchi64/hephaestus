@@ -31,6 +31,7 @@ from services.conversations import ConversationStore
 from services.conversations.teardown import ConversationTeardown
 from services.corpus import CorpusIndex
 from services.exits import Reach
+from services.leftovers import erase_once
 from services.library import LibraryFolders
 from services.notifications import NotificationService
 from services.plugins.contributions.background import Background
@@ -45,6 +46,8 @@ from .services import RoutineStore, ScheduleNaturalLanguage
 from .services.builtin import add_builtin_routines
 from .services.corpus import SOURCE_KIND, SURFACE_ID, routine_runs_adapter
 from .services.files import RoutineDrafts, routine_library
+from .services.leftovers import DONE_KEY as CLEANED_KEY
+from .services.leftovers import erase_run_summaries
 from .tools import routines_toolset
 
 logger = logging.getLogger(__name__)
@@ -61,6 +64,14 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     runs = services.get(RunRegistry)
     notifications = services.get(NotificationService)
     routines = RoutineStore(ctx.engine, ctx.vault, services.get(AgentCatalog))
+    if ctx.vault.is_unlocked:
+        await erase_once(
+            ctx.engine,
+            services.get(SettingsStore),
+            OPERATOR_ID,
+            CLEANED_KEY,
+            (("routine run summaries", erase_run_summaries),),
+        )
     folders = LibraryFolders(ctx.settings.library_dir, ctx.settings.drafts_dir)
     library = routine_library(folders.routines, routines)
     if ctx.settings.builtin_routines:
