@@ -59,8 +59,8 @@ class Subagent(BaseModel):
     callsign: str
     agent_class: str
     task: str
-    #: ``running`` | ``blocked`` | ``done`` | ``failed`` | ``cancelled`` | ``stopped`` (ended
-    #: at a time or turn limit). The first two are live; blocked waits on the operator.
+    #: ``queued`` | ``running`` | ``blocked`` | ``done`` | ``failed`` | ``cancelled`` |
+    #: ``stopped`` (a limit or a restart). The first three are live; queued waits for a slot.
     status: str
     #: Its report once filed; while it runs, its latest answer (a current best, not a
     #: report). This is the prose: the machine-readable block is served as `findings`,

@@ -132,7 +132,7 @@ async def _settled_child(ctx: RunContext[RunDeps], name: str) -> ChildWorktree:
                 + "settle it with agents_stop and merge then"
             ],
         )
-    if view.status == "running":
+    if view.status in {"queued", "running"}:
         raise refused(
             f"`{child.handle}` is still working in its worktree",
             hints=["wait for its report, or stop it with agents_stop first"],

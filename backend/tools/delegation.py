@@ -20,6 +20,7 @@ from pydantic_ai.toolsets import ToolsetTool, WrapperToolset
 
 from core.config import get_settings
 from core.diagnostics import render_tool_error, suggest
+from core.text import elide_middle
 from core.workspace_envelope import neutralized_tags
 from services.agent_models import AgentModels, ChoosableModel
 from services.agents import (
@@ -76,14 +77,19 @@ for a model the operator meant for such work: unset, it runs on its default. An 
 operator pinned to a model always runs on that one.
 """
 
-#: What a live agent's row says, so neither a spawn nor a listing reads as something to poll.
-#: ``blocked`` covers both a blocked report and a turn parked on the operator's approval,
-#: which the view does not tell apart.
-_LIVE_DETAIL = {
-    "running": "Running on its own; its report will reach you.",
+#: What a row says about its status, so neither a spawn nor a listing reads as something to
+#: poll. ``running`` also covers an agent waiting on agents of its own, and ``blocked`` both a
+#: blocked report and an approval park: the view tells neither pair apart.
+_STATUS_DETAIL = {
+    "queued": "Waiting for a free slot; it starts on its own, and its report will reach you.",
+    "running": "At work on its task; its report will reach you.",
     "blocked": "Waiting on an answer: yours to its question, sent with `agents_message`, or "
     + "the operator's to an approval; its next report will reach you.",
+    "stopped": "Stopped before finishing, so its work is partial; `agents_message` continues it.",
 }
+
+#: How much of a report that a later one replaced is read back.
+_EARLIER_REPORT_CHARS = 2_000
 
 #: The models sentence when nothing is offered, the static catalog's wording too.
 _NO_MODELS = "Only the default is available."
@@ -145,6 +151,9 @@ def add_delegation_tools(toolset: FunctionToolset[RunDeps]) -> None:
             )
         except SubagentUnavailableError as exc:
             raise delegation_failure(exc) from exc
+        view = await launcher.read(
+            ctx.deps.owner_id, ctx.deps.conversation_id or "", started.handle
+        )
         renamed = (
             ""
             if started.handle == name
@@ -155,7 +164,7 @@ def add_delegation_tools(toolset: FunctionToolset[RunDeps]) -> None:
             "callsign": started.callsign,
             "class": class_display(started.agent_class),
             "agent_name": started.name,
-            "detail": _LIVE_DETAIL["running"] + renamed,
+            "detail": _STATUS_DETAIL["queued" if view.status == "queued" else "running"] + renamed,
         }
 
     spawn.__doc__ = spawn_description(delegable(builtin_roster()), _NO_MODELS)
@@ -200,9 +209,9 @@ def add_delegation_tools(toolset: FunctionToolset[RunDeps]) -> None:
         ctx: RunContext[RunDeps], name: str | None = None, start: int = 0
     ) -> dict[str, object]:
         """Lists the agents in this conversation's tree with their status, or, with `name`,
-        one agent's status and full report, or its latest answer while it works. Reports
-        arrive on their own; use this when the operator asks about an agent or you need a
-        report again.
+        one agent's status and full report, or its latest answer while it works, plus any
+        earlier reports that one replaced. Reports arrive on their own; use this when the
+        operator asks about an agent or you need a report again.
 
         Args:
             name: An agent's handle or callsign, for its report.
@@ -217,6 +226,7 @@ def add_delegation_tools(toolset: FunctionToolset[RunDeps]) -> None:
                 raise delegation_failure(exc) from exc
             return {
                 **_paged(_read_out(view), start),
+                **(_earlier(view) if start <= 0 else {}),
                 **(await worktree_paths(ctx)).get(view.handle, {}),
             }
         views = await launcher.tree(ctx.deps.owner_id, conversation_id)
@@ -340,8 +350,20 @@ def _page_end(report: str, start: int, page: int) -> int:
 
 
 def _live(view: SubagentView) -> dict[str, object]:
-    detail = _LIVE_DETAIL.get(view.status)
+    detail = _STATUS_DETAIL.get(view.status)
     return {} if detail is None else {"detail": detail}
+
+
+def _earlier(view: SubagentView) -> dict[str, object]:
+    """The reports the current one replaced, newest first and shortened."""
+    if not view.earlier_reports:
+        return {}
+    return {
+        "earlier_reports": [
+            report_envelope(elide_middle(report, _EARLIER_REPORT_CHARS))
+            for report in view.earlier_reports
+        ]
+    }
 
 
 def _read_out(view: SubagentView) -> dict[str, object]:

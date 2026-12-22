@@ -22,8 +22,6 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import override
 
-from pydantic_ai import RunContext
-
 from agent.recompose import ParkedFacts, Recomposed, register_recompose
 from core.exceptions import InvalidInputError, NotFoundError
 from harness.manifest import HarnessContext
@@ -42,7 +40,13 @@ from services.agents import (
     normalize_agent_name,
 )
 from services.agents.definition import WorkspacePolicy
-from services.agents.thread import as_thread, may_delegate, resolve_thread_agent, thread_choice
+from services.agents.thread import (
+    as_thread,
+    may_delegate,
+    resolve_thread_agent,
+    spawned_brief,
+    thread_choice,
+)
 from services.conversations import ConversationBinding, ConversationStore, ModelChoice
 from services.permissions import DEFAULT_PERMISSION, permission_level, stricter_permission
 from services.projects import ProjectStore, WorktreeManager
@@ -54,7 +58,6 @@ from services.settings_store import (
     get_subagent_limit,
 )
 from services.subagent_store import LIVE_STATUSES, SubagentStore
-from services.subagents.briefing import brief_for
 from services.subagents.callsigns import (
     allocate,
     fold,
@@ -77,7 +80,6 @@ from services.subagents.launcher import (
 )
 from services.subagents.models import spawn_model
 from services.workspace import DELEGATION_SEP, split_workspace_key
-from tools import InstructionProvider, RunDeps
 
 from ._subagent_stop import SubagentStopper
 from ._subagent_wake import OPERATOR_STOPPED, RESPAWN_HINT, SubagentWake
@@ -304,7 +306,7 @@ class ConversationSubagents(SubagentLauncher):
             models=models,
             instruction_providers=(
                 *self._ctx.instruction_providers,
-                _briefing(brief_for(agent.instructions, policy, agent.agent_class)),
+                spawned_brief(agent, policy),
             ),
             disabled_tools=disabled,
             binding=binding,
@@ -623,7 +625,7 @@ class ConversationSubagents(SubagentLauncher):
     async def read(self, owner_id: str, conversation_id: str, handle: str) -> SubagentView:
         position = await self._position(owner_id, conversation_id)
         view = self._live_view(await self._resolve(owner_id, position.root, handle))
-        if view.summary is None and view.status in {"running", "blocked"}:
+        if view.summary is None and view.status in {"queued", "running", "blocked"}:
             view = replace(view, latest_answer=await self._latest_answer(view.conversation_id))
         return view
 
@@ -753,9 +755,16 @@ class ConversationSubagents(SubagentLauncher):
         if run is None or run.is_terminal:
             return self._records.view(row)
         metrics = run.metrics
+        match run.status:
+            case RunStatus.awaiting_input:
+                status = "blocked"
+            case RunStatus.queued:
+                status = "queued"
+            case _:
+                status = "running"
         return self._records.view(
             row,
-            status="blocked" if run.status is RunStatus.awaiting_input else "running",
+            status=status,
             context_used=getattr(metrics, "context_used", None) if metrics else None,
             context_window=run.context_window,
         )
@@ -789,16 +798,6 @@ def _workspace_key(base: str, policy: WorkspacePolicy, delegation_id: str) -> st
     if policy == "shared":
         return base
     return f"{split_workspace_key(base)[0]}{DELEGATION_SEP}{delegation_id}"
-
-
-def _briefing(text: str) -> InstructionProvider:
-    """The agent's brief as a dynamic instruction, rebuilt every turn, so nothing it later
-    reads can rewrite the terms it works under."""
-
-    async def provider(_ctx: RunContext[RunDeps]) -> str:
-        return text
-
-    return provider
 
 
 def _title_for(callsign: str, handle: str, task: str) -> str:

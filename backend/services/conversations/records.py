@@ -58,6 +58,9 @@ class ConversationBinding:
     workspace_key: str = ""
     #: Whether another agent spawned this thread, which then owes that agent a report.
     spawned: bool = False
+    #: Whether a spawned thread works in its parent's own workspace. The key can't say: a
+    #: parent in a worktree of its own shares a key that names a delegation.
+    shares_workspace: bool = False
     #: The model fixed for the thread at launch; None for a thread its agent and the
     #: ``main`` role decide.
     model_choice: ModelChoice | None = None

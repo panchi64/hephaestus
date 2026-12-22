@@ -14,7 +14,7 @@ from pathlib import Path
 
 from core.exceptions import NotFoundError
 from services.agents.catalog import AgentCatalog, lower_of
-from services.agents.definition import DEFAULT_AGENT, AgentDefinition
+from services.agents.definition import DEFAULT_AGENT, AgentDefinition, WorkspacePolicy
 from services.conversations import ConversationBinding, ModelChoice
 from services.permissions import permission_level, stricter_permission
 from services.projects import ProjectStore, WorktreeManager
@@ -90,9 +90,23 @@ def _instructions(
     """The agent's brief. A spawned thread gets the whole standing brief its first turn had,
     on every later turn too, since nothing about being a sub-agent wears off."""
     if binding.spawned:
-        text = brief_for(agent.instructions, policy_of(binding.workspace_key), agent.agent_class)
-        return (_brief(text),)
+        policy = policy_of(binding.workspace_key, shared=binding.shares_workspace)
+        return (spawned_brief(agent, policy),)
     return (_brief(agent.instructions),) if agent.instructions else ()
+
+
+def spawned_brief(agent: AgentDefinition, policy: WorkspacePolicy) -> InstructionProvider:
+    """A spawned agent's standing brief, the same on its launch turn and every later one."""
+    ceiling = agent.permission_ceiling
+    return _brief(
+        brief_for(
+            agent.instructions,
+            policy,
+            agent.agent_class,
+            read_only=ceiling is not None and permission_level(ceiling) == "plan",
+            delegates=agent.can_delegate,
+        )
+    )
 
 
 def may_delegate(agent: AgentDefinition, depth: int, limit: int) -> bool:

@@ -74,7 +74,13 @@ def render(target: str) -> str:
         return join(SYSTEM_PROMPT, INSTRUCTIONS, level)
     if kind == "subagent":
         agent = builtin_roster()[argument]
-        brief = brief_for(agent.instructions, agent.workspace, agent.agent_class)
+        brief = brief_for(
+            agent.instructions,
+            agent.workspace,
+            agent.agent_class,
+            read_only=agent.permission_ceiling == "plan",
+            delegates=agent.can_delegate,
+        )
         return join(SPAWNED_SYSTEM_PROMPT, SPAWNED_INSTRUCTIONS, brief)
     module, _, name = target.partition(".")
     if module not in _PROMPT_MODULES:
@@ -108,7 +114,7 @@ _EXTRA_STRINGS: Mapping[str, tuple[str, ...]] = {
         "RESTORED_NOTE",
     ),
     "runs.inbox": ("STOP_NOTICE",),
-    "services.subagents.briefing": ("_CONTRACT",),
+    "services.subagents.briefing": ("_CONTRACT", "_DELEGATES"),
     "core.workspace_envelope": ("OPENER",),
     "services.subagents.report": ("_REPORT_ABOUT", "FINDINGS_INSTRUCTION"),
     "harness.manifests._subagent_wake": (
@@ -274,6 +280,10 @@ def corpus() -> list[Source]:
     sources += [Source(f"class.{name}", spec.lore) for name, spec in CLASSES.items()]
     sources += [
         Source(f"workspace.{policy}", workspace_note(policy))
+        for policy in cast(tuple[WorkspacePolicy, ...], get_args(WorkspacePolicy))
+    ]
+    sources += [
+        Source(f"workspace.read_only.{policy}", workspace_note(policy, read_only=True))
         for policy in cast(tuple[WorkspacePolicy, ...], get_args(WorkspacePolicy))
     ]
     sources += [

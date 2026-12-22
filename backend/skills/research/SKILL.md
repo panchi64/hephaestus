@@ -73,7 +73,7 @@ Constraints:
 
 ## 4. Take stock
 
-A researcher's report waking you means you are past asking and planning, so pick up here. Call `agents_list` first. If any researcher is still working, end your turn with nothing written, since its report will wake you when it lands.
+A researcher's report waking you means you are past asking and planning, so pick up here. The last line of the newest report names the agents still working. If it names a researcher, end your turn with nothing written, since its report will wake you when it lands.
 
 Once every researcher has reported, check for gaps that would leave the answer incomplete. You may run **one** more round of researchers to close them, and only for gaps that serious, because every round delays the report. Submit that round's topics through plan mode like the first, so the operator approves the extra reading too. After that round, go to step 5 whatever comes back.
 
