@@ -1,6 +1,6 @@
 import { createMemo, createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Icon, Menu, Tooltip, toast } from "~/ui";
+import { Icon, Menu, Tooltip, errorText, toast } from "~/ui";
 import {
   activeProjectId,
   isUnscoped,
@@ -16,12 +16,8 @@ const NONE = "__none__";
 const MANAGE = "__manage__";
 
 /** The project scope, as a dim filter at the right end of the rail's list heading
- *  (`RECENTS · 24   All projects ▾`). It is mounted on every route with the rail, so
- *  the scope is readable and changeable from every surface it affects.
- *
- *  It renders nothing until the operator has at least one project. A control that
- *  scopes nothing is just a row of vertical space explaining a feature they haven't
- *  used, and the app before projects is exactly the app with none. */
+ *  (`RECENTS · 24   All projects ▾`). It draws nothing until there is a project to
+ *  scope by. */
 export function ProjectSwitcher(): JSX.Element {
   const settings = useSettingsRoute();
 
@@ -35,14 +31,9 @@ export function ProjectSwitcher(): JSX.Element {
     ];
   });
 
-  /** The option the operator just picked, while its activation is still in the air.
-   *
-   *  The control is otherwise driven entirely by `activeProjectId()`, which only
-   *  moves once the backend has answered — so the switcher spent the whole round trip
-   *  showing the project the operator had just left, which reads as a click that
-   *  didn't take and invites the second pick that caused the race underneath. Holding
-   *  the pick here lets the trigger say what they chose immediately; the store stays
-   *  the authority on what is actually active. */
+  /** The option just picked, while its activation is in the air. The store moves only once
+   *  the backend has answered, and showing the old project until then reads as a click
+   *  that didn't take. */
   const [picking, setPicking] = createSignal<string | null>(null);
 
   const value = (): string =>
@@ -50,33 +41,26 @@ export function ProjectSwitcher(): JSX.Element {
 
   const onChange = (next: string): void => {
     if (next === MANAGE) {
-      // Projects is a section of the settings dialog now, not a page. The
-      // `/projects` route still forwards there, but going through it would push a
-      // navigation the operator never asked for — this opens the dialog where
-      // they stand.
       settings.show("projects");
       return;
     }
     if (next === ALL) {
-      // Client-side and instant, so it owns the trigger immediately — including over
-      // an activation still in the air, whose answer `adopt` will honour as unscoped
-      // when it lands.
+      // Client-side and instant, so it takes the trigger even from an activation still
+      // in the air.
       setPicking(null);
       setUnscoped(true);
       return;
     }
+    const wasAll = isUnscoped();
     setUnscoped(false);
     setPicking(next);
     void setActiveProject(next === NONE ? null : next)
       .catch((err: unknown) => {
-        toast.error(
-          err instanceof Error ? err.message : "Could not switch project",
-        );
+        if (wasAll) setUnscoped(true);
+        toast.error(`Couldn't switch project: ${errorText(err)}`);
       })
       .finally(() => {
-        // Only the pick still on screen clears the pending state. An earlier
-        // activation settling after a later one would otherwise drop the switcher
-        // back to the backend's echo mid-flight — the same flicker, one step later.
+        // An earlier activation settling late must not clear a later pick.
         if (picking() === next) setPicking(null);
       });
   };
@@ -85,12 +69,8 @@ export function ProjectSwitcher(): JSX.Element {
     options().find((o) => o.value === value())?.label ?? "All projects";
   const label = () => (picking() ? `${current()} · switching…` : current());
 
-  // A dim trigger at the right end of the list's heading, not a field of its own:
-  // the scope is a quiet qualifier on the list, and a full select above the threads
-  // spent a row on it. At the rail's narrowest it is a funnel, its name in the
-  // tooltip. The control stays live throughout a switch — a second pick supersedes
-  // the first cleanly, and a switcher disabled on a hung request would be dead with
-  // no way back.
+  // Live throughout a switch: a second pick supersedes the first, and a switcher disabled
+  // on a hung request would be dead with no way back.
   return (
     <Show when={(projectsListing()?.projects ?? []).length > 0}>
       <Tooltip label={`Project filter: ${label()}`} side="bottom" delay={600}>

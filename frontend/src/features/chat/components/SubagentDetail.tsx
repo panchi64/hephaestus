@@ -13,7 +13,7 @@ import { allowDomain } from "../data/egress";
 import { createStickToBottom } from "../stickToBottom";
 import { asksOperator, fullness, stateSpec } from "../subagentRoster";
 import { useSubagentTranscript } from "../subagentTranscript";
-import { taskSummary } from "../taskItems";
+import { taskSummary, tasksAt } from "../taskItems";
 import { AgentAsk } from "./AgentAskDock";
 import { InboxRows } from "./InboxRows";
 import { SubagentChanges, SubagentReports } from "./SubagentSections";
@@ -189,7 +189,7 @@ export function SubagentDetail(props: {
       </Show>
       <Show when={shown() === "tasks"}>
         <Scroll>
-          <TaskRows items={() => agent().tasks} all />
+          <TaskRows items={() => tasksAt(agent().tasks, isLive(agent()))} all />
         </Scroll>
       </Show>
       <Show when={shown() === "report"}>

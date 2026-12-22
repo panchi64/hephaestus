@@ -40,7 +40,7 @@ export function PlanSurface(props: {
           <EmptyState
             icon="route"
             message="No plan yet"
-            hint={`In plan mode, the plan ${props.speaker} proposes lands here for you to read before approving.`}
+            hint={`At the Plan only level, the plan ${props.speaker} proposes appears here for you to read before approving.`}
           />
         }
       >
@@ -55,7 +55,7 @@ export function PlanSurface(props: {
                   turn and silence over it reads as something having gone wrong. */}
               <Show when={plan.status === "revising"}>
                 <Text variant="micro" tone="dim">
-                  The agent is writing the next draft — it will be put to you
+                  {props.speaker} is writing the next draft. You will be asked
                   again when it is ready.
                 </Text>
               </Show>

@@ -1,4 +1,4 @@
-import type { PutBackResult, TurnChanges } from "./data/putBack";
+import type { PutBackResult, TurnChanges, TurnFile } from "./data/putBack";
 import type { RewindRow } from "./rewindRestore";
 
 /** A turn's changes as the confirmation lists them: what putting back does to each file. */
@@ -14,6 +14,17 @@ export function putBackRows(changes: TurnChanges): RewindRow[] {
       },
     })),
   );
+}
+
+/** What putting one file back does to it, for the confirmation. */
+export function putBackDetail(status: TurnFile["status"]): string {
+  const effect = {
+    added: "This thread created it, so putting it back deletes it.",
+    modified:
+      "What it holds now is overwritten with how it was before this thread changed it.",
+    deleted: "This thread deleted it, so putting it back creates it again.",
+  }[status];
+  return `${effect} If it changed again since, it is left as it is.`;
 }
 
 export function putBackSummary(result: PutBackResult): string {

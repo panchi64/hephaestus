@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Composer, toast } from "~/ui";
+import { Composer, errorText, toast } from "~/ui";
 import {
   overviewBand,
   refreshOverview,
@@ -17,7 +17,14 @@ import { dayPartOf, pickGreeting } from "../greetings";
 import { HomePlate } from "../components/HomePlate";
 import { ActivityLedger } from "../components/ActivityLedger";
 import { SystemFooter } from "../components/SystemFooter";
-import { newThread, openThread, useChatSessions } from "~/features/chat/data";
+import {
+  newThread,
+  openThread,
+  refreshSessions,
+  useChatSessions,
+  useChatSessionsError,
+  useChatSessionsFailed,
+} from "~/features/chat/data";
 import {
   effectiveContextWindow,
   sendBlockedReason,
@@ -32,6 +39,7 @@ import {
   type PermissionLevel,
 } from "~/features/chat/model";
 import { stagedProjectId } from "~/lib/stores/stagedProject";
+import { weekdayDate } from "~/lib/format";
 import { createSettled } from "~/lib/settled";
 import { readLS, writeLS } from "~/lib/storage";
 import { useNow } from "~/lib/useNow";
@@ -40,20 +48,15 @@ const ACTIVITY_LIMIT = 8;
 
 const GREETING_KEY = "heph.home.greeting";
 
-const DATE_FORMAT = new Intl.DateTimeFormat("en-GB", {
-  weekday: "short",
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-});
-
 /** The launchpad. */
 export function DashboardScreen(): JSX.Element {
   const overview = useOverview();
   const settledOverview = createSettled(overview);
   const settledRuns = createSettled(useActiveRuns());
   const sessions = useChatSessions();
-  // Files attached on the launchpad ride into the conversation's first turn.
+  const sessionsFailed = useChatSessionsFailed();
+  const sessionsError = useChatSessionsError();
+  // Files attached on the launchpad ride into the thread's first turn.
   const attachments = createComposerAttachments();
 
   // A minute is fine enough for the date, the time of day and the failure window, and
@@ -66,9 +69,7 @@ export function DashboardScreen(): JSX.Element {
     return pickGreeting(new Date(), readLS(GREETING_KEY));
   });
   createEffect(greeting, (g) => writeLS(GREETING_KEY, g));
-  const today = createMemo(() =>
-    DATE_FORMAT.format(new Date(now())).replaceAll(",", ""),
-  );
+  const today = createMemo(() => weekdayDate(new Date(now())));
 
   // Settled copies: the plate, digest and ledger sit outside the footer's boundary
   // and must not wait on the polled reads.
@@ -84,10 +85,12 @@ export function DashboardScreen(): JSX.Element {
   );
 
   const digest = () =>
-    homeDigest({
-      ...activity().counts,
-      critical: lit().filter((c) => c.critical),
-    });
+    sessions()
+      ? homeDigest({
+          ...activity().counts,
+          critical: lit().filter((c) => c.critical),
+        })
+      : undefined;
 
   const plateStatus = () => {
     const s = overallStatus(caps());
@@ -186,6 +189,12 @@ export function DashboardScreen(): JSX.Element {
         <ActivityLedger
           activity={activity()}
           loading={sessions() === undefined}
+          failure={
+            sessions() === undefined && sessionsFailed()
+              ? { hint: errorText(sessionsError()) }
+              : undefined
+          }
+          onRetry={refreshSessions}
           onOpen={openThread}
         />
       </div>

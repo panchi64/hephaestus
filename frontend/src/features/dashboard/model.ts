@@ -1,8 +1,6 @@
-/** The dashboard (home) data contract. Every type here mirrors a real backend
- *  shape — the home page is a launchpad into chat plus a faithful readout of
- *  what the backend actually knows (`GET /overview`, `GET /runs`). It invents
- *  nothing: telemetry/services that don't exist yet simply aren't represented. */
+/** Home's data contract. Every type mirrors a backend shape (`GET /overview`, `GET /runs`). */
 
+import type { ChatActivity } from "~/lib/runState";
 import type { ActionTone } from "~/ui";
 
 /** A single labelled telemetry cell in the system strip. */
@@ -37,25 +35,15 @@ export interface Overview {
   capabilities: CapabilityHealth[];
 }
 
-/** A run still in flight (not yet terminal) — the IN FLIGHT panel's unit. */
+/** A run still in flight. */
 export interface ActiveRun {
   id: string;
-  /** Display tag: CHAT / AGENT. */
-  kind: string;
-  /** Human one-liner for the row. */
   label: string;
-  status: "running" | "queued" | "awaiting_input";
-  /** Compact status readout, e.g. RUNNING / QUEUED; empty while parked on the operator,
-   *  where `awaitingKind` names the wait. */
-  detail: string;
+  status: ChatActivity;
   awaitingKind?: ActionTone;
-  /** When the run actually began, ISO-8601 — the run clock's input. Absent while
-   *  the run is still queued, which is a different fact from "started just now". */
+  /** When the run actually began, ISO-8601. Absent while it is queued, which is a
+   *  different fact from "started just now". */
   startedAt?: string;
-  /** When it finished, ISO-8601. Stops the clock: a run clock still counting after
-   *  the run ended reports the age of a record as though it were work in progress. */
-  endedAt?: string;
-  /** The conversation this run belongs to, when it's chat-linked — the row is
-   *  clickable straight through to it. Absent for a stateless run. */
+  /** Absent for a run with no thread. */
   conversationId?: string;
 }

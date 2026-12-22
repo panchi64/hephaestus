@@ -1,6 +1,7 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Chip, confirmThen, Icon } from "~/ui";
+import { couldnt } from "../couldnt";
 import { fetchGrants, revokeGrant } from "../data";
 import { createSettled } from "~/lib/settled";
 import { StatRow } from "./StatRow";
@@ -61,16 +62,14 @@ export function ConversationGrants(props: {
     void confirmThen({
       title: `Stop auto-approving ${name}?`,
       detail:
-        "The agent will pause and ask for approval the next time it calls this tool in this conversation.",
-      confirmLabel: "Revoke",
-      cancelLabel: "Cancel",
-      tone: "alert",
+        "You will be asked again the next time this thread calls this tool.",
+      confirmLabel: "Stop auto-approving",
       run: async () => {
         await revokeGrant(id, grant.toolName);
         setTick((n) => n + 1);
       },
-      success: `Stopped auto-approving ${name}.`,
-      failure: "Unable to revoke the grant.",
+      success: `Stopped auto-approving ${name}`,
+      failure: (err) => couldnt(`stop auto-approving ${name}`, err),
     });
   }
 
@@ -79,7 +78,7 @@ export function ConversationGrants(props: {
       <StatRow
         label="Auto-approved"
         value={items().length}
-        hint="Tools and commands you allowed to run without asking again in this conversation. Click one to stop auto-approving it."
+        hint="Tools and commands you allowed to run without asking again in this thread. Click one to stop auto-approving it."
       >
         <div class="flex flex-wrap gap-2">
           <For each={items()}>

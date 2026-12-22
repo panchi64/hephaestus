@@ -16,7 +16,6 @@ import {
   withPrivateAccess,
 } from "~/features/private";
 import { api } from "~/lib/api";
-import { createSettled, type Settled } from "~/lib/settled";
 import type { TaskItem } from "~/lib/stream";
 import {
   permissionLevel,
@@ -36,10 +35,12 @@ import type {
   ConversationSummaryDTO,
 } from "./wire";
 
+/** A thread as the backend has it. */
+export const readConversation = (id: string): Promise<ConversationDetailDTO> =>
+  api.get<ConversationDetailDTO>(`/conversations/${id}`);
+
 async function fetchSession(id: string): Promise<ChatSession> {
-  const dto = await withPrivateAccess(() =>
-    api.get<ConversationDetailDTO>(`/conversations/${id}`),
-  );
+  const dto = await withPrivateAccess(() => readConversation(id));
   return {
     id: dto.id,
     title: deriveTitle(dto),
@@ -71,15 +72,6 @@ export function useChatSession(
     revision();
     return value === null ? undefined : fetchSession(value);
   });
-}
-
-/** The session for the stream that mirrors it into the transcript; never waits, and keeps
- *  the previous thread's value until the next one lands. */
-export function useChatSessionSettled(
-  id: Accessor<string | null>,
-  revision: Accessor<unknown> = () => null,
-): Settled<ChatSession | undefined> {
-  return createSettled(useChatSession(id, revision));
 }
 
 export async function renameConversation(
@@ -198,7 +190,7 @@ export async function isRefusedByLock(
  *  is served for a private thread too while another window has the area open. */
 export async function fetchIsPrivate(id: string): Promise<boolean | undefined> {
   try {
-    const dto = await api.get<ConversationDetailDTO>(`/conversations/${id}`);
+    const dto = await readConversation(id);
     return dto.private ?? false;
   } catch (err) {
     return isPrivateLocked(err) || undefined;

@@ -4,6 +4,12 @@
  * them (`segments`), which is the order they streamed in.
  */
 
+import {
+  answeredText,
+  askedInFull,
+  askedLine,
+  isAskTool,
+} from "../askedQuestions";
 import { asCompactionReason } from "../compactionReason";
 import {
   NARRATION_ARG,
@@ -76,11 +82,12 @@ export function startedTool(
       : Object.fromEntries(
           Object.entries(args).filter(([k]) => k !== scriptKey),
         );
+  const asks = isAskTool(name);
   return {
     id,
     name,
-    args: formatArgs(shown),
-    detail: describeToolArgs(name, args),
+    args: asks ? askedInFull(args) : formatArgs(shown),
+    detail: asks ? askedLine(args) : describeToolArgs(name, args),
     narration: toolNarration(args),
     script,
     status: "running",
@@ -110,18 +117,34 @@ export function toContentParts(
   }));
 }
 
+/** What a call came back with, for a live `tool.completed` and a persisted row alike. */
+export function toolOutcome(
+  name: string,
+  result: unknown,
+  parts?: ContentPartDTO[] | null,
+): Pick<ToolInvocation, "result" | "resultParts" | "outcome"> {
+  const answered = isAskTool(name) ? answeredText(result) : undefined;
+  if (answered !== undefined) return { result: answered };
+  return {
+    result: stringifyResult(result),
+    resultParts: toContentParts(parts),
+    outcome: describeToolResult(name, result),
+  };
+}
+
 export function toTool(dto: ToolCallDTO): ToolInvocation {
+  const { outcome, ...returned } = toolOutcome(
+    dto.name,
+    dto.result,
+    dto.result_parts,
+  );
   return {
     ...startedTool(dto.id, dto.name, dto.args),
     status: dto.status,
+    ...returned,
     // Only a call that succeeded has an outcome to report; a failure's story is
     // its error, which the card shows in full.
-    outcome:
-      dto.status === "ok"
-        ? describeToolResult(dto.name, dto.result)
-        : undefined,
-    result: stringifyResult(dto.result),
-    resultParts: toContentParts(dto.result_parts),
+    outcome: dto.status === "ok" ? outcome : undefined,
     diff: dto.diff ?? undefined,
     error: dto.error ?? undefined,
     platform: dto.platform || undefined,

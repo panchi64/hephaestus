@@ -76,6 +76,11 @@ export const reconcileTranscript =
 export const nextId = (prefix: string) => `${prefix}-live-${++counter}`;
 export const isLiveId = (id: string): boolean => id.includes("-live-");
 
+/** The model has sent something, so a request being sent again got through. */
+export function answered(m: ChatMessage): void {
+  if (m.retrying) m.retrying = false;
+}
+
 /** Append a streamed delta onto the trailing block of `kind`, starting a new
  *  block whenever the kind changes. This is what turns the flat delta stream
  *  into an ordered, interleaved sequence — and what gives a turn *multiple*
@@ -85,6 +90,7 @@ export function appendDelta(
   kind: "thinking" | "text",
   text: string,
 ): void {
+  answered(m);
   const blocks = m.blocks ?? (m.blocks = []);
   const last = blocks[blocks.length - 1];
   if (last && last.kind === kind) last.text += text;

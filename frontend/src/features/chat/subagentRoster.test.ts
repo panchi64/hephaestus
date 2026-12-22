@@ -11,7 +11,6 @@ import {
   countLabel,
   fullness,
   gaugeTone,
-  latestLine,
   nowLine,
   rosterCounts,
   stateSpec,
@@ -36,6 +35,8 @@ describe("who a blocked sub-agent waits on", () => {
     expect(stateSpec(approval).word).toBe("Needs your approval");
     expect(stateSpec(question).word).toBe("Has a question for you");
     expect(stateSpec(parent, "Talos").word).toBe("Waiting for Talos");
+    expect(stateSpec(agent("r")).word).toBe("Running");
+    expect(stateSpec(agent("d", { status: "done" })).word).toBe("Done");
   });
 
   test("what the operator can unblock comes first", () => {
@@ -86,6 +87,14 @@ describe("what a launch row says its agent is on", () => {
     expect(
       nowLine(agent("a", { status: "failed", summary: "half", error: "boom" })),
     ).toBe("boom");
+    expect(
+      nowLine(
+        agent("a", {
+          status: "failed",
+          error: "status_code: 401, model_name: m, body: {'error': 'no'}",
+        }),
+      ),
+    ).toBe("The endpoint refused your API key.");
   });
 });
 
@@ -95,7 +104,7 @@ describe("the thread's status line", () => {
   const asking = { status: "blocked", waitingOn: "approval" } as const;
 
   test("counts who is still at it, then who needs the operator", () => {
-    expect(label(agent("a"))).toBe("1 agent working");
+    expect(label(agent("a"))).toBe("1 sub-agent running");
     expect(
       label(
         agent("a"),
@@ -103,10 +112,10 @@ describe("the thread's status line", () => {
         agent("c", { status: "blocked", waitingOn: "parent" }),
         agent("d", asking),
       ),
-    ).toBe("3 agents working · 1 needs you");
-    expect(label(agent("d", asking))).toBe("1 agent needs you");
+    ).toBe("3 sub-agents running · 1 needs you");
+    expect(label(agent("d", asking))).toBe("1 sub-agent needs you");
     expect(label(agent("d", asking), agent("e", asking))).toBe(
-      "2 agents need you",
+      "2 sub-agents need you",
     );
   });
 
@@ -182,38 +191,6 @@ test("gaugeTone turns amber at 75 and red at 90", () => {
   expect(gaugeTone(90)).toBe("alert");
 });
 
-describe("latestLine", () => {
-  test("a failure says why, ahead of any summary", () => {
-    expect(
-      latestLine({ status: "failed", summary: "half done", error: "boom" }),
-    ).toBe("boom");
-    expect(latestLine({ status: "failed", summary: null, error: null })).toBe(
-      "failed",
-    );
-  });
-
-  test("the summary when there is one, otherwise what it is doing", () => {
-    expect(
-      latestLine({ status: "running", summary: "found 3", error: null }),
-    ).toBe("found 3");
-    expect(latestLine({ status: "blocked", summary: null, error: null })).toBe(
-      "working…",
-    );
-    expect(latestLine({ status: "done", summary: null, error: null })).toBe(
-      "reported nothing",
-    );
-  });
-
-  test("a queued agent with no summary is waiting for a slot", () => {
-    expect(latestLine({ status: "queued", summary: null, error: null })).toBe(
-      "waiting for a slot",
-    );
-    expect(
-      latestLine({ status: "queued", summary: "found 3", error: null }),
-    ).toBe("found 3");
-  });
-});
-
 describe("countLabel", () => {
   test("lists the non-zero states that need a look", () => {
     const counts = rosterCounts([
@@ -227,7 +204,7 @@ describe("countLabel", () => {
       agent("d", { status: "done" }),
     ]);
     expect(countLabel(counts)).toBe(
-      "1 needs you · 1 waiting · 2 working · 2 queued · 1 failed",
+      "1 needs you · 1 waiting · 2 running · 2 queued · 1 failed",
     );
   });
 

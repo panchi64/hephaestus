@@ -1,6 +1,6 @@
 import { For, Show, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { compactCount, pct } from "~/lib/format";
+import { compactCount, exactCount, pct } from "~/lib/format";
 import { Icon, Text } from "~/ui";
 import type { ContextUsage, LastRequest } from "../model";
 import {
@@ -24,8 +24,6 @@ const HEADLINE_TONE = {
   warn: "warn",
   alert: "alert",
 } as const;
-
-const tokens = (n: number) => n.toLocaleString("en-US");
 
 /** What the window is holding, and what is left of it.
  *
@@ -80,23 +78,19 @@ export function ContextBreakdown(props: {
 
       <Bar rows={rows()} fold={fold()} />
 
-      {/* What the mark on the bar means, in words — the mark alone says "something
-          happens here" without saying what, and a fold is not a thing to have to infer.
-          Three states, because they lead to different decisions: room left before the
-          fold, a fold that is about to fire, and a fold the operator has paused (where
-          the mark is the room they are choosing to spend). */}
+      {/* What the mark on the bar means, in words. */}
       <Show when={fold()}>
         {(mark) => (
           <Text variant="micro" tone="dim">
             <Show
               when={mark().active}
-              fallback={`Folding is off for this thread — it would fold at ${pct(mark().pct)}.`}
+              fallback={`Auto-compaction is off for this thread. It would compact at ${pct(mark().pct)}.`}
             >
               <Show
                 when={!mark().passed}
-                fallback={`Past the ${pct(mark().pct)} fold point — the next turn folds.`}
+                fallback={`Past ${pct(mark().pct)}, so the next turn compacts this thread.`}
               >
-                Folds at {pct(mark().pct)} — about{" "}
+                Compacts at {pct(mark().pct)}, about{" "}
                 {compactCount(mark().headroomTokens, true)} tokens from here.
               </Show>
             </Show>
@@ -120,7 +114,8 @@ export function ContextBreakdown(props: {
           gauge is read for its magnitude — but the operator deciding whether to compact
           wants the real figure, and it costs one dim line to give it to them. */}
       <Text variant="micro" tone="dim">
-        {tokens(props.usage.used)} of {tokens(props.usage.window)} tokens
+        {exactCount(props.usage.used)} of {exactCount(props.usage.window)}{" "}
+        tokens
       </Text>
 
       <Show when={props.lastRequest}>

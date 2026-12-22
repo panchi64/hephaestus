@@ -7,7 +7,7 @@
  *  window's token, where the backend checks the plugin declared it and decides whether
  *  the operator has to confirm it first. */
 import { api, isApiError } from "~/lib/api";
-import { choose } from "~/ui";
+import { choose, errorText } from "~/ui";
 import { subscribeEvents } from "./events";
 import {
   PROTOCOL_VERSION,
@@ -168,11 +168,7 @@ export function connectBridge(
           failure(
             request.id,
             isApiError(err) ? `http_${err.status}` : "failed",
-            isApiError(err)
-              ? err.detail
-              : err instanceof Error
-                ? err.message
-                : "the call failed",
+            errorText(err),
           ),
         ),
       )

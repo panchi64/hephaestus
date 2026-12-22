@@ -1,9 +1,7 @@
 import { afterAll, beforeEach, expect, test } from "bun:test";
 
 const real = globalThis.localStorage;
-const store = new Map<string, string>([
-  ["heph.chat.viewer.scroll", '{"s1:s1::diary/2026.md":40}'],
-]);
+const store = new Map<string, string>();
 Object.assign(globalThis, {
   localStorage: {
     getItem: (key: string) => store.get(key) ?? null,
@@ -12,9 +10,8 @@ Object.assign(globalThis, {
   },
 });
 
-const { forgetStoredScroll, recallScroll, rememberScroll } =
+const { dropFirstVersion, forgetStoredScroll, recallScroll, rememberScroll } =
   await import("./scrollMemory");
-const clearedAtLoad = store.size === 0;
 
 const onDisk = (): string => JSON.stringify([...store]);
 
@@ -23,8 +20,10 @@ afterAll(() => {
   Object.assign(globalThis, { localStorage: real });
 });
 
-test("positions an earlier build stored are dropped at load", () => {
-  expect(clearedAtLoad).toBe(true);
+test("positions the first version stored are dropped", () => {
+  store.set("heph.chat.viewer.scroll", '{"s1:s1::diary/2026.md":40}');
+  dropFirstVersion();
+  expect(store.size).toBe(0);
 });
 
 test("a private thread's position is remembered and its path is not stored", () => {

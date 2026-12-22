@@ -10,10 +10,10 @@ import {
   Text,
   Textarea,
   cx,
+  discardThen,
 } from "~/ui";
 import { openStatsDialog } from "~/features/observability";
 import { hostLabel, longTimestamp } from "~/lib/format";
-import { CONTEXT_OVERFLOW_DETAIL } from "~/lib/stream";
 import type {
   ApprovalDecision,
   ChatMessage,
@@ -21,9 +21,9 @@ import type {
   ContentPart,
 } from "../model";
 import { hasLayers as turnHasLayers } from "../blocks";
-import { stopMarker } from "../data/stopMarker";
 import { TURN_LOCK_HINT, useTurnLocked } from "../turnLock";
 import type { ViewItem } from "../viewport/viewItems";
+import { BlockedFooter } from "./BlockedFooter";
 import { TURN_GAP } from "./BlockRow";
 import { CompactionTurn } from "./CompactionTurn";
 import { EnvelopeRow } from "./EnvelopeRow";
@@ -141,6 +141,7 @@ export function MessageItem(props: MessageItemProps): JSX.Element {
         >
           <div class="px-2 py-1.5">
             <BlockedFooter
+              messageId={props.message.id}
               detail={props.message.blockedDetail}
               onContinue={props.onContinue}
               onCompactAndRetry={props.onCompactAndRetry}
@@ -201,50 +202,6 @@ function PinMarker(props: { message: ChatMessage }): JSX.Element {
         <Icon name="pin" size={12} />
       </span>
     </Show>
-  );
-}
-
-/** Shown on whichever message carries the turn's `blocked_reason`. A request refused as too
- *  large, matched on the backend's exact detail string, also offers Compact and retry. */
-function BlockedFooter(props: {
-  detail: string | undefined;
-  onContinue?: () => void;
-  onCompactAndRetry?: () => void;
-  compacting?: boolean;
-}): JSX.Element {
-  const overflowed = () => props.detail === CONTEXT_OVERFLOW_DETAIL;
-  const marker = () => stopMarker(props.detail);
-  return (
-    <div class="flex flex-wrap items-center gap-2 text-warn">
-      <Show when={!marker().byOperator}>
-        <Icon name="warning" size={12} />
-      </Show>
-      <Text variant="micro" tone={marker().byOperator ? "dim" : "warn"}>
-        {marker().text}
-      </Text>
-      <Show when={overflowed() && props.onCompactAndRetry}>
-        {/* Must show pending: a second press skips the fold and resends the oversized request. */}
-        <Button
-          variant="ghost"
-          size="sm"
-          leading="layers"
-          pending={props.compacting}
-          onClick={() => props.onCompactAndRetry?.()}
-        >
-          Compact and retry
-        </Button>
-      </Show>
-      <Show when={marker().resumable && props.onContinue}>
-        <Button
-          variant="ghost"
-          size="sm"
-          leading="play"
-          onClick={() => props.onContinue?.()}
-        >
-          Continue
-        </Button>
-      </Show>
-    </div>
   );
 }
 
@@ -328,15 +285,12 @@ function UserTurn(props: {
     setDraft(m().content);
     setEditing(true);
   };
+  const changed = () => draft().trim() !== m().content.trim();
   const cancel = (): void => {
-    setEditing(false);
+    void discardThen(changed(), () => setEditing(false));
   };
   const save = async (): Promise<void> => {
     const text = draft().trim();
-    if (!text) {
-      setEditing(false);
-      return;
-    }
     // Stays open with the draft when the edit was not submitted.
     if ((await props.onEditMessage?.(m().id, text)) !== false)
       setEditing(false);
@@ -354,7 +308,7 @@ function UserTurn(props: {
         {/* In the left margin: a shrink-to-fit block has no room for it. */}
         <time
           class={cx(
-            "pointer-events-none absolute top-2.5 right-full mr-2 font-mono text-[10px] leading-none whitespace-nowrap text-dim",
+            "pointer-events-none absolute top-2.5 right-full mr-2 font-mono text-[10px] leading-none whitespace-nowrap text-dim max-sm:hidden",
             TURN_REVEAL_CLASS,
             "group-focus-within:opacity-100",
           )}
@@ -404,7 +358,7 @@ function UserTurn(props: {
               <Button
                 variant="primary"
                 size="sm"
-                disabled={!draft().trim()}
+                disabled={!draft().trim() || !changed()}
                 onClick={() => void save()}
               >
                 Save
@@ -424,6 +378,7 @@ function UserTurn(props: {
           {/* A turn stopped with nothing written carries its marker on the prompt. */}
           <Show when={m().blocked}>
             <BlockedFooter
+              messageId={m().id}
               detail={m().blockedDetail}
               onContinue={props.onContinue}
               onCompactAndRetry={props.onCompactAndRetry}
@@ -512,6 +467,7 @@ function AssistantTurn(props: {
           blocks={m().blocks}
           streaming={m().streaming}
           queued={m().queued}
+          retrying={m().retrying}
         />
         <TurnBlocks
           blocks={m().blocks}
@@ -535,6 +491,7 @@ function AssistantTurn(props: {
         </Show>
         <Show when={m().blocked}>
           <BlockedFooter
+            messageId={m().id}
             detail={m().blockedDetail}
             onContinue={props.onContinue}
             onCompactAndRetry={props.onCompactAndRetry}
@@ -545,7 +502,7 @@ function AssistantTurn(props: {
           <div class="flex items-center gap-2 text-alert">
             <Icon name="warning" size={12} />
             <Text variant="micro" tone="alert">
-              Connection lost — the response may still be running.
+              Connection lost. The reply may still be running.
             </Text>
             <Button
               variant="ghost"

@@ -1,7 +1,8 @@
 import { For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { EmptyState, StatusFlag, Text, type Status } from "~/ui";
+import { EmptyState, StatusFlag, Text } from "~/ui";
 import { duration } from "~/lib/format";
+import { commandFlag } from "../commandFlag";
 import type { HostCommand, HostCommandPhase } from "../model";
 import { CommandBoundary, FenceNote } from "./CommandBoundary";
 import { createAdoptedOpen } from "./ProcessRow";
@@ -10,16 +11,6 @@ import { SurfaceBody, SurfaceCard } from "./surfaceChrome";
 /** One stream of output. Capped, so a long log scrolls inside its own row, and broken
  *  anywhere, so an unbroken path or hash can't widen the pane. */
 const OUTPUT = "max-h-72 overflow-y-auto whitespace-pre-wrap break-all";
-
-/** The words the transcript's own terminal uses: these are two views of one command. */
-const phaseFlag: Record<HostCommandPhase, { status: Status; label: string }> = {
-  pending: { status: "warn", label: "Waiting" },
-  running: { status: "info", label: "Running" },
-  ok: { status: "nominal", label: "OK" },
-  error: { status: "alert", label: "Failed" },
-  denied: { status: "alert", label: "Denied" },
-  stale: { status: "idle", label: "Decided elsewhere" },
-};
 
 const iconTone: Record<HostCommandPhase, string> = {
   pending: "text-warn",
@@ -73,8 +64,7 @@ function CommandRow(props: { command: HostCommand }): JSX.Element {
       return failed() ? true : undefined;
     },
   });
-  const flag = () =>
-    phaseFlag[c().phase] ?? { status: "idle" as Status, label: c().phase };
+  const flag = () => commandFlag(c().phase);
   const hasBody = () =>
     Boolean(c().stdout) ||
     Boolean(c().stderr) ||
@@ -137,7 +127,7 @@ function CommandRow(props: { command: HostCommand }): JSX.Element {
         <FenceNote command={c()} />
         <Show when={c().timedOut || c().exitCode != null}>
           <Text variant="micro" tone={c().exitCode === 0 ? "dim" : "alert"}>
-            {c().timedOut ? "TIMED OUT" : `EXIT ${c().exitCode}`}
+            {c().timedOut ? "Timed out" : `Exit ${c().exitCode}`}
           </Text>
         </Show>
       </Show>

@@ -46,7 +46,7 @@ export function SubagentReport(props: { message: ChatMessage }): JSX.Element {
                   aria-label={`Open ${subagentName(who())}`}
                   onClick={() => directory?.open(who())}
                 >
-                  Open agent
+                  Open sub-agent
                 </Button>
               )}
             </Show>

@@ -1,6 +1,7 @@
 import { For, Show, type Accessor } from "solid-js";
 import { Dynamic, type JSX } from "@solidjs/web";
 import { useSettingsRoute } from "~/app/settings-dialog/useSettingsRoute";
+import { serviceCount } from "~/features/health/components/status";
 import { openableSection } from "~/features/health/remediation";
 import { Marquee, Resource, StatusDot, Text, Tooltip } from "~/ui";
 import { unconfigured } from "../activity";
@@ -27,9 +28,8 @@ export function SystemFooter(props: {
       >
         {(o) => {
           const lit = () => props.degraded;
-          const off = () => unconfigured(o().capabilities);
-          const active = () => o().capabilities.length - off().length;
-          const listed = () => [...lit(), ...off()];
+          const count = () => serviceCount(o().capabilities);
+          const listed = () => [...lit(), ...unconfigured(o().capabilities)];
           return (
             <div class="flex flex-col gap-2">
               <div class="flex min-w-0 items-center justify-between gap-6">
@@ -49,7 +49,7 @@ export function SystemFooter(props: {
                   </div>
                 </Marquee>
                 <Text variant="micro" tone="dim" class="shrink-0 uppercase">
-                  {`${active() - lit().length} of ${active()} nominal`}
+                  {`${count().nominal} of ${count().active} nominal`}
                 </Text>
               </div>
               {/* Reasons stay on hover: a wall of them would outweigh the page. */}

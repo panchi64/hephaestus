@@ -22,11 +22,15 @@ function keepsBlock(block: AssistantBlock): boolean {
   }
 }
 
-/** Settle the turn streaming into `id`, stopped by the operator, marking the row the backend
- *  marks: the run's first answer, or the prompt when nothing was written. False when only the
- *  backend can say how the thread reads now: a regenerate or an edit that wrote nothing goes
- *  back to the answer it had, which is no longer here. */
-export function markStopped(messages: ChatMessage[], id: string): boolean {
+/** Settle the turn streaming into `id`, stopped for the reason `detail` gives, marking the row
+ *  the backend marks: the run's first answer, or the prompt when nothing was written. False
+ *  when only the backend can say how the thread reads now: a regenerate or an edit that wrote
+ *  nothing goes back to the answer it had, which is no longer here. */
+export function markStopped(
+  messages: ChatMessage[],
+  id: string,
+  detail = OPERATOR_STOP_DETAIL,
+): boolean {
   const at = messages.findIndex((m) => m.id === id);
   if (at < 0) return true;
   const target = messages[at];
@@ -49,7 +53,7 @@ export function markStopped(messages: ChatMessage[], id: string): boolean {
   const marked = answer ?? prompt;
   if (marked) {
     marked.blocked = true;
-    marked.blockedDetail = OPERATOR_STOP_DETAIL;
+    marked.blockedDetail = detail;
   }
   return true;
 }

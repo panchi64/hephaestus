@@ -14,6 +14,15 @@ export function taskSummary(items: TaskItem[]): {
   };
 }
 
+/** The list as it stands once nothing is working through it: a task its agent left marked as
+ *  running is one still to do. */
+export function tasksAt(items: TaskItem[], live: boolean): TaskItem[] {
+  if (live) return items;
+  return items.map((item) =>
+    item.status === "in_progress" ? { ...item, status: "pending" } : item,
+  );
+}
+
 /** The harness stores an unset `active_form` as `""`, so a blank one falls back to the
  *  task's content. */
 export function taskLabel(item: TaskItem): string {

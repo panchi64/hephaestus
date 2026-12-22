@@ -200,7 +200,7 @@ export function FilesSurface(props: {
         <Resource
           data={text}
           loadingLabel="Loading file"
-          errorMessage="Could not load this file."
+          errorMessage="Couldn't load this file"
           onRetry={() => void refresh(text)}
         >
           {(file) => (
@@ -262,7 +262,7 @@ export function FilesSurface(props: {
         fallback={
           <EmptyState
             icon="file"
-            message="No workspace yet"
+            message="No worktree yet"
             hint="A worktree thread's files appear here once it has a branch to work on."
           />
         }
@@ -287,7 +287,7 @@ export function FilesSurface(props: {
             size="sm"
             leading="refresh"
             onClick={reread}
-            aria-label="Re-read the workspace"
+            aria-label="Read the project's files again"
           />
         </PaneToolbar>
         <div class="flex min-h-0 flex-1">

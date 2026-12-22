@@ -2,6 +2,7 @@ import { Match, Switch } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Button, EmptyState, LoadingText, toast } from "~/ui";
 import { ensureUnlocked } from "~/features/private";
+import { couldnt } from "../couldnt";
 import { newThread } from "../threadNavigation";
 import { useThreadView } from "../useThreadRoute";
 
@@ -10,8 +11,8 @@ import { useThreadView } from "../useThreadRoute";
 export function ThreadGate(props: { children: JSX.Element }): JSX.Element {
   const view = useThreadView();
   const unlock = () =>
-    void ensureUnlocked().catch(() =>
-      toast.error("Couldn't open private threads."),
+    void ensureUnlocked().catch((err: unknown) =>
+      toast.error(couldnt("open private threads", err)),
     );
   return (
     <Switch fallback={props.children}>

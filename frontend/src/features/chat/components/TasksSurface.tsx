@@ -2,8 +2,9 @@ import { createMemo, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { EmptyState, ListGroupHeader } from "~/ui";
 import type { TaskItem } from "~/lib/stream/events";
-import type { Subagent } from "../data";
+import { isLive, type Subagent } from "../data";
 import { groupTasks } from "../taskGroups";
+import { tasksAt } from "../taskItems";
 import { surfaceSpec } from "../viewport/surfaces";
 import { TaskRows } from "./TaskRows";
 
@@ -11,8 +12,19 @@ import { TaskRows } from "./TaskRows";
 export function TasksSurface(props: {
   items: () => TaskItem[];
   subagents: () => Subagent[];
+  /** The thread's own turn is running. */
+  live: boolean;
+  speaker: string;
 }): JSX.Element {
-  const groups = createMemo(() => groupTasks(props.items(), props.subagents()));
+  const groups = createMemo(() =>
+    groupTasks(
+      tasksAt(props.items(), props.live),
+      props.subagents().map((agent) => ({
+        ...agent,
+        tasks: tasksAt(agent.tasks, isLive(agent)),
+      })),
+    ),
+  );
   return (
     <Show
       when={groups().some((g) => g.items.length > 0)}
@@ -20,7 +32,7 @@ export function TasksSurface(props: {
         <EmptyState
           icon={surfaceSpec("tasks").icon}
           message="No tasks yet"
-          hint="The agent's task list for this conversation appears here."
+          hint={`The task list ${props.speaker} keeps for this thread appears here.`}
         />
       }
     >

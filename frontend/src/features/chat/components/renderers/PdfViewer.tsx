@@ -9,6 +9,7 @@ import type {
   RenderTask,
 } from "pdfjs-dist/types/src/display/api";
 import { Button, ErrorState, Text } from "~/ui";
+import { couldnt } from "../../couldnt";
 import { BlobRead, type RendererProps } from "./BlobRead";
 
 async function loadPdf(blob: Blob): Promise<PDFDocumentProxy> {
@@ -25,7 +26,7 @@ export function PdfViewer(props: RendererProps): JSX.Element {
     <BlobRead
       data={props.data}
       read={loadPdf}
-      errorMessage="Could not load this PDF."
+      errorMessage="Couldn't load this PDF"
       loadingLabel="Loading view"
     >
       {(doc) => <PdfPages doc={doc()} />}
@@ -78,7 +79,7 @@ function PdfPages(props: { doc: PDFDocumentProxy }): JSX.Element {
       if (err instanceof Error && err.name === "RenderingCancelledException") {
         return;
       }
-      setRenderError("Could not render this page.");
+      setRenderError(couldnt("draw this page", err));
     }
   };
 

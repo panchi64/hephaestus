@@ -47,7 +47,7 @@ export function BranchChip(props: {
           // Spelled out rather than left to the glyphs: the visible readout is mono
           // shorthand, and a screen reader hitting "+12 −3 · 4 BEHIND" reads arithmetic.
           aria-label={
-            `Review this conversation's changes: ${b().filesChanged} file` +
+            `Review this thread's changes: ${b().filesChanged} file` +
             `${b().filesChanged === 1 ? "" : "s"} changed` +
             (b().behind > 0
               ? `, ${b().behind} commit${b().behind === 1 ? "" : "s"} behind ${b().baseRef}`

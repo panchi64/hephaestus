@@ -516,6 +516,15 @@ Bouncing, springs, overshoot, staggered cascades, eased *decorative* spinners, p
 
 **And the reveal's stagger is paced to the arrival rate, not fixed.** A fixed per-character step cannot serve both ends of the range: fast enough for 300 characters a second and it is invisible at 30; slow enough to see at 30 and each run is still resolving when the next three have landed, which puts later characters ahead of earlier ones and scrambles the order outright. Each run is instead spread over roughly the measured gap until the next one, so the reveal front travels at whatever speed the model is producing and looks the same at any of them. A burst too large to stagger inside that gap resolves its overflow together, which bounds how far the reveal can trail the text — the caret sits at the true end, and a reveal that lagged would strand it ahead of anything visible.
 
+**One stated exception to the ban on staggered cascades: the rail's thread list arriving.** The threads appear one after another, top to bottom, as if the console were reading them out. A heading's words cut on and its hairline draws across; then each row's square cuts on bright and drops to its own colour (machine), its title resolves out of the blur fade as it settles (human), and its readout cuts on last. A list is the one place where order is itself the information, and nothing waits on this one. The limits are what make it allowed:
+
+- 24ms between rows, and the last row in view starts within `--motion-stage` (320ms) however many there are, so a long list tightens its step. Rows below the fold start with the last one in view.
+- It plays once for each thread: when the list first appears, when the Private area opens (that section alone), when a thread comes back from the lock, and for a new thread, alone. A poll, a reorder, a search, a project switched back to, a page change and a lock play nothing.
+- It changes paint only. Every row holds its place and takes clicks and keys from the first frame.
+- It plays nothing on a hidden tab or under reduced motion.
+
+`playSequence` (`ui/sequence.ts`) paces it and `features/chat/railArrivals.ts` decides what is arriving. No other list does this: a second one would make it decoration.
+
 ### Reduced motion
 
 `prefers-reduced-motion: reduce` collapses the human register to 0ms. The machine register is already 0ms, so it is unaffected — the throbber is the one exception and is retained as a functional live indicator.
@@ -739,9 +748,11 @@ One implementation note that is easy to get wrong: the entry animation runs with
 
 ### 10.13a The shell and the rail
 
-**There is no top bar.** The content region runs to the window's top edge. What a bar would hold lives in the rail's footer strip, a receded `StatusBar`: settings, the plugin launcher, the notification bell, lock. An `offline` cell in the alert tone joins them only while the backend is not answering; at rest the strip says nothing about the connection, because a status that never changes is not a status.
+**There is no top bar.** The content region runs to the window's top edge. What a bar would hold lives in the rail's footer strip, a receded `StatusBar`: settings, the plugin launcher, the notification bell, lock. While the backend is not answering, `offline` takes a line of its own above the strip, in the alert tone, so it never cuts the strip's words short; at rest the footer says nothing about the connection, because a status that never changes is not a status.
 
-**The rail folds** to a 48px strip (its own toggle, or ⌘B): new thread and search, then the threads that are open, live, waiting, failed or unread as their state squares, then every destination as a 32px icon button with its name in a tip to the right (`RailIconButton`). The squares take the same states as a full row, so a wait on the operator still shows from across the room.
+**The rail collapses** to a 48px strip (its own toggle, or ⌘B): new thread and search, then the threads that are open, live, waiting, failed or unread as their state squares, then every destination as a 32px icon button with its name in a tip to the right (`RailIconButton`). The squares take the same states as a full row, so a wait on the operator still shows from across the room.
+
+**Below 768px the strip is the resting state**, and the open rail lies over the page instead of beside it. There it is an overlay like any other: the page dims, Esc or a click outside closes it, and so does choosing something. The operator's own choice for a wide window is kept apart, and is back when the window widens.
 
 **A thread with nothing said yet** shows what the first message will run with (project, model, permission level) and a few commands that fill the composer, left-aligned on the turns' text edge. It replaces the generic empty state there because every value on it is live.
 

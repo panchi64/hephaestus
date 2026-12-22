@@ -10,6 +10,7 @@ import {
   type Accessor,
 } from "solid-js";
 import { usePoll } from "~/lib/usePoll";
+import { errorText } from "~/ui";
 import { useChatSession } from "./data/conversations";
 import { refreshSessions, useChatSessions } from "./data/sessions";
 import {
@@ -30,6 +31,8 @@ export interface HistoryLoad {
   /** A `loaded` field, withheld in lockstep with it. */
   fromLoaded: <T>(pick: (s: ChatSession) => T) => () => T | undefined;
   history: Accessor<HistoryStatus>;
+  /** Why the latest read of the open thread failed, or undefined. */
+  historyError: Accessor<string | undefined>;
   reloadHistory: () => void;
 }
 
@@ -48,13 +51,15 @@ export function createHistoryLoad(
   const read = useChatSession(source, reloads);
   const [held, setHeld] = createSignal<ChatSession | undefined>();
   // How the latest attempt ended; a fresh object each time, so a repeat failure counts.
-  const [ended, setEnded] = createSignal<{ why: HistoryFailure | null }>({
-    why: null,
-  });
+  const [ended, setEnded] = createSignal<{
+    why: HistoryFailure | null;
+    reason?: string;
+  }>({ why: null });
   // Tagged with its thread, so a switch reads as loading.
   const [failure, setFailure] = createSignal<{
     id: string | null;
     why: HistoryFailure;
+    reason?: string;
   } | null>(null);
   // A same-thread reload stays "ready", so this blocks a second concurrent read.
   let reloading = false;
@@ -64,7 +69,7 @@ export function createHistoryLoad(
       setHeld(() => session);
     },
     error: (err) => {
-      setEnded({ why: historyFailure(err) });
+      setEnded({ why: historyFailure(err), reason: errorText(err) });
     },
   });
   createEffect(
@@ -72,7 +77,9 @@ export function createHistoryLoad(
     ({ last, id }, prev) => {
       if (last === prev?.last) return;
       reloading = false;
-      setFailure(last.why === null ? null : { id, why: last.why });
+      setFailure(
+        last.why === null ? null : { id, why: last.why, reason: last.reason },
+      );
     },
   );
   const loaded = (): ChatSession | undefined => {
@@ -85,21 +92,25 @@ export function createHistoryLoad(
       const s = loaded();
       return s ? pick(s) : undefined;
     };
-  const history = createMemo(() => {
-    const failed = failure();
-    return historyStatus({
+  const failed = () => {
+    const last = failure();
+    return last?.id === source() ? last : null;
+  };
+  const history = createMemo(() =>
+    historyStatus({
       id: source(),
-      failure: failed && failed.id === source() ? failed.why : null,
+      failure: failed()?.why ?? null,
       holdsThisThread: loaded() !== undefined,
-    });
-  });
+    }),
+  );
+  const historyError = () => failed()?.reason;
   const reloadHistory = (): void => {
     if (reloading) return;
     reloading = true;
     setFailure(null);
     setReloads((n) => n + 1);
   };
-  return { loaded, fromLoaded, history, reloadHistory };
+  return { loaded, fromLoaded, history, historyError, reloadHistory };
 }
 
 /** Catch up on turns a sub-agent report opens, which this room hears no event for. Keys on

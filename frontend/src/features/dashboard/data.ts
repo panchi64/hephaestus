@@ -5,6 +5,7 @@ import { api } from "~/lib/api";
 import { createAppRoot } from "~/lib/appRoot";
 import { contextWindow as windowLabel, num } from "~/lib/format";
 import { useNotifications } from "~/lib/stores/notifications";
+import type { ChatActivity } from "~/lib/runState";
 import { usePoll } from "~/lib/usePoll";
 import type { ActionTone } from "~/ui";
 import type {
@@ -34,12 +35,11 @@ interface OverviewDTO {
 interface RunDTO {
   id: string;
   kind: string;
-  status: string;
+  /** Only live runs are asked for. */
+  status: ChatActivity;
   // Snake_case on the wire: unlike the two below, `RunView` (`routes/runs.py`) gives
-  // these no serialization alias.
-  created_at: string;
+  // it no serialization alias.
   started_at?: string | null;
-  ended_at?: string | null;
   conversationId?: string | null;
   conversationTitle?: string | null;
   awaiting_kind?: ActionTone | null;
@@ -66,36 +66,23 @@ function toOverview(dto: OverviewDTO): Overview {
   };
 }
 
-/** Human readout for an active run's status (the IN FLIGHT detail column). */
-const RUN_STATUS_LABEL: Record<string, string> = {
-  running: "RUNNING",
-  queued: "QUEUED",
-  // The ask's own label rides the readout (`runStateSpec`); a second one here would
-  // print the same wait twice.
-  awaiting_input: "",
-};
-
 function toActiveRun(dto: RunDTO): ActiveRun {
-  const status = (dto.status as ActiveRun["status"]) ?? "running";
   return {
     id: dto.id,
-    kind: dto.kind.toUpperCase(),
     // A run has no title of its own, and its thread may not be titled yet.
-    label: dto.conversationTitle ?? `${dto.kind} run`,
-    status,
-    detail: RUN_STATUS_LABEL[dto.status] ?? dto.status.toUpperCase(),
+    label:
+      dto.conversationTitle ??
+      `${dto.kind.charAt(0).toUpperCase()}${dto.kind.slice(1)} run`,
+    status: dto.status,
     awaitingKind: dto.awaiting_kind ?? undefined,
     // No `created_at` fallback: a queued run's clock would show queue time as run time.
     startedAt: dto.started_at ?? undefined,
-    endedAt: dto.ended_at ?? undefined,
     conversationId: dto.conversationId ?? undefined,
   };
 }
 
-/** The telemetry strip as labelled cells, in glance order. Only facts the
- *  backend actually reports — no fabricated tok/s, VRAM, or uplink. The active
- *  model + its context window are the top-bar picker's live selection (passed
- *  in), not a backend-bound default. */
+/** The telemetry strip as labelled cells, in glance order. The model and its context
+ *  window are the picker's live selection. */
 export function overviewBand(
   o: Overview,
   activeModel: string,

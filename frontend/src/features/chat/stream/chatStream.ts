@@ -10,7 +10,7 @@ import { toSpan } from "~/features/observability/data";
 import { recordLiveSpan } from "~/features/observability/live";
 import { liveRunIdOf } from "./liveRun";
 import { withPrivateAccess } from "~/features/private";
-import { api, isApiError } from "~/lib/api";
+import { api } from "~/lib/api";
 import {
   effectiveSelection,
   refreshRoles,
@@ -21,7 +21,7 @@ import type { PluginWindowOpened, TaskItem } from "~/lib/stream";
 import type { PlanDocument } from "../model";
 import { toast } from "~/ui";
 import { CONTINUE_PROMPT } from "../data/constants";
-import { collectLateTitle } from "../data/conversations";
+import { collectLateTitle, readConversation } from "../data/conversations";
 import { refreshSessions } from "../data/sessions";
 import type { ChatSendDTO, ConversationDetailDTO } from "../data/wire";
 import type {
@@ -41,6 +41,8 @@ import {
   type TranscriptStore,
 } from "./branching";
 import { askRestore } from "../askRestore";
+import { couldnt } from "../couldnt";
+import { carryFailure } from "../runFailure";
 import { adoptLiveIdentity } from "./reseatIdentity";
 import { attachOptions, createRunDrive } from "./drive";
 import {
@@ -199,6 +201,7 @@ export function createChatStream(
   // Adopting the backend's ids first makes reconcile update the turn, not remount it.
   const reseatMessages = (detail: ConversationDetailDTO) => {
     const next = detail.messages.map(toMessage);
+    carryFailure(messages, next);
     const renames = adoptLiveIdentity(messages, next);
     if (renames.length)
       setMessages((m) => {
@@ -252,7 +255,7 @@ export function createChatStream(
   // reconciling can discover a live run and hand it back to be driven.
   const resume = createResumeOps({
     conversationId: () => activeConversationId,
-    fetchDetail: (id) => api.get<ConversationDetailDTO>(`/conversations/${id}`),
+    fetchDetail: readConversation,
     messages,
     reseat,
     reseatMessages,
@@ -434,8 +437,7 @@ export function createChatStream(
       try {
         await setSelectedModel(model);
       } catch (err) {
-        const why = isApiError(err) ? ` ${err.detail}` : "";
-        return refused(`Couldn't switch the model.${why}`);
+        return refused(couldnt("switch the model", err));
       }
     try {
       // A private thread asks for the PIN if the area has locked since it was opened.
@@ -443,7 +445,7 @@ export function createChatStream(
         api.post<ChatSendDTO>("/chat", body),
       );
     } catch (err) {
-      return refused(isApiError(err) ? err.detail : "Unable to reach Talos.");
+      return refused(couldnt("send the message", err));
     }
     started?.(created.run_id ?? null);
     if (!onThread()) {
@@ -554,9 +556,7 @@ export function createChatStream(
         stopped = true;
       } catch (err) {
         // The local abort below still stops the UI.
-        toast.error(
-          (err as { detail?: string })?.detail ?? "Couldn't stop the reply.",
-        );
+        toast.error(couldnt("stop the reply", err));
       }
     }
     // Everything below ends the turn on screen, which is another thread's by now.
@@ -634,6 +634,9 @@ export function createChatStream(
     sending,
     /** Stop was pressed and the turn has not let go yet. */
     stopping,
+    /** The live turn's model request failed and is being sent again. */
+    retrying: (): boolean =>
+      messages.some((m) => m.streaming === true && m.retrying === true),
     resumed,
     errored,
     /** Reconnects ran out; the run may still be alive and awaiting re-attach. */

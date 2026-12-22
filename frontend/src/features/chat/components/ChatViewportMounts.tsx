@@ -67,7 +67,7 @@ export function ChatViewportMounts(props: {
                   leading="chevron-left"
                   onClick={props.viewport.closeSheet}
                 >
-                  Back to chat
+                  Back to the thread
                 </Button>
                 <span id="view-sheet-title" class="sr-only">
                   {sheetTitle()}

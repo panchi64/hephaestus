@@ -100,7 +100,7 @@ export function ViewVersionContent(props: {
     <Resource
       data={objectUrl}
       loadingLabel="Loading view"
-      errorMessage="Could not load this version."
+      errorMessage="Couldn't load this version"
     >
       {(url) => <Show when={url()}>{(u) => render(u())}</Show>}
     </Resource>
@@ -110,7 +110,7 @@ export function ViewVersionContent(props: {
     <Resource
       data={blob}
       loadingLabel="Loading view"
-      errorMessage="Could not load this version."
+      errorMessage="Couldn't load this version"
       onRetry={() => void refresh(blob)}
     >
       {(b) => render(b())}
@@ -122,7 +122,7 @@ export function ViewVersionContent(props: {
       data={b}
       read={readBlobText}
       loadingLabel="Loading view"
-      errorMessage="Could not load this version."
+      errorMessage="Couldn't load this version"
     >
       {(text) => (
         <Show

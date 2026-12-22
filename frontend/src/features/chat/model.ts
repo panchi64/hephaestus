@@ -403,6 +403,8 @@ export interface ChatMessage {
   streaming?: boolean;
   /** True until the first event: `run.started` waits on the concurrency semaphore. */
   queued?: boolean;
+  /** The model request failed and is being sent again; until the model answers it. */
+  retrying?: boolean;
   /** Reconnects ran out with no terminal event, so the run may be alive; offers re-attach. */
   detached?: boolean;
   createdAt: string;

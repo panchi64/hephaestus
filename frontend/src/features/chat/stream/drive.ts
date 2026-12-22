@@ -30,6 +30,7 @@ import { createSignal, flush, onCleanup, type Accessor } from "solid-js";
 import { StreamDetachedError, streamRun, type RunEvent } from "~/lib/stream";
 import { toast } from "~/ui";
 import { isPrivateLocked } from "~/features/private/api";
+import { couldnt } from "../couldnt";
 import type { ActiveRun, ChatMessage } from "../model";
 import type { TranscriptSetter } from "./branching";
 import { FOLD_RUN_KIND, type FoldState } from "./fold";
@@ -281,7 +282,7 @@ export function createRunDrive(deps: RunDriveDeps): RunDrive {
         detachedNow = true;
         detach();
         toast.error(
-          "Connection lost. The response may still be running — reconnect to continue.",
+          "Connection lost. The reply may still be running. Use Reconnect on the turn to follow it.",
         );
       } else if (isPrivateLocked(err)) {
         // No teardown: it reads the thread back, which is refused too.
@@ -291,9 +292,7 @@ export function createRunDrive(deps: RunDriveDeps): RunDrive {
         flush();
         if (myGen === driveGen) detach();
       } else {
-        toast.error(
-          (err as { detail?: string })?.detail ?? "Unable to reach Talos.",
-        );
+        toast.error(couldnt("follow the reply", err));
       }
     } finally {
       // Skip teardown when superseded by a reattach/thread-switch (that drive

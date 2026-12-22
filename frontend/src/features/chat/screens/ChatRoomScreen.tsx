@@ -32,7 +32,6 @@ import { provideComposer, returnDraft } from "../returnedDrafts";
 import { createRoomAttachments } from "../roomAttachments";
 import { fileDrafts } from "../threadDrafts";
 import { ThreadGate } from "../components/ThreadGate";
-import { isApiError } from "~/lib/api";
 import { DEFAULT_EFFORT } from "~/lib/effort";
 import {
   effectiveEndpoint,
@@ -94,6 +93,9 @@ import {
   parsePermissionLevel,
 } from "../model";
 import { NewThreadPlate } from "../components/NewThreadPlate";
+import { UnreadCell } from "../components/UnreadCell";
+import { createRoomReads, unreadLine } from "../roomReads";
+import { couldnt } from "../couldnt";
 
 /** One reading measure shared by the transcript's content and the composer dock so the
  *  input matches the column above it. Only contents are centred; the scroll container
@@ -119,6 +121,7 @@ function ChatRoom(): JSX.Element {
     title,
     filing,
     history,
+    historyError,
     reloadHistory,
     stream,
     browserOpenedSeq,
@@ -211,11 +214,7 @@ function ChatRoom(): JSX.Element {
         );
       } catch (err) {
         // A 409 means a run of the thread's own started meanwhile; its cancel is the stop.
-        toast.error(
-          isApiError(err)
-            ? `Couldn't stop the sub-agents. ${err.detail}`
-            : "Couldn't stop the sub-agents.",
-        );
+        toast.error(couldnt("stop the sub-agents", err));
       } finally {
         subagents.refetch();
       }
@@ -536,8 +535,21 @@ function ChatRoom(): JSX.Element {
     stats: stream.stats,
     usage: stream.usage,
     tasks: stream.tasks,
+    live: stream.sending,
     liveRunId: stream.liveRunId,
     grantsRevalidate: conversationGrantsRevision,
+  });
+
+  const reads = createRoomReads();
+  const unread = createMemo(() => {
+    const message = unreadLine(reads);
+    return message === undefined
+      ? undefined
+      : {
+          message,
+          reason: reads.model() ?? reads.projects(),
+          onRetry: reads.retry,
+        };
   });
 
   /** No-op while pending: the level in hand is a placeholder to step from. */
@@ -579,6 +591,7 @@ function ChatRoom(): JSX.Element {
               scroll={transcript}
               conversationId={currentId}
               history={history}
+              historyError={historyError}
               onRetryHistory={reloadHistory}
               measure={MEASURE}
               insetTop={overlayHeight}
@@ -598,6 +611,7 @@ function ChatRoom(): JSX.Element {
                           ?.label ?? permission())
                   }
                   private={stagedPrivate()}
+                  unread={unread()}
                   commands={commands.all()}
                   onCommand={(name) => setPrefill(`/${name} `)}
                 />
@@ -647,7 +661,7 @@ function ChatRoom(): JSX.Element {
             inset. `pb-4` is the whole bottom margin (the shell gives this route a flush
             bottom edge, `isFlushRoute`): it clears the composer's registration ticks,
             6px outside its frame, with air to spare. */}
-          <div class="sticky bottom-0 px-4">
+          <div class="sticky bottom-0 px-4 max-sm:px-0">
             <div class={cx("relative pb-4", MEASURE)}>
               {status.taskRows()}
               {/* A parked run takes the composer's slot and offers only what it waits for. */}
@@ -701,10 +715,13 @@ function ChatRoom(): JSX.Element {
                   onShiftTab={cyclePermission}
                   headerStart={
                     <ComposerHeaderStatus
-                      title={() => currentSummary()?.title ?? null}
+                      title={() =>
+                        currentId() === null ? null : headerTitle()
+                      }
                       streaming={stream.sending}
                       stopping={stream.stopping}
                       compacting={stream.compacting}
+                      retrying={stream.retrying}
                       detached={stream.detached}
                       runClock={stream.runClock}
                       runQueue={stream.runQueue}
@@ -737,10 +754,27 @@ function ChatRoom(): JSX.Element {
                       : null
                   }
                   controls={
-                    // The level is a live control available throughout and rides the
-                    // next send.
-                    <>
-                      <ModelPicker />
+                    // Clipped as one, so the narrowest strip shortens them rather than
+                    // drawing them under the next cell. The floor grows with the strip, so
+                    // on a wide one the cells after them shorten first.
+                    <div
+                      class="flex items-stretch overflow-hidden"
+                      style={{
+                        "min-width": "clamp(36px, 22cqw - 40px, 160px)",
+                      }}
+                    >
+                      <Show
+                        when={reads.model() === undefined}
+                        fallback={
+                          <UnreadCell
+                            what="Model"
+                            reason={reads.model()}
+                            onRetry={reads.retry}
+                          />
+                        }
+                      >
+                        <ModelPicker class="min-w-18 shrink-[999]" />
+                      </Show>
                       <PermissionControl
                         level={permission()}
                         onLevelChange={setPermission}
@@ -748,7 +782,7 @@ function ChatRoom(): JSX.Element {
                         // strictest as a placeholder; the control reports that.
                         pending={permissionPending()}
                       />
-                    </>
+                    </div>
                   }
                   overflow={() => (
                     <>
@@ -773,12 +807,24 @@ function ChatRoom(): JSX.Element {
                           </Show>
                         }
                       >
-                        <ProjectControl
-                          projects={projectsListing()?.projects ?? []}
-                          value={stagedProjectId()}
-                          onChange={setStagedProjectId}
-                        />
+                        <Show
+                          when={reads.projects() === undefined}
+                          fallback={
+                            <UnreadCell
+                              what="Project"
+                              reason={reads.projects()}
+                              onRetry={reads.retry}
+                            />
+                          }
+                        >
+                          <ProjectControl
+                            projects={projectsListing()?.projects ?? []}
+                            value={stagedProjectId()}
+                            onChange={setStagedProjectId}
+                          />
+                        </Show>
                       </Show>
+                      {status.narrowItems()}
                     </>
                   )}
                   trailing={status.items()}

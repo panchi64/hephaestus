@@ -7,6 +7,9 @@ import {
  *  operator stopped. */
 export const OPERATOR_STOP_DETAIL = "cancelled by the operator";
 
+/** Mirrored verbatim from `agent/flush.py`: the `blocked_reason` of a turn that failed. */
+export const ERRORED_DETAIL = "an unexpected error stopped this turn";
+
 /** Mirrored from `services/conversations/recording.py`: how the marker opens on a turn the
  *  thread went back to because redoing it wrote nothing. The stop's own reason follows. */
 const UNANSWERED = [
@@ -35,7 +38,7 @@ const PLAIN_REASONS: Record<string, string> = {
   [CONTEXT_OVERFLOW_DETAIL]: "this thread is too long for the model",
   [CONTEXT_OVERFLOW_AFTER_FOLD_DETAIL]:
     "this thread is still too long for the model after compacting",
-  "an unexpected error stopped this turn": "something went wrong",
+  [ERRORED_DETAIL]: "something went wrong",
 };
 
 /** A stopped turn's `blocked_reason`, as the transcript words it. */

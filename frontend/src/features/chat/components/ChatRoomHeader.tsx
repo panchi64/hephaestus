@@ -9,6 +9,7 @@ import {
   TypewriterText,
   type MenuItem,
 } from "~/ui";
+import { plural } from "~/lib/format";
 import { REVEAL_SPEED_MS, pendingCount } from "../data";
 import { TURN_LOCK_HINT } from "../turnLock";
 import type { ChatViewport } from "../useChatViewport";
@@ -100,7 +101,7 @@ export function ChatRoomHeader(props: ChatRoomHeaderProps): JSX.Element {
               variant="ghost"
               leading="edit"
               onClick={() => props.viewport.toggleSurface("diff")}
-              aria-label={`Review ${count()} file${count() === 1 ? "" : "s"} this conversation changed in your projects`}
+              aria-label={`Review ${plural(count(), "file")} this thread changed in your projects`}
             >
               {count()} changed
             </Button>
@@ -113,13 +114,13 @@ export function ChatRoomHeader(props: ChatRoomHeaderProps): JSX.Element {
               variant="ghost"
               leading="more"
               iconSize={16}
-              aria-label="Session actions"
+              aria-label="Thread actions"
             />
           }
           items={
             [
               {
-                label: "Rename conversation",
+                label: "Rename thread",
                 icon: "edit",
                 disabled: !props.conversationId(),
                 onSelect: props.actions.rename,
@@ -134,7 +135,7 @@ export function ChatRoomHeader(props: ChatRoomHeaderProps): JSX.Element {
                 label: "Compact now",
                 icon: "layers",
                 pending: props.compacting(),
-                // Don't guess from length whether a fold would take anything: the backend
+                // Don't guess from length whether compacting would take anything: the backend
                 // knows how many turns it retains, and says so when it declines.
                 disabled:
                   !props.conversationId() ||
@@ -142,7 +143,7 @@ export function ChatRoomHeader(props: ChatRoomHeaderProps): JSX.Element {
                   props.turnLive(),
                 hint: props.turnLive()
                   ? TURN_LOCK_HINT
-                  : "There are no turns in this thread to fold yet.",
+                  : "There is nothing in this thread to compact yet.",
                 onSelect: props.actions.compact,
               },
               {
@@ -155,13 +156,13 @@ export function ChatRoomHeader(props: ChatRoomHeaderProps): JSX.Element {
                 onSelect: props.actions.openBrowser,
               },
               {
-                label: "Copy conversation",
+                label: "Copy thread",
                 icon: "copy",
                 disabled: props.messageCount() === 0,
                 onSelect: props.actions.copy,
               },
               {
-                label: "Delete conversation",
+                label: "Delete thread",
                 icon: "trash",
                 danger: true,
                 disabled: !props.conversationId() || props.turnLive(),

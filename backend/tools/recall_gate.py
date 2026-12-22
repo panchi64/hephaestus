@@ -61,7 +61,7 @@ async def gate_private_read(ctx: RunContext[RunDeps], ref: str, purpose: str | N
         caller = (await area.title(ctx.deps.owner_id, asker) if asker else None) or "a chat"
         raise ApprovalRequired(
             metadata={
-                ONCE_KEY: "Reads one of your private chats. Private chats always ask, and "
+                ONCE_KEY: "Reads one of your private threads. Private threads always ask, and "
                 + "no standing approval covers them.",
                 "explanation": f'Asked from "{caller}": {purpose.strip()}',
             }

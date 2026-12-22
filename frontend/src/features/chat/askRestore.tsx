@@ -13,7 +13,7 @@ export async function askRestore(
   const choice = await choose({
     title: "Restore files first?",
     detail:
-      "Turns from here on changed files in your folders. They are still as the agent left them.",
+      "Turns from here on changed files in your folders. Restoring overwrites them with how they were before.",
     confirmLabel: "Restore files and continue",
     alternateLabel: "Continue without restoring",
     content: () => (

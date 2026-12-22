@@ -10,6 +10,7 @@ export {
   refreshSessions,
   togglePin,
   useChatSessions,
+  useChatSessionsError,
   useChatSessionsFailed,
   useSessionArrivals,
 } from "./sessions";
@@ -34,7 +35,7 @@ export {
   revokeGrant,
   setAutoCompactOverride,
   setConversationPrivate,
-  useChatSessionSettled,
+  useChatSession,
 } from "./conversations";
 
 export {

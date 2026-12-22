@@ -19,21 +19,28 @@ import { PinDialogHost, useRelockTimer } from "~/features/private";
 import { useAmbientSignals } from "./ambient/useAmbientSignals";
 import { PluginWindowLayer } from "./plugin-windows";
 import {
+  COLLAPSED_WIDTH,
   Sidebar,
+  closeRailOverPage,
+  persistRailWidth,
   railCollapsed,
+  railNarrow,
+  railOverPage,
+  railWidth,
+  resizeRail,
   toggleRailCollapsed,
-  useSidebarWidth,
+  useNarrowRail,
 } from "./sidebar";
 import { isConnectedRoute, isFlushRoute } from "./nav";
 import { SettingsDialog, useSettingsRoute } from "./settings-dialog";
 
-/** The authenticated app chrome: sidebar rail + top status bar + the routed
- *  content region. Composed entirely from ~/ui. */
+/** The authenticated app chrome: the rail and the routed content region. */
 export function AppShell(props: { children: JSX.Element }): JSX.Element {
   const location = useLocation();
   const connected = () => isConnectedRoute(location.pathname);
   const session = useSession();
-  const rail = useSidebarWidth();
+  let rail: HTMLElement | undefined;
+  const overPage = useNarrowRail(() => rail);
   const settings = useSettingsRoute();
   useKeymap(() => [
     { combo: "mod+b", run: toggleRailCollapsed },
@@ -44,9 +51,7 @@ export function AppShell(props: { children: JSX.Element }): JSX.Element {
   useAmbientSignals();
   useRelockTimer(() => session.isAuthenticated);
 
-  // The notification feed is app-lifetime, not per-route: subscribe once the
-  // workspace is authenticated (the same signal the auth guard gates on) and
-  // tear down on logout/lock so no state survives to the next session.
+  // The feed lives as long as the session, so no state survives a lock.
   createEffect(
     () => session.isAuthenticated,
     (authenticated) => {
@@ -63,53 +68,69 @@ export function AppShell(props: { children: JSX.Element }): JSX.Element {
   return (
     // No fill: the ambient field (§11.1) paints under the whole shell.
     <div class="flex h-screen overflow-hidden text-text">
-      {/* The rail is drag-sized; the handle draws the hairline that used to be
-          the aside's right border. */}
-      {/* `overflow-hidden`, not `overflow-y-auto`: the rail's own body — the
-          thread list — owns the scroll now, so a scrollbar here would be a
-          second one around it. */}
+      <Show when={railOverPage()}>
+        <div
+          class="heph-fade-in fixed inset-0 z-50 bg-bg/80"
+          aria-hidden="true"
+          {...overPage.backdrop}
+        />
+      </Show>
+      {/* The one rail, in the page's row or lying over it: it holds the thread list's
+          polling and shortcuts, so it never remounts. Its list owns the scroll. */}
       <aside
-        class="shrink-0 overflow-hidden"
-        style={{ width: `${rail.width()}px` }}
+        ref={(el) => {
+          rail = el;
+        }}
+        class={cx(
+          "shrink-0 overflow-hidden outline-none",
+          railOverPage() &&
+            "fixed inset-y-0 left-0 z-50 max-w-[calc(100vw-48px)] bg-bg shadow-2",
+        )}
+        style={{ width: `${railWidth()}px` }}
+        role={railOverPage() ? "dialog" : undefined}
+        aria-modal={railOverPage() ? "true" : undefined}
+        aria-label={railOverPage() ? "Navigation" : undefined}
+        tabindex={railOverPage() ? -1 : undefined}
+        // A link to the page already on screen changes no route, and still closes it.
+        onClick={(e) => {
+          if ((e.target as Element).closest("a[href]")) closeRailOverPage();
+        }}
       >
         <Sidebar />
       </aside>
+      <Show when={railOverPage()}>
+        <div
+          class="shrink-0"
+          style={{ width: `${COLLAPSED_WIDTH}px` }}
+          aria-hidden="true"
+        />
+      </Show>
       <Show
-        when={!railCollapsed()}
-        // The folded rail has one width, so only the hairline is drawn.
+        when={!railCollapsed() && !railNarrow()}
+        // One width, so nothing to drag: only the hairline is drawn.
         fallback={<div class="w-px shrink-0 bg-line" />}
       >
         <ResizeHandle
           aria-label="Resize navigation rail"
-          onResize={rail.resize}
-          onResizeEnd={rail.persist}
+          onResize={resizeRail}
+          onResizeEnd={persistRailWidth}
         />
       </Show>
 
-      {/* No top bar: the content region runs to the window's top edge, and what the
-          bar held (notifications, plugin windows, the offline flag) is in the rail's
-          footer. */}
+      {/* No top bar: notifications, plugin windows and the offline flag are in the
+          rail's footer. */}
       <div class="relative flex min-w-0 flex-1 flex-col">
-        {/* The registration marks moved off the shell and onto `PageHeader`
-            (§9). Framing the content region put two crosses just above the page
-            and two in the bottom corners of the screen — bracketing the window
-            rather than anything in it. They now frame the header row, which is
-            an actual object. */}
         {/* No z-index: a stacking context here risks making this a backdrop root
             in some engines, which would leave the glass surfaces inside it
             blurring nothing (see the note on `.heph-glass`). */}
         <div class="relative min-h-0 flex-1">
-          {/* Scopes a loading *or throwing* screen to the content region;
-              without them the root blanks the shell too, taking the rail and
-              the status bar with it. The path is the reset key, so navigating
-              away from a broken screen clears the error. */}
+          {/* Scopes a loading or throwing screen to the content region, so the rail
+              stays. The path is the reset key: leaving a broken screen clears it. */}
           <main
             class={cx(
               "scrollbar-thin h-full overflow-y-auto px-6",
-              // The top and bottom insets are the ones a self-framing screen takes
-              // back — see `isFlushRoute`; it keeps 12px so its title clears the
-              // window's edge. Everything else keeps the even margin its registration
-              // marks are drawn against.
+              // A self-framing screen (`isFlushRoute`) draws to the edges, and keeps
+              // 12px so its title clears the window's.
               isFlushRoute(location.pathname) ? "pt-3 pb-0" : "py-6",
             )}
           >
@@ -128,10 +149,7 @@ export function AppShell(props: { children: JSX.Element }): JSX.Element {
         </div>
       </div>
 
-      {/* Mounted once, here, and reading its own open state from the URL. It
-          portals to the body, so where it sits in this tree decides nothing
-          about where it paints — only that it exists on every route, which is
-          what lets `?settings=…` open it over any of them. */}
+      {/* On every route, so `?settings=…` opens it over any of them. */}
       <SettingsDialog />
       {/* App-lifetime like the dialog: a window the operator opened stays up across
           every route change, so a game keeps going while they move around. */}

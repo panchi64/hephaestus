@@ -35,6 +35,7 @@ import {
   type BrowserInput,
 } from "../data";
 import type { BrowserState } from "../browserState";
+import { couldnt } from "../couldnt";
 import {
   heldButton,
   isPasteChord,
@@ -369,7 +370,7 @@ export function BrowserSurface(props: {
       props.browser.opened();
       setAttempt((n) => n + 1);
     } catch (err) {
-      toast.error(isApiError(err) ? err.detail : "Unable to open the browser.");
+      toast.error(couldnt("open the browser", err));
     } finally {
       setOpening(false);
     }
@@ -380,8 +381,8 @@ export function BrowserSurface(props: {
     if (id === null) return;
     const ok = await confirm({
       title: "End the browser session?",
-      detail: "The agent is told you closed it.",
-      confirmLabel: "End session",
+      detail: `Pages open in it are closed, and ${props.speaker} is told you ended it.`,
+      confirmLabel: "End browser session",
       tone: "alert",
     });
     if (!ok) return;
@@ -389,9 +390,7 @@ export function BrowserSurface(props: {
       await closeBrowser(id);
       props.browser.ended();
     } catch (err) {
-      toast.error(
-        isApiError(err) ? err.detail : "Unable to end the browser session.",
-      );
+      toast.error(couldnt("end the browser session", err));
     }
   }
 
@@ -431,12 +430,12 @@ export function BrowserSurface(props: {
             onClick={() => nav("reload")}
           />
         </Tooltip>
-        <Tooltip label="End session" side="bottom">
+        <Tooltip label="End browser session" side="bottom">
           <Button
             variant="ghost"
             size="sm"
             leading="stop"
-            aria-label="End session"
+            aria-label="End browser session"
             disabled={status() === "none" || status() === "ended"}
             onClick={() => void end()}
           />
@@ -530,7 +529,7 @@ export function BrowserSurface(props: {
               <EmptyState
                 icon="link"
                 message="Browser session ended"
-                hint="The agent's browser was closed."
+                hint={`Open another to watch and drive ${props.speaker}'s browser here.`}
                 action={
                   <Button
                     variant="default"

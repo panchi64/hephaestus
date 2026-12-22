@@ -30,7 +30,14 @@ export const SURFACE_RENDERERS: Record<
   SurfaceId,
   (viewport: ChatViewport) => JSX.Element
 > = {
-  tasks: (vp) => <TasksSurface items={vp.tasks} subagents={vp.subagents} />,
+  tasks: (vp) => (
+    <TasksSurface
+      items={vp.tasks}
+      subagents={vp.subagents}
+      live={vp.sending()}
+      speaker={vp.speaker()}
+    />
+  ),
   plan: (vp) => <PlanSurface plan={vp.plan} speaker={vp.speaker()} />,
   agents: (vp) => <SubagentsSurface viewport={vp} />,
   commands: (vp) => (
@@ -112,7 +119,7 @@ export const SURFACE_COUNT: Record<
       counts.asking + counts.waiting + counts.working + counts.queued;
     return live > 0
       ? { text: String(live), spoken: countLabel(counts) }
-      : count(vp.subagents().length, "finished agent");
+      : count(vp.subagents().length, "finished sub-agent");
   },
   commands: (vp) => {
     const failed = failedCount(vp.commands());

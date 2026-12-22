@@ -10,6 +10,7 @@
 
 import { createSignal, onCleanup } from "solid-js";
 import { toast } from "~/ui";
+import { couldnt } from "../couldnt";
 
 /** A file the panel's DOWNLOAD control can fetch on demand. `getBlob` is a thunk
  *  because the bytes are usually already in hand and should not be re-fetched, but
@@ -80,7 +81,7 @@ export function triggerDownload(): void {
   if (!download) return;
   download.getBlob().then(
     (blob) => downloadBlob(download.name, blob),
-    () => toast.error(`Could not download ${download.name}.`),
+    (err: unknown) => toast.error(couldnt(`download ${download.name}`, err)),
   );
 }
 

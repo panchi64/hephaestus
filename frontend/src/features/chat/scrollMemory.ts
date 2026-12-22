@@ -7,8 +7,9 @@ import { readLS, removeLS, writeLS } from "~/lib/storage";
 const SCROLL_KEY = "heph.chat.viewer.scroll.v2";
 const SCROLL_LRU_CAP = 200;
 
-// The first version stored private threads' file paths too, and its keys don't say whose.
-removeLS("heph.chat.viewer.scroll");
+/** The first version stored private threads' file paths too, and its keys don't say whose. */
+export const dropFirstVersion = (): void => removeLS("heph.chat.viewer.scroll");
+dropFirstVersion();
 
 type ScrollMap = Record<string, number>;
 

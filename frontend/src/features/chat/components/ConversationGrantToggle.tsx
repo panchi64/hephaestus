@@ -30,7 +30,7 @@ export function ConversationGrantToggle(props: {
 }): JSX.Element {
   return (
     <Checkbox
-      label="Don't ask again for this tool in this conversation"
+      label="Don't ask again for this tool in this thread"
       checked={props.checked}
       disabled={props.disabled}
       onChange={props.onChange}

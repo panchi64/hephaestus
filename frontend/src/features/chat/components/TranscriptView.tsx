@@ -2,7 +2,6 @@ import { For, Match, Show, Switch, createEffect, createMemo } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   Button,
-  EmptyState,
   ErrorBoundary,
   ErrorState,
   ListGroupHeader,
@@ -29,12 +28,15 @@ export interface TranscriptViewProps {
   scroll: TranscriptFollow;
   conversationId: () => string | null;
   history: () => HistoryStatus;
+  /** Why the history could not be read, in the backend's words. */
+  historyError: () => string | undefined;
   onRetryHistory: () => void;
   /** Shared with the composer dock so the two agree. */
   measure: string;
   /** Px height of the title block laid over the top of this scroll region. */
   insetTop: () => number;
-  empty?: JSX.Element;
+  /** Shown for a thread with nothing said in it. */
+  empty: JSX.Element;
 }
 
 /** Only tail turns animate on open: the rest are off screen and would cost frames. */
@@ -104,32 +106,22 @@ export function TranscriptView(props: TranscriptViewProps): JSX.Element {
             <div ref={props.scroll.contentRef}>
               {/* Keeps the composer and typed text alive if the message tree throws. */}
               <ErrorBoundary
-                message="This conversation failed to render"
+                message="Couldn't draw this thread"
                 resetKey={props.conversationId}
               >
                 <Show
                   when={props.stream.messages.length}
                   fallback={
-                    <Switch
-                      fallback={
-                        props.empty ?? (
-                          <EmptyState
-                            icon="chat"
-                            message="Start a conversation"
-                            hint="Ask a question, request a summary, or describe a task to begin."
-                          />
-                        )
-                      }
-                    >
+                    <Switch fallback={props.empty}>
                       <Match when={props.history() === "loading"}>
                         <div class="px-4 py-8 text-center">
-                          <LoadingText label="Loading conversation" />
+                          <LoadingText label="Loading thread" />
                         </div>
                       </Match>
                       <Match when={props.history() === "error"}>
                         <ErrorState
-                          message="This conversation could not be loaded"
-                          hint="Check the connection, then try again."
+                          message="Couldn't load this thread"
+                          hint={props.historyError()}
                           onRetry={props.onRetryHistory}
                         />
                       </Match>

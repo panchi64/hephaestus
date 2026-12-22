@@ -18,6 +18,7 @@
 import { createSignal, type Accessor } from "solid-js";
 import { api, isApiError } from "~/lib/api";
 import { toast } from "~/ui";
+import { couldnt } from "../couldnt";
 import type { InboxDTO } from "../data/wire";
 import {
   editItem,
@@ -119,7 +120,7 @@ export function createSteeringOps(deps: SteeringDeps): SteeringOps {
   }
 
   const tooLate = (what: string): void => {
-    toast.warn(`Too late to ${what} — the message already reached the model.`);
+    toast.warn(`Too late to ${what}. The message already reached the model.`);
   };
 
   async function withdraw(messageId: string): Promise<void> {
@@ -134,10 +135,7 @@ export function createSteeringOps(deps: SteeringDeps): SteeringOps {
         tooLate("withdraw");
         void refresh();
       } else {
-        toast.error(
-          (err as { detail?: string })?.detail ??
-            "Unable to withdraw the message.",
-        );
+        toast.error(couldnt("withdraw the message", err));
       }
     }
   }
@@ -157,9 +155,7 @@ export function createSteeringOps(deps: SteeringDeps): SteeringOps {
         stash(text);
         void refresh();
       } else {
-        toast.error(
-          (err as { detail?: string })?.detail ?? "Unable to edit the message.",
-        );
+        toast.error(couldnt("edit the message", err));
       }
     }
   }
@@ -190,9 +186,7 @@ export function createSteeringOps(deps: SteeringDeps): SteeringOps {
         tooLate("edit");
         void refresh();
       } else {
-        toast.error(
-          (err as { detail?: string })?.detail ?? "Unable to hold the message.",
-        );
+        toast.error(couldnt("hold the message while you edit it", err));
       }
     }
   }
@@ -204,9 +198,7 @@ export function createSteeringOps(deps: SteeringDeps): SteeringOps {
       adopt(id, await api.post<InboxDTO>(`/conversations/${id}/inbox/resume`));
       if (id === deps.conversationId()) deps.afterRelease(true);
     } catch (err) {
-      toast.error(
-        (err as { detail?: string })?.detail ?? "Unable to resume the queue.",
-      );
+      toast.error(couldnt("resume the queue", err));
     }
   }
 

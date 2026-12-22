@@ -11,7 +11,9 @@ import {
   toast,
   type TextTone,
 } from "~/ui";
-import { isApiError } from "~/lib/api";
+import { plural } from "~/lib/format";
+import { couldnt } from "../couldnt";
+import { putBackDetail } from "../putBack";
 import {
   fetchChangeDiff,
   revertChanges,
@@ -37,7 +39,7 @@ const NOT_READ = { path: "", patch: null };
 
 function toastReport(report: RevertReport): void {
   const back = report.reverted.length;
-  if (back) toast.success(`Put back ${back} file${back === 1 ? "" : "s"}.`);
+  if (back) toast.success(`Put back ${plural(back, "file")}`);
   for (const skipped of report.skipped) {
     // The backend's reason, verbatim: it names why this one file was left alone.
     toast.error(`${skipped.path} was left as it is: ${skipped.reason}.`);
@@ -48,7 +50,7 @@ function ChangeRow(props: {
   conversationId: string;
   file: ChangedFile;
   busy: boolean;
-  onRevert: (ids: string[]) => void;
+  onRevert: () => void;
   fontStep?: number;
   softWrap?: boolean;
 }): JSX.Element {
@@ -99,8 +101,8 @@ function ChangeRow(props: {
             <Button
               variant="ghost"
               disabled={props.busy}
-              onClick={() => props.onRevert([props.file.id])}
-              aria-label={`Put ${props.file.path} back as it was`}
+              onClick={() => props.onRevert()}
+              aria-label={`Put back ${props.file.path}`}
             >
               Put back
             </Button>
@@ -112,7 +114,7 @@ function ChangeRow(props: {
           <Resource
             data={diff}
             loadingLabel="Reading…"
-            errorMessage="Could not read this change."
+            errorMessage="Couldn't read this change"
             onRetry={() => void refresh(diff)}
           >
             {(read) => (
@@ -163,19 +165,32 @@ export function ProjectChangesList(props: {
       props.onChanged();
     } catch (err) {
       toast.error(
-        isApiError(err) ? err.detail : "Unable to put the files back.",
+        couldnt(
+          ids?.length === 1 ? "put the file back" : "put the files back",
+          err,
+        ),
       );
     } finally {
       setBusy(false);
     }
   };
 
+  const revertOne = async (file: ChangedFile): Promise<void> => {
+    const ok = await confirm({
+      title: `Put back ${file.path}?`,
+      detail: putBackDetail(file.status),
+      confirmLabel: "Put back",
+      tone: "alert",
+    });
+    if (ok) await revert([file.id]);
+  };
+
   const revertAll = async (): Promise<void> => {
     const ok = await confirm({
-      title: "Put every file back?",
+      title: `Put back ${plural(pending().length, "file")}?`,
       detail:
-        "Each file this conversation changed in your projects goes back to how it was before. A file changed again since is left as it is.",
-      confirmLabel: "Put back",
+        "Each file this thread changed in your projects is overwritten with how it was before, and files it created are deleted. A file changed again since is left as it is.",
+      confirmLabel: "Put all back",
       tone: "alert",
     });
     if (ok) await revert();
@@ -211,7 +226,7 @@ export function ProjectChangesList(props: {
                   conversationId={props.conversationId}
                   file={file}
                   busy={busy()}
-                  onRevert={(ids) => void revert(ids)}
+                  onRevert={() => void revertOne(file)}
                   fontStep={props.fontStep}
                   softWrap={props.softWrap}
                 />

@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { createComponent, renderToString } from "@solidjs/web";
+import { ERRORED_DETAIL } from "../data/stopMarker";
 import type { ChatMessage } from "../model";
+import { rememberFailure } from "../runFailure";
 import { MessageItem } from "./MessageItem";
 
 const stopped = (
@@ -37,6 +39,18 @@ test("an answer a stopped regenerate gave back has a note and no Continue", () =
   );
   expect(html).toContain("Regenerate stopped by you");
   expect(html).not.toContain("Continue");
+});
+
+test("a model's failure says what to do, with the endpoint's own words behind Details", () => {
+  rememberFailure("m-1", {
+    kind: "ModelQuotaExceededError",
+    message: "status_code: 429, body: insufficient_quota",
+  });
+  const html = rendered(stopped("user", ERRORED_DETAIL));
+  expect(html).toContain("out of credit. Add credit to it");
+  expect(html).toContain("Details");
+  expect(html).not.toContain("insufficient_quota");
+  expect(html).not.toContain("Stopped:");
 });
 
 test("a failure keeps its warning and its reason", () => {

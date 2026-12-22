@@ -95,6 +95,10 @@ export const useChatSessions = (): Accessor<ChatSummary[] | undefined> =>
 export const useChatSessionsFailed = (): Accessor<boolean> =>
   readSessions().failed;
 
+/** What that read failed with; undefined once one succeeds. */
+export const useChatSessionsError = (): Accessor<unknown> =>
+  readSessions().error;
+
 let arrivalsAccessor: Accessor<ReadonlySet<string>> | undefined;
 
 /** The thread ids the latest read of the list added — what the rail traces in.

@@ -28,6 +28,7 @@
 import { createMemo, createSignal, type Accessor } from "solid-js";
 import { api, isApiError } from "~/lib/api";
 import { toast, type ActionTone } from "~/ui";
+import { couldnt } from "../couldnt";
 import { awaitingKindOf } from "./awaitingKind";
 import { liveRunIdOf } from "./liveRun";
 import { bumpGrantsRevision } from "../data/conversations";
@@ -326,7 +327,7 @@ export function createApprovalOps(deps: ApprovalDeps): ApprovalOps {
         if (!deps.messages.some((m) => m.id === messageId)) return;
         deps.reconcileStaleDecision().catch(() => {
           toast.error(
-            "Couldn't reload this chat. Switch away and back to refresh it.",
+            "Couldn't reload this thread. Open another and come back to refresh it.",
           );
         });
         return;
@@ -334,8 +335,7 @@ export function createApprovalOps(deps: ApprovalDeps): ApprovalOps {
       // A transient failure (network blip, 5xx): the decision may not have
       // landed at all, so keep the card interactive and let the operator retry.
       toast.error(
-        (err as { detail?: string })?.detail ??
-          "Unable to submit the decision.",
+        couldnt(body.answers?.length ? "send the answer" : "send that", err),
       );
     }
   }

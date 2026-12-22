@@ -3,7 +3,7 @@ import { Dynamic, type JSX } from "@solidjs/web";
 import { MetClock, StatusDot, StatusFlag, Text, cx } from "~/ui";
 import { relativeTime } from "~/lib/format";
 import { useNow } from "~/lib/useNow";
-import { runStateSpec } from "~/features/chat/runState";
+import { runStateSpec } from "~/lib/runState";
 import type { ActivityItem } from "../activity";
 
 /** State, title, where it ran, readout. The where column gives way below `md`, where
@@ -28,9 +28,7 @@ export function ActivityRow(props: {
   const loud = () => spec()?.loud ?? false;
   const ticking = () =>
     props.item.state === "running" && props.item.startedAt !== undefined;
-  // A live run says what it is doing; at rest the row says where it ran.
   const where = () =>
-    (spec()?.live && props.item.detail) ||
     [props.item.workspace, props.item.model].filter(Boolean).join(" · ");
 
   return (

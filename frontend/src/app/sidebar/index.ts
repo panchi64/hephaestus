@@ -2,8 +2,14 @@ export { LockCell } from "./LockCell";
 export { RailFrame } from "./RailFrame";
 export { Sidebar } from "./Sidebar";
 export {
-  clampWidth,
+  COLLAPSED_WIDTH,
+  closeRailOverPage,
+  persistRailWidth,
   railCollapsed,
+  railNarrow,
+  railOverPage,
+  railWidth,
+  resizeRail,
   toggleRailCollapsed,
-  useSidebarWidth,
-} from "./useSidebarWidth";
+} from "./railShape";
+export { useNarrowRail } from "./useNarrowRail";

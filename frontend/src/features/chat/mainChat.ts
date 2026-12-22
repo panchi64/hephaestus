@@ -99,6 +99,8 @@ export interface MainChat {
   filing: Accessor<Filing>;
   /** Where the open thread's history read stands. */
   history: Accessor<HistoryStatus>;
+  /** Why that read failed, in the backend's words. */
+  historyError: Accessor<string | undefined>;
   /** Read the open thread's history again. */
   reloadHistory: () => void;
   /** The same for a thread the operator picked again; a live transcript is left alone. */
@@ -226,10 +228,8 @@ export function mainChat(): MainChat {
       setCurrentId(id);
       setAdopted(id);
     };
-    const { loaded, fromLoaded, history, reloadHistory } = createHistoryLoad(
-      currentId,
-      firstTurnOf,
-    );
+    const { loaded, fromLoaded, history, historyError, reloadHistory } =
+      createHistoryLoad(currentId, firstTurnOf);
     const stream = createChatStream(
       fromLoaded((s) => s.messages),
       currentId,
@@ -506,6 +506,7 @@ export function mainChat(): MainChat {
       filing,
       browserOpenedSeq,
       history,
+      historyError,
       reloadHistory,
       reselect: () => {
         if (!running) reloadHistory();

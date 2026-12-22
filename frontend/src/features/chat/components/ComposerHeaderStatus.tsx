@@ -9,12 +9,14 @@ import { activityLabel, type RosterCounts } from "../subagentRoster";
 export interface ComposerHeaderStatusProps {
   /** The thread's name, or null for one not yet created. */
   title: () => string | null;
-  /** The room's stream is driving a run — a turn, or a hand-started fold. */
+  /** The room's stream is driving a run: a turn, or a compaction started by hand. */
   streaming: () => boolean;
   /** Stop was pressed and the run has not let go yet. */
   stopping: () => boolean;
-  /** That run is a fold rather than a turn. */
+  /** That run is a compaction rather than a turn. */
   compacting: () => boolean;
+  /** The run's model request failed and is being sent again. */
+  retrying: () => boolean;
   /** The live run's transport gave up reconnecting. */
   detached: () => boolean;
   /** The run's own start instant and newest step, as the stream reported them. */
@@ -48,7 +50,7 @@ const STATUS_CLASS: Record<Status, string> = {
 /**
  * The left of the composer's plate: what the thread is doing, said where the operator
  * is about to type. At rest it names the thread — `New thread · ready` before one
- * exists — so the unit says which conversation the next message goes into.
+ * exists — so the unit says which thread the next message goes into.
  *
  * **Precedence, highest first**, and each rung says why it outranks the next:
  * - `Stopping` — it answers the operator's own press, which the backend can take a while to.
@@ -56,8 +58,8 @@ const STATUS_CLASS: Record<Status, string> = {
  *   plate would otherwise go on claiming a run nothing is listening to.
  * - A run waiting in line for its model endpoint: `waiting for <endpoint> · #<place>`,
  *   until `run.started` ends the wait.
- * - The live run: `Streaming` (or `Folding` for a hand-started fold, which is a run of
- *   its own), the step it is on once the stream has reported one, and its sub-agents.
+ * - The live run: `Streaming`, `Retrying` while its model request is sent again, or
+ *   `Compacting`, the step it is on once the stream has reported one, and its sub-agents.
  * - Sub-agents still at it after the turn has ended, so the thread never reads `ready`
  *   while work goes on in it.
  * - The resolved run state from the same `runState.ts` table the rail reads — except
@@ -101,7 +103,11 @@ export function ComposerHeaderStatus(
         )}
       </Match>
       <Match when={props.streaming()}>
-        {props.compacting() ? "Folding" : "Streaming"}
+        {props.retrying()
+          ? "Retrying"
+          : props.compacting()
+            ? "Compacting"
+            : "Streaming"}
         <Show when={props.runClock()?.step}>
           {(step) => <>{` · step ${step()}`}</>}
         </Show>

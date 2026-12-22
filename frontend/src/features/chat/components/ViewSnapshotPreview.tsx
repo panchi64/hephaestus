@@ -39,7 +39,7 @@ export function ViewSnapshotPreview(props: {
       data={props.files}
       onRetry={props.onRetryFiles}
       loadingLabel="Loading preview"
-      errorMessage="Could not load this version."
+      errorMessage="Couldn't load this version"
     >
       {(list) => (
         <Show
@@ -102,7 +102,7 @@ function EntryFrame(props: {
     <Resource
       data={renderUrl}
       loadingLabel="Loading preview"
-      errorMessage="Could not render this version."
+      errorMessage="Couldn't render this version"
     >
       {(url) => (
         <Show when={url()}>

@@ -7,25 +7,62 @@
 import { CONTEXT_OVERFLOW_AFTER_FOLD_DETAIL } from "~/lib/stream";
 import type { RunEvent } from "~/lib/stream";
 import { toast } from "~/ui";
+import { ERRORED_DETAIL } from "../../data/stopMarker";
 import { toStats } from "../../data/summaries";
+import {
+  plainFailure,
+  rememberFailure,
+  UNKNOWN_FAILURE,
+  type RunFailure,
+} from "../../runFailure";
 import { dropPreparing } from "../patch";
+import { markStopped } from "../stopped";
 import { dropLiveFolds, FOLD_RUN_KIND } from "./compaction";
 import type { FoldContext } from "./types";
+
+/** A compaction has no turn to show its details on, so its toast carries the reason. */
+function failureToast(failure: RunFailure, runKind: string | null): string {
+  const plain = plainFailure(failure);
+  if (runKind === FOLD_RUN_KIND)
+    return `Couldn't compact this thread. ${plain?.said ?? failure.message}`;
+  return plain
+    ? `${plain.said} ${plain.next}`
+    : `${UNKNOWN_FAILURE.said} ${failure.message}`.trim();
+}
+
+/** The backend's sentence without the exception class it names in brackets. */
+const retryToast = (message: string): string =>
+  message.replace(/ \([A-Z]\w*\)/, "");
+
+/** Names the control that answers it, which a turn already compacted isn't offered. */
+const contextToast = (detail: string | null | undefined): string =>
+  detail === CONTEXT_OVERFLOW_AFTER_FOLD_DETAIL
+    ? "This thread is still too long for the model after compacting. Edit or rewind an earlier message, or start a new thread."
+    : "This thread is too long for the model. Use Compact and retry on the stopped turn to go on.";
 
 /** Fold one lifecycle event; false when the event is not in this family. */
 export function foldLifecycle(ev: RunEvent, c: FoldContext): boolean {
   const { deps, assistantId, announce } = c;
   const { patchById, setMessages } = deps;
   switch (ev.type) {
-    case "run.error":
-      if (announce) toast.error(ev.message || "The run failed.");
+    case "run.error": {
+      const failure = { kind: ev.kind, message: ev.message };
+      if (announce) toast.error(failureToast(failure, deps.state.runKind));
       patchById(assistantId, (m) => {
         m.streaming = false;
-        dropPreparing(m);
+        m.retrying = false;
+      });
+      rememberFailure(assistantId, failure);
+      setMessages((list) => {
+        markStopped(list, assistantId, ERRORED_DETAIL);
+        const marked = list.findLast((m) => m.blocked);
+        if (marked?.blockedDetail === ERRORED_DETAIL)
+          rememberFailure(marked.id, failure);
       });
       deps.setErrored(true);
       deps.setRunQueue?.(null);
       return true;
+    }
     case "run.metrics":
       // The backend derives the window's fullness; the meter just renders it.
       // Authoritative either way: a null context (this turn ran on a windowless
@@ -37,35 +74,24 @@ export function foldLifecycle(ev: RunEvent, c: FoldContext): boolean {
       deps.setStats(toStats(ev));
       return true;
     case "limit.notice":
-      // A bound on the turn. "verify" is a transient "re-attempting…" progress note,
-      // not a stop — leave it silent. "continue" says the turn went on past a bound by
-      // itself, which the operator should know about but not be alarmed by. The rest
-      // stopped the run, so surface why.
-      if (announce && ev.limit === "continue") {
-        toast.info(ev.message);
-        return true;
+      // "verify" notes a re-attempt and stops nothing. "continue" is a model request that
+      // failed and is being sent again. The rest stopped the run.
+      if (ev.limit === "continue") {
+        patchById(assistantId, (m) => {
+          m.retrying = true;
+        });
+        if (announce) toast.info(retryToast(ev.message));
+      } else if (announce && ev.limit === "context") {
+        toast.error(contextToast(ev.detail));
+      } else if (announce && ev.limit !== "verify") {
+        toast.error(ev.message);
       }
-      //
-      // "context" gets a sentence of our own on the end, and it is the only limit
-      // that does: the backend's message says what the model refused and what the
-      // chassis already tried, but the remedy the operator has *here* is a control on
-      // the stopped turn, and only the frontend knows what that control is called.
-      // Naming it in the toast is what connects the thing that just happened to the
-      // button that answers it — the toast is transient, the marker is not.
-      //
-      // Only where the control is actually offered, though. A turn that already folded
-      // and still overran carries the after-fold marker, `BlockedFooter` withholds the
-      // button, and a toast naming it would contradict the sentence it is appended to.
-      if (announce && ev.limit !== "verify")
-        toast.error(
-          ev.limit === "context" &&
-            ev.detail !== CONTEXT_OVERFLOW_AFTER_FOLD_DETAIL
-            ? `${ev.message} Compact and retry on the stopped turn to fold this thread and carry on.`
-            : ev.message,
-        );
       return true;
     case "run.ended":
-      patchById(assistantId, (m) => dropPreparing(m));
+      patchById(assistantId, (m) => {
+        m.retrying = false;
+        dropPreparing(m);
+      });
       // A blocked outcome is a real stopping point, not a normal finish —
       // leave a persistent marker on the turn (the limit.notice toast alone
       // vanishes, and a reload would otherwise show a turn that just stops).

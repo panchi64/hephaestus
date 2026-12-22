@@ -20,6 +20,7 @@ import { toMessage } from "../data/messages";
 import { toViewSnapshotRef } from "../data/viewSnapshots";
 import type { ChatCreatedDTO, ConversationDetailDTO } from "../data/wire";
 import { fetchRewindPreview, type RewindPreview } from "../data/rewind";
+import { couldnt } from "../couldnt";
 import type { ChatMessage, ContextUsage, ViewSnapshotRef } from "../model";
 import {
   sendWithRestore,
@@ -77,10 +78,6 @@ export interface BranchingContext extends TranscriptStore {
     changed: boolean,
   ) => Promise<RestoreChoice>;
   onTurnComplete?: () => void;
-}
-
-function toastError(err: unknown, fallback: string): void {
-  toast.error((err as { detail?: string })?.detail ?? fallback);
 }
 
 export function createBranchingOps(ctx: BranchingContext) {
@@ -205,7 +202,7 @@ export function createBranchingOps(ctx: BranchingContext) {
       await ctx.driveRun(created.run_id, messageId);
     } catch (err) {
       if (onThread() && surfaceBusy(err)) return;
-      toastError(err, "Unable to regenerate the answer.");
+      toast.error(couldnt("regenerate the answer", err));
       if (onThread()) ctx.setSending(false);
     }
   }
@@ -278,7 +275,7 @@ export function createBranchingOps(ctx: BranchingContext) {
       return true;
     } catch (err) {
       if (onThread() && surfaceBusy(err)) return false;
-      toastError(err, "Unable to submit the edit.");
+      toast.error(couldnt("save the edit", err));
       if (onThread()) ctx.setSending(false);
       return false;
     }
@@ -300,7 +297,7 @@ export function createBranchingOps(ctx: BranchingContext) {
       reseatIfCurrent(conversationId, detail);
       ctx.onTurnComplete?.();
     } catch (err) {
-      toastError(err, "Unable to switch versions.");
+      toast.error(couldnt("switch versions", err));
     }
   }
 
@@ -316,9 +313,9 @@ export function createBranchingOps(ctx: BranchingContext) {
       reseatIfCurrent(conversationId, detail);
       ctx.onTurnComplete?.();
       // Unconditional, like the refresh: the rewind happened whichever thread is on screen.
-      toast.success("Rewound — your next message starts a new branch");
+      toast.success("Rewound. Your next message starts a new version");
     } catch (err) {
-      toastError(err, "Unable to rewind the conversation.");
+      toast.error(couldnt("rewind the thread", err));
     }
   }
 
@@ -348,23 +345,25 @@ export function createBranchingOps(ctx: BranchingContext) {
       } catch (err) {
         started(null);
         if (onThread()) ctx.setSending(false);
-        toastError(err, "Unable to compact this conversation.");
+        toast.error(couldnt("compact this thread", err));
       }
     });
   }
 
-  /** Delete a turn and everything after it. */
-  async function removeMessage(messageId: string): Promise<void> {
+  /** Delete a turn and everything after it. Resolves whether it is gone. */
+  async function removeMessage(messageId: string): Promise<boolean> {
     const conversationId = ctx.conversationId();
-    if (conversationId === null || ctx.sending()) return;
+    if (conversationId === null || ctx.sending()) return false;
     try {
       const detail = await api.del<ConversationDetailDTO>(
         `/conversations/${conversationId}/messages/${messageId}`,
       );
       reseatIfCurrent(conversationId, detail);
       ctx.onTurnComplete?.();
+      return true;
     } catch (err) {
-      toastError(err, "Unable to delete the message.");
+      toast.error(couldnt("delete the message", err));
+      return false;
     }
   }
 
@@ -387,7 +386,7 @@ export function createBranchingOps(ctx: BranchingContext) {
       ctx.patchById(messageId, (m) => {
         m.pinned = !next;
       });
-      toastError(err, "Unable to update the pin.");
+      toast.error(couldnt(next ? "pin the message" : "unpin the message", err));
     }
   }
 
@@ -408,7 +407,12 @@ export function createBranchingOps(ctx: BranchingContext) {
           s.snapshotId === snapshotId ? { ...s, keeper: !keeper } : s,
         ),
       );
-      toastError(err, "Unable to update the keeper flag.");
+      toast.error(
+        couldnt(
+          keeper ? "mark the version as a keeper" : "unmark the keeper",
+          err,
+        ),
+      );
     }
   }
 

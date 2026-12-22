@@ -206,7 +206,7 @@ export function ViewSnapshotCode(props: {
                       <Resource
                         data={text}
                         loadingLabel="Loading file"
-                        errorMessage="Could not load this file."
+                        errorMessage="Couldn't load this file"
                         onRetry={() => void refresh(text)}
                       >
                         {(code) => (
@@ -226,7 +226,7 @@ export function ViewSnapshotCode(props: {
                       <Resource
                         data={diffs}
                         loadingLabel="Loading diff"
-                        errorMessage="Could not load this diff."
+                        errorMessage="Couldn't load this diff"
                         onRetry={() => void refresh(diffs)}
                       >
                         {(list) => {

@@ -93,7 +93,7 @@ export function foldCompaction(ev: RunEvent, c: FoldContext): boolean {
       if (announce)
         toast.error(
           ev.message ||
-            `Compaction (${ev.reason}) failed — the conversation was not changed.`,
+            "Couldn't compact this thread. Nothing in it was changed.",
         );
       return true;
     case "conversation.compacted": {

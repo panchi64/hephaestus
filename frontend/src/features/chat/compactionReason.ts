@@ -23,7 +23,7 @@ import type { CompactionReason } from "./model";
 /** The trigger, named as the panel's own row value. */
 const CAUSE: Record<CompactionReason, string> = {
   threshold: "threshold reached",
-  overflow: "provider refused the request as too large",
+  overflow: "the endpoint refused the request as too long",
   manual: "manual trigger",
 };
 

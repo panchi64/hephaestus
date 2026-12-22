@@ -8,6 +8,7 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { cx, Button, EmptyState, Icon, Text } from "~/ui";
+import { exactCount } from "~/lib/format";
 import { createScrollMemory } from "../../scrollMemory";
 import { downloadBlob } from "../../viewport/downloadRegistry";
 import { BlobRead, readBlobText, type RendererProps } from "./BlobRead";
@@ -144,7 +145,7 @@ function CsvView(props: RendererProps & { text: string }): JSX.Element {
       <Show when={truncated()}>
         <div class="flex shrink-0 items-center justify-between gap-2 px-2 py-1.5">
           <Text variant="micro" tone="warn">
-            {`SHOWING FIRST ${ROW_CAP.toLocaleString()} OF ${sortedBody().length.toLocaleString()} ROWS — DOWNLOAD FOR THE FULL FILE`}
+            {`Showing the first ${exactCount(ROW_CAP)} of ${exactCount(sortedBody().length)} rows. Download for the full file.`}
           </Text>
           <Button
             variant="ghost"

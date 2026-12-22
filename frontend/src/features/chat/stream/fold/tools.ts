@@ -14,15 +14,14 @@ import {
 import {
   preparingTool,
   startedTool,
-  stringifyResult,
-  toContentParts,
   toolImages,
+  toolOutcome,
 } from "../../data/messages";
 import type { HostCommand } from "../../model";
 import { isTerminalTool } from "../../toolPresentation";
-import { describeToolResult } from "../../toolSummary";
 import { placeToolCall } from "../../toolTree";
 import {
+  answered,
   clearPark,
   dropPreparing,
   findHost,
@@ -40,6 +39,7 @@ export function foldTools(ev: RunEvent, c: FoldContext): boolean {
   const { patchById, setMessages } = deps;
   switch (ev.type) {
     case "tool.started":
+      patchById(assistantId, answered);
       // Terminal tools come from the table (`ToolEntry.terminal`); a script's call nests
       // on its card instead. Seeded running, because a call a grant or the level cleared
       // gets no `approval.required` to move it on; one that needs the operator does.
@@ -81,6 +81,7 @@ export function foldTools(ev: RunEvent, c: FoldContext): boolean {
       return true;
     case "tool.preparing":
       patchById(assistantId, (m) => {
+        answered(m);
         if (ev.replaces && !findTool(m, ev.tool_call_id)) {
           const old = m.blocks?.find(
             (b) =>
@@ -128,11 +129,9 @@ export function foldTools(ev: RunEvent, c: FoldContext): boolean {
         const t = findTool(m, ev.tool_call_id);
         if (t) {
           t.status = "ok";
-          t.result = stringifyResult(ev.result);
-          t.resultParts = toContentParts(ev.result_parts);
+          Object.assign(t, toolOutcome(ev.name, ev.result, ev.result_parts));
           t.diff = ev.diff ?? undefined;
           t.agent = ev.agent ?? undefined;
-          t.outcome = describeToolResult(ev.name, ev.result);
           t.images = toolImages(ev.images);
           // Same read as the cold mapper, so a reload keeps the declaration and fence.
           t.boundary = commandBoundary(ev.result);

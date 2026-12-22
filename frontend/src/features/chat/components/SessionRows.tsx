@@ -64,19 +64,21 @@ export function SessionRows(props: SessionRowsProps): JSX.Element {
                       ? {
                           open: fold.open(),
                           onToggle: fold.toggle,
-                          label: `Agent threads of ${s().title}`,
+                          label: `Sub-agent threads of ${s().title}`,
                         }
                       : undefined
                   }
                 />
                 <Show when={threads().length > 0}>
-                  <ThreadLog
-                    threads={threads()}
-                    open={fold.open()}
-                    childrenOf={childrenOf}
-                    currentId={props.currentId}
-                    onSelect={props.onSelect}
-                  />
+                  <div data-thread-log="">
+                    <ThreadLog
+                      threads={threads()}
+                      open={fold.open()}
+                      childrenOf={childrenOf}
+                      currentId={props.currentId}
+                      onSelect={props.onSelect}
+                    />
+                  </div>
                 </Show>
               </>
             );

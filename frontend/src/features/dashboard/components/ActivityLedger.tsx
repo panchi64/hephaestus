@@ -1,6 +1,6 @@
-import { For, Show } from "solid-js";
+import { For, Match, Show, Switch } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { EmptyState, LoadingText, Text } from "~/ui";
+import { EmptyState, ErrorState, LoadingText, Text } from "~/ui";
 import type { Activity } from "../activity";
 import { ActivityRow } from "./ActivityRow";
 
@@ -10,6 +10,9 @@ export function ActivityLedger(props: {
   activity: Activity;
   /** The thread list has not arrived yet, so "none" would be a guess. */
   loading: boolean;
+  /** The thread list's first read failed, and what the backend said. */
+  failure?: { hint?: string };
+  onRetry: () => void;
   onOpen: (conversationId: string) => void;
 }): JSX.Element {
   return (
@@ -27,20 +30,30 @@ export function ActivityLedger(props: {
       <Show
         when={props.activity.items.length}
         fallback={
-          <Show
-            when={!props.loading}
+          <Switch
             fallback={
+              <EmptyState
+                icon="terminal"
+                message="No threads yet"
+                hint="Start one above to see it here."
+              />
+            }
+          >
+            <Match when={props.failure}>
+              {(failure) => (
+                <ErrorState
+                  message="Couldn't load your threads"
+                  hint={failure().hint}
+                  onRetry={() => props.onRetry()}
+                />
+              )}
+            </Match>
+            <Match when={props.loading}>
               <div class="px-4 py-8 text-center">
                 <LoadingText label="Loading activity" />
               </div>
-            }
-          >
-            <EmptyState
-              icon="terminal"
-              message="No conversations yet"
-              hint="Start one above to see it here."
-            />
-          </Show>
+            </Match>
+          </Switch>
         }
       >
         <For each={props.activity.items}>

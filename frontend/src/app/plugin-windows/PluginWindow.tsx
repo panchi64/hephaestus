@@ -13,7 +13,15 @@ import { createSettled } from "~/lib/settled";
 import { SandboxedFrame } from "~/features/chat/components/SandboxedFrame";
 import { newThread, openThread, openThreadId } from "~/features/chat/data";
 import { openWindowSession } from "~/features/plugins/windows";
-import { Button, Icon, LoadingText, Text, cx } from "~/ui";
+import {
+  Button,
+  ErrorState,
+  Icon,
+  LoadingText,
+  Text,
+  cx,
+  errorText,
+} from "~/ui";
 import { connectBridge } from "./bridge/broker";
 import {
   windowActions,
@@ -181,12 +189,16 @@ export function PluginWindow(props: {
         <Switch
           fallback={
             <Errored
-              fallback={
-                <Text variant="micro" tone="dim" class="p-3">
-                  This window could not be opened. The plugin may have been
-                  switched off or changed.
-                </Text>
-              }
+              fallback={(err, reset) => (
+                <ErrorState
+                  message="Couldn't open this window"
+                  hint={errorText(err())}
+                  onRetry={() => {
+                    reload();
+                    reset();
+                  }}
+                />
+              )}
             >
               <Loading fallback={<LoadingText label="Opening" />}>
                 <SandboxedFrame

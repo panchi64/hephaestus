@@ -1,25 +1,30 @@
 import { For, Show, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { ActionButtons, ActionFrame, Row, Stack, Text } from "~/ui";
+import {
+  ActionButtons,
+  ActionFrame,
+  Row,
+  Stack,
+  Text,
+  type TextTone,
+} from "~/ui";
 import { duration } from "~/lib/format";
+import { commandFlag } from "../commandFlag";
 import type { ApprovalDecision, HostCommand, HostCommandPhase } from "../model";
 import { AutoReason, CautionsAndGrant } from "./ApprovalCautions";
 import { CommandBoundary, FenceNote } from "./CommandBoundary";
 import { createGrantToggle } from "./ConversationGrantToggle";
 import { createAdoptedOpen } from "./ProcessRow";
 
-/** The state at the plate's far end. Hue only for running (info) and failed or denied
- *  (alert); a finished command is dim, since a green OK on every success spends the accent on nothing. */
-const phaseFlag: Record<
-  HostCommandPhase,
-  { tone: "warn" | "info" | "dim" | "alert"; label: string }
-> = {
-  pending: { tone: "warn", label: "Awaiting approval" },
-  running: { tone: "info", label: "Running" },
-  ok: { tone: "dim", label: "Done" },
-  error: { tone: "alert", label: "Failed" },
-  denied: { tone: "alert", label: "Denied" },
-  stale: { tone: "dim", label: "Decided elsewhere" },
+/** The state at the plate's far end. A finished command is dim, since a green Done on every
+ *  success spends the accent on nothing. */
+const PHASE_TONE: Record<HostCommandPhase, TextTone> = {
+  pending: "warn",
+  running: "info",
+  ok: "dim",
+  error: "alert",
+  denied: "alert",
+  stale: "dim",
 };
 
 /**
@@ -121,9 +126,6 @@ function Terminal(props: {
   onDecide: (toolCallId: string, approved: boolean) => void;
 }): JSX.Element {
   const c = () => props.command;
-  // An unknown phase (newer backend, replayed event) falls back to a neutral flag.
-  const flag = () =>
-    phaseFlag[c().phase] ?? { tone: "dim" as const, label: c().phase };
   // Rests open, since its output is the point; yields to the turn's expand-all/collapse-all.
   const { open: showOutput } = createAdoptedOpen(props, () => true);
   // Decided locally, before the optimistic transition off "pending".
@@ -170,8 +172,8 @@ function Terminal(props: {
           when={!decidedPending()}
           fallback={
             <Text variant="micro" tone="dim">
-              {props.decided ? "Approved" : "Denied"} —{" "}
-              {props.held ? "awaiting the other decisions…" : "submitting…"}
+              {props.decided ? "Approved" : "Denied"}.{" "}
+              {props.held ? "Decide the others to go on." : "Sending…"}
             </Text>
           }
         >
@@ -214,7 +216,7 @@ function Terminal(props: {
 
       <Show when={c().phase === "denied"}>
         <Text variant="body" tone="alert">
-          Denied — not executed.
+          Denied, so it never ran.
         </Text>
       </Show>
 
@@ -222,8 +224,7 @@ function Terminal(props: {
             a refetch reconciles the transcript. */}
       <Show when={c().phase === "stale"}>
         <Text variant="body" tone="dim">
-          Decided elsewhere — this was resolved from another session; the
-          transcript will catch up shortly.
+          Decided in another window. This thread will catch up shortly.
         </Text>
       </Show>
 
@@ -285,8 +286,8 @@ function Terminal(props: {
                 </Text>
               )}
             </Show>
-            <Text variant="meta" tone={flag().tone}>
-              {flag().label}
+            <Text variant="meta" tone={PHASE_TONE[c().phase]}>
+              {commandFlag(c().phase).label}
             </Text>
           </div>
           {body()}

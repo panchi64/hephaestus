@@ -4,6 +4,7 @@ import { fetchPluginWindows } from "~/features/plugins/windows";
 import { createSettled } from "~/lib/settled";
 import { Icon, Menu, RAIL_ICON_BUTTON_CLASS, StatusCell } from "~/ui";
 import { pluginWindows, windowActions } from "~/lib/stores/pluginWindows";
+import { closeRailOverPage } from "../sidebar/railShape";
 
 /** The rail's launcher for every window the live plugins offer: a cell of the footer
  *  strip, or a square of the collapsed rail. The list is read again whenever the menu
@@ -50,11 +51,13 @@ export function PluginLauncher(props: {
         items={windows().map((spec) => ({
           label: spec.title,
           icon: "plug",
-          onSelect: () =>
+          onSelect: () => {
             windowActions.open(spec, {
               width: window.innerWidth,
               height: window.innerHeight,
-            }),
+            });
+            closeRailOverPage();
+          },
         }))}
       />
     </Show>

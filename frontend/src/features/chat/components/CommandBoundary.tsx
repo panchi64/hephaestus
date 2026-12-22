@@ -3,6 +3,7 @@ import type { JSX } from "@solidjs/web";
 import { Button, Row, Stack, Text, toast } from "~/ui";
 import { allowableHost, boundaryReadout } from "../commandBoundary";
 import { useAllowHost } from "../allowHostContext";
+import { couldnt } from "../couldnt";
 import type { CommandBoundaryFacts } from "../model";
 
 /**
@@ -103,9 +104,7 @@ function AllowHost(props: { host: string }): JSX.Element {
       setState("allowed");
     } catch (err) {
       setState("idle");
-      toast.error(
-        (err as { detail?: string })?.detail ?? "Unable to allow that host.",
-      );
+      toast.error(couldnt(`allow ${props.host}`, err));
     }
   }
 

@@ -118,10 +118,11 @@ export function WorktreeFileTree(props: {
         <ResourceView
           data={props.listing}
           onRetry={props.onRetry}
-          loadingLabel="Reading the workspace"
+          loadingLabel="Reading the project's files"
+          errorMessage="Couldn't read the project's files"
           isEmpty={() => rows().length === 0}
           emptyMessage={
-            props.editedOnly ? "No files changed" : "No files in the workspace"
+            props.editedOnly ? "No files changed" : "No files in this project"
           }
         >
           {(listing) => (
@@ -132,8 +133,8 @@ export function WorktreeFileTree(props: {
                     marker means. */}
                 <div class="px-3 py-2">
                   <Text variant="caption" tone="dim">
-                    Showing the project checkout — this thread has no worktree
-                    yet.
+                    Showing your own copy of the project. This thread has no
+                    worktree yet.
                   </Text>
                 </div>
               </Show>
@@ -180,7 +181,7 @@ export function WorktreeFileTree(props: {
                     partial tree that looks complete is the failure this prevents. */}
                 <div class="px-3 py-2">
                   <Text variant="caption" tone="dim">
-                    The workspace has more files than this list shows.
+                    The project has more files than this list shows.
                   </Text>
                 </div>
               </Show>

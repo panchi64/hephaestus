@@ -12,9 +12,9 @@ import {
   toast,
   type TextTone,
 } from "~/ui";
-import { isApiError } from "~/lib/api";
-import { relativeTime } from "~/lib/format";
+import { plural, relativeTime } from "~/lib/format";
 import { refreshProjects } from "~/lib/stores/projects";
+import { couldnt } from "../couldnt";
 import {
   discardBranch,
   mergeBranch,
@@ -224,6 +224,39 @@ export function FileList(props: {
   );
 }
 
+/** What a merge does to each file, in its confirmation. */
+function MergedFiles(props: { files: FileChange[] }): JSX.Element {
+  const effect = (status: FileChange["status"]): string =>
+    status === "added"
+      ? "Create"
+      : status === "deleted"
+        ? "Delete"
+        : "Overwrite";
+  return (
+    <Show when={props.files.length > 0}>
+      <ul class="max-h-64 divide-y divide-line overflow-y-auto border border-line">
+        <For each={props.files}>
+          {(file) => (
+            <li class="flex items-baseline gap-2 px-2 py-1">
+              <Text
+                variant="code"
+                tone="bright"
+                class="min-w-0 flex-1 truncate"
+                title={file.path}
+              >
+                {file.path}
+              </Text>
+              <Text variant="meta" tone="dim">
+                {effect(file.status)}
+              </Text>
+            </li>
+          )}
+        </For>
+      </ul>
+    </Show>
+  );
+}
+
 export function DiffSurface(props: {
   branch: () => BranchState | null | undefined;
   onChanged: () => void;
@@ -240,20 +273,24 @@ export function DiffSurface(props: {
   const files = (b: BranchState): FileChange[] => b.files ?? [];
 
   const merge = async (b: BranchState): Promise<void> => {
+    const ok = await confirm({
+      title: `Merge ${plural(b.filesChanged, "file")} into ${b.baseRef}?`,
+      detail:
+        "This writes to your own copy of the project. The files below are overwritten with this branch's changes. If one conflicts with a change of yours, nothing is merged.",
+      confirmLabel: "Merge",
+      content: () => <MergedFiles files={files(b)} />,
+    });
+    if (!ok) return;
     setBusy(true);
     try {
       await mergeBranch(b.conversationId);
-      toast.success("Merged into your working tree.");
+      toast.success(`Merged into ${b.baseRef}`);
       props.onChanged();
       // The project's uncommitted count and current branch just changed.
       refreshProjects();
     } catch (err) {
-      toast.error(
-        isApiError(err)
-          ? // Git's conflict message verbatim: the operator resolves it.
-            err.detail
-          : "Unable to merge this branch.",
-      );
+      // Git's conflict message verbatim: the operator resolves it.
+      toast.error(couldnt("merge this branch", err));
     } finally {
       setBusy(false);
     }
@@ -262,7 +299,7 @@ export function DiffSurface(props: {
   const discard = async (b: BranchState): Promise<void> => {
     const ok = await confirm({
       title: "Discard this branch?",
-      detail: `Everything ${props.speaker} changed in this conversation is thrown away. Your own working tree is untouched either way.`,
+      detail: `Everything ${props.speaker} changed on it is thrown away and can't be brought back. Your own copy of the project is not touched.`,
       confirmLabel: "Discard",
       tone: "alert",
     });
@@ -270,12 +307,10 @@ export function DiffSurface(props: {
     setBusy(true);
     try {
       await discardBranch(b.conversationId);
-      toast.success("Branch discarded.");
+      toast.success("Branch discarded");
       props.onChanged();
     } catch (err) {
-      toast.error(
-        isApiError(err) ? err.detail : "Unable to discard this branch.",
-      );
+      toast.error(couldnt("discard this branch", err));
     } finally {
       setBusy(false);
     }
@@ -354,7 +389,7 @@ export function DiffSurface(props: {
                 <EmptyState
                   icon="branch"
                   message="Nothing changed yet"
-                  hint="The agent has not written anything on this branch."
+                  hint={`${props.speaker} has not written anything on this branch.`}
                 />
               }
             >
@@ -394,7 +429,7 @@ export function DiffSurface(props: {
               Discard
             </Button>
             <Text variant="micro" tone="dim">
-              Merge is the only thing that writes your own working tree.
+              Only Merge writes to your own copy of the project.
             </Text>
           </div>
         </div>

@@ -15,8 +15,8 @@
  */
 
 import { createSignal, type Accessor } from "solid-js";
-import { isApiError } from "~/lib/api";
 import { confirm, copyToClipboard, toast } from "~/ui";
+import { couldnt } from "./couldnt";
 import { buildConversationTranscript } from "./transcriptExport";
 import {
   deleteConversation,
@@ -65,8 +65,8 @@ export async function retitleConversation(
   try {
     await regenerateTitle(conversationId);
     toast.success("Title regenerated");
-  } catch {
-    toast.error("Unable to regenerate the title.");
+  } catch (err) {
+    toast.error(couldnt("regenerate the title", err));
   } finally {
     markRetitling(conversationId, false);
   }
@@ -79,16 +79,16 @@ export async function deleteConversationFlow(
   conversationId: string,
 ): Promise<boolean> {
   const ok = await confirmDelete(
-    "Delete this conversation?",
-    "This permanently removes the thread, its history and its images.",
+    "Delete this thread?",
+    "This permanently deletes the thread, its history and its images.",
   );
   if (!ok) return false;
   try {
     await deleteConversation(conversationId);
-    toast.success("Conversation deleted");
+    toast.success("Thread deleted");
     return true;
-  } catch {
-    toast.error("Unable to delete the conversation.");
+  } catch (err) {
+    toast.error(couldnt("delete the thread", err));
     return false;
   }
 }
@@ -103,7 +103,8 @@ export interface ConversationActionDeps {
   /** Whether a turn is in flight, which switches off every act that rewrites or
    *  removes the thread. */
   sending: () => boolean;
-  removeMessage: (messageId: string) => Promise<void>;
+  /** Resolves whether the message is gone; a failure has already been reported. */
+  removeMessage: (messageId: string) => Promise<boolean>;
   /** The thread's browser, which an open marks as running. */
   browser: BrowserState;
   /** Put the browser panel on screen. */
@@ -156,11 +157,9 @@ export function createConversationActions(
     if (!id || deps.sending()) return;
     try {
       deps.onForked(await forkConversation(id, messageId));
-      toast.success("Forked into a new conversation.");
+      toast.success("Forked into a new thread");
     } catch (err) {
-      toast.error(
-        isApiError(err) ? err.detail : "Unable to fork this conversation.",
-      );
+      toast.error(couldnt("fork this thread", err));
     }
   }
 
@@ -178,9 +177,7 @@ export function createConversationActions(
       try {
         await openBrowser(id);
       } catch (err) {
-        toast.error(
-          isApiError(err) ? err.detail : "Unable to open the browser.",
-        );
+        toast.error(couldnt("open the browser", err));
         return;
       }
       deps.browser.opened();
@@ -199,11 +196,10 @@ export function createConversationActions(
     if (!id || deps.sending()) return;
     const ok = await confirmDelete(
       "Delete this message?",
-      "This removes it, everything after it, and their images.",
+      "This permanently deletes it, everything after it, and their images.",
     );
     if (!ok) return;
-    await deps.removeMessage(messageId);
-    toast.success("Message deleted");
+    if (await deps.removeMessage(messageId)) toast.success("Message deleted");
   }
 
   async function putBack(messageId: string): Promise<void> {
@@ -218,9 +214,7 @@ export function createConversationActions(
       if (!(await askPutBack(changes))) return;
       toast.success(putBackSummary(await putBackTurn(id, messageId)));
     } catch (err) {
-      toast.error(
-        isApiError(err) ? err.detail : "Unable to put this turn back.",
-      );
+      toast.error(couldnt("put this turn back", err));
     }
   }
 
@@ -235,7 +229,7 @@ export function createConversationActions(
     copyTranscript: () =>
       copyToClipboard(
         buildConversationTranscript(deps.messages, deps.speaker()),
-        "Conversation",
+        "Thread",
       ),
   };
 }
