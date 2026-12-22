@@ -165,6 +165,12 @@ export function shortDate(at: Instant, now: Date = new Date()): string {
     : `${day} ${d.getFullYear()}`;
 }
 
+/** The local date by its weekday, `Tue, Dec 22`, for a date read as "today". */
+export function weekdayDate(at: Instant): string {
+  const d = toDate(at);
+  return d ? `${DAYS_SHORT[d.getDay()]}, ${shortDate(d, d)}` : raw(at);
+}
+
 /** A month as a heading, `March`, with the year only when it differs from `now`'s. */
 export function monthHeading(at: Date, now: Date): string {
   const month = MONTHS[at.getMonth()];

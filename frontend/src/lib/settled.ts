@@ -4,6 +4,8 @@ export interface Settled<T> {
   /** The last value the read landed, or undefined before the first; never waits. */
   value: Accessor<T | undefined>;
   failed: Accessor<boolean>;
+  /** What the latest read failed with; undefined once one succeeds. */
+  error: Accessor<unknown>;
   /** Counts every attempt that ended, success or failure, so a caller can tell a repeat
    *  of the same outcome from no answer at all. */
   landed: Accessor<number>;
@@ -15,17 +17,20 @@ export interface Settled<T> {
 export function createSettled<T>(read: Accessor<T>): Settled<T> {
   const [value, setValue] = createSignal<T | undefined>();
   const [failed, setFailed] = createSignal(false);
+  const [error, setError] = createSignal<unknown>();
   const [landed, setLanded] = createSignal(0);
   createEffect(read, {
     effect: (v) => {
       setFailed(false);
+      setError(undefined);
       setValue(() => v);
       setLanded((n) => n + 1);
     },
-    error: () => {
+    error: (err) => {
       setFailed(true);
+      setError(() => err);
       setLanded((n) => n + 1);
     },
   });
-  return { value, failed, landed };
+  return { value, failed, error, landed };
 }

@@ -1,0 +1,63 @@
+/* ==========================================================================
+   THE THREAD LIST ARRIVING (§8). `playSequence` marks each part with its start
+   (`--arrive-at`) and unmarks it once it has landed. The square cuts on bright
+   and drops to its own colour, the title resolves out of the ordinary rise, and
+   the readout cuts on last. Every phase is paint alone, so the rows hold their
+   places and answer from the first frame. After rail.css: a running square's
+   blink waits for its arrival to end.
+   ========================================================================== */
+.heph-rail-row[data-arriving] {
+  animation: heph-arrive-bare 1ms step-end var(--arrive-at) backwards;
+}
+.heph-rail-row[data-arriving] .heph-rail-glyph {
+  animation:
+    heph-arrive-snap 1ms step-end var(--arrive-at) backwards,
+    heph-arrive-charge 96ms step-end var(--arrive-at);
+}
+.heph-rail-row[data-arriving] .heph-rail-fold {
+  animation: heph-arrive-snap 1ms step-end var(--arrive-at) backwards;
+}
+.heph-rail-row[data-arriving] .heph-rail-title {
+  animation: heph-reveal-rise var(--motion-base) var(--ease) var(--arrive-at)
+    backwards;
+}
+.heph-rail-row[data-arriving] .heph-rail-readout {
+  animation: heph-arrive-snap 1ms step-end
+    calc(var(--arrive-at) + var(--motion-base)) backwards;
+}
+/* The agent threads hung under a row, as one piece. */
+[data-arriving="log"] {
+  animation: heph-reveal-fade var(--motion-base) var(--ease) var(--arrive-at)
+    backwards;
+}
+/* A heading's words cut on, its rule draws across, and the count lands at the end. */
+[data-arriving="new"] > .heph-list-plate,
+[data-arriving="new"] .heph-rail-heading {
+  animation: heph-arrive-snap 1ms step-end var(--arrive-at) backwards;
+}
+[data-arriving] > .heph-list-plate[data-rule]::after {
+  transform-origin: left;
+  animation: heph-frame-draw var(--motion-base) var(--ease) var(--arrive-at)
+    backwards;
+}
+[data-arriving] > .heph-list-plate .heph-list-plate-count {
+  animation: heph-arrive-snap 1ms step-end
+    calc(var(--arrive-at) + var(--motion-base)) backwards;
+}
+@keyframes heph-arrive-snap {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes heph-arrive-charge {
+  from {
+    background: var(--text-bright);
+  }
+}
+/* A selected or waiting row's fill and edge come with its square. */
+@keyframes heph-arrive-bare {
+  from {
+    background: transparent;
+    box-shadow: none;
+  }
+}

@@ -36,7 +36,25 @@ test("holds the last landed value while the next one loads, and reports a failur
   await tick();
   flush();
   expect(settled.failed()).toBe(true);
+  expect(settled.error()).toMatchObject({ message: "no" });
   expect(settled.value()).toBe(20);
+
+  setN(3);
+  await tick();
+  await tick();
+  flush();
+  expect(settled.failed()).toBe(false);
+  expect(settled.error()).toBeUndefined();
+});
+
+test("hands back an API error as the plain object it is", async () => {
+  const refusal = { status: 500, detail: "The database is busy" };
+  const settled = createRoot(() =>
+    createSettled(createMemo(() => Promise.reject(refusal))),
+  );
+  await tick();
+  flush();
+  expect(settled.error()).toEqual(refusal);
 });
 
 test("counts a repeated failure as a new landing", async () => {

@@ -333,6 +333,7 @@ export {
 } from "./components/confirmState";
 export { confirmThen, type ConfirmThenOptions } from "./components/confirmThen";
 export { isOverlayOpen } from "./overlayStack";
+export { useOverlay } from "./useOverlay";
 export { discardThen } from "./discard";
 export { useUnsavedGuard } from "./useUnsavedGuard";
 export {
@@ -349,6 +350,7 @@ export {
   type RevealProps,
   type RevealMotion,
 } from "./components/Reveal";
+export { playSequence, type SequenceItem } from "./sequence";
 export { Collapse, type CollapseProps } from "./components/Collapse";
 export { Divider, type DividerProps } from "./components/Divider";
 export {

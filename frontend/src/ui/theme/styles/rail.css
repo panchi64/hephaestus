@@ -191,10 +191,10 @@
   background: var(--text-bright);
 }
 .heph-rail-row[data-state="running"] .heph-rail-glyph {
-  background: var(--accent);
+  background: var(--accent-info);
 }
 .heph-rail-row[data-state="running"] .heph-rail-readout {
-  color: var(--accent);
+  color: var(--accent-info);
 }
 @media (prefers-reduced-motion: no-preference) {
   .heph-rail-row[data-state="running"] .heph-rail-glyph {

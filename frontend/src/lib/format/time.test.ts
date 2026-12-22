@@ -14,6 +14,7 @@ import {
   parseInstant,
   relativeTime,
   shortDate,
+  weekdayDate,
 } from "./time";
 
 const hostZone = process.env.TZ;
@@ -39,6 +40,7 @@ describe("local time in America/Puerto_Rico", () => {
     expect(clockTimeSeconds(late)).toBe("9:30:05 PM");
     expect(dateTime(late)).toBe("Dec 22 2026, 9:30 PM");
     expect(shortDate(late, now)).toBe("Dec 22");
+    expect(weekdayDate(late)).toBe("Tue, Dec 22");
     expect(longTimestamp(late)).toBe("Tue, Dec 22nd 2026 @ 9:30 PM");
     expect(dayLabel(late, now.getTime())).toBe("Yesterday");
   });

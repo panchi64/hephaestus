@@ -57,6 +57,21 @@ function commitOlder(more: boolean): void {
   setHasOlder(more);
 }
 const [loadingOlder, setLoadingOlder] = createSignal(false);
+
+/** How the latest read of the newest page went. A failed one keeps what was held. */
+export type NotificationsRead =
+  | { state: "loading" }
+  | { state: "ready" }
+  | { state: "failed"; error: unknown };
+const [latestRead, setLatestRead] = createSignal<NotificationsRead>({
+  state: "loading",
+});
+let readFailed = false;
+function commitRead(next: NotificationsRead): void {
+  readFailed = next.state === "failed";
+  setLatestRead(next);
+}
+
 // The newest notification the live stream created. Never set by a backfill, so a
 // reconnect does not replay history as arrivals.
 const [lastCreated, setLastCreated] = createSignal<Notification | null>(null);
@@ -158,9 +173,9 @@ async function hydrate(signal: AbortSignal): Promise<void> {
     replaced += 1;
     commit(shown, () => page.unreadCount - left);
     commitOlder(page.items.length === PAGE_SIZE);
-  } catch {
-    /* best effort — the live stream still delivers new notifications; the
-     * next reconnect (or an explicit re-hydrate) retries the backfill. */
+    commitRead({ state: "ready" });
+  } catch (error) {
+    if (gen === generation) commitRead({ state: "failed", error });
   } finally {
     if (gen !== generation) return; // don't clobber a newer read's hydrating/buffered
     hydrating = false;
@@ -183,9 +198,20 @@ export function startNotifications(): void {
   void streamNotifications({
     signal: ac.signal,
     onEvent: handleStreamEvent,
-    onStateChange: setConnectionState,
+    onStateChange: (state) => {
+      setConnectionState(state);
+      // The stream replays only what it sent, never a page that failed to load.
+      if (state === "open" && readFailed) retryNotifications();
+    },
   });
   void hydrate(ac.signal);
+}
+
+/** Read the newest page again, after a read that failed. */
+export function retryNotifications(): void {
+  if (!controller) return;
+  commitRead({ state: "loading" });
+  void hydrate(controller.signal);
 }
 
 /** Follow the Private area's lock. Shutting drops what is held of private threads at once.
@@ -235,7 +261,13 @@ export function stopNotifications(): void {
   commitOlder(false);
   setLoadingOlder(false);
   setLastCreated(null);
+  commitRead({ state: "loading" });
   setConnectionState("idle");
+}
+
+/** What an action resolves with when the backend refused it, once it has been undone. */
+export interface Refused {
+  error: unknown;
 }
 
 /** Page one more window of history in behind the oldest item held — the way to reach
@@ -244,7 +276,7 @@ export function stopNotifications(): void {
  *
  *  `unreadCount` is not re-read from the page: it is the same global figure, and writing
  *  it back would clobber the optimistic decrement of a `markRead` in flight. */
-export async function loadOlder(): Promise<void> {
+export async function loadOlder(): Promise<Refused | void> {
   if (loadingOlder() || !hasOlder()) return;
   const oldest = held[held.length - 1];
   if (!oldest) return;
@@ -259,8 +291,8 @@ export async function loadOlder(): Promise<void> {
     const ids = new Set(held.map((n) => n.id));
     commit([...held, ...page.items.filter((n) => !ids.has(n.id))]);
     commitOlder(page.items.length === PAGE_SIZE);
-  } catch {
-    /* best effort — the control stays offered, so a failed page is a retry away. */
+  } catch (error) {
+    if (gen === generation) return { error };
   } finally {
     if (gen === generation) setLoadingOlder(false);
   }
@@ -275,19 +307,21 @@ async function relay(
   path: string,
   body: { ids: string[] } | undefined,
   undo: () => void,
-): Promise<void> {
+): Promise<Refused | void> {
   const shownOn = replaced;
   try {
     await api.post(`/notifications/${path}`, body);
-  } catch {
+  } catch (error) {
     if (replaced === shownOn) undo();
     else if (controller) void hydrate(controller.signal);
+    // Nobody is left to tell once the feed has stopped.
+    if (running) return { error };
   }
 }
 
 /** Mark specific notifications read — optimistic, rolled back on failure. The backend's
  *  `notification.updated` echoes merge as no-ops. */
-export async function markRead(ids: string[]): Promise<void> {
+export async function markRead(ids: string[]): Promise<Refused | void> {
   if (ids.length === 0) return;
   // The rows this call actually flipped — its undo list, and its share of the badge.
   const { items: next, before: flipped } = setReadState(
@@ -296,14 +330,14 @@ export async function markRead(ids: string[]): Promise<void> {
     new Date().toISOString(),
   );
   commit(next, (c) => Math.max(0, c - flipped.length));
-  await relay("read", { ids }, () => {
+  return relay("read", { ids }, () => {
     const back = flipped.filter(mayHold);
     commit(restoreReadState(held, back), (c) => c + back.length);
   });
 }
 
 /** Mark specific notifications unread — optimistic, rolled back on failure. */
-export async function markUnread(ids: string[]): Promise<void> {
+export async function markUnread(ids: string[]): Promise<Refused | void> {
   if (ids.length === 0) return;
   const { items: next, before: flipped } = setReadState(
     held,
@@ -311,19 +345,19 @@ export async function markUnread(ids: string[]): Promise<void> {
     null,
   );
   commit(next, (c) => c + flipped.length);
-  await relay("unread", { ids }, () => {
+  return relay("unread", { ids }, () => {
     const back = flipped.filter(mayHold);
     commit(restoreReadState(held, back), (c) => Math.max(0, c - back.length));
   });
 }
 
 /** Remove notifications — optimistic; the removed rows are put back on failure. */
-export async function dismiss(ids: string[]): Promise<void> {
+export async function dismiss(ids: string[]): Promise<Refused | void> {
   if (ids.length === 0) return;
   const { items: next, removed } = removeRows(held, new Set(ids));
   const unreadRemoved = removed.filter((n) => !n.readAt).length;
   commit(next, (c) => Math.max(0, c - unreadRemoved));
-  await relay("delete", { ids }, () => {
+  return relay("delete", { ids }, () => {
     const back = removed.filter(mayHold);
     const unreadBack = back.filter((n) => !n.readAt).length;
     commit(reinsertRows(held, back), (c) => c + unreadBack);
@@ -336,14 +370,14 @@ export const canDismiss = (n: Notification): boolean =>
   n.kind !== "private_waiting";
 
 /** Remove every read notification — optimistic; the removed rows are put back on failure. */
-export async function clearRead(): Promise<void> {
+export async function clearRead(): Promise<Refused | void> {
   const { items: next, removed } = removeRows(
     held,
     (n) => Boolean(n.readAt) && canDismiss(n),
   );
   if (removed.length === 0) return;
   commit(next);
-  await relay("clear_read", undefined, () => {
+  return relay("clear_read", undefined, () => {
     commit(reinsertRows(held, removed.filter(mayHold)));
   });
 }
@@ -353,7 +387,7 @@ export async function clearRead(): Promise<void> {
  *  It relays and zeroes unconditionally: the badge counts every notification the operator
  *  owns, including ones beyond the pages loaded here. A rollback restores the count that
  *  was on screen, and only the rows this call flipped. */
-export async function markAllRead(): Promise<void> {
+export async function markAllRead(): Promise<Refused | void> {
   const prevUnread = heldUnread;
   const { items: next, before: flipped } = setReadState(
     held,
@@ -361,7 +395,7 @@ export async function markAllRead(): Promise<void> {
     new Date().toISOString(),
   );
   commit(next, () => 0);
-  await relay("read_all", undefined, () => {
+  return relay("read_all", undefined, () => {
     const back = flipped.filter(mayHold);
     commit(
       restoreReadState(held, back),
@@ -405,6 +439,9 @@ export function useNotifications() {
     },
     get loadingOlder(): boolean {
       return loadingOlder();
+    },
+    get latestRead(): NotificationsRead {
+      return latestRead();
     },
     get lastCreated(): Notification | null {
       return lastCreated();

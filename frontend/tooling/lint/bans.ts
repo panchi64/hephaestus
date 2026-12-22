@@ -27,6 +27,8 @@ export const BANS: Ban[] = [
       "Use `Modal`, `Drawer`, `FramedOverlay` or `confirm` from `~/ui`, so Esc closes the top layer only.",
     allow: {
       "src/ui/**": "The overlays themselves.",
+      "src/app/AppShell.tsx":
+        "The rail over a narrow page is the one instance that must keep running, which no overlay in `~/ui` offers.",
       "src/app/plugin-windows/PluginWindow.tsx":
         "A plugin's window floats beside the page and is not modal, which no overlay in `~/ui` offers.",
       "src/features/chat/components/ChatViewportMounts.tsx":
@@ -93,10 +95,6 @@ export const BANS: Ban[] = [
     word: /\b[Cc]hats\b|\bchat\b(?! models?\b)|\bChat (?!models?\b)[a-z]/,
     message:
       'Say "thread", not "chat". "Chat" is only the page\'s name and part of "Chat model".',
-    allow: {
-      "src/plugins/discord/**":
-        "A chat on Discord is Discord's own, not a thread.",
-    },
   },
   {
     word: /(?<!\b(browser|sign-in) )\bsessions?\b/i,

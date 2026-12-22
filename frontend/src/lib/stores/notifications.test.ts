@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import type { Notification } from "~/lib/stream/notificationEvents";
 import {
   markConversationRead,
+  retryNotifications,
   setPrivateAreaOpen,
   startNotifications,
   stopNotifications,
@@ -122,6 +123,53 @@ describe("a change that fails after the lock changed", () => {
     fail();
     await done;
     expect(useNotifications().unreadCount).toBe(0);
+  });
+});
+
+describe("a read that fails", () => {
+  let refuse = true;
+  const until = async (state: string): Promise<void> => {
+    const now = (): string => useNotifications().latestRead.state;
+    for (let i = 0; i < 200 && now() !== state; i++) await Bun.sleep(1);
+    expect(now()).toBe(state);
+  };
+
+  beforeAll(() => {
+    fetchSpy.mockImplementation(
+      Object.assign(
+        (input: RequestInfo | URL, init?: RequestInit) => {
+          if (String(input).endsWith("/notifications/stream"))
+            return quietStream(init);
+          return Promise.resolve(
+            refuse
+              ? Response.json({ detail: "The vault is busy" }, { status: 500 })
+              : Response.json(page),
+          );
+        },
+        { preconnect: () => {} },
+      ),
+    );
+  });
+  afterAll(stopNotifications);
+
+  test("keeps the backend's reason, and a retry loads the list", async () => {
+    startNotifications();
+    expect(useNotifications().latestRead.state).toBe("loading");
+    await until("failed");
+    expect(useNotifications().latestRead).toMatchObject({
+      error: { detail: "The vault is busy" },
+    });
+    refuse = false;
+    retryNotifications();
+    await until("ready");
+    expect(useNotifications().items).toHaveLength(5);
+  });
+
+  test("an action hands back the refusal once it is undone", async () => {
+    refuse = true;
+    const refused = await useNotifications().dismiss(["n1"]);
+    expect(refused).toMatchObject({ error: { detail: "The vault is busy" } });
+    expect(useNotifications().items).toHaveLength(5);
   });
 });
 
