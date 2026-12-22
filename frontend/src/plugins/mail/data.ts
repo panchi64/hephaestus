@@ -77,6 +77,7 @@ function toFolder(dto: FolderOut): EmailFolder {
     id: dto.id,
     accountId: dto.accountId,
     name: dto.name,
+    role: dto.role,
     count: dto.count,
   };
 }
@@ -157,15 +158,16 @@ async function fetchMessages(
 
 const getMessages = query(fetchMessages, "mail-messages");
 
-const getSpamCount = query(async (account: string): Promise<number> => {
-  if (!account) return 0;
+const getSpam = query(async (account: string): Promise<EmailMessage[]> => {
+  if (!account) return [];
   const params = new URLSearchParams({
     account_id: account,
     include_spam: "true",
+    limit: "200",
   });
   const rows = await api.get<MessageOut[]>(`/mail/messages?${params}`);
-  return rows.filter((m) => m.spam).length;
-}, "mail-spam-count");
+  return rows.filter((m) => m.spam).map(toMessage);
+}, "mail-spam");
 
 const getMessage = query(async (id: string | null) => {
   if (!id) return null;
@@ -183,18 +185,27 @@ export function useEmailMessages(
   return createMemo(() => getMessages(accountId(), folderId()));
 }
 
-/** Invalidate the listing, spam count and open message after a mutation. */
-export function refreshEmailMessages(): void {
-  void revalidate([getMessages.key, getSpamCount.key, getMessage.key]);
+/** Invalidate what a mutation can change, folder unread counts included. */
+function refreshEmailMessages(): void {
+  void revalidate([
+    getFolders.key,
+    getMessages.key,
+    getSpam.key,
+    getMessage.key,
+  ]);
 }
 
-/**
- * How much of this account the backend flagged as spam (EMAIL-2). Its own request
- * because the inbox listing deliberately excludes spam — the count is a triage readout,
- * not a filter the screen applies.
- */
-export function useEmailSpamCount(accountId: () => string): Accessor<number> {
-  return createMemo(() => getSpamCount(accountId()));
+/** Invalidate every mail read, for a Retry. */
+export function refreshMail(): void {
+  refreshEmailMessages();
+  void revalidate([getAccounts.key, getSuggestions.key]);
+}
+
+/** The account's recent messages flagged as spam, which the listing leaves out. */
+export function useEmailSpam(
+  accountId: () => string,
+): Accessor<EmailMessage[]> {
+  return createMemo(() => getSpam(accountId()));
 }
 
 /** One message with its body, fetched from the provider on first open, then cached. */
@@ -214,10 +225,7 @@ const getSuggestions = query(
   "mail-suggestions",
 );
 
-/**
- * Drafts written in the operator's own learned voice. An empty list is a real answer —
- * a workspace with no utility model bound simply has none to offer.
- */
+/** Drafts in the operator's voice; an empty list means there are none to offer. */
 export function useReplySuggestions(
   messageId: () => string | null,
 ): Accessor<ReplySuggestion[]> {

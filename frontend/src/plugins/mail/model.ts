@@ -13,6 +13,8 @@ export interface EmailFolder {
   id: string;
   accountId: string;
   name: string;
+  /** Normalized across providers: "inbox", "sent", "spam" and so on. */
+  role: string;
   count: number;
 }
 

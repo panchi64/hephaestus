@@ -209,7 +209,7 @@ def _message_out(view: MessageView, detail: MessageDetail | None = None) -> Mess
 
 
 def _suggestion_out(draft: DraftView) -> ReplySuggestionOut:
-    return ReplySuggestionOut(id=draft.id, label=draft.label or "SUGGESTED REPLY", body=draft.body)
+    return ReplySuggestionOut(id=draft.id, label=draft.label or "Suggested reply", body=draft.body)
 
 
 def _profile_out(stored: StyleProfileView | None) -> StyleProfileOut | None:
@@ -224,7 +224,8 @@ def _fail(exc: MailError) -> HTTPException:
     """The one place the domain's error taxonomy becomes status codes, so every endpoint
     reports the same failure the same way."""
     if isinstance(exc, MailAuthError):
-        return HTTPException(status_code=401, detail=str(exc))
+        # Not 401: the app takes that as the operator's own sign-in ending.
+        return HTTPException(status_code=502, detail=str(exc))
     if isinstance(exc, MailUnavailableError):
         return HTTPException(status_code=503, detail=str(exc))
     if isinstance(exc, MailUnsupportedError):
