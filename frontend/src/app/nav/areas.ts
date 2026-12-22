@@ -18,7 +18,7 @@ export const AREAS: NavArea[] = [
     id: "comms",
     label: "COMMS",
     icon: "mail",
-    description: "Mail, schedule, and the agent's standing work",
+    description: "Mail, calendar and routines",
     items: [
       ...PLUGIN_NAV.filter((entry) => entry.item.lead).map((e) => e.item),
       {

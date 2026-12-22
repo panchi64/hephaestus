@@ -29,6 +29,11 @@ export function compactCount(n: number, precise = false): string {
   return `${(n / 1_000_000).toFixed(1)}M`;
 }
 
+/** A count in full, grouped by thousands (`12,000`). */
+export function exactCount(n: number): string {
+  return n.toLocaleString("en-US");
+}
+
 /** A model's context window as its vendor names it (`128K`, `200K`, `1M`). */
 export function contextWindow(tokens: number): string {
   // Vendors count in thousands (128000) or in 1024s (131072); a round thousand is decimal.

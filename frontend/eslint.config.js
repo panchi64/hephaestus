@@ -1,6 +1,8 @@
 import { defineConfig } from "eslint/config";
 import tseslint from "typescript-eslint";
 import solid from "eslint-plugin-solid/configs/v2";
+import { banConfigs } from "./tooling/lint/bans.ts";
+import { vocabulary } from "./tooling/lint/vocabulary.ts";
 
 export default defineConfig(
   {
@@ -19,20 +21,17 @@ export default defineConfig(
       "solid/prefer-structured-class": "error",
       // Underscore-prefixed args/vars are intentional placeholders.
       "@typescript-eslint/no-unused-vars": [
-        "warn",
+        "error",
         { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
       ],
     },
   },
+  // Every ban and its exceptions live in `tooling/lint/bans.ts`; inline ones do nothing.
   {
-    // These two render markdown and highlighted code that the pipeline has already
-    // sanitized; there is no way to mount that HTML without `innerHTML`.
-    files: [
-      "src/ui/components/Markdown.tsx",
-      "src/ui/components/CodeBlock.tsx",
-    ],
-    rules: { "solid/no-innerhtml": "off" },
+    linterOptions: { noInlineConfig: true },
+    plugins: { hephaestus: { rules: { vocabulary } } },
   },
+  ...banConfigs(),
   {
     // Tests read stores and signals directly to assert on them; there is no owner to track.
     files: ["src/**/*.test.ts"],
