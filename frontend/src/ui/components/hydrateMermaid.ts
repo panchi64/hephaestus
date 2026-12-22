@@ -298,6 +298,10 @@ function readout(state: DiagramState): JSX.Element {
   return Text({ variant: "meta", tone: "dim", children: label });
 }
 
+/** How far a small drawing is enlarged to fill the column: its 10px labels then sit at
+ *  the prose's own size. */
+const MAX_ENLARGEMENT = 1.5;
+
 /** The body of the frame. A drawn diagram is wrapped in a button rather than
  *  given a separate "open" control: the drawing *is* the affordance, it gets
  *  keyboard focus and Enter for free by being the element it actually is, and
@@ -310,7 +314,10 @@ function body(
   if (state.kind === "drawn") {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = "block w-full cursor-zoom-in bg-transparent p-2";
+    button.className = "mx-auto block w-full cursor-zoom-in bg-transparent p-2";
+    // On the button, not the SVG: the lightbox shows the same markup full size.
+    const drawn = state.svg.viewBox.baseVal.width;
+    if (drawn > 0) button.style.maxWidth = `${drawn * MAX_ENLARGEMENT}px`;
     button.setAttribute("aria-label", `View ${legend} full screen`);
     button.addEventListener("click", open);
     button.appendChild(state.svg);
@@ -341,9 +348,13 @@ function mount(diagram: Diagram): () => void {
   const [lightboxOpen, setLightboxOpen] = createSignal(false);
   const [objectUrl, setObjectUrl] = createSignal<string | undefined>();
 
-  const release = (): void => {
+  const revoke = (): void => {
     const url = objectUrl();
     if (url) URL.revokeObjectURL(url);
+  };
+
+  const release = (): void => {
+    revoke();
     setObjectUrl(undefined);
   };
 
@@ -401,7 +412,8 @@ function mount(diagram: Diagram): () => void {
   );
 
   return () => {
-    release();
+    // Runs in a component's cleanup, where writing a signal throws in dev.
+    revoke();
     dispose();
   };
 }
