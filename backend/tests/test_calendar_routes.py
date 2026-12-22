@@ -142,17 +142,19 @@ async def test_syncing_everything_reports_a_failed_calendar_without_abandoning_t
         ]
 
 
+@pytest.mark.parametrize("password", ["hunter2", "hunter/2", "[hunter2"])
 async def test_a_password_saved_in_the_server_url_never_reaches_a_failure_or_the_log(
-    caplog: pytest.LogCaptureFixture,
+    password: str, caplog: pytest.LogCaptureFixture
 ):
+    """A slash or a bracket in it makes the URL one the parser can't read."""
     async with client_app() as (client, _app):
         calendar_id = await _calendar(
-            client, "Work", caldavUrl="https://operator:hunter2@dav.example.com/cal/"
+            client, "Work", caldavUrl=f"https://operator:{password}@dav.example.com/cal/"
         )
         for path in ("/calendar/sync", f"/calendar/calendars/{calendar_id}/sync"):
-            assert "hunter2" not in (await client.post(path)).text
+            assert "hunter" not in (await client.post(path)).text
     assert "calendar sync failed" in caplog.text
-    assert "hunter2" not in caplog.text
+    assert "hunter" not in caplog.text
 
 
 async def test_an_event_its_server_would_not_delete_stays():

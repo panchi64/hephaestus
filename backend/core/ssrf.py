@@ -72,22 +72,27 @@ async def assert_public_url(url: str) -> None:
     IP (a custom resolver/transport); until then the guard stops the direct and
     open-redirect cases, not a timed rebind.
     """
-    parts = urlsplit(url)
     refused = f"refused to fetch {bare_url(url)!r}"
+    try:
+        parts = urlsplit(url)
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        # Not chained: the parser's error quotes the part it couldn't read, which in
+        # `user:pass/word@host` is the password.
+        raise SSRFError(f"{refused}: the address is not valid") from None
     if parts.scheme not in _ALLOWED_SCHEMES:
         raise SSRFError(f"{refused}: scheme {parts.scheme!r} is not allowed")
     # Embedded credentials (user:pass@host) would be sent to the host as auth —
     # a public host could then harvest a secret the URL was tricked into carrying.
     if parts.username or parts.password:
         raise SSRFError(f"{refused}: URLs with embedded credentials are not allowed")
-    host = parts.hostname
     if not host:
         raise SSRFError(f"{refused}: no host")
 
     loop = asyncio.get_running_loop()
     try:
         infos = await loop.run_in_executor(
-            None, lambda: socket.getaddrinfo(host, parts.port, proto=socket.IPPROTO_TCP)
+            None, lambda: socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
         )
     except socket.gaierror as exc:
         raise SSRFError(f"{refused}: host {host!r} did not resolve") from exc
