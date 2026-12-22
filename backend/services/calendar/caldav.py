@@ -29,13 +29,13 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, replace
 
-from models.calendar import LEFT_BEHIND
-from services.calendar.dav import DavFailed, DavRefused, RemoteListing
+from core.exceptions import SSRFError
+from models.calendar import LEFT_BEHIND, UTC_TIMEZONE
+from services.calendar.dav import DavError, DavFailed, DavRefused, RemoteListing
 from services.calendar.event_changes import EventChanges
-from services.calendar.exclusive import exclusively
 from services.calendar.ics import ParsedEvent, export_ics, read_ics
 from services.calendar.recurrence import canonical_rrule
-from services.calendar.remote import RemoteCalendar
+from services.calendar.remote import RemoteCalendar, holds, surely_not_made
 from services.calendar.service import EventView, ServerCopy
 
 logger = logging.getLogger(__name__)
@@ -78,7 +78,7 @@ class CalDavSync(EventChanges):
             await self._calendars.mark_synced(owner_id, calendar_id)
             return result
 
-        return await exclusively([calendar_id], work)
+        return await self._calendars.writes.run([calendar_id], work)
 
     async def _apply_remote(
         self, owner_id: str, calendar_id: str, remote: RemoteListing, *, mirror: bool
@@ -86,7 +86,8 @@ class CalDavSync(EventChanges):
         """Merge the server's objects in, then drop local events the server no longer has,
         unless the listing was truncated. An object whose etag matches the recorded one is
         not stored again."""
-        created = updated = skipped = 0
+        created = updated = 0
+        skipped = len(remote.withheld)
         seen_uids: set[str] = set()
         unreadable = False
 
@@ -113,7 +114,7 @@ class CalDavSync(EventChanges):
                     and etag is not None
                     and (existing.remote_etag, existing.remote_href) == (etag, href)
                 ):
-                    await self._record_cancellations(owner_id, existing, entry)
+                    await self._complete(owner_id, existing, entry)
                     continue
                 try:
                     if existing is None:
@@ -159,11 +160,13 @@ class CalDavSync(EventChanges):
             # event can be judged gone; skip the vanished pass whole.
             logger.warning(
                 "calendar: the remote listing was %s, so no local event was removed this sync",
-                f"cut at {MAX_REMOTE_OBJECTS} objects" if remote.truncated else "partly unreadable",
+                "cut short" if remote.truncated else "partly unreadable",
             )
             removed = 0
         else:
-            removed = await self._remove_vanished(owner_id, calendar_id, seen_uids, mirror=mirror)
+            removed = await self._remove_vanished(
+                owner_id, calendar_id, seen_uids, set(remote.withheld), mirror=mirror
+            )
         return SyncResult(
             pulled_created=created,
             pulled_updated=updated,
@@ -171,25 +174,32 @@ class CalDavSync(EventChanges):
             skipped=skipped,
         )
 
-    async def _record_cancellations(
-        self, owner_id: str, event: EventView, entry: ParsedEvent
-    ) -> None:
-        """Note which cancellations the server's unchanged copy holds, for an event stored
-        without that. One moved here since has dates the server's can't be compared with."""
-        if event.remote_exdates is not None or event.rrule is None or entry.rrule is None:
+    async def _complete(self, owner_id: str, event: EventView, entry: ParsedEvent) -> None:
+        """Store what an earlier sync left out of the server's unchanged copy: which dates it
+        cancels, and its zone if that was stored as UTC for want of a known name. An event
+        moved here since has dates that can't be compared with the server's."""
+        rule = canonical_rrule(entry.rrule) if entry.rrule else None
+        if (event.starts_at, event.all_day, event.rrule) != (entry.starts_at, entry.all_day, rule):
             return
-        same = (event.starts_at, event.timezone, event.all_day, event.rrule) == (
-            entry.starts_at,
-            entry.timezone,
-            entry.all_day,
-            canonical_rrule(entry.rrule),
-        )
-        if same:
-            copy = ServerCopy(event.remote_href, event.remote_etag, entry.exdates)
-            _ = await self._calendars.update_event(owner_id, event.id, server=copy)
+        misread = event.timezone == UTC_TIMEZONE != entry.timezone
+        unrecorded = event.remote_exdates is None and rule is not None
+        if misread or (unrecorded and event.timezone == entry.timezone):
+            _ = await self._calendars.update_event(
+                owner_id,
+                event.id,
+                timezone=entry.timezone,
+                rrule=entry.rrule,
+                server=ServerCopy(event.remote_href, event.remote_etag, entry.exdates),
+            )
 
     async def _remove_vanished(
-        self, owner_id: str, calendar_id: str, seen_uids: set[str], *, mirror: bool
+        self,
+        owner_id: str,
+        calendar_id: str,
+        seen_uids: set[str],
+        withheld: set[str],
+        *,
+        mirror: bool,
     ) -> int:
         """Delete local events that came from this server and are no longer on it, and in a
         ``mirror`` those from an earlier server too. An event with no ``remote_href`` was
@@ -197,7 +207,9 @@ class CalDavSync(EventChanges):
         removed = 0
         for event in await self._calendars.list_events(owner_id, calendar_id):
             left_behind = mirror and event.remote_href == LEFT_BEHIND
-            if (event.remote_href or left_behind) and event.uid not in seen_uids:
+            if event.remote_href in withheld or event.uid in seen_uids:
+                continue
+            if event.remote_href or left_behind:
                 await self._calendars.delete_event(owner_id, event.id)
                 removed += 1
         return removed
@@ -216,13 +228,28 @@ class CalDavSync(EventChanges):
         for event in await self._calendars.list_events(owner_id, calendar_id):
             if event.remote_href is not None:
                 continue
+            document = export_ics([event]).decode()
+            etag = None
             try:
-                href, etag = await remote.put(event.uid, export_ics([event]).decode())
-            except DavRefused, DavFailed:
-                logger.warning("calendar: remote refused an event during push", exc_info=True)
-                continue
+                href, etag = await remote.put(event.uid, document)
+            except DavError as exc:
+                href = remote.address_for(event.uid)
+                # Left unlinked, a copy that was made would undo later changes made here.
+                if surely_not_made(exc) or not await _made(remote, href, document):
+                    if not isinstance(exc, DavRefused | DavFailed):
+                        raise
+                    logger.warning("calendar: remote refused an event during push", exc_info=True)
+                    continue
             _ = await self._calendars.update_event(
                 owner_id, event.id, server=ServerCopy(href, etag, event.exdates)
             )
             pushed += 1
         return replace(result, pushed=pushed)
+
+
+async def _made(remote: RemoteCalendar, href: str, document: str) -> bool:
+    """Whether an upload that failed is seen to have gone through all the same."""
+    try:
+        return await holds(remote, href, document)
+    except DavError, SSRFError:
+        return False

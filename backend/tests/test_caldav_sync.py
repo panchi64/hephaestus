@@ -20,7 +20,7 @@ from core.vault import Vault
 from models.calendar import CalendarEvent
 from services.calendar import CalendarService, EventView
 from services.calendar.caldav import CalDavSync
-from services.calendar.dav import CHANGED, DavError, DavRefused, RemoteListing
+from services.calendar.dav import CHANGED, DavError, DavGone, DavRefused, RemoteListing
 from services.calendar.ics import export_ics
 from services.calendar.remote import RemoteCalendar, failure_reason
 
@@ -85,7 +85,9 @@ class FakeRemoteCalendar(RemoteCalendar):
     async def fetch(self, href: str) -> tuple[str, str | None]:
         if self.failure is not None:
             raise self.failure
-        [obj] = [obj for obj in self.stored if obj.url == href]
+        obj = next((obj for obj in self.stored if obj.url == href), None)
+        if obj is None:
+            raise DavGone("gone")
         return obj.data, obj.etag
 
     @override
@@ -107,6 +109,10 @@ class FakeRemoteCalendar(RemoteCalendar):
     @override
     async def move(self, href: str, etag: str | None, uid: str, collection: str) -> str | None:
         return None
+
+    @override
+    async def own_addresses(self) -> set[str]:
+        return set()
 
     @override
     def address_for(self, uid: str) -> str:

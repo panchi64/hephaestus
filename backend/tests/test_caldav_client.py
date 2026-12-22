@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import traceback
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable
 
 import httpx2
 import pytest
 
 from core import ssrf
 from core.exceptions import SSRFError
-from services.calendar.dav import DavCollection, DavError, DavRefused
+from services.calendar.dav import DavCollection, DavError, DavRefused, DavUnanswered
 from services.calendar.remote import failure_reason
 
 COLLECTION = "https://dav.example.com/calendars/operator/personal/"
@@ -86,6 +87,27 @@ async def test_a_response_whose_props_are_not_found_is_skipped():
     assert listing.objects == []
 
 
+async def test_an_object_listed_without_its_content_is_named():
+    gone, cut = (
+        f"<d:response><d:href>{href}</d:href><d:status>HTTP/1.1 {status}</d:status></d:response>"
+        for href, status in ((f"{COLLECTION}gone.ics", "404 Not Found"), (COLLECTION, "507 Full"))
+    )
+    whole = [
+        _object(COLLECTION, None),
+        _object(COLLECTION.rstrip("/"), None),
+        _object("a.ics", "DATA"),
+        _object("b.ics", "DATA", status="503 Busy"),
+        _object("c.ics", None),
+        gone,
+    ]
+    for responses, truncated in ((whole, False), ([*whole, cut], True)):
+        body = _multistatus(*responses)
+        async with _collection(lambda _, body=body: httpx2.Response(207, content=body)) as dav:
+            listing = await dav.objects(10)
+        assert listing.withheld == [f"{COLLECTION}b.ics", f"{COLLECTION}c.ics"]
+        assert listing.truncated is truncated
+
+
 async def test_the_listing_is_flagged_truncated_past_the_limit():
     def handler(_request: httpx2.Request) -> httpx2.Response:
         body = _multistatus(*(_object(f"{n}.ics", f"DATA{n}") for n in range(3)))
@@ -116,6 +138,25 @@ async def test_an_oversized_response_is_refused(monkeypatch: pytest.MonkeyPatch)
     async with _collection(handler) as dav:
         with pytest.raises(DavError, match="too large"):
             _ = await dav.objects(10)
+
+
+@pytest.mark.parametrize("listing", [True, False])
+async def test_a_server_that_trickles_its_answer_is_given_up_on(
+    listing: bool, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr("services.calendar.dav.REQUEST_S", 0.05)
+
+    async def trickle() -> AsyncGenerator[bytes]:
+        while True:
+            yield b" "
+            await asyncio.sleep(0.005)
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(207 if request.method == "REPORT" else 200, content=trickle())
+
+    async with asyncio.timeout(5), _collection(handler) as dav:
+        with pytest.raises(DavUnanswered, match="took too long"):
+            _ = await (dav.objects(10) if listing else dav.fetch(f"{COLLECTION}a.ics"))
 
 
 async def test_an_external_entity_is_never_resolved():
@@ -195,6 +236,29 @@ async def test_delete_is_guarded_by_a_strong_etag(etag: str | None, header: str 
 
     assert [(r.method, str(r.url)) for r in requests] == [("DELETE", f"{COLLECTION}a.ics")]
     assert requests[0].headers.get("if-match") == header
+
+
+@pytest.mark.parametrize(
+    ("collection", "destination"),
+    [
+        ("https://dav.example.com/calendários/work", "/calend%C3%A1rios/work/a.ics"),
+        ("https://op:hunter2@dav.example.com/work/", "/work/a.ics"),
+    ],
+)
+async def test_a_move_names_its_target_in_ascii_and_without_a_password(
+    collection: str, destination: str
+):
+    requests: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        return httpx2.Response(201)
+
+    async with _collection(handler) as dav:
+        moved = await dav.move(f"{COLLECTION}a.ics", None, "a", collection)
+
+    assert requests[0].headers["destination"] == f"https://dav.example.com{destination}"
+    assert moved is not None and "hunter2" not in moved
 
 
 async def test_deleting_an_object_already_gone_succeeds():

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from typing import Protocol
 
@@ -11,9 +11,12 @@ from core.exceptions import SSRFError
 from core.ssrf import bare_url
 from services.calendar.dav import (
     CHANGED,
+    DavConflict,
     DavError,
+    DavFailed,
     DavGone,
     DavRefused,
+    DavUnanswered,
     OutcomeUnknown,
     RemoteListing,
 )
@@ -31,6 +34,7 @@ class RemoteCalendar(Protocol):
     async def replace(self, href: str, ics: str, etag: str | None) -> str | None: ...
     async def move(self, href: str, etag: str | None, uid: str, collection: str) -> str | None: ...
     async def delete(self, href: str, etag: str | None) -> None: ...
+    async def own_addresses(self) -> set[str]: ...
     def address_for(self, uid: str) -> str: ...
 
 
@@ -93,8 +97,13 @@ class Remotes:
         event: EventView,
         href: str,
         change: Callable[[str], str | None],
+        *,
+        check: Callable[[str], Awaitable[None]] | None = None,
     ) -> tuple[str, str | None]:
         """Change the server's own copy of an event, and return it with the etag to store.
+
+        ``check`` gets the server's document before a change to it is sent, and raises
+        `DavRefused` to stop that.
 
         ``change`` gets the server's document, and returns it changed, or ``None`` when it
         already says so, as after a try whose answer was lost. The etag is ``None`` when the
@@ -115,14 +124,17 @@ class Remotes:
             return document, None if stale else known
         if stale:
             raise DavRefused(CHANGED)
+        if check is not None:
+            await check(document)
         held = changed
         try:
             written = await remote.replace(href, changed, etag or known)
-        except DavRefused:
-            raise
         except DavError as exc:
+            if surely_not_made(exc):
+                raise
             held, written = await read_back(remote, href, exc)
             if not _says(held, change):
+                raise_if_late(exc)
                 raise
         else:
             if written is None and known is not None:
@@ -135,28 +147,58 @@ class Remotes:
         """Delete the copy. Raises as `rewrite` does."""
         try:
             await remote.delete(href, etag)
-        except DavRefused:
-            raise
         except DavError as exc:
+            if surely_not_made(exc):
+                raise
             try:
                 _ = await read_back(remote, href, exc)
             except DavGone:
                 return
+            raise_if_late(exc)
             raise
 
 
+def surely_not_made(exc: DavError) -> bool:
+    """Whether a write's failure alone says that the server didn't make it. After any other,
+    only what the server holds tells."""
+    return isinstance(exc, DavRefused) and not isinstance(exc, DavConflict)
+
+
+def may_be_late(exc: DavError) -> bool:
+    """Whether the server may still make a write that failed this way, though what it holds
+    doesn't show it yet."""
+    timed_out = isinstance(exc, DavFailed) and exc.status == 504
+    return timed_out or isinstance(exc, DavUnanswered)
+
+
+def raise_if_late(exc: DavError) -> None:
+    """Raise `OutcomeUnknown` for a write that isn't on the server and may still be made."""
+    if may_be_late(exc):
+        raise _unknown() from exc
+
+
 async def read_back(remote: RemoteCalendar, href: str, cause: DavError) -> tuple[str, str | None]:
-    """What the server holds after a write that got no answer. Raises `DavGone` when that is
-    nothing, and `OutcomeUnknown` when it can't be read."""
+    """What the server holds after a write whose failure doesn't tell. Raises `DavGone` when
+    that is nothing, and `OutcomeUnknown` when it can't be read."""
     try:
         return await remote.fetch(href)
     except DavGone:
         raise
     except DavError, SSRFError:
-        raise OutcomeUnknown(
-            "the server didn't answer, so it isn't known whether it made the change; sync to "
-            + "find out"
-        ) from cause
+        raise _unknown() from cause
+
+
+def _unknown() -> OutcomeUnknown:
+    return OutcomeUnknown(
+        "the server didn't answer, so it isn't known whether it made the change; sync to find out"
+    )
+
+
+async def holds(remote: RemoteCalendar, href: str, document: str) -> bool:
+    """Whether the server has the same event at ``href``. Raises `DavGone` when it has nothing
+    there, and another `DavError` or `SSRFError` when that can't be told."""
+    there, _ = await remote.fetch(href)
+    return same_events(there, document)
 
 
 async def _reread(remote: RemoteCalendar, href: str) -> tuple[str, str | None] | None:

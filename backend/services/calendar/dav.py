@@ -7,15 +7,16 @@ otherwise be reached.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
 import xml.etree.ElementTree as ElementTree
 from collections.abc import AsyncGenerator
 from contextlib import aclosing, asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import TracebackType
 from typing import Self
-from urllib.parse import unquote, urljoin
+from urllib.parse import unquote, urljoin, urlsplit, urlunsplit
 
 import httpx2
 
@@ -25,11 +26,17 @@ from core.ssrf import assert_public_url, bare_url
 # Read up to the object limit, so this only bounds a pathological listing.
 MAX_LISTING_BYTES = 64 * 1024 * 1024
 MAX_OBJECT_BYTES = 8 * 1024 * 1024
+MAX_PROPERTY_BYTES = 256 * 1024
 CHANGED = "the event changed on the server; sync, then try again"
-# Answers of a server that doesn't move objects between these calendars.
-_NO_MOVE = (403, 405, 409, 501, 502)
+# Answers of a server that doesn't move objects between these calendars. A 502 can mean it too
+# (RFC 4918 §9.9.4), but a gateway also gives one for a move that went through.
+_NO_MOVE = (403, 405, 409, 501)
+_GONE = (404, 410)
 
+# For the server's next byte, and for a whole request: one that trickles its answer would
+# otherwise hold the calendar for as long as it likes.
 _TIMEOUT_S = 30.0
+REQUEST_S = 120.0
 _NS = {"d": "DAV:", "c": "urn:ietf:params:xml:ns:caldav"}
 _RESPONSE = "{DAV:}response"
 _CALENDAR_QUERY = """<?xml version="1.0" encoding="utf-8"?>
@@ -38,6 +45,9 @@ _CALENDAR_QUERY = """<?xml version="1.0" encoding="utf-8"?>
   <c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"/></c:comp-filter>
   </c:filter>
 </c:calendar-query>"""
+_PROPFIND = """<?xml version="1.0" encoding="utf-8"?>
+<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><{prop}/></d:prop>
+</d:propfind>"""
 # Apache-fronted servers reject an encoded `/` in a path by default, so a UID outside this
 # set is named by its hash. The UID inside the ICS is what identifies the event.
 _SAFE_NAME = re.compile(r"[A-Za-z0-9._@-]{1,200}")
@@ -50,15 +60,30 @@ class DavError(Exception):
 
 
 class DavFailed(DavError):
-    """The server answered a write with an error of its own (5xx)."""
+    """The server answered with an error of its own (5xx)."""
+
+    def __init__(self, message: str, status: int) -> None:
+        super().__init__(message)
+        self.status: int = status
+
+
+class DavUnanswered(DavError):
+    """The request may have reached the server, but no answer came. A write may still be
+    carried out."""
 
 
 class OutcomeUnknown(DavError):
-    """A write got no answer, and what the server holds now couldn't be read either."""
+    """Whether the server made a change can't be told: it may still make it, or what it holds
+    now couldn't be read."""
 
 
 class DavRefused(DavError):
     """The server answered, and refused this one request."""
+
+
+class DavConflict(DavRefused):
+    """The object isn't in the state a write asked for. A proxy that sends a write twice gets
+    this for one that went through."""
 
 
 class DavGone(DavRefused):
@@ -69,12 +94,14 @@ class DavGone(DavRefused):
 class RemoteListing:
     """The collection's objects as ``(ics, href, etag)``.
 
-    ``truncated`` means the listing stopped at its limit, so the UIDs it holds are not the
-    server's whole inventory and must not drive local deletions.
+    ``truncated`` means the listing isn't the server's whole inventory, so the UIDs it holds
+    must not drive local deletions. ``withheld`` are the hrefs of objects that are on the
+    server but came without their content.
     """
 
     objects: list[tuple[str, str, str | None]]
     truncated: bool = False
+    withheld: list[str] = field(default_factory=list)
 
 
 class DavCollection:
@@ -120,26 +147,35 @@ class DavCollection:
         Reading stops at the limit.
         """
         objects: list[tuple[str, str, str | None]] = []
+        withheld: list[str] = []
+        truncated = False
         async with aclosing(self._listing("<c:calendar-data/>")) as responses:
             async for response in responses:
                 href = self._listed_address(response)
                 data, etag = _ok_props(response)
-                if href is None or not data:
+                if href is not None and data:
+                    if len(objects) >= limit:
+                        return RemoteListing(objects, truncated=True, withheld=withheld)
+                    objects.append((data, href, etag))
                     continue
-                if len(objects) >= limit:
-                    return RemoteListing(objects, truncated=True)
-                objects.append((data, href, etag))
-        return RemoteListing(objects)
+                status = _response_status(response)
+                if href is None or status == 507:
+                    # A 507 is how a server says it cut the listing short.
+                    truncated = True
+                elif status not in _GONE and not f"{href}/".endswith(("//", self._url)):
+                    withheld.append(href)
+        return RemoteListing(objects, truncated, withheld)
 
     async def fetch(self, href: str) -> tuple[str, str | None]:
-        """One object as ``(ics, etag)``. Raises :class:`DavRefused` when it is gone or the
-        server won't give it."""
+        """One object as ``(ics, etag)``. Raises :class:`DavGone` when it is gone, and another
+        :class:`DavRefused` when the server won't give it."""
         address = await self._address(href)
         # Some servers mark the etag of a compressed answer, which then matches no other.
         headers = {"Accept": "text/calendar", "Accept-Encoding": "identity"}
         async with self._open("GET", address, headers, b"") as response:
-            if response.status_code in (404, 410):
+            if response.status_code in _GONE:
                 raise DavGone("the event is no longer on the server; sync to remove it here")
+            _raise_for_failure(response)
             if response.status_code != 200:
                 raise DavRefused(f"the server refused to show the event: {_status(response)}")
             try:
@@ -159,7 +195,7 @@ class DavCollection:
         async with self._open("PUT", address, headers, ics.encode()) as response:
             _raise_for_failure(response)
             if response.status_code == 412:
-                raise DavRefused(CHANGED)
+                raise DavConflict(CHANGED)
             if response.status_code not in (200, 201, 204):
                 # RFC 6638 answers a guest's change to the organizer's event with a 403.
                 whose = ", as it does when someone else organizes the event"
@@ -180,26 +216,22 @@ class DavCollection:
         async with self._open("PUT", href, headers, ics.encode()) as response:
             _raise_for_failure(response)
             if not 200 <= response.status_code < 300:
-                raise DavRefused(f"the server refused the event: {_status(response)}")
+                refusal = DavConflict if response.status_code == 412 else DavRefused
+                raise refusal(f"the server refused the event: {_status(response)}")
             return href, header(response.headers, "etag")
 
     async def delete(self, href: str, etag: str | None) -> None:
         """Delete one object, unless it changed since ``etag``. One already gone is fine.
-        Raises :class:`DavRefused` when the server declines."""
+        Raises :class:`DavConflict` when it changed or, since that matches no etag either
+        (RFC 9110 §13.1.1), is gone, and another :class:`DavRefused` when the server declines."""
         address = await self._address(href)
         async with self._open("DELETE", address, _unchanged_since(etag), b"") as response:
             _raise_for_failure(response)
-            if response.status_code in (404, 410):
-                return
-            if response.status_code != 412:
-                # A 207 reports what could not be deleted.
-                if response.status_code not in (200, 202, 204):
-                    raise DavRefused(f"the server refused the deletion: {_status(response)}")
-                return
-        # An object that is gone matches no etag either (RFC 9110 §13.1.1).
-        async with self._open("GET", address, {}, b"") as response:
-            if response.status_code not in (404, 410):
-                raise DavRefused(CHANGED)
+            if response.status_code == 412:
+                raise DavConflict(CHANGED)
+            # A 207 reports what could not be deleted.
+            if response.status_code not in (200, 202, 204, *_GONE):
+                raise DavRefused(f"the server refused the deletion: {_status(response)}")
 
     async def move(self, href: str, etag: str | None, uid: str, collection: str) -> str | None:
         """Move one object, unless it changed since ``etag``, to another collection of the same
@@ -210,23 +242,61 @@ class DavCollection:
         """
         address = await self._address(href)
         await assert_public_url(collection)
-        target = urljoin(collection if collection.endswith("/") else f"{collection}/", _named(uid))
+        target = _object_address(collection, uid)
         if _on_origin(self._url, target) != target:
             return None
-        headers = {"Destination": target, "Overwrite": "F", **_unchanged_since(etag)}
+        # A header is ASCII, and the client's own form of an address escapes the rest.
+        destination = str(httpx2.URL(target))
+        headers = {"Destination": destination, "Overwrite": "F", **_unchanged_since(etag)}
         async with self._open("MOVE", address, headers, b"") as response:
             if response.status_code in _NO_MOVE:
                 return None
             _raise_for_failure(response)
             if response.status_code == 412:
-                raise DavRefused(CHANGED)
+                raise DavConflict(CHANGED)
+            if response.status_code in _GONE:
+                raise DavConflict(f"the server refused the move: {_status(response)}")
             if response.status_code not in (200, 201, 204):
                 raise DavRefused(f"the server refused the move: {_status(response)}")
             return target
 
+    async def own_addresses(self) -> set[str]:
+        """Every address the server knows the signed-in user by (RFC 6638 §2.4.1), as written,
+        empty when it doesn't offer them. Raises :class:`DavError` when they can't be read."""
+        [principal, *_] = [*await self._linked(self._url, "d:current-user-principal"), None]
+        if principal is None:
+            return set()
+        try:
+            address = _on_origin(self._url, urljoin(self._url, principal))
+        except ValueError:
+            address = None
+        if address is None:
+            raise DavError("the server names an account at an address this sign-in must not go to")
+        return set(await self._linked(address, "c:calendar-user-address-set"))
+
+    async def _linked(self, url: str, prop: str) -> list[str]:
+        """The hrefs in one property of the resource at ``url``."""
+        headers = {"Depth": "0", "Content-Type": "application/xml; charset=utf-8"}
+        query = _PROPFIND.format(prop=prop).encode()
+        async with self._open("PROPFIND", url, headers, query) as response:
+            if response.status_code != 207:
+                raise DavError(f"reading the account failed: {_status(response)}")
+            try:
+                async with aclosing(iter_capped(response, MAX_PROPERTY_BYTES)) as chunks:
+                    root = ElementTree.fromstring(b"".join([chunk async for chunk in chunks]))
+            except (ElementTree.ParseError, ResponseTooLarge) as exc:
+                raise DavError("the server's description of the account can't be read") from exc
+        return [
+            href.text.strip()
+            for propstat in root.iterfind("d:response/d:propstat", _NS)
+            if _is_ok(propstat)
+            for href in propstat.iterfind(f"d:prop/{prop}/d:href", _NS)
+            if href.text and href.text.strip()
+        ]
+
     def address_for(self, uid: str) -> str:
         """Where `put` creates the event with this ``UID``."""
-        return urljoin(self._url, _named(uid))
+        return _object_address(self._url, uid)
 
     async def _address(self, href: str) -> str:
         """Where to reach an object by the ``href`` a listing gave.
@@ -305,29 +375,34 @@ class DavCollection:
         self, method: str, url: str, headers: dict[str, str], content: bytes
     ) -> AsyncGenerator[httpx2.Response]:
         """Send one request and yield its unread response; transport failures become DavError."""
-        await assert_public_url(url)
         try:
-            response = await self._send(method, url, headers, content)
-            try:
-                if (
-                    response.status_code == 401
-                    and self._basic is not None
-                    and self._auth is not self._basic
-                    and _OFFERS_BASIC.search(header(response.headers, "www-authenticate") or "")
-                ):
+            async with asyncio.timeout(REQUEST_S):
+                await assert_public_url(url)
+                response = await self._send(method, url, headers, content)
+                try:
+                    if (
+                        response.status_code == 401
+                        and self._basic is not None
+                        and self._auth is not self._basic
+                        and _OFFERS_BASIC.search(header(response.headers, "www-authenticate") or "")
+                    ):
+                        await response.aclose()
+                        self._auth = self._basic
+                        response = await self._send(method, url, headers, content)
+                    if 300 <= response.status_code < 400:
+                        raise DavError(
+                            f"the server redirected to {_target(url, response)} instead; "
+                            + "link the calendar to that address"
+                        )
+                    yield response
+                finally:
                     await response.aclose()
-                    self._auth = self._basic
-                    response = await self._send(method, url, headers, content)
-                if 300 <= response.status_code < 400:
-                    raise DavError(
-                        f"the server redirected to {_target(url, response)} instead; "
-                        + "link the calendar to that address"
-                    )
-                yield response
-            finally:
-                await response.aclose()
-        except httpx2.HTTPError as exc:
+        except TimeoutError:
+            raise DavUnanswered("the CalDAV server took too long to answer") from None
+        except (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout) as exc:
             raise DavError(f"could not reach the CalDAV server: {exc}") from exc
+        except httpx2.HTTPError as exc:
+            raise DavUnanswered(f"could not reach the CalDAV server: {exc}") from exc
         except httpx2.InvalidURL:
             # Not chained: the parser's error quotes the part it couldn't read.
             raise DavError("the event's address on the server can't be read") from None
@@ -389,7 +464,7 @@ def _target(url: str, response: httpx2.Response) -> str:
 def _raise_for_failure(response: httpx2.Response) -> None:
     """Raise for a 5xx. It is no refusal: a gateway answers so for a write that went through."""
     if response.status_code >= 500:
-        raise DavFailed(f"the server failed: {_status(response)}")
+        raise DavFailed(f"the server failed: {_status(response)}", response.status_code)
 
 
 def _status(response: httpx2.Response) -> str:
@@ -402,13 +477,31 @@ def _named(uid: str) -> str:
     return f"{hashlib.sha256(uid.encode()).hexdigest()}.ics"
 
 
+def _object_address(collection: str, uid: str) -> str:
+    """Where the event with this ``UID`` goes in a collection, without the sign-in its URL may
+    hold: the address is stored, and sent in a header."""
+    root = collection if collection.endswith("/") else f"{collection}/"
+    parts = urlsplit(urljoin(root, _named(uid)))
+    return urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2]))
+
+
+def _response_status(response: ElementTree.Element) -> int | None:
+    """The status a listing gives an object as a whole, when it gives one."""
+    code = response.findtext("d:status", default="", namespaces=_NS).split()[1:2]
+    return int(code[0]) if code and code[0].isdecimal() else None
+
+
+def _is_ok(propstat: ElementTree.Element) -> bool:
+    status = propstat.findtext("d:status", default="", namespaces=_NS).split()
+    return status[1:2] == ["200"]
+
+
 def _ok_props(response: ElementTree.Element) -> tuple[str | None, str | None]:
     """The ``calendar-data`` and ``getetag`` a response reports under a 200 status."""
     data: str | None = None
     etag: str | None = None
     for propstat in response.iterfind("d:propstat", _NS):
-        status = propstat.findtext("d:status", default="", namespaces=_NS).split()
-        if status[1:2] != ["200"]:
+        if not _is_ok(propstat):
             continue
         data = propstat.findtext("d:prop/c:calendar-data", namespaces=_NS) or data
         etag = propstat.findtext("d:prop/d:getetag", namespaces=_NS) or etag

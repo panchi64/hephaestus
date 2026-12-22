@@ -16,7 +16,7 @@ from services.calendar.ics_document import Document, SeriesMismatch
 from services.calendar.ics_edit import (
     has_guests,
     only_a_server_holds,
-    organized_elsewhere,
+    organized_by,
     with_edits,
 )
 from services.calendar.recurrence import cancelled_instants, canonical_rrule, following_start
@@ -208,6 +208,9 @@ def test_an_override_whose_occurrence_is_gone_goes_too():
     ("document", "reason"),
     [
         (_document(*DAILY, "RDATE;TZID=Europe/Madrid:20260601T200000"), "extra dates"),
+        (_document(START, END, "RDATE;TZID=Europe/Madrid:20260608T090000"), "extra dates"),
+        (_document(START, END, more=_override(8, START.replace("0601", "0608"))), "extra dates"),
+        (_document(*DAILY, 'RDATE;X-P="open;TZID=Europe/Madrid:20260601T200000'), "extra dates"),
         (
             _document(*DAILY, more=_override(3, START).replace("ID;", "ID;RANGE=THISANDFUTURE;")),
             "changes partway",
@@ -247,18 +250,25 @@ END:VTIMEZONE
 
 
 @pytest.mark.parametrize(
-    ("lines", "address", "elsewhere"),
+    ("lines", "address", "mine"),
     [
-        ((), "me@x.example", False),
-        (("ORGANIZER:mailto:ME@x.example",), "me@x.example", False),
-        (("ORGANIZER:mailto:b@x.example", "ATTENDEE:mailto:me@x.example"), "me@x.example", True),
-        (("ORGANIZER:mailto:b@x.example", "ATTENDEE:mailto:other@x.example"), "me@x.example", None),
-        (("ORGANIZER:mailto:b@x.example",), "operator", None),
+        ((), "", True),
+        (("ORGANIZER:mailto:me@x.example",), "MAILTO:Me@x.example", True),
+        (("ORGANIZER:/principals/42/",), "/principals/42/", True),
+        (("ORGANIZER:mailto:ME@x.example",), "me@x.example", True),
+        (("ORGANIZER;EMAIL=me@x.example:/principals/42/",), "me@x.example", True),
+        (('ORGANIZER;SENT-BY="mailto:me@x.example":mailto:b@x.example',), "me@x.example", True),
+        (("ORGANIZER:mailto:b@x.example", "ATTENDEE:mailto:me@x.example"), "me@x.example", False),
+        (("ORGANIZER:mailto:b@x.example",), "operator", False),
+        (("ORGANIZER:mailto:b@x.example",), "", False),
+        (("ORGANIZER:mailto:",), "", False),
+        (('ORGANIZER;CN="Ana:mailto:me@x.example',), "me@x.example", False),
+        (('ATTENDEE;CN="Ana:mailto:ana@x.example',), "me@x.example", True),
     ],
 )
-def test_whose_event_it_is(lines: tuple[str, ...], address: str, elsewhere: bool | None):
+def test_whose_event_it_is(lines: tuple[str, ...], address: str, mine: bool):
     document = _document(START, *lines)
-    assert organized_elsewhere(document, address) is elsewhere
+    assert organized_by(document, ["other@x.example", address]) is mine
     assert has_guests(document) is bool(lines)
     assert not only_a_server_holds(document)
 

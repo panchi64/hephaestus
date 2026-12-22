@@ -51,6 +51,7 @@ from services.calendar.cancellations import (
     carry_until,
     merge_server_cancellations,
 )
+from services.calendar.exclusive import ExclusiveWrites
 from services.calendar.recurrence import (
     canonical_rrule,
     expand,
@@ -180,6 +181,8 @@ class CalendarService:
         # service itself never calls it: parsing needs a model resolver, storing doesn't.
         # None ⇒ no utility model was wired, and the parse entry points say so.
         self.nl: CalendarNaturalLanguage | None = nl
+        #: Held here because each request builds its own `CalDavSync`.
+        self.writes: ExclusiveWrites = ExclusiveWrites()
 
     @property
     def engine(self) -> Engine:
@@ -492,6 +495,29 @@ class CalendarService:
             return self._event_view(event)
 
         return await in_session(self._engine, work)
+
+    async def record_copy(
+        self,
+        owner_id: str,
+        event_id: str,
+        *,
+        href: str | None,
+        etag: str | None,
+        exdates: Sequence[str] | None,
+    ) -> None:
+        """Set where the event's copy on its server is, all ``None`` for nowhere, and change
+        nothing else. `update_event` merges the cancellations instead."""
+        _ = await self._require_event(owner_id, event_id)
+
+        def work(session: Session) -> None:
+            event = session.get(CalendarEvent, event_id)
+            assert event is not None
+            event.remote_href = href
+            event.remote_etag = etag
+            event.remote_exdates = None if exdates is None else list(exdates)
+            session.add(event)
+
+        await in_session(self._engine, work)
 
     async def delete_event(self, owner_id: str, event_id: str) -> None:
         """Delete the stored event, the whole series when it recurs. A synced event would

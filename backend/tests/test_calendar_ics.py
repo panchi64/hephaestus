@@ -204,6 +204,67 @@ END:VCALENDAR
     assert parsed[0].timezone == "UTC"
 
 
+def _defining(tzid: str, winter: int, summer: int) -> str:
+    """An event at 09:00 on June 8 in a zone the document defines, by its hours from UTC, with
+    the EU's dates for summer time."""
+    return f"""BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VTIMEZONE
+TZID:{tzid}
+BEGIN:STANDARD
+DTSTART:16010101T030000
+TZOFFSETFROM:{summer:+03d}00
+TZOFFSETTO:{winter:+03d}00
+RRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10
+END:STANDARD
+BEGIN:DAYLIGHT
+DTSTART:16010101T020000
+TZOFFSETFROM:{winter:+03d}00
+TZOFFSETTO:{summer:+03d}00
+RRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=3
+END:DAYLIGHT
+END:VTIMEZONE
+BEGIN:VEVENT
+UID:zoned@test
+DTSTART;TZID="{tzid}":20260608T090000
+RRULE:FREQ=WEEKLY
+END:VEVENT
+END:VCALENDAR
+"""
+
+
+@pytest.mark.parametrize(
+    ("tzid", "winter", "summer", "name"),
+    [
+        ("Romance Standard Time", 1, 2, "Europe/Paris"),
+        ("/vendor.example/20260101_1/Europe/Berlin", 1, 2, "Europe/Berlin"),
+        # A definition that disagrees with the name's zone wins, and has no name of its own.
+        ("Romance Standard Time", 1, 1, "UTC"),
+        ("Romance Standard Time", 3, 3, "UTC"),
+        ("tzone://Microsoft/Custom", 1, 2, "UTC"),
+    ],
+)
+def test_a_defined_zone_is_the_one_its_name_stands_for(
+    tzid: str, winter: int, summer: int, name: str
+):
+    [event] = parse_ics(_defining(tzid, winter, summer))
+    assert event.starts_at == datetime(2026, 6, 8, 9 - summer, tzinfo=UTC)
+    assert event.timezone == name
+
+
+def test_each_document_is_read_by_its_own_definition_of_a_zone():
+    for offset in (3, -5, 3):
+        [event] = parse_ics(_defining("tzone://Microsoft/Custom", offset, offset))
+        assert event.starts_at == datetime(2026, 6, 8, 9 - offset, tzinfo=UTC)
+
+    [undefined] = parse_ics(
+        "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:u\n"
+        + 'DTSTART;TZID="tzone://Microsoft/Custom":20260608T090000\n'
+        + "END:VEVENT\nEND:VCALENDAR\n"
+    )
+    assert undefined.starts_at == datetime(2026, 6, 8, 9, tzinfo=UTC)
+
+
 async def test_a_malformed_event_is_skipped_not_fatal():
     """One bad entry in a file the operator didn't write must not cost them the rest."""
     parsed = parse_ics(

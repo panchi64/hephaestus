@@ -6,7 +6,7 @@ For an event that has a copy on a server, each change
   here that the next sync undoes.
 - **reads back after a lost answer.** What the server then holds decides whether the change was
   made. When that can't be read either, the failure says the outcome is unknown.
-- **runs alone and to its end** (`exclusive.py`).
+- **runs alone and to its end**, unless the workspace closes on it (`exclusive.py`).
 
 An event without one is only changed here. Where an event has guests, a scheduling server
 (RFC 6638) tells them, or tells the organizer what the operator declined.
@@ -19,17 +19,18 @@ from __future__ import annotations
 
 from collections.abc import Callable, Coroutine
 from datetime import datetime
+from functools import partial
 from typing import Unpack
 
 from core.exceptions import SSRFError
 from services.calendar.caldav_move import EventMove
 from services.calendar.dav import DavCollection, DavError, DavGone, DavRefused, OutcomeUnknown
-from services.calendar.exclusive import CalendarBusy, exclusively
+from services.calendar.exclusive import CalendarBusy
 from services.calendar.ics import parse_ics
 from services.calendar.ics_document import SeriesMismatch
 from services.calendar.ics_edit import (
     only_some_dates,
-    organized_elsewhere,
+    organized_by,
     schedule_in,
     schedule_of,
     with_edits,
@@ -68,7 +69,8 @@ class EventChanges:
         """Delete one occurrence of a series and leave the rest."""
 
         async def work(event: EventView) -> EventView:
-            return await self._cancel(owner_id, event, occurrence_start)
+            copy = await self._cancel_on_server(owner_id, event, occurrence_start)
+            return await self._cancel_here(owner_id, event, occurrence_start, copy)
 
         return await self._alone(owner_id, event_id, work)
 
@@ -125,15 +127,21 @@ class EventChanges:
                 location=series.location if location is None else location,
                 description=series.description if description is None else description,
             )
+            copy: ServerCopy | None = None
             try:
-                _ = await self._cancel(owner_id, series, occurrence_start)
+                copy = await self._cancel_on_server(
+                    owner_id, series, occurrence_start, replaced=True
+                )
+                _ = await self._cancel_here(owner_id, series, occurrence_start, copy)
             except OutcomeUnknown as exc:
                 raise OutcomeUnknown(
                     "the changed event was added, but the server didn't answer, so the original "
                     + "may still be in the series; sync, and delete that date if it is"
                 ) from exc
             except Exception:
-                await self._calendars.delete_event(owner_id, created.id)
+                # Once the server has cancelled the original, this event is all that's left.
+                if copy is None:
+                    await self._calendars.delete_event(owner_id, created.id)
                 raise
             return created
 
@@ -156,7 +164,8 @@ class EventChanges:
                 raise CalendarBusy("the event was just moved to another calendar; try again")
             return await work(event)
 
-        return await exclusively([calendar_id, also] if also else [calendar_id], locked)
+        involved = [calendar_id, also] if also else [calendar_id]
+        return await self._calendars.writes.run(involved, locked)
 
     async def _delete_copy(self, remote: RemoteCalendar, event: EventView, href: str) -> None:
         try:
@@ -170,11 +179,27 @@ class EventChanges:
             )
         await self._remotes.remove(remote, href, etag)
 
-    async def _cancel(self, owner_id: str, event: EventView, start: datetime) -> EventView:
+    async def _cancel_here(
+        self, owner_id: str, event: EventView, start: datetime, copy: ServerCopy | None
+    ) -> EventView:
+        return await self._calendars.cancel_occurrence(
+            owner_id,
+            event.id,
+            start,
+            on_server=copy is not None,
+            remote_etag=copy.etag if copy else None,
+        )
+
+    async def _cancel_on_server(
+        self, owner_id: str, event: EventView, start: datetime, *, replaced: bool = False
+    ) -> ServerCopy | None:
+        """Cancel the occurrence in the server's copy and return that, or ``None`` when there
+        is no copy. Once this returns, the cancellation can't be taken back. A guest may cancel
+        a date, which declines it, but not have it ``replaced`` by one of their own."""
         # The store refuses an event that doesn't recur.
         href = await self._remotes.href_of(owner_id, event) if event.rrule else None
         if href is None:
-            return await self._calendars.cancel_occurrence(owner_id, event.id, start)
+            return None
 
         def change(document: str) -> str | None:
             try:
@@ -187,11 +212,15 @@ class EventChanges:
                     ) from exc
                 raise SeriesMismatch(f"{exc}; delete it where the calendar is kept") from exc
 
+        username = await self._username(owner_id, event)
         async with await self._remotes.opened(owner_id, event.calendar_id) as remote:
-            _, etag = await self._remotes.rewrite(remote, event, href, change)
-        return await self._calendars.cancel_occurrence(
-            owner_id, event.id, start, on_server=True, remote_etag=etag
-        )
+            check = partial(_require_organizer, remote, username) if replaced else None
+            _, etag = await self._remotes.rewrite(remote, event, href, change, check=check)
+        return ServerCopy(href, etag)
+
+    async def _username(self, owner_id: str, event: EventView) -> str:
+        _, username, _ = await self._calendars.caldav_credentials(owner_id, event.calendar_id)
+        return username or ""
 
     async def _edit(self, owner_id: str, event: EventView, edit: EventEdit) -> EventView:
         after = await self._calendars.preview_event(owner_id, event.id, **edit)
@@ -200,17 +229,15 @@ class EventChanges:
         href = await self._remotes.href_of(owner_id, event)
         if href is None:
             return await self._calendars.update_event(owner_id, event.id, **edit)
-        _, username, _ = await self._calendars.caldav_credentials(owner_id, event.calendar_id)
+        username = await self._username(owner_id, event)
 
         def change(document: str) -> str | None:
-            changed = with_edits(document, event.uid, event, after)
-            if changed is not None and organized_elsewhere(document, username):
-                raise SeriesMismatch("only the event's organizer can change it")
-            return changed
+            return with_edits(document, event.uid, event, after)
 
         async with await self._remotes.opened(owner_id, event.calendar_id) as remote:
-            document, etag = await self._remotes.rewrite(remote, event, href, change)
-            if organized_elsewhere(document, username) is not False:
+            check = partial(_require_organizer, remote, username)
+            document, etag = await self._remotes.rewrite(remote, event, href, change, check=check)
+            if not organized_by(document, [username]):
                 await _confirm(remote, href, event, after)
         exdates = None
         if schedule_of(event) != schedule_of(after):
@@ -227,14 +254,31 @@ class EventChanges:
             if edited == event:
                 raise
             reason = str(exc) if isinstance(exc, ValueError) else failure_reason(exc)
+            if isinstance(exc, OutcomeUnknown):
+                raise OutcomeUnknown(
+                    f"the other changes were saved. As for the move: {reason}"
+                ) from exc
             raise DavError(
                 f"the other changes were saved, but the move wasn't finished: {reason}"
             ) from exc
 
 
+async def _require_organizer(remote: RemoteCalendar, username: str, document: str) -> None:
+    """Raise `DavRefused` unless the operator is seen to organize the event. A lenient server
+    would keep a guest's change, and their copy would no longer match the organizer's."""
+    if organized_by(document, [username]):
+        return
+    try:
+        addresses = await remote.own_addresses()
+    except DavError, SSRFError:
+        addresses = set[str]()
+    if not organized_by(document, {username, *addresses}):
+        raise DavRefused("only the event's organizer can change it")
+
+
 async def _confirm(remote: RemoteCalendar, href: str, event: EventView, after: EventView) -> None:
-    """Check that the server kept an edit to an event someone else may organize: it may accept
-    a guest's change and put the organizer's version back."""
+    """Check that the server kept an edit to an event organized under an address other than
+    the sign-in's: it may accept the change and put the earlier version back."""
     try:
         document, _ = await remote.fetch(href)
     except (DavError, SSRFError) as exc:
@@ -246,6 +290,4 @@ async def _confirm(remote: RemoteCalendar, href: str, event: EventView, after: E
     except SeriesMismatch:
         kept = False
     if not kept:
-        raise DavRefused(
-            "the server did not keep the change, because only the event's organizer can make it"
-        )
+        raise DavRefused("the server did not keep the change to an event with an organizer")
