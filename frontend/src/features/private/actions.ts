@@ -43,7 +43,7 @@ export async function withPrivateAccess<T>(run: () => Promise<T>): Promise<T> {
   } catch (err) {
     if (!isPrivateLocked(err)) throw err;
     await refreshPrivateStatus();
-    if (!(await requestPin("unlock"))) throw err;
+    if (!privateUnlocked() && !(await requestPin("unlock"))) throw err;
     return run();
   }
 }

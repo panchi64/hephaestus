@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 
 from core.tasks import STOP_TIMEOUT_S, cancel_and_wait
 from services.conversations import ConversationStore
@@ -60,6 +60,23 @@ class UploadPrivacy:
                     await self.reconcile(owner_id, due)
                 self._due[conversation_id] -= due
             _ = self._due.pop(conversation_id, None)
+
+    async def settle_doomed(
+        self, owner_id: str, conversation_ids: Iterable[str], private: Collection[str]
+    ) -> None:
+        """Settle the files of threads about to be deleted, while they still say whose files
+        they are: a file no thread attaches keeps the flag it has. When that fails, every file
+        of a thread in ``private`` is made private, for :meth:`reconcile` to correct after the
+        delete. Raises only when that fails too."""
+        for conversation_id in conversation_ids:
+            try:
+                await self.settle(conversation_id)
+            except Exception:
+                logger.exception("uploads: could not settle the files of %s", conversation_id)
+                if conversation_id in private:
+                    ids = await self._conversations.attachment_ids(owner_id, [conversation_id])
+                    async with self._settling:
+                        await self._uploads.set_private(owner_id, dict.fromkeys(ids, True))
 
     async def settle_all(self) -> set[str]:
         """Settle every thread's. One that fails is logged and stays due. Returns those."""

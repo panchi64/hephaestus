@@ -116,6 +116,39 @@ async def test_a_clean_restart_restores_a_parked_chat_run_and_approving_finishes
         await await_row(app, run_id, present=False)
 
 
+async def test_a_regenerate_parked_across_a_restart_still_answers_as_a_new_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    install_sensitive_tool(monkeypatch)
+
+    async def approve(client: httpx2.AsyncClient, run_id: str, call_id: str) -> None:
+        decision = {"tool_call_id": call_id, "approved": True}
+        _ = await client.post(f"/runs/{run_id}/approve", json={"decisions": [decision]})
+        _ = await collect_sse_events(client, run_id)
+
+    async with client_app(home=tmp_path) as (client, app):
+        swap_tool_catalog(app, danger_categories())
+        run_id, call_id = await park_chat(client, app)
+        await approve(client, run_id, call_id)
+        first = app_state(app).runs.get(run_id)
+        assert first is not None and first.conversation_id is not None
+        conv = first.conversation_id
+        before = [v.id for v in await app_state(app).conversations.messages_view(conv)]
+        body = {"conversation_id": conv, "message_id": before[1]}
+        again = s(json_body(await client.post("/chat/regenerate", json=body))["run_id"])
+        parked = await await_parked(app, again)
+        await await_row(app, again)
+        call_id = parked_turn(parked).requests.approvals[0].tool_call_id
+
+    async with client_app(home=tmp_path) as (client, app):
+        swap_tool_catalog(app, danger_categories())
+        _ = await await_parked(app, again)
+        await approve(client, again, call_id)
+        view = await app_state(app).conversations.messages_view(conv)
+        assert view[0].id == before[0]
+        assert (view[1].version_index, view[1].version_count) == (1, 2)
+
+
 async def test_a_crash_leaves_the_park_to_restore(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     install_sensitive_tool(monkeypatch)
 

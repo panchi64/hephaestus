@@ -19,11 +19,18 @@ from .core import StoreCore
 from .paths import active_path_model
 from .projection import MESSAGE, project
 from .rows import PersistJob, Row
+from .tree import Node, Redo, Tree
 
 #: The marker on a turn the thread returned to because redoing it wrote nothing. The client
 #: matches both prefixes (`data/stopMarker.ts`). Field: ``{reason}``, the stop's own.
 REGENERATE_UNANSWERED = "regenerate unanswered: {reason}"
 EDIT_UNANSWERED = "edit unanswered: {reason}"
+
+
+def _notes_redo(reason: str | None) -> bool:
+    """Whether a marker says a redo went unanswered, not that the turn itself stopped."""
+    prefixes = tuple(note.format(reason="") for note in (REGENERATE_UNANSWERED, EDIT_UNANSWERED))
+    return reason is not None and reason.startswith(prefixes)
 
 
 class RecordingMixin(StoreCore):
@@ -74,15 +81,16 @@ class RecordingMixin(StoreCore):
             # Evicted, or deleted mid-turn (`_persist_messages` re-checks the row).
             tree = self.hydrate_blocking(conversation_id)
         added = tree.append_chain(new_messages)
+        answered = any(isinstance(n.message, ModelResponse) for n in added)
         if tree.redo is not None:
+            if answered:
+                self._clear_redo_notes(conversation_id, tree, tree.redo)
             # An edit writes its prompt down before it is answered.
             awaited = tree.redo.edit and tree.redo.prompt_id is None and prompt_id is None
             tree.redo = replace(tree.redo, prompt_id=added[0].id) if awaited else None
         # A turn blocked before any response (a bound tripping in the pre-model setup)
         # has no response node, so its user request carries the stop marker.
-        blocked_on_request = bool(blocked_reason) and not any(
-            isinstance(n.message, ModelResponse) for n in added
-        )
+        blocked_on_request = bool(blocked_reason) and not answered
         if blocked_on_request and prompt_id is not None:
             self.stamp_block(conversation_id, prompt_id, blocked_reason or "")
             blocked_on_request = False
@@ -155,12 +163,19 @@ class RecordingMixin(StoreCore):
             PersistJob(
                 kind="messages",
                 conversation_id=conversation_id,
-                active_leaf_id=tree.active_leaf_id,
+                active_leaf_id=tree.stored_leaf_id,
                 rows=rows,
-                model=active_path_model(tree.active_path()),
+                model=active_path_model(tree.path_to(tree.stored_leaf_id)),
             )
         )
         return [node.id for node in added]
+
+    def _clear_redo_notes(self, conversation_id: str, tree: Tree, redo: Redo) -> None:
+        """Clear what earlier unanswered redos noted on any version of the turn ``redo``
+        has now answered."""
+        for node_id in tree.turn_versions(redo):
+            if _notes_redo(tree.nodes[node_id].blocked_reason):
+                self._unblock(conversation_id, tree.nodes[node_id])
 
     def _return_from_redo(self, conversation_id: str, prompt_id: str, reason: str) -> bool:
         """Put the thread back where it stood before a regenerate or an edit that ended with
@@ -301,12 +316,12 @@ class RecordingMixin(StoreCore):
 
         The prompt of a turn that stopped before producing anything is the only place its
         marker can go. A node that already has one keeps it: the first stop explains the
-        turn."""
+        turn. A note about an earlier redo gives way."""
         tree = self._cache.get(conversation_id)
         if tree is None:
             tree = self.hydrate_blocking(conversation_id)
         node = tree.nodes.get(node_id)
-        if node is None or node.blocked_reason is not None:
+        if node is None or not (node.blocked_reason is None or _notes_redo(node.blocked_reason)):
             return
         node.blocked_reason = reason
         self._submit(
@@ -352,8 +367,11 @@ class RecordingMixin(StoreCore):
             )
         if node is None or node.blocked_reason is None:
             return False
+        self._unblock(conversation_id, node)
+        return True
+
+    def _unblock(self, conversation_id: str, node: Node) -> None:
         node.blocked_reason = None
         self._submit(
             PersistJob(kind="unblock", conversation_id=conversation_id, message_id=node.id)
         )
-        return True

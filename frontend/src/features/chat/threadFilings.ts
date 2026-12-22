@@ -14,6 +14,8 @@ export interface ThreadFilings {
   file: (threads: readonly { id: string; private?: boolean }[]) => void;
   /** Treat a thread nothing has filed yet as private, or null to stop. */
   suspect: (id: string | null) => void;
+  /** The thread treated as private that nothing has filed yet. */
+  suspected: () => string | null;
   /** Whether the lock hides this thread. */
   isShut: (id: string) => boolean;
 }
@@ -22,10 +24,15 @@ export function createThreadFilings(): ThreadFilings {
   const [filings, setFilings] = createSignal<ReadonlyMap<string, Filing>>(
     new Map(),
   );
-  const [suspected, setSuspected] = createSignal<string | null>(null);
+  const [suspect, setSuspect] = createSignal<string | null>(null);
   const of = (id: string): Filing => filings().get(id) ?? "unknown";
+  const suspected = (): string | null => {
+    const id = suspect();
+    return id !== null && of(id) === "unknown" ? id : null;
+  };
   return {
     of,
+    suspected,
     file: (threads) => {
       const said = threads.map(
         (t) => [t.id, t.private ? "private" : "ordinary"] as const,
@@ -37,13 +44,7 @@ export function createThreadFilings(): ThreadFilings {
           : known,
       );
     },
-    suspect: setSuspected,
-    isShut: (id) => {
-      if (!areaShut()) return false;
-      const filing = of(id);
-      return (
-        filing === "private" || (filing === "unknown" && suspected() === id)
-      );
-    },
+    suspect: setSuspect,
+    isShut: (id) => areaShut() && (of(id) === "private" || suspected() === id),
   };
 }

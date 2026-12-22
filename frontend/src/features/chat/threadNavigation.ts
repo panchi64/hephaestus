@@ -6,6 +6,7 @@
 import { parkFirstMessage, type FirstMessage } from "./data/entry";
 import { mainChat } from "./mainChat";
 import { makeVisit, type NewThreadVisit } from "./newThreadVisit";
+import { takeOrphan } from "./orphanedDrafts";
 import { placeOf, threadPath } from "./threadRoute";
 
 export interface ThreadNavigator {
@@ -40,17 +41,19 @@ export function provideThreadNavigator(next: ThreadNavigator): () => void {
 }
 
 /** Show a thread. Picking the one already open reads its history again, which is how a
- *  failed load recovers. */
+ *  failed load recovers, or asks again whether the lock really hides it. */
 export function openThread(id: string): void {
   const chat = mainChat();
   parkFirstMessage(null);
   if (chat.currentId() === id) chat.reselect();
+  else if (chat.isShut(id)) void chat.checkFiling();
   navigator?.go(threadPath(id));
 }
 
 /** Start a new thread. One still waiting for its first message is that new thread already,
  *  and only takes the project, unless it would change sides of the Private area: what was
- *  typed for a private thread must not reach an ordinary one. */
+ *  typed for a private thread must not reach an ordinary one. Text a closed window left
+ *  behind opens in a thread of its own. */
 export function newThread(options: NewThreadOptions = {}): void {
   const chat = mainChat();
   parkFirstMessage(options.message ?? null);
@@ -60,7 +63,8 @@ export function newThread(options: NewThreadOptions = {}): void {
     onNew &&
     chat.currentId() === null &&
     !chat.waiting().some((w) => w.visit === here.visit);
-  if (untouched && here.private === (options.private ?? false)) {
+  const orphan = options.message || options.private ? undefined : takeOrphan();
+  if (!orphan && untouched && here.private === (options.private ?? false)) {
     navigator?.go(threadPath(null), {
       replace: true,
       state: { ...here, projectId: options.projectId },
@@ -71,6 +75,7 @@ export function newThread(options: NewThreadOptions = {}): void {
     state: makeVisit({
       projectId: options.projectId,
       private: options.private,
+      draft: orphan,
       ownDraft: options.message !== undefined && !options.message.unsent,
       waiting: chat.waiting(),
     }),

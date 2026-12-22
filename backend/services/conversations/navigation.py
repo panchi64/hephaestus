@@ -44,10 +44,19 @@ class NavigationMixin(StoreCore):
         node = tree.nodes.get(message_id)
         if node is None or (require_parent and node.parent_id is None):
             return False
+        # The stored leaf stays: this only marks the thread as active now.
+        self._move_leaf(conversation_id, tree.active_leaf_id)
         tree.redo = Redo(message_id, tree.active_leaf_id, edit=not require_parent)
         tree.active_leaf_id = node.parent_id
-        self._move_leaf(conversation_id, tree.active_leaf_id)
         return True
+
+    def store_parked_leaf(self, conversation_id: str, *, parked: bool) -> None:
+        """Store where a parked regenerate or edit moved the leaf to, since the run comes back
+        after a restart and carries on from there, or once it resumes, the way back again."""
+        tree = self._cache.get(conversation_id)
+        if tree is not None and tree.redo is not None:
+            leaf_id = tree.active_leaf_id if parked else tree.stored_leaf_id
+            self._move_leaf(conversation_id, leaf_id)
 
     def abandon_redo(self, conversation_id: str) -> None:
         """Undo :meth:`regenerate_point` or :meth:`edit_point` for a turn that never

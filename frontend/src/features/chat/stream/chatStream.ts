@@ -10,10 +10,11 @@ import { toSpan } from "~/features/observability/data";
 import { recordLiveSpan } from "~/features/observability/live";
 import { liveRunIdOf } from "./liveRun";
 import { withPrivateAccess } from "~/features/private";
-import { api } from "~/lib/api";
+import { api, isApiError } from "~/lib/api";
 import {
   effectiveSelection,
   refreshRoles,
+  setSelectedModel,
   type ModelSelection,
 } from "~/lib/stores/models";
 import type { PluginWindowOpened, TaskItem } from "~/lib/stream";
@@ -338,9 +339,11 @@ export function createChatStream(
       command?: { name: string; argument: string } | null;
       /** Workspace-relative paths named with `@`, sent as references only. */
       fileRefs?: string[];
+      /** The chat model to switch to first; the message isn't sent if that fails. */
+      model?: ModelSelection | null;
     } = {},
   ): Promise<boolean> {
-    const { continuesMessageId, command, fileRefs } = extras;
+    const { continuesMessageId, command, fileRefs, model } = extras;
     if (!text.trim() && attachmentIds.length === 0) return false;
     // A send during a turn is queued and shows in the inbox, with no optimistic row.
     const live = sending();
@@ -365,7 +368,7 @@ export function createChatStream(
     // Only a per-instance override (compare panes) is sent; otherwise the backend
     // resolves the stored `main` binding. `selection` is just the display label.
     const override = options.selection?.();
-    const selection = override ?? effectiveSelection();
+    const selection = override ?? model ?? effectiveSelection();
     const assistantId = nextId("a");
     const assistantMsg: ChatMessage = {
       id: assistantId,
@@ -419,20 +422,28 @@ export function createChatStream(
     };
     const onThread = holdThread();
     const started = live ? undefined : announceStart();
+    const refused = (why: string): false => {
+      // A queued send drew nothing, and the live run is not ours to end. Nor is anything on
+      // screen once the operator has moved to another thread.
+      if (!live && onThread()) hideTurn();
+      started?.(null);
+      toast.error(why);
+      return false;
+    };
+    if (model)
+      try {
+        await setSelectedModel(model);
+      } catch (err) {
+        const why = isApiError(err) ? ` ${err.detail}` : "";
+        return refused(`Couldn't switch the model.${why}`);
+      }
     try {
       // A private thread asks for the PIN if the area has locked since it was opened.
       created = await withPrivateAccess(() =>
         api.post<ChatSendDTO>("/chat", body),
       );
     } catch (err) {
-      // A queued send drew nothing, and the live run is not ours to end. Nor is anything on
-      // screen once the operator has moved to another thread.
-      if (!live && onThread()) hideTurn();
-      started?.(null);
-      toast.error(
-        (err as { detail?: string })?.detail ?? "Unable to reach Talos.",
-      );
-      return false;
+      return refused(isApiError(err) ? err.detail : "Unable to reach Talos.");
     }
     started?.(created.run_id ?? null);
     if (!onThread()) {

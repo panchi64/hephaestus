@@ -1,8 +1,8 @@
 import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { createRoot, createSignal, flush } from "solid-js";
+import { createRoot, createSignal, flush, onCleanup } from "solid-js";
 import { toast } from "~/ui";
 import { loadDraft, saveDraft } from "~/ui/components/composer/composerDraft";
-import { stagedPrivate } from "~/features/private";
+import { stagedPrivate, withPrivateAccess } from "~/features/private";
 import {
   applyStatus,
   markLocked,
@@ -29,6 +29,7 @@ import {
   returnDraft,
   takeReturnedFiles,
 } from "./returnedDrafts";
+import { createRoomAttachments } from "./roomAttachments";
 import { rememberScroll } from "./scrollMemory";
 import { followThreadRoute } from "./useThreadRoute";
 
@@ -62,11 +63,14 @@ let sent: Record<string, unknown>[] = [];
 let detailReads: string[] = [];
 let listFails = false;
 let detailFails = false;
+/** Holds a thread's own read. */
+let holdDetail: Promise<void> | null = null;
 let statusFails = false;
 let runs: Map<string, Run>;
 /** Held `POST /chat` answers, when a test wants the operator to act first. */
 let holdSend: Promise<void> | null = null;
 let refuseSend = false;
+let refuseModel = false;
 
 /** Holds the answers to sends and queued edits until the returned call. */
 function holdAnswers(): () => void {
@@ -138,6 +142,8 @@ async function backend(url: string, init?: RequestInit): Promise<Response> {
       ];
     return json({ conversation_id: id, run_id: `run-${id}` });
   }
+  if (path === "/models/roles/main" && refuseModel)
+    return json({ detail: "e1 is disabled" }, 422);
   if (init?.method === "PATCH" && path.includes("/inbox/")) {
     if (holdSend) await holdSend;
     return json({ detail: "already delivered" }, 404);
@@ -171,6 +177,7 @@ async function backend(url: string, init?: RequestInit): Promise<Response> {
   if (detail) {
     const id = detail[1]!;
     detailReads.push(id);
+    if (holdDetail) await holdDetail;
     if (detailFails) return json({ detail: "boom" }, 500);
     const thread = threads.find((t) => t.id === id);
     if (!thread) return json({ detail: "conversation not found" }, 404);
@@ -273,6 +280,7 @@ function setArea(
 
 beforeEach(async () => {
   stored.clear();
+  takeReturnedFiles("chat:new");
   const target = {
     addEventListener: (type: string, heard: () => void) =>
       listeners.push({ type, heard }),
@@ -288,6 +296,10 @@ beforeEach(async () => {
       getItem: (k: string) => stored.get(k) ?? null,
       setItem: (k: string, v: string) => stored.set(k, v),
       removeItem: (k: string) => stored.delete(k),
+      key: (i: number) => [...stored.keys()][i] ?? null,
+      get length() {
+        return stored.size;
+      },
     },
   });
   threads = [
@@ -299,9 +311,11 @@ beforeEach(async () => {
   runs = new Map();
   listFails = false;
   detailFails = false;
+  holdDetail = null;
   statusFails = false;
   holdSend = null;
   refuseSend = false;
+  refuseModel = false;
   applyStatus({
     pin_set: true,
     unlocked: true,
@@ -324,6 +338,7 @@ afterEach(async () => {
 
 afterAll(() => {
   Object.assign(globalThis, real);
+  Reflect.deleteProperty(navigator, "locks");
 });
 
 test("a new thread straight after a load is new, and its message opens a new thread", async () => {
@@ -439,7 +454,8 @@ test("a message handed over from another page is sent once, and not on a return"
   newThread({
     message: {
       text: "from home",
-      model: null,
+      // Picking one reads the picker's store, which no effect may do untracked.
+      model: { endpointId: "e1", model: "m1" },
       attachmentIds: ["u1"],
       command: { name: "reviewer", argument: "" },
       permissionLevel: "plan",
@@ -641,13 +657,16 @@ const FILE = {
   kbExcluded: false,
 } as const;
 
-/** Sends "from home" with a file, to be refused. Resolves the key it was sent from. */
-async function refusedFromHome(filedPrivate = false): Promise<string> {
+/** Sends a message with a file, to be refused. Resolves the key it was sent from. */
+async function refusedFromHome(
+  filedPrivate = false,
+  text = "from home",
+): Promise<string> {
   refuseSend = true;
   newThread({
     private: filedPrivate,
     message: {
-      text: "from home",
+      text,
       model: null,
       attachmentIds: ["u1"],
       attachments: [FILE],
@@ -656,6 +675,31 @@ async function refusedFromHome(filedPrivate = false): Promise<string> {
   await settle();
   return mainChat().draftKey();
 }
+
+test("a message from Home whose model can't be saved isn't sent, and comes back whole", async () => {
+  await visit("/");
+  const errors = spyOn(toast, "error");
+  refuseModel = true;
+  newThread({
+    message: {
+      text: "from home",
+      model: { endpointId: "e1", model: "m1" },
+      attachmentIds: ["u1"],
+      attachments: [FILE],
+    },
+  });
+  await settle();
+  const draft = mainChat().draftKey();
+  expect(sent).toEqual([]);
+  expect(loadDraft(draft)).toBe("from home");
+  expect(takeReturnedFiles(draft)).toEqual([FILE]);
+  expect(mainChat().stream.messages).toHaveLength(0);
+  expect(mainChat().stream.sending()).toBe(false);
+  expect(errors.mock.calls.map(([text]) => text)).toEqual([
+    "Couldn't switch the model. e1 is disabled",
+  ]);
+  errors.mockRestore();
+});
 
 test("a message from Home refused on its own thread stays there, and Back finds it again", async () => {
   const page = await visit("/");
@@ -684,6 +728,173 @@ test("a message from Home refused and left is in the next new thread, files and 
   expect(mainChat().draftKey()).toBe("chat:new");
   expect(loadDraft("chat:new")).toBe("from home");
   expect(takeReturnedFiles("chat:new")).toEqual([FILE]);
+});
+
+/** The room with its composer up, whose text is the draft on screen. */
+function openRoom() {
+  return createRoot((close) => {
+    const { draftKey } = mainChat();
+    const room = createRoomAttachments(mainChat());
+    onCleanup(
+      provideComposer({
+        key: draftKey,
+        receive: (text, files) => {
+          const now = loadDraft(draftKey());
+          saveDraft(draftKey(), now ? `${now}\n${text}` : text);
+          room.receive(files);
+        },
+      }),
+    );
+    return {
+      close,
+      files: () => room.attachments.items().map((file) => file.id),
+      attach: (id: string) =>
+        room.attachments.restore([
+          ...room.attachments.snapshot(),
+          { ...FILE, id },
+        ]),
+      /** The composer clears itself as it sends. */
+      sendAll: () => {
+        room.noteSend(room.attachments.snapshot(), true);
+        room.attachments.clear();
+        saveDraft(draftKey(), "");
+      },
+    };
+  });
+}
+
+test("a refused message's files follow its text to the next New, and come back with Back", async () => {
+  const page = await visit("/");
+  const room = openRoom();
+  const from = await refusedFromHome();
+  expect(room.files()).toEqual(["u1"]);
+  room.attach("u2");
+  openThread("b");
+  await settle();
+  expect(room.files()).toEqual([]);
+  for (let i = 0; i < 2; i++) {
+    newThread();
+    await settle();
+    expect(loadDraft(mainChat().draftKey())).toBe("from home");
+    expect(room.files()).toEqual(["u1", "u2"]);
+    page.back();
+    await settle();
+    expect(room.files()).toEqual([]);
+  }
+  page.back();
+  await settle();
+  expect(mainChat().draftKey()).toBe(from);
+  expect(loadDraft(from)).toBe("from home");
+  expect(room.files()).toEqual(["u1", "u2"]);
+  expect(loadDraft("chat:new")).toBe("");
+  expect(takeReturnedFiles("chat:new")).toEqual([]);
+  room.close();
+});
+
+test("a refused message's files outlast the room it was left from", async () => {
+  const page = await visit("/");
+  const first = openRoom();
+  await refusedFromHome();
+  page.go("/calendar");
+  first.close();
+  await settle();
+  newThread();
+  await settle();
+  const room = openRoom();
+  await settle();
+  expect(loadDraft(mainChat().draftKey())).toBe("from home");
+  expect(room.files()).toEqual(["u1"]);
+  room.close();
+});
+
+test("files a refused message left behind don't come back once they are sent", async () => {
+  const page = await visit("/");
+  const room = openRoom();
+  const from = await refusedFromHome(false, "");
+  openThread("b");
+  await settle();
+  newThread();
+  await settle();
+  expect(room.files()).toEqual(["u1"]);
+  room.sendAll();
+  page.back();
+  await settle();
+  page.back();
+  await settle();
+  expect(mainChat().draftKey()).toBe(from);
+  expect(room.files()).toEqual([]);
+  room.close();
+});
+
+test("a file attached and never sent is dropped with its thread", async () => {
+  await visit("/chat/a");
+  const room = openRoom();
+  newThread();
+  await settle();
+  room.attach("u3");
+  await settle();
+  openThread("b");
+  await settle();
+  newThread();
+  await settle();
+  expect(room.files()).toEqual([]);
+  room.close();
+});
+
+/** Web Locks as this window sees them, with the names other open windows hold. */
+function lockedElsewhere(...names: string[]): string[] {
+  const asked: string[] = [];
+  const request = (
+    name: string,
+    _options: unknown,
+    granted?: (lock: object | null) => unknown,
+  ): Promise<unknown> => {
+    asked.push(name);
+    if (granted)
+      return Promise.resolve(granted(names.includes(name) ? null : {}));
+    return new Promise(() => {});
+  };
+  Object.defineProperty(navigator, "locks", {
+    configurable: true,
+    value: { request },
+  });
+  return asked;
+}
+
+test("text a closed window left on its own thread opens in the next new one", async () => {
+  lockedElsewhere("heph.draft.chat:new:open");
+  stored.set("heph.draft.chat:new:gone", "left behind");
+  stored.set("heph.draft.chat:new:open", "still being written");
+  const page = await visit("/chat/new");
+  newThread();
+  await settle();
+  expect(mainChat().draftKey()).toBe("chat:new:gone");
+  expect(loadDraft("chat:new:gone")).toBe("left behind");
+  openThread("b");
+  await settle();
+  newThread();
+  await settle();
+  expect(mainChat().draftKey()).toBe("chat:new");
+  expect(loadDraft("chat:new")).toBe("left behind");
+  expect(loadDraft("chat:new:open")).toBe("still being written");
+  expect(page.path()).toBe("/chat/new");
+});
+
+test("a new thread's own draft is locked against other windows", async () => {
+  const asked = lockedElsewhere();
+  await visit("/");
+  const from = await refusedFromHome();
+  expect(asked).toEqual([`heph.draft.${from}`]);
+});
+
+test("without Web Locks another window's draft is left where it is", async () => {
+  Reflect.deleteProperty(navigator, "locks");
+  stored.set("heph.draft.chat:new:gone", "left behind");
+  await visit("/chat/a");
+  newThread();
+  await settle();
+  expect(mainChat().draftKey()).toBe("chat:new");
+  expect(loadDraft("chat:new:gone")).toBe("left behind");
 });
 
 test("a message from Home refused after another new thread was opened comes to that one", async () => {
@@ -1082,21 +1293,79 @@ test("a thread nothing has filed when the area locks is hidden, and shown once i
   expect(threadTitle()).toBe("Vague");
 });
 
-test("a thread hidden only by the lock's timing opens when it is picked again", async () => {
-  threads = [{ id: "w", title: "Wander", unlisted: true }, ...threads];
+/** Thread `id`, which no list names, hidden by a lock that fell before anything filed it. */
+async function hiddenUnfiled(id: string, filedPrivate = false): Promise<void> {
+  threads = [
+    { id, title: "Wander", unlisted: true, private: filedPrivate },
+    ...threads,
+  ];
   detailFails = true;
-  await visit("/chat/w");
+  await visit(`/chat/${id}`);
+  unlocked = false;
   lockUnreachable();
   await settle();
+  expect(mainChat().isShut(id)).toBe(true);
+  expect(pinRequest()?.mode).toBe("unlock");
   settlePin(false);
-  expect(mainChat().isShut("w")).toBe(true);
+}
+
+const focusWindow = (): void => {
+  for (const { type, heard } of listeners) if (type === "focus") heard();
+};
+
+test("a thread hidden only by the lock's timing opens when it is come back to", async () => {
+  await hiddenUnfiled("w1");
   detailFails = false;
   openThread("a");
   await settle();
-  openThread("w");
+  openThread("w1");
   await settle();
-  expect(mainChat().currentId()).toBe("w");
+  expect(mainChat().currentId()).toBe("w1");
   expect(threadTitle()).toBe("Wander");
+});
+
+for (const [ordinary, secret, how, ask] of [
+  ["o1", "s1", "the window is focused", (_id: string) => focusWindow()],
+  ["o2", "s2", "it is picked again", openThread],
+] as const) {
+  test(`a hidden thread that is ordinary is shown when ${how}`, async () => {
+    await hiddenUnfiled(ordinary);
+    ask(ordinary);
+    await settle();
+    // No answer yet.
+    expect(threadTitle()).toBe("Private thread");
+    detailFails = false;
+    ask(ordinary);
+    await settle();
+    expect(mainChat().currentId()).toBe(ordinary);
+    expect(threadTitle()).toBe("Wander");
+    expect(pinRequest()).toBeNull();
+  });
+
+  test(`a hidden thread that is private stays hidden when ${how}`, async () => {
+    await hiddenUnfiled(secret, true);
+    detailFails = false;
+    // Another window has the area open, so the backend serves the thread to this one too.
+    unlocked = true;
+    ask(secret);
+    await settle();
+    expect(mainChat().currentId()).toBeNull();
+    expect(threadTitle()).toBe("Private thread");
+  });
+}
+
+test("a thread whose first read is still out when the area locks is asked about at once", async () => {
+  threads = [{ id: "s", title: "Slow", unlisted: true }, ...threads];
+  holdDetail = new Promise(() => {});
+  await visit("/chat/s");
+  expect(mainChat().filing()).toBe("unknown");
+  holdDetail = null;
+  unlocked = false;
+  markLocked();
+  await settle();
+  expect(mainChat().currentId()).toBe("s");
+  expect(threadTitle()).toBe("Slow");
+  expect(pinRequest()).toBeNull();
 });
 
 test("a thread the list still calls ordinary is hidden for good once the backend refuses it", async () => {
@@ -1115,10 +1384,6 @@ test("a thread the list still calls ordinary is hidden for good once the backend
   expect(pinRequest()).toBeNull();
   expect(detailReads).toEqual(["a"]);
 });
-
-const focusWindow = (): void => {
-  for (const { type, heard } of listeners) if (type === "focus") heard();
-};
 
 /** Another window moves thread `a` to Private, which this one's list hasn't heard. */
 function moveUnheard(): void {
@@ -1213,6 +1478,26 @@ test("a view the lock refuses hides its thread the same way", async () => {
   expect(mainChat().currentId()).toBeNull();
   expect(threadTitle()).toBe("Private thread");
   expect(pinRequest()?.mode).toBe("unlock");
+});
+
+test("a refusal from a lock that has opened again leaves no prompt over the thread", async () => {
+  await visit("/chat/a");
+  moveUnheard();
+  await mainChat().refusedByLock("a");
+  await settle();
+  expect(mainChat().currentId()).toBe("a");
+  expect(pinRequest()).toBeNull();
+
+  // The read that asks for the PIN itself: refused, and the area open by the time it looks.
+  unlocked = false;
+  const run = withPrivateAccess(async () => {
+    if (unlocked) return "read";
+    unlocked = true;
+    throw { status: 403, detail: "private_locked" };
+  });
+  await settle();
+  expect(pinRequest()).toBeNull();
+  expect(await run).toBe("read");
 });
 
 test("a thread moved to Private while the area is locked is hidden when the window is back", async () => {

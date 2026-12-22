@@ -33,7 +33,7 @@ import {
 } from "~/features/private";
 import { markLocked, pinRequest } from "~/features/private/store";
 import { stagedProjectId } from "~/lib/stores/stagedProject";
-import { isRefusedByLock } from "./data/conversations";
+import { fetchIsPrivate, isRefusedByLock } from "./data/conversations";
 import {
   refreshSessions,
   useChatSessions,
@@ -88,7 +88,8 @@ export interface MainChat {
   isShut: (id: string) => boolean;
   /** While the area is shut, ask whether another window has moved the open thread into it.
    *  Only its filing is asked for, so an ordinary thread's transcript, scroll and live run
-   *  are left alone. */
+   *  are left alone. A thread hidden only because nothing had filed it is asked about
+   *  instead, and is shown again if it turns out ordinary. */
   checkFiling: () => Promise<void>;
   /** Take the backend's word that the lock hides a thread, for a stream it refused: another
    *  window can have locked the area or moved the thread without this one hearing. Resolves
@@ -371,8 +372,17 @@ export function mainChat(): MainChat {
       },
     );
     const checkFiling = async (): Promise<void> => {
+      if (!areaShut()) return;
+      const suspected = filings.suspected();
+      if (suspected !== null) {
+        const isPrivate = await fetchIsPrivate(suspected);
+        if (isPrivate) fileRefused(suspected);
+        else if (isPrivate === false && filings.of(suspected) === "unknown")
+          filings.file([{ id: suspected, private: false }]);
+        return;
+      }
       const id = currentId();
-      if (id === null || !areaShut() || filings.isShut(id)) return;
+      if (id === null || filings.isShut(id)) return;
       if (await isRefusedByLock(id)) fileRefused(id);
     };
     const refusedByLock = async (id: string): Promise<void> => {
@@ -398,9 +408,10 @@ export function mainChat(): MainChat {
     );
     // Every listed thread, not only the open one: a draft can outlive a move in or out of
     // the area made from the rail, another tab or an earlier build.
-    createEffect(unfilteredSessions, (list = [], prev = []) => {
+    createEffect(unfilteredSessions, (list, prev) => {
+      if (!list) return;
       filings.file(list);
-      const open = new Set(prev.filter((s) => !s.private).map((s) => s.id));
+      const open = new Set(prev?.filter((s) => !s.private).map((s) => s.id));
       if (list.some((s) => s.private && open.has(s.id))) forgetStoredScroll();
     });
     // A backgrounded tab throttles the SSE reader until it stalls, so replay from the last

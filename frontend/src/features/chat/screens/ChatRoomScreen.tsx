@@ -28,11 +28,8 @@ import {
   titleReveals,
 } from "../data";
 import { mainChat } from "../mainChat";
-import {
-  provideComposer,
-  returnDraft,
-  takeReturnedFiles,
-} from "../returnedDrafts";
+import { provideComposer, returnDraft } from "../returnedDrafts";
+import { createRoomAttachments } from "../roomAttachments";
 import { fileDrafts } from "../threadDrafts";
 import { ThreadGate } from "../components/ThreadGate";
 import { isApiError } from "~/lib/api";
@@ -47,7 +44,6 @@ import {
   setStagedProjectId,
   stagedProjectId,
 } from "~/lib/stores/stagedProject";
-import { createComposerAttachments } from "~/features/uploads/data";
 import { stagedPrivate } from "~/features/private";
 import { projectsListing } from "~/lib/stores/projects";
 import { createSettled } from "~/lib/settled";
@@ -87,7 +83,6 @@ import { createSubagentsState } from "../subagentsState";
 import { watchWokenRuns } from "../historyLoad";
 import { ScrollStorageContext } from "../scrollMemory";
 import { createTranscriptFollow } from "../transcriptScroll";
-import { isNamedInPlace } from "../stream/binding";
 import { createRenameConversation } from "../components/RenameConversationModal";
 import { createComposerCommands } from "../commands/useComposerCommands";
 import { createComposerFileRefs } from "../files/useFileRefs";
@@ -117,7 +112,6 @@ export function ChatRoomScreen(): JSX.Element {
 function ChatRoom(): JSX.Element {
   const {
     currentId,
-    visit,
     draftKey,
     holdSeat,
     createdIn,
@@ -343,26 +337,7 @@ function ChatRoom(): JSX.Element {
     startNew,
   });
 
-  // Attachments are transient: switching threads discards them, except those a refused
-  // message brought back. A new thread taking its backend id is the same thread, and keeps
-  // files attached during its first turn.
-  const attachments = createComposerAttachments(isPrivate);
-  createEffect(
-    () => ({
-      id: currentId(),
-      visit: visit().visit,
-      bound: stream.conversationId(),
-      key: draftKey(),
-    }),
-    (now, prev) => {
-      const same =
-        prev && now.id === prev.id && (now.id || now.visit === prev.visit);
-      if (same || isNamedInPlace(now.id, prev?.id, now.bound)) return;
-      attachments.clear();
-      const files = takeReturnedFiles(now.key);
-      if (files.length) attachments.restore(files);
-    },
-  );
+  const { attachments, receive, noteSend } = createRoomAttachments(mainChat());
 
   /** Text on its way into the composer: a command picked on the empty thread's plate, or a
    *  refused message coming back. */
@@ -374,8 +349,7 @@ function ChatRoom(): JSX.Element {
     key: () => (composerUp() ? draftKey() : null),
     receive: (text, files) => {
       setPrefill((now) => (now ? `${now}\n${text}` : text));
-      if (files.length)
-        attachments.restore([...attachments.snapshot(), ...files]);
+      receive(files);
     },
   });
   onCleanup(() => {
@@ -488,7 +462,10 @@ function ChatRoom(): JSX.Element {
       command: intent.command,
       fileRefs: refs,
     });
-    if (sent || (mounted && composerUp() && draftKey() === from)) return sent;
+    if (sent || (mounted && composerUp() && draftKey() === from)) {
+      noteSend(files, sent);
+      return sent;
+    }
     returnDraft(from, text, files);
     return true;
   };

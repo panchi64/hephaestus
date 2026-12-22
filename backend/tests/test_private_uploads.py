@@ -149,6 +149,10 @@ async def test_source_counts_leave_private_files_out(env: Env):
     [opened] = await env.index.list_sources(OWNER, include_private=True)
     assert (opened.doc_count, opened.status) == (1, "indexed")
 
+    chunks = CorpusChunkStore(env.engine, env.vault, FakeEmbedder())
+    assert await chunks.count_all(OWNER) == 0
+    assert await chunks.count_all(OWNER, include_private=True) == 1
+
 
 @pytest.mark.parametrize(("include_private", "counted"), [(False, 1), (True, 2)])
 async def test_a_reindex_counts_private_files_only_when_asked(

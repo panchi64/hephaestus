@@ -29,13 +29,15 @@ export const pinSet = (): boolean => status()?.pin_set ?? false;
 
 /** Take the backend's answer. `byOperator` marks a lock the operator asked for, which
  *  nothing should offer to undo; the mark lasts until the area opens again. Set before
- *  the status, so whatever reacts to the lock reads the mark already in place. */
+ *  the status, so whatever reacts to the lock reads the mark already in place. A prompt to
+ *  unlock an area that is open, from another window say, is answered. */
 export function applyStatus(
   next: PrivateStatusDTO,
   { byOperator = false }: { byOperator?: boolean } = {},
 ): void {
   setLockedByOperator(!next.unlocked && (byOperator || lockedByOperator()));
   setStatus(next);
+  if (next.unlocked && pinRequest()?.mode === "unlock") settlePin(true);
 }
 
 /** The relock time passed: the area is shut without asking the backend. */

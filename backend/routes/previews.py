@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from contextlib import suppress
+from contextlib import aclosing, suppress
 from dataclasses import dataclass
 
 import httpx2
@@ -36,6 +36,7 @@ from websockets.exceptions import ConnectionClosed, InvalidHandshake
 from core.exceptions import PrivateAreaLocked
 from core.shutdown import ends_on_shutdown, wait_shutdown
 from routes import deps
+from routes.private_stream import LOCK_POLL_S, hidden_check, until_hidden
 from services.vm import PreviewHandle
 from services.workspace import scratch_key
 
@@ -82,8 +83,6 @@ _PREVIEW_POLICY = (
 )
 
 
-#: How often an open socket checks that its thread may still be shown.
-_LOCK_POLL_S = 1.0
 #: The WebSocket close code for a preview whose private thread is locked.
 _LOCKED_CODE = 4403
 
@@ -104,17 +103,15 @@ async def _preview(request_or_ws: Request | WebSocket, token: str) -> _Preview |
     area = deps.private_area(request_or_ws)
     workspace = previews.workspace_of(token)
 
-    async def locked() -> bool:
-        if workspace is None or area.is_unlocked():
-            return False
-        return await area.is_private(scratch_key(workspace))
+    async def is_private() -> bool:
+        return workspace is not None and await area.is_private(scratch_key(workspace))
 
-    return _Preview(handle, locked)
+    return _Preview(handle, hidden_check(area.is_unlocked, is_private))
 
 
 async def _until_locked(locked: Callable[[], Awaitable[bool]]) -> None:
     while not await locked():
-        await asyncio.sleep(_LOCK_POLL_S)
+        await asyncio.sleep(LOCK_POLL_S)
 
 
 def _rewrite_location(value: str, prefix: str) -> str:
@@ -185,10 +182,10 @@ async def proxy_http(token: str, path: str, request: Request) -> Response:
         # generator on disconnect, whereas a background task only runs on a clean
         # finish, so without it a navigated-away stream would leak a connection.
         try:
-            async for chunk in ends_on_shutdown(response.aiter_raw()):
-                if await preview.locked():
-                    break
-                yield chunk
+            chunks = until_hidden(ends_on_shutdown(response.aiter_raw()), preview.locked)
+            async with aclosing(chunks):
+                async for chunk in chunks:
+                    yield chunk
         finally:
             await response.aclose()
 

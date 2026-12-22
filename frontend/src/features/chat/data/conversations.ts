@@ -193,6 +193,18 @@ export async function isRefusedByLock(
   }
 }
 
+/** Whether a thread is in the Private area, without asking for the PIN; undefined when
+ *  there is no answer. It reads the thread itself, which says so either way: anything less
+ *  is served for a private thread too while another window has the area open. */
+export async function fetchIsPrivate(id: string): Promise<boolean | undefined> {
+  try {
+    const dto = await api.get<ConversationDetailDTO>(`/conversations/${id}`);
+    return dto.private ?? false;
+  } catch (err) {
+    return isPrivateLocked(err) || undefined;
+  }
+}
+
 /** The written plan a thread is working to, or null where it has none.
  *
  *  The backfill half of `plan.updated`, for the same reason as the list above — and

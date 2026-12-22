@@ -17,6 +17,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from agent.prelude import TurnSetup, record_prompt
 from harness.manifests._subagent_wake import SubagentWake
+from routes.chat.submit import thread_models
 from routes.chat.turn import TurnModels
 from routes.deps import OPERATOR_ID, Source, app_state
 from runs import Run, TurnPayload
@@ -297,6 +298,34 @@ async def test_an_operator_message_that_cannot_start_is_held_and_the_rest_flow(
         assert notices.count("Queued message could not start") == 1
         assert inbox.get(report.id) is None
         assert _said(seen, "found it")
+
+
+async def test_a_message_whose_turn_shutdown_refuses_waits_for_the_next_start(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    seen: list[list[str]] = []
+    gate = asyncio.Event()
+    started = _recording_model(monkeypatch, seen, gate)
+    async with client_app() as (client, app):
+        first = json_body(await client.post("/chat", json={"prompt": "hello"}))
+        _ = await started.wait()
+        runs = app_state(app).runs
+        inbox = runs.inbox(s(first["conversation_id"]), OPERATOR_ID)
+        waiting = inbox.enqueue("go on", payload=TurnPayload(file_refs=("x",)))
+
+        async def models(
+            source: Source, conversation_id: str, endpoint_id: str | None, model: str | None
+        ) -> TurnModels:
+            await runs.shutdown()
+            return await thread_models(source, conversation_id, endpoint_id, model)
+
+        monkeypatch.setattr("routes.chat.queued.thread_models", models)
+        gate.set()
+        await settle(app)
+
+        kept = inbox.get(waiting.id)
+        assert kept is not None and not kept.held
+        assert not _said(seen, "go on")
 
 
 async def test_reports_no_turn_can_carry_wait_for_the_operator_and_go_with_their_turn(

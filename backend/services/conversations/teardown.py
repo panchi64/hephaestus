@@ -135,10 +135,7 @@ class ConversationTeardown:
             thread_ids = {conversation_id, *(row.child_conversation_id for row in subagents)}
             attached = await self._store.attachment_ids(owner_id, thread_ids)
             private = await self._store.private_among(sorted(thread_ids))
-            # While the threads still say whose files they are: a file no thread attaches
-            # keeps the flag it has.
-            for thread_id in thread_ids:
-                await self._upload_privacy.settle(thread_id)
+            await self._upload_privacy.settle_doomed(owner_id, thread_ids, private)
             await self._store.delete_conversation(conversation_id)
             # Queued messages, View history and its previews, the task list, the plan and the
             # originals of changed project files all restate the operator's content; none
@@ -160,8 +157,7 @@ class ConversationTeardown:
             _ = await self._notifications.delete_for_conversations(owner_id, thread_ids)
             await self._traces.delete_for_conversations(owner_id, thread_ids)
             if purge_images:
-                await self.purge_unreferenced_images(owner_id, attached)
-                await self._upload_privacy.reconcile(owner_id, attached)
+                await self._release_uploads(owner_id, attached)
             await self._purge_disk_state(conversation_id)
             if self._checkpoints is not None:
                 # After the purge: a place whose folder is gone has its snapshots dropped.
@@ -200,9 +196,17 @@ class ConversationTeardown:
                 if summary.parent_id is not None and root(summary.id) not in skipped:
                     _ = await self._delete_for_clear(owner_id, summary.id, attached)
         finally:
-            await self.purge_unreferenced_images(owner_id, attached)
-            await self._upload_privacy.reconcile(owner_id, attached)
+            await self._release_uploads(owner_id, attached)
         return ClearOutcome(deleted=deleted, skipped_ids=sorted(skipped))
+
+    async def _release_uploads(self, owner_id: str, attached: set[str]) -> None:
+        """Purge the images deleted threads alone held, and file the rest by the threads that
+        are left."""
+        await self.purge_unreferenced_images(owner_id, attached)
+        try:
+            await self._upload_privacy.reconcile(owner_id, attached)
+        except Exception:  # the threads are gone; the rest must still go with them
+            logger.exception("could not file the uploads of deleted threads")
 
     async def message_image_orphans(
         self, owner_id: str, conversation_id: str, message_id: str

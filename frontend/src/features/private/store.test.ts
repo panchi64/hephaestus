@@ -26,6 +26,20 @@ describe("the PIN prompt", () => {
     expect(pinRequest()).toBeNull();
   });
 
+  test("to unlock is answered once the area is open, however that came", async () => {
+    const asked = requestPin("unlock");
+    applyStatus({ ...OPEN, unlocked: false, relock_at: null });
+    expect(pinRequest()?.mode).toBe("unlock");
+    applyStatus(OPEN);
+    expect(await asked).toBe(true);
+    expect(pinRequest()).toBeNull();
+    const changing = requestPin("change");
+    applyStatus(OPEN);
+    expect(pinRequest()?.mode).toBe("change");
+    settlePin(false);
+    expect(await changing).toBe(false);
+  });
+
   test("a second request dismisses the first", async () => {
     const first = requestPin("unlock");
     const second = requestPin("set");

@@ -60,6 +60,7 @@ class _Journal(ParkedJournal):
             )
         )
         self.hold(run.id, run.conversation_id)
+        self._conversations.store_parked_leaf(run.conversation_id, parked=True)
         return True
 
     def hold(self, run_id: str, conversation_id: str) -> None:
@@ -80,6 +81,8 @@ class _Journal(ParkedJournal):
     @override
     def forget(self, run_id: str) -> None:
         self._store.forget(run_id)
+        if (conversation_id := self._threads.get(run_id)) is not None:
+            self._conversations.store_parked_leaf(conversation_id, parked=False)
 
 
 def _rebuild(stored: StoredPark, conversations: ConversationStore) -> tuple[Run, ParkedTurn]:

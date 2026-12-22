@@ -40,7 +40,7 @@ from harness.turns import UnattendedTurns
 from models.subagent import SubagentRecord
 from routes.chat import ConversationBusyError, submit_queued
 from routes.chat.thread_composer import ThreadComposer
-from runs import QueuedMessage, Run, RunRegistry
+from runs import QueuedMessage, Run, RunRegistry, ShuttingDownError
 from runs.stop import StopCause
 from services.agents.definition import ToolAccess
 from services.conversations import ConversationStore
@@ -316,7 +316,7 @@ class InboxDispatcher:
                 else:
                     await self._wake(owner_id, conversation_id, lead)
                 return
-            except ConversationBusyError:
+            except ConversationBusyError, ShuttingDownError:
                 return
             except HTTPException as exc:
                 if exc.status_code == 409:

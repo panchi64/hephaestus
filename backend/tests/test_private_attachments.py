@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import NoReturn
 
 import pytest
@@ -11,8 +12,9 @@ from pydantic_ai.messages import ModelRequest, UserPromptPart
 from routes.deps import OPERATOR_ID
 from runs import Run
 from services.corpus import CorpusIndex
+from services.private_uploads import UploadPrivacy
 
-from ._helpers import collect_sse_events, patch_model_resolution
+from ._helpers import client_app, collect_sse_events, patch_model_resolution
 from ._json import b, json_body, json_list, obj, s
 from .test_private_lock import Area, locked_app
 
@@ -147,16 +149,86 @@ async def test_a_file_that_failed_to_settle_is_settled_by_the_next_lock(
         assert await _reached(env, upload) == (403, False, False)
 
 
-async def test_a_file_missed_by_an_earlier_process_is_settled_at_startup():
-    async with locked_app() as env:
+async def test_a_file_missed_by_an_earlier_process_is_settled_at_startup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    async with locked_app(home=tmp_path) as env:
         upload = await _upload(env)
-        _ = env.state.conversations.record(
-            env.hidden, [ModelRequest(parts=[UserPromptPart("look")])], attachment_ids=[upload]
-        )
+        _record(env, env.hidden, upload)
         _ = await env.state.upload_privacy.settle_all()
         await env.state.uploads.set_private(OPERATOR_ID, {upload: False})
-        await env.state.upload_privacy.settle_private_threads(OPERATOR_ID)
-        assert (await env.state.uploads.get(OPERATOR_ID, upload)).private
+
+    async def broken(_self: UploadPrivacy, _owner: str) -> NoReturn:
+        raise RuntimeError("database is locked")
+
+    # A start whose repair fails still opens the workspace, and leaves it to the next.
+    with monkeypatch.context() as patched:
+        patched.setattr(UploadPrivacy, "settle_private_threads", broken)
+        async with client_app(home=tmp_path) as (client, _app):
+            assert (await client.get(f"/uploads/{upload}")).status_code == 200
+        assert "may still show as ordinary" in caplog.text
+    async with client_app(home=tmp_path) as (client, _app):
+        assert (await client.get(f"/uploads/{upload}")).status_code == 403
+
+
+def _record(env: Area, thread: str, upload: str) -> None:
+    _ = env.state.conversations.record(
+        thread, [ModelRequest(parts=[UserPromptPart("look")])], attachment_ids=[upload]
+    )
+
+
+async def _broken(*_args: object) -> NoReturn:
+    raise RuntimeError("database is locked")
+
+
+@pytest.mark.parametrize("settles", [True, False])
+async def test_deleting_a_private_thread_first_files_what_it_was_sent(
+    monkeypatch: pytest.MonkeyPatch, settles: bool
+):
+    async with locked_app() as env:
+        await env.unlock()
+        upload = await _upload(env)
+
+        async def not_yet() -> set[str]:
+            return {env.hidden}
+
+        # The background has not come to it.
+        monkeypatch.setattr(env.state.upload_privacy, "settle_all", not_yet)
+        if not settles:
+            monkeypatch.setattr(env.state.conversations, "attachment_privacy", _broken)
+        _record(env, env.hidden, upload)
+        assert (await env.client.delete(f"/conversations/{env.hidden}")).status_code == 204
+        assert not await env.state.conversations.exists(env.hidden, OPERATOR_ID)
+        await _lock(env)
+        assert await _reached(env, upload) == (403, False, False)
+
+
+async def test_an_ordinary_thread_is_deleted_though_its_files_cannot_be_filed(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    async with locked_app() as env:
+        upload = await _upload(env)
+        _record(env, env.plain, upload)
+        monkeypatch.setattr(env.state.upload_privacy, "settle", _broken)
+        assert (await env.client.delete(f"/conversations/{env.plain}")).status_code == 204
+        assert not await env.state.conversations.exists(env.plain, OPERATOR_ID)
+        assert await _reached(env, upload) == (200, True, True)
+
+
+async def test_a_private_thread_stays_when_its_files_cannot_be_kept_private(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    async with locked_app() as env:
+        await env.unlock()
+        upload = await _upload(env)
+        with monkeypatch.context() as patched:
+            patched.setattr(env.state.uploads, "set_private", _broken)
+            _record(env, env.hidden, upload)
+            with pytest.raises(RuntimeError, match="database is locked"):
+                _ = await env.client.delete(f"/conversations/{env.hidden}")
+            assert await env.state.conversations.exists(env.hidden, OPERATOR_ID)
+        await _lock(env)
+        assert await _reached(env, upload) == (403, False, False)
 
 
 @pytest.mark.parametrize("path", ["edit", "fork"])

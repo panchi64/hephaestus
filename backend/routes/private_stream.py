@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 
 from fastapi import Request
 
@@ -14,27 +14,49 @@ from routes import deps
 LOCK_POLL_S = 0.5
 
 
-async def while_visible[T](
+def hidden_check(
+    is_open: Callable[[], bool], is_private: Callable[[], Awaitable[bool]]
+) -> Callable[[], Awaitable[bool]]:
+    """Whether a thread is private with the area not open to its viewer, for asking as a
+    stream runs. That a thread is ordinary is held for one poll, or a busy stream would cost
+    a query per item; the area shutting always asks again."""
+    ordinary_at: float | None = None
+
+    async def hidden() -> bool:
+        nonlocal ordinary_at
+        clock = asyncio.get_running_loop().time
+        if is_open():
+            ordinary_at = None
+            return False
+        if ordinary_at is not None and clock() - ordinary_at < LOCK_POLL_S:
+            return False
+        if await is_private():
+            return True
+        ordinary_at = clock()
+        return False
+
+    return hidden
+
+
+def while_visible[T](
     request: Request, conversation_id: str, source: AsyncIterator[T]
 ) -> AsyncGenerator[T]:
     """``source`` until ``conversation_id`` is private and the area is not open to this
     caller. A thread can be moved to Private while it is being watched, so its privacy is
     asked for as the stream runs."""
-    clock = asyncio.get_running_loop().time
-    ordinary_at: float | None = None
+    area = deps.private_area(request)
+    return until_hidden(
+        source,
+        hidden_check(
+            lambda: deps.private_visible(request), lambda: area.is_private(conversation_id)
+        ),
+    )
 
-    async def hidden() -> bool:
-        nonlocal ordinary_at
-        if deps.private_visible(request):
-            ordinary_at = None
-            return False
-        # An answer is held for one poll, or a streaming reply would cost a query per token.
-        if ordinary_at is not None and clock() - ordinary_at < LOCK_POLL_S:
-            return False
-        if await deps.private_area(request).is_private(conversation_id):
-            return True
-        ordinary_at = clock()
-        return False
+
+async def until_hidden[T](
+    source: AsyncIterator[T], hidden: Callable[[], Awaitable[bool]]
+) -> AsyncGenerator[T]:
+    """``source`` until ``hidden`` says so, asked before each item and while none comes."""
 
     async def step() -> T:
         return await anext(source)

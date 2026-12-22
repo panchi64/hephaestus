@@ -59,15 +59,23 @@ export function setDraftHome(key: string, home: DraftHome): void {
  *  stored under one. */
 export function keepDraftsInMemory(prefix: string): void {
   memoryPrefixes.push(prefix);
+  for (const key of storedDraftKeys(prefix)) store(key, "");
+}
+
+/** The keys that start with `prefix` and have a draft in localStorage. */
+export function storedDraftKeys(prefix: string): string[] {
   try {
-    const stale: string[] = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const name = localStorage.key(i);
-      if (name?.startsWith(DRAFT_PREFIX + prefix)) stale.push(name);
-    }
-    for (const name of stale) localStorage.removeItem(name);
+    const names = Array.from({ length: localStorage.length }, (_, i) =>
+      localStorage.key(i),
+    );
+    return names.flatMap((name) =>
+      name?.startsWith(DRAFT_PREFIX + prefix)
+        ? [name.slice(DRAFT_PREFIX.length)]
+        : [],
+    );
   } catch {
     /* storage unavailable, so nothing was stored */
+    return [];
   }
 }
 

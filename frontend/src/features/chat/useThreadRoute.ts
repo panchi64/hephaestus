@@ -15,7 +15,6 @@ import {
   requestPin,
   setStagedPrivate,
 } from "~/features/private";
-import { setSelectedModel } from "~/lib/stores/models";
 import { setThreadTitle } from "~/lib/stores/threadTitle";
 import {
   setStagedProjectId,
@@ -31,6 +30,7 @@ import {
   visitOf,
   type NewThreadVisit,
 } from "./newThreadVisit";
+import { claimOrphans } from "./orphanedDrafts";
 import { enterVisit, leaveVisit, returnDraft } from "./returnedDrafts";
 import {
   provideThreadNavigator,
@@ -105,6 +105,7 @@ export function useThreadRoute(): void {
 export function followThreadRoute(navigator: ThreadNavigator): void {
   const chat = mainChat();
   onSettled(() => provideThreadNavigator(navigator));
+  onSettled(claimOrphans);
 
   const situation = createSituation(navigator);
   const view = createMemo(() => resolveThread(situation()), {
@@ -185,7 +186,6 @@ export function followThreadRoute(navigator: ThreadNavigator): void {
     ({ ready }) => {
       const message = ready ? takeFirstMessage() : null;
       if (!message) return;
-      if (message.model) void setSelectedModel(message.model);
       if (message.permissionLevel) chat.setPermission(message.permissionLevel);
       const { stream } = chat;
       // After this flush, in which the stream lets go of the thread before.
@@ -195,6 +195,7 @@ export function followThreadRoute(navigator: ThreadNavigator): void {
         void stream
           .send(message.text, message.attachmentIds, {
             command: message.command ?? null,
+            model: message.model,
           })
           .then((sent) => {
             if (!sent) returnDraft(draft, message.text, message.attachments);
@@ -214,8 +215,11 @@ export function followThreadRoute(navigator: ThreadNavigator): void {
       if (!prev?.unlocked || unlocked) return;
       // After the flush, since the lock takes a pass more to reach an unfiled thread.
       onFlush(() => {
-        void chat.checkFiling();
-        if (view().kind === "locked" && !byOperator) void requestPin("unlock");
+        const at = navigator.pathname();
+        void chat.checkFiling().then(() => {
+          if (byOperator || navigator.pathname() !== at) return;
+          if (view().kind === "locked") void requestPin("unlock");
+        });
       });
     },
   );

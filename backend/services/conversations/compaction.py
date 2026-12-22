@@ -150,7 +150,7 @@ class CompactionMixin(StoreCore):
             PersistJob(
                 kind="messages",
                 conversation_id=conversation_id,
-                active_leaf_id=tree.active_leaf_id,
+                active_leaf_id=tree.stored_leaf_id,
                 rows=[
                     Row(
                         id=node.id,
@@ -170,7 +170,7 @@ class CompactionMixin(StoreCore):
                         compacted_through=through_id,
                     )
                 ],
-                model=active_path_model(tree.active_path()),
+                model=active_path_model(tree.path_to(tree.stored_leaf_id)),
             )
         )
         return node.id

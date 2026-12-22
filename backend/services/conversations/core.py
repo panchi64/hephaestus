@@ -225,17 +225,17 @@ class StoreCore:
     def _trim_cache(self) -> None:
         """Drop least-recently-used trees until the cache is back within its cap.
 
-        Entries with queued durable work or a parked run are skipped: evicting one mid-turn
-        would make the next `record` rehydrate rows lacking the new slice, and a parked
-        run's finish should not need a blocking reload. If every entry is held the cache
-        runs over the cap until the writes land and the parks end.
+        Entries with queued durable work, a parked run or a redo under way are skipped:
+        evicting one mid-turn would make the next `record` rehydrate rows lacking the new
+        slice or the moved leaf, and a parked run's finish should not need a blocking reload.
+        If every entry is held the cache runs over the cap until they settle.
         """
         if len(self._cache) <= self._max_cached:
             return
-        for conversation_id in list(self._cache):
+        for conversation_id, tree in list(self._cache.items()):
             if len(self._cache) <= self._max_cached:
                 break
-            if self._pending[conversation_id] or conversation_id in self._pinned:
+            if self._pending[conversation_id] or conversation_id in self._pinned or tree.redo:
                 continue
             # A held lock means a rehydrate is in flight; dropping it would let a second
             # one clobber the tree the first is about to install.
@@ -447,7 +447,7 @@ class StoreCore:
         """Queue an active-leaf move; the denormalized model rides along because the new
         path may have run on a different one."""
         tree = self._cache.get(conversation_id)
-        model = active_path_model(tree.active_path()) if tree is not None else None
+        model = active_path_model(tree.path_to(leaf_id)) if tree is not None else None
         self._submit(
             PersistJob(
                 kind="active_leaf",

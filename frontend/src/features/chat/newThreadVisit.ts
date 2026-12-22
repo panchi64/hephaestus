@@ -30,10 +30,12 @@ export const sharedDraft = (filedPrivate: boolean): string =>
 /** A thread takes the shared draft, or keeps its own while an earlier one still waits for
  *  its answer (`waiting`), or when it opens with a message of its own (`ownDraft`): a
  *  refused message returns to the key it left from, and must not meet a different thread
- *  there. What its own holds when it is left moves on (`returnedDrafts.ts`). */
+ *  there. What its own holds when it is left moves on (`returnedDrafts.ts`). `draft` opens it
+ *  on a key a closed window left behind (`orphanedDrafts.ts`). */
 export function makeVisit(options: {
   projectId?: string;
   private?: boolean;
+  draft?: string;
   ownDraft?: boolean;
   waiting?: readonly { draft: string }[];
 }): NewThreadVisit {
@@ -46,7 +48,7 @@ export function makeVisit(options: {
     visit,
     projectId: options.projectId,
     private: options.private ?? false,
-    draft: taken ? `${shared}:${visit}` : shared,
+    draft: options.draft ?? (taken ? `${shared}:${visit}` : shared),
   };
 }
 

@@ -65,7 +65,12 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     await ctx.lifecycle.start("corpus-uploads", start=adapter.start, stop=adapter.stop)
     await ctx.lifecycle.start("uploads", start=uploads.start, stop=uploads.stop)
     ctx.lifecycle.on_stop("upload-privacy", privacy.stop)
-    await privacy.settle_private_threads(OPERATOR_ID)
+    try:
+        await privacy.settle_private_threads(OPERATOR_ID)
+    except Exception:  # raising here would keep the whole workspace shut
+        logger.exception(
+            "uploads: files of private threads may still show as ordinary; the next start retries"
+        )
     if (area := ctx.services.get_optional(PrivateArea)) is not None:
         area.before_relock(privacy.settle_all)
     rate_limiter = RateLimiter(

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import type { Notification } from "~/lib/stream/notificationEvents";
 import {
   markConversationRead,
+  setPrivateAreaOpen,
   startNotifications,
   stopNotifications,
   useNotifications,
@@ -33,8 +34,98 @@ const page = {
   unreadCount: 5,
 };
 
+const fetchSpy = spyOn(globalThis, "fetch");
+afterAll(() => fetchSpy.mockRestore());
+
+/** The live stream, which says nothing and ends with the feed. */
+const quietStream = (init?: RequestInit): Promise<Response> =>
+  new Promise((_, reject) => {
+    init?.signal?.addEventListener("abort", () =>
+      reject(new DOMException("aborted", "AbortError")),
+    );
+  });
+
+describe("a change that fails after the lock changed", () => {
+  const rows = [
+    { ...make("n4", "p"), private: true },
+    make("n3", "c1"),
+    make("n2", "c1"),
+  ];
+  let open = true;
+  let fail = (): void => {};
+
+  const shown = (): Notification[] => rows.filter((n) => open || !n.private);
+  const until = async (landed: () => boolean): Promise<void> => {
+    for (let i = 0; i < 200 && !landed(); i++) await Bun.sleep(1);
+    expect(landed()).toBe(true);
+  };
+  const setOpen = async (next: boolean): Promise<void> => {
+    open = next;
+    const before = reads;
+    setPrivateAreaOpen(next);
+    await until(() => reads > before);
+    await Bun.sleep(2);
+  };
+  let reads = 0;
+
+  beforeAll(async () => {
+    fetchSpy.mockImplementation(
+      Object.assign(
+        (input: RequestInfo | URL, init?: RequestInit) => {
+          if (String(input).endsWith("/notifications/stream"))
+            return quietStream(init);
+          if (init?.method === "POST")
+            return new Promise<Response>((resolve) => {
+              fail = () => resolve(new Response(null, { status: 500 }));
+            });
+          reads++;
+          const items = shown();
+          return Promise.resolve(
+            Response.json({ items, unreadCount: items.length }),
+          );
+        },
+        { preconnect: () => {} },
+      ),
+    );
+    setPrivateAreaOpen(true);
+    startNotifications();
+    await until(() => useNotifications().items.length === 3);
+  });
+
+  afterAll(stopNotifications);
+
+  const { markRead, dismiss, markAllRead } = useNotifications();
+  for (const [name, act] of [
+    ["mark read", () => markRead(["n3", "n4"])],
+    ["dismiss", () => dismiss(["n3"])],
+    ["mark all read", () => markAllRead()],
+  ] as const) {
+    test(`${name}: the count is the list's own`, async () => {
+      for (const changes of [[false], [true, false, true], []]) {
+        const done = act();
+        for (const next of changes) await setOpen(next);
+        fail();
+        await done;
+        await Bun.sleep(5);
+        const { items, unreadCount } = useNotifications();
+        expect(unreadCount).toBe(shown().length);
+        expect(items.map((n) => [n.id, n.readAt])).toEqual(
+          shown().map((n) => [n.id, null]),
+        );
+      }
+    });
+  }
+
+  test("one that fails after the feed stopped leaves it empty", async () => {
+    const done = markAllRead();
+    stopNotifications();
+    fail();
+    await done;
+    expect(useNotifications().unreadCount).toBe(0);
+  });
+});
+
 describe("markConversationRead", () => {
-  const fetchSpy = spyOn(globalThis, "fetch");
   const posted: string[] = [];
 
   beforeAll(async () => {
@@ -42,13 +133,7 @@ describe("markConversationRead", () => {
       Object.assign(
         (input: RequestInfo | URL, init?: RequestInit) => {
           const url = String(input);
-          if (url.endsWith("/notifications/stream")) {
-            return new Promise<Response>((_, reject) => {
-              init?.signal?.addEventListener("abort", () =>
-                reject(new DOMException("aborted", "AbortError")),
-              );
-            });
-          }
+          if (url.endsWith("/notifications/stream")) return quietStream(init);
           if (init?.method === "POST") {
             posted.push(url);
             return Promise.resolve(new Response(null, { status: 204 }));
@@ -63,10 +148,7 @@ describe("markConversationRead", () => {
       await Bun.sleep(5);
   });
 
-  afterAll(() => {
-    stopNotifications();
-    fetchSpy.mockRestore();
-  });
+  afterAll(stopNotifications);
 
   test("a backfill is not an arrival", () => {
     expect(useNotifications().lastCreated).toBeNull();

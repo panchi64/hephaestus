@@ -9,6 +9,7 @@ every orchestrator inherits them. No run has an elapsed-time bound.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 from collections.abc import Awaitable, Callable, Iterator, Sequence
 from contextlib import suppress
@@ -18,6 +19,7 @@ from typing import Literal
 from uuid import uuid4
 
 from core.diagnostics import plain_error
+from core.exceptions import DegradedCapabilityError
 from core.tasks import STOP_TIMEOUT_S
 from core.untrusted import wrap_untrusted
 
@@ -72,6 +74,14 @@ class ConversationBusyError(Exception):
         self.conversation_id: str = conversation_id
 
 
+class ShuttingDownError(DegradedCapabilityError):
+    """Raised by ``submit`` once shutdown has begun: it has already stopped the live runs, so
+    nothing would stop a new one."""
+
+    def __init__(self) -> None:
+        super().__init__("Hephaestus is shutting down, so nothing new can start")
+
+
 type TimeoutKind = Literal["inactivity"]
 
 
@@ -116,6 +126,11 @@ def _timeout_message(kind: str, bound_s: float | None) -> str:
 def _queued(run: Run, position: int) -> None:
     if run.endpoint is not None and not run.stream.closed:
         _ = run.emit(RunQueued(position=position, endpoint=run.endpoint.name))
+
+
+def _unstarted(task: asyncio.Task[None]) -> bool:
+    coro = task.get_coro()
+    return inspect.iscoroutine(coro) and inspect.getcoroutinestate(coro) == inspect.CORO_CREATED
 
 
 class RunRegistry:
@@ -378,6 +393,8 @@ class RunRegistry:
         inactivity_timeout_s: float | None | Unset = UNSET,
         takes_messages: bool = True,
     ) -> Run:
+        if self._closing:
+            raise ShuttingDownError
         # No ``await`` between this check and registering, closing the race a caller's own
         # pre-submit guard can't: two requests that saw no active run can both reach here.
         if conversation_id is not None and (
@@ -443,7 +460,9 @@ class RunRegistry:
             return True
         run.cancel_requested = True
         self._flush_cancel(run)
-        if run.task is not None:
+        # A task cancelled before its first step never runs, so `_execute` could not end the
+        # run; left alone, it sees the request as it starts.
+        if run.task is not None and not _unstarted(run.task):
             _ = run.task.cancel()
         return True
 
@@ -542,6 +561,8 @@ class RunRegistry:
         # Never reset: this coroutine is the task's whole body, so the value ends with it.
         _ = current_run.set(run)
         try:
+            if run.cancel_requested:
+                raise asyncio.CancelledError
             # Waits ``queued`` in the run's own lane, so a saturated lane never holds up
             # another, then for its model endpoint (`runs/endpoint_gate.py`).
             async with (

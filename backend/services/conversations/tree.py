@@ -44,7 +44,8 @@ class Node:
 @dataclass
 class Redo:
     """A regenerate or an edit that has recorded no answer yet, and where the thread stood
-    before it. Held only in memory: every way a turn ends settles it."""
+    before it. Held only in memory: every way a turn ends settles it, and the stored leaf
+    stays where it was until then (:attr:`Tree.stored_leaf_id`)."""
 
     #: The turn being redone: the answer regenerated, or the prompt edited.
     turn_id: str
@@ -80,10 +81,20 @@ class Tree:
             return None
         return max(self.nodes.values(), key=lambda n: n.seq).id
 
+    @property
+    def stored_leaf_id(self) -> str | None:
+        """The leaf to write down. While a turn is being redone it is the one from before,
+        so a crash leaves the previous answer open."""
+        return self.active_leaf_id if self.redo is None else self.redo.leaf_id
+
     def active_path(self) -> list[Node]:
         """The nodes from root to the active leaf, in order."""
+        return self.path_to(self.active_leaf_id)
+
+    def path_to(self, leaf_id: str | None) -> list[Node]:
+        """The nodes from root to ``leaf_id``, in order."""
         path: list[Node] = []
-        cur = self.active_leaf_id
+        cur = leaf_id
         seen: set[str] = set()
         while cur is not None and cur not in seen:
             node = self.nodes.get(cur)
@@ -153,6 +164,13 @@ class Tree:
         if node is None or node.compacted:
             return []
         return self._version_nodes(self.children.get(self._version_parent(node_id), []))
+
+    def turn_versions(self, redo: Redo) -> list[str]:
+        """Every version of the turn ``redo`` is for: its prompts, and each one's answers."""
+        prompt = redo.turn_id if redo.edit else self._version_parent(redo.turn_id)
+        prompts = self.siblings(prompt) if prompt is not None else []
+        answers = [self._version_nodes(self.children.get(each, [])) for each in prompts]
+        return [*prompts, *(answer for versions in answers for answer in versions)]
 
     def _version_nodes(self, ids: list[str]) -> list[str]:
         """``ids`` with each compaction checkpoint replaced by its own children (applied

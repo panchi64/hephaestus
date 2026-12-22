@@ -88,7 +88,7 @@ from .lanes import RUN_KINDS, LaneLimits, RunKind, is_chat_turn, lane_for
 from .overhead import BriefBlock, ToolGroupOverhead, TurnOverhead
 from .parked import NO_PARKED_JOURNAL, ParkedJournal
 from .prefix import FIRST_REQUEST, PrefixDigest, PrefixLedger, PrefixVerdict
-from .registry import ConversationBusyError, RunRegistry, RunTimeout
+from .registry import ConversationBusyError, RunRegistry, RunTimeout, ShuttingDownError
 from .run import Orchestrator, PreparingCall, Run, RunStatus
 from .stream import RunStream
 from .timings import ResponseTiming, TimingTotals, TurnTimer, total_timings
@@ -110,6 +110,7 @@ __all__ = [
     "is_chat_turn",
     "lane_for",
     "ConversationBusyError",
+    "ShuttingDownError",
     "Run",
     "PreparingCall",
     "RunStatus",

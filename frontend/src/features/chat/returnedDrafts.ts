@@ -6,6 +6,7 @@
 
 import { loadDraft, saveDraft, type ComposerAttachment } from "~/ui";
 import { sharedDraft, type NewThreadVisit } from "./newThreadVisit";
+import { holdDraft } from "./orphanedDrafts";
 
 export interface OpenComposer {
   /** The draft key on screen, or null while the composer is not. */
@@ -42,11 +43,21 @@ export function returnDraft(
   returned: ComposerAttachment[] = [],
 ): void {
   if (open?.key() === key) return open.receive(text, returned);
-  const written = loadDraft(key);
-  saveDraft(key, written ? `${text}\n${written}` : text);
+  saveDraft(key, above(text, loadDraft(key)));
+  keepReturnedFiles(key, returned);
+}
+
+/** Keep a refused message's files with the draft its text is under. */
+export function keepReturnedFiles(
+  key: string,
+  returned: ComposerAttachment[],
+): void {
   if (returned.length) files.set(key, [...(files.get(key) ?? []), ...returned]);
   if (left.has(key)) gatherLeft();
 }
+
+const above = (text: string, written: string): string =>
+  text && written ? `${text}\n${written}` : text || written;
 
 /** The files waiting for a thread's composer, which has them from here on. */
 export function takeReturnedFiles(key: string): ComposerAttachment[] {
@@ -64,7 +75,12 @@ export function gatherLeft(): void {
     const returned = takeReturnedFiles(key);
     if (!text.trim() && !returned.length) continue;
     saveDraft(key, "");
-    given.set(key, { text, files: returned });
+    // Its text and its files can come in turn.
+    const before = given.get(key);
+    given.set(key, {
+      text: above(text, before?.text ?? ""),
+      files: [...(before?.files ?? []), ...returned],
+    });
     returnDraft(shared, text, returned);
   }
 }
@@ -77,14 +93,18 @@ export function leaveVisit(visit: NewThreadVisit): void {
   gatherLeft();
 }
 
-/** The operator is on this new thread, perhaps again. Text it gave up that nobody has
- *  touched since is still there. */
+/** The operator is on this new thread, perhaps again. What it gave up is still there if
+ *  nobody has touched or sent it since. */
 export function enterVisit(visit: NewThreadVisit): void {
   left.delete(visit.draft);
   const gave = given.get(visit.draft);
   given.delete(visit.draft);
   const shared = sharedDraft(visit.private);
+  if (visit.draft !== shared) holdDraft(visit.draft);
   if (!gave || loadDraft(shared) !== gave.text) return;
+  const ids = (list: ComposerAttachment[] = []) =>
+    list.map((file) => file.id).join();
+  if (ids(files.get(shared)) !== ids(gave.files)) return;
   saveDraft(shared, "");
   takeReturnedFiles(shared);
   returnDraft(visit.draft, gave.text, gave.files);

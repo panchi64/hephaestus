@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from pathlib import Path
 
 import httpx2
 from fastapi import FastAPI, Request
@@ -41,9 +42,9 @@ class Area:
 
 
 @asynccontextmanager
-async def locked_app() -> AsyncGenerator[Area]:
+async def locked_app(home: Path | None = None) -> AsyncGenerator[Area]:
     """An app with one private and one ordinary thread, the area locked."""
-    async with client_app() as (client, app):
+    async with client_app(home=home) as (client, app):
         state = app_state(app)
         await state.private_area.set_pin(OPERATOR_ID, PIN)
         hidden = await state.conversations.create_conversation(OPERATOR_ID, private=True)
@@ -117,6 +118,23 @@ async def test_a_notice_written_before_the_move_is_hidden_while_locked():
         await env.unlock()
         listed = json_body(await env.client.get("/notifications"))
         assert (_titles(listed), listed["unreadCount"]) == (["ordinary", "Divorce plan"], 1)
+
+
+async def test_a_deleted_notice_is_sent_without_what_it_said():
+    async with locked_app() as env:
+        await env.unlock()
+        gone = await env.state.notifications.notify(
+            OPERATOR_ID, "system", "Divorce plan", "the text", conversation_id=env.hidden
+        )
+        _ = await env.client.post("/notifications/delete", json={"ids": [gone.id]})
+
+        request = Request({"type": "http", "app": env.app, "headers": [], "state": {}})
+        events = shown_events(request, 0)
+        event = await asyncio.wait_for(anext(events), 1)
+        await events.aclose()
+        note = event.notification
+        assert (event.kind, note.id) == ("deleted", gone.id)
+        assert (note.title, note.body, note.conversation_id) == ("", None, None)
 
 
 class SentChannel:

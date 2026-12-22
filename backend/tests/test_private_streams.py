@@ -9,15 +9,19 @@ from typing import cast
 import pytest
 from fastapi import Request
 from fastapi.responses import StreamingResponse
+from starlette.types import Message
 
 import routes.private_stream as private_stream
 from routes.browser import view
 from routes.deps import OPERATOR_ID
+from routes.previews import proxy_http
 from routes.runs import stream_run_events
 from runs import Run
 from runs.events import AnswerDelta
+from services.private_area import PrivateArea
 
 from .test_browser_route import FakeLive, FakeManager
+from .test_previews_route import fake_previews
 from .test_private_lock import Area, locked_app
 
 #: Far longer than a poll, far shorter than the keepalive that would end a wait for a frame.
@@ -120,6 +124,55 @@ async def test_an_ordinary_threads_run_streams_on_while_the_area_is_locked():
         _ = run.emit(AnswerDelta(text="more"))
         done.set()
         assert any("more" in frame for frame in await _ends(frames))
+
+
+async def test_a_preview_asks_once_a_poll_and_is_cut_when_its_thread_moves(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(private_stream, "LOCK_POLL_S", 0.5)
+    pieces = 20
+    asked: list[str] = []
+    is_private = PrivateArea.is_private
+
+    async def counted(self: PrivateArea, conversation_id: str) -> bool:
+        asked.append(conversation_id)
+        return await is_private(self, conversation_id)
+
+    monkeypatch.setattr(PrivateArea, "is_private", counted)
+    more = asyncio.Event()
+
+    async def upstream(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        _ = await reader.readuntil(b"\r\n\r\n")
+        writer.write(b"HTTP/1.1 200 OK\r\n\r\n")
+        for _ in range(pieces):
+            writer.write(b"x")
+            await writer.drain()
+            _ = await more.wait()
+            more.clear()
+        _ = await reader.read()
+        writer.close()
+
+    async with locked_app() as env, await asyncio.start_server(upstream, "127.0.0.1") as server:
+        port = cast(int, server.sockets[0].getsockname()[1])
+        env.state.previews = fake_previews("tok", port, workspace=f"{env.plain}/w1")
+        scope = {"method": "GET", "path": "/", "query_string": b""}
+        request = Request({**_request(env).scope, **scope}, receive=_no_body)
+        response = await proxy_http("tok", "", request)
+        assert isinstance(response, StreamingResponse)
+        chunks = _body(response)
+        for _ in range(pieces):
+            assert await asyncio.wait_for(anext(chunks), _SOON_S)
+            more.set()
+        assert len(asked) <= 2
+
+        await env.unlock()
+        _ = await env.state.private_area.set_private(OPERATOR_ID, env.plain, True)
+        env.lock()
+        assert await _ends(chunks) == []
+
+
+async def _no_body() -> Message:
+    return {"type": "http.request", "body": b"", "more_body": False}
 
 
 async def _watch_browser(env: Area, thread: str) -> tuple[FakeLive, AsyncGenerator[str]]:

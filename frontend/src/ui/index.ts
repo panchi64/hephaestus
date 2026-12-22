@@ -188,6 +188,7 @@ export {
   moveDraft,
   saveDraft,
   setDraftHome,
+  storedDraftKeys,
   type DraftHome,
 } from "./components/composer/composerDraft";
 export {

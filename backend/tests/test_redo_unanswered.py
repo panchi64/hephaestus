@@ -13,19 +13,23 @@ from typing import NoReturn
 
 import pytest
 from fastapi import HTTPException
-from pydantic_ai.messages import ModelMessage
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    TextPart,
+    UserPromptPart,
+)
 from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 
 import agent.engine as engine
 from agent import build_chat_orchestrator
-from agent.prelude import keep_if_unstarted, unprepared_setup
 from core.config import Settings
 from core.vault import Vault
 from routes.deps import app_state
 from runs import Run, RunRegistry, RunStatus
-from runs.lanes import LaneLimits
 from runs.stop import StopCause
 from services.conversations import ConversationStore
 from services.conversations.recording import EDIT_UNANSWERED, REGENERATE_UNANSWERED
@@ -219,8 +223,63 @@ async def test_a_failure_before_the_model_is_asked_returns_too(
     await thread.store.stop()
 
 
+async def test_an_answered_regenerate_clears_the_note_of_the_one_before(tmp_path: Path) -> None:
+    thread = await _Thread.open(tmp_path)
+    await thread.ask("q", "first")
+    [_, first] = await thread.ids()
+    assert await thread.store.regenerate_point(thread.conv, first)
+    await thread.ends_unanswered(None, "cancel")
+    assert await thread.store.regenerate_point(thread.conv, first)
+    await thread.ask(None, "second")
+
+    [_, second] = await thread.ids()
+    assert await thread.store.switch_version(thread.conv, second, 0)
+    assert await thread.shown() == [("q", None), ("first", None)]
+    await thread.reload()
+    assert await thread.shown() == [("q", None), ("first", None)]
+    await thread.store.stop()
+
+
+async def test_an_answered_edit_clears_the_notes_of_the_turn_it_changed(tmp_path: Path) -> None:
+    thread = await _Thread.open(tmp_path)
+    await thread.ask("q", "a")
+    [asked, answer] = await thread.ids()
+    assert await thread.store.regenerate_point(thread.conv, answer)
+    await thread.ends_unanswered(None, "cancel")
+    assert await thread.store.edit_point(thread.conv, asked)
+    await thread.ends_unanswered("q, reworded", "cancel")
+    assert None not in [reason for _, reason in await thread.shown()]
+
+    assert await thread.store.edit_point(thread.conv, asked)
+    await thread.ask("q, again", "b")
+    [again, _] = await thread.ids()
+    assert await thread.store.switch_version(thread.conv, again, 0)
+    assert await thread.shown() == [("q", None), ("a", None)]
+    # The version nobody answered says so still.
+    assert await thread.store.switch_version(thread.conv, asked, 1)
+    assert await thread.shown() == [("q, reworded", _REASONS["cancel"])]
+    await thread.store.stop()
+
+
+async def test_a_second_failed_regenerate_gives_its_own_reason(tmp_path: Path) -> None:
+    thread = await _Thread.open(tmp_path)
+    await thread.ask("q", "a")
+    [_, answer] = await thread.ids()
+    for ending in ("cancel", "error"):
+        assert await thread.store.regenerate_point(thread.conv, answer)
+        await thread.ends_unanswered(None, ending)
+
+    note = REGENERATE_UNANSWERED.format(reason=_REASONS["error"])
+    assert await thread.shown() == [("q", None), ("a", note)]
+    await thread.reload()
+    assert await thread.shown() == [("q", None), ("a", note)]
+    await thread.store.stop()
+
+
 @pytest.mark.parametrize("prompt", ["q, reworded", None])
-async def test_a_stop_while_the_run_waits_for_a_slot(tmp_path: Path, prompt: str | None) -> None:
+async def test_a_crash_before_the_answer_leaves_the_previous_one_open(
+    tmp_path: Path, prompt: str | None
+) -> None:
     thread = await _Thread.open(tmp_path)
     await thread.ask("q", "a")
     before = await thread.ids()
@@ -228,35 +287,97 @@ async def test_a_stop_while_the_run_waits_for_a_slot(tmp_path: Path, prompt: str
         assert await thread.store.regenerate_point(thread.conv, before[1])
     else:
         assert await thread.store.edit_point(thread.conv, before[0])
-    reg = RunRegistry(lanes=LaneLimits(interactive=1))
-    busy = asyncio.Event()
+    asked = asyncio.Event()
+    reg = RunRegistry()
+    run = thread.submit(reg, prompt, _silent(asked))
+    _ = await asyncio.wait_for(asked.wait(), 5)
+    await thread.store.flush()
 
-    async def holds_the_slot(_run: Run) -> None:
-        busy.set()
-        _ = await asyncio.Event().wait()
-
-    ahead = reg.submit(kind="chat", owner_id="operator", orchestrator=holds_the_slot)
-    _ = await busy.wait()
-    run = thread.submit(reg, prompt, _answers("unused"))
-    setup = unprepared_setup(
-        prompt=prompt, prompt_part=None, attachment_ids=["file-1"], file_refs=None
-    )
-    keep_if_unstarted(
-        run, setup, prompt=prompt, command=None, store=thread.store, conversation_id=thread.conv
-    )
-    await asyncio.sleep(0.01)
-    assert run.status is RunStatus.queued
-    assert await reg.cancel(run.id, cause=StopCause.operator) is True
-    await run.wait()
-    _ = await reg.cancel(ahead.id)
-    await ahead.wait()
-
-    assert await thread.ids() == before
+    # The next process, with the run gone and nothing said about its end.
+    await thread.reload()
+    assert await thread.shown() == [("q", None), ("a", None)]
     if prompt is not None:
         assert await thread.store.switch_version(thread.conv, before[0], 1)
-        [view] = await thread.store.messages_view(thread.conv)
-        assert (view.content, view.attachment_ids) == (prompt, ["file-1"])
+        assert await thread.shown() == [(prompt, None)]
     await thread.store.stop()
+    _ = await reg.cancel(run.id)
+    await run.wait()
+
+
+@pytest.mark.parametrize("resumed", [False, True])
+async def test_a_parked_redo_stores_the_leaf_it_moved_until_it_resumes(
+    tmp_path: Path, resumed: bool
+) -> None:
+    thread = await _Thread.open(tmp_path)
+    await thread.ask("q", "a")
+    before = await thread.ids()
+    assert await thread.store.regenerate_point(thread.conv, before[1])
+    thread.store.store_parked_leaf(thread.conv, parked=True)
+    if resumed:
+        thread.store.store_parked_leaf(thread.conv, parked=False)
+    await thread.store.flush()
+
+    await thread.reload()
+    assert await thread.ids() == (before if resumed else before[:1])
+    await thread.store.stop()
+
+
+async def test_a_redo_under_way_keeps_its_thread_cached(tmp_path: Path) -> None:
+    engine, vault = (await make_stores(tmp_path))[1].engine, Vault(tmp_path / "keyfile.json")
+    _ = await vault.unlock("pw")
+    store = ConversationStore(engine, vault, max_cached_conversations=1)
+    await store.start()
+    conv = await store.create_conversation("operator")
+    asked, answer = store.record(
+        conv, [ModelRequest(parts=[UserPromptPart("q")]), ModelResponse(parts=[TextPart("a")])]
+    )
+    assert await store.regenerate_point(conv, answer)
+    await store.flush()
+    _ = await store.create_conversation("operator")
+
+    [again] = store.record(conv, [ModelResponse(parts=[TextPart("b")])], prompt_id=asked)
+    assert (await store.tree(conv)).siblings(answer) == [answer, again]
+    await store.stop()
+
+
+@pytest.mark.parametrize("path", ["regenerate", "edit"])
+async def test_a_stop_while_the_run_waits_for_a_slot(
+    monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    patch_model_resolution(monkeypatch)
+    async with client_app() as (client, app):
+        sent = json_body(await client.post("/chat", json={"prompt": "q"}))
+        _ = await collect_sse_events(client, s(sent["run_id"]))
+        conv = s(sent["conversation_id"])
+        state = app_state(app)
+        store, runs = state.conversations, state.runs
+        before = [v.id for v in await store.messages_view(conv)]
+        upload = await client.post("/uploads", files={"file": ("a.txt", b"plain", "text/plain")})
+        file_id = s(json_body(upload)["id"])
+
+        async def holds_a_slot(_run: Run) -> None:
+            _ = await asyncio.Event().wait()
+
+        ahead: list[Run] = []
+        while not ahead or ahead[-1].status is RunStatus.running:
+            ahead.append(
+                runs.submit(kind="chat", owner_id="operator", orchestrator=holds_a_slot)
+            )
+            await asyncio.sleep(0.01)
+        body: dict[str, object] = {"conversation_id": conv, "message_id": before[1]}
+        if path == "edit":
+            body |= {"message_id": before[0], "prompt": "reworded", "attachment_ids": [file_id]}
+        run = runs.get(s(json_body(await client.post(f"/chat/{path}", json=body))["run_id"]))
+        assert run is not None
+        assert run.status is RunStatus.queued
+        assert (await client.post(f"/runs/{run.id}/cancel")).is_success
+        await run.wait()
+
+        assert [v.id for v in await store.messages_view(conv)] == before
+        if path == "edit":
+            assert await store.switch_version(conv, before[0], 1)
+            [view] = await store.messages_view(conv)
+            assert (view.content, view.attachment_ids) == ("reworded", [file_id])
 
 
 @pytest.mark.parametrize("path", ["regenerate", "edit"])

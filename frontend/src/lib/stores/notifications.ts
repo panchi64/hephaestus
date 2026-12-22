@@ -73,6 +73,8 @@ let buffered: NotificationStreamEvent[] = [];
 // Bumped on every backfill and on stop, so a read from a torn-down session, or from before
 // the Private area's lock changed, never writes into newer state.
 let generation = 0;
+// Bumped whenever the list is replaced outright, which takes any optimistic change with it.
+let replaced = 0;
 
 // Whether the Private area is shut, once known.
 let privateShut: boolean | undefined;
@@ -153,6 +155,7 @@ async function hydrate(signal: AbortSignal): Promise<void> {
     if (gen !== generation) return; // superseded — a newer read owns the store now
     const shown = page.items.filter(mayHold);
     const left = page.items.filter((n) => !mayHold(n) && !n.readAt).length;
+    replaced += 1;
     commit(shown, () => page.unreadCount - left);
     commitOlder(page.items.length === PAGE_SIZE);
   } catch {
@@ -227,6 +230,7 @@ export function stopNotifications(): void {
   controller = null;
   hydrating = false;
   buffered = [];
+  replaced += 1;
   commit([], () => 0);
   commitOlder(false);
   setLoadingOlder(false);
@@ -262,14 +266,23 @@ export async function loadOlder(): Promise<void> {
   }
 }
 
-/** Undo an optimistic read of exactly the rows this caller flipped. A rollback restores
- *  rows by id, never a snapshot of the list, so rows that landed meanwhile (a live
- *  `created`, a page LOAD OLDER fetched) survive it. Rows a lock has since dropped stay
- *  dropped, and uncounted. */
-function restoreUnread(flipped: readonly Notification[]): void {
-  const back = flipped.filter(mayHold);
-  if (back.length === 0) return;
-  commit(restoreReadState(held, back), (c) => c + back.length);
+/** Relay a change already shown, and undo it if that fails. An undo restores rows by id,
+ *  never a snapshot of the list, so rows that landed meanwhile (a live `created`, a page
+ *  LOAD OLDER fetched) survive it. Rows a lock has since dropped stay dropped, and
+ *  uncounted. Once the list has been replaced there is nothing to undo, and it is read
+ *  again, since that read may have crossed the failed request. */
+async function relay(
+  path: string,
+  body: { ids: string[] } | undefined,
+  undo: () => void,
+): Promise<void> {
+  const shownOn = replaced;
+  try {
+    await api.post(`/notifications/${path}`, body);
+  } catch {
+    if (replaced === shownOn) undo();
+    else if (controller) void hydrate(controller.signal);
+  }
 }
 
 /** Mark specific notifications read — optimistic, rolled back on failure. The backend's
@@ -283,11 +296,10 @@ export async function markRead(ids: string[]): Promise<void> {
     new Date().toISOString(),
   );
   commit(next, (c) => Math.max(0, c - flipped.length));
-  try {
-    await api.post("/notifications/read", { ids });
-  } catch {
-    restoreUnread(flipped);
-  }
+  await relay("read", { ids }, () => {
+    const back = flipped.filter(mayHold);
+    commit(restoreReadState(held, back), (c) => c + back.length);
+  });
 }
 
 /** Mark specific notifications unread — optimistic, rolled back on failure. */
@@ -299,12 +311,10 @@ export async function markUnread(ids: string[]): Promise<void> {
     null,
   );
   commit(next, (c) => c + flipped.length);
-  try {
-    await api.post("/notifications/unread", { ids });
-  } catch {
+  await relay("unread", { ids }, () => {
     const back = flipped.filter(mayHold);
     commit(restoreReadState(held, back), (c) => Math.max(0, c - back.length));
-  }
+  });
 }
 
 /** Remove notifications — optimistic; the removed rows are put back on failure. */
@@ -313,13 +323,11 @@ export async function dismiss(ids: string[]): Promise<void> {
   const { items: next, removed } = removeRows(held, new Set(ids));
   const unreadRemoved = removed.filter((n) => !n.readAt).length;
   commit(next, (c) => Math.max(0, c - unreadRemoved));
-  try {
-    await api.post("/notifications/delete", { ids });
-  } catch {
+  await relay("delete", { ids }, () => {
     const back = removed.filter(mayHold);
     const unreadBack = back.filter((n) => !n.readAt).length;
     commit(reinsertRows(held, back), (c) => c + unreadBack);
-  }
+  });
 }
 
 /** Whether a row can be removed. The private-waiting row can't: it lasts as long as a
@@ -335,11 +343,9 @@ export async function clearRead(): Promise<void> {
   );
   if (removed.length === 0) return;
   commit(next);
-  try {
-    await api.post("/notifications/clear_read");
-  } catch {
+  await relay("clear_read", undefined, () => {
     commit(reinsertRows(held, removed.filter(mayHold)));
-  }
+  });
 }
 
 /** Mark every one of the operator's unread notifications read.
@@ -355,15 +361,13 @@ export async function markAllRead(): Promise<void> {
     new Date().toISOString(),
   );
   commit(next, () => 0);
-  try {
-    await api.post("/notifications/read_all");
-  } catch {
+  await relay("read_all", undefined, () => {
     const back = flipped.filter(mayHold);
     commit(
       restoreReadState(held, back),
       () => prevUnread - (flipped.length - back.length),
     );
-  }
+  });
 }
 
 /** Mark a conversation's unread notifications read, skipping `except`, and return the
