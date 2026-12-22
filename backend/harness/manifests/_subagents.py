@@ -616,6 +616,10 @@ class ConversationSubagents(SubagentLauncher):
         return parent.handle if parent is not None else ROOT_HANDLE
 
     @override
+    async def may_end_unreported(self, owner_id: str, conversation_id: str, run_id: str) -> bool:
+        return await self._wake.may_end_unreported(owner_id, conversation_id, run_id)
+
+    @override
     async def read(self, owner_id: str, conversation_id: str, handle: str) -> SubagentView:
         position = await self._position(owner_id, conversation_id)
         view = self._live_view(await self._resolve(owner_id, position.root, handle))
@@ -654,15 +658,8 @@ class ConversationSubagents(SubagentLauncher):
 
     @override
     async def working_children(self, owner_id: str, conversation_id: str) -> list[SubagentView]:
-        # Live runs, not stored status: a `blocked` row waits on this thread, a failed
-        # settle leaves `running` until a restart, and a run that has ended but not yet
-        # settled is about to deliver its report.
-        rows = await self._records.children(conversation_id, owner_id)
-        return [
-            self._live_view(row)
-            for row in reversed(rows)
-            if self._runs.active_run_for(row.child_conversation_id, owner_id) is not None
-        ]
+        rows = await self._wake.working_children(owner_id, conversation_id)
+        return [self._live_view(row) for row in rows]
 
     @override
     async def worktrees(self, owner_id: str, conversation_id: str) -> list[ChildWorktree]:

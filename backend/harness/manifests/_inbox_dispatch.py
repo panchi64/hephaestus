@@ -91,6 +91,9 @@ class InboxDispatcher:
         # ended run whose dispatch hook hasn't finished (keyed by run id in `_ending`).
         self._work: dict[str, set[asyncio.Future[None]]] = {}
         self._ending: dict[str, asyncio.Future[None]] = {}
+        #: The status each agent had ended with, by the run that woke it since on a message
+        #: its parent did not send. Such a turn owes no report: the one it filed stands.
+        self.standing: dict[str, str] = {}
         self._turns: UnattendedTurns = UnattendedTurns(ctx)
         self._composer: ThreadComposer = self._turns.composer
         register_recompose(self._runs, WAKE_KIND, self._recompose)

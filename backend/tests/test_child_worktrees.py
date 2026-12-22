@@ -117,6 +117,10 @@ class _Launcher(SubagentLauncher):
         return False
 
     @override
+    async def may_end_unreported(self, owner_id: str, conversation_id: str, run_id: str) -> bool:
+        return False
+
+    @override
     async def working_children(self, owner_id: str, conversation_id: str) -> list[SubagentView]:
         return []
 

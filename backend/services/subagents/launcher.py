@@ -112,8 +112,9 @@ class SubagentView:
     #: What the spawning agent called this one, unique within its tree.
     handle: str
     task: str
-    #: ``running`` | ``blocked`` | ``done`` | ``failed`` | ``cancelled`` | ``stopped``
-    #: (ended at a time or turn limit).
+    #: ``queued`` (its turn waits for a slot) | ``running`` | ``blocked`` | ``done`` |
+    #: ``failed`` | ``cancelled`` | ``stopped`` (cut off by a limit or a restart). ``queued``
+    #: is only ever read off a live run, never stored.
     status: str
     #: The operator's name for it, and its class's key. Empty on rows from before either.
     callsign: str = ""
@@ -123,6 +124,8 @@ class SubagentView:
     depth: int = 1
     #: What it handed back: its filed report, or what its run ended with.
     summary: str | None = None
+    #: The reports ``summary`` replaced, newest first.
+    earlier_reports: tuple[str, ...] = ()
     #: Its most recent answer while it has handed nothing back yet; not a report.
     latest_answer: str | None = None
     error: str | None = None
@@ -258,6 +261,12 @@ class SubagentLauncher(ABC):
 
         Raises :class:`SubagentUnavailableError` when no agent spawned that thread.
         """
+
+    @abstractmethod
+    async def may_end_unreported(self, owner_id: str, conversation_id: str, run_id: str) -> bool:
+        """Whether the run ``run_id`` of the agent of ``conversation_id`` may end without a
+        report: an agent it spawned still owes it one, or it was woken after it had reported
+        by a message its parent did not send."""
 
     @abstractmethod
     async def read(self, owner_id: str, conversation_id: str, handle: str) -> SubagentView:

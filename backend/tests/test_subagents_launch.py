@@ -434,16 +434,18 @@ class TestAwaitingReports:
             await records.settle(row, status="blocked", summary="which branch?")
             assert not await launcher_of(app).awaiting_reports("operator", parent)
 
-    async def test_a_grandchild_reports_to_its_own_parent_alone(self):
+    async def test_a_child_waiting_on_its_own_agent_is_still_working(self):
         async with client_app() as (_client, app):
             launcher, records = launcher_of(app), records_of(app)
             parent, child, grandchild = (f"{n}-{uuid4().hex}" for n in ("p", "c", "g"))
-            _ = await _record_child(records, parent, child)
+            row = await _record_child(records, parent, child)
             _ = await _record_child(records, child, grandchild)
 
             run, release = self._while_running(app, grandchild)
-            assert not await launcher.awaiting_reports("operator", parent)
+            assert await launcher.awaiting_reports("operator", parent)
             assert await launcher.awaiting_reports("operator", child)
+            await records.settle(row, status="done", summary="finished without it")
+            assert not await launcher.awaiting_reports("operator", parent)
             release.set()
             await run.wait()
 

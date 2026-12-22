@@ -14,7 +14,7 @@ limit cut off first gets a single short turn to file it.
 from __future__ import annotations
 
 import logging
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import uuid4
@@ -25,6 +25,7 @@ from core.fork import MergeReport
 from core.text import elide_middle
 from harness.manifest import HarnessContext
 from harness.manifests._inbox_dispatch import WAKE_CHAIN_LIMIT, WAKE_KIND, InboxDispatcher
+from harness.manifests._subagent_tree import working_children
 from models.subagent import SubagentRecord
 from runs import QueuedMessage, Run, RunRegistry, RunStatus
 from runs.events import MessageSource, now_utc
@@ -117,6 +118,8 @@ class SubagentWake:
         self._stops: OrderedDict[str, StopCause] = OrderedDict()
         # The outcome a limit left, by agent thread, while that agent takes its report turn.
         self._graced: dict[str, _Outcome] = {}
+        # How many ended runs of each thread have a report still being settled.
+        self._settling: Counter[str] = Counter()
 
     def note_stop(self, conversation_id: str, cause: StopCause) -> None:
         """Remember who stopped the agent in this thread, for a refusal to name."""
@@ -148,7 +151,33 @@ class SubagentWake:
         """Mark the tree's whole unattended-turn budget as used."""
         self._dispatcher.spend_budget(root)
 
+    # -- what an agent still waits on -----------------------------------------------
+
+    async def working_children(self, owner_id: str, conversation_id: str) -> list[SubagentRecord]:
+        """The agents this thread spawned itself whose report is still to come, oldest first."""
+        return await working_children(
+            self._records, self._runs, conversation_id, owner_id, settling=self._settling
+        )
+
+    async def may_end_unreported(self, owner_id: str, conversation_id: str, run_id: str) -> bool:
+        """Whether this run of a spawned agent may end without a report, which then changes
+        nothing its parent was told: its report stands, or it is still to come."""
+        return run_id in self._dispatcher.standing or await self._waits(owner_id, conversation_id)
+
+    async def _waits(self, owner_id: str, conversation_id: str) -> bool:
+        """Whether an agent below this thread owes it a report, or one is in its inbox."""
+        inbox = self._runs.inbox(conversation_id, owner_id)
+        return any(m.source == "subagent" for m in inbox.deliverable()) or bool(
+            await self.working_children(owner_id, conversation_id)
+        )
+
     # -- the run-terminal seam ------------------------------------------------------
+
+    def observed(self, run: Run) -> None:
+        """The sync half: from here until :meth:`settled` is done, the agent's report is on
+        its way though its run has ended."""
+        if run.conversation_id is not None and is_chat_turn(run.kind):
+            self._settling[run.conversation_id] += 1
 
     async def settled(self, run: Run, _watched: bool) -> None:
         """A run reached terminal. If it was a spawned agent's turn, report it back."""
@@ -158,6 +187,12 @@ class SubagentWake:
             # A background task: one undelivered report must not take the dispatcher's other
             # hooks or the run's teardown with it.
             logger.exception("subagents: could not settle run %s", run.id)
+        finally:
+            _ = self._dispatcher.standing.pop(run.id, None)
+            if run.conversation_id is not None and is_chat_turn(run.kind):
+                self._settling[run.conversation_id] -= 1
+                if self._settling[run.conversation_id] <= 0:
+                    del self._settling[run.conversation_id]
 
     # -- a sub-agent finished -------------------------------------------------------
 

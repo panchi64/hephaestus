@@ -56,6 +56,7 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
             (records, SubagentStore),
         ),
         # Carries a finished report back to the launching thread.
+        run_terminal_sync=(wake.observed,),
         run_terminal=(wake.settled,),
     )
 

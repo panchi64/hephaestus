@@ -51,6 +51,8 @@ FILE_REFS_TOPIC = "file-refs"
 FILE_TOPIC = "file"
 PLAN_TOPIC = "plan"
 AGENTS_TOPIC = "running-agents"
+#: A notice that a background command ended.
+COMMAND_FINISHED_TOPIC = "command-finished"
 
 TURN_CONTEXT_NOTE = (
     "The platform attached the {frame} to this turn's message: state, not a request, and "
