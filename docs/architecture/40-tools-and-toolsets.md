@@ -174,10 +174,10 @@ A filed `subagent_report` ends the agent's turn: no model request follows it (`a
 A turn that changes nothing the parent was told ends without a report:
 
 - The operator talking to the agent in its own thread. If the agent files a report there, the parent gets it. If its task was still open and it files none, a `report-due` notice sets it going again.
-- An agent waiting on agents it spawned. It stays `running`, their reports wake it, and it can't report `done` while one works.
+- An agent waiting on agents it spawned. It stays `running`, their reports wake it, and it can't report `done` while one works. An agent whose current turn owes no report doesn't count as working. If the last one it waits on ends without a report, a `report-due` notice sets it going.
 - An agent woken after it had reported by a message its parent did not send. Its report stands. One that a new report replaces is kept, up to five.
 
-An agent whose work ended with the process is reported at the next start as stopped by a restart, and `agents_message` continues it. One blocked on a question or parked on an approval waits as before.
+An agent whose work ended with the process is reported at the next start as stopped by a restart, and `agents_message` continues it. If it had already filed, that report is handed over instead. One blocked on a question or parked on an approval waits as before.
 
 A background command announces its end the same way (`services/vm/command_watch.py`): a notice with the exit code, which a running turn takes at its next request and an idle operator thread is woken by. A pending command keeps its machine from idling out for up to two hours, though not from eviction when room is needed. If the machine or the app ends within that time, the thread is told that too.
 

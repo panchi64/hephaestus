@@ -77,6 +77,9 @@ class SubagentRecord(Table, table=True):
     summary_enc: str | None = Field(default=None)
     #: The reports ``summary_enc`` replaced, a sealed JSON list, newest first.
     earlier_reports_enc: str | None = Field(default=None)
+    #: The status ``summary_enc`` was filed with while it is still on its way to the parent;
+    #: null once it is there. Set at startup, the process ended before handing it over.
+    filed_status: str | None = Field(default=None)
     #: Why it failed, sealed like the report (a failure message quotes the work too).
     error_enc: str | None = Field(default=None)
     #: Where the sub-agent works, and the names its worktree is found by: (the owner half

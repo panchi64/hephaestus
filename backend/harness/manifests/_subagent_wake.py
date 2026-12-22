@@ -100,6 +100,12 @@ STILL_OWED = (
     + "waiting on your task. Finish what is left of it, then file your report."
 )
 
+#: What wakes an agent waiting on others when the last of them ends with nothing new to say.
+NOBODY_LEFT = (
+    "None of your agents is working any more, and no report from them is on its way. Finish "
+    + "what is left of your task, then file your report."
+)
+
 #: The stops after which an unreported agent is woken once to report.
 _GRACED_CAUSES = frozenset({StopCause.time_limit, StopCause.turn_limit})
 
@@ -172,7 +178,20 @@ class SubagentWake:
     async def working_children(self, owner_id: str, conversation_id: str) -> list[SubagentRecord]:
         """The agents this thread spawned itself whose report is still to come, oldest first."""
         return await working_children(
-            self._records, self._runs, conversation_id, owner_id, settling=self._settling
+            self._records,
+            self._runs,
+            conversation_id,
+            owner_id,
+            settling=self._settling,
+            reports=self._ends_in_a_report,
+        )
+
+    def _ends_in_a_report(self, run: Run, row: SubagentRecord) -> bool:
+        """Whether this agent's parent hears once this run is over, going by what it owes now."""
+        if run.id in self._filed:
+            return True
+        return run.id not in self._dispatcher.standing and (
+            row.status == "running" or not is_attended(run.kind)
         )
 
     async def may_end_unreported(self, owner_id: str, conversation_id: str, run_id: str) -> bool:
@@ -192,51 +211,81 @@ class SubagentWake:
     def observed(self, run: Run) -> None:
         """The sync half: the agent's report is on its way though its run has ended."""
         if run.conversation_id is not None and is_chat_turn(run.kind):
-            self._settling.begin(run.conversation_id, run.id)
+            self._settling.begin(run.conversation_id, run)
 
     async def settled(self, run: Run, _watched: bool) -> None:
         """A run reached terminal. If it was a spawned agent's turn, report it back."""
+        unheard: SubagentRecord | None = None
         try:
-            await self._report(run)
+            unheard = await self._report(run)
         except Exception:
             # A background task: one undelivered report must not take the dispatcher's other
             # hooks or the run's teardown with it.
             logger.exception("subagents: could not settle run %s", run.id)
         finally:
             _ = self._dispatcher.standing.pop(run.id, None)
+            _ = self._filed.pop(run.id, None)
             if run.conversation_id is not None:
                 self._settling.done(run.conversation_id, run.id)
+        if unheard is not None:
+            try:
+                await self._release_parent(unheard)
+            except Exception:
+                logger.exception("subagents: could not check on the parent of %s", unheard.id)
+
+    async def _release_parent(self, row: SubagentRecord) -> None:
+        """Set going an agent that ended its turn to wait on this one, whose turn then ended
+        with nothing to tell it, when no other agent's report will wake it."""
+        thread, owner_id = row.parent_conversation_id, row.owner_id
+        # Its own turn may be ending on the belief that this agent still worked.
+        await self._settling.wait(thread)
+        if self._runs.closing or await self.working_children(owner_id, thread):
+            return
+        parent = await self._records.by_child(thread)
+        inbox = self._runs.inbox(thread, owner_id)
+        if (
+            parent is None
+            or parent.status != "running"
+            or thread in self._settling
+            or thread in self._graced
+            or self._runs.active_run_for(thread, owner_id) is not None
+            or inbox.has_deliverable()
+        ):
+            return
+        _ = inbox.enqueue(NOBODY_LEFT, source="system", notice="report-due")
+        await self._dispatcher.dispatch(owner_id, thread)
 
     # -- a sub-agent finished -------------------------------------------------------
 
-    async def _report(self, run: Run) -> None:
-        """Report how a spawned agent's turn ended to the thread that spawned it, unless the
-        turn changed nothing that thread was told."""
+    async def _report(self, run: Run) -> SubagentRecord | None:
+        """Report how a spawned agent's turn ended to the thread that spawned it. Returns its
+        row instead when the turn changed nothing that thread was told."""
         if run.conversation_id is None or not is_chat_turn(run.kind):
-            return
+            return None
         row = await self._records.by_child(run.conversation_id)
         if row is None or row.owner_id != run.owner_id:
-            return  # an ordinary thread, not one of ours
+            return None  # an ordinary thread, not one of ours
         cut_short = self._graced.pop(row.child_conversation_id, None)
         filed = run.id in self._filed
         if not filed and await self._ends_unheard(run, row, reporting=cut_short is not None):
-            return
+            return row
         outcome = await self._outcome(run, row.child_conversation_id)
         if cut_short is not None and run.status is not RunStatus.cancelled:
             outcome = _after_report_turn(outcome, cut_short, filed=filed)
         elif cut_short is None and self._owes_report_turn(run, row, outcome, filed=filed):
             if await self._wake_to_report(run, row, outcome):
-                return
+                return None
             if self._runs.active_run_for(row.child_conversation_id, row.owner_id) is not None:
                 # The operator's own message opened a turn first; what is owed after it is
                 # `_after_the_operator`'s.
-                return
+                return None
             fresh = await self._records.by_child(row.child_conversation_id)
             if fresh is not None and fresh.status == "cancelled":
                 # Stopped before its report turn could open: the stop is the outcome.
                 cause = self.stop_cause(row.child_conversation_id)
                 outcome = _Outcome("cancelled", outcome.summary, outcome.error, cause=cause)
         await self._close(row, outcome, run)
+        return None
 
     async def _ends_unheard(self, run: Run, row: SubagentRecord, *, reporting: bool) -> bool:
         """Whether an unreported turn leaves what the agent's parent was told as it is, with
@@ -283,21 +332,30 @@ class SubagentWake:
 
     async def restarted(self, before: datetime) -> None:
         """Report every agent whose work ended with an earlier process, at startup. One that
-        waits on an agent below it is left open: that agent's report wakes it."""
+        waits on an agent below it is left open: that agent's report wakes it. A report filed
+        before the process ended is handed over as it was."""
         rows = await self._records.stranded(before)
         waited_on = {row.parent_conversation_id for row in rows}
         for stale in rows:
             thread = stale.child_conversation_id
             if (
-                thread in waited_on
-                or thread in self._settling
+                thread in self._settling
                 or self._runs.active_run_for(thread, stale.owner_id) is not None
-                or await self._waits(stale.owner_id, thread)
+                or stale.filed_status is None
+                and (thread in waited_on or await self._waits(stale.owner_id, thread))
             ):
                 continue
             # Read again: a restored inbox or park may have settled it since.
             row = await self._records.by_child(thread)
-            if row is None or row.status != "running" or row.run_id != stale.run_id:
+            if row is None or row.run_id != stale.run_id:
+                continue
+            if row.filed_status is not None:
+                filed = self._records.view(row).summary
+                await self._close(
+                    row, _Outcome(row.filed_status, filed, None, filed=row.filed_status)
+                )
+                continue
+            if row.status != "running":
                 continue
             answer = await self._latest_answer(thread)
             self._runs.inbox(thread, row.owner_id).note_stop(StopCause.restart)
@@ -315,6 +373,14 @@ class SubagentWake:
         """Hand an agent's outcome to the thread that spawned it and settle its row."""
         if outcome.status == "cancelled" and outcome.cause is not None:
             self.note_stop(row.child_conversation_id, outcome.cause)
+        if outcome.filed is not None and outcome.summary and outcome.status != "cancelled":
+            # Before parking, which can outlast the time a shutdown gives this.
+            try:
+                await self._records.hold_report(
+                    row.id, status=outcome.filed, summary=outcome.summary
+                )
+            except Exception:
+                logger.exception("subagents: could not store the report of %s", row.id)
         parked = await self._park(row)
         if not row.parent_conversation_id:
             # Spawned from a run with no thread of its own.
@@ -416,7 +482,7 @@ class SubagentWake:
         and the report its body. Without one, an agent that errored, was stopped or ended
         unreported still did work, so its last answer is handed over beside the failure.
         """
-        filed = self._filed.pop(run.id, None)
+        filed = self._filed.get(run.id)
         if filed is not None and (
             run.status is not RunStatus.cancelled or run.stop_cause is StopCause.shutdown
         ):
@@ -525,6 +591,10 @@ class SubagentWake:
     ) -> bool:
         """The half of :meth:`deliver` that starts no turn."""
         row = await self._records.by_child(conversation_id)
+        if row is not None and row.status == "cancelled" and conversation_id in self._settling:
+            # The operator may have taken it up again in the turn that just ended.
+            await self._settling.wait(conversation_id)
+            row = await self._records.by_child(conversation_id)
         parent = await self._dispatcher.parent_handle(row) if row is not None else None
         run = self._runs.active_run_for(conversation_id, owner_id)
         # A stopped agent in an attended run is one the operator took up again; any other run is

@@ -7,6 +7,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import cast
 
 import httpx2
@@ -648,6 +649,146 @@ async def test_a_stopped_agent_the_operator_takes_up_again_hears_from_its_own(
         await _quiet(app)
         assert "all reviewed" in _reports_to_root(model)[-1]
         assert (await _row(app, lead)).status == "done"
+
+
+@pytest.mark.parametrize("by_operator", [False, True])
+async def test_an_agent_cannot_wait_on_one_that_only_reads_a_note(
+    monkeypatch: pytest.MonkeyPatch, by_operator: bool
+):
+    def script(first: str, latest: str) -> str | dict[str, object]:
+        if first == WRITER:
+            return _report("done", "wrote it") if latest == WRITER else "Noted."
+        if first != LEAD:
+            return "ok"
+        if "without calling" in latest:
+            return _report("done", "all reviewed")
+        return "Waiting."
+
+    model = _Model(script)
+    model.holds = lambda first, latest: first == WRITER and "FYI" in latest
+    model.install(monkeypatch)
+    async with client_app() as (client, app):
+        root = await _root(app)
+        lead = await _spawn(app, await _lead(app), LEAD, "lead", root)
+        await _until(lambda: len(_reports_to_root(model)) == 1)
+        await _quiet(app)
+        writer = await _spawn(app, EXPLORER, WRITER, "writer", lead.conversation_id)
+        await _quiet(app)
+        sibling = await _spawn(app, EXPLORER, GATED, "reader", root)
+        if by_operator:
+            await _say(client, writer, "FYI: read")
+        else:
+            _ = await launcher_of(app).message(
+                OWNER, sibling.conversation_id, "writer", "FYI: read"
+            )
+        await _until(lambda: len(model.heard_by(WRITER)) == 2)
+        told = len(_reports_to_root(model))
+
+        assert not await launcher_of(app).awaiting_reports(OWNER, lead.conversation_id)
+        _ = await launcher_of(app).message(OWNER, root, "lead", "finish and report back")
+        await _until(lambda: len(_reports_to_root(model)) > told)
+        assert "all reviewed" in _reports_to_root(model)[told]
+        assert (await _row(app, lead)).status == "done"
+        model.gate.set()
+        await _quiet(app)
+
+
+async def test_an_agent_left_waiting_on_nobody_is_set_going(monkeypatch: pytest.MonkeyPatch):
+    def script(first: str, latest: str) -> str | dict[str, object]:
+        if first == WRITER:
+            return _report("done", "wrote it") if latest == WRITER else "Noted."
+        if first != LEAD:
+            return "ok"
+        return _report("done", "all reviewed") if "None of your agents" in latest else "Waiting."
+
+    model = _Model(script)
+    model.holds = lambda first, latest: first == LEAD and "wrote it" in latest
+    model.install(monkeypatch)
+    async with client_app() as (_client, app):
+        root = await _root(app)
+        lead = await _spawn(app, await _lead(app), LEAD, "lead", root)
+        await _quiet(app)
+        _ = await _spawn(app, EXPLORER, WRITER, "writer", lead.conversation_id)
+        await _until(lambda: any("wrote it" in heard for heard in model.heard_by(LEAD)))
+        # Left open with no turn, as when it ended believing the writer still worked.
+        run = app_state(app).runs.active_run_for(lead.conversation_id, OWNER)
+        assert run is not None
+        await records_of(app).reopen((await _row(app, lead)).id, run.id)
+        _ = _dispatcher(app).standing.pop(run.id, None)
+        _ = await app_state(app).runs.cancel(run.id, cause=StopCause.shutdown)
+        await settle_run(app, run.id)
+        assert (await _row(app, lead)).status == "running"
+
+        model.gate.set()
+        _ = await launcher_of(app).message(OWNER, root, "writer", "one more thing")
+        await _quiet(app)
+        assert "all reviewed" in "\n".join(_reports_to_root(model))
+        assert (await _row(app, lead)).status == "done"
+
+
+async def test_a_report_filed_before_a_slow_shutdown_arrives_after_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    model = _Model(lambda first, _: _report("done", "the findings") if first == WRITER else "ok")
+    model.install(monkeypatch)
+    parking = asyncio.Event()
+
+    async def stuck(_self: SubagentWake, _row: SubagentRecord) -> None:
+        parking.set()
+        _ = await asyncio.Event().wait()
+
+    with monkeypatch.context() as slow:
+        slow.setattr(SubagentWake, "_park", stuck)
+        async with client_app(home=tmp_path) as (_client, app):
+            root = await _root(app)
+            writer = await _spawn(app, EXPLORER, WRITER, "writer", root)
+            async with asyncio.timeout(5):
+                _ = await parking.wait()
+    assert not _reports_to_root(model)
+
+    async with client_app(home=tmp_path) as (_client, app):
+        await _until(lambda: bool(_reports_to_root(model)))
+        await _quiet(app)
+        (heard,) = _reports_to_root(model)
+        assert "the findings" in heard
+        assert "restart" not in heard
+        view = await launcher_of(app).read(OWNER, root, "writer")
+        assert (view.status, view.summary, view.earlier_reports) == ("done", "the findings", ())
+        assert (await _row(app, writer)).filed_status is None
+
+
+async def test_a_report_landing_as_the_operator_takes_an_agent_up_again_is_kept(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    def script(first: str, latest: str) -> str | dict[str, object]:
+        if first == GATED:
+            return _report("done", "the parser is fine")
+        if first != LEAD:
+            return "ok"
+        return _report("done", "all reviewed") if "parser is fine" in latest else "Waiting."
+
+    model = _Model(script)
+    model.holds = lambda first, latest: first == LEAD and latest == LEAD
+    model.install(monkeypatch)
+    settled = SubagentWake.settled
+
+    async def slowly(self: SubagentWake, run: Run, watched: bool) -> None:
+        if run.kind == "chat":
+            model.gate.set()
+            await asyncio.sleep(0.05)
+        await settled(self, run, watched)
+
+    monkeypatch.setattr(SubagentWake, "settled", slowly)
+    async with client_app() as (client, app):
+        root = await _root(app)
+        lead = await _spawn(app, await _lead(app), LEAD, "lead", root)
+        await _until(lambda: bool(model.heard_by(LEAD)))
+        _ = await launcher_of(app).stop(OWNER, root, "lead")
+        await _settled(app, lead)
+        _ = await _spawn(app, EXPLORER, GATED, "reader", lead.conversation_id)
+        await _say(client, lead, "carry on after all")
+        await _quiet(app)
+        assert any("parser is fine" in heard for heard in model.heard_by(LEAD))
 
 
 async def test_a_restart_leaves_a_blocked_agent_answerable(monkeypatch: pytest.MonkeyPatch):

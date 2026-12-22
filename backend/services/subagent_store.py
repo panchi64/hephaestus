@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 
 from pydantic import TypeAdapter
 from sqlalchemy import Engine
-from sqlmodel import Session, col, select
+from sqlmodel import Session, col, or_, select
 
 from core.db import in_session
 from core.serde import as_utc
@@ -119,14 +119,11 @@ class SubagentStore:
             if row is None:
                 return
             row.status = status
-            if summary_enc is not None:
-                replaced = self._opened(row.summary_enc)
-                if replaced is not None and replaced != summary:
-                    kept = (replaced, *self._earlier(row))[:_EARLIER_KEPT]
-                    row.earlier_reports_enc = self._vault.encrypt_str(
-                        _REPORTS.dump_json(kept).decode()
-                    )
+            if summary is not None:
+                if row.filed_status is None:
+                    self._keep_earlier(row, summary)
                 row.summary_enc = summary_enc
+            row.filed_status = None
             if error_enc is not None:
                 row.error_enc = error_enc
             if context_used is not None:
@@ -137,6 +134,30 @@ class SubagentStore:
             session.add(row)
 
         await in_session(self._db, work)
+
+    async def hold_report(self, subagent_id: str, *, status: str, summary: str) -> None:
+        """Store a filed report that is still to reach the agent's parent, so it outlives this
+        process. :meth:`settle` closes the row once it is there."""
+        summary_enc = self._vault.encrypt_str(summary)
+
+        def work(session: Session) -> None:
+            row = session.get(SubagentRecord, subagent_id)
+            if row is None:
+                return
+            self._keep_earlier(row, summary)
+            row.summary_enc = summary_enc
+            row.filed_status = status
+            session.add(row)
+
+        await in_session(self._db, work)
+
+    def _keep_earlier(self, row: SubagentRecord, summary: str) -> None:
+        """Move the report ``summary`` is about to replace to the earlier ones."""
+        replaced = self._opened(row.summary_enc)
+        if replaced is None or replaced == summary:
+            return
+        kept = (replaced, *self._earlier(row))[:_EARLIER_KEPT]
+        row.earlier_reports_enc = self._vault.encrypt_str(_REPORTS.dump_json(kept).decode())
 
     async def get(self, subagent_id: str, owner_id: str) -> SubagentRecord | None:
         def work(session: Session) -> SubagentRecord | None:
@@ -180,6 +201,7 @@ class SubagentStore:
                 return
             row.run_id = run_id
             row.status = "running"
+            row.filed_status = None
             row.ended_at = None
             session.add(row)
 
@@ -294,12 +316,18 @@ class SubagentStore:
     async def stranded(self, before: datetime) -> list[SubagentRecord]:
         """Every row spawned ``before`` this process that still says ``running`` with no
         parked run to resume: work that ended with an earlier process, or that waits on an
-        agent whose work did. One ``blocked`` on a question needs no run and is not here."""
+        agent whose work did. Also one whose filed report never reached its parent. One
+        ``blocked`` on a question needs no run and is not here."""
 
         def work(session: Session) -> list[SubagentRecord]:
             parked = set(session.exec(select(ParkedTurnRecord.run_id)).all())
             rows = session.exec(
-                select(SubagentRecord).where(SubagentRecord.status == "running")
+                select(SubagentRecord).where(
+                    or_(
+                        col(SubagentRecord.status) == "running",
+                        col(SubagentRecord.filed_status).is_not(None),
+                    )
+                )
             ).all()
             return [
                 row for row in rows if row.run_id not in parked and as_utc(row.started_at) < before
