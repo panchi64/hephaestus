@@ -5,12 +5,12 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 
 import pytest
 
-from services.home.git_watch import NestedRepoGuard
+from services.home.git_watch import NestedRepoGuard, Quarantined
 from services.projects.commit import commit_checkout
 from services.projects.own_git import OWN_GITS, OwnGits
 from services.projects.repo import WorktreeError, agent_made_repository, run_git
@@ -27,6 +27,16 @@ def _plant(root: Path) -> None:
         _ = config.write(_FILTER)
     _ = (root / ".gitattributes").write_text("* filter=x\n")
     _ = (root / "a.txt").write_text("a\n")
+
+
+def _heard() -> tuple[list[Quarantined], Callable[[Quarantined], Awaitable[None]]]:
+    """What a guard moved out, told once its record of the move is in."""
+    heard: list[Quarantined] = []
+
+    async def notify(moved: Quarantined) -> None:
+        heard.append(moved)
+
+    return heard, notify
 
 
 async def _until(predicate: Callable[[], object], timeout: float = 10.0) -> None:
@@ -54,13 +64,14 @@ async def test_keeping_a_root_repository_the_agent_made_never_trusts_it(
 ):
     root = tmp_path.resolve() / "app"
     root.mkdir()
-    guard = NestedRepoGuard(tmp_path / "quarantine", debounce_ms=50)
+    heard, notify = _heard()
+    guard = NestedRepoGuard(tmp_path / "quarantine", notify, debounce_ms=50)
     guard.watch("conv-1", [root])
     try:
         await asyncio.sleep(0.3)
         _git(root, "init", "-q")
         _plant(root)
-        await _until(lambda: not (root / ".git").exists())
+        await _until(lambda: heard)
         assert await guard.keep("conv-1", root / ".git") is not None
 
         assert agent_made_repository(root)
@@ -90,12 +101,13 @@ async def test_a_kept_root_repository_stays_for_a_new_guard_and_stays_untrusted(
 ):
     root = tmp_path.resolve() / "app"
     root.mkdir()
-    first = NestedRepoGuard(tmp_path / "quarantine", debounce_ms=50)
+    heard, notify = _heard()
+    first = NestedRepoGuard(tmp_path / "quarantine", notify, debounce_ms=50)
     first.watch("conv-1", [root])
     try:
         await asyncio.sleep(0.3)
         _git(root, "init", "-q")
-        await _until(lambda: not (root / ".git").exists())
+        await _until(lambda: heard)
         assert await first.keep("conv-1", root / ".git") is not None
     finally:
         await first.stop()
