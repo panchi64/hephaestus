@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from dataclasses import dataclass
 
 import httpx2
@@ -83,6 +84,8 @@ _PREVIEW_POLICY = (
 
 #: How often an open socket checks that its thread may still be shown.
 _LOCK_POLL_S = 1.0
+#: The WebSocket close code for a preview whose private thread is locked.
+_LOCKED_CODE = 4403
 
 
 @dataclass(frozen=True)
@@ -203,7 +206,7 @@ async def proxy_ws(websocket: WebSocket, token: str, path: str) -> None:
         await websocket.close(code=4404)
         return
     if await preview.locked():
-        await websocket.close(code=4403)
+        await websocket.close(code=_LOCKED_CODE)
         return
     handle = preview.handle
 
@@ -226,7 +229,7 @@ async def proxy_ws(websocket: WebSocket, token: str, path: str) -> None:
 async def _bridge(
     client_ws: WebSocket, upstream: ClientConnection, locked: Callable[[], Awaitable[bool]]
 ) -> None:
-    """Pump frames both ways until either side closes."""
+    """Pump frames both ways until either side closes or the thread locks."""
 
     async def client_to_upstream() -> None:
         try:
@@ -253,15 +256,19 @@ async def _bridge(
         except WebSocketDisconnect, ConnectionClosed:
             return
 
+    lock = asyncio.create_task(_until_locked(locked))
     tasks = [
         asyncio.create_task(client_to_upstream()),
         asyncio.create_task(upstream_to_client()),
         # A hot-reload socket never closes on its own; shutdown is what ends it.
         asyncio.create_task(wait_shutdown()),
-        asyncio.create_task(_until_locked(locked)),
+        lock,
     ]
-    _done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
     for task in pending:
         _ = task.cancel()
     # Await the cancelled side so its teardown finishes and no exception is orphaned.
     _ = await asyncio.gather(*pending, return_exceptions=True)
+    if lock in done:
+        with suppress(RuntimeError, WebSocketDisconnect):  # the client may have left first
+            await client_ws.close(code=_LOCKED_CODE)

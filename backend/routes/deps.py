@@ -615,15 +615,26 @@ async def private_gate(request: Request) -> None:
     """Route dependency refusing a private thread's material to a caller who may not see it:
     the thread named by ``conversation_id``, or the one that owns the ``snapshot_id`` (and
     the ``base`` it is compared with) or ``artifact_id`` the request names."""
-    for thread in await _named_threads(request):
+    named = request.path_params.get("conversation_id") or request.query_params.get(
+        "conversation_id"
+    )
+    if named:
+        await require_private_open(request, named)
+    for thread in await _owning_threads(request):
         await require_private_open(request, thread)
+        # Deleting a thread drops what it owned, so a leftover was missed by a deletion and
+        # nothing says whether its thread was private.
+        if not await store(request).exists(thread, OPERATOR_ID):
+            area = private_area(request)
+            area.require_visible(
+                (await area.status(OPERATOR_ID)).pin_set,
+                by_operator=not via_api_token(request.state),
+            )
 
 
-async def _named_threads(request: Request) -> list[str]:
+async def _owning_threads(request: Request) -> list[str]:
     path = request.path_params
-    threads: list[str | None] = [
-        path.get("conversation_id") or request.query_params.get("conversation_id")
-    ]
+    threads: list[str | None] = []
     if snapshot_id := path.get("snapshot_id"):
         history = workspace_history(request)
         for named in (snapshot_id, request.query_params.get("base")):

@@ -119,7 +119,7 @@ async def test_a_notice_written_before_the_move_is_hidden_while_locked():
         assert (_titles(listed), listed["unreadCount"]) == (["ordinary", "Divorce plan"], 1)
 
 
-class _Channel:
+class SentChannel:
     key: str = "test"
     label: str = "TEST"
 
@@ -139,7 +139,7 @@ class _Channel:
 
 async def test_nothing_of_a_private_thread_leaves_over_a_channel():
     async with locked_app() as env:
-        channel = _Channel()
+        channel = SentChannel()
         service = env.state.notifications
         service.channels = [channel]
         for thread in (env.hidden, env.plain):
@@ -149,7 +149,7 @@ async def test_nothing_of_a_private_thread_leaves_over_a_channel():
         await service.flush_deliveries()
 
         sent = {view.conversation_id: (view.title, view.body) for view in channel.sent}
-        assert sent[env.hidden] == ("A private chat needs your attention", None)
+        assert sent[env.hidden] == ("A private thread needs your attention", None)
         assert sent[env.plain] == ("Named thing", "words")
 
 

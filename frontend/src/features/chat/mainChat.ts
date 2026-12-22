@@ -26,8 +26,12 @@ import { moveDraft } from "~/ui";
 import { agentToSend } from "~/features/agents/model";
 import { toWindowSpec } from "~/features/plugins/windows";
 import { windowActions } from "~/lib/stores/pluginWindows";
-import { privateUnlocked, stagedPrivate } from "~/features/private";
-import { pinRequest } from "~/features/private/store";
+import {
+  privateUnlocked,
+  refreshPrivateStatus,
+  stagedPrivate,
+} from "~/features/private";
+import { markLocked, pinRequest } from "~/features/private/store";
 import { stagedProjectId } from "~/lib/stores/stagedProject";
 import { isRefusedByLock } from "./data/conversations";
 import {
@@ -86,6 +90,10 @@ export interface MainChat {
    *  Only its filing is asked for, so an ordinary thread's transcript, scroll and live run
    *  are left alone. */
   checkFiling: () => Promise<void>;
+  /** Take the backend's word that the lock hides a thread, for a stream it refused: another
+   *  window can have locked the area or moved the thread without this one hearing. Resolves
+   *  once the lock has been read again. */
+  refusedByLock: (id: string) => Promise<void>;
   /** How the open thread, or the one staged, is filed. */
   filing: Accessor<Filing>;
   /** Where the open thread's history read stands. */
@@ -235,6 +243,8 @@ export function mainChat(): MainChat {
           if (id !== null) adopt(id);
         },
         onTurnComplete: () => refreshSessions(),
+        // Reached at call time: declared below.
+        onRefusedByLock: (id) => refusedByLock(id),
         initialContext: fromLoaded((s) => s.context),
         initialStats: fromLoaded((s) => s.stats),
         // For a reload mid-stream, which has to attach to the run it finds.
@@ -365,6 +375,11 @@ export function mainChat(): MainChat {
       if (id === null || !areaShut() || filings.isShut(id)) return;
       if (await isRefusedByLock(id)) fileRefused(id);
     };
+    const refusedByLock = async (id: string): Promise<void> => {
+      fileRefused(id);
+      markLocked();
+      await refreshPrivateStatus().catch(() => undefined);
+    };
     // Hidden without waiting to be told: a thread whose read has opened the PIN prompt, and
     // one that nothing had filed when the lock fell.
     createEffect(
@@ -476,6 +491,7 @@ export function mainChat(): MainChat {
       title,
       isShut: filings.isShut,
       checkFiling,
+      refusedByLock,
       filing,
       browserOpenedSeq,
       history,

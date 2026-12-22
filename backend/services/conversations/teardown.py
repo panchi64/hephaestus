@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
@@ -12,6 +13,7 @@ from core.exceptions import NotFoundError, UnmergedWorkError
 from models.subagent import SubagentRecord
 from runs import ConversationBusyError, InboxDispatch, RunRegistry
 from runs.stop import StopCause
+from services.artifacts import ArtifactStore
 from services.conversations import ConversationStore
 from services.egress import EgressPolicy
 from services.home.changes import ThreadChanges
@@ -32,6 +34,9 @@ logger = logging.getLogger(__name__)
 #: anyway. Long enough for a cooperative cancel to reach the next step boundary, short
 #: enough that a wedged child never holds up a delete the operator is waiting on.
 _SUBAGENT_STOP_S = 5.0
+
+
+type ThreadsDeleted = Callable[[str, Collection[str], frozenset[str]], Awaitable[None]]
 
 
 class Purger(Protocol):
@@ -60,6 +65,7 @@ class ConversationTeardown:
         upload_privacy: UploadPrivacy,
         notifications: NotificationService,
         workspace_history: WorkspaceHistoryStore,
+        artifacts: ArtifactStore,
         conversation_tasks: ConversationTasks,
         plan_mode: PlanMode,
         traces: TraceStore,
@@ -80,6 +86,7 @@ class ConversationTeardown:
         self._upload_privacy: UploadPrivacy = upload_privacy
         self._notifications: NotificationService = notifications
         self._workspace_history: WorkspaceHistoryStore = workspace_history
+        self._artifacts: ArtifactStore = artifacts
         self._conversation_tasks: ConversationTasks = conversation_tasks
         self._plan_mode: PlanMode = plan_mode
         self._traces: TraceStore = traces
@@ -93,6 +100,12 @@ class ConversationTeardown:
         self.sandbox: Purger | None = sandbox
         self.browser: Purger | None = browser
         self.machines: Purger | None = machines
+        self._deleted_hooks: list[ThreadsDeleted] = []
+
+    def on_deleted(self, hook: ThreadsDeleted) -> None:
+        """Call ``hook`` with the owner, the threads that were deleted together and which of
+        them were private, for a feature that keeps something of a thread."""
+        self._deleted_hooks.append(hook)
 
     async def delete(
         self,
@@ -121,16 +134,29 @@ class ConversationTeardown:
             subagents = await self._subagents(owner_id, conversation_id)
             thread_ids = {conversation_id, *(row.child_conversation_id for row in subagents)}
             attached = await self._store.attachment_ids(owner_id, thread_ids)
+            private = await self._store.private_among(sorted(thread_ids))
+            # While the threads still say whose files they are: a file no thread attaches
+            # keeps the flag it has.
+            for thread_id in thread_ids:
+                await self._upload_privacy.settle(thread_id)
             await self._store.delete_conversation(conversation_id)
-            # Queued messages, View history, the task list, the plan and the originals of
-            # changed project files all restate the operator's content; none outlives it.
+            # Queued messages, View history and its previews, the task list, the plan and the
+            # originals of changed project files all restate the operator's content; none
+            # outlives it.
             self._registry.inbox(conversation_id, owner_id).clear()
-            await self._workspace_history.delete_for_conversation(owner_id, conversation_id)
-            await self._conversation_tasks.delete_for_conversation(owner_id, conversation_id)
-            await self._plan_mode.delete_for_conversation(owner_id, conversation_id)
-            if self._changes is not None:
-                await self._changes.delete_for_conversation(owner_id, conversation_id)
             await self._discard_subagents(conversation_id, subagents)
+            for thread_id in thread_ids:
+                await self._workspace_history.delete_for_conversation(owner_id, thread_id)
+                await self._conversation_tasks.delete_for_conversation(owner_id, thread_id)
+                await self._plan_mode.delete_for_conversation(owner_id, thread_id)
+                if self._changes is not None:
+                    await self._changes.delete_for_conversation(owner_id, thread_id)
+            await self._artifacts.delete_for_conversations(owner_id, thread_ids)
+            for hook in self._deleted_hooks:
+                try:
+                    await hook(owner_id, thread_ids, private)
+                except Exception:  # the thread is gone; the rest must still go with it
+                    logger.exception("a deletion hook failed for %s", conversation_id)
             _ = await self._notifications.delete_for_conversations(owner_id, thread_ids)
             await self._traces.delete_for_conversations(owner_id, thread_ids)
             if purge_images:

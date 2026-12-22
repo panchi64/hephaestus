@@ -18,6 +18,7 @@ function make(id: string, conversationId: string | null): Notification {
     createdAt: new Date(2026, 9, 17, 12, Number(id.slice(1))).toISOString(),
     readAt: null,
     resolvedAt: null,
+    private: false,
   };
 }
 

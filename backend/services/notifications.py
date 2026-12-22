@@ -41,7 +41,7 @@ from datetime import datetime
 from typing import Literal
 
 from sqlalchemy import Engine
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from core.db import in_session
 from core.serde import as_utc
@@ -50,7 +50,8 @@ from core.tasks import STOP_TIMEOUT_S, cancel_and_wait
 from core.vault import Vault
 from core.worker import WriteBehindWorker
 from models._fields import new_id, utcnow
-from models.notification import Notification
+from models.conversation import Conversation
+from models.notification import Notification, NotificationKind
 from services.notification_channels import (
     OUT_OF_BAND_KINDS,
     ChannelHealth,
@@ -69,6 +70,34 @@ SUBSCRIBER_QUEUE_MAX = 1024
 # bounded; a reconnect past the horizon simply misses the oldest events (the same
 # in-memory-only tradeoff `runs/stream.py` already licenses).
 _RING_BUFFER_MAX = 500
+
+#: The one row that stands for every hidden thread waiting on the operator. It is never
+#: stored, and neither its id nor its kind says how many wait or for what.
+PRIVATE_WAITING_ID = "private-waiting"
+PRIVATE_WAITING_KIND = "private_waiting"
+PRIVATE_WAITING_TITLE = "A private thread needs your attention"
+
+
+def private_waiting_row(
+    owner_id: str, created_at: datetime, read_at: datetime | None = None
+) -> NotificationView:
+    return NotificationView(
+        id=PRIVATE_WAITING_ID,
+        owner_id=owner_id,
+        kind=PRIVATE_WAITING_KIND,
+        title=PRIVATE_WAITING_TITLE,
+        body=None,
+        conversation_id=None,
+        run_id=None,
+        task_id=None,
+        created_at=created_at,
+        read_at=read_at,
+        resolved_at=None,
+    )
+
+
+def _waits(view: NotificationView) -> bool:
+    return view.kind == NotificationKind.APPROVAL_NEEDED and view.resolved_at is None
 
 
 @dataclass(frozen=True, slots=True)
@@ -324,6 +353,17 @@ class NotificationService:
         can no longer be opened. Returns how many were removed."""
         return self._delete(owner_id, lambda view: view.conversation_id in conversation_ids)
 
+    def holds(self, notification_id: str) -> bool:
+        """Whether the notification still exists; a replayed event can outlive its own."""
+        return notification_id in self._cache
+
+    def announce_again(self, conversation_ids: Collection[str]) -> None:
+        """Send subscribers these threads' notifications again, unchanged, since whether
+        the threads are private has."""
+        for view in list(self._cache.values()):
+            if view.conversation_id in conversation_ids:
+                _ = self._emit("updated", view)
+
     async def resolve_for_run(self, owner_id: str, run_id: str) -> list[NotificationView]:
         """Resolve every one of the run's not-yet-resolved notifications (in practice
         at most its one `approval_needed`) — the approval was decided by some path, or
@@ -358,7 +398,8 @@ class NotificationService:
         count. Reads the in-memory index — the same authoritative state `notify` /
         `mark_read` / etc. just updated — rather than a DB round-trip that could lag
         behind a write still sitting in the drainer's queue. Notifications of a ``hidden``
-        thread are neither listed nor counted."""
+        thread are neither listed nor counted; :meth:`private_waiting` stands in for the
+        ones that wait on the operator."""
         # `before` arrives from a query string, so it is aware only when the client
         # sent an offset — normalize it onto the same scale as the cached values.
         before = as_utc(before)
@@ -367,6 +408,8 @@ class NotificationService:
             for v in self._cache.values()
             if v.owner_id == owner_id and v.conversation_id not in hidden
         ]
+        if (waiting := self.private_waiting(owner_id, hidden)) is not None:
+            owned.append(waiting)
         unread_count = sum(1 for v in owned if v.read_at is None)
         if unread_only:
             owned = [v for v in owned if v.read_at is None]
@@ -374,6 +417,21 @@ class NotificationService:
             owned = [v for v in owned if v.created_at < before]
         owned.sort(key=lambda v: v.created_at, reverse=True)
         return owned[:limit], unread_count
+
+    def private_waiting(self, owner_id: str, hidden: Collection[str]) -> NotificationView | None:
+        """The one row for every ``hidden`` thread waiting on the operator, or None when none
+        does. Unread while any of them is, and dated by the oldest unread one, so another
+        thread starting to wait changes nothing until the row has been read."""
+        waiting = [
+            v
+            for v in self._cache.values()
+            if v.owner_id == owner_id and v.conversation_id in hidden and _waits(v)
+        ]
+        if not waiting:
+            return None
+        unread = [v for v in waiting if v.read_at is None]
+        read_at = None if unread else max(v.read_at for v in waiting if v.read_at is not None)
+        return private_waiting_row(owner_id, min(v.created_at for v in unread or waiting), read_at)
 
     async def subscribe(self, after_seq: int = 0) -> AsyncIterator[NotificationEvent]:
         """Replay ring-buffered events after ``after_seq`` then stream live ones. Never
@@ -408,24 +466,30 @@ class NotificationService:
         hidden: Collection[str],
     ) -> int:
         """Move the owner's notifications to ``read_at`` (``None`` means unread). ``ids``
-        of ``None`` covers every cached row; rows already in that state are skipped."""
-        if ids is None:
-            candidates = list(self._cache.values())
-        else:
-            candidates = [v for i in set(ids) if (v := self._cache.get(i)) is not None]
+        of ``None`` covers every cached row; rows already in that state are skipped. A
+        ``hidden`` thread's are reached only through the row that stands for them."""
+        wanted = None if ids is None else set(ids)
         changed: list[NotificationView] = []
-        for view in candidates:
+        shown: set[str] = set()
+        for view in list(self._cache.values()):
             if view.owner_id != owner_id or (view.read_at is None) == (read_at is None):
                 continue
+            row_id = view.id
             if view.conversation_id in hidden:
+                if not _waits(view):
+                    continue
+                row_id = PRIVATE_WAITING_ID
+            if wanted is not None and row_id not in wanted:
                 continue
             updated = replace(view, read_at=read_at)
             self._cache[view.id] = updated
             changed.append(updated)
+            shown.add(row_id)
         for view in changed:
             _ = self._emit("updated", view)
             self._queue_update(view)
-        return len(changed)
+        # Rows as the caller sees them: the count of hidden threads waiting is not theirs.
+        return len(shown)
 
     def _delete(self, owner_id: str, predicate: Callable[[NotificationView], bool]) -> int:
         removed = [
@@ -491,12 +555,14 @@ class NotificationService:
 
     async def _deliver(self, delivery: _Delivery) -> None:
         view = delivery.view
+        if not self.holds(view.id):
+            return  # deleted while it was queued, by itself or with its thread
         if (
             view.conversation_id is not None
             and self._is_private is not None
             and await self._is_private(view.conversation_id)
         ):
-            view = replace(view, title="A private chat needs your attention", body=None)
+            view = replace(view, title=PRIVATE_WAITING_TITLE, body=None)
         await delivery.channel.deliver(view)
 
     def _on_delivery_drop(self, delivery: _Delivery, exc: Exception) -> None:
@@ -512,14 +578,24 @@ class NotificationService:
 
     async def rehydrate(self) -> None:
         _ = await self._vault.unlocked_event.wait()
+
+        def work(session: Session) -> tuple[list[Notification], set[str]]:
+            rows = session.exec(select(Notification)).all()
+            named = {row.conversation_id for row in rows if row.conversation_id is not None}
+            threads = select(Conversation.id).where(col(Conversation.id).in_(named))
+            return list(rows), named.difference(session.exec(threads).all())
+
         try:
-            rows = await in_session(
-                self._engine, lambda session: session.exec(select(Notification)).all()
-            )
+            rows, gone = await in_session(self._engine, work)
         except Exception:
             logger.exception("notifications: rehydrate from DB failed")
             return
+        # A deleted thread takes its notifications along, so one left over was missed. It
+        # opens nothing, and nothing says any more whether its thread was private, so its row
+        # is left out and kept.
         for row in rows:
+            if row.conversation_id in gone:
+                continue
             if row.id in self._pending_deletes:
                 continue
             if row.id in self._cache:  # a notify() since boot already cached it fresher

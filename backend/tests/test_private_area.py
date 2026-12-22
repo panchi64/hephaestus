@@ -402,7 +402,7 @@ async def test_a_private_chat_reads_memory_but_cannot_write_it(env: Env, tmp_pat
 
 async def test_a_notification_never_names_a_private_chat(env: Env):
     chat = await _private_chat(env, ("q", "a"))
-    assert await approval_conversation_title(env.platform.store, OWNER, chat) == "A private chat"
+    assert await approval_conversation_title(env.platform.store, OWNER, chat) == "A private thread"
 
 
 # --- routes --------------------------------------------------------------------------------

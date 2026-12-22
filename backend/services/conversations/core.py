@@ -113,6 +113,10 @@ class StoreCore:
         self._max_memoized_owners: int = max_cached_conversations * _OWNER_MEMO_MULTIPLE
         self._locks: dict[str, asyncio.Lock] = {}
         self._privacy_listeners: list[Callable[[set[str], bool], None]] = []
+        self._attached_listeners: list[Callable[[str, set[str]], None]] = []
+        # Private threads deleted by this process, and their owners. What still names one in
+        # memory (a run's events, a queued notice) must not read as an ordinary thread's.
+        self._deleted_private: dict[str, str] = {}
         self._worker: WriteBehindWorker[PersistJob] = WriteBehindWorker(
             self._persist,
             name="persistence-drainer",
@@ -131,6 +135,11 @@ class StoreCore:
     def _privacy_changed(self, conversation_ids: set[str], private: bool) -> None:
         for listener in self._privacy_listeners:
             listener(conversation_ids, private)
+
+    def on_attached(self, listener: Callable[[str, set[str]], None]) -> None:
+        """Call ``listener`` with a thread and the uploads its messages were just recorded
+        with, whichever write recorded them. It runs inside that write, so it can't await."""
+        self._attached_listeners.append(listener)
 
     async def stop(self) -> None:
         await self._worker.stop()
@@ -371,6 +380,16 @@ class StoreCore:
         """Drop a conversation and its messages from the durable record, and evict
         the in-memory tree."""
 
+        def owner_if_private(session: Session) -> str | None:
+            conversation = session.get(Conversation, conversation_id)
+            if conversation is None or not conversation.private:
+                return None
+            return conversation.owner_id
+
+        # Noted before the row goes, so the thread never reads as ordinary in between.
+        if (owner_id := await in_session(self._engine, owner_if_private)) is not None:
+            self._deleted_private[conversation_id] = owner_id
+
         def work(session: Session) -> None:
             conversation = session.get(Conversation, conversation_id)
             # Defer FK checks so the whole message set drops in one statement,
@@ -420,6 +439,9 @@ class StoreCore:
         then the cached tree is the only place the turn's structure exists."""
         self._pending[job.conversation_id] += 1
         self._worker.submit(job)
+        if attached := {uid for row in job.rows for uid in row.attachment_ids}:
+            for listener in self._attached_listeners:
+                listener(job.conversation_id, attached)
 
     def _move_leaf(self, conversation_id: str, leaf_id: str | None) -> None:
         """Queue an active-leaf move; the denormalized model rides along because the new

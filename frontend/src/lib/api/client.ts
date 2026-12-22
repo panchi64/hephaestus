@@ -117,7 +117,8 @@ function normalizeDetail(body: unknown, fallback: string): string {
   return fallback;
 }
 
-async function toApiError(res: Response): Promise<ApiError> {
+/** What a refused response says, for the streams that read their own body. */
+export async function toApiError(res: Response): Promise<ApiError> {
   let detail = res.statusText;
   let field: string | undefined;
   try {

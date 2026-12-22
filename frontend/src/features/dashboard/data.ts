@@ -1,6 +1,8 @@
 import { query, revalidate } from "@solidjs/router";
 import { createEffect, createMemo, type Accessor } from "solid-js";
+import { privateUnlocked } from "~/features/private";
 import { api } from "~/lib/api";
+import { createAppRoot } from "~/lib/appRoot";
 import { contextWindow as windowLabel, num } from "~/lib/format";
 import { useNotifications } from "~/lib/stores/notifications";
 import { usePoll } from "~/lib/usePoll";
@@ -132,6 +134,19 @@ export function refreshOverview(): void {
 export function refreshActiveRuns(): void {
   revalidate(getActiveRuns.key);
 }
+
+// The Private area's lock decides whether private threads and runs are counted. App-wide,
+// so a cached read from before a change is not shown when the dashboard next mounts.
+createAppRoot(() =>
+  createEffect(
+    privateUnlocked,
+    () => {
+      refreshOverview();
+      refreshActiveRuns();
+    },
+    { defer: true },
+  ),
+);
 
 /** How often a mounted dashboard re-polls. Neither runs nor capabilities have a list
  *  feed to subscribe to (the run stream is per-run), so a modest interval keeps the

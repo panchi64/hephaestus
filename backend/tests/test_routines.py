@@ -475,6 +475,24 @@ async def test_every_run_gets_a_fresh_thread_told_how_the_last_ended(
         assert latest == second["conversationId"]
 
 
+async def test_a_run_is_not_told_what_a_private_one_said(monkeypatch: pytest.MonkeyPatch):
+    patch_model_resolution(monkeypatch, output_text="Inbox is quiet.")
+    async with client_app() as (client, app):
+        created = json_body(await client.post("/tasks", json=_routine_body()))
+        first = await _run_and_wait(client, s(created["id"]))
+        _ = await client.post("/private/pin", json={"pin": "4821"})
+        moved = await client.put(
+            f"/conversations/{s(first['conversationId'])}/private", json={"private": True}
+        )
+        assert moved.status_code == 200
+        second = await _run_and_wait(client, s(created["id"]))
+
+        history = await app_state(app).conversations.history(s(second["conversationId"]))
+        request = next(m for m in history if isinstance(m, ModelRequest))
+        topics = [p.topic for p in request.parts if isinstance(p, TurnOrigin)]
+        assert topics == [ROUTINE_TOPIC]
+
+
 async def test_a_routines_last_answer_does_not_count_as_the_operators_words(
     monkeypatch: pytest.MonkeyPatch,
 ):

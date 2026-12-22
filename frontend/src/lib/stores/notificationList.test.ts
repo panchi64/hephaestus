@@ -23,6 +23,7 @@ function make(
     createdAt: new Date(2026, 9, 17, 12, minute).toISOString(),
     readAt,
     resolvedAt: null,
+    private: false,
   };
 }
 

@@ -101,7 +101,7 @@ function PinForm(props: { initial: PinMode }): JSX.Element {
           <Switch>
             <Match when={mode() === "unlock"}>
               <StatusFlag status="idle" dot>
-                Private chats locked
+                Private threads locked
               </StatusFlag>
             </Match>
             <Match when={mode() === "set"}>
@@ -119,11 +119,11 @@ function PinForm(props: { initial: PinMode }): JSX.Element {
         <Text variant="caption" tone="dim">
           <Switch>
             <Match when={mode() === "unlock"}>
-              Enter your PIN to open private chats. They lock again after{" "}
+              Enter your PIN to open private threads. They lock again after{" "}
               {minutes()} idle minutes.
             </Match>
             <Match when={mode() === "set"}>
-              Private chats are hidden from other sessions, and every read of
+              Private threads are hidden from other threads, and every read of
               one asks you first. Choose a 4 to 12 digit PIN to open them.
             </Match>
             <Match when={mode() === "change"}>

@@ -48,7 +48,7 @@ def save_failure_reporter(
             _ = await notifications.notify(
                 OPERATOR_ID,
                 NotificationKind.SAVE_FAILED,
-                "A conversation could not be saved",
+                "A thread could not be saved",
                 body="The latest messages were not written to disk and may be lost on restart.",
                 conversation_id=conversation_id,
             )
@@ -78,6 +78,7 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     await ctx.lifecycle.start("notifications", start=notifications.start, stop=notifications.stop)
     conversations.set_save_failed_listener(save_failure_reporter(notifications))
     notifications.set_private_check(conversations.is_private)
+    conversations.on_privacy(lambda threads, _private: notifications.announce_again(threads))
     park_notices = ParkNotices()
     ctx.lifecycle.on_stop("held-park-notices", park_notices.drain)
 
@@ -117,7 +118,7 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
             # Notices show in the bell and on the lock screen while the Private area is shut.
             private = summary is not None and summary.private
             title = summary.title if summary is not None and summary.title else "this conversation"
-            where = "a private chat" if private else f'"{title}"'
+            where = "a private thread" if private else f'"{title}"'
             agent = agent_display_name(summary.agent_name if summary is not None else None)
             if run.status is RunStatus.error:
                 _ = await notifications.notify(

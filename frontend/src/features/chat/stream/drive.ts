@@ -29,6 +29,7 @@
 import { createSignal, flush, onCleanup, type Accessor } from "solid-js";
 import { StreamDetachedError, streamRun, type RunEvent } from "~/lib/stream";
 import { toast } from "~/ui";
+import { isPrivateLocked } from "~/features/private/api";
 import type { ActiveRun, ChatMessage } from "../model";
 import type { TranscriptSetter } from "./branching";
 import { FOLD_RUN_KIND, type FoldState } from "./fold";
@@ -72,6 +73,9 @@ export interface RunDriveDeps {
   refetchRun: (runId: string) => Promise<ActiveRun | null>;
   onConversationStarted?: (id: string) => void;
   onTurnComplete?: () => void;
+  /** The backend refuses the run because the Private area is locked. Resolves once the
+   *  client has caught up with the lock. */
+  onRefusedByLock: () => Promise<void>;
 }
 
 /** Where a reattach replays from, and — when the caller knows it — what kind of run it
@@ -225,6 +229,19 @@ export function createRunDrive(deps: RunDriveDeps): RunDrive {
     let connected = false;
     let shown = false;
     let detachedNow = false;
+    // The reader gave up, but the run may still be alive server-side: don't treat the turn
+    // as ended. Leave it in a distinct "detached" state (not streaming, not settled) with a
+    // re-attach affordance, and keep `activeRunId`/`sending` as-is so the composer stays
+    // guarded and the visibility/online resume listeners still see an in-flight run to
+    // reattach to.
+    const detach = (): void => {
+      setDetached(true);
+      deps.patchById(deps.state.foldTarget ?? assistantId, (m) => {
+        m.streaming = false;
+        m.queued = false;
+        m.detached = true;
+      });
+    };
     const gate = createReplayGate(replayThrough, (events) => {
       if (myGen !== driveGen) return;
       for (const ev of events) deps.foldEvent(assistantId, ev, myGen);
@@ -261,22 +278,18 @@ export function createRunDrive(deps: RunDriveDeps): RunDrive {
       if (myGen !== driveGen) {
         // superseded — nothing to surface
       } else if (err instanceof StreamDetachedError) {
-        // The transport gave up reconnecting, but the run may still be alive
-        // server-side: don't treat the turn as ended. Leave it in a distinct
-        // "detached" state (not streaming, not settled) with a re-attach
-        // affordance, and keep `activeRunId`/`sending` as-is so the composer
-        // stays guarded and the visibility/online resume listeners still see
-        // an in-flight run to reattach to.
         detachedNow = true;
-        setDetached(true);
-        deps.patchById(deps.state.foldTarget ?? assistantId, (m) => {
-          m.streaming = false;
-          m.queued = false;
-          m.detached = true;
-        });
+        detach();
         toast.error(
           "Connection lost. The response may still be running — reconnect to continue.",
         );
+      } else if (isPrivateLocked(err)) {
+        // No teardown: it reads the thread back, which is refused too.
+        detachedNow = true;
+        await deps.onRefusedByLock();
+        // The lock takes the thread off screen, which supersedes this drive.
+        flush();
+        if (myGen === driveGen) detach();
       } else {
         toast.error(
           (err as { detail?: string })?.detail ?? "Unable to reach Talos.",

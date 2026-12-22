@@ -5,6 +5,7 @@ from __future__ import annotations
 from harness.manifest import FeatureManifest, FeatureRuntime, HarnessContext
 from harness.manifests._inbox_dispatch import InboxDispatcher
 from runs import RunRegistry
+from services.artifacts import ArtifactStore
 from services.browser import BrowserSessionManager
 from services.conversations import ConversationStore
 from services.conversations.teardown import ConversationTeardown
@@ -33,6 +34,7 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
         upload_privacy=services.get(UploadPrivacy),
         notifications=services.get(NotificationService),
         workspace_history=services.get(WorkspaceHistoryStore),
+        artifacts=services.get(ArtifactStore),
         conversation_tasks=services.get(ConversationTasks),
         plan_mode=services.get(PlanMode),
         traces=services.get(TraceStore),

@@ -12,6 +12,7 @@ password loses nothing. Their session folders sit in a container of their own
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -31,6 +32,9 @@ DEFAULT_RELOCK_MINUTES = 15
 RELOCK_MINUTES_MAX = 720
 #: Wrong PINs in a row that lock the whole vault, so a PIN can't be guessed past a session.
 MAX_FAILED_UNLOCKS = 5
+_BEFORE_RELOCK_S = 2.0
+
+logger = logging.getLogger(__name__)
 
 _PIN = re.compile(r"\d{4,12}")
 
@@ -70,6 +74,7 @@ class PrivateArea:
         #: Guesses being checked right now.
         self._checking: int = 0
         self._open_hooks: list[Callable[[], None]] = []
+        self._lock_hooks: list[Callable[[], Awaitable[object]]] = []
 
     def is_unlocked(self) -> bool:
         return self._unlocked_until is not None and self._clock() < self._unlocked_until
@@ -77,6 +82,11 @@ class PrivateArea:
     def on_open(self, hook: Callable[[], None]) -> None:
         """Call ``hook`` each time the area opens, once its container is mounted."""
         self._open_hooks.append(hook)
+
+    def before_relock(self, hook: Callable[[], Awaitable[object]]) -> None:
+        """Wait for ``hook`` before the operator's lock closes the area, for work that files
+        something in it. The lock waits only so long."""
+        self._lock_hooks.append(hook)
 
     async def status(self, owner_id: str) -> PrivateStatus:
         unlocked = self.is_unlocked()
@@ -180,7 +190,14 @@ class PrivateArea:
         self._unlocked_until = None
 
     async def relock(self) -> None:
-        self.lock()
+        try:
+            async with asyncio.timeout(_BEFORE_RELOCK_S):
+                for hook in self._lock_hooks:
+                    _ = await hook()
+        except Exception:
+            logger.exception("private area: locking without what had to come first")
+        finally:
+            self.lock()
         await self.sweep()
 
     async def sweep(self) -> None:

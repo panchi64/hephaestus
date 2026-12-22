@@ -83,6 +83,8 @@ export function BrowserSurface(props: {
   conversationId: () => string | null;
   browser: BrowserState;
   speaker: string;
+  /** The backend refuses the thread because the Private area is locked. */
+  onLocked: (conversationId: string) => Promise<void>;
 }): JSX.Element {
   const [status, setStatus] = createSignal<Status>("connecting");
   const [shown, setShown] = createSignal<Shown | null>(null);
@@ -173,6 +175,13 @@ export function BrowserSurface(props: {
       }
       if (end === "none") {
         sessionGone();
+        return;
+      }
+      if (end === "locked") {
+        clearFrame();
+        await props.onLocked(id);
+        // Still here only if the area opened again meanwhile.
+        if (!signal.aborted) setStatus("lost");
         return;
       }
       if (reconnects >= MAX_RECONNECTS) {

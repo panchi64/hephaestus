@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import cast
 
-from sqlalchemy import Engine
+from sqlalchemy import Engine, or_
 from sqlalchemy.sql.elements import ColumnElement
 from sqlmodel import Session, col, select
 
@@ -22,7 +22,10 @@ from core.exceptions import NotFoundError, RoutineValidationError
 from core.serde import as_utc
 from core.vault import Vault
 from models._fields import utcnow
+from models.app_setting import AppSetting
+from models.conversation import Conversation
 from services.agents import AgentCatalog
+from services.private_area import PIN_VERIFIER_KEY
 
 from ..models import (
     ScheduledTask,
@@ -73,6 +76,32 @@ class RoutineRun:
     finished_at: datetime | None
     outcome: str | None
     summary: str | None
+    #: What :func:`private_runs` says of it.
+    private: bool
+
+
+def private_runs(session: Session, owner_id: str) -> frozenset[str]:
+    """Runs made in a private thread, or in one that is gone with nothing to say whether it
+    was private. Deleting a thread unlinks its runs (:meth:`RoutineStore.threads_deleted`),
+    so a run still naming a missing one was left by an older version or a failed deletion.
+    Those count only once a PIN is set, since no thread can have been private before."""
+    pin = session.exec(
+        select(AppSetting.id).where(
+            AppSetting.owner_id == owner_id, AppSetting.key == PIN_VERIFIER_KEY
+        )
+    ).first()
+    private = col(Conversation.private).is_(True)
+    stmt = (
+        select(TaskRun.id)
+        .join(ScheduledTask, col(TaskRun.task_id) == col(ScheduledTask.id))
+        .outerjoin(Conversation, col(TaskRun.conversation_id) == col(Conversation.id))
+        .where(
+            ScheduledTask.owner_id == owner_id,
+            col(TaskRun.conversation_id).is_not(None),
+            private if pin is None else or_(col(Conversation.id).is_(None), private),
+        )
+    )
+    return frozenset(session.exec(stmt).all())
 
 
 def _text(values: Mapping[str, object], key: str) -> str:
@@ -168,16 +197,16 @@ class RoutineStore:
     async def runs(self, owner_id: str, routine_id: str, *, limit: int = 50) -> list[RoutineRun]:
         _ = await self._row(owner_id, routine_id)
 
-        def work(session: Session) -> list[TaskRun]:
-            return list(
-                session.exec(
-                    select(TaskRun)
-                    .where(TaskRun.task_id == routine_id)
-                    .order_by(col(TaskRun.started_at).desc())
-                    .limit(limit)
-                ).all()
-            )
+        def work(session: Session) -> tuple[list[TaskRun], frozenset[str]]:
+            rows = session.exec(
+                select(TaskRun)
+                .where(TaskRun.task_id == routine_id)
+                .order_by(col(TaskRun.started_at).desc())
+                .limit(limit)
+            ).all()
+            return list(rows), private_runs(session, owner_id)
 
+        rows, private = await in_session(self._engine, work)
         return [
             RoutineRun(
                 id=run.id,
@@ -188,8 +217,9 @@ class RoutineStore:
                 finished_at=run.finished_at,
                 outcome=run.outcome,
                 summary=(self._vault.decrypt_str(run.summary_enc) if run.summary_enc else None),
+                private=run.id in private,
             )
-            for run in await in_session(self._engine, work)
+            for run in rows
         ]
 
     # --- writes -----------------------------------------------------------------------
@@ -318,6 +348,37 @@ class RoutineStore:
             if row is not None:
                 row.conversation_id = conversation_id
                 session.add(row)
+
+        await in_session(self._engine, work)
+
+    async def threads_deleted(
+        self, owner_id: str, conversation_ids: Collection[str], private: Collection[str]
+    ) -> None:
+        """Unlink the runs made in these threads, which keep their status and times. What a
+        ``private`` thread's run said goes with the thread."""
+
+        def work(session: Session) -> None:
+            tasks = session.exec(
+                select(ScheduledTask).where(
+                    ScheduledTask.owner_id == owner_id,
+                    col(ScheduledTask.conversation_id).in_(conversation_ids),
+                )
+            ).all()
+            runs = session.exec(
+                select(TaskRun)
+                .join(ScheduledTask, col(TaskRun.task_id) == col(ScheduledTask.id))
+                .where(
+                    ScheduledTask.owner_id == owner_id,
+                    col(TaskRun.conversation_id).in_(conversation_ids),
+                )
+            ).all()
+            for run in runs:
+                if run.conversation_id in private:
+                    run.summary_enc = None
+                run.conversation_id = None
+            for task in tasks:
+                task.conversation_id = None
+            session.add_all([*runs, *tasks])
 
         await in_session(self._engine, work)
 

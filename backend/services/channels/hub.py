@@ -30,8 +30,8 @@ logger = logging.getLogger(__name__)
 
 NEW_COMMAND = "/new"
 #: A channel is outside the operator's session, so it never relays, continues or decides
-#: anything in a private chat, locked or open.
-_PRIVATE_REPLY = "That chat is private. Continue it in the app, or send /new."
+#: anything in a private thread, locked or open.
+_PRIVATE_REPLY = "That thread is private. Continue it in the app, or send /new."
 
 
 class ChannelRefused(Exception):

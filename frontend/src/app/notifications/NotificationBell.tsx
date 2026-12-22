@@ -9,14 +9,16 @@ import {
 } from "~/ui";
 import { useNotifications } from "~/lib/stores/notifications";
 import { NotificationPanel } from "./NotificationPanel";
+import { useNotificationLock } from "./useNotificationLock";
 
 /** The rail's bell with an unread badge, opening the notification panel: a cell of the
  *  footer strip, or a square of the collapsed rail. Read state and dedupe are
- *  backend-owned; this only renders the store. */
+ *  backend-owned; this renders the store and keeps it on the Private area's lock. */
 export function NotificationBell(props: {
   variant: "cell" | "square";
 }): JSX.Element {
   const notifications = useNotifications();
+  useNotificationLock();
 
   const badge = () => {
     const c = notifications.unreadCount;

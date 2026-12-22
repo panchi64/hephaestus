@@ -282,21 +282,25 @@ class MetadataMixin(StoreCore):
         await in_session(self._engine, work)
 
     async def is_private(self, conversation_id: str) -> bool:
-        """Whether the thread is filed in the Private area; False for one that doesn't exist."""
+        """Whether the thread is filed in the Private area, or was when this process deleted
+        it. False for any other that doesn't exist."""
 
         def work(session: Session) -> bool:
             conversation = session.get(Conversation, conversation_id)
-            return conversation is not None and conversation.private
+            if conversation is None:
+                return conversation_id in self._deleted_private
+            return conversation.private
 
         return await in_session(self._engine, work)
 
     async def private_among(self, conversation_ids: list[str]) -> frozenset[str]:
-        """Which of these threads are filed in the Private area."""
+        """Which of these threads :meth:`is_private` holds for."""
         if not conversation_ids:
             return frozenset()
 
         def work(session: Session) -> frozenset[str]:
-            return frozenset(
+            deleted = self._deleted_private.keys() & set(conversation_ids)
+            return self._still_deleted(session, deleted) | frozenset(
                 session.exec(
                     select(Conversation.id).where(
                         col(Conversation.id).in_(conversation_ids),
@@ -326,10 +330,11 @@ class MetadataMixin(StoreCore):
         return moved
 
     async def private_ids(self, owner_id: str) -> frozenset[str]:
-        """Every thread of ``owner_id``'s filed in the Private area."""
+        """Every thread of ``owner_id``'s that :meth:`is_private` holds for."""
 
         def work(session: Session) -> frozenset[str]:
-            return frozenset(
+            deleted = {cid for cid, owner in self._deleted_private.items() if owner == owner_id}
+            return self._still_deleted(session, deleted) | frozenset(
                 session.exec(
                     select(Conversation.id).where(
                         Conversation.owner_id == owner_id, col(Conversation.private).is_(True)
@@ -338,6 +343,16 @@ class MetadataMixin(StoreCore):
             )
 
         return await in_session(self._engine, work)
+
+    @staticmethod
+    def _still_deleted(session: Session, conversation_ids: set[str]) -> frozenset[str]:
+        """The ones with no row. A restored backup can bring a deleted thread back."""
+        if not conversation_ids:
+            return frozenset()
+        back = session.exec(
+            select(Conversation.id).where(col(Conversation.id).in_(conversation_ids))
+        ).all()
+        return frozenset(conversation_ids.difference(back))
 
     async def family_ids(self, conversation_id: str) -> set[str]:
         """The thread's whole spawn family, from its root down; empty if it doesn't exist."""

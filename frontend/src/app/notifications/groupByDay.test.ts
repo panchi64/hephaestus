@@ -15,6 +15,7 @@ function at(day: number, hour: number): Notification {
     createdAt: new Date(2026, 9, day, hour).toISOString(),
     readAt: null,
     resolvedAt: null,
+    private: false,
   };
 }
 

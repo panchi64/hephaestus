@@ -164,14 +164,19 @@ class RoutineFires:
 
     async def _context(self, view: ScheduledTaskView) -> list[TurnOrigin]:
         """What kind of turn this is, and how the routine's previous run ended, so runs
-        continue across threads."""
+        continue across threads. A private thread's run stays out: this one is ordinary."""
         started = parts.turn_origin(ROUTINE_TOPIC, _routine_turn(view))
         try:
             recent = await self._routines.runs(view.owner_id, view.id, limit=10)
         except NotFoundError:  # deleted since it fired
             return [started]
         previous = next(
-            (run for run in recent if run.finished_at is not None and run.summary), None
+            (
+                run
+                for run in recent
+                if run.finished_at is not None and run.summary and not run.private
+            ),
+            None,
         )
         if previous is None:
             return [started]

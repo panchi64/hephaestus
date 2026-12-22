@@ -72,6 +72,8 @@ export interface ChatStreamOptions {
   onEditReturned?: (conversationId: string, text: string) => void;
   /** Fired when a turn finishes, done or errored. */
   onTurnComplete?: () => void;
+  /** Fired when the backend refuses the thread's run because the Private area is locked. */
+  onRefusedByLock?: (conversationId: string) => Promise<void>;
   /** Per-instance model override instead of the global picker (compare panes). */
   selection?: () => ModelSelection | null;
   /** Mark a new conversation as scratch, hidden from the sidebar (compare panes). */
@@ -275,6 +277,10 @@ export function createChatStream(
     refetchRun: resume.refetchRun,
     onConversationStarted: (id) => options.onConversationStarted?.(id),
     onTurnComplete: () => options.onTurnComplete?.(),
+    onRefusedByLock: async () => {
+      if (activeConversationId !== null)
+        await options.onRefusedByLock?.(activeConversationId);
+    },
   });
 
   const approvals = createApprovalOps({

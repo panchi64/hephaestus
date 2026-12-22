@@ -1,11 +1,12 @@
 import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Button, EmptyState, Tabs, Text } from "~/ui";
-import { useNotifications } from "~/lib/stores/notifications";
+import { canDismiss, useNotifications } from "~/lib/stores/notifications";
 import type { Notification } from "~/lib/stream/notificationEvents";
 import { openThread } from "~/features/chat/data";
 import { groupByDay } from "./groupByDay";
 import { NotificationRow } from "./NotificationRow";
+import { openWaitingPrivateThread } from "./openWaiting";
 
 type Tab = "unread" | "all";
 
@@ -26,12 +27,19 @@ export function NotificationPanel(props: { close: () => void }): JSX.Element {
     notifications.items.filter((n) => !n.readAt || seen().has(n.id)),
   );
   const groups = createMemo(() => groupByDay(notifications.items, new Date()));
-  const hasRead = () => notifications.items.some((n) => n.readAt);
+  const hasRead = () =>
+    notifications.items.some((n) => n.readAt && canDismiss(n));
 
   const remember = (ids: string[]) =>
     setSeen((prev) => new Set<string>([...prev, ...ids]));
 
   const open = (n: Notification) => {
+    if (n.kind === "private_waiting") {
+      props.close();
+      // Left unread: opening a thread reads that thread's own notices.
+      void openWaitingPrivateThread();
+      return;
+    }
     remember([n.id]);
     void notifications.markRead([n.id]);
     props.close();

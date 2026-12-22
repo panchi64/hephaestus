@@ -14,6 +14,7 @@ only exposes what the service already recorded.
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator
+from dataclasses import replace
 from datetime import datetime
 from typing import Annotated, Literal
 
@@ -21,11 +22,12 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel
 
 from core.sse import parse_last_event_id, sse_stream
+from models.notification import NotificationKind
 from routes import deps
 from routes.camel import CamelModel
 from routes.deps import OPERATOR_ID
 from services.notification_view import NotificationView
-from services.notifications import NotificationEvent
+from services.notifications import NotificationEvent, private_waiting_row
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
 
@@ -40,6 +42,8 @@ class NotificationOut(CamelModel):
     created_at: datetime
     read_at: datetime | None = None
     resolved_at: datetime | None = None
+    #: Its thread is in the Private area, so the client drops the row when the area locks.
+    private: bool = False
 
 
 class NotificationListOut(CamelModel):
@@ -79,6 +83,7 @@ def _out(view: NotificationView) -> NotificationOut:
         created_at=view.created_at,
         read_at=view.read_at,
         resolved_at=view.resolved_at,
+        private=view.private,
     )
 
 
@@ -107,14 +112,18 @@ async def list_notifications(
     before: Annotated[datetime | None, Query()] = None,
     unread_only: Annotated[bool, Query()] = False,
 ) -> NotificationListOut:
+    private = await deps.store(request).private_ids(OPERATOR_ID)
     items, unread_count = await deps.notifications(request).list_notifications(
         OPERATOR_ID,
         limit=limit,
         before=before,
         unread_only=unread_only,
-        hidden=await deps.hidden_threads(request),
+        hidden=frozenset() if deps.private_visible(request) else private,
     )
-    return NotificationListOut(items=[_out(v) for v in items], unread_count=unread_count)
+    return NotificationListOut(
+        items=[_out(replace(v, private=v.conversation_id in private)) for v in items],
+        unread_count=unread_count,
+    )
 
 
 @router.post("/read", response_model=MarkReadOut)
@@ -165,14 +174,50 @@ def frame(event: NotificationEvent) -> str:
 
 
 async def shown_events(request: Request, after: int) -> AsyncGenerator[NotificationEvent]:
-    """The stream's events this caller may see, asked event by event: a private thread's
-    are left out while the area is locked."""
+    """The stream's events this caller may see, asked event by event. While the area is
+    locked a private thread's are left out, and one row stands for all that wait on the
+    operator."""
     area = deps.private_area(request)
-    async for event in deps.notifications(request).subscribe(after):
+    service = deps.notifications(request)
+    #: The waiting row as this client last heard it.
+    told: NotificationView | None | Literal["nothing yet"] = "nothing yet"
+    async for event in service.subscribe(after):
+        note = event.notification
+        deleted = event.kind == "deleted"
+        if deleted:
+            note = _blank(note)
+        elif not service.holds(note.id):
+            continue  # replayed, and deleted since
         thread = event.notification.conversation_id
-        if thread and not deps.private_visible(request) and await area.is_private(thread):
+        private = thread is not None and await area.is_private(thread)
+        if deps.private_visible(request):
+            told = "nothing yet"
+            yield replace(event, notification=replace(note, private=private))
             continue
-        yield event
+        if not private:
+            yield replace(event, notification=note)
+        if note.kind != NotificationKind.APPROVAL_NEEDED or not (private or deleted):
+            continue
+        hidden = await deps.store(request).private_ids(OPERATOR_ID)
+        row = service.private_waiting(OPERATOR_ID, hidden)
+        if row != told:
+            yield _waiting_event(event, row)
+            told = row
+
+
+def _blank(note: NotificationView) -> NotificationView:
+    """A deleted notification as its removal is sent: which one it was, and nothing it said."""
+    return replace(note, title="", body=None, conversation_id=None, run_id=None, task_id=None)
+
+
+def _waiting_event(event: NotificationEvent, row: NotificationView | None) -> NotificationEvent:
+    """The change to the waiting row that ``event`` made. ``created`` for an unread row: the
+    client counts it once however often it is sent."""
+    if row is None:
+        return replace(
+            event, kind="deleted", notification=private_waiting_row(OPERATOR_ID, event.ts)
+        )
+    return replace(event, kind="updated" if row.read_at else "created", notification=row)
 
 
 @router.get("/stream")

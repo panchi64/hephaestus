@@ -18,6 +18,7 @@ import { SourcesSurface } from "../components/SourcesSurface";
 import { SubagentsSurface } from "../components/SubagentsSurface";
 import { TasksSurface } from "../components/TasksSurface";
 import { ViewportPanel } from "../components/ViewportPanel";
+import { mainChat } from "../mainChat";
 import { countLabel, rosterCounts } from "../subagentRoster";
 import { flattenGroups, groupTasks } from "../taskGroups";
 import { taskSummary } from "../taskItems";
@@ -52,6 +53,7 @@ export const SURFACE_RENDERERS: Record<
       conversationId={vp.conversationId}
       browser={vp.browser}
       speaker={vp.speaker()}
+      onLocked={mainChat().refusedByLock}
     />
   ),
   files: (vp) => (

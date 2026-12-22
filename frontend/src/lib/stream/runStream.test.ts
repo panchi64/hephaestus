@@ -158,6 +158,34 @@ describe("a run stream over a flaky transport", () => {
     await done;
   });
 
+  test("a refusal ends the stream at once, also after the backend cut it quietly", async () => {
+    const refusal = () =>
+      Response.json({ detail: "private_locked" }, { status: 403 });
+    for (const before of [0, 1]) {
+      let attempts = 0;
+      globalThis.fetch = ((_url: unknown) => {
+        attempts += 1;
+        return Promise.resolve(
+          attempts > before
+            ? refusal()
+            : new Response(frame(1, "answer.delta"), { status: 200 }),
+        );
+      }) as typeof fetch;
+
+      let thrown: unknown;
+      const done = streamRun("r1", { onEvent: () => {} }).catch(
+        (err: unknown) => (thrown = err),
+      );
+      for (let i = 0; i < 5; i++) {
+        await drain();
+        jest.advanceTimersByTime(500);
+      }
+      await done;
+      expect(thrown).toMatchObject({ status: 403, detail: "private_locked" });
+      expect(attempts).toBe(before + 1);
+    }
+  });
+
   test("outages separated by real frames never add up to a detach", async () => {
     // Each outage alone waits ~25s; ten of them would pass the 120s budget if it
     // counted the run's whole lifetime instead of one outage.

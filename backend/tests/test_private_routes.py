@@ -31,6 +31,7 @@ _GATED_IN_HANDLER = {
     "GET /backup/contents": "counts never include private rows",
     "GET /backup/manifest": "counts never include private rows",
     "POST /backup/export": "a group that can hold private rows needs the area open",
+    "POST /backup/import": "needs the area open once a PIN is set",
     "GET /views/snapshots": "private_gate on the required conversation_id query",
     "GET /views/live/status": "requires the area open for the preview's thread",
     "DELETE,GET,HEAD,OPTIONS,PATCH,POST,PUT /previews/{token}/{path:path}": (
@@ -56,11 +57,11 @@ _GATED_IN_HANDLER = {
     "GET /uploads": "private files left out while locked",
     "POST /uploads": "a private file is refused while locked",
     "GET /channels/links": "links to private threads left out while locked",
-    "GET /notifications": "private threads' notices left out while locked",
-    "GET /notifications/stream": "private threads' events left out while locked",
-    "POST /notifications/read": "hidden notices are not touched",
-    "POST /notifications/read_all": "hidden notices are not touched",
-    "POST /notifications/unread": "hidden notices are not touched",
+    "GET /notifications": "while locked, one unnamed row stands for private threads that wait",
+    "GET /notifications/stream": "while locked, only that row's changes are sent",
+    "POST /notifications/read": "hidden notices are reached only through that row",
+    "POST /notifications/read_all": "hidden notices are reached only through that row",
+    "POST /notifications/unread": "hidden notices are reached only through that row",
     "POST /notifications/delete": "hidden notices are not touched",
     "POST /notifications/clear_read": "hidden notices are not touched",
     "GET /tasks": "a private thread's id is withheld while locked",
@@ -325,7 +326,6 @@ _exempt(
     "POST /data/clear/{kind}",
     "DELETE /channels/links/{link_id}",
 )
-_exempt("merges a file the operator holds; returns counts of its contents", "POST /backup/import")
 
 
 def _calls(dependant: Dependant) -> Iterator[object]:

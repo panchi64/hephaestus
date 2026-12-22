@@ -1,5 +1,6 @@
-import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { createRoot, createSignal, flush } from "solid-js";
+import { toast } from "~/ui";
 import { loadDraft, saveDraft } from "~/ui/components/composer/composerDraft";
 import { stagedPrivate } from "~/features/private";
 import {
@@ -44,6 +45,8 @@ interface Thread {
 interface Run {
   say: (event: Record<string, unknown>) => void;
   end: () => void;
+  /** Closes the stream with the run still going. */
+  cut: () => void;
 }
 
 const real = {
@@ -59,6 +62,7 @@ let sent: Record<string, unknown>[] = [];
 let detailReads: string[] = [];
 let listFails = false;
 let detailFails = false;
+let statusFails = false;
 let runs: Map<string, Run>;
 /** Held `POST /chat` answers, when a test wants the operator to act first. */
 let holdSend: Promise<void> | null = null;
@@ -77,6 +81,7 @@ let created = 0;
 /** On the window or the document. */
 let listeners: { type: string; heard: () => void }[] = [];
 let filingChecks: string[] = [];
+let streamReads: string[] = [];
 const stored = new Map<string, string>();
 
 const json = (body: unknown, status = 200): Response =>
@@ -110,6 +115,7 @@ function events(runId: string): Response {
           say({ type: "run.ended", outcome: "done" });
           controller.close();
         },
+        cut: () => controller.close(),
       });
     },
   });
@@ -144,6 +150,8 @@ async function backend(url: string, init?: RequestInit): Promise<Response> {
             .filter((t) => !t.unlisted && (unlocked || !t.private))
             .map(row),
         );
+  if (path === "/private/status" && statusFails)
+    return json({ detail: "boom" }, 500);
   if (path === "/private/status")
     return json({
       pin_set: true,
@@ -152,7 +160,13 @@ async function backend(url: string, init?: RequestInit): Promise<Response> {
       relock_minutes: 15,
     });
   const run = /^\/runs\/([^/]+)\/events$/.exec(path);
-  if (run) return events(run[1]!);
+  if (run) {
+    streamReads.push(run[1]!);
+    const thread = threads.find((t) => `run-${t.id}` === run[1]);
+    if (thread?.private && !unlocked)
+      return json({ detail: "private_locked" }, 403);
+    return events(run[1]!);
+  }
   const detail = /^\/conversations\/([^/]+)$/.exec(path);
   if (detail) {
     const id = detail[1]!;
@@ -285,6 +299,7 @@ beforeEach(async () => {
   runs = new Map();
   listFails = false;
   detailFails = false;
+  statusFails = false;
   holdSend = null;
   refuseSend = false;
   applyStatus({
@@ -1123,6 +1138,81 @@ test("a thread another window moved to Private is hidden once the area locks", a
   expect(threadTitle()).toBe("Private thread");
   expect(pinRequest()).toBeNull();
   expect(onDisk()).not.toContain("diary");
+});
+
+/** Longer than the wait before a stream that closed is opened again. */
+const reopened = async (): Promise<void> => {
+  await new Promise((r) => setTimeout(r, 600));
+  await settle();
+};
+
+/** A turn streaming on thread `a`, with every error toast from here on. */
+async function streamingTurn() {
+  await visit("/chat/a");
+  const chat = mainChat();
+  void chat.stream.send("go");
+  await settle();
+  runs.get("run-a")!.say({ type: "answer.delta", text: "dear diary" });
+  await settle();
+  expect(JSON.stringify(chat.stream.messages)).toContain("dear diary");
+  streamReads = [];
+  return { chat, errors: spyOn(toast, "error") };
+}
+
+test("a run whose stream the lock cuts shows the locked thread, not a lost connection", async () => {
+  const { chat, errors } = await streamingTurn();
+  // Another window moved the thread and locked the area: this one has heard of neither.
+  moveUnheard();
+  unlocked = false;
+  runs.get("run-a")!.cut();
+  await reopened();
+  expect(streamReads).toEqual(["run-a"]);
+  expect(chat.currentId()).toBeNull();
+  expect(chat.stream.messages).toHaveLength(0);
+  expect(chat.stream.detached()).toBe(false);
+  expect(threadTitle()).toBe("Private thread");
+  expect(pinRequest()?.mode).toBe("unlock");
+  await reopened();
+  expect(streamReads).toEqual(["run-a"]);
+  expect(errors).not.toHaveBeenCalled();
+  errors.mockRestore();
+});
+
+test("a refused stream leads to the locked thread with the lock's own read failing", async () => {
+  const { chat, errors } = await streamingTurn();
+  moveUnheard();
+  unlocked = false;
+  statusFails = true;
+  runs.get("run-a")!.cut();
+  await reopened();
+  expect(chat.currentId()).toBeNull();
+  expect(threadTitle()).toBe("Private thread");
+  expect(errors).not.toHaveBeenCalled();
+  errors.mockRestore();
+});
+
+test("a run whose stream only drops is picked up where it was", async () => {
+  const { chat, errors } = await streamingTurn();
+  runs.get("run-a")!.cut();
+  await reopened();
+  expect(streamReads).toEqual(["run-a"]);
+  expect(chat.currentId()).toBe("a");
+  expect(chat.stream.sending()).toBe(true);
+  expect(threadTitle()).toBe("Alpha");
+  expect(pinRequest()).toBeNull();
+  expect(errors).not.toHaveBeenCalled();
+  errors.mockRestore();
+});
+
+test("a view the lock refuses hides its thread the same way", async () => {
+  await visit("/chat/a");
+  moveUnheard();
+  unlocked = false;
+  await mainChat().refusedByLock("a");
+  await settle();
+  expect(mainChat().currentId()).toBeNull();
+  expect(threadTitle()).toBe("Private thread");
+  expect(pinRequest()?.mode).toBe("unlock");
 });
 
 test("a thread moved to Private while the area is locked is hidden when the window is back", async () => {

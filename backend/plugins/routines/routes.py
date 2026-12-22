@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import secrets
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -391,9 +392,16 @@ async def list_task_runs(
     task_id: str, request: Request, limit: Annotated[int, Query(ge=1, le=200)] = 50
 ) -> TaskRunListOut:
     runs = await deps.service(request, RoutineStore).runs(OPERATOR_ID, task_id, limit=limit)
+    if deps.private_visible(request):
+        return TaskRunListOut(items=[_task_run_out(run) for run in runs])
     hidden = await deps.hidden_threads(request)
+    # A run whose thread is gone may have been private, so it shows without what it said.
     return TaskRunListOut(
-        items=[_task_run_out(run) for run in runs if run.conversation_id not in hidden]
+        items=[
+            _task_run_out(replace(run, summary=None, conversation_id=None) if run.private else run)
+            for run in runs
+            if run.conversation_id not in hidden
+        ]
     )
 
 

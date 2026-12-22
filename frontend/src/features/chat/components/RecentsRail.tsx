@@ -412,11 +412,11 @@ export function RecentsRail(props: {
               unlocked: privateUnlocked(),
               onUnlock: () =>
                 void ensureUnlocked().catch(() =>
-                  toast.error("Couldn't open private chats."),
+                  toast.error("Couldn't open private threads."),
                 ),
               onLock: () =>
                 void lockPrivate().catch(() =>
-                  toast.error("Couldn't lock private chats."),
+                  toast.error("Couldn't lock private threads."),
                 ),
               onNewThread: () => newThread({ private: true }),
             }}

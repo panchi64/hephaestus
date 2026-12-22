@@ -10,7 +10,8 @@
 import { API_BASE } from "~/lib/config";
 import { api } from "~/lib/api";
 import { getToken } from "~/lib/api/token";
-import { handleAuthFailure } from "~/lib/api/client";
+import { handleAuthFailure, toApiError } from "~/lib/api/client";
+import { isPrivateLocked } from "~/features/private/api";
 import { createInputQueue, type BrowserInput } from "./browserInput";
 
 export interface BrowserSession {
@@ -108,9 +109,9 @@ export function parseBrowserEvent(frame: string): BrowserViewEvent | null {
   return null;
 }
 
-/** How a view stream ended: the session closed, there is no session, or the transport
- *  dropped under a session that may still be alive. */
-export type BrowserViewEnd = "closed" | "none" | "dropped";
+/** How a view stream ended: the session closed, there is no session, the Private area's
+ *  lock hides the thread, or the transport dropped under a session that may still be alive. */
+export type BrowserViewEnd = "closed" | "none" | "locked" | "dropped";
 
 /** A live stream is flushed at least a keepalive every ~15s; a read stalled past this is
  *  a dead connection. */
@@ -141,6 +142,8 @@ export async function streamBrowserView(
       return "dropped";
     }
     if (res.status === 404) return "none";
+    if (res.status === 403 && isPrivateLocked(await toApiError(res)))
+      return "locked";
     if (!res.ok || !res.body) return "dropped";
 
     const reader = res.body.getReader();

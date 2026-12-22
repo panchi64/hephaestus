@@ -67,7 +67,7 @@ async def test_a_private_threads_failure_names_neither_the_thread_nor_the_error(
 
         notifs = await _run_notifications(app, run.id)
         assert [(n.title, n.body) for n in notifs] == [
-            ("Talos hit an error in a private chat", None)
+            ("Talos hit an error in a private thread", None)
         ]
 
 

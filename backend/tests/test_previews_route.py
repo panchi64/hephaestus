@@ -14,7 +14,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import cast, override
 
+import pytest
 from starlette.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 from websockets.asyncio.server import ServerConnection, serve
 
 from app import create_app
@@ -279,9 +281,39 @@ def test_ws_proxy_round_trips_text_and_bytes(tmp_path: Path):
                 assert ws.receive_bytes() == b"\x01\x02\x03"
 
 
-def test_ws_unknown_token_is_rejected(tmp_path: Path):
-    from starlette.websockets import WebSocketDisconnect
+def test_a_private_threads_preview_socket_closes_when_the_area_locks(tmp_path: Path):
+    settings = Settings(
+        db_url="sqlite:///:memory:",
+        data_dir=tmp_path,
+        auth_enabled=False,
+        unlock_passphrase="pw",
+    )
+    app = create_app(settings)
+    with _ws_upstream() as port, TestClient(app) as client:
+        state = app_state(app)
+        portal = client.portal
+        assert portal is not None
 
+        async def private_thread() -> str:
+            await state.private_area.set_pin("operator", "4821")
+            return await state.conversations.create_conversation("operator", private=True)
+
+        thread = portal.call(private_thread)
+        state.previews = _previews("tok", port, workspace=f"{thread}/w1")
+        with client.websocket_connect("/previews/tok/ws") as ws:
+            ws.send_text("ping")
+            assert ws.receive_text() == "ping"
+            portal.call(state.private_area.lock)
+            closed = ws.receive()
+            assert (closed["type"], closed["code"]) == ("websocket.close", 4403)
+
+        with pytest.raises(WebSocketDisconnect) as refused:
+            with client.websocket_connect("/previews/tok/ws"):
+                pass
+        assert refused.value.code == 4403
+
+
+def test_ws_unknown_token_is_rejected(tmp_path: Path):
     settings = Settings(
         db_url="sqlite:///:memory:",
         data_dir=tmp_path,

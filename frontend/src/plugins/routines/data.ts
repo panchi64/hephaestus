@@ -1,7 +1,9 @@
 import { query, revalidate } from "@solidjs/router";
-import { createMemo, type Accessor } from "solid-js";
+import { createEffect, createMemo, type Accessor } from "solid-js";
 import type { DraftRow } from "~/features/library";
+import { privateUnlocked } from "~/features/private";
 import { api, isApiError } from "~/lib/api";
+import { createAppRoot } from "~/lib/appRoot";
 import { apiUrl } from "~/lib/config";
 import type {
   ApprovalScope,
@@ -90,6 +92,19 @@ const getTaskRuns = query(async (id: string | null): Promise<TaskRun[]> => {
   );
   return items;
 }, "routine-task-runs");
+
+// The Private area's lock decides whether private threads and their runs are named here.
+// App-wide, so a cached read from before a change is not shown when the page next mounts.
+createAppRoot(() =>
+  createEffect(
+    privateUnlocked,
+    () => {
+      refreshTasks();
+      void revalidate(getTaskRuns.key);
+    },
+    { defer: true },
+  ),
+);
 
 /** A task's run history, read per task (`GET /tasks/{id}/runs`) when a row expands. `runTaskNow` revalidates it. */
 export function useTaskRuns(taskId: () => string | null): Accessor<TaskRun[]> {

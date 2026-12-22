@@ -519,11 +519,11 @@ def build_chat_orchestrator(
             store=store,
             conversation_id=conversation_id,
         )
-        # Once recorded, so the files' privacy follows the chats that actually hold them: a
-        # queued send counts when it runs, a refused one never does.
+        # Before the model is called. Once recorded, so the files' privacy follows the chats
+        # that actually hold them: a queued send counts when it runs, a refused one never does.
         privacy = capabilities.get_optional(UploadPrivacy)
-        if setup.stamp_ids and privacy is not None:
-            await privacy.reconcile(run.owner_id, setup.stamp_ids)
+        if privacy is not None and conversation_id is not None:
+            await privacy.settle(conversation_id)
         if setup.stop_notice is not None:
             _ = run.messages.take_stop_notice()
 

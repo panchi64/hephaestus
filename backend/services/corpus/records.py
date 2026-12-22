@@ -282,10 +282,13 @@ def _ephemeral_threads(session: Session, owner_id: str) -> frozenset[str]:
 
 
 def _private_reports(session: Session, owner_id: str) -> frozenset[str]:
-    """Reports delivered to a private thread or written in one."""
+    """Reports delivered to a private thread or written in one, and any whose launching
+    thread is gone: deleting a thread drops its reports, so one left over failed to go, and
+    nothing says whether its thread was private."""
     threads = _private_threads(session, owner_id)
-    if not threads:
-        return frozenset()
+    existing = select(Conversation.id).where(
+        col(Conversation.id) == col(SubagentRecord.parent_conversation_id)
+    )
     return frozenset(
         session.exec(
             select(SubagentRecord.id).where(
@@ -293,6 +296,7 @@ def _private_reports(session: Session, owner_id: str) -> frozenset[str]:
                 or_(
                     col(SubagentRecord.parent_conversation_id).in_(threads),
                     col(SubagentRecord.child_conversation_id).in_(threads),
+                    ~existing.exists(),
                 ),
             )
         ).all()
