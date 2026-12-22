@@ -31,13 +31,7 @@ export const SURFACE_RENDERERS: Record<
 > = {
   tasks: (vp) => <TasksSurface items={vp.tasks} subagents={vp.subagents} />,
   plan: (vp) => <PlanSurface plan={vp.plan} speaker={vp.speaker()} />,
-  agents: (vp) => (
-    <SubagentsSurface
-      subagents={vp.subagents}
-      speaker={vp.speaker()}
-      onSettled={vp.refetchSubagents}
-    />
-  ),
+  agents: (vp) => <SubagentsSurface viewport={vp} />,
   commands: (vp) => (
     <CommandsSurface commands={vp.commands} speaker={vp.speaker()} />
   ),

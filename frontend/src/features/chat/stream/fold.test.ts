@@ -399,6 +399,31 @@ describe("whose queued message it is", () => {
     expect(rows(h)).toHaveLength(0);
   });
 
+  test("a report this client never saw queued is drawn from the event alone", () => {
+    const h = harness(turn());
+    const report = {
+      ...injected("subagent"),
+      text: "`fixer`: done.",
+      sender: "fixer",
+    } as RunEvent;
+    h.fold(report);
+    expect(rows(h)[0]).toMatchObject({
+      role: "subagent",
+      reporter: "fixer",
+      content: "`fixer`: done.",
+    });
+  });
+
+  test("one that opened the turn is not drawn twice", () => {
+    const h = harness(turn());
+    h.fold({
+      ...injected("subagent"),
+      text: "`fixer`: done.",
+      opens_turn: true,
+    } as RunEvent);
+    expect(rows(h)).toHaveLength(0);
+  });
+
   test("a withdrawn message leaves the inbox and never reaches the transcript", () => {
     const h = harness(turn());
     h.fold(queued("never mind"));

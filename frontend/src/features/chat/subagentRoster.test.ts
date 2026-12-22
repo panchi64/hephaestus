@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { TaskItem } from "~/lib/stream";
 import { agent } from "./__fixtures__/subagent";
 import { isLive } from "./data/subagents";
 import {
@@ -6,10 +7,12 @@ import {
   arrange,
   asksOperator,
   byUrgency,
+  chatAsks,
   countLabel,
   fullness,
   gaugeTone,
   latestLine,
+  nowLine,
   rosterCounts,
   stateSpec,
 } from "./subagentRoster";
@@ -38,6 +41,51 @@ describe("who a blocked sub-agent waits on", () => {
   test("what the operator can unblock comes first", () => {
     const sorted = [agent("r"), parent, approval].sort(byUrgency);
     expect(sorted.map((s) => s.id)).toEqual(["a", "p", "r"]);
+  });
+});
+
+describe("the asks the chat draws", () => {
+  const asking = (id: string, startedAt: string) =>
+    agent(id, { status: "blocked", waitingOn: "approval", startedAt });
+
+  test("the operator's only, longest running first", () => {
+    const cards = [
+      agent("working"),
+      asking("late", "2026-10-16T11:00:00Z"),
+      agent("held", { status: "blocked", waitingOn: "parent" }),
+      asking("early", "2026-10-16T09:00:00Z"),
+    ];
+    expect(chatAsks(cards, null).map((s) => s.id)).toEqual(["early", "late"]);
+  });
+
+  test("not the one whose own view is on screen", () => {
+    expect(chatAsks([asking("a", "t")], "a")).toEqual([]);
+  });
+});
+
+describe("what a launch row says its agent is on", () => {
+  const tasks: TaskItem[] = [
+    { id: "1", content: "Read it", status: "completed" },
+    { id: "2", content: "Trace it", status: "in_progress" },
+  ];
+
+  test("its running task, then its words, then its brief", () => {
+    expect(nowLine(agent("a", { tasks, summary: "so far", task: "do" }))).toBe(
+      "Trace it",
+    );
+    expect(nowLine(agent("a", { summary: "## So far", task: "do" }))).toBe(
+      "So far",
+    );
+    expect(nowLine(agent("a", { task: "do" }))).toBe("do");
+  });
+
+  test("a finished one says what it handed back, a failed one why", () => {
+    expect(
+      nowLine(agent("a", { status: "done", tasks, summary: "Found 3" })),
+    ).toBe("Found 3");
+    expect(
+      nowLine(agent("a", { status: "failed", summary: "half", error: "boom" })),
+    ).toBe("boom");
   });
 });
 

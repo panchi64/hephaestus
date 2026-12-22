@@ -27,6 +27,7 @@ import {
   fetchOwnCallsign,
   mainChat,
   refreshSessions,
+  subagentShortName,
   titleReveals,
   useChatSessions,
 } from "../data";
@@ -49,7 +50,10 @@ import { createSettled } from "~/lib/settled";
 import { directoryLabel } from "../addDirectory";
 import { ChatRoomHeader } from "../components/ChatRoomHeader";
 import { ChatViewportMounts } from "../components/ChatViewportMounts";
-import { AllowHostContext } from "../allowHostContext";
+import { AgentDirectoryContext, type AgentDirectory } from "../agentDirectory";
+import { AllowHostContext, type AllowHost } from "../allowHostContext";
+import { AgentAnnouncer } from "../components/AgentAnnouncer";
+import { AgentAskDock } from "../components/AgentAskDock";
 import { allowDomain } from "../data/egress";
 import { stopThreadAgents } from "../data/subagents";
 import { stopRoute } from "../stopRoute";
@@ -73,7 +77,9 @@ import { createConversationActions } from "../conversationActions";
 import { registerChatRoomKeymap } from "../chatRoomKeymap";
 import { useChatViewport } from "../useChatViewport";
 import { createThreadChanges } from "../branchState";
+import { chatAsks, rosterCounts } from "../subagentRoster";
 import { createSubagentsState } from "../subagentsState";
+import { watchWokenRuns } from "../historyLoad";
 import { createTranscriptFollow } from "../transcriptScroll";
 import { isNamedInPlace } from "../stream/binding";
 import { createRenameConversation } from "../components/RenameConversationModal";
@@ -313,6 +319,39 @@ export function ChatRoomScreen(): JSX.Element {
     refetchSubagents: subagents.refetch,
   });
 
+  watchWokenRuns({
+    currentId,
+    latestRunId: subagents.latestRunId,
+    liveRunId: stream.liveRunId,
+    idle: () => !stream.sending() && history() === "ready",
+    catchUp: () => void stream.catchUp(),
+  });
+
+  const agentCounts = createMemo(() => rosterCounts(subagents.latest()));
+  /** Sub-agents waiting on the operator whose ask the panel isn't already showing. */
+  const agentAsks = createMemo(() =>
+    chatAsks(
+      subagents.latest(),
+      viewport.isOpen("agents") ? viewport.selectedAgent() : null,
+    ),
+  );
+  const agentDirectory: AgentDirectory = {
+    find: (handle) =>
+      handle
+        ? subagents.latest().find((agent) => agent.handle === handle)
+        : undefined,
+    parentName: (agent) => {
+      const parent = subagents
+        .latest()
+        .find((each) => each.conversationId === agent.parentConversationId);
+      return parent ? subagentShortName(parent) : speaker();
+    },
+    open: (agent) => viewport.openAgent(agent.id),
+    reportOf: (handle) =>
+      stream.messages.findLast((m) => m.reporter === handle)?.id,
+    scrollTo: (id) => void transcript.scrollToMessage(id),
+  };
+
   registerChatRoomKeymap({
     viewport,
     focusTranscript: () => transcript.element()?.focus(),
@@ -518,7 +557,11 @@ export function ChatRoomScreen(): JSX.Element {
   const measureOverlay = (el: HTMLElement) => overlayObserver.observe(el);
 
   return (
-    <AllowHostContext value={allowHost}>
+    <RoomContexts allowHost={allowHost} agents={agentDirectory}>
+      <AgentAnnouncer
+        conversationId={currentId()}
+        agents={subagents.latest()}
+      />
       <div ref={viewport.rowRef} class="flex h-full min-h-0">
         <section class="flex min-h-full min-w-0 flex-1 flex-col">
           {/* The title block overlays the transcript, which fades out under it through
@@ -624,6 +667,10 @@ export function ChatRoomScreen(): JSX.Element {
                 )}
               </Show>
               <Show when={!stream.park()}>
+                <AgentAskDock
+                  asking={agentAsks()}
+                  onSettled={subagents.refetch}
+                />
                 <Show when={dockVisible()}>
                   <InboxDock framed inbox={inbox()} {...inboxActions} />
                 </Show>
@@ -662,6 +709,8 @@ export function ChatRoomScreen(): JSX.Element {
                       activity={() => currentSummary()?.activity}
                       awaitingKind={() => currentSummary()?.awaitingKind}
                       lastOutcome={() => currentSummary()?.lastOutcome}
+                      agents={agentCounts}
+                      onAgents={() => viewport.showSurface("agents")}
                     />
                   }
                   headerEnd={
@@ -759,6 +808,21 @@ export function ChatRoomScreen(): JSX.Element {
 
         {rename.element}
       </div>
+    </RoomContexts>
+  );
+}
+
+/** What the transcript and the panel both read from the room. */
+function RoomContexts(props: {
+  allowHost: AllowHost;
+  agents: AgentDirectory;
+  children: JSX.Element;
+}): JSX.Element {
+  return (
+    <AllowHostContext value={props.allowHost}>
+      <AgentDirectoryContext value={props.agents}>
+        {props.children}
+      </AgentDirectoryContext>
     </AllowHostContext>
   );
 }

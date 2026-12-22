@@ -1,6 +1,7 @@
 import { For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Button, Text, Textarea, cx } from "~/ui";
+import { useAgentName } from "../agentDirectory";
 import {
   idleReason,
   isOperatorItem,
@@ -41,10 +42,11 @@ function WaitingLine(props: {
   inbox: InboxState;
   item: InboxItem;
 }): JSX.Element {
+  const nameOf = useAgentName();
   return (
     <div class="flex items-center gap-2 px-4 py-1 opacity-70">
       <Text variant="meta" tone="dim" class="min-w-0 truncate">
-        Waiting · {waitingLabel(props.item)}
+        Waiting · {waitingLabel(props.item, nameOf(props.item.sender))}
       </Text>
       <Show when={idleReason(props.inbox, props.item)}>
         {(reason) => (

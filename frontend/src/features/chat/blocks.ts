@@ -252,8 +252,14 @@ function hasImages(group: BlockGroup): boolean {
   return group.blocks.some((b) => b.kind === "tool" && b.tool.images?.length);
 }
 
+/** The call that launched a sub-agent, whose row goes on following the agent after the
+ *  call itself has returned. */
+export const isLaunch = (tool: ToolInvocation): boolean =>
+  tool.name === "agents_spawn" && tool.agent !== undefined;
+
 /** Work that must stay on screen whatever else folds: still in flight, waiting on
- *  a decision, failed through the platform's fault, or carrying something to look at.
+ *  a decision, failed through the platform's fault, carrying something to look at, or
+ *  following a sub-agent.
  *
  *  Platform failure is here and deliberately NOT in `hasLiveTool`, because the two
  *  mean different things and only one of them lights the rail. `liveToolGroupIds`
@@ -272,7 +278,8 @@ function pinsRunInline(group: BlockGroup): boolean {
     hasLiveTool(group) ||
     hasLiveHost(group) ||
     hasPlatformFailure(group) ||
-    hasImages(group)
+    hasImages(group) ||
+    group.blocks.some((b) => b.kind === "tool" && isLaunch(b.tool))
   );
 }
 

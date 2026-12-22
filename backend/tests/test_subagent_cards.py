@@ -103,6 +103,23 @@ async def test_a_working_agent_waits_on_nobody_and_counts_for_its_thread(
         assert await _counts(client, root) == (1, 0)
 
 
+async def test_the_list_names_the_threads_newest_run_after_it_has_ended(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    patch_model_resolution(monkeypatch, output_text="ok")
+    async with client_app() as (client, app):
+        sent = json_body(await client.post("/chat", json={"prompt": "hi"}))
+        root, first = s(sent["conversation_id"]), s(sent["run_id"])
+        await settle_run(app, first)
+        again = await client.post("/chat", json={"prompt": "hi", "conversation_id": root})
+        second = s(json_body(again)["run_id"])
+        await settle_run(app, second)
+
+        listed = json_body(await client.get(f"/conversations/{root}/subagents"))
+
+        assert listed["latest_run_id"] == second != first
+
+
 async def test_a_replaced_report_is_served_as_prose(monkeypatch: pytest.MonkeyPatch):
     patch_model_resolution(monkeypatch, output_text="ok")
     async with client_app() as (client, app):

@@ -243,6 +243,8 @@ export interface ToolCompleted extends Base, Nestable {
   /** Images the call handed back for the model to look at — a screenshot. Base64,
    *  media type alongside; the renderer adds the data-URI scheme. */
   images?: ToolImage[];
+  /** The handle of the sub-agent a delegation call was about. */
+  agent?: string | null;
 }
 export interface ToolImage {
   media_type: string;
@@ -600,9 +602,15 @@ export interface MessageHeld extends Base {
 export interface MessageInjected extends Base {
   type: "message.injected";
   message_id: string;
-  /** Repeated from the queue frame so a client attaching after that frame left its replay
-   *  window still knows whose message landed. */
+  /** This and the fields below repeat the queue frame's, which this client may never have
+   *  had: a message queued while no run was live emitted none. */
   source?: MessageSource;
+  text?: string;
+  sender?: string | null;
+  notice?: string | null;
+  queued_at?: string | null;
+  /** The turn opened on this message, so it is already the thread's prompt row. */
+  opens_turn?: boolean;
 }
 /** The operator stopped the turn, so the inbox holds everything until they send again
  *  (`waiting`), or they did and it flows again. */

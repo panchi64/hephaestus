@@ -4,6 +4,7 @@ import type { ContextMenuApi } from "~/ui";
 import { isRetitling } from "../conversationActions";
 import { isPinned, titleReveals } from "../data";
 import type { ChatSummary } from "../model";
+import { railActivity } from "../runState";
 import { SessionRow } from "./SessionRow";
 import { ThreadLog, createThreadFold } from "./ThreadLog";
 
@@ -55,8 +56,8 @@ export function SessionRows(props: SessionRowsProps): JSX.Element {
                   unread={props.unread?.(id)}
                   reveal={titleReveals[id]}
                   retitling={isRetitling(id)}
-                  activity={s().activity}
-                  awaitingKind={s().awaitingKind}
+                  activity={railActivity(s()).activity}
+                  awaitingKind={railActivity(s()).awaitingKind}
                   lastOutcome={s().lastOutcome}
                   updatedAt={s().updatedAt}
                   onOpen={() => props.onSelect(id)}

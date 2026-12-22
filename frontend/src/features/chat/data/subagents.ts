@@ -9,8 +9,9 @@
  * since nothing left in the list is live.
  */
 
-import { api } from "~/lib/api";
+import { api, isApiError } from "~/lib/api";
 import type { TaskItem } from "~/lib/stream/events";
+import type { BranchState } from "./branch";
 
 /** One sub-agent, as the panel shows it. */
 export interface Subagent {
@@ -214,9 +215,9 @@ function toSubagent(dto: SubagentDTO): Subagent {
 /** `ok` is false when the list could not be read, which differs from an empty list. */
 export interface SubagentsRead {
   subagents: Subagent[];
-  /** The run on the viewed thread itself: a report wakes it with no event a room that
-   *  isn't already streaming would hear. */
-  activeRunId: string | null;
+  /** The newest run on the viewed thread itself, live or ended: a report wakes it with no
+   *  event a room that isn't already streaming would hear. */
+  latestRunId: string | null;
   ok: boolean;
 }
 
@@ -227,16 +228,16 @@ export async function fetchSubagents(
   try {
     const res = await api.get<{
       subagents: SubagentDTO[];
-      active_run_id?: string | null;
+      latest_run_id?: string | null;
     }>(`/conversations/${conversationId}/subagents`);
     return {
       subagents: res.subagents.map(toSubagent),
-      activeRunId: res.active_run_id ?? null,
+      latestRunId: res.latest_run_id ?? null,
       ok: true,
     };
   } catch (err) {
     console.warn("sub-agents unavailable", err);
-    return { subagents: [], activeRunId: null, ok: false };
+    return { subagents: [], latestRunId: null, ok: false };
   }
 }
 
@@ -249,6 +250,26 @@ export async function fetchOwnCallsign(
   const read = await fetchSubagents(parentId);
   const own = read.subagents.find((s) => s.conversationId === conversationId);
   return own ? own.callsign || own.handle : undefined;
+}
+
+/** What waits on a sub-agent's branch, its uncommitted work included. */
+export type AgentChanges = Pick<
+  BranchState,
+  "branch" | "filesChanged" | "insertions" | "deletions" | "patch" | "files"
+>;
+
+/** Null once its launcher has merged or discarded it. */
+export async function fetchAgentChanges(
+  conversationId: string,
+): Promise<AgentChanges | null> {
+  try {
+    return await api.get<AgentChanges>(
+      `/conversations/${conversationId}/agent/changes`,
+    );
+  } catch (err) {
+    if (isApiError(err) && err.status === 404) return null;
+    throw err;
+  }
 }
 
 /** Stop every live agent below a thread that has no run of its own. Their reports go

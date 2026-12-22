@@ -7,15 +7,35 @@
  */
 
 import type { RunEvent } from "~/lib/stream";
+import type { MessageInjected } from "~/lib/stream/events";
 import { foldInboxEvent, type InboxItem } from "../../inbox";
 import type { ChatMessage } from "../../model";
 import { nextId } from "../patch";
 import type { FoldContext } from "./types";
 
-/** The row an injected item becomes. Nothing for a turn item — it opens its own turn,
- *  whose prompt arrives with that turn. A system item becomes a notice row. */
-function injectedRow(item: InboxItem, ts: string): ChatMessage | null {
-  if (item.turn) return null;
+/** What the row is made of: the queued item, or the same fields off the event for a
+ *  message this client never saw queued. */
+type Injected = Pick<InboxItem, "text" | "source" | "sender" | "notice">;
+
+function injectedItem(
+  ev: MessageInjected,
+  item: InboxItem | undefined,
+): Injected | null {
+  // A message that opened the turn is its prompt row already.
+  if (ev.opens_turn || item?.turn) return null;
+  if (item) return item;
+  return ev.text
+    ? {
+        text: ev.text,
+        source: ev.source ?? "operator",
+        sender: ev.sender ?? null,
+        notice: ev.notice ?? null,
+      }
+    : null;
+}
+
+/** The row an injected message becomes; a system one becomes a notice row. */
+function injectedRow(item: Injected, ts: string): ChatMessage {
   if (item.source === "system")
     return {
       id: nextId("n"),
@@ -49,10 +69,13 @@ export function foldMessages(ev: RunEvent, c: FoldContext): boolean {
       if (inbox) inbox.set(foldInboxEvent(inbox.get(), ev));
       return true;
     case "message.injected": {
-      const item = inbox?.get().items.find((i) => i.id === ev.message_id);
+      const item = injectedItem(
+        ev,
+        inbox?.get().items.find((i) => i.id === ev.message_id),
+      );
       if (inbox) inbox.set(foldInboxEvent(inbox.get(), ev));
-      const bubble = item ? injectedRow(item, ev.ts) : null;
-      if (!bubble) return true;
+      if (!item) return true;
+      const bubble = injectedRow(item, ev.ts);
       // Split the assistant flow around the message, mirroring how the backend
       // persists the steered turn (…assistant segment, user message, next assistant
       // segment…) so the live transcript and a reload agree.

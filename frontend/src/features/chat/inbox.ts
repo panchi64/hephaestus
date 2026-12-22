@@ -65,13 +65,15 @@ export const isOperatorItem = (item: InboxItem): boolean =>
   item.source === "operator";
 
 /** What a waiting item is, in the words its row reads. The operator's own show their
- *  text instead, so this is only asked of the rest. */
-export function waitingLabel(item: InboxItem): string {
+ *  text instead, so this is only asked of the rest. `sender` is the sending agent's full
+ *  name, when the caller knows it. */
+export function waitingLabel(item: InboxItem, sender?: string): string {
+  const from = sender ?? item.sender;
   switch (item.source) {
     case "subagent":
-      return `Report from ${item.sender ?? "a sub-agent"}`;
+      return `Report from ${from ?? "a sub-agent"}`;
     case "agent":
-      return `Message from ${item.sender ?? "an agent"}`;
+      return `Message from ${from ?? "an agent"}`;
     case "system": {
       const notice = (item.notice ?? "notice").replace(/[-_]+/g, " ");
       return notice.charAt(0).toUpperCase() + notice.slice(1);

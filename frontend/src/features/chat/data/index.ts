@@ -87,6 +87,7 @@ export {
 } from "./changes";
 
 export {
+  fetchAgentChanges,
   fetchOwnCallsign,
   fetchSubagents,
   isLive,

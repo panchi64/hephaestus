@@ -87,6 +87,40 @@ export function createHistoryLoad(
   return { loaded, fromLoaded, history, reloadHistory };
 }
 
+/** Catch up when a sub-agent's report has woken the thread: the turn it opens has no event
+ *  this room would hear, and a short one ends between two reads of the roster. Goes by the
+ *  thread's newest run, skipping the ones this room drove itself. Call inside a reactive
+ *  root. */
+export function watchWokenRuns(w: {
+  currentId: Accessor<string | null>;
+  latestRunId: Accessor<string | null>;
+  /** The run this room is streaming. */
+  liveRunId: Accessor<string | null>;
+  idle: Accessor<boolean>;
+  catchUp: () => void;
+}): void {
+  let driven: string | null = null;
+  let seen: { thread: string | null; runId: string } | null = null;
+  createEffect(w.liveRunId, (runId) => {
+    if (runId) driven = runId;
+  });
+  createEffect(
+    () => ({
+      thread: w.currentId(),
+      runId: w.latestRunId(),
+      idle: w.idle(),
+    }),
+    ({ thread, runId, idle }) => {
+      if (!runId) return;
+      // The first run named for a thread is the one its history was just read with.
+      if (seen?.thread !== thread) seen = { thread, runId };
+      if (runId === seen.runId || !idle) return;
+      seen = { thread, runId };
+      if (runId !== driven) w.catchUp();
+    },
+  );
+}
+
 /** What the late-run watch reads off the room and the stream. */
 export interface LateRunWatch {
   currentId: Accessor<string | null>;

@@ -1,5 +1,26 @@
 import { describe, expect, test } from "bun:test";
-import { markdownPreview } from "./markdownPreview";
+import { markdownPreview, reportPreview } from "./markdownPreview";
+
+describe("reportPreview", () => {
+  test("leaves out the heading that names the agent", () => {
+    expect(
+      reportPreview(
+        "`finder` (NAXĒ-12 · Kourai, explorer): done.\n\nThree helpers.",
+      ),
+    ).toBe("Three helpers.");
+  });
+
+  test("says how it ended when it did not finish", () => {
+    expect(reportPreview("`finder`: blocked.\n\nWhich folder?")).toBe(
+      "blocked · Which folder?",
+    );
+    expect(reportPreview("`finder`: failed.")).toBe("failed");
+  });
+
+  test("previews a message that has no heading", () => {
+    expect(reportPreview("**Look** at `app.py`")).toBe("Look at app.py");
+  });
+});
 
 describe("markdownPreview", () => {
   test("strips a heading marker", () => {

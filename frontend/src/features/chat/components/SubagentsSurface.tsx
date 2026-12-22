@@ -1,6 +1,7 @@
-import { For, Show, createMemo, createSignal } from "solid-js";
+import { For, Show, createMemo } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Disclosure, EmptyState, Text, cx, toast } from "~/ui";
+import { Button, Disclosure, EmptyState, toast } from "~/ui";
+import { useAgentDirectory } from "../agentDirectory";
 import {
   isLive,
   openSubagentThread,
@@ -8,149 +9,176 @@ import {
   stopSubagent,
   type Subagent,
 } from "../data";
+import { stopThreadAgents } from "../data/subagents";
 import { mainChat } from "../mainChat";
 import { arrange, byUrgency } from "../subagentRoster";
-import { LEDGER_COLUMNS, SubagentCard } from "./SubagentCard";
+import type { ChatViewport } from "../useChatViewport";
+import { SubagentCard } from "./SubagentCard";
 import { SubagentDetail } from "./SubagentDetail";
 import { SurfaceBody } from "./surfaceChrome";
 
-const HEADINGS = ["Agent", "Task", "Latest", "Ctx", "T+"];
-
 /**
- * The sub-agents a thread has launched. The operator cannot talk to one, so this is
- * where they watch it work, read what it did, and see where it went wrong.
+ * The sub-agents a thread has launched, and the view of the one that is open.
  *
- * - **Live and unsuccessful rows stay out; clean finishes fold away.** A failure hidden
- *   behind *Finished* would hide the main reason to open the panel.
- * - **Finished is collapsed every time it opens**, never remembered: a remembered open
- *   state would reopen a long session's whole history.
- * - **A row opens its sub-agent's view in place of the list.** A transcript unfolding
- *   under its row grew on every poll and pushed the next row from under the cursor.
+ * Only clean finishes fold away: a failure hidden under Finished would hide the main
+ * reason to come here. The open view takes the list's place, since a live transcript
+ * unfolding under its row would push the next row from under the cursor.
  */
 export function SubagentsSurface(props: {
-  subagents: () => Subagent[];
-  speaker: string;
-  /** Re-read the cards — after a decision the operator just gave one of them. */
-  onSettled?: () => void;
+  viewport: ChatViewport;
 }): JSX.Element {
-  const [openId, setOpenId] = createSignal<string | null>(null);
+  const vp = () => props.viewport;
+  const directory = useAgentDirectory();
+  const parentName = (agent: Subagent): string =>
+    directory?.parentName(agent) ?? vp().speaker();
 
-  // Resolved against the live list, not held: a captured card would keep the status
-  // and context figures it had when it was clicked.
-  const open = createMemo(
-    () => props.subagents().find((s) => s.id === openId()) ?? null,
+  const roster = createMemo(() =>
+    arrange([...vp().subagents()].sort(byUrgency)),
   );
-
-  // Cancelled stays out with failed: a stopped sub-agent did not do its job either.
-  const showing = (): Subagent[] =>
-    props
+  // Resolved against the live list: a held card would keep the figures it was opened with.
+  const open = createMemo(() =>
+    vp()
       .subagents()
-      .filter((s) => isLive(s) || s.status !== "done")
-      .sort(byUrgency);
-  const finished = (): Subagent[] =>
-    props.subagents().filter((s) => s.status === "done");
+      .find((agent) => agent.id === vp().selectedAgent()),
+  );
+  const showing = createMemo(() =>
+    arrange(
+      vp()
+        .subagents()
+        .filter((s) => s.status !== "done")
+        .sort(byUrgency),
+    ),
+  );
+  const finished = createMemo(() =>
+    arrange(
+      vp()
+        .subagents()
+        .filter((s) => s.status === "done"),
+    ),
+  );
+  const live = () => vp().subagents().filter(isLive).length;
 
-  const stop = async (subagent: Subagent): Promise<void> => {
-    if (!(await stopSubagent(subagent.conversationId)))
+  const stop = async (agent: Subagent): Promise<void> => {
+    if (!(await stopSubagent(agent.conversationId)))
       toast.error("That agent could not be stopped.");
-    props.onSettled?.();
+    vp().refetchSubagents();
   };
 
-  const openThread = async (subagent: Subagent): Promise<void> => {
-    if (subagent.opened) {
-      mainChat().setCurrentId(subagent.conversationId);
-      return;
+  const stopAll = async (): Promise<void> => {
+    const id = vp().conversationId();
+    if (id === null) return;
+    try {
+      await stopThreadAgents(id);
+    } catch (err) {
+      toast.error(
+        (err as { detail?: string })?.detail ?? "Unable to stop the agents.",
+      );
     }
-    const id = await openSubagentThread(subagent.conversationId);
-    if (id === null) {
-      toast.error("That agent could not be opened as a thread.");
-      return;
-    }
-    refreshSessions();
-    props.onSettled?.();
-    mainChat().setCurrentId(id);
+    vp().refetchSubagents();
   };
 
-  /** One ruled ledger (§10.14). The column legends only exist at the wide layout; the
-   *  narrow one stacks its readout, so there are no columns to name. */
-  const roster = (subagents: Subagent[]): JSX.Element => (
-    <div class="border border-line-strong">
-      <div
-        aria-hidden="true"
-        class={cx(
-          LEDGER_COLUMNS,
-          "hidden border-b border-line px-2 py-1 @2xl:grid",
+  const openThread = async (agent: Subagent): Promise<void> => {
+    if (!agent.opened) {
+      if ((await openSubagentThread(agent.conversationId)) === null) {
+        toast.error("That agent could not be opened as a thread.");
+        return;
+      }
+      refreshSessions();
+      vp().refetchSubagents();
+    }
+    mainChat().setCurrentId(agent.conversationId);
+  };
+
+  const rows = (placed: ReturnType<typeof arrange>): JSX.Element => (
+    <ul class="flex flex-col divide-y divide-line border border-line-strong">
+      {/* Keyed by id: every poll hands back new cards. */}
+      <For each={placed} keyed={({ subagent }) => subagent.id}>
+        {(row) => (
+          <li>
+            <SubagentCard
+              subagent={row().subagent}
+              parent={parentName(row().subagent)}
+              level={row().level}
+              onOpen={() => vp().selectAgent(row().subagent.id)}
+              onStop={() => void stop(row().subagent)}
+            />
+          </li>
         )}
-      >
-        <For each={HEADINGS}>
-          {(heading, i) => (
-            <Text
-              variant="plate"
-              tone="dim"
-              class={i() === HEADINGS.length - 1 ? "text-right" : undefined}
-            >
-              {heading}
-            </Text>
-          )}
-        </For>
-      </div>
-      <ul class="flex flex-col divide-y divide-line">
-        <For each={arrange(subagents)}>
-          {({ subagent, level }) => (
-            <li>
-              <SubagentCard
-                subagent={subagent}
-                level={level}
-                onOpen={() => setOpenId(subagent.id)}
-                onStop={() => void stop(subagent)}
-                onOpenThread={() => void openThread(subagent)}
-              />
-            </li>
-          )}
-        </For>
-      </ul>
-    </div>
+      </For>
+    </ul>
   );
 
   return (
-    // The list scrolls inside; a sub-agent's view pins its header and scrolls only
-    // its transcript.
-    <SurfaceBody scroll={false}>
-      {/* Unkeyed on purpose: every poll hands back new card objects, and a keyed `Show`
-          would remount the transcript and lose its scroll position each time. A card
-          closed out while open resolves to nothing and drops back to the list. */}
-      <Show when={open()}>
-        {(subagent) => (
-          <SubagentDetail
-            subagent={subagent()}
-            onBack={() => setOpenId(null)}
-            onSettled={props.onSettled}
-          />
-        )}
-      </Show>
-
-      {/* No title or count here: the pane's frame carries both. */}
-      <Show when={!open()}>
-        <div class="flex min-h-0 flex-col gap-2 overflow-y-auto">
+    <Show
+      when={open()}
+      fallback={
+        <SurfaceBody>
           <Show
-            when={showing().length > 0 || finished().length > 0}
+            when={vp().subagents().length > 0}
             fallback={
               <EmptyState
+                icon="agents"
                 message="No sub-agents yet"
-                hint={`When ${props.speaker} delegates, each automaton it launches appears here by callsign and class.`}
+                hint={`When ${vp().speaker()} hands work to other agents, each one appears here.`}
               />
             }
           >
-            <Show when={showing().length > 0}>{roster(showing())}</Show>
+            {/* While the thread's own turn runs, the composer's Stop ends its agents too. */}
+            <Show when={live() > 1 && !vp().sending()}>
+              <div class="flex justify-end">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  leading="stop"
+                  onClick={() => void stopAll()}
+                >
+                  Stop all
+                </Button>
+              </div>
+            </Show>
+            <Show when={showing().length > 0}>{rows(showing())}</Show>
+            <Show when={finished().length > 0}>
+              <Disclosure
+                label={`Finished (${finished().length})`}
+                defaultOpen={showing().length === 0}
+              >
+                <div class="pt-1">{rows(finished())}</div>
+              </Disclosure>
+            </Show>
           </Show>
-
-          <Show when={finished().length > 0}>
-            <Disclosure label={`Finished (${finished().length})`}>
-              <div class="pt-1">{roster(finished())}</div>
-            </Disclosure>
-          </Show>
-        </div>
+        </SurfaceBody>
+      }
+    >
+      {/* Keyed by id, not by card: a poll must not remount the transcript, and another
+          agent's must not inherit this one's. */}
+      <Show when={open()?.id} keyed>
+        {(id) => {
+          const agent = createMemo<Subagent | undefined>(
+            (prev) =>
+              vp()
+                .subagents()
+                .find((each) => each.id === id) ?? prev,
+          );
+          return (
+            <Show when={agent()}>
+              {(shown) => (
+                <SubagentDetail
+                  agent={shown()}
+                  roster={roster().map((row) => row.subagent)}
+                  parent={parentName(shown())}
+                  onScreen={vp().isOpen("agents")}
+                  fontStep={vp().state().fontStep}
+                  softWrap={vp().state().softWrap}
+                  onSelect={vp().selectAgent}
+                  onStop={() => void stop(shown())}
+                  onOpenThread={() => void openThread(shown())}
+                  onChanged={vp().refetchSubagents}
+                />
+              )}
+            </Show>
+          );
+        }}
       </Show>
-    </SurfaceBody>
+    </Show>
   );
 }

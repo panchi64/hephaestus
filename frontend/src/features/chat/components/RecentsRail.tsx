@@ -49,6 +49,7 @@ import {
   retitleConversation,
 } from "../conversationActions";
 import { refreshUploads } from "~/features/uploads/data";
+import { railActivity } from "../runState";
 import { createRenameConversation } from "./RenameConversationModal";
 import { directoryLabel, useAddDirectory } from "../addDirectory";
 import { usePoll } from "~/lib/usePoll";
@@ -167,7 +168,9 @@ export function RecentsRail(props: {
   // requests, and the poll stops on its own once the last edge clears. Read off
   // `rows`, so the echo above opens the gate too: that is what lets the poll
   // correct and then clear the row it lit optimistically.
-  const anyActive = createMemo(() => rows()?.some((s) => s.activity) ?? false);
+  const anyActive = createMemo(
+    () => rows()?.some((s) => railActivity(s).activity) ?? false,
+  );
   // Nobody is looking at a hidden tab's rail, so it asks nothing; coming back to the
   // tab reads once straight away rather than waiting out the interval.
   usePoll(refreshSessions, ACTIVITY_POLL_MS, {

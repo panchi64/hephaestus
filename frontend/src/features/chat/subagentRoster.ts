@@ -1,5 +1,7 @@
 import type { TextTone } from "~/ui";
 import type { Subagent } from "./data";
+import { markdownPreview } from "./markdownPreview";
+import { taskLabel } from "./taskItems";
 
 /** A sub-agent's status as the operator needs it told: a blocked one says who it waits
  *  on, since only the first two of these are theirs to act on. */
@@ -67,6 +69,17 @@ export function byUrgency(a: Subagent, b: Subagent): number {
   return rank !== 0 ? rank : b.startedAt.localeCompare(a.startedAt);
 }
 
+/** Those the chat asks for, longest running first. `shownId` is the agent whose own view
+ *  is on screen: that view draws its ask, and an ask's keys must be bound once. */
+export function chatAsks(
+  cards: Subagent[],
+  shownId: string | null,
+): Subagent[] {
+  return cards
+    .filter((card) => asksOperator(card) && card.id !== shownId)
+    .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+}
+
 export interface Placed {
   subagent: Subagent;
   level: number;
@@ -130,6 +143,20 @@ export function latestLine(
   return subagent.status === "running" || subagent.status === "blocked"
     ? "working…"
     : "reported nothing";
+}
+
+/** What it is on right now, for the row that launched it: its running task or latest words
+ *  while it works, the first line of what it handed back after, and its task until either. */
+export function nowLine(
+  who: Pick<Subagent, "status" | "summary" | "error" | "task" | "tasks">,
+): string {
+  if (who.status === "failed" && who.error) return who.error;
+  const running =
+    who.status === "running"
+      ? who.tasks.find((task) => task.status === "in_progress")
+      : undefined;
+  if (running) return taskLabel(running);
+  return (who.summary && markdownPreview(who.summary)) || who.task;
 }
 
 export interface RosterCounts {

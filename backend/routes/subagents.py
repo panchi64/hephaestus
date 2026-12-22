@@ -117,9 +117,10 @@ class Subagent(BaseModel):
 
 class SubagentList(BaseModel):
     subagents: list[Subagent]
-    #: The viewed thread's own run, if any: a report wakes the thread with no event a client
-    #: that isn't already streaming would hear.
-    active_run_id: str | None = None
+    #: The viewed thread's newest run, live or ended: a report wakes the thread with no event
+    #: a client that isn't already streaming would hear, and a short turn can come and go
+    #: between two reads.
+    latest_run_id: str | None = None
 
 
 def _card(view: SubagentView, tasks: list[TaskOut], opened: bool) -> Subagent:
@@ -176,13 +177,13 @@ async def list_subagents(conversation_id: str, request: Request) -> SubagentList
     tasks = await asyncio.gather(*(_tasks_of(request, view) for view in views))
     store = deps.store(request)
     hidden = await asyncio.gather(*(store.is_hidden(view.conversation_id) for view in views))
-    run = deps.registry(request).active_run_for(conversation_id, OPERATOR_ID)
+    run = deps.registry(request).latest_run_for(conversation_id, OPERATOR_ID)
     return SubagentList(
         subagents=[
             _card(view, rows, not is_hidden)
             for view, rows, is_hidden in zip(views, tasks, hidden, strict=True)
         ],
-        active_run_id=run.id if run is not None else None,
+        latest_run_id=run.id if run is not None else None,
     )
 
 

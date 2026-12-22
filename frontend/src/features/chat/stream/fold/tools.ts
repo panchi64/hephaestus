@@ -159,6 +159,7 @@ export function foldTools(ev: RunEvent, c: FoldContext): boolean {
           t.result = stringifyResult(ev.result);
           t.resultParts = toContentParts(ev.result_parts);
           t.diff = ev.diff ?? undefined;
+          t.agent = ev.agent ?? undefined;
           t.outcome = describeToolResult(ev.name, ev.result);
           t.progress = undefined; // the run is over — drop the spin-up note
           t.images = toolImages(ev.images);

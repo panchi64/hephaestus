@@ -26,64 +26,17 @@ import { InboxDock, type InboxActions } from "./InboxDock";
 import { QuestionPanel } from "./QuestionPanel";
 
 /**
- * **Where a parked run asks.** The composer's own slot, taken over by a frosted panel
- * for exactly as long as the run is waiting on the operator.
+ * Where a parked run asks. For the thread's own run it takes the composer's slot, since a
+ * parked run can't act on a message; a sub-agent's ask (`who`) sits above it.
  *
- * It replaces the composer rather than floating above it, and that is the whole design.
- * A parked run cannot act on a message; leaving the input there offers the operator a
- * gesture that would be silently swallowed, next to the one that would actually move
- * things on. Docked, the question also cannot scroll out of reach the way an inline card
- * could — the operator's attention and the run's next step are in the same place.
+ * - Everything the park holds submits together: the run resumes once, on one body. Its
+ *   questions are paged one at a time, with the approvals as the last page.
+ * - What is typed lives on the controller (`ParkDraft`), because a park can re-derive and
+ *   remount this with answers half written.
+ * - Stop is always offered: a question has no "deny" to leave through.
  *
- * **Everything the park holds submits together**, whichever kinds it holds: the run
- * resumes on one body covering every deferred call, so a second submission would arrive
- * at a run that had already gone on. Hence one button here rather than one per panel.
- *
- * **One question at a time.** The park's questions are flattened across its calls and
- * walked a page at a time (`parkPages.ts`), with the approvals — already one batched
- * decision — as the last page. Stacked, a park of six questions was a wall of radio
- * buttons standing in front of a transcript the dock had already taken the composer
- * from, with nothing to say how much of it was left. Pagination is presentation only:
- * the submission is still one body, because the run still resumes once.
- *
- * **Nothing typed here is held by this component.** The draft lives on the controller
- * (`ParkDraft`), because the dock is mounted by a `Show` over the park and a park can
- * momentarily re-derive — a steering message arriving mid-park used to unmount this with
- * the operator's half-written answers inside it.
- *
- * **A submitted plan is decided here too.** It used to be handed to the Plan panel, on
- * the reasoning that a document is answered where it is read — but that put the one
- * decision the operator most has to think about in the one place no other decision lives,
- * left hosts without a panel unable to answer at all, and split a single park across two
- * surfaces. The panel still holds the plan; the dock still holds the answer, with a
- * button pointing at the panel for the reading.
- *
- * **STOP is not optional.** Taking over the composer takes away the only interrupt the
- * operator had, and a question — unlike an approval — has no "deny" to escape through.
- * Without it, a park the operator does not want to answer would be a trap.
- *
- * ── The glass, and three ways to lose it silently ──
- * The surface is plain `heph-glass` on the wrapper, and it frosts the transcript
- * scrolling behind it. All three failures below render a slightly lighter panel rather
- * than an error, which is why they are written down; `FramedOverlay` carries the long
- * version of the same warnings.
- *   1. Nothing opaque may paint between the panel and the transcript — the composer's
- *      dock background is on the composer's branch only, not around this one.
- *   2. `backdrop-filter` only blurs within its backdrop root, and `opacity < 1` on ANY
- *      ancestor creates one. Nothing between here and the viewport may fade.
- *   3. Nothing inside adds a fill of its own beyond the action tier's: a further
- *      `bg-*` stacks another surface over the frosted one.
- *
- * ── The action tier ──
- * The dock is an `ActionFrame` (design §10.18): a solid band naming
- * the ask (amber for approvals and a plan, blue for a question), a tinted body, and one
- * footer per page. A question page's footer is `ChoiceList`'s own — the dock hands it
- * Stop and Back so the card never stacks a second footer under the first; the approvals
- * page carries the same cells and the settling submit — or, for a park holding one
- * call and nothing else, no submit at all: APPROVE and DENY settle on the click.
- * **No corner marks and no construction reveal:** the action tier's own band and tinted
- * edge say what kind of place this is, and a registration frame around a frame is two
- * frames.
+ * The frost is lost, silently, if anything opaque paints between this and the transcript,
+ * if any ancestor has `opacity < 1`, or if anything inside adds a `bg-*` of its own.
  */
 export function ParkDock(props: {
   park: Park;
@@ -104,6 +57,10 @@ export function ParkDock(props: {
    *  hosts that have no viewport — a compare pane — where the card simply does not offer
    *  the button. */
   onReadPlan?: () => void;
+  /** The sub-agent asking, when it isn't the thread's own. */
+  who?: string;
+  /** On to another ask waiting beside this one. */
+  next?: ActionButtonSpec;
 }): JSX.Element {
   const pages = createMemo(() => parkPages(props.park));
   /** Clamped on read: a park can gain or lose a call while the dock is up (a stale
@@ -204,9 +161,11 @@ export function ParkDock(props: {
   }
 
   /** The band's legend: what kind of ask this page is, in a few words. */
-  const title = (): string => {
+  const title = (): string => (props.who ? `${props.who} · ${ask()}` : ask());
+  const ask = (): string => {
     if (props.park.stale) return "Answered elsewhere";
-    if (page()?.kind === "question") return "Question · agent is waiting";
+    if (page()?.kind === "question")
+      return props.who ? "Question" : "Question · agent is waiting";
     const approvals = props.park.approvals;
     if (approvals.length === 1)
       return approvals[0].name === PLAN_SUBMIT_TOOL
@@ -220,7 +179,8 @@ export function ParkDock(props: {
   const secondary = (): ActionButtonSpec[] => [
     // The way out. See the note above — this is the operator's only interrupt
     // while the dock holds the composer's slot.
-    { label: "Stop", onClick: props.onStop },
+    { label: props.who ? "Stop agent" : "Stop", onClick: props.onStop },
+    ...(props.next ? [props.next] : []),
     ...(index() > 0
       ? [{ label: "Back", onClick: () => props.onDraft({ page: index() - 1 }) }]
       : []),

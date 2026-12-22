@@ -14,7 +14,7 @@
  * the drive at call time rather than holding its handle.
  */
 
-import { createEffect, createSignal, onFlush } from "solid-js";
+import { createEffect, createSignal, onFlush, untrack } from "solid-js";
 import { toSpan } from "~/features/observability/data";
 import { recordLiveSpan } from "~/features/observability/live";
 import { liveRunIdOf } from "./liveRun";
@@ -488,6 +488,14 @@ export function createChatStream(
     options.onTurnComplete?.();
   }
 
+  /** Take in a turn that ran on this thread without this client hearing of it: seat what
+   *  it left, and attach to it if it is still going. */
+  async function catchUp(): Promise<void> {
+    if (untrack(sending)) return;
+    await resume.reconcileStaleDecision();
+    options.onTurnComplete?.();
+  }
+
   /** Tell the backend to stop the run (it survives a dropped SSE), then abort the local
    *  stream and clear streaming state. Safe with no active run. */
   async function cancel(): Promise<void> {
@@ -620,6 +628,7 @@ export function createChatStream(
     /** Hand back text from a refused send made outside the composer. */
     stashDraft: steering.stash,
     reattachRun: drive.reattachRun,
+    catchUp,
     resolvePark: approvals.resolvePark,
     /** Unsubmitted dock input, held here because a re-derived park unmounts the dock. */
     parkDraft: approvals.parkDraft,

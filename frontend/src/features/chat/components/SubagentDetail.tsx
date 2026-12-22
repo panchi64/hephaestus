@@ -1,127 +1,297 @@
-import { Show } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Button, Row, StatusFlag, Text } from "~/ui";
+import { Button, Composer, cx, MetClock, Tabs, Text, type TabItem } from "~/ui";
 import { AllowHostContext, type AllowHost } from "../allowHostContext";
+import {
+  isLive,
+  modelText,
+  subagentName,
+  subagentShortName,
+  type Subagent,
+} from "../data";
 import { allowDomain } from "../data/egress";
-import type { Subagent, SubagentStatus } from "../data";
 import { createStickToBottom } from "../stickToBottom";
-import { SubagentApproval } from "./SubagentApproval";
-import { SubagentDesignation } from "./SubagentDesignation";
+import { asksOperator, fullness, stateSpec } from "../subagentRoster";
+import { useSubagentTranscript } from "../subagentTranscript";
+import { taskSummary } from "../taskItems";
+import { AgentAsk } from "./AgentAskDock";
+import { InboxRows } from "./InboxRows";
+import { SubagentChanges, SubagentReports } from "./SubagentSections";
 import { SubagentTranscript } from "./SubagentTranscript";
+import { TaskRows } from "./TaskRows";
 
-/** The same reading as the card's, in the flag's vocabulary. `blocked` is the only one
- *  that is a request rather than a report, so it is the only one that warns. */
-const FLAG: Record<SubagentStatus, "nominal" | "warn" | "alert" | "idle"> = {
-  running: "nominal",
-  queued: "idle",
-  blocked: "warn",
-  done: "nominal",
-  failed: "alert",
-  cancelled: "idle",
-  stopped: "idle",
-};
-
-const LABEL: Record<SubagentStatus, string> = {
-  running: "Working",
-  queued: "Queued",
-  blocked: "Waiting for you",
-  done: "Done",
-  failed: "Failed",
-  cancelled: "Stopped",
-  stopped: "Stopped early",
-};
+type Section = "transcript" | "brief" | "tasks" | "report" | "changes";
 
 /**
- * One sub-agent, filling the panel: its brief, its approval if it is stuck on one, and
- * its transcript.
+ * One sub-agent: what it was asked, what it is doing, what came of it, and a line to it.
  *
- * It takes the whole pane instead of unfolding under its card: a live transcript grows
- * as it streams and would slide the next row out from under the cursor.
+ * What it asks of the operator and the message box stay at the foot whichever section is
+ * open, so answering never means finding the right one first.
  */
 export function SubagentDetail(props: {
-  subagent: Subagent;
-  /** Back to the list of sub-agents. */
-  onBack: () => void;
-  /** Re-read the cards — after a decision the operator just gave this one. */
-  onSettled?: () => void;
+  agent: Subagent;
+  /** Every sub-agent of the thread, for going from one to the next. */
+  roster: Subagent[];
+  /** What the agent that launched it is called. */
+  parent: string;
+  /** Whether this view is showing. Its ask is drawn over the chat's composer otherwise,
+   *  and in one place at a time, since its keys would bind twice. */
+  onScreen: boolean;
+  fontStep: number;
+  softWrap: boolean;
+  onSelect: (id: string | null) => void;
+  onStop: () => void;
+  onOpenThread: () => void;
+  onChanged: () => void;
+}): JSX.Element {
+  const agent = () => props.agent;
+  const transcript = useSubagentTranscript(agent, () => props.onChanged());
+  const { stream } = transcript;
+  const state = () => stateSpec(agent(), props.parent);
+  const [section, setSection] = createSignal<Section>("transcript");
+
+  const sections = createMemo<TabItem[]>(() => {
+    const { tasks, summary, findings, earlierReports, branch, endedAt } =
+      agent();
+    const { done, total } = taskSummary(tasks);
+    return [
+      { value: "transcript", label: "Transcript" },
+      { value: "brief", label: "Brief" },
+      ...(total > 0
+        ? [{ value: "tasks", label: `Tasks ${done}/${total}` }]
+        : []),
+      ...((endedAt && summary) || findings || earlierReports.length > 0
+        ? [{ value: "report", label: "Report" }]
+        : []),
+      ...(branch ? [{ value: "changes", label: "Changes" }] : []),
+    ];
+  });
+  const shown = (): Section =>
+    sections().some((item) => item.value === section())
+      ? section()
+      : "transcript";
+
+  const facts = () =>
+    [
+      agent().agentClass,
+      agent().name,
+      modelText(agent()),
+      fullness(agent()) !== null && `context ${fullness(agent())}%`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+
+  const allowHost: AllowHost = async (host) => {
+    await allowDomain(agent().conversationId, host);
+  };
+
+  const send = async (text: string): Promise<boolean> => {
+    setSection("transcript");
+    const accepted = stream.send(text, []);
+    // A message starts a finished agent again, and the roster stops asking once none is
+    // live.
+    setTimeout(() => props.onChanged(), 500);
+    return accepted;
+  };
+
+  return (
+    <div class="flex h-full min-h-0 flex-col">
+      <nav
+        aria-label="Sub-agents"
+        class="scrollbar-thin flex shrink-0 items-center gap-1 overflow-x-auto px-2 pt-1"
+      >
+        <Button
+          variant="ghost"
+          size="sm"
+          leading="chevron-left"
+          onClick={() => props.onSelect(null)}
+        >
+          All
+        </Button>
+        <For each={props.roster} keyed={(each) => each.id}>
+          {(each) => (
+            <button
+              type="button"
+              title={subagentName(each())}
+              aria-label={`${subagentName(each())}, ${stateSpec(each(), props.parent).word}`}
+              aria-current={each().id === agent().id ? "true" : undefined}
+              onClick={() => props.onSelect(each().id)}
+              class={cx(
+                "flex shrink-0 items-center gap-1.5 px-2 py-1 font-mono text-micro",
+                each().id === agent().id
+                  ? "heph-selected-edge-b bg-raised text-bright"
+                  : "text-dim hover:bg-raised hover:text-text",
+              )}
+            >
+              <span
+                aria-hidden="true"
+                class={cx("size-2 shrink-0", stateSpec(each()).glyph)}
+              />
+              {subagentShortName(each())}
+            </button>
+          )}
+        </For>
+      </nav>
+
+      <header class="flex shrink-0 flex-col gap-0.5 px-3 pt-2 pb-1">
+        <div class="flex items-center gap-2">
+          <Text variant="body" tone="bright" class="min-w-0 truncate">
+            {subagentName(agent())}
+          </Text>
+          <span class="ml-auto flex shrink-0 items-center gap-1">
+            <Show when={isLive(agent())}>
+              <Button
+                variant="ghost"
+                size="sm"
+                leading="stop"
+                onClick={() => props.onStop()}
+              >
+                Stop
+              </Button>
+            </Show>
+            <Button
+              variant="ghost"
+              size="sm"
+              leading="chat"
+              onClick={() => props.onOpenThread()}
+            >
+              {agent().opened ? "Go to thread" : "Open as thread"}
+            </Button>
+          </span>
+        </div>
+        <div class="flex items-baseline gap-2">
+          <Text variant="micro" tone={state().tone}>
+            {state().word}
+          </Text>
+          <MetClock
+            startedAt={agent().startedAt}
+            endedAt={agent().endedAt}
+            variant="micro"
+            tone="dim"
+            prefix={false}
+          />
+        </div>
+        <Text variant="micro" tone="dim" class="truncate" title={facts()}>
+          {facts()}
+        </Text>
+      </header>
+
+      <Tabs
+        dense
+        aria-label={`About ${subagentName(agent())}`}
+        class="shrink-0 border-b border-line px-2 pb-1"
+        items={sections()}
+        value={shown()}
+        onChange={(value) => setSection(value as Section)}
+      />
+
+      <Show when={shown() === "brief"}>
+        <Scroll>
+          <Text variant="body" class="block break-words whitespace-pre-wrap">
+            {agent().task}
+          </Text>
+        </Scroll>
+      </Show>
+      <Show when={shown() === "tasks"}>
+        <Scroll>
+          <TaskRows items={() => agent().tasks} all />
+        </Scroll>
+      </Show>
+      <Show when={shown() === "report"}>
+        <Scroll>
+          <SubagentReports agent={agent()} />
+        </Scroll>
+      </Show>
+      <Show when={shown() === "changes"}>
+        <div class="min-h-0 flex-1">
+          <SubagentChanges
+            agent={agent()}
+            parent={props.parent}
+            fontStep={props.fontStep}
+            softWrap={props.softWrap}
+          />
+        </div>
+      </Show>
+      {/* Hidden rather than unmounted, so leaving it keeps its place and its stream. */}
+      <Transcript hidden={shown() !== "transcript"}>
+        {/* Its commands run in its own thread, so an allowed host applies to that one. */}
+        <AllowHostContext value={allowHost}>
+          <SubagentTranscript transcript={transcript} />
+        </AllowHostContext>
+        <InboxRows
+          inbox={stream.inbox()}
+          onEdit={(id, text) => void stream.editQueued(id, text)}
+          onWithdraw={(id) => void stream.withdrawQueued(id)}
+          onHold={(id, held) => void stream.holdQueued(id, held)}
+        />
+      </Transcript>
+
+      <div class="shrink-0 border-t border-line">
+        <Show when={props.onScreen && asksOperator(agent())}>
+          <AgentAsk
+            agent={agent()}
+            stream={stream}
+            onSettled={() => props.onChanged()}
+          />
+        </Show>
+        <div class="px-3 pt-2 pb-1">
+          <Composer
+            bare
+            label={`Message ${subagentName(agent())}`}
+            placeholder={`Message ${subagentShortName(agent())}…`}
+            storageKey={`agent:${agent().conversationId}`}
+            prefill={stream.undeliveredDraft()}
+            onPrefillConsumed={stream.clearUndeliveredDraft}
+            onSend={send}
+          />
+        </div>
+        <Text variant="micro" tone="dim" class="block px-3 pb-2">
+          {props.parent} hears only what {subagentShortName(agent())} reports.
+        </Text>
+      </div>
+    </div>
+  );
+}
+
+function Scroll(props: { children: JSX.Element }): JSX.Element {
+  return (
+    <div class="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-3 py-2">
+      {props.children}
+    </div>
+  );
+}
+
+/** The transcript's scroller: at the end until the operator scrolls up. */
+function Transcript(props: {
+  hidden: boolean;
+  children: JSX.Element;
 }): JSX.Element {
   const follow = createStickToBottom();
-  const allowHost: AllowHost = async (host) => {
-    await allowDomain(props.subagent.conversationId, host);
-  };
   return (
-    <div class="flex h-full min-h-0 flex-col gap-2">
-      <div class="flex shrink-0 flex-col gap-1">
-        <Row gap={2} align="center" wrap>
-          <Button
-            variant="ghost"
-            size="sm"
-            leading="chevron-left"
-            onClick={() => props.onBack()}
-          >
-            All agents
-          </Button>
-          <StatusFlag status={FLAG[props.subagent.status]} dot>
-            {LABEL[props.subagent.status]}
-          </StatusFlag>
-        </Row>
-        <Row gap={2} align="center" wrap>
-          <SubagentDesignation subagent={props.subagent} />
-          <Text variant="label" tone="bright">
-            {props.subagent.handle}
-          </Text>
-        </Row>
-        {/* The brief in full, the first thing to read when a sub-agent answered the wrong
-            question. Capped, so a long brief can't push the transcript out of the pane. */}
-        <div class="scrollbar-thin max-h-20 overflow-y-auto">
-          <Text variant="micro" tone="dim" class="block break-words">
-            {props.subagent.name} · {props.subagent.task}
-          </Text>
-        </div>
-      </div>
-
-      {/* Keyed by run: the panel's requests and picks belong to one run, so another
-          run gets a new panel and never the previous one's cards. */}
-      <Show
-        when={props.subagent.status === "blocked" && props.subagent.runId}
-        keyed
+    <div
+      class={cx(
+        "relative min-h-0 flex-1 flex-col",
+        props.hidden ? "hidden" : "flex",
+      )}
+    >
+      <div
+        ref={follow.ref}
+        onScroll={follow.onScroll}
+        class="scrollbar-thin min-h-0 min-w-0 flex-1 overflow-y-auto px-3 py-2"
       >
-        {(runId) => (
-          <div class="shrink-0">
-            <SubagentApproval
-              runId={runId}
-              subagent={props.subagent}
-              onSettled={() => props.onSettled?.()}
-            />
-          </div>
-        )}
-      </Show>
-
-      <div class="relative flex min-h-0 flex-1 flex-col">
-        <div
-          ref={follow.ref}
-          onScroll={follow.onScroll}
-          class="scrollbar-thin min-h-0 min-w-0 flex-1 overflow-y-auto"
-        >
-          <div ref={follow.contentRef}>
-            {/* Its commands run in its own thread, so an allowed host applies to that thread. */}
-            <AllowHostContext value={allowHost}>
-              <SubagentTranscript subagent={props.subagent} />
-            </AllowHostContext>
-          </div>
-        </div>
-        <Show when={!follow.pinned()}>
-          <Button
-            variant="default"
-            size="sm"
-            leading="chevron-down"
-            onClick={follow.jump}
-            class="absolute bottom-2 left-1/2 -translate-x-1/2 bg-surface"
-          >
-            Jump to latest
-          </Button>
-        </Show>
+        <div ref={follow.contentRef}>{props.children}</div>
       </div>
+      <Show when={!follow.pinned()}>
+        <Button
+          variant="default"
+          size="sm"
+          leading="chevron-down"
+          onClick={follow.jump}
+          class="absolute bottom-2 left-1/2 -translate-x-1/2 bg-surface"
+        >
+          Jump to latest
+        </Button>
+      </Show>
     </div>
   );
 }

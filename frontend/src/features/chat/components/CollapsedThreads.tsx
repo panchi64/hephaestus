@@ -2,7 +2,7 @@ import { For, createMemo } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { RailIconButton, Tooltip, type RailRowState } from "~/ui";
 import type { ChatSummary } from "../model";
-import { resolveRunState } from "../runState";
+import { railActivity, resolveRunState } from "../runState";
 import { ROW_STATE } from "./SessionRow";
 
 /** The most squares the strip draws; beyond it the list is a scroll away. */
@@ -20,7 +20,7 @@ export function CollapsedThreads(props: {
   onSearch: () => void;
 }): JSX.Element {
   const stateOf = (s: ChatSummary): RailRowState => {
-    const run = resolveRunState(s.activity, s.lastOutcome);
+    const run = resolveRunState(railActivity(s).activity, s.lastOutcome);
     return run ? ROW_STATE[run] : "idle";
   };
   const notable = createMemo(() =>
@@ -52,7 +52,11 @@ export function CollapsedThreads(props: {
               class="heph-rail-row"
               data-compact=""
               data-state={stateOf(s) === "idle" ? undefined : stateOf(s)}
-              data-tone={stateOf(s) === "waiting" ? s.awaitingKind : undefined}
+              data-tone={
+                stateOf(s) === "waiting"
+                  ? railActivity(s).awaitingKind
+                  : undefined
+              }
               data-selected={s.id === props.currentId ? "" : undefined}
               data-unread={props.unread(s.id) ? "" : undefined}
               onClick={() => props.onSelect(s.id)}

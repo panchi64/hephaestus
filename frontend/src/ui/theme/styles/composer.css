@@ -211,6 +211,10 @@
 .heph-status-recede {
   background: var(--surface-sunken);
 }
+/* Send stretches to the strip, so a strip holding nothing else still needs the row. */
+.heph-composer .heph-status-recede {
+  min-height: calc(var(--space-1) * 7);
+}
 .heph-status-recede .heph-status-cell {
   height: calc(var(--space-1) * 7);
   color: var(--text-dim);

@@ -93,5 +93,7 @@ export function toSummary(dto: ConversationSummaryDTO): ChatSummary {
     agentName: dto.agent_name ?? undefined,
     parentId: dto.parent_id ?? undefined,
     private: dto.private || undefined,
+    agentsWorking: dto.agents_working || undefined,
+    agentsWaiting: dto.agents_waiting || undefined,
   };
 }

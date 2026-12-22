@@ -373,6 +373,17 @@ describe("a blank passage does not segment the log", () => {
   });
 });
 
+test("a settled launch stays on screen in the log, since its row follows the agent", () => {
+  const launch = (id: string, agent?: string): AssistantBlock => ({
+    kind: "tool",
+    id,
+    tool: { id, name: "agents_spawn", args: "", status: "ok", agent },
+  });
+  expect(
+    rows([launch("a", "finder"), launch("refused"), text("t")], false),
+  ).toEqual(["a!", "refused"]);
+});
+
 describe("a lone run folds, but a View chip never does", () => {
   test("one settled call is a work log of its own", () => {
     // The floor is one: everything `isCollapsible` admits has already had its chance

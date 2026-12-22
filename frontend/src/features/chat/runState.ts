@@ -1,23 +1,28 @@
 /**
- * What state a thread's run is in, and how the interface says it — once, for every
- * surface that asks.
- *
- * **Why this is a module and not a table inside `SessionRow`.** Three surfaces report
- * the same fact: the rail's row marks its edge, the composer's header line names it, and
- * a cold thread's recap prints it in a cell. A table per surface is three tables that
- * agree until the day one of them gains a state, and the failure is silent — the rail
- * calls a run `BLOCKED` in amber while the room three inches away still calls it
- * finished. So the mapping is derived once and passed down, per the repo's own rule.
- *
- * **The frontend decides nothing here.** Both inputs are backend-derived — `activity`
- * from the live run registry, `lastOutcome` from the last terminal run in it — and this
- * file only chooses words and a tone for them. The one rule it does encode is the
- * *precedence* the contract states: while a run is live, that is the thread's state; the
- * outcome is what it falls back to at rest.
+ * What state a thread's run is in, and how the interface says it, once for the rail, the
+ * composer's line and the recap. The inputs are the backend's; this only orders them and
+ * chooses words and a tone.
  */
 
 import { ACTION_TONES, type ActionTone, type Status } from "~/ui";
-import type { ChatActivity, ChatOutcome } from "./model";
+import type { ChatActivity, ChatOutcome, ChatSummary } from "./model";
+
+/** What the rail marks a thread with: its own run, or its sub-agents, which go on after
+ *  that run has ended. One that needs the operator outranks everything but an ask of the
+ *  thread's own. */
+export function railActivity(
+  s: Pick<
+    ChatSummary,
+    "activity" | "awaitingKind" | "agentsWorking" | "agentsWaiting"
+  >,
+): Pick<ChatSummary, "activity" | "awaitingKind"> {
+  if (s.activity !== "awaiting_input" && s.agentsWaiting)
+    return { activity: "awaiting_input", awaitingKind: "approval" };
+  return {
+    activity: s.activity ?? (s.agentsWorking ? "running" : undefined),
+    awaitingKind: s.awaitingKind,
+  };
+}
 
 /** Either half of the pair, resolved to the one state a surface renders. */
 export type RunState = ChatActivity | ChatOutcome;

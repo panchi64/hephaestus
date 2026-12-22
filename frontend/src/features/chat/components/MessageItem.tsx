@@ -75,8 +75,6 @@ export interface MessageItemProps {
   /** This turn sits above the newest compaction divider: still shown, no longer replayed
    *  to the model. Derived by the transcript. */
   dimmed?: boolean;
-  /** For a sub-agent report or message: the callsign of the agent that sent it. */
-  subagentCallsign?: string;
   /** Whether the turn plays its arrival when it mounts. Read once. Default true. */
   arriving?: boolean;
 }
@@ -129,10 +127,7 @@ export function MessageItem(props: MessageItemProps): JSX.Element {
             <CompactionTurn message={props.message} />
           </Match>
           <Match when={props.message.role === "subagent"}>
-            <SubagentReport
-              message={props.message}
-              callsign={props.subagentCallsign}
-            />
+            <SubagentReport message={props.message} />
           </Match>
           <Match when={props.message.role === "notice"}>
             <EnvelopeRow

@@ -12,6 +12,8 @@ import {
   cx,
 } from "~/ui";
 import { compactCount, num } from "~/lib/format";
+import { useAgentDirectory } from "../agentDirectory";
+import { subagentName } from "../data";
 import { isLiveStatus, type ToolInvocation } from "../model";
 import { preparingPhrase, toolEntry } from "../toolPresentation";
 import { Branch } from "./Branch";
@@ -84,6 +86,8 @@ export function ToolCallCard(props: {
     () => props.tool.status === "error" && !!props.tool.platform,
   );
   const shown = createMemo(() => toolEntry(props.tool.name));
+  const directory = useAgentDirectory();
+  const agent = () => directory?.find(props.tool.agent);
   const preparing = (): boolean => props.tool.status === "preparing";
   const argsSize = (): string | undefined => {
     const n = props.tool.argsChars;
@@ -96,8 +100,10 @@ export function ToolCallCard(props: {
   // `Read agent.py` says what happened; "Checking how the run loop handles a cancel"
   // says what it was for, and reading a turn back is almost always the second
   // question. The argument is a keystroke away in the open card either way.
+  // A call about a sub-agent names it instead, as every other surface does.
   const detail = () =>
-    props.tool.narration ?? props.tool.detail ?? props.tool.args;
+    props.tool.narration ??
+    (agent() ? undefined : (props.tool.detail ?? props.tool.args));
   /* A sentence is the row's meaning rather than its metadata, so it takes the
      ordinary text tone where an argument fragment stays dim. Same slot, same size,
      same voice — the column still parses as one sequence, which is the whole reason
@@ -172,6 +178,18 @@ export function ToolCallCard(props: {
                 {preparing() ? "Preparing" : "Running"}
               </span>
             </Show>
+            <Show when={agent()}>
+              {(who) => (
+                <button
+                  type="button"
+                  aria-label={`Open ${subagentName(who())}`}
+                  onClick={() => directory?.open(who())}
+                  class="text-dim hover:text-bright"
+                >
+                  <Icon name="agents" size={12} />
+                </button>
+              )}
+            </Show>
             <button
               type="button"
               aria-label="Copy tool result"
@@ -189,6 +207,16 @@ export function ToolCallCard(props: {
           </>
         }
       >
+        <Show when={agent()}>
+          {(who) => (
+            <>
+              <Sep />
+              <Text variant="micro" tone="bright" class="min-w-0 truncate">
+                {subagentName(who())}
+              </Text>
+            </>
+          )}
+        </Show>
         <Show when={preparing() && argsSize()}>
           {(size) => (
             <>

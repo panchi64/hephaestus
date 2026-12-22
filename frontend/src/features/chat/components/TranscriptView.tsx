@@ -182,17 +182,6 @@ export function TranscriptView(props: TranscriptViewProps): JSX.Element {
                             props.stream.messages.length - ARRIVING_TAIL
                           }
                           dimmed={index() < foldedThrough()}
-                          subagentCallsign={
-                            message.role === "subagent"
-                              ? props.viewport
-                                  .subagents()
-                                  .find(
-                                    (s) =>
-                                      s.handle ===
-                                      (message.author ?? message.reporter),
-                                  )?.callsign
-                              : undefined
-                          }
                           onResolveHostCommands={
                             props.stream.resolveHostCommands
                           }

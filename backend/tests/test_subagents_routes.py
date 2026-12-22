@@ -77,7 +77,7 @@ async def test_a_thread_with_no_subagents_answers_with_an_empty_list(
         # Not a 404. The panel asks this for every thread the operator opens, and an
         # error for the ordinary case is an error the client has to learn to ignore.
         assert got.status_code == 200
-        assert json_body(got) == {"subagents": [], "active_run_id": None}
+        assert json_body(got) == {"subagents": [], "latest_run_id": None}
 
 
 async def test_each_card_carries_the_ids_its_other_links_need(monkeypatch: pytest.MonkeyPatch):

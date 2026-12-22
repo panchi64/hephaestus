@@ -212,7 +212,7 @@ function FileRow(props: {
  *  the row's risk differs from the one above it — so the bands are exactly the
  *  server's runs, and a list that arrives in some other order would render as
  *  that order with more headings, never as a re-sort. */
-function FileList(props: {
+export function FileList(props: {
   files: FileChange[];
   patch: string;
   fontStep?: number;

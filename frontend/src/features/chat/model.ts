@@ -137,6 +137,8 @@ export interface ToolInvocation {
   denied?: boolean;
   /** With `denied`: the operator sent it back for a revised attempt. */
   revised?: boolean;
+  /** The handle of the sub-agent a delegation call was about, once it has returned. */
+  agent?: string;
   /** How long the call took: `tool.progress` elapsed seconds while out, then the result's
    *  own measurement. Never a client stopwatch, which would time the stream. */
   elapsedMs?: number;
@@ -649,6 +651,10 @@ export interface ChatSummary {
   parentId?: string;
   /** Filed in the PIN-locked Private area. */
   private?: boolean;
+  /** Its live sub-agents: those at work, and those waiting on the operator. They go on
+   *  after the thread's own turn ends, so `activity` says nothing of them. */
+  agentsWorking?: number;
+  agentsWaiting?: number;
 }
 
 /** How far the model may go in a thread (the backend's `services/permissions`

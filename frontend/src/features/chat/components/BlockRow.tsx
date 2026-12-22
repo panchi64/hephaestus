@@ -1,4 +1,4 @@
-import { Match, Switch } from "solid-js";
+import { Match, Show, Switch } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import type {
   ApprovalDecision,
@@ -11,13 +11,15 @@ import type {
   ViewLiveBlock,
   ViewVersionBlock,
 } from "../model";
-import type { BlockGroup } from "../blocks";
+import { useAgentDirectory } from "../agentDirectory";
+import { isLaunch, type BlockGroup } from "../blocks";
 import {
   LIVE_KEY,
   snapshotKey,
   versionIcon,
   type ViewItem,
 } from "../viewport/viewItems";
+import { AgentLaunchRow } from "./AgentLaunchRow";
 import { AnswerText } from "./AnswerText";
 import { Branch, type BranchEdge } from "./Branch";
 import { ContextInjectionCard } from "./ContextInjectionCard";
@@ -127,6 +129,7 @@ export function BlockRow(
   } & RowHandlers,
 ): JSX.Element {
   const g = () => props.group;
+  const directory = useAgentDirectory();
   return (
     <Switch>
       <Match when={g().kind === "text"}>
@@ -216,10 +219,22 @@ export function BlockRow(
           trace={props.trace}
           lit={props.active}
         >
-          <ToolCallCard
-            tool={(g().blocks[0] as ToolBlock).tool}
-            open={props.forceOpen}
-          />
+          <Show
+            when={isLaunch((g().blocks[0] as ToolBlock).tool) && directory}
+            fallback={
+              <ToolCallCard
+                tool={(g().blocks[0] as ToolBlock).tool}
+                open={props.forceOpen}
+              />
+            }
+          >
+            {(agents) => (
+              <AgentLaunchRow
+                tool={(g().blocks[0] as ToolBlock).tool}
+                directory={agents()}
+              />
+            )}
+          </Show>
         </Branch>
       </Match>
       <Match when={g().kind === "context"}>
