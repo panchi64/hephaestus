@@ -21,6 +21,8 @@ from datetime import datetime
 
 import numpy as np
 
+from core.settings_sections import SettingsSection
+
 
 @dataclass(frozen=True)
 class SourceStatus:
@@ -30,10 +32,20 @@ class SourceStatus:
     kind: str  # "surface" | "folder"
     label: str
     doc_count: int
-    status: str  # indexed | indexing | stale | error
+    status: str  # indexed | empty | indexing | stale | error
     last_indexed_at: datetime | None
     error_hint: str | None = None
+    #: The app route that manages the source, when it has one.
     href: str | None = None
+    #: The settings section that manages it, when that is where it lives.
+    settings_section: SettingsSection | None = None
+    #: Filled by the index from :attr:`SourceAdapter.reindexable`.
+    reindexable: bool = False
+
+
+def resting_status(doc_count: int) -> str:
+    """The status of a source with no work in flight and no fault."""
+    return "indexed" if doc_count else "empty"
 
 
 @dataclass(frozen=True)
@@ -81,6 +93,11 @@ class SourceAdapter(ABC):
 
     source_kind: str
 
+    @property
+    def reindexable(self) -> bool:
+        """Whether ``reindex`` does anything for this source."""
+        return type(self).reindex is not SourceAdapter.reindex
+
     @abstractmethod
     async def retrieve(
         self,
@@ -103,9 +120,12 @@ class SourceAdapter(ABC):
         marks those it returns ``private``."""
 
     @abstractmethod
-    async def status(self, owner_id: str) -> SourceStatus | list[SourceStatus]:
+    async def status(
+        self, owner_id: str, *, include_private: bool = False
+    ) -> SourceStatus | list[SourceStatus]:
         """This source's row(s) for the ``/rag`` list — one status, or several for a
-        registry of instances (e.g. one folder adapter managing many folders)."""
+        registry of instances (e.g. one folder adapter managing many folders). The count
+        leaves private items out unless ``include_private``."""
 
     async def read(
         self, owner_id: str, ref: str, *, include_private: bool = False
@@ -121,8 +141,7 @@ class SourceAdapter(ABC):
         return set()
 
     async def reindex(self, owner_id: str, *, current_model: str | None = None) -> int:
-        """(Re-)embed this source's pending/stale chunks into ``current_model``'s
-        space. Default no-op for adapters whose store embeds on its own write path
-        (memory, conversations); chunked adapters override. Returns rows embedded."""
+        """(Re-)embed this source's pending/stale rows into ``current_model``'s space
+        and return how many. Left as a no-op by a source that holds no vectors."""
         del owner_id, current_model
         return 0

@@ -120,7 +120,7 @@ async def test_missing_path_marks_error_status(tmp_path: Path):
     statuses = await adapter.status(OWNER)
     row = next(s for s in statuses if s.source_id == source.id)
     assert row.status == "error"
-    assert row.error_hint == "PATH NOT FOUND"
+    assert row.error_hint == "Path not found"
 
 
 # --- index: fan-out + RRF across sources -----------------------------------

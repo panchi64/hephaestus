@@ -137,6 +137,15 @@ async def test_a_file_sent_only_in_private_chats_is_private(env: Env):
     assert await env.is_private(upload)
 
 
+async def test_source_counts_leave_private_files_out(env: Env):
+    _ = await env.upload(private=True)
+
+    [locked] = await env.index.list_sources(OWNER)
+    assert (locked.doc_count, locked.status) == (0, "empty")
+    [opened] = await env.index.list_sources(OWNER, include_private=True)
+    assert (opened.doc_count, opened.status) == (1, "indexed")
+
+
 async def test_sending_a_private_file_in_an_ordinary_chat_makes_it_ordinary(env: Env):
     upload = await env.upload(private=True)
     _ = await env.chat(upload, private=True)

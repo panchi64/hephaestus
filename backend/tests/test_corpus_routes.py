@@ -56,7 +56,7 @@ async def test_folder_lifecycle_and_sources_list():
             stats = json_body(await client.get("/corpus/stats"))
             assert stats["totalDocs"] == 1
             assert n(stats["totalCollections"]) >= 1
-            assert "embeddingModel" in stats and "storeSize" in stats
+            assert "embeddingModel" in stats and "dims" in stats
 
             # Reindex + rebuild are accepted (202).
             assert (await client.post(f"/corpus/sources/{source_id}/reindex")).status_code == 202
@@ -67,6 +67,32 @@ async def test_folder_lifecycle_and_sources_list():
             assert (await client.delete(f"/corpus/folders/{source_id}")).status_code == 204
             sources = json_list(await client.get("/corpus/sources"))
             assert source_id not in {s(obj(src)["id"]) for src in sources}
+
+
+async def test_sources_report_real_counts_and_where_each_is_managed():
+    async with client_app() as (client, app):
+        _ = await app_state(app).memory.remember("operator", "the boiler code is 4471")
+        _ = await app_state(app).conversations.create_conversation("operator")
+        rows = {
+            s(obj(row)["id"]): obj(row) for row in json_list(await client.get("/corpus/sources"))
+        }
+        stats = json_body(await client.get("/corpus/stats"))
+
+    memory, threads, uploads = (
+        rows[key] for key in ("surf-memory", "surf-conversations", "surf-uploads")
+    )
+    assert (memory["docCount"], memory["status"]) == (1, "indexed")
+    assert (memory["href"], memory["settingsSection"]) == (None, "memory")
+    assert (threads["label"], threads["docCount"]) == ("Threads", 1)
+    assert (threads["href"], threads["settingsSection"]) == ("/chat", None)
+    assert (uploads["docCount"], uploads["status"]) == (0, "empty")
+    assert (uploads["href"], uploads["settingsSection"]) == (None, None)
+    assert "storeSize" not in stats
+    assert {key for key, row in rows.items() if row["reindexable"]} == {
+        "surf-memory",
+        "surf-conversations",
+        "surf-uploads",
+    }
 
 
 async def test_blank_path_is_422_and_unknown_id_404():

@@ -9,7 +9,7 @@ seal text + vectors, so it can't run without the key), resuming on unlock.
 
 Crawl is conservative: only text-like extensions, skipping binaries and oversized
 files, so a stray archive never poisons the index. A missing path is recorded as an
-``error`` source with a terse hint ("PATH NOT FOUND") rather than failing the request.
+``error`` source with a short hint ("Path not found") rather than failing the request.
 
 A re-crawl **reconciles** rather than rebuilds: it indexes what it finds and prunes what
 it no longer finds, so a file deleted or edited on disk stops being retrievable. See
@@ -34,7 +34,7 @@ from core.vault import Vault
 from core.worker import WriteBehindWorker
 from models.corpus import CorpusSource
 from services.chunking import chunk_text
-from services.corpus.adapter import CorpusHit, SourceAdapter, SourceStatus
+from services.corpus.adapter import CorpusHit, SourceAdapter, SourceStatus, resting_status
 from services.corpus.chunk_store import CorpusChunkStore, content_hash
 from services.sealing import open_sealed
 
@@ -221,7 +221,9 @@ class FolderAdapter(SourceAdapter):
         )
 
     @override
-    async def status(self, owner_id: str) -> list[SourceStatus]:
+    async def status(self, owner_id: str, *, include_private: bool = False) -> list[SourceStatus]:
+        del include_private  # folders hold nothing private
+
         def work(session: Session) -> list[CorpusSource]:
             return list(
                 session.exec(select(CorpusSource).where(CorpusSource.owner_id == owner_id)).all()
@@ -230,15 +232,15 @@ class FolderAdapter(SourceAdapter):
         sources = await in_session(self._engine, work)
         statuses: list[SourceStatus] = []
         for source in sources:
+            # Files, not chunks, so the count means the same across every source.
+            count = await self._chunks.count_items(owner_id, self.source_kind, source.id)
             statuses.append(
                 SourceStatus(
                     source_id=source.id,
                     kind="folder",
                     label=self._path_of(source),
-                    # Item (file) count, not chunk count, so the /rag "DOCS" column means
-                    # the same thing across every source.
-                    doc_count=await self._chunks.count_items(owner_id, self.source_kind, source.id),
-                    status=source.status,
+                    doc_count=count,
+                    status=resting_status(count) if source.status == "indexed" else source.status,
                     last_indexed_at=source.last_indexed_at,
                     error_hint=source.error_hint,
                 )
@@ -273,7 +275,7 @@ class FolderAdapter(SourceAdapter):
 
         path = self._path_of(source)
         if not os.path.isdir(path):
-            await self._mark(job.source_id, status="error", error_hint="PATH NOT FOUND")
+            await self._mark(job.source_id, status="error", error_hint="Path not found")
             return
         root = os.path.realpath(path)
 

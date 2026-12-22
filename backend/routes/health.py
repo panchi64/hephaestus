@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 from core.config import get_settings
 from core.health import HealthStatus
+from core.settings_sections import SettingsSection
 from models.registry import ModelEndpoint
 from routes import deps
 from routes.deps import OPERATOR_ID
@@ -57,8 +58,7 @@ def _endpoint_health(endpoint: ModelEndpoint) -> ServiceHealth:
         label=endpoint.name.upper(),
         status=status,
         detail=detail,
-        remediation_href=None if status == "nominal" else "/models",
-        remediation_label=None if status == "nominal" else "CONFIGURE",
+        remediation_section=None if status == "nominal" else SettingsSection.MODELS,
         checked_at=endpoint.last_checked_at,
     )
 

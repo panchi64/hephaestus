@@ -32,6 +32,7 @@ from sqlmodel import Session, col, delete, select, update
 from core.db import in_session
 from core.vault import Vault
 from models.corpus import CorpusChunk
+from models.upload import select_private_ids
 from services.chunking import Chunk
 from services.corpus.adapter import CorpusHit
 from services.embeddings import Embedder, decode_vector, embed_and_seal_rows
@@ -414,15 +415,18 @@ class CorpusChunkStore:
 
         return await in_session(self._engine, work)
 
-    async def count_all(self, owner_id: str) -> int:
+    async def count_all(self, owner_id: str, *, include_private: bool = False) -> int:
         """Total chunks across every chunked source (the corpus-stats readout)."""
 
         def work(session: Session) -> int:
-            return session.exec(
+            query = (
                 select(func.count())
                 .select_from(CorpusChunk)
                 .where(CorpusChunk.owner_id == owner_id)
-            ).one()
+            )
+            if not include_private:
+                query = query.where(col(CorpusChunk.source_id).not_in(select_private_ids(owner_id)))
+            return session.exec(query).one()
 
         return await in_session(self._engine, work)
 

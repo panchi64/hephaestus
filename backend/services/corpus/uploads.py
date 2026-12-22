@@ -23,14 +23,15 @@ from datetime import datetime
 from typing import override
 
 import numpy as np
-from sqlalchemy import Engine
-from sqlmodel import Session
+from sqlalchemy import Engine, func
+from sqlmodel import Session, col, select
 
 from core.db import in_session
 from core.worker import WriteBehindWorker
+from models.corpus import CorpusChunk
 from models.upload import Upload, select_private_ids
 from services.chunking import chunk_text
-from services.corpus.adapter import CorpusHit, SourceAdapter, SourceStatus
+from services.corpus.adapter import CorpusHit, SourceAdapter, SourceStatus, resting_status
 from services.corpus.chunk_store import CorpusChunkStore
 
 
@@ -144,15 +145,23 @@ class UploadsAdapter(SourceAdapter):
         return await in_session(self._engine, work)
 
     @override
-    async def status(self, owner_id: str) -> SourceStatus:
+    async def status(self, owner_id: str, *, include_private: bool = False) -> SourceStatus:
+        def work(session: Session) -> int:
+            query = select(func.count(func.distinct(CorpusChunk.source_id))).where(
+                CorpusChunk.owner_id == owner_id, CorpusChunk.source_kind == self.source_kind
+            )
+            if not include_private:
+                query = query.where(col(CorpusChunk.source_id).not_in(select_private_ids(owner_id)))
+            return session.exec(query).one()
+
+        count = await in_session(self._engine, work)
         return SourceStatus(
             source_id=self.SOURCE_ID,
             kind="surface",
             label="Uploads",
-            doc_count=await self._chunks.count_items(owner_id, self.source_kind),
-            status="indexed",
+            doc_count=count,
+            status=resting_status(count),
             last_indexed_at=None,
-            href="/uploads",
         )
 
     @override

@@ -14,7 +14,7 @@ export interface ServiceHealth {
   /** The workspace cannot function without it — drives the overall status. */
   critical: boolean;
   /** The settings section that fixes it, when there is one. */
-  remediation?: { label: string; section: string };
+  remediationSection?: string;
   /** When an endpoint was last connection-tested. Capabilities are live reads. */
   checkedAt?: string;
 }

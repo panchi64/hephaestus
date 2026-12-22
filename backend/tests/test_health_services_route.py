@@ -61,11 +61,11 @@ async def test_endpoint_rows_follow_the_stored_connection_test(
     fresh = rows[f"endpoint:{untested.id}"]
     assert (fresh["kind"], fresh["label"], fresh["status"]) == ("endpoint", "FRESH", "off")
     assert fresh["checked_at"] is None
-    assert fresh["remediation_href"] == "/models"
+    assert fresh["remediation_section"] == "models"
     good = rows[f"endpoint:{ok.id}"]
     assert (good["status"], good["detail"]) == ("nominal", "m")
     assert good["checked_at"] is not None
-    assert good["remediation_href"] is None
+    assert good["remediation_section"] is None
     failed = rows[f"endpoint:{bad.id}"]
     assert failed["status"] == "alert"
     assert failed["detail"] == bad_detail

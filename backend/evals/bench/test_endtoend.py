@@ -274,7 +274,9 @@ async def test_conversation_end_to_end_benefit(
         retrieval_tool=CONVERSATION_RETRIEVAL_TOOL,
         model=chat_model,
         categories={"platform": platform_toolset()},
-        capabilities_on=ServiceContainer.of(platform_over(ConversationAdapter(search), embedder)),
+        capabilities_on=ServiceContainer.of(
+            platform_over(ConversationAdapter(search, store), embedder)
+        ),
         questions=corpus.questions,
     )
     _assert_agent_benefits(scores)

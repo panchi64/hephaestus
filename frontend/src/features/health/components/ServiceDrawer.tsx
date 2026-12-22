@@ -1,9 +1,11 @@
 import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Button, Drawer, Field, Stack, StatusFlag, Text } from "~/ui";
-import { timestamp } from "~/lib/format";
+import { dateTime } from "~/lib/format";
+import { sectionHeading } from "~/app/settings-dialog/sections";
 import { useSettingsRoute } from "~/app/settings-dialog/useSettingsRoute";
 import type { ServiceHealth } from "../model";
+import { openableSection } from "../remediation";
 import { healthFlag } from "./status";
 
 /** One service's backend-decided status, and where to fix it when there is a fix. */
@@ -12,6 +14,11 @@ export function ServiceDrawer(props: {
   onClose: () => void;
 }): JSX.Element {
   const settings = useSettingsRoute();
+  const fix = (section: string) => {
+    props.onClose();
+    if (settings.open()) settings.select(section);
+    else settings.show(section);
+  };
 
   return (
     <Drawer
@@ -27,24 +34,21 @@ export function ServiceDrawer(props: {
             </StatusFlag>
             <Text variant="body">{svc().detail}</Text>
             <Show when={svc().checkedAt}>
-              {(at) => <Field label="Last tested" value={timestamp(at())} />}
+              {(at) => <Field label="Last tested" value={dateTime(at())} />}
             </Show>
             <Show when={svc().critical}>
               <Text variant="caption" tone="dim">
-                The workspace cannot run a turn without this.
+                Talos can't answer without this.
               </Text>
             </Show>
-            <Show when={svc().remediation}>
-              {(fix) => (
+            <Show when={svc().remediationSection}>
+              {(id) => (
                 <Button
                   variant="default"
                   trailing="arrow-right"
-                  onClick={() => {
-                    props.onClose();
-                    settings.select(fix().section);
-                  }}
+                  onClick={() => fix(openableSection(id()))}
                 >
-                  {fix().label}
+                  {`Open Settings → ${sectionHeading(openableSection(id()))?.label}`}
                 </Button>
               )}
             </Show>

@@ -25,7 +25,9 @@ from sqlmodel import Session, col, select
 
 from core.db import in_session
 from core.exceptions import DegradedCapabilityError, NotFoundError
-from models.corpus import CorpusSource
+from models.conversation import Conversation, Message
+from models.corpus import CorpusChunk, CorpusSource
+from models.memory import Memory
 from services import ranking
 from services.corpus.adapter import CorpusDocument, CorpusHit, SourceAdapter, SourceStatus
 from services.corpus.chunk_store import CorpusChunkStore, item_of
@@ -209,24 +211,25 @@ class CorpusIndex:
 
     # --- the /rag surface -------------------------------------------------
 
-    async def list_sources(self, owner_id: str) -> list[SourceStatus]:
+    async def list_sources(
+        self, owner_id: str, *, include_private: bool = False
+    ) -> list[SourceStatus]:
         """Every source's status row, flattened — adapters that manage many instances
-        (the folder adapter) contribute several rows."""
+        (the folder adapter) contribute several rows. Counts leave private items out
+        unless ``include_private``."""
         rows: list[SourceStatus] = []
         for adapter in self._adapters:
-            status = await adapter.status(owner_id)
-            if isinstance(status, list):
-                rows.extend(status)
-            else:
-                rows.append(status)
+            status = await adapter.status(owner_id, include_private=include_private)
+            found = status if isinstance(status, list) else [status]
+            rows.extend(replace(row, reindexable=adapter.reindexable) for row in found)
         return rows
 
-    async def stats(self, owner_id: str) -> CorpusStats:
-        """The corpus-wide readout: the active embedding model + dims (from the
-        registry; degraded ⇒ unset), total chunked docs, and source/collection count."""
+    async def stats(self, owner_id: str, *, include_private: bool = False) -> CorpusStats:
+        """The corpus-wide readout: the active embedding model (degraded ⇒ unset) and the
+        dimension of its stored vectors, total chunks, and source/collection count."""
         model, dims = await self._embedding_facts(owner_id)
-        total_docs = await self._chunks.count_all(owner_id)
-        sources = await self.list_sources(owner_id)
+        total_docs = await self._chunks.count_all(owner_id, include_private=include_private)
+        sources = await self.list_sources(owner_id, include_private=include_private)
         return CorpusStats(
             embedding_model=model,
             dims=dims,
@@ -239,7 +242,30 @@ class CorpusIndex:
             spec = await self._registry.resolve_embedding_spec(owner_id)
         except DegradedCapabilityError, NotFoundError:
             return None, None
-        return spec.model, None
+        return spec.model, await self._stored_dims(owner_id, spec.model)
+
+    async def _stored_dims(self, owner_id: str, model: str) -> int | None:
+        """The vector length recorded beside any embedding ``model`` produced, or None
+        before it has produced one."""
+        lookups = (
+            select(Memory.embedding_dim).where(
+                Memory.owner_id == owner_id, Memory.embedding_model == model
+            ),
+            select(CorpusChunk.embedding_dim).where(
+                CorpusChunk.owner_id == owner_id, CorpusChunk.embedding_model == model
+            ),
+            select(Message.embedding_dim)
+            .join(Conversation, col(Message.conversation_id) == col(Conversation.id))
+            .where(Conversation.owner_id == owner_id, Message.embedding_model == model),
+        )
+
+        def work(session: Session) -> int | None:
+            for lookup in lookups:
+                if dim := session.exec(lookup.limit(1)).first():
+                    return dim
+            return None
+
+        return await in_session(self._folder.engine, work)
 
     # --- folder lifecycle (delegated to the one FolderAdapter) ------------
 

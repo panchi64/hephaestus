@@ -1,5 +1,7 @@
 import { For, Show, type Accessor } from "solid-js";
 import { Dynamic, type JSX } from "@solidjs/web";
+import { useSettingsRoute } from "~/app/settings-dialog/useSettingsRoute";
+import { openableSection } from "~/features/health/remediation";
 import { Marquee, Resource, StatusDot, Text, Tooltip } from "~/ui";
 import { unconfigured } from "../activity";
 import type { CapabilityHealth, Overview, SystemStat } from "../model";
@@ -14,12 +16,13 @@ export function SystemFooter(props: {
   onRetry: () => void;
   band: (o: Overview) => SystemStat[];
 }): JSX.Element {
+  const settings = useSettingsRoute();
   return (
     <footer class="px-4">
       <Resource
         data={props.overview}
         onRetry={props.onRetry}
-        errorMessage="Telemetry unavailable"
+        errorMessage="Couldn't load system status"
         loading={<span class="block h-4" />}
       >
         {(o) => {
@@ -49,8 +52,7 @@ export function SystemFooter(props: {
                   {`${active() - lit().length} of ${active()} nominal`}
                 </Text>
               </div>
-              {/* Each degraded capability is a name, its reason on hover and its
-                  remediation on click: a wall of reasons would outweigh the page. */}
+              {/* Reasons stay on hover: a wall of them would outweigh the page. */}
               <Show when={listed().length}>
                 <ul class="flex flex-wrap gap-x-4 gap-y-1">
                   <For each={listed()}>
@@ -58,9 +60,23 @@ export function SystemFooter(props: {
                       <li>
                         <Tooltip label={cap.detail}>
                           <Dynamic
-                            component={cap.remediationHref ? "a" : "span"}
-                            href={cap.remediationHref}
-                            class="flex items-center gap-2"
+                            component={
+                              cap.remediationSection ? "button" : "span"
+                            }
+                            type={cap.remediationSection ? "button" : undefined}
+                            onClick={
+                              cap.remediationSection
+                                ? () =>
+                                    settings.show(
+                                      openableSection(cap.remediationSection!),
+                                    )
+                                : undefined
+                            }
+                            class={
+                              cap.remediationSection
+                                ? "flex cursor-pointer items-center gap-2 hover:underline"
+                                : "flex items-center gap-2"
+                            }
                           >
                             <Show
                               when={cap.status === "off" ? null : cap.status}

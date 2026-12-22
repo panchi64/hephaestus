@@ -13,6 +13,7 @@ from core.api_scopes import ScopeClaim
 from harness.manifest import FeatureManifest, FeatureRuntime, HarnessContext
 from routes import corpus as corpus_routes
 from services.conversation_search import ConversationSearch
+from services.conversations import ConversationStore
 from services.corpus import (
     ConversationAdapter,
     CorpusChunkStore,
@@ -33,7 +34,11 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     index = CorpusIndex(embedder, ctx.services.get(ModelRegistry), chunk_store, folder_adapter)
     index.register(folder_adapter)
     index.register(MemoryAdapter(ctx.services.get(MemoryStore)))
-    index.register(ConversationAdapter(ctx.services.get(ConversationSearch)))
+    index.register(
+        ConversationAdapter(
+            ctx.services.get(ConversationSearch), ctx.services.get(ConversationStore)
+        )
+    )
     for adapter in record_adapters(ctx.engine, ctx.vault):
         index.register(adapter)
     await ctx.lifecycle.start("corpus-folder", start=folder_adapter.start, stop=folder_adapter.stop)

@@ -15,7 +15,7 @@ export interface SystemStat {
  *  counts as nominal/degraded/down) and the remediation target; the frontend
  *  only renders it. Mirrors the overview `Capability`. */
 export interface CapabilityHealth {
-  /** Stable id: `chat_model` | `embeddings` | `sandbox`. */
+  /** Stable id: a capability key such as `chat_model` or a notification channel's. */
   key: string;
   label: string;
   /** `off`: not set up or switched off by the operator, which is not a fault. */
@@ -23,9 +23,8 @@ export interface CapabilityHealth {
   detail: string;
   /** A capability the workspace cannot function without — drives overall status. */
   critical: boolean;
-  /** Where to go to fix a degraded/down capability. */
-  remediationHref?: string;
-  remediationLabel?: string;
+  /** The settings section that fixes it, when there is one. */
+  remediationSection?: string;
 }
 
 /** The home overview aggregate — the single source of truth the launchpad reads

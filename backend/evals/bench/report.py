@@ -125,7 +125,7 @@ async def _conversation_run(embedder: EnvEmbedder, chat: Model) -> tuple[Ablatio
             model=chat,
             categories={"platform": platform_toolset()},
             capabilities_on=ServiceContainer.of(
-                platform_over(ConversationAdapter(e2e_search), embedder)
+                platform_over(ConversationAdapter(e2e_search, e2e_store), embedder)
             ),
             questions=corpus.questions,
         )

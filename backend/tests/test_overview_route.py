@@ -40,16 +40,16 @@ async def test_overview_empty_workspace():
     assert caps["chat_model"]["status"] == "alert"
     assert caps["chat_model"]["critical"] is True
     assert caps["chat_model"]["detail"] == "no provider configured"
-    assert caps["chat_model"]["remediation_href"] == "/models"
+    assert caps["chat_model"]["remediation_section"] == "models"
     assert caps["embeddings"]["status"] == "warn"
     assert "decision_model" not in caps
     assert caps["sandbox"]["status"] == "warn"
     assert caps["sandbox"]["detail"] == "disabled"
     # Web search is managed (SearXNG in the services VM); with no VM in tests it degrades
-    # to warn, and there is nothing for the operator to configure.
+    # to warn, and the VM is what needs fixing.
     assert caps["web_search"]["status"] == "warn"
     assert caps["web_search"]["detail"] == "VM not ready — disabled"
-    assert caps["web_search"]["remediation_href"] is None
+    assert caps["web_search"]["remediation_section"] == "platform-vm"
 
 
 async def test_overview_web_search_nominal_once_a_provider_is_enabled():
@@ -212,7 +212,7 @@ async def test_overview_reports_unconfigured_notification_channels_as_off():
     assert caps["email"]["status"] == "off"
     assert caps["email"]["detail"] == "no mail account — in-app only"
     assert caps["email"]["critical"] is False
-    assert caps["email"]["remediation_label"] == "CONFIGURE"
+    assert caps["email"]["remediation_section"] is None
     assert caps["push"]["status"] == "off"
     assert caps["push"]["detail"] == "no endpoint — in-app only"
     assert caps["push"]["critical"] is False
@@ -225,7 +225,7 @@ def _cap(
     detail: str,
     *,
     critical: bool = False,
-    href: str | None = None,
+    section: str | None = None,
 ) -> dict[str, JsonValue]:
     return {
         "key": key,
@@ -233,8 +233,7 @@ def _cap(
         "status": status,
         "detail": detail,
         "critical": critical,
-        "remediation_href": href,
-        "remediation_label": None if href is None else "CONFIGURE",
+        "remediation_section": section,
     }
 
 
@@ -255,18 +254,24 @@ async def test_overview_body_is_pinned():
         "active_run_count": 0,
         "capabilities": [
             _cap("chat_model", "CHAT MODEL", "nominal", "1 endpoint", critical=True),
-            _cap(
-                "embeddings",
-                "EMBEDDINGS",
-                "warn",
-                "keyword-only recall",
-                href="/models/embedding",
-            ),
+            _cap("embeddings", "EMBEDDINGS", "warn", "keyword-only recall", section="models"),
             _cap("sandbox", "CODE SANDBOX", "warn", "disabled"),
-            _cap("web_search", "WEB SEARCH", "warn", "VM not ready — disabled"),
-            _cap("web_fetch", "WEB FETCH", "warn", "VM not ready — unavailable"),
-            _cap("push", "PUSH ALERTS", "off", "no endpoint — in-app only", href="/settings"),
-            _cap("messaging", "MESSAGING CHANNELS", "off", "no linked chats", href="/settings"),
-            _cap("email", "EMAIL ALERTS", "off", "no mail account — in-app only", href="/settings"),
+            _cap(
+                "web_search",
+                "WEB SEARCH",
+                "warn",
+                "VM not ready — disabled",
+                section="platform-vm",
+            ),
+            _cap(
+                "web_fetch",
+                "WEB FETCH",
+                "warn",
+                "VM not ready — unavailable",
+                section="platform-vm",
+            ),
+            _cap("push", "PUSH ALERTS", "off", "no endpoint — in-app only"),
+            _cap("messaging", "MESSAGING CHANNELS", "off", "no linked chats", section="discord"),
+            _cap("email", "EMAIL ALERTS", "off", "no mail account — in-app only"),
         ],
     }

@@ -8,8 +8,7 @@ const row = (over: Partial<ServiceHealthDTO> = {}): ServiceHealthDTO => ({
   status: "nominal",
   detail: "1 endpoint",
   critical: true,
-  remediation_href: null,
-  remediation_label: null,
+  remediation_section: null,
   checked_at: null,
   ...over,
 });
@@ -23,27 +22,16 @@ describe("reading a service row", () => {
       status: "nominal",
       detail: "1 endpoint",
       critical: true,
-      remediation: undefined,
+      remediationSection: undefined,
       checkedAt: undefined,
     });
   });
 
-  test("a remediation path opens the settings section that fixes it", () => {
+  test("the section that fixes it passes through", () => {
     const svc = toServiceHealth(
-      row({
-        status: "warn",
-        remediation_href: "/models/embedding",
-        remediation_label: "CONFIGURE",
-      }),
+      row({ status: "warn", remediation_section: "platform-vm" }),
     );
-    expect(svc.remediation).toEqual({ label: "CONFIGURE", section: "models" });
-  });
-
-  test("a remediation path with no settings section is dropped", () => {
-    const svc = toServiceHealth(
-      row({ remediation_href: "/settings", remediation_label: "CONFIGURE" }),
-    );
-    expect(svc.remediation).toBeUndefined();
+    expect(svc.remediationSection).toBe("platform-vm");
   });
 
   test("an endpoint keeps when it was last tested", () => {

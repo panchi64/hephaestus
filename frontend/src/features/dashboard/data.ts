@@ -1,7 +1,7 @@
 import { query, revalidate } from "@solidjs/router";
 import { createEffect, createMemo, type Accessor } from "solid-js";
 import { api } from "~/lib/api";
-import { num } from "~/lib/format";
+import { contextWindow as windowLabel, num } from "~/lib/format";
 import { useNotifications } from "~/lib/stores/notifications";
 import { usePoll } from "~/lib/usePoll";
 import type { ActionTone } from "~/ui";
@@ -12,16 +12,13 @@ import type {
   SystemStat,
 } from "./model";
 
-/* ── Backend DTOs ──────────────────────────────────────────────────────────── */
-
 interface CapabilityDTO {
   key: string;
   label: string;
   status: CapabilityHealth["status"];
   detail: string;
   critical: boolean;
-  remediation_href: string | null;
-  remediation_label: string | null;
+  remediation_section: string | null;
 }
 
 interface OverviewDTO {
@@ -36,9 +33,8 @@ interface RunDTO {
   id: string;
   kind: string;
   status: string;
-  // Snake_case on the wire because, unlike the two below, these carry no
-  // serialization alias on `RunView` (`backend/routes/runs.py`). Worth knowing
-  // before assuming one convention across this DTO.
+  // Snake_case on the wire: unlike the two below, `RunView` (`routes/runs.py`) gives
+  // these no serialization alias.
   created_at: string;
   started_at?: string | null;
   ended_at?: string | null;
@@ -47,8 +43,6 @@ interface RunDTO {
   awaiting_kind?: ActionTone | null;
 }
 
-/* ── Mappers (snake_case DTO → seam type) ──────────────────────────────────── */
-
 function toCapability(dto: CapabilityDTO): CapabilityHealth {
   return {
     key: dto.key,
@@ -56,8 +50,7 @@ function toCapability(dto: CapabilityDTO): CapabilityHealth {
     status: dto.status,
     detail: dto.detail,
     critical: dto.critical,
-    remediationHref: dto.remediation_href ?? undefined,
-    remediationLabel: dto.remediation_label ?? undefined,
+    remediationSection: dto.remediation_section ?? undefined,
   };
 }
 
@@ -85,23 +78,17 @@ function toActiveRun(dto: RunDTO): ActiveRun {
   return {
     id: dto.id,
     kind: dto.kind.toUpperCase(),
-    // A run carries no human title of its own; its linked conversation's title
-    // (when present) is far more useful than the bare kind, which is kept as the
-    // fallback for a run with no conversation (or one the backend hasn't titled yet).
+    // A run has no title of its own, and its thread may not be titled yet.
     label: dto.conversationTitle ?? `${dto.kind} run`,
     status,
     detail: RUN_STATUS_LABEL[dto.status] ?? dto.status.toUpperCase(),
     awaitingKind: dto.awaiting_kind ?? undefined,
-    // A queued run has been created but not started; its clock reads `--:--:--`
-    // until it does, which is the honest reading. Falling back to `created_at`
-    // here would show queue time as though it were run time.
+    // No `created_at` fallback: a queued run's clock would show queue time as run time.
     startedAt: dto.started_at ?? undefined,
     endedAt: dto.ended_at ?? undefined,
     conversationId: dto.conversationId ?? undefined,
   };
 }
-
-/* ── The system strip's facts band (presentation shaping of real overview data) ─ */
 
 /** The telemetry strip as labelled cells, in glance order. Only facts the
  *  backend actually reports — no fabricated tok/s, VRAM, or uplink. The active
@@ -114,7 +101,7 @@ export function overviewBand(
 ): SystemStat[] {
   const band: SystemStat[] = [{ label: "MODEL", value: activeModel || "—" }];
   if (contextWindow != null)
-    band.push({ label: "CTX", value: num(contextWindow, 0) });
+    band.push({ label: "CTX", value: windowLabel(contextWindow) });
   band.push(
     { label: "THREADS", value: num(o.conversationCount, 0) },
     { label: "MEMORIES", value: num(o.memoryCount, 0) },
@@ -123,8 +110,6 @@ export function overviewBand(
   );
   return band;
 }
-
-/* ── Read accessors (the seam) ─────────────────────────────────────────────── */
 
 async function fetchOverview(): Promise<Overview> {
   return toOverview(await api.get<OverviewDTO>("/overview"));
