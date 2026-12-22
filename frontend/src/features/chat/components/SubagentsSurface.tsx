@@ -1,4 +1,4 @@
-import { For, Show, createMemo } from "solid-js";
+import { For, Show, createMemo, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Button, Disclosure, EmptyState, toast } from "~/ui";
 import { useAgentDirectory } from "../agentDirectory";
@@ -11,7 +11,7 @@ import {
 } from "../data";
 import { stopThreadAgents } from "../data/subagents";
 import { mainChat } from "../mainChat";
-import { arrange, byUrgency } from "../subagentRoster";
+import { arrange, byUrgency, type Placed } from "../subagentRoster";
 import type { ChatViewport } from "../useChatViewport";
 import { SubagentCard } from "./SubagentCard";
 import { SubagentDetail } from "./SubagentDetail";
@@ -89,10 +89,11 @@ export function SubagentsSurface(props: {
     mainChat().setCurrentId(agent.conversationId);
   };
 
-  const rows = (placed: ReturnType<typeof arrange>): JSX.Element => (
+  // Takes an accessor: read at the call, the whole list would be rebuilt on every poll.
+  const rows = (placed: () => Placed[]): JSX.Element => (
     <ul class="flex flex-col divide-y divide-line border border-line-strong">
       {/* Keyed by id: every poll hands back new cards. */}
-      <For each={placed} keyed={({ subagent }) => subagent.id}>
+      <For each={placed()} keyed={({ subagent }) => subagent.id}>
         {(row) => (
           <li>
             <SubagentCard
@@ -136,13 +137,13 @@ export function SubagentsSurface(props: {
                 </Button>
               </div>
             </Show>
-            <Show when={showing().length > 0}>{rows(showing())}</Show>
+            <Show when={showing().length > 0}>{rows(showing)}</Show>
             <Show when={finished().length > 0}>
               <Disclosure
                 label={`Finished (${finished().length})`}
-                defaultOpen={showing().length === 0}
+                defaultOpen={untrack(showing).length === 0}
               >
-                <div class="pt-1">{rows(finished())}</div>
+                <div class="pt-1">{rows(finished)}</div>
               </Disclosure>
             </Show>
           </Show>

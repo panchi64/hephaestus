@@ -64,11 +64,12 @@ export function SubagentCard(props: {
           class={cx("mt-1.5 size-2 shrink-0", state().glyph)}
         />
         <span class="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span class="flex min-w-0 items-baseline gap-2">
-            <Text variant="label" tone="bright" class="min-w-0 truncate">
+          {/* Wraps, so a narrow panel moves the state below the name, not over it. */}
+          <span class="flex min-w-0 flex-wrap items-baseline gap-x-2">
+            <Text variant="label" tone="bright" class="max-w-full truncate">
               {subagentName(s())}
             </Text>
-            <Text variant="micro" tone={state().tone} class="ml-auto shrink-0">
+            <Text variant="micro" tone={state().tone} class="shrink-0">
               {state().word}
             </Text>
           </span>

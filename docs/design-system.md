@@ -608,7 +608,7 @@ Single line, square, hairline beneath, sans label left, mono meta right. Hover f
 
 A list row that carries several machine figures per entry: one sub-agent per row, inside one ruled frame.
 
-- **Name and state**, on one line: the state square, `BRAX · auth-helper-finder`, and the state as a word at the right. A child of another sub-agent takes a dim `└` and 12px of indent per level, inside the row, so every row's rules still reach both sides of the frame.
+- **Name and state:** the state square, `BRAX · auth-helper-finder`, then the state as a word, which moves below the name where the panel is narrow. A child of another sub-agent takes a dim `└` and 12px of indent per level, inside the row, so every row's rules still reach both sides of the frame.
 - **Task**: sans `body`, one line, with what the agent is on now under it in `micro` dim (`alert` for a failure).
 - **Readout** (56px): the run clock (§10.16), context % in `micro`, and a 2px gauge filled to that percentage, stacked.
 - **Stop**, always visible on a live row. Its slot is held on a finished one, so the readouts keep one column.

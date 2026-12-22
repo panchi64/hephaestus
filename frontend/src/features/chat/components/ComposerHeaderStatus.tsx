@@ -87,7 +87,7 @@ export function ComposerHeaderStatus(
   );
 
   return (
-    <Switch fallback={`${name()} · ready`}>
+    <Switch fallback={<Named name={name()}>ready</Named>}>
       <Match when={props.detached()}>
         <span class="text-alert">Disconnected</span>
       </Match>
@@ -104,17 +104,26 @@ export function ComposerHeaderStatus(
         <Show when={agents()}> · {agentsButton()}</Show>
       </Match>
       <Match when={agents()}>
-        {name()} · {agentsButton()}
+        <Named name={name()}>{agentsButton()}</Named>
       </Match>
       <Match when={atRest()}>
         {(s) => (
-          <>
-            {name()} ·{" "}
+          <Named name={name()}>
             <span class={STATUS_CLASS[s().status]}>{s().readout}</span>
-          </>
+          </Named>
         )}
       </Match>
     </Switch>
+  );
+}
+
+/** The thread's name, then how it stands. The name is what gives way on a narrow plate. */
+function Named(props: { name: string; children: JSX.Element }): JSX.Element {
+  return (
+    <span class="flex min-w-0">
+      <span class="min-w-0 truncate">{props.name}</span>
+      <span class="shrink-0 whitespace-pre"> · {props.children}</span>
+    </span>
   );
 }
 
