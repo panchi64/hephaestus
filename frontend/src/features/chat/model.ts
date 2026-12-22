@@ -2,6 +2,7 @@
  *  `data/` translate backend responses and events into them. */
 
 import type { ActionTone } from "~/ui";
+import type { ChatActivity, ChatOutcome } from "~/lib/runState";
 import type {
   CompactionReason,
   ContextInjected,
@@ -459,12 +460,7 @@ export interface ChatSession {
   effort: string;
 }
 
-/** `awaiting_input` is parked on the operator. */
-export type ChatActivity = "queued" | "running" | "awaiting_input";
-
-/** How the last terminal run ended. Absent means unknown, not idle or never run: it comes
- *  from a bounded in-memory registry. */
-export type ChatOutcome = "done" | "error" | "blocked" | "cancelled";
+export type { ChatActivity, ChatOutcome };
 
 export interface ChatSummary {
   id: string;
