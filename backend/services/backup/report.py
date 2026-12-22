@@ -52,9 +52,18 @@ class BackupImportReport:
     skipped: dict[str, int] = field(default_factory=dict)
     #: In the file but not restorable: damaged, or refused by this host's own rules.
     failed: dict[str, int] = field(default_factory=dict)
-    # Groups in the file this build has no table for: a backup from a newer version.
+    #: Tables in the file this build doesn't have.
     unknown: tuple[str, ...] = ()
+    #: Columns in the file this build doesn't have, by group: ``Message.reaction``.
+    unread: dict[str, list[str]] = field(default_factory=dict)
+    #: Something private couldn't be restored. No count, since one would size the area.
+    private_failed: bool = False
+    #: Restored ordinary threads let go of a file that is private here.
+    released_private: bool = False
+    #: How many ordinary files here became private, since only private threads use them.
+    moved_to_private: int = 0
     #: The ids of the rows written, by entity name, for the work that follows an import.
+    #: Filled in as each transaction lands, so it is right even when the import fails.
     written: dict[str, list[str]] = field(default_factory=dict)
 
     def open(self, section: str) -> None:

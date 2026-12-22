@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { pinRequest, settlePin } from "~/features/private/store";
-import { exportBackup, importForm } from "./data";
+import { exportBackup, importBackup, importForm } from "./data";
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -26,7 +26,7 @@ test("the export is saved byte for byte, with the passphrase only in the body", 
 
   const file = await exportBackup("open sesame", ["threads"]);
 
-  expect(new Uint8Array(await file!.arrayBuffer())).toEqual(bytes);
+  expect(new Uint8Array(await file!.blob.arrayBuffer())).toEqual(bytes);
   const [request] = asked;
   expect(request.url).not.toContain("sesame");
   expect(JSON.stringify([...request.headers])).not.toContain("sesame");
@@ -44,9 +44,9 @@ test("a refused export carries the backend's reason", async () => {
   });
 });
 
-/** A backend whose Private area is locked until `state.unlocked`; counts export attempts. */
+/** A backend that refuses until `state.unlocked`; counts what it is sent besides status reads. */
 function lockedBackend(pinSet: boolean) {
-  const state = { unlocked: false, exports: 0 };
+  const state = { unlocked: false, requests: 0 };
   globalThis.fetch = Object.assign(
     (input: string | URL | Request) => {
       const url = String(input instanceof Request ? input.url : input);
@@ -54,15 +54,17 @@ function lockedBackend(pinSet: boolean) {
         return Promise.resolve(
           Response.json({
             pin_set: pinSet,
-            unlocked: state.unlocked,
+            unlocked: pinSet && state.unlocked,
             relock_at: null,
             relock_minutes: 15,
           }),
         );
-      state.exports += 1;
+      state.requests += 1;
       return Promise.resolve(
         state.unlocked
-          ? new Response("file")
+          ? url.endsWith("/import")
+            ? Response.json({})
+            : new Response("file")
           : Response.json({ detail: "private_locked" }, { status: 403 }),
       );
     },
@@ -89,8 +91,8 @@ test.each([
     backend.unlocked = true;
     settlePin(true);
 
-    expect(await (await exporting)?.text()).toBe("file");
-    expect(backend.exports).toBe(2);
+    expect(await (await exporting)?.blob.text()).toBe("file");
+    expect(backend.requests).toBe(2);
   },
 );
 
@@ -100,7 +102,54 @@ test("dismissing the PIN prompt ends the export without an error or a retry", as
   await prompted();
   settlePin(false);
   expect(await exporting).toBeUndefined();
-  expect(backend.exports).toBe(1);
+  expect(backend.requests).toBe(1);
+});
+
+test("what the backend says about the file comes with it", async () => {
+  const about = {
+    "X-Backup-Opens-Here": "false",
+    "X-Backup-Memory-Needed": "4096",
+    "X-Backup-Answering": "true",
+  };
+  answer(new Response("file", { headers: about }));
+  expect(await exportBackup("x", [])).toMatchObject({
+    opensHere: false,
+    memoryNeeded: 4096,
+    answering: true,
+  });
+});
+
+const FILE = new File(["{}"], "backup.json");
+
+test("a restore asks for the PIN before it sends the file", async () => {
+  const backend = lockedBackend(true);
+  const restoring = importBackup("x", FILE);
+  await prompted();
+  expect(pinRequest()?.mode).toBe("unlock");
+  expect(backend.requests).toBe(0);
+
+  backend.unlocked = true;
+  settlePin(true);
+
+  expect(await restoring).toBeDefined();
+  expect(backend.requests).toBe(1);
+});
+
+test("dismissing the PIN prompt ends the restore with nothing sent", async () => {
+  const backend = lockedBackend(true);
+  const restoring = importBackup("x", FILE);
+  await prompted();
+  settlePin(false);
+  expect(await restoring).toBeUndefined();
+  expect(backend.requests).toBe(0);
+});
+
+test("a restore asks for no PIN where none is set", async () => {
+  const backend = lockedBackend(false);
+  backend.unlocked = true;
+  expect(await importBackup("x", FILE)).toBeDefined();
+  expect(pinRequest()).toBeNull();
+  expect(backend.requests).toBe(1);
 });
 
 test("a restore sends the chosen file itself", () => {

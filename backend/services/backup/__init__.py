@@ -6,6 +6,7 @@
   operator-supplied backup secret, portable to any other host.
 - ``reader`` and ``codec``: which rows are in, and how one is carried.
 - ``merge``: writing a file's rows here without duplicating.
+- ``lineage``: which threads here a file's threads may join.
 - ``service``: the export and the import, start to finish.
 - ``aftercare``: what the rest of the app rebuilds once an import has landed.
 """

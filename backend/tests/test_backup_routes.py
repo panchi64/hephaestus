@@ -2,13 +2,29 @@
 
 from __future__ import annotations
 
+import asyncio
+import gzip
 import json
+from io import BytesIO
+from typing import override
 
 import httpx2
 import pytest
+from pydantic_ai import ModelRequest, ModelResponse, TextPart, UserPromptPart
+from sqlmodel import select
 
+from core.db import read_session
+from core.exceptions import DegradedCapabilityError
+from models.conversation import Message
 from routes import backup as backup_routes
 from routes.deps import OPERATOR_ID, app_state
+from runs import Run, RunStatus, RunStream
+from services.backup import envelope
+from services.backup.envelope import open_file
+from services.conversations import ConversationStore
+from services.embeddings import Embedder, EmbeddingBatch, RegistryEmbedder
+from services.endpoint_spec import EndpointSpec
+from services.registry import ModelRegistry
 from tests._helpers import client_app
 from tests._json import arr, json_body, json_list, n, obj, parse_json, s
 
@@ -58,6 +74,144 @@ async def test_the_export_is_the_file_itself():
         assert int(response.headers["content-length"]) == len(response.content)
         disposition = response.headers["content-disposition"]
         assert disposition.startswith('attachment; filename="hephaestus-backup-')
+
+
+async def test_an_export_holds_the_turn_still_waiting_to_be_stored():
+    embedding = asyncio.Event()
+
+    class SlowEmbedder(Embedder):
+        @override
+        async def embed(self, owner_id: str, texts: list[str]) -> EmbeddingBatch:
+            _ = await embedding.wait()
+            raise DegradedCapabilityError("no embedder")
+
+        @override
+        async def is_available(self, owner_id: str) -> bool:
+            return True
+
+    async with client_app() as (client, app):
+        store = app_state(app).conversations
+        cid = await store.create_conversation(OPERATOR_ID)
+        store.embedder = SlowEmbedder()
+        _ = store.record(cid, [ModelRequest(parts=[UserPromptPart(content="newest")])])
+        exporting = asyncio.create_task(_exported(client))
+        await asyncio.sleep(0.05)
+        assert not exporting.done()
+        embedding.set()
+        saved = await exporting
+
+        payload = parse_json(gzip.decompress(open_file(SECRET, BytesIO(saved))))
+        messages = arr(obj(obj(obj(payload)["sections"])["threads"])["Message"])
+        assert [obj(message)["text"] for message in messages] == ["newest"]
+
+
+async def test_an_export_gives_up_on_turns_that_never_get_stored(monkeypatch: pytest.MonkeyPatch):
+    async def never(_self: ConversationStore) -> None:
+        _ = await asyncio.Event().wait()
+
+    async with client_app() as (client, _):
+        with monkeypatch.context() as patched:
+            patched.setattr(backup_routes, "WRITE_OUT_TIMEOUT_S", 0.01)
+            patched.setattr(ConversationStore, "flush", never)
+            refused = await client.post("/backup/export", json={"secret": SECRET})
+            assert refused.status_code == 503
+            assert "still being saved" in s(json_body(refused)["detail"])
+            rest = await client.post(
+                "/backup/export", json={"secret": SECRET, "include": ["memories"]}
+            )
+            assert rest.status_code == 200
+
+
+async def test_an_export_holds_a_memory_file_nothing_has_read_yet():
+    async with client_app() as (client, app):
+        await _memory(client, "Deploys go out on Thursdays")
+        folder = app_state(app).settings.memory_dir
+        _ = (folder / "wifi.md").write_text("The password is on the fridge\n")
+        saved = await _exported(client)
+    async with client_app() as (client, _):
+        report = json_body(await send_backup(client, saved))
+        assert obj(report["imported"])["memories"] == 2
+
+
+async def test_the_export_says_when_an_answer_is_still_under_way():
+    async with client_app() as (client, app):
+        run = Run(
+            id="r", kind="chat", owner_id=OPERATOR_ID, stream=RunStream(), conversation_id="c"
+        )
+        app_state(app).runs.register(run)
+        for status, include, said in (
+            (RunStatus.running, None, "true"),
+            (RunStatus.running, ["memories"], "false"),
+            (RunStatus.done, None, "false"),
+        ):
+            run.status = status
+            body = {"secret": SECRET} if include is None else {"secret": SECRET, "include": include}
+            response = await client.post("/backup/export", json=body)
+            assert response.headers[backup_routes.ANSWERING_HEADER] == said
+
+
+async def test_the_export_says_whether_this_host_could_restore_it(monkeypatch: pytest.MonkeyPatch):
+    async with client_app() as (client, _):
+        fits = await client.post("/backup/export", json={"secret": SECRET})
+        monkeypatch.setattr(envelope, "MAX_FILE_BYTES", 10)
+        too_large = await client.post("/backup/export", json={"secret": SECRET})
+
+        assert fits.headers[backup_routes.OPENS_HERE_HEADER] == "true"
+        assert too_large.headers[backup_routes.OPENS_HERE_HEADER] == "false"
+        assert int(fits.headers[backup_routes.MEMORY_NEEDED_HEADER]) > len(fits.content)
+        # The page is on another origin and reads only what is exposed to it.
+        exposed = fits.headers["access-control-expose-headers"]
+        for name in (
+            backup_routes.OPENS_HERE_HEADER,
+            backup_routes.MEMORY_NEEDED_HEADER,
+            backup_routes.ANSWERING_HEADER,
+        ):
+            assert name in exposed
+        # Private files weigh in the size, and the manifest is readable while they are locked.
+        manifest = json_body(await client.get("/backup/manifest"))
+        assert set(manifest) == {"createdAt", "items"}
+
+
+async def test_a_restored_thread_read_while_it_was_gone_shows_and_grows():
+    async with client_app() as (client, app):
+        store = app_state(app).conversations
+        cid = await store.create_conversation(OPERATOR_ID)
+        _ = store.record(cid, [ModelRequest(parts=[UserPromptPart(content="first")])])
+        saved = await _exported(client)
+        await store.delete_conversation(cid)
+        assert await store.history(cid) == []
+
+        assert (await send_backup(client, saved)).status_code == 200
+
+        assert len(await store.history(cid)) == 1
+        _ = store.record(cid, [ModelResponse(parts=[TextPart(content="second")])])
+        await store.flush()
+        store.evict([cid])
+        assert len(await store.history(cid)) == 2
+
+
+async def test_a_restore_embeds_what_it_brought(monkeypatch: pytest.MonkeyPatch):
+    async def spec(_self: ModelRegistry, _owner: str) -> EndpointSpec:
+        return EndpointSpec(base_url="http://stub.invalid/v1", model="embed-m")
+
+    async def embed(_self: RegistryEmbedder, _owner: str, texts: list[str]) -> EmbeddingBatch:
+        return EmbeddingBatch(vectors=[[1.0, 0.0] for _ in texts], model="embed-m", dim=2)
+
+    async with client_app() as (client, app):
+        store = app_state(app).conversations
+        cid = await store.create_conversation(OPERATOR_ID)
+        _ = store.record(cid, [ModelRequest(parts=[UserPromptPart(content="first")])])
+        saved = await _exported(client)
+    monkeypatch.setattr(ModelRegistry, "resolve_embedding_spec", spec)
+    monkeypatch.setattr(RegistryEmbedder, "embed", embed)
+    async with client_app() as (client, app):
+        assert (await send_backup(client, saved)).status_code == 200
+        reindexer = app_state(app).embedding_reindexer
+        async with asyncio.timeout(5):
+            while reindexer.status().state == "running":
+                await asyncio.sleep(0.01)
+        with read_session(app_state(app).db_engine) as session:
+            assert list(session.exec(select(Message.embedding_model)).all()) == ["embed-m"]
 
 
 async def test_an_export_cut_off_midway_is_not_the_last_one():

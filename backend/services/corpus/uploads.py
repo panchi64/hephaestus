@@ -59,8 +59,17 @@ class UploadExcludeJob:
     kb_excluded: bool
 
 
-# What the uploads worker drains: an index/remove or a KB-exclusion restamp.
-UploadJob = UploadIndexJob | UploadExcludeJob
+@dataclass(frozen=True)
+class UploadCatchUpJob:
+    """A queued index of an upload found at startup with text and no chunks. The text is read
+    when the job runs, so a long list of them holds none of it in memory."""
+
+    owner_id: str
+    upload_id: str
+
+
+# What the uploads worker drains.
+UploadJob = UploadIndexJob | UploadExcludeJob | UploadCatchUpJob
 
 
 class UploadsAdapter(SourceAdapter):
@@ -78,6 +87,25 @@ class UploadsAdapter(SourceAdapter):
 
     async def start(self) -> None:
         await self._worker.start()
+        await self._catch_up()
+
+    async def _catch_up(self) -> None:
+        """Queue every upload whose text never reached the index: the queue is in memory, so
+        a process that ends early loses it, as does a backup import cut short."""
+
+        def work(session: Session) -> list[UploadCatchUpJob]:
+            indexed = select(CorpusChunk.id).where(
+                CorpusChunk.source_kind == self.source_kind, CorpusChunk.source_id == Upload.id
+            )
+            rows = session.exec(
+                select(Upload.owner_id, Upload.id).where(
+                    col(Upload.has_text).is_(True), ~indexed.exists()
+                )
+            ).all()
+            return [UploadCatchUpJob(owner_id, upload_id) for owner_id, upload_id in rows]
+
+        for job in await in_session(self._engine, work):
+            self._worker.submit(job)
 
     async def stop(self) -> None:
         await self._worker.stop()
@@ -185,10 +213,11 @@ class UploadsAdapter(SourceAdapter):
         if isinstance(job, UploadExcludeJob):
             await self._chunks.set_excluded(job.owner_id, job.upload_id, job.kb_excluded)
             return
+        text = await self._text_of(job) if isinstance(job, UploadCatchUpJob) else job.text
         await self._chunks.delete_source(job.owner_id, job.upload_id)
-        if job.text is None:
+        if text is None:
             return  # removal — nothing to re-insert
-        chunks = chunk_text(job.text)
+        chunks = chunk_text(text)
         if not chunks:
             return
         # Stamp the upload's *current* exclusion onto the rebuilt chunks (read live, so a
@@ -203,6 +232,14 @@ class UploadsAdapter(SourceAdapter):
             kb_excluded=excluded,
         )
         _ = await self._chunks.reembed(job.owner_id, job.upload_id)
+
+    async def _text_of(self, job: UploadCatchUpJob) -> str | None:
+        def work(session: Session) -> str | None:
+            upload = session.get(Upload, job.upload_id)
+            return upload.extracted_text_enc if upload is not None else None
+
+        sealed = await in_session(self._engine, work)
+        return None if sealed is None else self._chunks.vault.decrypt_str(sealed)
 
     async def _is_excluded(self, owner_id: str, upload_id: str) -> bool:
         """The upload row's authoritative ``kb_excluded`` (False if it's gone)."""

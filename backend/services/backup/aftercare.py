@@ -1,8 +1,10 @@
-"""What an import leaves to be rebuilt here: vectors, the search index, unfinished extractions,
-and who a private file belongs to."""
+"""What an import leaves to be rebuilt here: cached threads, vectors, the search index,
+unfinished extractions, and which files the Private area holds."""
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Collection
 from dataclasses import dataclass
 from itertools import batched
 
@@ -11,14 +13,15 @@ from models.memory import Memory
 from models.upload import Upload, UploadStatus
 from services.conversations import ConversationStore
 from services.corpus.uploads import UploadsAdapter
-from services.private_uploads import UploadPrivacy
 from services.reindex import EmbeddingReindexer
 from services.uploads import UploadStore
 
 from .report import BackupImportReport
 
-#: Threads named in one query.
-_THREADS_AT_ONCE = 500
+logger = logging.getLogger(__name__)
+
+#: Ids named in one query.
+_AT_ONCE = 500
 
 
 @dataclass(frozen=True)
@@ -26,22 +29,22 @@ class ImportAftercare:
     conversations: ConversationStore
     uploads: UploadStore
     upload_index: UploadsAdapter
-    upload_privacy: UploadPrivacy
     reindexer: EmbeddingReindexer
 
     async def settle(self, owner_id: str, report: BackupImportReport) -> None:
-        """Bring the rest of the app up to the rows ``report`` says were written."""
+        """Bring the rest of the app up to the rows ``report`` says were written, and add to
+        it how many files here became private. An import that failed midway needs it too."""
         threads = report.written.get(Conversation.__name__, [])
         uploads = report.written.get(Upload.__name__, [])
+        # A thread read just after its deletion is cached as empty.
+        self.conversations.evict(threads)
         await self._announce_private(owner_id, set(threads))
-        for some in batched(threads, _THREADS_AT_ONCE, strict=False):
-            await self.upload_privacy.reconcile_conversations(owner_id, some)
+        report.moved_to_private += await self._hide_private_files(owner_id, threads, uploads)
         for upload_id in uploads:
-            view = await self.uploads.get(owner_id, upload_id)
-            if view.status == UploadStatus.QUEUED:
-                _ = await self.uploads.retry(owner_id, upload_id)
-            elif view.extracted_text:
-                self.upload_index.index_upload(owner_id, upload_id, view.extracted_text)
+            try:
+                await self._index(owner_id, upload_id)
+            except Exception:  # one unreadable file mustn't keep the rest out of search
+                logger.exception("backup: restored upload %s wasn't indexed", upload_id)
         if threads or report.written.get(Memory.__name__):
             self.reindexer.trigger(owner_id)
 
@@ -51,3 +54,27 @@ class ImportAftercare:
         waiting = threads & await self.conversations.private_ids(owner_id)
         while waiting:
             waiting -= await self.conversations.set_private(waiting.pop(), True)
+
+    async def _hide_private_files(
+        self, owner_id: str, threads: Collection[str], uploads: Collection[str]
+    ) -> int:
+        """Make private each file that only private threads use, among the restored ones and
+        those the restored threads attach. Never the other way: an import opens nothing up."""
+        attached = set(uploads)
+        for some in batched(threads, _AT_ONCE, strict=False):
+            attached |= await self.conversations.attachment_ids(owner_id, some)
+        moved = 0
+        for some in batched(sorted(attached), _AT_ONCE, strict=False):
+            privacy = await self.conversations.attachment_privacy(owner_id, some)
+            hidden = await self.uploads.owned_ids(owner_id, [i for i, p in privacy.items() if p])
+            hidden -= await self.uploads.private_among(owner_id, list(hidden))
+            await self.uploads.set_private(owner_id, dict.fromkeys(hidden, True))
+            moved += len(hidden)
+        return moved
+
+    async def _index(self, owner_id: str, upload_id: str) -> None:
+        view = await self.uploads.get(owner_id, upload_id)
+        if view.status == UploadStatus.QUEUED:
+            _ = await self.uploads.retry(owner_id, upload_id)
+        elif view.extracted_text:
+            self.upload_index.index_upload(owner_id, upload_id, view.extracted_text)

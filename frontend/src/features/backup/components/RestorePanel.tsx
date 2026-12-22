@@ -19,11 +19,9 @@ import { isApiError } from "~/lib/api";
 import { bytes } from "~/lib/format";
 import { createSettled } from "~/lib/settled";
 import { importBackup, useBackupContents } from "../data";
-import { groupLabel, summarize } from "../groups";
+import { isPartial, reportNotes, type Note } from "../groups";
 import type { BackupImportReport } from "../model";
-
-const anyOf = (counts: Record<string, number>): boolean =>
-  Object.values(counts).some((n) => n > 0);
+import { Notes } from "./Notes";
 
 export function RestorePanel(): JSX.Element {
   const contents = createSettled(useBackupContents());
@@ -56,10 +54,12 @@ export function RestorePanel(): JSX.Element {
         );
         return;
       }
-      setReport(await importBackup(secret(), picked));
+      const done = await importBackup(secret(), picked);
+      if (!done) return;
+      setReport(done);
       setFile(null);
       setSecret("");
-      toast.success("Backup restored.");
+      if (!isPartial(reportNotes(done))) toast.success("Backup restored.");
     } catch (err) {
       setError(
         isApiError(err)
@@ -88,6 +88,14 @@ export function RestorePanel(): JSX.Element {
           never overwritten, so restoring the same file twice changes nothing. A
           thread that is already here is left whole, even if the backup has more
           of it. Restored threads come back at Auto, never Full.
+        </Text>
+        <Text variant="caption" tone="dim">
+          If you've set a PIN, restoring asks for it while the Private area is
+          locked. What is private here stays private, whatever the backup says.
+        </Text>
+        <Text variant="caption" tone="dim">
+          A synced calendar follows its server. An event deleted there goes
+          again at the next sync, even if this backup has it.
         </Text>
 
         <div
@@ -169,8 +177,8 @@ export function RestorePanel(): JSX.Element {
 }
 
 function RestoreReport(props: { report: BackupImportReport }): JSX.Element {
-  const partial = (): boolean =>
-    anyOf(props.report.failed) || props.report.unknown.length > 0;
+  const notes = (): Note[] => reportNotes(props.report);
+  const partial = (): boolean => isPartial(notes());
   return (
     <Stack gap={3}>
       <Row gap={2} align="center">
@@ -178,22 +186,7 @@ function RestoreReport(props: { report: BackupImportReport }): JSX.Element {
           {partial() ? "Partly restored" : "Restored"}
         </StatusFlag>
       </Row>
-      <Text variant="caption" tone="dim">
-        {`Added: ${summarize(props.report.imported)}`}
-      </Text>
-      <Text variant="caption" tone="dim">
-        {`Already here: ${summarize(props.report.skipped)}`}
-      </Text>
-      <Show when={anyOf(props.report.failed)}>
-        <Text variant="caption" tone="warn">
-          {`Couldn't be restored: ${summarize(props.report.failed)}`}
-        </Text>
-      </Show>
-      <Show when={props.report.unknown.length > 0}>
-        <Text variant="caption" tone="warn">
-          {`From a newer version, so left out: ${props.report.unknown.map(groupLabel).join(", ")}`}
-        </Text>
-      </Show>
+      <Notes notes={notes()} />
       <Text variant="caption" tone="dim">
         Private threads and uploads aren't counted here. If this workspace has
         no PIN yet, set one to open them.

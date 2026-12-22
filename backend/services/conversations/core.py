@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter, OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING
 
 from sqlalchemy import Engine, delete
@@ -160,6 +160,11 @@ class StoreCore:
     def evict_cache(self) -> None:
         """Drop every cached tree so the next read rehydrates from the database."""
         self._cache.clear()
+
+    def evict(self, conversation_ids: Iterable[str]) -> None:
+        """Drop these threads' cached trees, after their rows were written past the store."""
+        for conversation_id in conversation_ids:
+            _ = self._cache.pop(conversation_id, None)
 
     @property
     def cached_ids(self) -> list[str]:

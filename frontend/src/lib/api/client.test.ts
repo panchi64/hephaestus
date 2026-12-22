@@ -30,14 +30,15 @@ afterEach(() => {
   clearToken();
 });
 
-test("postForBlob sends JSON with the token and returns the bytes untouched", async () => {
+test("postForResponse sends JSON with the token and returns the bytes untouched", async () => {
   // Not valid UTF-8, so a trip through text would show.
   const bytes = new Uint8Array([123, 0, 255, 254, 125]);
-  answer(new Response(bytes));
+  answer(new Response(bytes, { headers: { "X-About": "it" } }));
 
-  const blob = await api.postForBlob("/file", { name: "a" });
+  const response = await api.postForResponse("/file", { name: "a" });
 
-  expect(new Uint8Array(await blob.arrayBuffer())).toEqual(bytes);
+  expect(response.headers.get("X-About")).toBe("it");
+  expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
   const [request] = asked;
   expect(request.method).toBe("POST");
   expect(request.headers.get("authorization")).toBe("Bearer t0ken");
@@ -45,9 +46,9 @@ test("postForBlob sends JSON with the token and returns the bytes untouched", as
   expect(await request.json()).toEqual({ name: "a" });
 });
 
-test("a refused postForBlob carries the backend's detail", async () => {
+test("a refused postForResponse carries the backend's detail", async () => {
   answer(Response.json({ detail: "Leave out Uploads." }, { status: 413 }));
-  const error: unknown = await api.postForBlob("/file").catch((e) => e);
+  const error: unknown = await api.postForResponse("/file").catch((e) => e);
   expect(error).toMatchObject({ status: 413, detail: "Leave out Uploads." });
   expect(getToken()).toBe("t0ken");
   expect(expired).toBe(0);
@@ -57,7 +58,7 @@ test.each([401, 423])(
   "a %i ends the session for every kind of request",
   async (status) => {
     const requests = [
-      () => api.postForBlob("/file"),
+      () => api.postForResponse("/file"),
       () => api.getBlob("/file"),
       () => api.get("/thing"),
       () => api.postForm("/thing", new FormData()),

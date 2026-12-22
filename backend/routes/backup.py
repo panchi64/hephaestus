@@ -11,6 +11,7 @@ passphrase is not that.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import BinaryIO
@@ -20,7 +21,10 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.datastructures import UploadFile
 
+from core.auth import via_api_token
 from core.vault import VaultLocked
+from models.conversation import Conversation
+from models.memory import Memory
 from routes import deps
 from routes.camel import CamelModel
 from routes.deps import OPERATOR_ID
@@ -29,6 +33,7 @@ from services.backup import (
     MAX_FILE_BYTES,
     TOO_LARGE,
     BackupFormatError,
+    BackupImportReport,
     BackupManifest,
     BackupManifestItem,
     BackupPayloadError,
@@ -43,6 +48,16 @@ router = APIRouter(prefix="/backup", tags=["backup"])
 
 #: What a form adds around the file: its boundaries, the passphrase, the group names.
 FORM_MARGIN_BYTES = 1024 * 1024
+
+#: Each turn is embedded before it is stored, so a slow model server holds the queue up.
+WRITE_OUT_TIMEOUT_S = 60.0
+
+#: Whether this host would take the exported file back.
+OPENS_HERE_HEADER = "X-Backup-Opens-Here"
+#: The memory a host needs to restore it, in bytes.
+MEMORY_NEEDED_HEADER = "X-Backup-Memory-Needed"
+#: Whether an answer was under way, and so isn't in the file.
+ANSWERING_HEADER = "X-Backup-Answering"
 
 
 class ManifestItemOut(BaseModel):
@@ -76,15 +91,22 @@ class ExportIn(BaseModel):
     include: list[str] | None = None
 
 
-class ImportOut(BaseModel):
+class ImportOut(CamelModel):
     imported: dict[str, int]
     # Already here, so left alone.
     skipped: dict[str, int]
     # In the file but not restorable.
     failed: dict[str, int]
-    # Groups the file carried that this build has no table for: a backup from a newer
-    # version.
+    # Private threads or uploads weren't restorable. Never a count.
+    private_failed: bool
+    # Tables the file carried that this build doesn't have.
     unknown: list[str]
+    # Groups whose rows carried columns this build doesn't have.
+    partly_read: list[str]
+    # Files that were in the ordinary library here and are now private.
+    moved_to_private: int
+    # Restored ordinary threads no longer attach a file that is private here.
+    released_private: bool
 
 
 def _item_out(item: BackupManifestItem) -> ManifestItemOut:
@@ -122,12 +144,17 @@ async def backup_contents(request: Request) -> ContentsOut:
 async def export_backup(body: ExportIn, request: Request) -> StreamingResponse:
     """The backup file itself. It is finished before the first byte is sent, so a failure is
     an ordinary error answer and never a file cut short. A group that can hold private rows is
-    refused while the Private area is locked, whether or not it holds any."""
+    refused while the Private area is locked, whether or not it holds any.
+
+    What the page tells the operator about the file travels in headers: private rows weigh in
+    its size, so none of it may land in the manifest, which is readable while locked."""
     service = deps.backup(request)
     private_open = deps.private_visible(request)
     if private_open:
         deps.private_area(request).touch()
+    answering = _answering(request, body.include)
     try:
+        await _write_out(request, body.include)
         file, manifest = await service.export(
             OPERATOR_ID, body.secret, include=body.include, private_open=private_open
         )
@@ -145,8 +172,47 @@ async def export_backup(body: ExportIn, request: Request) -> StreamingResponse:
             ),
             "Content-Length": str(file.size),
             "Cache-Control": "no-store",
+            OPENS_HERE_HEADER: _flag(file.opens_here),
+            MEMORY_NEEDED_HEADER: str(file.memory_needed),
+            ANSWERING_HEADER: _flag(answering or _answering(request, body.include)),
+            "Access-Control-Expose-Headers": ", ".join(
+                (OPENS_HERE_HEADER, MEMORY_NEEDED_HEADER, ANSWERING_HEADER)
+            ),
         },
     )
+
+
+def _flag(value: bool) -> str:
+    return "true" if value else "false"
+
+
+def _wants(include: list[str] | None, model: type[Conversation] | type[Memory]) -> bool:
+    return include is None or model.__backup__.section in include
+
+
+def _answering(request: Request, include: list[str] | None) -> bool:
+    """Whether an answer is under way in a wanted thread: it is stored only once it ends."""
+    return _wants(include, Conversation) and any(
+        run.conversation_id is not None and not run.is_terminal
+        for run in deps.registry(request).list(OPERATOR_ID)
+    )
+
+
+async def _write_out(request: Request, include: list[str] | None) -> None:
+    """Bring the database up to what the app already shows, since an export reads only that:
+    turns wait in a queue, and memory files are indexed when next read."""
+    if not deps.vault(request).is_unlocked:
+        raise VaultLocked("the app is locked")
+    if _wants(include, Conversation):
+        try:
+            await asyncio.wait_for(deps.store(request).flush(), WRITE_OUT_TIMEOUT_S)
+        except TimeoutError:
+            raise HTTPException(
+                status_code=503,
+                detail="The newest messages are still being saved. Try again in a minute.",
+            ) from None
+    if _wants(include, Memory):
+        await deps.memory(request).sync(OPERATOR_ID)
 
 
 async def sent(
@@ -170,10 +236,20 @@ def _refuse_oversized(request: Request) -> None:
         raise HTTPException(status_code=413, detail=TOO_LARGE)
 
 
+async def _require_private_open(request: Request) -> None:
+    """Refuse an import while a PIN is set and the Private area is locked: what it reports and
+    what it skips could say what the area holds. With no PIN there is nothing to open, and a
+    new host has to be able to restore."""
+    area = deps.private_area(request)
+    if (await area.status(OPERATOR_ID)).pin_set:
+        area.require_visible(True, by_operator=not via_api_token(request.state))
+
+
 @router.post("/import", response_model=ImportOut)
 async def import_backup(request: Request) -> ImportOut:
     """Merge a backup file, sent as a multipart form: ``file``, ``secret`` and any number of
-    ``include``. The form is read by hand so its size is checked first."""
+    ``include``. The form is read by hand so its size and the PIN are checked first."""
+    await _require_private_open(request)
     _refuse_oversized(request)
     async with request.form(max_files=1) as form:
         file, secret = form.get("file"), form.get("secret")
@@ -192,14 +268,17 @@ async def _merged(
         conversations=deps.store(request),
         uploads=deps.uploads(request),
         upload_index=deps.app_state(request).corpus_uploads,
-        upload_privacy=deps.upload_privacy(request),
         reindexer=deps.embedding_reindexer(request),
     )
+    report = BackupImportReport()
     try:
-        report = await deps.backup(request).import_backup(
-            OPERATOR_ID, secret, source, include=include
-        )
-        await aftercare.settle(OPERATOR_ID, report)
+        try:
+            _ = await deps.backup(request).import_backup(
+                OPERATOR_ID, secret, source, include=include, report=report
+            )
+        finally:
+            # Also after a failure: the next import skips the rows this one wrote.
+            await aftercare.settle(OPERATOR_ID, report)
     except BackupSecretError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     except BackupTooLargeError as exc:
@@ -212,5 +291,9 @@ async def _merged(
         imported=report.imported,
         skipped=report.skipped,
         failed=report.failed,
+        private_failed=report.private_failed,
         unknown=list(report.unknown),
+        partly_read=list(report.unread),
+        moved_to_private=report.moved_to_private,
+        released_private=report.released_private,
     )

@@ -21,15 +21,20 @@ import { createSettled } from "~/lib/settled";
 import { exportBackup, refreshBackup, useBackupContents } from "../data";
 import {
   backupFileName,
+  exportNotes,
   groupAmount,
   groupLabel,
+  isPartial,
   NOT_INCLUDED,
+  type Note,
 } from "../groups";
+import { Notes } from "./Notes";
 import type { BackupInclude, BackupManifestItem } from "../model";
 
 interface ReadyFile {
   name: string;
   blob: Blob;
+  notes: Note[];
 }
 
 function download(file: ReadyFile): void {
@@ -71,11 +76,12 @@ export function ExportPanel(): JSX.Element {
     setReady(null);
     setExporting(true);
     try {
-      const blob = await exportBackup(secret(), includes());
-      if (!blob) return;
-      setReady({ name: backupFileName(new Date()), blob });
+      const file = await exportBackup(secret(), includes());
+      if (!file) return;
+      const notes = exportNotes(file);
+      setReady({ name: backupFileName(new Date()), blob: file.blob, notes });
       setSecret("");
-      toast.success("Backup ready to download.");
+      if (!isPartial(notes)) toast.success("Backup ready to download.");
     } catch (err) {
       setError(
         isApiError(err) ? err.detail : "The connection to the backend dropped.",
@@ -90,7 +96,8 @@ export function ExportPanel(): JSX.Element {
       <Stack gap={4}>
         <Text variant="body" tone="dim">
           One encrypted file, sealed with the recovery passphrase below rather
-          than your login password, so it restores on any host.
+          than your login password, so it can be restored on another host. A
+          large file needs a host with enough memory: the export says how much.
         </Text>
         <Stack gap={2}>
           <Row align="center" justify="between">
@@ -185,24 +192,30 @@ export function ExportPanel(): JSX.Element {
         </Show>
         <Show when={ready()}>
           {(file) => (
-            <Row gap={2} align="center" justify="between">
-              <Row gap={2} align="center">
-                <StatusFlag status="nominal" dot>
-                  Ready
-                </StatusFlag>
-                <Text variant="micro" tone="dim">
-                  {`${file().name} · ${bytes(file().blob.size)}`}
-                </Text>
+            <Stack gap={2}>
+              <Row gap={2} align="center" justify="between">
+                <Row gap={2} align="center">
+                  <StatusFlag
+                    status={isPartial(file().notes) ? "warn" : "nominal"}
+                    dot
+                  >
+                    {isPartial(file().notes) ? "Read this first" : "Ready"}
+                  </StatusFlag>
+                  <Text variant="micro" tone="dim">
+                    {`${file().name} · ${bytes(file().blob.size)}`}
+                  </Text>
+                </Row>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  leading="download"
+                  onClick={() => download(file())}
+                >
+                  Download
+                </Button>
               </Row>
-              <Button
-                variant="ghost"
-                size="sm"
-                leading="download"
-                onClick={() => download(file())}
-              >
-                Download
-              </Button>
-            </Row>
+              <Notes notes={file().notes} />
+            </Stack>
           )}
         </Show>
         <Button

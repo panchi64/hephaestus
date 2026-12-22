@@ -52,13 +52,24 @@ CIPHER = "AES-256-GCM"
 MAX_PAYLOAD_BYTES = 2**31 - 1024
 #: What surrounds the payload in a file: a few hundred bytes of header.
 _MARGIN = 64 * 1024
-#: Opening a file takes about seven times its size in memory, so a small host opens less
-#: than the format can hold.
+#: Opening a file takes about seven times its size in memory, and reading what it unpacks to
+#: about three times that, so a host opens a file only up to these shares of its memory.
+_FILE_SHARE = 8
+_DOCUMENT_SHARE = 4
+_MEMORY_BYTES = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
 MAX_FILE_BYTES = min(
     (MAX_PAYLOAD_BYTES + 1024) * 4 // 3 + _MARGIN,
-    os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // 8,
+    _MEMORY_BYTES // _FILE_SHARE,
 )
+MAX_DOCUMENT_BYTES = _MEMORY_BYTES // _DOCUMENT_SHARE
 TOO_LARGE = f"That file is too large to open here (at most {MAX_FILE_BYTES / 1024**3:.1f} GB)."
+
+#: Real rows compress ten times or so. A payload that unpacks to far more was made to exhaust
+#: the host that opens it, so past the floor it is refused.
+_MAX_RATIO = 100
+_RATIO_FLOOR_BYTES = 256 * 1024 * 1024
+#: The nonce and tag around the payload.
+_SEAL_BYTES = 28
 
 #: Argon2 refuses a shorter one.
 _MIN_SALT_BYTES = 8
@@ -78,7 +89,7 @@ class BackupSecretError(HephaestusError):
 
 
 class BackupTooLargeError(HephaestusError):
-    """More than one backup file can hold."""
+    """More than one backup file can hold, or than this host can open."""
 
 
 @dataclass(frozen=True)
@@ -88,10 +99,23 @@ class SealedFile:
     head: bytes
     sealed: bytes
     tail: bytes
+    #: The bytes its payload unpacks to.
+    unpacked: int = 0
 
     @property
     def size(self) -> int:
         return len(self.head) + (len(self.sealed) + 2) // 3 * 4 + len(self.tail)
+
+    @property
+    def opens_here(self) -> bool:
+        """Whether this host would take the file back."""
+        payload_bytes = len(self.sealed) - _SEAL_BYTES
+        return self.size <= MAX_FILE_BYTES and self.unpacked <= document_limit(payload_bytes)
+
+    @property
+    def memory_needed(self) -> int:
+        """The memory a host needs to open the file, in bytes."""
+        return max(self.size * _FILE_SHARE, self.unpacked * _DOCUMENT_SHARE)
 
     def chunks(self) -> Iterator[bytes]:
         """The file's bytes, in order."""
@@ -102,13 +126,20 @@ class SealedFile:
         yield self.tail
 
 
+def document_limit(payload_bytes: int) -> int:
+    """The most a payload of this size may unpack to on this host."""
+    return min(MAX_DOCUMENT_BYTES, max(_RATIO_FLOOR_BYTES, payload_bytes * _MAX_RATIO))
+
+
 def _aad(header: Mapping[str, object]) -> bytes:
     return json.dumps(header, sort_keys=True, separators=(",", ":")).encode()
 
 
-def seal(secret: str, payload: bytes, *, created_at: datetime | None = None) -> SealedFile:
-    """Wrap ``payload`` into a self-describing, encrypted file. CPU-heavy (Argon2id): call it
-    off the event loop."""
+def seal(
+    secret: str, payload: bytes, *, created_at: datetime | None = None, unpacked: int = 0
+) -> SealedFile:
+    """Wrap ``payload``, which unpacks to ``unpacked`` bytes, into a self-describing, encrypted
+    file. CPU-heavy (Argon2id): call it off the event loop."""
     if not secret:
         raise ValueError("a backup secret is required")
     salt = crypto.generate_salt()
@@ -130,6 +161,7 @@ def seal(secret: str, payload: bytes, *, created_at: datetime | None = None) -> 
         head=json.dumps(header).removesuffix("}").encode() + b', "payload": "',
         sealed=crypto.aead_encrypt(key, payload, _aad(header)),
         tail=b'"}',
+        unpacked=unpacked,
     )
 
 

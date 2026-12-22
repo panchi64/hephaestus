@@ -1,4 +1,5 @@
-"""Exporting what the Private area guards takes the PIN, and nothing says what it guards."""
+"""Exporting what the Private area guards takes the PIN, restoring takes one that is set, and
+nothing says what it guards."""
 
 from __future__ import annotations
 
@@ -18,7 +19,18 @@ from services.backup.reader import OwnedRows
 from ._helpers import client_app
 from ._json import json_body, obj
 from .test_backup_routes import send_backup
-from .test_backup_threads import OWNER, SECRET, Host, host, turn
+from .test_backup_threads import (
+    OWNER,
+    SECRET,
+    Host,
+    branched_thread,
+    host,
+    payload_of,
+    sealed,
+    table,
+    turn,
+)
+from .test_backup_uploads import stored_file
 
 PIN = {"pin": "4821"}
 
@@ -165,17 +177,58 @@ async def test_a_private_row_that_came_some_other_way_is_not_exported_unguarded(
 # --- what a restore says --------------------------------------------------------------------
 
 
-async def test_a_restore_needs_no_pin_and_never_mentions_private_rows(tmp_path: Path):
+async def test_a_restore_never_counts_private_rows(tmp_path: Path):
     ordinary = await _backup_of(tmp_path, private=False)
     hidden = await _backup_of(tmp_path, private=True)
     async with client_app() as (client, _):
-        await _locked_with_pin(client)
         report = json_body(await send_backup(client, hidden))
         for outcome in ("imported", "skipped", "failed"):
             assert obj(report[outcome])["threads"] == 0
+        assert report["privateFailed"] is False
         again = json_body(await send_backup(client, hidden))
         assert obj(again["skipped"])["threads"] == 0
         assert obj(json_body(await send_backup(client, ordinary))["imported"])["threads"] == 1
+
+
+async def test_a_locked_area_refuses_a_restore_before_the_file_is_opened(tmp_path: Path):
+    """Whatever is sent, a wrong passphrase or no file at all: the answer describes nothing."""
+    saved = await _backup_of(tmp_path, private=False)
+    async with client_app() as (client, app):
+        await _locked_with_pin(client)
+        answers = [
+            await send_backup(client, saved),
+            await send_backup(client, saved, secret="wrong"),
+            await send_backup(client, b"not a backup"),
+            await client.post("/backup/import", data={"secret": SECRET}),
+        ]
+        assert {(r.status_code, r.content) for r in answers} == {
+            (403, b'{"detail":"private_locked"}')
+        }
+        assert await app_state(app).conversations.list_conversations(OWNER) == []
+
+        assert (await client.post("/private/unlock", json=PIN)).status_code == 200
+        assert (await send_backup(client, saved)).status_code == 200
+        assert len(await app_state(app).conversations.list_conversations(OWNER)) == 1
+
+
+async def test_private_items_that_fail_are_said_without_a_number(tmp_path: Path):
+    async with host(tmp_path, "source") as source:
+        source.add(stored_file(source, private=True))
+        _ = await branched_thread(source.store)
+        hidden = await branched_thread(source.store, private=True)
+        payload = payload_of(await source.export())
+    broken = payload_of(sealed(payload))
+    for message in table(broken, "threads", "Message"):
+        if message["conversation_id"] == hidden and message["seq"] == 1:
+            message["parent_id"] = "0" * 32
+    [upload] = table(payload, "uploads", "Upload")
+    upload["blob_enc"] = {"not": "bytes"}
+    for damaged in (broken, payload):
+        async with client_app() as (client, _):
+            report = json_body(await send_backup(client, sealed(damaged)))
+            assert report["privateFailed"] is True
+            assert obj(report["imported"])["threads"] == 1
+            assert set(obj(report["failed"]).values()) == {0}
 
 
 async def test_a_thread_made_private_here_is_not_reported_as_already_here(tmp_path: Path):

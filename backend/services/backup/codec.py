@@ -12,14 +12,17 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
-from sqlalchemy import Column
+from sqlalchemy import JSON, Column
 from sqlalchemy.types import TypeDecorator
 
 from core.vault import Vault
 
 from .manifest import BackupEntity, BackupModel
 
-type _Kind = Literal["bytes", "datetime", "json", "plain"]
+type _Kind = Literal["bytes", "datetime", "json", "text", "flag", "integer", "number"]
+
+#: What SQLite holds in an integer column.
+_INTEGER_LIMIT = 2**63
 
 
 @dataclass(frozen=True)
@@ -35,19 +38,28 @@ def _column_kind(column: Column[object]) -> _Kind:
 
     A decorated type is read through to what it decorates: SQLModel declares every
     ``datetime`` field as its own ``UTCDateTime`` decorator over ``DateTime``, and a
-    decorator reports no ``python_type`` of its own."""
+    decorator reports no ``python_type`` of its own.
+
+    Raises ``TypeError`` for a type no backup carries yet."""
     column_type = column.type
     if isinstance(column_type, TypeDecorator):
         column_type = column_type.impl_instance
-    try:
-        python_type = column_type.python_type
-    except NotImplementedError:  # JSON and other structural columns
+    if isinstance(column_type, JSON):
         return "json"
-    if python_type is bytes:
-        return "bytes"
-    if python_type is datetime:
-        return "datetime"
-    return "plain"
+    kind = _KINDS.get(column_type.python_type)
+    if kind is None:
+        raise TypeError(f"a backup can't carry {column}")
+    return kind
+
+
+_KINDS: Mapping[type[object], _Kind] = {
+    bytes: "bytes",
+    datetime: "datetime",
+    str: "text",
+    bool: "flag",
+    int: "integer",
+    float: "number",
+}
 
 
 class RowCodec:
@@ -131,14 +143,18 @@ def _to_json(value: object, kind: _Kind) -> object:
 
 
 def _from_json(value: object, kind: _Kind) -> object:
-    if value is None:
-        return None
-    if kind == "bytes":
-        if not isinstance(value, str | bytes):
-            raise TypeError("a bytes column is carried as base64 text")
-        return base64.b64decode(value)
-    if kind == "datetime":
-        if not isinstance(value, str):
-            raise TypeError("a datetime column is carried as ISO text")
-        return datetime.fromisoformat(value)
-    return value
+    match kind, value:
+        case (_, None) | ("json", _) | ("text", str()) | ("flag", bool()):
+            return value
+        case "bytes", str():
+            return base64.b64decode(value)
+        case "datetime", str():
+            return datetime.fromisoformat(value)
+        case "integer", int() if (
+            not isinstance(value, bool) and -_INTEGER_LIMIT <= value < _INTEGER_LIMIT
+        ):
+            return value
+        case "number", int() | float() if not isinstance(value, bool):
+            return float(value)
+        case _:
+            raise TypeError(f"a {kind} column can't hold what the file has")

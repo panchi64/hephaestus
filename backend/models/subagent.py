@@ -9,7 +9,8 @@ It is also the single source for the cap (how many are live), the parent's wake 
 deliver a report) and the panel, so no copy can go stale.
 
 A backup carries it with its thread. The run it was on stays behind, so one that was working or
-waiting on an answer is restored as stopped, and what names its workspace is left out.
+waiting on an answer is restored with the status it last reported, or as stopped, and what names
+its workspace is left out (``services/backup/lineage.py``).
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ class SubagentRecord(Table, table=True):
         section="threads",
         order=2,
         part_of=BackupRef("parent_conversation_id", "Conversation"),
-        omit=("workspace_key", "delegation_id", "base_ref", "filed_status", "standing_status"),
+        omit=("workspace_key", "delegation_id", "base_ref", "parent_run_id"),
         refs=(BackupRef("project_id", "Project"),),
         restore_as={"status": {"running": "stopped", "blocked": "stopped"}},
     )

@@ -61,8 +61,8 @@ class BackupSpec:
     ``part_of`` makes a row a piece of its parent: it is exported with it, imported in the
     parent's transaction or not at all, and never counted.
 
-    ``nested_by`` names the column holding a row's parent in the same table. A row and
-    everything under it are imported as one, and skipped as one.
+    ``nested_by`` names the column holding a row's parent in the same table. A row that isn't
+    here and everything missing under it are imported as one.
 
     ``scratch_flag`` is a boolean column: a row with it set is left out, unless it sits under
     a row that is in, and is never counted.

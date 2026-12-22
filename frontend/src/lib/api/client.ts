@@ -220,9 +220,8 @@ export const api = {
   async getBlob(path: string): Promise<Blob> {
     return (await api.getResponse(path)).blob();
   },
-  /** POST JSON and take the answer as raw bytes. For a file made on request, which may be
-   *  longer than a JavaScript string can be. */
-  async postForBlob(path: string, body?: unknown): Promise<Blob> {
-    return (await sendJson("POST", path, body)).blob();
-  },
+  /** `getResponse` for a POST of JSON. For a file made on request, whose headers describe it
+   *  and whose bytes may be longer than a JavaScript string can be. */
+  postForResponse: (path: string, body?: unknown): Promise<Response> =>
+    sendJson("POST", path, body),
 };

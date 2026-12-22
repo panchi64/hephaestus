@@ -177,6 +177,42 @@ async def test_a_damaged_or_foreign_file_is_named_as_one(tmp_path: Path):
             _ = open_file(BACKUP_SECRET, BytesIO(content))
 
 
+async def test_a_payload_made_to_exhaust_memory_is_given_up_on(tmp_path: Path):
+    _, _, backup = await _host(tmp_path)
+    packed = BytesIO()
+    with gzip.GzipFile(fileobj=packed, mode="wb") as gz:
+        for _ in range(300):
+            _ = gz.write(b" " * 1024 * 1024)
+    saved = b"".join(envelope_module.seal(BACKUP_SECRET, packed.getvalue()).chunks())
+    assert len(saved) < 1024 * 1024
+    with pytest.raises(BackupTooLargeError):
+        _ = await backup.import_backup(OWNER, BACKUP_SECRET, BytesIO(saved))
+
+
+async def test_an_export_knows_whether_this_host_would_take_it_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    engine, vault, backup = await _host(tmp_path)
+    _ = await _seed(engine, vault)
+    file, _ = await backup.export(OWNER, BACKUP_SECRET)
+    unpacked = gzip.decompress(open_file(BACKUP_SECRET, BytesIO(b"".join(file.chunks()))))
+    assert file.unpacked == len(unpacked)
+    assert file.opens_here
+    assert file.memory_needed >= file.size * 7
+
+    for limit, least in (("MAX_FILE_BYTES", file.size), ("MAX_DOCUMENT_BYTES", file.unpacked)):
+        for allowed, opens in ((least, True), (least - 1, False)):
+            with monkeypatch.context() as patched:
+                patched.setattr(envelope_module, limit, allowed)
+                assert file.opens_here is opens
+                source = BytesIO(b"".join(file.chunks()))
+                if opens:
+                    _ = await backup.import_backup(OWNER, BACKUP_SECRET, source)
+                else:
+                    with pytest.raises(BackupTooLargeError):
+                        _ = await backup.import_backup(OWNER, BACKUP_SECRET, source)
+
+
 async def test_too_much_for_one_file_is_an_error_either_way(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):

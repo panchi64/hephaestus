@@ -25,6 +25,17 @@ export interface BackupContents {
   maxFileBytes: number;
 }
 
+/** A finished export, and what the operator should know before relying on it. */
+export interface BackupFile {
+  blob: Blob;
+  /** Whether this host has the memory to restore it. */
+  opensHere: boolean;
+  /** The memory a host needs to restore it, in bytes. */
+  memoryNeeded: number;
+  /** An answer was under way while it was taken, so that answer isn't in it. */
+  answering: boolean;
+}
+
 /** What a merge did, per section. */
 export interface BackupImportReport {
   imported: Record<string, number>;
@@ -32,6 +43,14 @@ export interface BackupImportReport {
   skipped: Record<string, number>;
   /** In the file but not restorable. */
   failed: Record<string, number>;
-  /** Groups the file carried that this build has no table for. */
+  /** Private threads or uploads weren't restorable. Never a count. */
+  privateFailed: boolean;
+  /** Tables the file carried that this build doesn't have. */
   unknown: string[];
+  /** Groups whose rows carried details this build doesn't have. */
+  partlyRead: string[];
+  /** Files that were in the library here and are now private. */
+  movedToPrivate: number;
+  /** Restored threads no longer attach a file that is private here. */
+  releasedPrivate: boolean;
 }

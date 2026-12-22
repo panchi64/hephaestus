@@ -23,10 +23,22 @@ _SIZED_BATCH = 1
 
 def is_counted(entity: BackupEntity, values: Mapping[str, object]) -> bool:
     """Whether a row shows up in the numbers the operator reads."""
-    spec = entity.spec
-    return spec.part_of is None and not any(
-        flag is not None and values.get(flag) for flag in (spec.scratch_flag, spec.private_flag)
-    )
+    return _is_theirs(entity, values) and not _is_private(entity, values)
+
+
+def is_uncounted_private(entity: BackupEntity, values: Mapping[str, object]) -> bool:
+    """Whether a row is the operator's own and stays out of the numbers for being private."""
+    return _is_theirs(entity, values) and _is_private(entity, values)
+
+
+def _is_theirs(entity: BackupEntity, values: Mapping[str, object]) -> bool:
+    scratch = entity.spec.scratch_flag
+    return entity.spec.part_of is None and not (scratch is not None and values.get(scratch))
+
+
+def _is_private(entity: BackupEntity, values: Mapping[str, object]) -> bool:
+    flag = entity.spec.private_flag
+    return flag is not None and bool(values.get(flag))
 
 
 def is_host_sealed(entity: BackupEntity, values: Mapping[str, object]) -> bool:

@@ -10,9 +10,10 @@ skill. The exception is a *skipped twin*: a skill already here under its own id 
 written, so rows still carrying the file's id for it would point at nothing. The merge records
 file-id → local-id for it, and re-points the rows that refer to it before they are written.
 
-Rows are written a **unit** at a time: a row with the rows under it and all their parts. A
-thread is one unit, so an import that stops midway leaves whole threads behind and never a
-truncated one that the next import would skip as already here.
+Rows are written a **unit** at a time: a row with the missing rows under it and all their parts.
+A thread is one unit, so an import that stops midway leaves whole threads behind and never a
+truncated one that the next import would skip as already here. A sub-agent's thread deleted
+here comes back under its parent when this host still knows it (``lineage``).
 """
 
 from __future__ import annotations
@@ -21,11 +22,11 @@ import asyncio
 import logging
 import re
 from collections import defaultdict
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from sqlalchemy import Engine, delete, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import OperationalError, StatementError
 from sqlmodel import Session
 
 from core.db import in_session
@@ -34,13 +35,12 @@ from models._fields import new_id
 from services.shapes import as_int, as_list
 
 from .codec import RowCodec
+from .lineage import FileRow, LocalThreads
 from .manifest import BackupEntity, BackupModel, discover_entities
-from .reader import columns_of, is_counted, is_host_sealed
+from .reader import columns_of, is_counted, is_host_sealed, is_uncounted_private
 from .report import BackupImportReport
 
 logger = logging.getLogger(__name__)
-
-type FileRow = dict[str, object]
 
 #: What one transaction writes at most: SQLite has a single writer, and the drainers that
 #: persist a running chat wait for it.
@@ -61,6 +61,10 @@ class FileTable:
 @dataclass
 class _Unit:
     counted: int = 0
+    #: Holds a private row, which is in no count.
+    private: bool = False
+    #: An ordinary thread in it let go of a file that is private here.
+    released_private: bool = False
     weight: int = 0
     #: Flushed one after another: a part's foreign key names a row of an earlier group.
     groups: list[list[BackupModel]] = field(default_factory=list)
@@ -76,6 +80,8 @@ class _Here:
     private: set[str]
     #: For each key the entity declares, the local id behind each value of it.
     keys: list[tuple[tuple[str, ...], dict[tuple[object, ...], str]]]
+    #: How its rows nest here, for an entity whose rows do.
+    threads: LocalThreads | None = None
 
     def twin(self, entity: BackupEntity, values: Mapping[str, object]) -> str | None:
         """The local id of the row that is the same record under another id."""
@@ -109,7 +115,7 @@ class Merger:
             self._engine, lambda session: self._read(session, entity, [p.entity for p in parts])
         )
         by_parent = [(part.entity, _by_parent(part)) for part in parts]
-        families = _families(entity, table.rows)
+        families = _families(entity, table.rows, here.ids)
         more = True
         while more:
             units, more = await asyncio.to_thread(
@@ -132,6 +138,7 @@ class Merger:
             ids=set(connection.execute(ids).scalars()),
             private=set(connection.execute(ids.where(table.c[flag])).scalars()) if flag else set(),
             keys=[(key, {}) for key in keys],
+            threads=LocalThreads.read(session, self._owner_id) if entity.spec.nested_by else None,
         )
         columns = tuple(dict.fromkeys(name for key in keys for name in key))
         if not columns:
@@ -181,13 +188,13 @@ class Merger:
         try:
             unit = self._built(entity, family, parts, here)
         except (KeyError, TypeError, ValueError) as exc:
-            logger.warning("backup: unreadable %s row (%s)", entity.name, type(exc).__name__)
-            self._fail(entity, counted)
+            logger.warning("backup: refused %s row (%s)", entity.name, type(exc).__name__)
+            private = any(is_uncounted_private(entity, row) for row in family)
+            self._fail(entity, counted, private=private)
             return None
         if isinstance(unit, str):
             self._report.skipped[entity.spec.section] += 0 if unit in here.private else counted
             return None
-        unit.counted = counted
         return unit
 
     def _built(
@@ -214,16 +221,31 @@ class Merger:
         if entity.spec.fresh_ids:
             head["id"] = self._remap[file_id] = new_id()
 
-        # A row already here under a head that isn't keeps what it has, parts included.
-        rows = [head] + [
-            self._localized(entity, row) for row in family[1:] if row["id"] not in here.ids
-        ]
+        rows = [head] + [self._localized(entity, row) for row in family[1:]]
+        pieces = {
+            part.name: [
+                self._piece(part, piece, row["id"])
+                for row in rows
+                for piece in by_parent.get(str(row["id"]), ())
+            ]
+            for part, by_parent in parts
+        }
         unit = _Unit()
+        if here.threads is not None:
+            unit.released_private = here.threads.fit(rows, pieces)
+        unit.counted = sum(is_counted(entity, row) for row in rows)
+        unit.private = any(is_uncounted_private(entity, row) for row in rows)
         self._add(unit, entity, rows)
-        for part, by_parent in parts:
-            pieces = [piece for row in rows for piece in by_parent.get(str(row["id"]), ())]
-            self._add(unit, part, [self._localized(part, piece) for piece in pieces])
+        for part, _ in parts:
+            self._add(unit, part, pieces[part.name])
         return unit
+
+    def _piece(self, part: BackupEntity, incoming: Mapping[str, object], parent: object) -> FileRow:
+        """A part as this host would hold it, under the row it was grouped with."""
+        values = self._localized(part, incoming)
+        if part.spec.part_of is not None:
+            values[part.spec.part_of.column] = parent
+        return values
 
     def _add(self, unit: _Unit, entity: BackupEntity, rows: list[FileRow]) -> None:
         codec = self._codec(entity)
@@ -283,8 +305,8 @@ class Merger:
     async def _write(
         self, entity: BackupEntity, units: list[_Unit], parts: list[BackupEntity]
     ) -> None:
-        """Write the units in one transaction, or one by one when a row among them breaks a
-        constraint, so only the unit it is in is lost."""
+        """Write the units in one transaction, or one by one when the database refuses a row
+        among them, so only the unit it is in is lost."""
 
         def work(session: Session) -> None:
             for unit in units:
@@ -303,21 +325,26 @@ class Merger:
 
         try:
             await in_session(self._engine, work)
-        except IntegrityError:
+        except OperationalError:
+            # The database itself failed (a held lock, a full disk), not a row.
+            raise
+        except (StatementError, UnicodeError) as exc:
             if len(units) > 1:
                 for unit in units:
                     await self._write(entity, [unit], parts)
                 return
-            logger.warning("backup: a %s row conflicts with what is here", entity.name)
-            self._fail(entity, units[0].counted)
+            logger.warning("backup: a %s row was refused (%s)", entity.name, type(exc).__name__)
+            self._fail(entity, units[0].counted, private=units[0].private)
             return
         self._report.imported[entity.spec.section] += sum(unit.counted for unit in units)
+        self._report.released_private |= any(unit.released_private for unit in units)
         self._report.written.setdefault(entity.name, []).extend(
             model.id for unit in units for model in unit.groups[0]
         )
 
-    def _fail(self, entity: BackupEntity, counted: int) -> None:
+    def _fail(self, entity: BackupEntity, counted: int, *, private: bool) -> None:
         self._report.failed[entity.spec.section] += counted
+        self._report.private_failed |= private
 
     def _codec(self, entity: BackupEntity) -> RowCodec:
         if entity.name not in self._codecs:
@@ -348,13 +375,22 @@ def _by_parent(part: FileTable) -> dict[str, list[FileRow]]:
     return found
 
 
-def _families(entity: BackupEntity, rows: Iterable[FileRow]) -> Iterator[list[FileRow]]:
-    """Each row with the rows under it, its own first."""
+def _families(
+    entity: BackupEntity, rows: Iterable[FileRow], here: Collection[str]
+) -> Iterator[list[FileRow]]:
+    """Each missing row with the missing rows under it, its own first. One already here stands
+    alone, so what is missing under it isn't taken for here as well."""
     nested_by = entity.spec.nested_by
     if nested_by is None:
         yield from ([row] for row in rows)
         return
-    by_id = {str(row.get("id")): row for row in rows}
+    by_id: dict[str, FileRow] = {}
+    for row in rows:
+        row_id = str(row.get("id"))
+        if row_id in here:
+            yield [row]
+        else:
+            by_id[row_id] = row
 
     def root(row_id: str) -> str:
         seen: set[str] = set()
