@@ -16,22 +16,17 @@ import type {
   TaskSchedule,
 } from "./model";
 
-/** `ScheduledTask` DTO as the backend actually sends it — identical to the seam
- *  type except `webhookUrl` arrives as a path relative to the API origin. */
+/** As the backend sends it: `webhookUrl` is a path relative to the API origin. */
 interface TaskOut extends Omit<ScheduledTask, "webhookUrl"> {
   webhookUrl?: string;
 }
 
-/** Compose the absolute, ready-to-copy webhook URL from the backend's relative
- *  path (present only on `webhook`-type tasks). */
 function toTask(dto: TaskOut): ScheduledTask {
   return {
     ...dto,
     webhookUrl: dto.webhookUrl ? apiUrl(dto.webhookUrl) : undefined,
   };
 }
-
-/* ── List (the seam) ──────────────────────────────────────────────────────── */
 
 async function fetchTasks(): Promise<ScheduledTask[]> {
   const { items } = await api.get<{ items: TaskOut[] }>("/tasks");
@@ -44,12 +39,9 @@ export function useScheduledTasks(): Accessor<ScheduledTask[]> {
   return createMemo(() => getTasks());
 }
 
-/** Invalidate the list after a mutation. */
 export function refreshTasks(): void {
   void revalidate(getTasks.key);
 }
-
-/* ── Plugin templates ─────────────────────────────────────────────────────── */
 
 const getTemplates = query(async () => {
   const { items } = await api.get<{ items: RoutineTemplate[] }>(
@@ -58,20 +50,16 @@ const getTemplates = query(async () => {
   return items;
 }, "routine-templates");
 
-/** Routine templates offered by published plugins. */
 export function useRoutineTemplates(): Accessor<RoutineTemplate[]> {
   return createMemo(() => getTemplates());
 }
 
-/* ── Pre-authorization scopes ─────────────────────────────────────────────── */
+export function refreshRoutineTemplates(): void {
+  void revalidate(getTemplates.key);
+}
 
-/** The tools this workspace can pause a run for, as the backend derives them.
- *
- *  Fetched, never listed here: the operator's external tools are named from the
- *  MCP servers and connectors *they* registered, so the set only exists at
- *  runtime. A hard-coded list would offer scopes that don't apply and silently
- *  omit every tool added after it was written — which is exactly what the list
- *  this replaced had done. */
+/** The tools a run can pause for. Fetched, since external tools are named from the MCP
+ *  servers and connectors the operator registers. */
 const getApprovalScopes = query(
   () => api.get<ApprovalScope[]>("/tools/approval-scopes"),
   "routine-approval-scopes",
@@ -81,7 +69,9 @@ export function useApprovalScopes(): Accessor<ApprovalScope[]> {
   return createMemo(() => getApprovalScopes());
 }
 
-/* ── Run history (per task, fetched lazily on expand) ─────────────────────── */
+export function refreshApprovalScopes(): void {
+  void revalidate(getApprovalScopes.key);
+}
 
 const RUNS_LIMIT = 50;
 
@@ -100,18 +90,20 @@ createAppRoot(() =>
     privateUnlocked,
     () => {
       refreshTasks();
-      void revalidate(getTaskRuns.key);
+      refreshTaskRuns();
     },
     { defer: true },
   ),
 );
 
-/** A task's run history, read per task (`GET /tasks/{id}/runs`) when a row expands. `runTaskNow` revalidates it. */
+/** A routine's run history, read when its row expands. */
 export function useTaskRuns(taskId: () => string | null): Accessor<TaskRun[]> {
   return createMemo(() => getTaskRuns(taskId()));
 }
 
-/* ── Mutations ─────────────────────────────────────────────────────────────── */
+export function refreshTaskRuns(): void {
+  void revalidate(getTaskRuns.key);
+}
 
 export interface TaskInput {
   kind: TaskKind;
@@ -147,17 +139,13 @@ export async function deleteTask(id: string): Promise<void> {
 
 export async function runTaskNow(id: string): Promise<{ taskRunId: string }> {
   const res = await api.post<{ taskRunId: string }>(`/tasks/${id}/run_now`);
-  void revalidate(getTaskRuns.key);
-  refreshTasks(); // picks up the new lastRunAt/nextRunAt once it settles
+  refreshTaskRuns();
+  refreshTasks();
   return res;
 }
 
-/** Rotate a webhook task's credential — the unguessable token is the sole
- *  credential (there is no separate secret/signature), so rotation is just a
- *  targeted PATCH that asks the backend to replace it and hand back the new
- *  URL. Only meaningful for `schedule.type === "webhook"` tasks. `rotateWebhookToken`
- *  is a one-shot action flag on `PATCH /tasks/{id}` (`routes/tasks.py`'s
- *  `TaskPatch.rotate_webhook_token`), not a stored field. */
+/** Replace a webhook routine's token, its only credential. `rotateWebhookToken` is an
+ *  action flag, not a stored field. */
 export async function rotateWebhook(id: string): Promise<ScheduledTask> {
   const dto = await api.patch<TaskOut>(`/tasks/${id}`, {
     rotateWebhookToken: true,
@@ -181,6 +169,10 @@ const getDrafts = query(
 /** Routines Talos wrote in `~/drafts/routines`. */
 export function useRoutineDrafts(): Accessor<DraftRow[]> {
   return createMemo(() => getDrafts());
+}
+
+export function refreshRoutineDrafts(): void {
+  void revalidate(getDrafts.key);
 }
 
 /** Publish what Talos drafted as an approved routine. */
@@ -214,8 +206,7 @@ export async function parseSchedule(
   });
 }
 
-/** The backend's message for a failure, verbatim; `fallback` covers a
- *  transport failure that produced none. */
-export function taskErrorMessage(err: unknown, fallback: string): string {
-  return isApiError(err) ? err.detail : fallback;
+/** What failed, then the backend's reason when it gave one. */
+export function taskErrorMessage(err: unknown, summary: string): string {
+  return isApiError(err) ? `${summary}. ${err.detail}` : `${summary}.`;
 }

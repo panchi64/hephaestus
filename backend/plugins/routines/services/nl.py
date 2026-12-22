@@ -53,7 +53,7 @@ class ScheduleNaturalLanguage:
         # An unbound or degraded role is not this parser's error.
         except Exception as exc:
             raise DegradedCapabilityError(
-                "natural-language schedules need a utility model to be configured"
+                "Reading a schedule from words needs a Background model."
             ) from exc
 
         agent = Agent(

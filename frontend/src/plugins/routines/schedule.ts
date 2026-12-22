@@ -1,7 +1,6 @@
-/** Schedule-builder helpers shared by the create/edit form and the routine list's
- *  human-readable schedule summary — extracted so the value<->seconds mapping
- *  and cron-shape hint live in exactly one place. */
-import { parseInstant } from "~/lib/format";
+/** Schedule helpers shared by the routine form and the routine list. */
+import { dateTime, parseInstant } from "~/lib/format";
+import { cronWords } from "./cronWords";
 import type { ScheduledTask, TaskSchedule } from "./model";
 
 export type IntervalUnit = "seconds" | "minutes" | "hours" | "days";
@@ -13,8 +12,7 @@ export const UNIT_SECONDS: Record<IntervalUnit, number> = {
   days: 86400,
 };
 
-/** Pick the largest whole unit an interval divides evenly into, for display —
- *  the inverse of the value+unit → seconds mapping the form submits. */
+/** An interval in the largest unit that divides it evenly. */
 export function secondsToValueUnit(seconds: number): {
   value: string;
   unit: IntervalUnit;
@@ -27,42 +25,56 @@ export function secondsToValueUnit(seconds: number): {
   return { value: String(seconds), unit: "seconds" };
 }
 
-/** `datetime-local` <-> ISO. `datetime-local` has no timezone, so it's treated
- *  as the operator's local time (matching the native picker's own semantics). */
+/** A backend instant as a `datetime-local` value, which is local wall-clock time. */
 export function isoToLocalInput(iso: string): string {
-  // The ISO side is a backend stamp, so it goes through `parseInstant` — read as
-  // local, a zone-less one would put the picker hours off. The *other* direction
-  // stays a bare `new Date` (`TaskFormModal`), because a `datetime-local` value
-  // genuinely is wall-clock in the operator's zone.
   const d = new Date(parseInstant(iso));
   if (Number.isNaN(d.getTime())) return "";
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-/** Client-hint-only shape check (five space-separated fields) — the backend is
- *  the validation authority; this is immediate UX feedback. */
+/** A shape check for early feedback; the backend is the validation authority. */
 export const CRON_PATTERN =
   /^[\d*,\-/]+\s+[\d*,\-/]+\s+[\d*,\-/]+\s+[\d*,\-/]+\s+[\d*,\-/]+$/;
 
-/** One-line, human-readable schedule summary for the routine list row. */
-export function humanizeSchedule(schedule: TaskSchedule): string {
+/** Aliases such as `Etc/UTC` and `UTC` name one zone. */
+function canonicalZone(zone: string): string {
+  if (/^(Etc\/)?(UTC|GMT)$/.test(zone)) return "UTC";
+  try {
+    return new Intl.DateTimeFormat("en-US", {
+      timeZone: zone,
+    }).resolvedOptions().timeZone;
+  } catch {
+    return zone;
+  }
+}
+
+/** A schedule in words. A cron's zone is named when it isn't the browser's, and a cron
+ *  with no exact sentence reads as itself. */
+export function humanizeSchedule(
+  schedule: TaskSchedule,
+  localZone: string = browserTimezone(),
+): string {
   switch (schedule.type) {
     case "once":
-      return schedule.runAt
-        ? new Date(parseInstant(schedule.runAt)).toLocaleString()
-        : "once";
+      return schedule.runAt ? `Once on ${dateTime(schedule.runAt)}` : "Once";
     case "interval": {
-      if (!schedule.everySeconds) return "interval";
+      if (!schedule.everySeconds) return "At an interval";
       const { value, unit } = secondsToValueUnit(schedule.everySeconds);
-      return `every ${value} ${unit}`;
+      return value === "1"
+        ? `Every ${unit.slice(0, -1)}`
+        : `Every ${value} ${unit}`;
     }
-    case "cron":
-      return schedule.cron
-        ? `${schedule.cron}${schedule.timezone ? ` (${schedule.timezone})` : ""}`
-        : "cron";
+    case "cron": {
+      if (!schedule.cron) return "On a cron schedule";
+      const zone = schedule.timezone;
+      const elsewhere =
+        zone && canonicalZone(zone) !== canonicalZone(localZone);
+      const words = cronWords(schedule.cron) ?? schedule.cron;
+      return elsewhere ? `${words} (${zone})` : words;
+    }
     case "webhook":
-      return "webhook";
+      return "When its webhook is called";
   }
 }
 

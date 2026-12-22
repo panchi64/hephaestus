@@ -4,21 +4,22 @@ import { Button, Chip, Input, Row, Stack, Text } from "~/ui";
 
 const SNOWFLAKE = /^\d+$/;
 
-/** An editable list of Discord ids; each change is handed to `onChange` whole. */
+/** An editable list of Discord ids, saved as each one is added or removed. */
 export function IdListField(props: {
   label: string;
   hint: string;
   ids: string[];
-  onChange: (ids: string[]) => void;
+  /** Resolves whether it saved, so a failed add keeps what was typed. */
+  onAdd: (id: string) => Promise<boolean>;
+  onRemove: (id: string) => void;
 }): JSX.Element {
   const [draft, setDraft] = createSignal("");
   const value = () => draft().trim();
   const valid = () => SNOWFLAKE.test(value()) && !props.ids.includes(value());
 
-  const add = () => {
+  const add = async () => {
     if (!valid()) return;
-    props.onChange([...props.ids, value()]);
-    setDraft("");
+    if (await props.onAdd(value())) setDraft("");
   };
 
   return (
@@ -43,7 +44,8 @@ export function IdListField(props: {
           {(id) => (
             <Chip
               leading="close"
-              onClick={() => props.onChange(props.ids.filter((x) => x !== id))}
+              title="Remove"
+              onClick={() => props.onRemove(id)}
             >
               {id}
             </Chip>
@@ -59,10 +61,15 @@ export function IdListField(props: {
           invalid={value() !== "" && !valid()}
           onInput={(e) => setDraft(e.currentTarget.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") add();
+            if (e.key === "Enter") void add();
           }}
         />
-        <Button size="sm" leading="plus" disabled={!valid()} onClick={add}>
+        <Button
+          size="sm"
+          leading="plus"
+          disabled={!valid()}
+          onClick={() => void add()}
+        >
           Add
         </Button>
       </Row>

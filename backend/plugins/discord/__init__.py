@@ -56,8 +56,8 @@ MANIFEST = FeatureManifest(
     plugin=PluginInfo(
         title="Discord",
         description=(
-            "Chat with the agent from Discord: direct messages and chosen channels continue "
-            + "a chat, and answers and approvals are sent back there."
+            "Chat with Talos from Discord: direct messages and chosen channels continue "
+            + "a thread, and answers and approvals are sent back there."
         ),
         default_enabled=False,
     ),

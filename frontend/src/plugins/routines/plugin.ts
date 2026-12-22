@@ -12,7 +12,7 @@ export const routinesPlugin: BuiltinPluginUi = {
       href: "/tasks",
       icon: "clock",
       connected: true,
-      description: "Scheduled agent routines and reminders",
+      description: "Scheduled routines and reminders",
     },
   ],
   toolCategory: {

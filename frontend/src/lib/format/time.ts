@@ -119,15 +119,15 @@ const MONTHS = [
 
 const DAYS_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-function ordinal(day: number): string {
-  if (day >= 11 && day <= 13) return "th";
-  return ["th", "st", "nd", "rd"][day % 10] ?? "th";
+/** A day of the month, `22nd`. */
+export function ordinal(day: number): string {
+  if (day >= 11 && day <= 13) return `${day}th`;
+  return `${day}${["th", "st", "nd", "rd"][day % 10] ?? "th"}`;
 }
 
 /** `Thu, Sept 10th 2026`. */
 function longDate(d: Date): string {
-  const day = d.getDate();
-  return `${DAYS_SHORT[d.getDay()]}, ${MONTHS_SHORT[d.getMonth()]} ${day}${ordinal(day)} ${d.getFullYear()}`;
+  return `${DAYS_SHORT[d.getDay()]}, ${MONTHS_SHORT[d.getMonth()]} ${ordinal(d.getDate())} ${d.getFullYear()}`;
 }
 
 function twelveHour(d: Date, seconds = false): string {

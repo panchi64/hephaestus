@@ -378,12 +378,12 @@ async def run_now(task_id: str, request: Request) -> RunNowOut:
     still-live previous execution records a ``skipped`` run rather than running twice."""
     routine = await deps.service(request, RoutineStore).get(OPERATOR_ID, task_id)
     if not routine.approved:
-        raise HTTPException(status_code=409, detail="task is awaiting approval")
+        raise HTTPException(status_code=409, detail="This routine is a draft. Approve it first.")
     if not routine.enabled:
-        raise HTTPException(status_code=409, detail="task is disabled")
+        raise HTTPException(status_code=409, detail="This routine is off. Turn it on first.")
     task_run_id = await deps.service(request, SchedulerService).fire_now(task_id)
     if task_run_id is None:  # a delete or disable raced the fire
-        raise HTTPException(status_code=404, detail="task not found")
+        raise HTTPException(status_code=404, detail="This routine no longer exists.")
     return RunNowOut(task_run_id=task_run_id)
 
 
