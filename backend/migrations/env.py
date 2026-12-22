@@ -27,6 +27,7 @@ from sqlmodel import SQLModel
 
 from core.db import make_engine
 from core.exceptions import SchemaMigrationError
+from core.foreign_keys import foreign_keys_off
 
 # Import every model module so its tables register on SQLModel.metadata — walked
 # from the package, so a new entity registers by existing, never by being listed.
@@ -38,56 +39,8 @@ config = context.config
 target_metadata = SQLModel.metadata
 
 
-def _set_sqlite_foreign_keys(connection: Connection, *, enabled: bool) -> None:
-    """Toggle SQLite foreign-key enforcement on the raw DBAPI connection.
-
-    ``make_engine`` turns enforcement on for every connection, but batch migrations
-    rebuild a table by creating a copy, dropping the original, and renaming the copy
-    into place — and dropping a table that other rows still reference fails while
-    enforcement is on. SQLite honours this pragma only *outside* a transaction, so it
-    runs on the DBAPI connection directly, bypassing SQLAlchemy's autobegin (a pragma
-    issued through the SQLAlchemy connection would land inside a transaction, where
-    SQLite silently ignores it).
-    """
-    dbapi_connection = connection.connection
-    cursor = dbapi_connection.cursor()
-    try:
-        cursor.execute(f"PRAGMA foreign_keys={'ON' if enabled else 'OFF'}")
-    finally:
-        cursor.close()
-
-
-def _assert_foreign_key_integrity(connection: Connection) -> None:
-    """Re-validate referential integrity after the batch rebuilds.
-
-    Enforcement is off while migrating, so SQLite accepts the table-rebuild's
-    intermediate states without complaint. ``PRAGMA foreign_key_check`` re-checks every
-    row against its constraints regardless of the enforcement flag; any rows it returns
-    mean a migration left a dangling reference, which must fail the boot rather than
-    re-enable enforcement over inconsistent data. This is the verification half of
-    SQLite's prescribed "disable FKs → rebuild → check → re-enable" rebuild procedure.
-    """
-    dbapi_connection = connection.connection
-    cursor = dbapi_connection.cursor()
-    try:
-        cursor.execute("PRAGMA foreign_key_check")
-        violations = cursor.fetchall()
-    finally:
-        cursor.close()
-    if violations:
-        raise SchemaMigrationError(f"foreign-key integrity broken by migration: {violations}")
-
-
 def _run(connection: Connection) -> None:
-    # SQLite can't ALTER in place, so batch mode rebuilds the table (create copy → drop
-    # original → rename). Dropping a table other rows still reference fails while FK
-    # enforcement is on — and SQLite only lets the pragma change outside a transaction —
-    # so drop enforcement up front, verify integrity once the rebuilds land, then restore
-    # it. The in-memory test connection is reused after migration, so it must end on.
-    is_sqlite = connection.dialect.name == "sqlite"
-    if is_sqlite:
-        _set_sqlite_foreign_keys(connection, enabled=False)
-    try:
+    with foreign_keys_off(connection):
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
@@ -96,11 +49,6 @@ def _run(connection: Connection) -> None:
         )
         with context.begin_transaction():
             context.run_migrations()
-        if is_sqlite:
-            _assert_foreign_key_integrity(connection)
-    finally:
-        if is_sqlite:
-            _set_sqlite_foreign_keys(connection, enabled=True)
 
 
 def run_migrations_online() -> None:
@@ -128,9 +76,6 @@ def run_migrations_online() -> None:
                 f"{url} is encrypted (or not a database); the live database migrates at "
                 + "unlock, so point HEPHAESTUS_DB_URL at an unencrypted scratch copy."
             ) from exc
-        # The probe autobegan a transaction; the foreign-key pragma in `_run` is ignored
-        # inside one.
-        connection.rollback()
         _run(connection)
 
 
