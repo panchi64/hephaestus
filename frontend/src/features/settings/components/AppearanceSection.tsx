@@ -7,9 +7,9 @@ import {
   Divider,
   Panel,
   Row,
+  Segmented,
   Stack,
   Text,
-  ThemeToggle,
   accentOverrides,
   accentValue,
   hasAccentOverrides,
@@ -20,24 +20,27 @@ import {
   setAccent,
   toast,
   useTheme,
+  type SegmentedOption,
+  type ThemeMode,
+  type ThemePreference,
 } from "~/ui";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
 import { SettingRow } from "./SettingRow";
 
-/** Which palette the accent editor is writing. Named in the machine's voice
- *  because it is the *resolved* mode — a fact about the current state, not the
- *  operator's three-way preference. */
-const MODE_LABEL: Record<string, string> = {
+const THEMES: SegmentedOption<ThemePreference>[] = [
+  { value: "phosphor", label: "Phosphor" },
+  { value: "paper", label: "Paper" },
+  { value: "system", label: "System" },
+];
+
+const MODE_LABEL: Record<ThemeMode, string> = {
   phosphor: "Phosphor",
   paper: "Paper",
 };
 
 export function AppearanceSection(): JSX.Element {
   const theme = useTheme();
-  // The accents are per mode, and only the visible one is editable — choosing a
-  // colour you cannot see it applied to is guesswork. Switching the theme above
-  // switches which palette these five fields address, which is also the fastest
-  // way to reach the other one.
+  // Accents are per mode, and only the one on screen is editable.
   const mode = () => theme.resolved;
 
   const resetAll = () => {
@@ -53,9 +56,16 @@ export function AppearanceSection(): JSX.Element {
       <Panel>
         <SettingRow
           label="Theme"
-          description="Phosphor (dark), Paper (light), or follow system. Stored locally on this device."
+          description="Phosphor is dark, Paper is light. Stored locally on this device."
+          class="flex-wrap gap-3"
         >
-          <ThemeToggle />
+          <Segmented
+            aria-label="Theme"
+            fill={false}
+            options={THEMES}
+            value={theme.preference}
+            onChange={theme.set}
+          />
         </SettingRow>
       </Panel>
 
@@ -64,13 +74,13 @@ export function AppearanceSection(): JSX.Element {
           <Row align="center" justify="between">
             <Stack gap={1}>
               <Text variant="caption" tone="dim">
-                Editing the {MODE_LABEL[mode()] ?? mode()} palette. Each mode
-                keeps its own colors — switch the theme above to edit the other.
-                Stored locally on this device.
+                Editing the {MODE_LABEL[mode()]} palette. Each mode keeps its
+                own colors; switch the theme above to edit the other. Stored
+                locally on this device.
               </Text>
             </Stack>
-            {/* Reads `accentOverrides()` so the control appears and disappears
-                with the state it acts on. */}
+            {/* `accentOverrides()` is the reactive read; `hasAccentOverrides` alone
+                wouldn't re-run. */}
             <Show when={accentOverrides() && hasAccentOverrides()}>
               <Button variant="ghost" size="sm" onClick={resetAll}>
                 Reset all

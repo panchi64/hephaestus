@@ -1,4 +1,5 @@
-import { formatTokens, type LocalModel, type LocalServer } from "./model";
+import { contextWindow } from "~/lib/format";
+import type { LocalModel, LocalServer } from "./model";
 
 /** Talos's briefing for each step, written as Markdown so model names render in the
  *  machine voice. Two short parts: what the section is for, which never changes, then
@@ -83,10 +84,10 @@ export function chatBriefing(s: ChatBriefing): string {
   if (s.needsWindow)
     return join(
       CHAT_PURPOSE,
-      `\`${s.picked}\` doesn't report its context window. Enter the one the server runs with, so I know when a conversation is getting too long.`,
+      `\`${s.picked}\` doesn't report its context window. Enter the one the server runs with, so I know when a thread is getting too long.`,
     );
   const window = s.pickedWindow
-    ? `, with a ${formatTokens(s.pickedWindow)} window`
+    ? `, with a ${contextWindow(s.pickedWindow)} window`
     : "";
   return join(
     CHAT_PURPOSE,
@@ -101,7 +102,7 @@ export function rolesBriefing(embedder?: {
   model: string;
 }): string {
   return join(
-    "Helper models take the side jobs: background work like titles, and recall across past conversations. Each default works.",
+    "Other models take the side jobs: background work like titles, and recall across past threads. Each default works.",
     embedder &&
       `One is worth changing: \`${embedder.model}\` on ${embedder.server} lets me recall by meaning, not just keywords.`,
   );
@@ -134,6 +135,6 @@ export function modelReason(m: LocalModel | undefined): string {
   if (!m) return "Listed by the endpoint.";
   if (m.loaded) return "Loaded now: answers without a warm-up.";
   if (m.contextWindow)
-    return `${formatTokens(m.contextWindow)} window; loads on first use.`;
+    return `${contextWindow(m.contextWindow)} window; loads on first use.`;
   return "Loads on first use.";
 }

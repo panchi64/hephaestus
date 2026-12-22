@@ -1,7 +1,7 @@
-import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { LoadingText, Panel, Stack, StatusFlag, Toggle, toast } from "~/ui";
+import { errorText, Panel, Stack, StatusFlag, Toggle, toast } from "~/ui";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
+import { FirstRead } from "./FirstRead";
 import { SettingRow } from "./SettingRow";
 import {
   setOfflineAutoDetect,
@@ -10,10 +10,6 @@ import {
 } from "../data";
 import type { OfflineState } from "../model";
 
-/* The backend owns the offline decision (and can flip it on its own when
-   connectivity drops), so this is a live read — poll it while the section is open
-   so an auto-toggle shows up here. The two switches relay straight to the backend,
-   which returns the fresh state. */
 export function OfflineSection(): JSX.Element {
   const offline = useOfflineState();
   const offlineLabel = (s: OfflineState): string =>
@@ -25,8 +21,8 @@ export function OfflineSection(): JSX.Element {
   const toggleOffline = async (action: () => Promise<void>, label: string) => {
     try {
       await action();
-    } catch {
-      toast.error(`Couldn't update ${label}.`);
+    } catch (err) {
+      toast.error(`Couldn't update ${label}. ${errorText(err)}`);
     }
   };
 
@@ -34,12 +30,12 @@ export function OfflineSection(): JSX.Element {
     <Stack gap={6}>
       <SettingsPageHeader section="offline" />
       <Panel>
-        <Show when={offline()} fallback={<LoadingText />}>
+        <FirstRead read={offline} failed="Couldn't read offline mode">
           {(state) => (
             <Stack gap={3}>
               <SettingRow
                 label="Status"
-                description="When connectivity is lost the web search + fetch services are suspended to save resources and the agent's web tools are hidden. They return automatically when you're back online."
+                description="When connectivity is lost, web search and fetch are suspended and Talos's web tools are hidden. They return when you're back online."
               >
                 <StatusFlag
                   status={state().effectiveOffline ? "warn" : "nominal"}
@@ -49,14 +45,15 @@ export function OfflineSection(): JSX.Element {
               </SettingRow>
               <SettingRow
                 label="Offline now"
-                description="Force offline immediately — stops the web services regardless of connectivity."
+                description="Force offline immediately: stops the web services regardless of connectivity."
                 class="pt-3"
               >
                 <Toggle
+                  aria-label="Offline mode"
                   checked={state().manualOffline}
-                  onChange={() =>
+                  onChange={(on) =>
                     void toggleOffline(
-                      () => setOfflineManual(!state().manualOffline),
+                      () => setOfflineManual(on),
                       "offline mode",
                     )
                   }
@@ -67,10 +64,11 @@ export function OfflineSection(): JSX.Element {
                 description="Go offline on its own when the internet connection drops, and come back when it returns."
               >
                 <Toggle
+                  aria-label="Auto-detect offline"
                   checked={state().autoDetect}
-                  onChange={() =>
+                  onChange={(on) =>
                     void toggleOffline(
-                      () => setOfflineAutoDetect(!state().autoDetect),
+                      () => setOfflineAutoDetect(on),
                       "auto-detect",
                     )
                   }
@@ -78,7 +76,7 @@ export function OfflineSection(): JSX.Element {
               </SettingRow>
             </Stack>
           )}
-        </Show>
+        </FirstRead>
       </Panel>
     </Stack>
   );

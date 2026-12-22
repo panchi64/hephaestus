@@ -30,7 +30,7 @@ export function sendBlocker(
   if (!configured || contextWindow !== null) return null;
   return (
     "This model's endpoint doesn't report a context window, so the thread can't be " +
-    "kept inside it. Set one on the endpoint under Settings → Models → Advanced."
+    "kept inside it. Edit the endpoint in Settings → Models to set one."
   );
 }
 

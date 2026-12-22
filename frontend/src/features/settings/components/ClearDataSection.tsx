@@ -1,6 +1,6 @@
 import { createSignal, For } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Button, confirmThen, Panel, Stack, toast } from "~/ui";
+import { Button, confirmThen, errorText, Panel, Stack, toast } from "~/ui";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
 import { clearData } from "../data";
 import { clearedMessage, type DataKind } from "../clearData";
@@ -17,18 +17,18 @@ interface ClearRow {
 const ROWS: ClearRow[] = [
   {
     kind: "chats",
-    label: "Chats",
-    description: "Every conversation, with its history, recap and images.",
-    confirmTitle: "Delete every chat?",
+    label: "Threads",
+    description: "Every thread, with its history, recap and images.",
+    confirmTitle: "Delete every thread?",
     confirmDetail:
-      "Every conversation goes, including pinned and project threads, with their images and any unmerged code branches. Chats with a turn still running are left in place.",
+      "Every thread goes, including pinned and project threads, with their images and any unmerged code branches. Threads with a turn still running are left in place.",
   },
   {
     kind: "memories",
     label: "Memories",
-    description: "Everything the agent has remembered about you.",
+    description: "Everything Talos has remembered about you.",
     confirmTitle: "Delete every memory?",
-    confirmDetail: "The agent forgets everything it has saved, pinned or not.",
+    confirmDetail: "Talos forgets everything it has saved, pinned or not.",
   },
   {
     kind: "notifications",
@@ -40,10 +40,10 @@ const ROWS: ClearRow[] = [
   {
     kind: "uploads",
     label: "Uploads",
-    description: "Every file you have uploaded, including chat attachments.",
+    description: "Every file you have uploaded, including thread attachments.",
     confirmTitle: "Delete every upload?",
     confirmDetail:
-      "Every uploaded file is deleted and removed from the chats that attached it.",
+      "Every uploaded file is deleted and removed from the threads that attached it.",
   },
 ];
 
@@ -65,7 +65,8 @@ export function ClearDataSection(): JSX.Element {
           setBusy(null);
         }
       },
-      failure: `Couldn't delete ${row.label.toLowerCase()}.`,
+      failure: (err) =>
+        `Couldn't delete ${row.label.toLowerCase()}. ${errorText(err)}`,
     });
 
   return (

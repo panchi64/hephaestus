@@ -1,8 +1,8 @@
 import { createEffect, createSignal, Match, Show, Switch } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { isApiError } from "~/lib/api";
 import { createSettled } from "~/lib/settled";
-import { ConstructionReveal, toast } from "~/ui";
+import { ConstructionReveal, errorText, Resource, Text, toast } from "~/ui";
+import { useModelReads } from "~/features/settings/useModelReads";
 import {
   endpointsLanded,
   endpointsListing,
@@ -17,6 +17,7 @@ import {
   endpointReady,
   resumeStep,
   STEPS,
+  stepCounter,
   stepIndex,
   workingEndpoints,
   type LocalServer,
@@ -39,6 +40,7 @@ const RAIL_WIDTH = 260;
 export function OnboardingScreen(): JSX.Element {
   const endpoints = endpointsListing;
   const roles = rolesListing;
+  const reads = useModelReads();
   const scan = createSettled(useLocalServers());
   const servers = (): LocalServer[] => scan.value() ?? [];
   const scanning = (): boolean => scan.value() === undefined;
@@ -121,9 +123,7 @@ export function OnboardingScreen(): JSX.Element {
     try {
       await completeOnboarding();
     } catch (e) {
-      toast.error(
-        isApiError(e) ? e.detail : "Unable to finish the walkthrough.",
-      );
+      toast.error(`Couldn't finish the walkthrough. ${errorText(e)}`);
       resyncFrom = [endpointsLanded(), rolesLanded()];
       refreshEndpoints();
       refreshRoles();
@@ -150,7 +150,7 @@ export function OnboardingScreen(): JSX.Element {
   return (
     <div class="flex h-screen overflow-hidden text-text">
       <aside
-        class="shrink-0 overflow-hidden"
+        class="shrink-0 overflow-hidden max-md:hidden"
         style={{ width: `${RAIL_WIDTH}px` }}
       >
         <PreparationRail
@@ -162,13 +162,26 @@ export function OnboardingScreen(): JSX.Element {
           onGo={go}
         />
       </aside>
-      <main class="flex min-w-0 flex-1 justify-center overflow-y-auto px-6 py-12">
+      <main class="flex min-w-0 flex-1 justify-center overflow-y-auto px-6 py-12 max-md:px-3">
+        <Show when={step() === null}>
+          <Resource
+            data={reads.ready}
+            errorMessage="Couldn't read the models"
+            onRetry={reads.retry}
+          >
+            {() => null}
+          </Resource>
+        </Show>
         <ConstructionReveal
           when={step() !== null}
           origin="top-left"
           class="my-auto h-fit w-full max-w-xl"
-          contentClass="flex flex-col gap-4 p-6"
+          contentClass="flex flex-col gap-4 p-6 max-md:p-3"
         >
+          {/* The step list is hidden at this width, so the position is shown here. */}
+          <Text variant="micro" tone="dim" class="font-mono md:hidden">
+            {stepCounter(step() ?? "endpoint")}
+          </Text>
           <TalosBriefing text={briefing()} />
           <BriefingSlot value={setBriefing}>
             <Show when={step()} keyed>

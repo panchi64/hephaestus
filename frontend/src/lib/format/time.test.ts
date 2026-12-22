@@ -4,7 +4,6 @@ import {
   clockTime,
   clockTimeSeconds,
   compactAge,
-  date,
   dateTime,
   dayLabel,
   localDay,
@@ -91,7 +90,6 @@ describe.each([
   it("reads a date-only string as that day", () => {
     expect(shortDate("2026-12-25", now)).toBe("Dec 25");
     expect(dateTime("2026-12-25")).toBe("Dec 25 2026, 12:00 AM");
-    expect(date("2026-12-25")).toBe("2026-12-25");
     expect(calendarDay("2026-12-25")).toEqual(new Date(2026, 11, 25));
   });
 

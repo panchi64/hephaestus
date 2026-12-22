@@ -11,9 +11,9 @@ describe("clearedMessage", () => {
     );
   });
 
-  test("says how many busy chats were left", () => {
+  test("says how many busy threads were left", () => {
     expect(clearedMessage("chats", { deleted: 12, skippedIds: ["c1"] })).toBe(
-      "Deleted 12 chats. 1 still running, left in place.",
+      "Deleted 12 threads. 1 still running, left in place.",
     );
   });
 });

@@ -23,9 +23,12 @@ export function EndpointRow(props: {
     [props.providerName, ep().model, ep().baseUrl].filter(Boolean).join(" · ");
 
   return (
-    <Row align="center" justify="between" gap={3} class="py-2">
-      <Stack gap={1} class={cx("min-w-0", { "opacity-40": !ep().enabled })}>
-        <Row gap={2} align="center">
+    <Row align="center" justify="between" gap={3} class="flex-wrap py-2">
+      <Stack
+        gap={1}
+        class={cx("min-w-0 flex-1 basis-60", { "opacity-40": !ep().enabled })}
+      >
+        <Row gap={2} align="center" class="flex-wrap">
           <Text variant="label" tone="bright">
             {ep().name}
           </Text>
@@ -37,10 +40,10 @@ export function EndpointRow(props: {
             <StatusFlag status="nominal">Key</StatusFlag>
           </Show>
           <Show when={ep().vision}>
-            <StatusFlag status="info">Vis</StatusFlag>
+            <StatusFlag status="info">Vision</StatusFlag>
           </Show>
           <Show when={ep().thinking}>
-            <StatusFlag status="info">Think</StatusFlag>
+            <StatusFlag status="info">Thinking</StatusFlag>
           </Show>
           <Show when={props.discovery}>
             {(d) => <EndpointDiscoveryFlag discovery={d()} />}
@@ -49,7 +52,6 @@ export function EndpointRow(props: {
         <Text variant="micro" tone="dim" class="truncate">
           {summary()}
         </Text>
-        {/* Backend-authored failure sentence — rendered verbatim. */}
         <Show when={ep().lastStatus === "error" && ep().lastErrorDetail}>
           <Text variant="micro" tone="alert">
             {ep().lastErrorDetail}
@@ -57,7 +59,11 @@ export function EndpointRow(props: {
         </Show>
       </Stack>
       <span class="flex shrink-0 items-center gap-2">
-        <Toggle checked={ep().enabled} onChange={props.onToggleEnabled} />
+        <Toggle
+          aria-label={ep().name}
+          checked={ep().enabled}
+          onChange={props.onToggleEnabled}
+        />
         <Button
           variant="ghost"
           size="sm"

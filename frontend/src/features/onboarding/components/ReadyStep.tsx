@@ -7,7 +7,8 @@ import {
   rolesListing,
 } from "~/lib/stores/models";
 import { readyBriefing } from "../briefings";
-import { formatTokens, workingEndpoints, type StepId } from "../model";
+import { contextWindow } from "~/lib/format";
+import { workingEndpoints, type StepId } from "../model";
 import { StepShell } from "./StepShell";
 
 interface SummaryRow {
@@ -48,19 +49,19 @@ export function ReadyStep(props: {
         label: "Chat model",
         value: [
           effectiveSelection()?.model ?? "None",
-          window ? `${formatTokens(window)} CTX` : "",
+          window ? `${contextWindow(window)} CTX` : "",
         ]
           .filter(Boolean)
           .join(" · "),
         step: "chat",
       },
       {
-        label: "Background",
+        label: "Background model",
         value: roleModel("utility", "chat model"),
         step: "roles",
       },
       {
-        label: "Search & memory",
+        label: "Search & memory model",
         value: roleModel("embedding", "keyword recall"),
         step: "roles",
       },

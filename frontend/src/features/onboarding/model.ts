@@ -16,7 +16,7 @@ export interface Step {
 export const STEPS: Step[] = [
   { id: "endpoint", label: "Connect a model", required: true },
   { id: "chat", label: "Pick the chat model", required: true },
-  { id: "roles", label: "Helper models", required: false },
+  { id: "roles", label: "Other models", required: false },
   { id: "workspace", label: "Preferences", required: false },
   { id: "ready", label: "Review and enter", required: false },
 ];
@@ -80,11 +80,6 @@ export function resumeStep(
   if (!endpointReady(endpoints)) return "endpoint";
   if (!chatReady(main, endpoints)) return "chat";
   return "roles";
-}
-
-/** `65536` → `64K`, `131072` → `128K`, `1000000` → `977K`. */
-export function formatTokens(n: number): string {
-  return n >= 1024 ? `${Math.round(n / 1024)}K` : String(n);
 }
 
 /** The scan's facts about `model` on the endpoint at `baseUrl`, when the scan saw it. */

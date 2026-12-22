@@ -1,6 +1,6 @@
 import { createEffect, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Button, Modal, Stack } from "~/ui";
+import { Button, discardThen, Modal, Stack, useUnsavedGuard } from "~/ui";
 import type { ModelEndpoint } from "~/lib/stores/models";
 import { useEndpointEditor } from "../useEndpointEditor";
 import { EndpointForm } from "./EndpointForm";
@@ -14,6 +14,8 @@ export function EndpointFormDialog(props: {
   onClose: () => void;
 }): JSX.Element {
   const editor = useEndpointEditor();
+  const dirty = (): boolean => props.open && editor.dirty();
+  useUnsavedGuard(dirty);
 
   // Seed the fields each time it opens, on whichever endpoint.
   createEffect(
@@ -24,8 +26,11 @@ export function EndpointFormDialog(props: {
   );
 
   const [saving, setSaving] = createSignal(false);
+  // A new endpoint can be saved as seeded; an existing one only once changed.
+  const savable = (): boolean =>
+    editor.valid() && !saving() && (!props.endpoint || editor.dirty());
   const save = async () => {
-    if (!editor.valid() || saving()) return;
+    if (!savable()) return;
     setSaving(true);
     try {
       const id = await saveEndpointWithToast(editor.target(), editor.values());
@@ -39,6 +44,8 @@ export function EndpointFormDialog(props: {
     <Modal
       open={props.open}
       onClose={props.onClose}
+      dirty={dirty()}
+      onSubmit={() => void save()}
       title={props.endpoint ? "Edit endpoint" : "Add endpoint"}
       class="max-w-lg"
     >
@@ -48,18 +55,18 @@ export function EndpointFormDialog(props: {
           values={editor.values()}
           providerOptions={editor.providerOptions()}
           keyHint={editor.keyHint()}
+          requiresKey={editor.requiresKey()}
           usesEffort={editor.usesEffort()}
           onChange={editor.onChange}
         />
         <div class="flex justify-end gap-2">
-          <Button variant="ghost" onClick={props.onClose}>
+          <Button
+            variant="ghost"
+            onClick={() => void discardThen(dirty(), props.onClose)}
+          >
             Cancel
           </Button>
-          <Button
-            variant="primary"
-            disabled={!editor.valid() || saving()}
-            onClick={save}
-          >
+          <Button variant="primary" disabled={!savable()} onClick={save}>
             {saving() ? "Saving…" : "Save"}
           </Button>
         </div>

@@ -32,6 +32,25 @@ export interface EndpointInput {
  *  (`RoleBinding`/`RoleBindings`) lives in `~/lib/stores/models`. */
 export const BINDABLE_ROLES = ["utility", "subagent", "embedding"] as const;
 
+/** The jobs a model can be given, by the backend's role id, as the operator reads them. */
+export const MODEL_ROLE_NAMES = {
+  main: "Chat model",
+  utility: "Background model",
+  subagent: "Sub-agent model",
+  embedding: "Search & memory model",
+} as const;
+
+/** The first sentence of a tool's model-facing description, passing over an opening one
+ *  that only says whose browser it is or that it asks first. */
+export function toolSummary(description: string): string {
+  const paragraph = description.split("\n")[0];
+  const sentences = paragraph.split(/(?<=[.!?])\s+(?=[A-Z`])/);
+  return (
+    sentences.find((s) => !/asks them first\.$|signed in\.$/.test(s)) ??
+    sentences[0]
+  );
+}
+
 /** The longest note the backend keeps on a choosable model. */
 export const CHOOSABLE_NOTE_MAX = 200;
 
@@ -46,6 +65,10 @@ export interface ChoosableModel {
   available: boolean;
   local: boolean;
 }
+
+/** What makes two listings of a choosable model the same entry. */
+export const choosableKey = (entry: ChoosableModel): string =>
+  `${entry.endpointId}/${entry.model}`;
 
 /** Progress of the background re-embed of every memory and chat message after the
  *  embedding model changes; semantic recall is degraded until it finishes. */
@@ -73,13 +96,18 @@ export interface WebSearchReadout {
 }
 
 /** What web search runs on. An enabled operator instance overrides the built-in
- *  SearXNG; a non-nominal health shows the backend's reason (starting, offline…). */
+ *  SearXNG; a non-nominal health shows the backend's reason (starting, offline…).
+ *  `failed` says the health couldn't be read. */
 export function webSearchReadout(
   health: CapabilityHealth | null,
   ownEnabled: number,
+  failed = false,
 ): WebSearchReadout {
   const source = ownEnabled > 0 ? "own" : "built-in";
-  if (!health) return { source, label: "Checking", tone: "dim" };
+  if (!health)
+    return failed
+      ? { source, label: "Status unavailable", tone: "warn" }
+      : { source, label: "Checking", tone: "dim" };
   if (health.status !== "nominal")
     return { source, label: health.detail, tone: "warn" };
   return {

@@ -58,8 +58,24 @@ async function answer(pathname: string): Promise<Response | undefined> {
     });
 }
 
+const CHAT_SETTINGS = {
+  auto_compact_enabled: true,
+  auto_compact_threshold: 0.8,
+  work_summary_idle_minutes: 15,
+  context_warn_threshold: 0.75,
+  context_alert_threshold: 0.9,
+  first_token_timeout_s: null,
+  inactivity_timeout_s: 120,
+  subagent_max_concurrent: null,
+};
+
 useStandInBackend(
-  { ...OPENING, ...EMPTY_WORKSPACE, "/commands/workflows": [WORKFLOW] },
+  {
+    ...OPENING,
+    ...EMPTY_WORKSPACE,
+    "/commands/workflows": [WORKFLOW],
+    "/chat/settings": CHAT_SETTINGS,
+  },
   answer,
 );
 const ORIGIN = useDevServer();
@@ -143,6 +159,36 @@ test("a new thread taking its id leaves the edit over it alone, and still guarde
   await view.press("Escape");
   await until("the question", ASKING);
   expect(await js<string>(SETTINGS)).toBe("workflows");
+}, 120_000);
+
+test("a narrow dialog shows one column, and leaving a typed field asks once", async () => {
+  const field = `document.querySelector('[role="dialog"] input[aria-label="Inactivity timeout"]')`;
+  const nav = `!!document.querySelector('[role="dialog"] nav')`;
+  const close = `document.querySelector('[aria-label="Close settings"]')`;
+  await view.resize(420, 900);
+  await view.navigate(`${ORIGIN}/calendar?settings=chat`);
+  await until("the section", `!!${field}`);
+  expect(await js<boolean>(nav)).toBe(false);
+
+  await type(field, "90");
+  await js(`${button("All settings")}.click()`);
+  await until("the question", ASKING);
+  await js(`${button("Keep editing")}.click()`);
+  await until("the question to go", `!(${ASKING})`);
+  expect(await js<string>(`${field}.value`)).toBe("90");
+
+  await js(`${close}.click()`);
+  await until("the question", ASKING);
+  await js(`${button("Discard")}.click()`);
+  await until("settings to close", `${SETTINGS} === null`);
+  await Bun.sleep(300);
+  expect(await js<boolean>(ASKING)).toBe(false);
+
+  await view.navigate(`${ORIGIN}/calendar?settings=all`);
+  await until("the list", nav);
+  await js(`${button("Chat")}.click()`);
+  await until("the section", `!!${field}`);
+  expect(await js<boolean>(nav)).toBe(false);
 }, 120_000);
 
 test("discarding after the thread took its id closes settings over that thread", async () => {

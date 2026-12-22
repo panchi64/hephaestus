@@ -15,6 +15,7 @@ import {
   useRoles,
   type ModelEndpoint,
 } from "~/lib/stores/models";
+import { liveRead, type LiveRead } from "./liveRead";
 import type { EndpointFormValues } from "./components/EndpointForm";
 import {
   toChatSettings,
@@ -54,9 +55,8 @@ import { refreshUploads } from "~/features/uploads/data";
 // the role writes) are owned by the shared models store so the chat picker,
 // and Settings share one fetch and one type each; this module owns
 // the endpoint CRUD writes. Store-owned actions are re-exported here so the
-// screen reaches everything through this one seam — `setSelectedModel` included,
-// because the Models page's CHAT card is the top-bar picker's control in another
-// skin and must write the `main` binding through the same action it does.
+// screen reaches everything through this one seam, including `setSelectedModel`:
+// the Models page's chat card writes the same `main` binding as the composer's picker.
 export {
   useEndpoints,
   useProviders,
@@ -176,8 +176,8 @@ export async function setRoleBinding(
   return reindexStatus()?.state === "running";
 }
 
-/* Capability health, re-embed status, offline state and VM state are live reads kept in
-   plain signals that start empty, so a poll never puts a loading boundary back up. */
+/* Capability health, re-embed status, offline state and VM state are live reads: see
+   `liveRead`. */
 
 interface CapabilityDTO {
   key: string;
@@ -185,15 +185,33 @@ interface CapabilityDTO {
   detail: string;
 }
 
-const [embeddingHealth, setEmbeddingHealth] =
-  createSignal<CapabilityHealth | null>(null);
-const [webSearchHealth, setWebSearchHealth] =
-  createSignal<CapabilityHealth | null>(null);
+/** Recall and web-search health off one `/overview` read, the home page's source of
+ *  truth: the backend owns the verdict and Settings only renders it. */
+const capabilityHealth = liveRead(async () => {
+  const { capabilities } = await api.get<{ capabilities: CapabilityDTO[] }>(
+    "/overview",
+  );
+  const health = (key: string): CapabilityHealth | null => {
+    const cap = capabilities.find((c) => c.key === key);
+    return cap
+      ? {
+          status: cap.status as CapabilityHealth["status"],
+          detail: cap.detail,
+        }
+      : null;
+  };
+  return {
+    embeddings: health("embeddings"),
+    webSearch: health("web_search"),
+  };
+});
+
+export const refreshCapabilityHealth = capabilityHealth.refresh;
 
 /** Reads the embedding health, fetching it once when the caller mounts. */
 export function useEmbeddingHealth(): Accessor<CapabilityHealth | null> {
   onSettled(() => void refreshCapabilityHealth());
-  return embeddingHealth;
+  return () => capabilityHealth.value()?.embeddings ?? null;
 }
 
 /** What web search runs on: the built-in SearXNG, or the operator's own when one of
@@ -204,33 +222,10 @@ export function useWebSearchReadout(
   onSettled(() => void refreshCapabilityHealth());
   return () =>
     webSearchReadout(
-      webSearchHealth(),
+      capabilityHealth.value()?.webSearch ?? null,
       (providers() ?? []).filter((p) => p.enabled).length,
+      capabilityHealth.failure() !== null,
     );
-}
-
-/** Recall and web-search health off one `/overview` read, the home page's source of
- *  truth: the backend owns the verdict and Settings only renders it. */
-export async function refreshCapabilityHealth(): Promise<void> {
-  let caps: CapabilityDTO[];
-  try {
-    caps = (await api.get<{ capabilities: CapabilityDTO[] }>("/overview"))
-      .capabilities;
-  } catch {
-    // A failed read keeps the last known health rather than blanking the badges.
-    return;
-  }
-  const health = (key: string): CapabilityHealth | null => {
-    const cap = caps.find((c) => c.key === key);
-    return cap
-      ? {
-          status: cap.status as CapabilityHealth["status"],
-          detail: cap.detail,
-        }
-      : null;
-  };
-  setEmbeddingHealth(health("embeddings"));
-  setWebSearchHealth(health("web_search"));
 }
 
 function toReindexStatus(d: ReindexStatusDTO): ReindexStatus {
@@ -329,9 +324,13 @@ const getSearchProviders = query(
   "settings:search-providers",
 );
 
+export function refreshSearchProviders(): void {
+  revalidate(getSearchProviders.key);
+}
+
 /** An enabled provider overrides the built-in instance, so a write can flip search health. */
 function providersChanged(): void {
-  revalidate(getSearchProviders.key);
+  refreshSearchProviders();
   void refreshCapabilityHealth();
 }
 
@@ -384,14 +383,20 @@ export function useChatSettingsSettled(): Settled<ChatSettings> {
   return createSettled(useChatSettings());
 }
 
+export function refreshChatSettings(): void {
+  revalidate(getChatSettings.key);
+}
+
 /** Persist a subset of the chat preferences (an omitted field is left unchanged on the
  *  backend); returns the full stored settings. */
 export async function saveChatSettings(
   patch: Partial<ChatSettings>,
 ): Promise<ChatSettings> {
-  return toChatSettings(
+  const saved = toChatSettings(
     await api.put<ChatSettingsDTO>("/chat/settings", toChatSettingsBody(patch)),
   );
+  refreshChatSettings();
+  return saved;
 }
 
 /* ── Offline mode ──────────────────────────────────────────────────────────────
@@ -416,22 +421,15 @@ function toOfflineState(dto: OfflineStateDTO): OfflineState {
   };
 }
 
-const [offlineState, setOfflineState] = createSignal<OfflineState | null>(null);
+const offline = liveRead(async () =>
+  toOfflineState(await api.get<OfflineStateDTO>("/offline")),
+);
 
 /** Reads the offline state: fetched on mount, then polled while the caller lives. */
-export function useOfflineState(): Accessor<OfflineState | null> {
-  usePoll(() => void refreshOfflineState(), 10_000);
-  onSettled(() => void refreshOfflineState());
-  return offlineState;
-}
-
-/** Poll the offline state once (drives the live readout + toggles in place). */
-export async function refreshOfflineState(): Promise<void> {
-  try {
-    setOfflineState(toOfflineState(await api.get<OfflineStateDTO>("/offline")));
-  } catch {
-    // Keep the last known state on a transient poll failure.
-  }
+export function useOfflineState(): LiveRead<OfflineState> {
+  usePoll(() => void offline.refresh(), 10_000);
+  onSettled(() => void offline.refresh());
+  return offline;
 }
 
 /** Apply a switch change and reflect the fresh state the PUT returns (so the readout
@@ -439,9 +437,7 @@ export async function refreshOfflineState(): Promise<void> {
 async function putOffline(
   body: { manual_offline: boolean } | { auto_detect: boolean },
 ): Promise<void> {
-  setOfflineState(
-    toOfflineState(await api.put<OfflineStateDTO>("/offline", body)),
-  );
+  offline.set(toOfflineState(await api.put<OfflineStateDTO>("/offline", body)));
 }
 
 /** Force offline mode on/off. */
@@ -457,30 +453,22 @@ export async function setOfflineAutoDetect(value: boolean): Promise<void> {
 /* ── Platform VM ───────────────────────────────────────────────────────────────
    A live read like offline mode: `useVmState` polls while the VM is starting. */
 
-const [vmState, setVmState] = createSignal<VmState | null>(null);
+const vm = liveRead(async () => toVmState(await api.get<VmStateDTO>("/vm")));
 
 /** Reads the VM state: fetched on mount, then polled only while the VM is starting. */
-export function useVmState(): Accessor<VmState | null> {
-  const starting = createMemo(() => vmNeedsPolling(vmState()?.state));
-  usePoll(() => void refreshVmState(), 3_000, { while: starting });
-  onSettled(() => void refreshVmState());
-  return vmState;
+export function useVmState(): LiveRead<VmState> {
+  const starting = createMemo(() => vmNeedsPolling(vm.value()?.state));
+  usePoll(() => void vm.refresh(), 3_000, { while: starting });
+  onSettled(() => void vm.refresh());
+  return vm;
 }
 
-export async function refreshVmState(): Promise<void> {
-  try {
-    setVmState(toVmState(await api.get<VmStateDTO>("/vm")));
-  } catch {
-    // Keep the last known state on a transient poll failure.
-  }
-}
-
-/** Restart the services VM, delete every conversation's VM, and reflect the state the POST returns. */
+/** Restart the services VM, delete every thread's VM, and reflect the state the POST returns. */
 export async function resetVm(): Promise<void> {
-  setVmState(toVmState(await api.post<VmStateDTO>("/vm/reset")));
+  vm.set(toVmState(await api.post<VmStateDTO>("/vm/reset")));
 }
 
-/** Log the agent's shared browser profile out of every site. */
+/** Log Talos's shared browser profile out of every site. */
 export async function forgetBrowserProfile(): Promise<void> {
   await api.del("/browser/profile");
 }
@@ -541,9 +529,8 @@ export function useChoosableModels(): Accessor<ChoosableModel[]> {
   return createMemo(() => getChoosableModels());
 }
 
-/** The saved list for an editor already on screen; never waits. */
-export function useChoosableModelsSettled(): Settled<ChoosableModel[]> {
-  return createSettled(useChoosableModels());
+export function refreshChoosableModels(): void {
+  revalidate(getChoosableModels.key);
 }
 
 /** Replace the whole list. A new entry on a non-tool-calling endpoint is a 422, on a
@@ -558,7 +545,7 @@ export async function saveChoosableModels(
       note: e.note,
     })),
   });
-  revalidate(getChoosableModels.key);
+  refreshChoosableModels();
 }
 
 const getAgentTools = query(
@@ -575,7 +562,11 @@ export function useAgentToolsSettled(): Settled<AgentTool[]> {
   return createSettled(useAgentTools());
 }
 
-/** Enable or disable one tool for the agent. The backend re-reads the stored set when
+export function refreshAgentTools(): void {
+  revalidate(getAgentTools.key);
+}
+
+/** Enable or disable one tool for Talos. The backend re-reads the stored set when
  *  it composes each turn, so this applies from the next run onward — including the
  *  resume of a run that is currently parked awaiting approval. */
 export async function setAgentToolEnabled(
@@ -583,5 +574,5 @@ export async function setAgentToolEnabled(
   enabled: boolean,
 ): Promise<void> {
   await api.put(`/tools/${encodeURIComponent(name)}`, { enabled });
-  revalidate(getAgentTools.key);
+  refreshAgentTools();
 }

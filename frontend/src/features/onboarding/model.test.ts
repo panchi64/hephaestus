@@ -9,7 +9,6 @@ import {
   chatReady,
   embeddingChoices,
   endpointReady,
-  formatTokens,
   preferredChoice,
   resumeStep,
   scannedModel,
@@ -166,17 +165,6 @@ describe("resumeStep", () => {
 
   test("both requirements met resumes at the first optional step", () => {
     expect(resumeStep([endpoint()], binding())).toBe("roles");
-  });
-});
-
-describe("formatTokens", () => {
-  test("rounds powers of 1024 to a K figure", () => {
-    expect(formatTokens(65536)).toBe("64K");
-    expect(formatTokens(131072)).toBe("128K");
-  });
-
-  test("leaves counts under 1024 as plain numbers", () => {
-    expect(formatTokens(512)).toBe("512");
   });
 });
 

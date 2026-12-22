@@ -9,7 +9,7 @@ export interface ClearResultDTO {
 
 export interface ClearResult {
   deleted: number;
-  /** Chats a live run held, left in place. */
+  /** Threads a live run held, left in place. */
   skippedIds: string[];
 }
 
@@ -18,7 +18,7 @@ export function toClearResult(dto: ClearResultDTO): ClearResult {
 }
 
 const NOUNS: Record<DataKind, [one: string, many?: string]> = {
-  chats: ["chat"],
+  chats: ["thread"],
   memories: ["memory", "memories"],
   notifications: ["notification"],
   uploads: ["upload"],
@@ -32,7 +32,7 @@ export function clearedMessage(kind: DataKind, result: ClearResult): string {
     : `${deleted} ${skipped} still running, left in place.`;
 }
 
-/** Whether the open thread went in a chats clear: every chat goes except the skipped. */
+/** Whether the open thread went in a `chats` clear: every thread goes except the skipped. */
 export function openThreadCleared(
   openId: string | null,
   result: ClearResult,

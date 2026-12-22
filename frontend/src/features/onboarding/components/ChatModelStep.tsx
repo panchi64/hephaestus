@@ -1,7 +1,14 @@
 import { createEffect, createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { isApiError } from "~/lib/api";
-import { ChoiceList, Input, Text, toast, type ChoiceOption } from "~/ui";
+import { contextWindow } from "~/lib/format";
+import {
+  ChoiceList,
+  errorText,
+  Input,
+  Text,
+  toast,
+  type ChoiceOption,
+} from "~/ui";
 import {
   effectiveSelection,
   encodeModelValue,
@@ -15,7 +22,6 @@ import { useModelAssignments } from "~/features/settings/useModelAssignments";
 import {
   chatChoices,
   chatReady,
-  formatTokens,
   preferredChoice,
   scannedModel,
   type LocalServer,
@@ -59,7 +65,7 @@ export function ChatModelStep(props: {
       endpointOf(sel.endpointId)?.name ?? "",
     ];
     if (scanned?.contextWindow)
-      parts.push(`${formatTokens(scanned.contextWindow)} CTX`);
+      parts.push(`${contextWindow(scanned.contextWindow)} CTX`);
     return parts.filter(Boolean).join(" · ");
   };
 
@@ -95,13 +101,15 @@ export function ChatModelStep(props: {
     return sel && !main()?.implicit ? encodeModelValue(sel) : null;
   };
 
-  const pick = async (id: string | null): Promise<void> => {
-    const sel = choices().find((c) => encodeModelValue(c) === id);
-    if (!sel) return;
+  // A plain flag, read where nothing should subscribe to it.
+  let picking = false;
+  const pick = async (sel: ModelSelection): Promise<void> => {
+    picking = true;
     setBusy(true);
     try {
       await a.pickChat(sel);
     } finally {
+      picking = false;
       setBusy(false);
     }
   };
@@ -109,13 +117,22 @@ export function ChatModelStep(props: {
   // An unchosen chat model is chosen for the operator once the list is known; Talos says
   // so, and any row overrides it.
   createEffect(
-    () => ({ list: choices(), roles: a.roles() }),
-    ({ list, roles }) => {
-      if (busy() || !roles || roles.main?.implicit === false) return;
-      const preferred = preferredChoice(list, endpoints(), props.servers);
-      if (preferred) void pick(encodeModelValue(preferred));
+    () => {
+      const list = choices();
+      const roles = a.roles();
+      if (!roles || roles.main?.implicit === false) return null;
+      return preferredChoice(list, endpoints(), props.servers);
+    },
+    (preferred) => {
+      // Deferred: the store's pick reads signals, which an effect's apply half must not.
+      if (preferred && !picking) queueMicrotask(() => void pick(preferred));
     },
   );
+
+  const pickById = (id: string | null): void => {
+    const sel = choices().find((c) => encodeModelValue(c) === id);
+    if (sel) void pick(sel);
+  };
 
   const needsWindow = (): boolean =>
     !!main() && !main()?.implicit && main()?.contextWindow === null;
@@ -134,9 +151,7 @@ export function ChatModelStep(props: {
       await updateEndpoint(id, { contextWindow: n });
       refreshRoles();
     } catch (e) {
-      toast.error(
-        isApiError(e) ? e.detail : "Unable to set the context window.",
-      );
+      toast.error(`Couldn't set the context window. ${errorText(e)}`);
     }
   };
 
@@ -147,7 +162,7 @@ export function ChatModelStep(props: {
       {
         label: effectiveSelection()?.model ?? "Chat model",
         value: m.contextWindow
-          ? `${formatTokens(m.contextWindow)} CTX`
+          ? `${contextWindow(m.contextWindow)} CTX`
           : "No context window",
         tone: m.contextWindow ? ("nominal" as const) : ("alert" as const),
       },
@@ -191,7 +206,7 @@ export function ChatModelStep(props: {
         <ChoiceList
           options={options()}
           value={pickedValue()}
-          onChange={(id) => void pick(id)}
+          onChange={pickById}
           onSubmit={() => {
             if (needsWindow() && windowDraft().trim()) void saveWindow();
             else if (ready()) props.onContinue();

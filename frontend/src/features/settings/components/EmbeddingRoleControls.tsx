@@ -1,14 +1,19 @@
 import { createMemo, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Button, Frames, Row, Stack, StatusFlag, Text, toast } from "~/ui";
-import { isApiError } from "~/lib/api";
+import {
+  Button,
+  errorText,
+  Frames,
+  Row,
+  Stack,
+  StatusFlag,
+  Text,
+  toast,
+} from "~/ui";
 import { triggerReindex, useEmbeddingHealth, useReindexStatus } from "../data";
 
-/** The search & memory model's live readouts: the backend's recall-health verdict
- *  and the re-embed (reindex) the workspace runs after a model change. Which model
- *  serves embeddings is picked on the card that hosts this. Pure presentation —
- *  every decision (whether recall is degraded, when a reindex is needed) is the
- *  backend's; this only renders that state and relays the operator's intent. */
+/** The search & memory model's live readouts: recall health and the re-index that runs
+ *  after a model change. The backend decides both. */
 export interface EmbeddingRoleControlsProps {
   /** Whether any endpoint is bound to the embedding role. */
   bound: boolean;
@@ -27,7 +32,7 @@ export function EmbeddingRoleControls(
       await triggerReindex();
       toast.success("Re-embedding started.");
     } catch (e) {
-      toast.error(isApiError(e) ? e.detail : "Unable to start re-embedding.");
+      toast.error(`Couldn't start re-embedding. ${errorText(e)}`);
     }
   };
 

@@ -1,20 +1,11 @@
-import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import {
-  Button,
-  confirmThen,
-  LoadingText,
-  Panel,
-  Stack,
-  StatusFlag,
-} from "~/ui";
+import { Button, confirmThen, errorText, Panel, Stack, StatusFlag } from "~/ui";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
+import { FirstRead } from "./FirstRead";
 import { SettingRow } from "./SettingRow";
 import { forgetBrowserProfile, resetVm, useVmState } from "../data";
 import { vmStateLabel, vmStateTone } from "../vmDto";
 
-/* The backend owns the VM's lifecycle, so this is a live read; the hook fetches on open
-   and polls while the VM is starting. */
 export function PlatformVmSection(): JSX.Element {
   const vm = useVmState();
 
@@ -22,30 +13,31 @@ export function PlatformVmSection(): JSX.Element {
     confirmThen({
       title: "Reset the VMs?",
       detail:
-        "Restarts the services VM and deletes every conversation's VM. Running commands are interrupted; files stay on the host.",
+        "Restarts the services VM and deletes every thread's VM. Running commands are interrupted; files stay on the host.",
       confirmLabel: "Reset VM",
       tone: "alert",
       run: resetVm,
-      failure: "Couldn't reset the VM.",
+      failure: (err) => `Couldn't reset the VM. ${errorText(err)}`,
     });
 
   const forgetLogins = (): Promise<boolean> =>
     confirmThen({
-      title: "Log the agent's browser out of every site?",
+      title: "Log Talos's browser out of every site?",
       detail:
-        "Every conversation's browser closes and the shared logins are deleted. You will need to log in again.",
+        "Every thread's browser closes and the shared logins are deleted. You will need to log in again.",
       confirmLabel: "Log out everywhere",
       tone: "alert",
       run: forgetBrowserProfile,
-      success: "The agent's browser is logged out of every site.",
-      failure: "Couldn't clear the browser's logins.",
+      success: "Talos's browser is logged out of every site.",
+      failure: (err) =>
+        `Couldn't clear the browser's logins. ${errorText(err)}`,
     });
 
   return (
     <Stack gap={6}>
       <SettingsPageHeader section="platform-vm" />
       <Panel>
-        <Show when={vm()} fallback={<LoadingText />}>
+        <FirstRead read={vm} failed="Couldn't read the VM's status">
           {(state) => (
             <Stack gap={3}>
               <SettingRow
@@ -65,12 +57,13 @@ export function PlatformVmSection(): JSX.Element {
               </SettingRow>
               <SettingRow
                 label="Reset VM"
-                description="Restarts the services VM and deletes every conversation's VM. Web services restart on their own."
+                description="Restarts the services VM and deletes every thread's VM. Web services restart on their own."
               >
                 <Button
                   variant="danger"
                   size="sm"
                   disabled={state().state === "starting"}
+                  disabledReason="The VM is still starting."
                   onClick={() => void reset()}
                 >
                   Reset VM
@@ -78,7 +71,7 @@ export function PlatformVmSection(): JSX.Element {
               </SettingRow>
               <SettingRow
                 label="Browser logins"
-                description="One profile, shared by every conversation's browser."
+                description="One profile, shared by every thread's browser."
               >
                 <Button
                   variant="danger"
@@ -90,7 +83,7 @@ export function PlatformVmSection(): JSX.Element {
               </SettingRow>
             </Stack>
           )}
-        </Show>
+        </FirstRead>
       </Panel>
     </Stack>
   );

@@ -71,14 +71,14 @@ export const SETTINGS_GROUPS = groups([
         id: "chat",
         label: "Chat",
         icon: "chat",
-        description: "How conversations behave — compaction, limits, timeouts",
+        description: "How threads behave: compaction, limits, timeouts",
         keywords: ["compact", "context", "window", "timeout", "limit"],
       },
       {
         id: "offline",
         label: "Offline mode",
         icon: "system",
-        description: "Whether the agent's web tools are suspended",
+        description: "Whether Talos's web tools are suspended",
         keywords: ["network", "connectivity", "air-gapped", "web"],
       },
       {
@@ -115,20 +115,20 @@ export const SETTINGS_GROUPS = groups([
         id: "agent-tools",
         label: "Agent tools",
         icon: "grid",
-        description: "The built-in tools the agent may reach for",
+        description: "The built-in tools Talos may use",
         keywords: ["shell", "code", "files", "approval", "capabilities"],
       },
       {
         id: "skills",
         label: "Skills",
         icon: "note",
-        description: "Reusable instruction bundles the agent can load",
+        description: "Reusable instruction bundles Talos can load",
         keywords: ["prompt", "instructions", "playbook"],
       },
       {
         id: "agents",
         label: "Agents",
-        icon: "cpu",
+        icon: "agents",
         description:
           "Named agents a thread can run as, with their own instructions, tools and limits",
         keywords: ["custom", "persona", "subagent", "delegate", "instructions"],
@@ -155,7 +155,7 @@ export const SETTINGS_GROUPS = groups([
         id: "projects",
         label: "Projects",
         icon: "layers",
-        description: "Workspaces that scope chats, files, and memory",
+        description: "Named scopes for threads, files and memory",
         keywords: ["workspace", "folder", "scope", "path"],
       },
       {
@@ -190,14 +190,14 @@ export const SETTINGS_GROUPS = groups([
         label: "Integrations",
         icon: "link",
         description:
-          "HTTP service connectors the agent can act through. Credentials are encrypted at rest.",
+          "HTTP service connectors Talos can act through. Credentials are encrypted at rest.",
         keywords: ["connector", "service", "webhook", "oauth"],
       },
       {
         id: "web-search",
         label: "Web search",
         icon: "search",
-        description: "The search providers the agent queries",
+        description: "The search providers Talos queries",
         keywords: ["searxng", "provider", "internet"],
       },
     ],
@@ -211,15 +211,15 @@ export const SETTINGS_GROUPS = groups([
         label: "Secrets vault",
         icon: "lock",
         description:
-          "Encrypted credential store. Agent reads require explicit approval.",
+          "Encrypted credential store. Talos asks before reading one.",
         keywords: ["password", "secret", "encryption", "unlock"],
       },
       {
         id: "private-chats",
-        label: "Private chats",
+        label: "Private threads",
         icon: "lock",
         description:
-          "The PIN-locked area for sensitive chats: hidden from other sessions, and every read asks first.",
+          "The PIN-locked area for sensitive threads: hidden from other threads, and every read asks first.",
         keywords: ["pin", "lock", "hidden", "sensitive", "private"],
       },
       {
@@ -249,14 +249,14 @@ export const SETTINGS_GROUPS = groups([
         label: "Backup",
         icon: "archive",
         description:
-          "Export an encrypted archive of your workspace, or merge one back in",
+          "Export an encrypted archive of your data, or merge one back in",
         keywords: ["export", "import", "restore", "snapshot"],
       },
       {
         id: "data",
         label: "Data",
         icon: "trash",
-        description: "Delete all chats, memories, notifications or uploads",
+        description: "Delete all threads, memories, notifications or uploads",
         keywords: ["clear", "delete", "wipe", "reset", "history", "privacy"],
       },
       {

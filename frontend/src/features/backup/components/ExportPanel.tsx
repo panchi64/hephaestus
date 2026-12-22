@@ -7,8 +7,8 @@ import {
   ErrorState,
   InfoHint,
   Input,
-  LoadingText,
   Panel,
+  Resource,
   Row,
   Stack,
   StatusFlag,
@@ -48,7 +48,8 @@ function download(file: ReadyFile): void {
 }
 
 export function ExportPanel(): JSX.Element {
-  const contents = createSettled(useBackupContents());
+  const listing = useBackupContents();
+  const contents = createSettled(listing);
 
   /** Holds only the exclusions, so a section the backend adds later is included by
    *  default rather than silently dropped. */
@@ -122,36 +123,32 @@ export function ExportPanel(): JSX.Element {
               </Button>
             </Row>
           </Row>
-          <Show
-            when={contents.value()}
-            fallback={
-              <Show when={contents.failed()} fallback={<LoadingText />}>
-                <ErrorState
-                  message="Couldn't read what there is to back up"
-                  onRetry={refreshBackup}
-                />
-              </Show>
-            }
+          <Resource
+            data={listing}
+            errorMessage="Couldn't read what there is to back up"
+            onRetry={refreshBackup}
           >
-            <For each={sections()}>
-              {(item) => (
-                <Row gap={2} align="center">
-                  <Checkbox
-                    label={groupLabel(item)}
-                    checked={!excluded().includes(item)}
-                    onChange={() => toggle(item)}
-                  />
-                  <Show when={held(item)}>
-                    {(group) => (
-                      <Text variant="micro" tone="dim">
-                        {groupAmount(group())}
-                      </Text>
-                    )}
-                  </Show>
-                </Row>
-              )}
-            </For>
-          </Show>
+            {(loaded) => (
+              <For each={loaded().sections}>
+                {(item) => (
+                  <Row gap={2} align="center">
+                    <Checkbox
+                      label={groupLabel(item)}
+                      checked={!excluded().includes(item)}
+                      onChange={() => toggle(item)}
+                    />
+                    <Show when={held(item)}>
+                      {(group) => (
+                        <Text variant="micro" tone="dim">
+                          {groupAmount(group())}
+                        </Text>
+                      )}
+                    </Show>
+                  </Row>
+                )}
+              </For>
+            )}
+          </Resource>
         </Stack>
         <Text variant="caption" tone="dim">
           Threads and Uploads always include private ones, so exporting either

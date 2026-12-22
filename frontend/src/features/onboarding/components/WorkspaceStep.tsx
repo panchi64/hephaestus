@@ -1,7 +1,6 @@
 import { createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { isApiError } from "~/lib/api";
-import { Input, MetaAction, Text, toast, useTheme } from "~/ui";
+import { errorText, Input, MetaAction, Text, toast, useTheme } from "~/ui";
 import {
   createSearchProvider,
   useSearchProvidersSettled,
@@ -35,7 +34,7 @@ function SearchRow(): JSX.Element {
       setOpen(false);
       toast.success("Searches now go to your SearXNG.");
     } catch (e) {
-      toast.error(isApiError(e) ? e.detail : "Unable to add your SearXNG.");
+      toast.error(`Couldn't add your SearXNG. ${errorText(e)}`);
     } finally {
       setSaving(false);
     }

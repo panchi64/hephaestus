@@ -7,8 +7,7 @@ import {
 } from "~/lib/stores/models";
 import type { EndpointFormValues } from "./components/EndpointForm";
 
-// "openai-compatible" is the wire default the backend applies when no provider
-// is chosen — not a frontend-invented preset.
+// "openai-compatible" is the backend's own default when no provider is chosen.
 const BLANK_FORM: EndpointFormValues = {
   name: "",
   baseUrl: "",
@@ -44,14 +43,13 @@ function formFor(ep: ModelEndpoint): EndpointFormValues {
 export function useEndpointEditor() {
   const [values, setValues] = createSignal<EndpointFormValues>(BLANK_FORM);
   const [target, setTarget] = createSignal<ModelEndpoint | null>(null);
+  const [seeded, setSeeded] = createSignal<EndpointFormValues>(BLANK_FORM);
 
   const setField = <K extends keyof EndpointFormValues>(
     key: K,
     value: EndpointFormValues[K],
   ) => setValues((f) => ({ ...f, [key]: value }));
 
-  // The provider presets back the PROVIDER select and its prefills — served by
-  // the backend, never hardcoded here.
   const providerById = (id: string): ModelProvider | undefined =>
     (providersListing() ?? []).find((p) => p.id === id);
   const providerOptions = createMemo<SelectOption[]>(() =>
@@ -61,9 +59,7 @@ export function useEndpointEditor() {
     })),
   );
 
-  // Picking a provider prefills the base URL from its preset when the field is
-  // still untouched (blank, or exactly the prior preset's default) — a typed URL
-  // is never clobbered. Prefill only applies while creating.
+  // While creating, a preset's base URL fills an untouched field; a typed URL stays.
   const changeProvider = (id: string) => {
     const prior = providerById(values().provider);
     setField("provider", id);
@@ -93,19 +89,32 @@ export function useEndpointEditor() {
     overrides?: Partial<EndpointFormValues>,
   ) => {
     setTarget(endpoint);
-    setValues({
+    const next = {
       ...(endpoint ? formFor(endpoint) : BLANK_FORM),
       ...overrides,
-    });
+    };
+    setValues(next);
+    setSeeded(next);
+  };
+
+  const dirty = () => {
+    const now = values();
+    const then = seeded();
+    return (Object.keys(now) as (keyof EndpointFormValues)[]).some(
+      (key) => now[key] !== then[key],
+    );
   };
 
   return {
+    /** A field differs from what the form opened with. */
+    dirty,
     values,
     /** The endpoint being edited, or null while creating. */
     target,
     providerOptions,
     keyHint: () => providerById(values().provider)?.keyHint ?? undefined,
     usesEffort: () => providerById(values().provider)?.usesEffort ?? false,
+    requiresKey: () => providerById(values().provider)?.requiresKey ?? false,
     onChange,
     valid,
     seed,

@@ -1,7 +1,13 @@
 import { createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { isApiError } from "~/lib/api";
-import { ChoiceList, MetaAction, toast, type ChoiceOption } from "~/ui";
+import { contextWindow } from "~/lib/format";
+import {
+  ChoiceList,
+  errorText,
+  MetaAction,
+  toast,
+  type ChoiceOption,
+} from "~/ui";
 import {
   endpointsListing,
   modelGroups,
@@ -14,12 +20,7 @@ import { createEndpoint, testEndpoint } from "~/features/settings/data";
 import { EndpointForm } from "~/features/settings/components/EndpointForm";
 import { saveEndpointWithToast } from "~/features/settings/components/saveEndpoint";
 import { useEndpointEditor } from "~/features/settings/useEndpointEditor";
-import {
-  endpointReady,
-  formatTokens,
-  unclaimedServers,
-  type LocalServer,
-} from "../model";
+import { endpointReady, unclaimedServers, type LocalServer } from "../model";
 import { StatusBlock, type StatusLine } from "./StatusBlock";
 import { StepShell } from "./StepShell";
 
@@ -32,7 +33,7 @@ function serverHint(server: LocalServer): string {
     .map((m) => m.contextWindow)
     .filter((w): w is number => w !== null);
   const ctx = windows.length
-    ? ` · ${formatTokens(Math.max(...windows))} CTX`
+    ? ` · ${contextWindow(Math.max(...windows))} CTX`
     : "";
   return `:${port} · ${server.models.length} MODELS${ctx}`;
 }
@@ -90,7 +91,7 @@ export function EndpointStep(props: {
     try {
       await testEndpoint(id);
     } catch (e) {
-      toast.error(isApiError(e) ? e.detail : "Unable to test the endpoint.");
+      toast.error(`Couldn't test the endpoint. ${errorText(e)}`);
     } finally {
       setTesting(null);
     }
@@ -110,9 +111,7 @@ export function EndpointStep(props: {
         thinking: false,
       });
     } catch (e) {
-      toast.error(
-        isApiError(e) ? e.detail : `Unable to connect ${server.label}.`,
-      );
+      toast.error(`Couldn't connect ${server.label}. ${errorText(e)}`);
       return;
     }
     await test(id);
@@ -272,6 +271,7 @@ export function EndpointStep(props: {
             essentials
             values={editor.values()}
             keyHint={editor.keyHint()}
+            requiresKey={editor.requiresKey()}
             onChange={editor.onChange}
           />
         </form>

@@ -44,6 +44,8 @@ export interface EndpointFormProps {
   providerOptions?: SelectOption[];
   /** The chosen provider's key hint (e.g. "sk-ant-…"), shown on the key field. */
   keyHint?: string;
+  /** The chosen provider can't be reached without a key. */
+  requiresKey?: boolean;
   /** The chosen provider reads an effort level, so the form offers one in place of
    *  the Thinking toggle. */
   usesEffort?: boolean;
@@ -93,14 +95,18 @@ export function EndpointForm(props: EndpointFormProps): JSX.Element {
       value={v().model}
       onInput={(e) => props.onChange("model", e.currentTarget.value)}
       placeholder="qwen2.5-coder:32b"
-      hint="Models are discovered from the provider and picked in the composer. Set a default only as a fallback for providers without a models API."
+      hint="Models are discovered from the endpoint and picked in the composer. Set a default only as a fallback for endpoints without a models API."
     />
   );
 
   const apiKey = () => (
     <Input
       label={
-        props.editing ? "API KEY (blank = unchanged)" : "API KEY (optional)"
+        props.editing
+          ? "API key (blank keeps the stored one)"
+          : props.requiresKey
+            ? "API key"
+            : "API key (optional)"
       }
       type="password"
       value={v().apiKey}
@@ -130,6 +136,7 @@ export function EndpointForm(props: EndpointFormProps): JSX.Element {
       <Row gap={4} align="center" justify="between">
         <Field label="Native tools" orientation="row" value="" />
         <Toggle
+          aria-label="Native tools"
           checked={v().nativeTools}
           onChange={(c) => props.onChange("nativeTools", c)}
         />
@@ -137,6 +144,7 @@ export function EndpointForm(props: EndpointFormProps): JSX.Element {
       <Row gap={4} align="center" justify="between">
         <Field label="Vision" orientation="row" value="" />
         <Toggle
+          aria-label="Vision"
           checked={v().vision}
           onChange={(c) => props.onChange("vision", c)}
         />
@@ -147,6 +155,7 @@ export function EndpointForm(props: EndpointFormProps): JSX.Element {
           <Row gap={4} align="center" justify="between">
             <Field label="Thinking" orientation="row" value="" />
             <Toggle
+              aria-label="Thinking"
               checked={v().thinking}
               onChange={(c) => props.onChange("thinking", c)}
             />
@@ -158,7 +167,7 @@ export function EndpointForm(props: EndpointFormProps): JSX.Element {
           value={v().effort}
           options={effortOptions(DEFAULT_EFFORT)}
           onChange={(level) => props.onChange("effort", level)}
-          hint="How hard the model thinks on chat turns; a thread can pick its own in the composer. Background work always runs at medium."
+          hint="How hard the model thinks in threads; a thread can pick its own in the composer. Background work always runs at medium."
         />
       </Show>
     </>

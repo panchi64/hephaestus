@@ -1,19 +1,14 @@
 import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Chip, Combobox, Panel, Row, Stack, Text } from "~/ui";
-import { num } from "~/lib/format";
+import { contextWindow } from "~/lib/format";
 import type { ModelEndpoint } from "~/lib/stores/models";
 import { EndpointHealthFlag } from "./EndpointHealthFlag";
 
-/** One job, one model. The card names the job in plain language, offers ONE
- *  combined picker (a model, with its endpoint implied by the choice), and shows
- *  the live facts about whatever is currently chosen so the pick is informed.
- *
- *  Purely presentational: the caller supplies the options, the current value, and
- *  what a pick means. Every fact rendered here is a field the backend already
- *  reports on the endpoint — nothing is derived or judged locally. */
+/** One job, one model: a picker whose choice implies the endpoint, and the facts the
+ *  backend reports about that endpoint. */
 export interface ModelRoleCardProps {
-  /** Uppercase panel label — the job, not the role name (e.g. "Chat model"). */
+  /** The job's name, such as "Chat model". */
   label: string;
   /** One sentence saying what this model actually does for the operator. */
   description: string;
@@ -60,11 +55,10 @@ export function ModelRoleCard(props: ModelRoleCardProps): JSX.Element {
           leading="cpu"
           placeholder={props.placeholder}
           searchPlaceholder="Search models…"
-          emptyHint="No models — add an endpoint on the Endpoints tab"
+          emptyHint="No models. Add an endpoint on the Endpoints tab."
           aria-label={props.label}
         />
 
-        {/* The facts the backend reports about the chosen model's endpoint. */}
         <Show when={props.endpoint}>
           {(ep) => (
             <Row gap={2} align="center" class="flex-wrap">
@@ -78,7 +72,7 @@ export function ModelRoleCard(props: ModelRoleCardProps): JSX.Element {
                 </Text>
               </Show>
               <Show when={props.contextWindow ?? ep().contextWindow}>
-                {(cw) => <Chip>CTX {num(cw(), 0)}</Chip>}
+                {(cw) => <Chip>CTX {contextWindow(cw())}</Chip>}
               </Show>
               <Show when={ep().nativeTools}>
                 <Chip>Tools</Chip>

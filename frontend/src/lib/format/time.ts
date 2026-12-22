@@ -61,31 +61,6 @@ export function duration(ms: number): string {
   return `${Math.floor(minutes / 60)}h${two(minutes % 60)}m`;
 }
 
-/**
- * A compact UTC readout (`2026-06-07 14:32:05Z`).
- *
- * @deprecated Use `dateTime`, which reads the operator's clock.
- */
-export function timestamp(iso: string): string {
-  const d = toDate(iso);
-  if (!d) return iso;
-  return (
-    `${d.getUTCFullYear()}-${two(d.getUTCMonth() + 1)}-${two(d.getUTCDate())} ` +
-    `${two(d.getUTCHours())}:${two(d.getUTCMinutes())}:${two(d.getUTCSeconds())}Z`
-  );
-}
-
-/**
- * The UTC calendar date (`2026-06-07`).
- *
- * @deprecated Use `shortDate`, which reads the operator's calendar.
- */
-export function date(iso: string): string {
-  const d = toDate(iso);
-  if (!d || DATE_ONLY.test(iso)) return iso;
-  return `${d.getUTCFullYear()}-${two(d.getUTCMonth() + 1)}-${two(d.getUTCDate())}`;
-}
-
 // Spelled out because `Intl` writes `Sep` where the product writes `Sept`.
 const MONTHS_SHORT = [
   "Jan",

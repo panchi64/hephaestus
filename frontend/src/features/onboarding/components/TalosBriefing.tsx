@@ -27,18 +27,18 @@ function SpokenParagraph(props: {
   });
 
   createEffect(
-    () => props.ready,
-    (ready) => {
-      if (!ready || timer !== null) return;
-      if (shown() === props.text) {
+    () => (props.ready ? props.text : null),
+    (text) => {
+      if (text === null || timer !== null) return;
+      if (reducedMotion()) {
         props.onDone();
         return;
       }
       let at = 0;
       timer = setInterval(() => {
-        at = Math.min(props.text.length, at + CHUNK);
-        setShown(props.text.slice(0, at));
-        if (at >= props.text.length && timer !== null) {
+        at = Math.min(text.length, at + CHUNK);
+        setShown(text.slice(0, at));
+        if (at >= text.length && timer !== null) {
           clearInterval(timer);
           props.onDone();
         }

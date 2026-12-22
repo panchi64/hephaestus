@@ -1,9 +1,10 @@
-import { Match, Show, Switch, createSignal } from "solid-js";
+import { createEffect, createSignal, Match, Show, Switch } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { isApiError } from "~/lib/api";
 import {
   ASSET_IDS,
   Button,
+  discardThen,
   FramedOverlay,
   Input,
   Reveal,
@@ -18,21 +19,20 @@ import { pinRequest, privateStatus, settlePin, type PinMode } from "./store";
 const TITLE_ID = "private-pin-title";
 const PIN_PATTERN = /^\d{4,12}$/;
 
-/** The one PIN prompt, mounted once at the app root and opened through `requestPin`.
- *
- *  The unlock plate's register (the login and setup plates of the design system's
- *  construction reveal) on the framed overlay,
- *  because it is the same act: a place opened with a secret. */
+/** The one PIN prompt, mounted once at the app root and opened through `requestPin`. */
 export function PinDialogHost(): JSX.Element {
+  // Only a half-made new PIN is worth asking about; an unlock attempt is not.
+  const [dirty, setDirty] = createSignal(false);
   return (
     <FramedOverlay
       open={pinRequest() !== null}
       onClose={() => settlePin(false)}
+      dirty={pinRequest() !== null && dirty()}
       labelledBy={TITLE_ID}
       class="max-w-sm"
     >
       <Show when={pinRequest()} keyed>
-        {(request) => <PinForm initial={request.mode} />}
+        {(request) => <PinForm initial={request.mode} onDirty={setDirty} />}
       </Show>
     </FramedOverlay>
   );
@@ -41,7 +41,10 @@ export function PinDialogHost(): JSX.Element {
 /** `reset` is `change` proved with the account password instead of the old PIN. */
 type FormMode = PinMode | "reset";
 
-function PinForm(props: { initial: PinMode }): JSX.Element {
+function PinForm(props: {
+  initial: PinMode;
+  onDirty: (dirty: boolean) => void;
+}): JSX.Element {
   const [mode, setMode] = createSignal<FormMode>(props.initial);
   const [pin, setPin] = createSignal("");
   const [confirmPin, setConfirmPin] = createSignal("");
@@ -51,6 +54,11 @@ function PinForm(props: { initial: PinMode }): JSX.Element {
 
   const choosing = () => mode() !== "unlock";
   const minutes = () => privateStatus()?.relock_minutes ?? 15;
+  const dirty = (): boolean =>
+    choosing() && (pin() + confirmPin() + proof()).length > 0;
+  createEffect(dirty, (value) => {
+    props.onDirty(value);
+  });
 
   const switchTo = (next: FormMode): void => {
     setMode(next);
@@ -196,7 +204,11 @@ function PinForm(props: { initial: PinMode }): JSX.Element {
             Forgot PIN
           </Button>
         </Show>
-        <Button variant="ghost" type="button" onClick={() => settlePin(false)}>
+        <Button
+          variant="ghost"
+          type="button"
+          onClick={() => void discardThen(dirty(), () => settlePin(false))}
+        >
           Cancel
         </Button>
         <Button
@@ -216,7 +228,7 @@ function PinForm(props: { initial: PinMode }): JSX.Element {
 }
 
 function describe(err: unknown, mode: FormMode): string {
-  if (!isApiError(err)) return "Unable to reach the backend.";
+  if (!isApiError(err)) return "Couldn't reach the backend.";
   if (err.status === 429) return "Too many attempts. Wait a moment.";
   if (err.status === 403)
     return mode === "unlock"
