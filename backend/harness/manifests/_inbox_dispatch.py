@@ -23,6 +23,7 @@ import logging
 from collections import OrderedDict
 from contextlib import suppress
 from dataclasses import replace
+from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException
 from pydantic_ai.messages import CapabilityPart
@@ -381,37 +382,49 @@ class InboxDispatcher:
             and not await self._parent_wrote(records, row, [lead])
             else None
         )
-        opening = injected_part(lead)
-        created = await self._turns.submit(
-            # The part a delivery injected into a running turn arrives as, so the model
-            # cannot tell which road it took, nor read it as the operator.
-            prompt=lead.text,
-            prompt_part=opening if isinstance(opening, CapabilityPart) else None,
-            # A report or a notice: an address in it was never seen by the operator.
-            operator_prompt=False,
-            conversation_id=conversation_id,
-            models=models,
-            instruction_providers=thread.instruction_providers,
-            disabled_tools=disabled,
-            # A report turn offers no tool but `subagent_report`, which no setting withholds.
-            binding=replace(applied.binding, tools=_REPORT_ONLY)
-            if report_only
-            else applied.binding,
-            owner_id=owner_id,
-            kind=WAKE_KIND,
-            ephemeral=row is not None,
-            max_requests=GRACE_REQUESTS if report_only else applied.agent.max_requests,
-            # Edits belong to the turn that sent the message when it files in the same
-            # thread's ledger as this agent, else to the one that launched the agent. A wake
-            # that took several messages files under its lead message's prompt.
-            ledger_prompt_message_id=(self._wake_prompt(lead.id, row) if row is not None else None),
-            takes_messages=not report_only,
-        )
-        if stands is not None and created.run_id:
-            self.standing[created.run_id] = stands
-        self._runs.inbox(conversation_id, owner_id).take(lead)
+        run_id = uuid4().hex
+        if stands is not None:
+            self.standing[run_id] = stands
         if row is not None and records is not None:
-            await records.reopen(row.id, created.run_id or "")
+            # Before the run exists: one that ends at once settles the row, and a later write
+            # would leave the agent working forever.
+            await records.reopen(row.id, run_id)
+        opening = injected_part(lead)
+        try:
+            _ = await self._turns.submit(
+                run_id=run_id,
+                # The part a delivery injected into a running turn arrives as, so the model
+                # cannot tell which road it took, nor read it as the operator.
+                prompt=lead.text,
+                prompt_part=opening if isinstance(opening, CapabilityPart) else None,
+                # A report or a notice: an address in it was never seen by the operator.
+                operator_prompt=False,
+                conversation_id=conversation_id,
+                models=models,
+                instruction_providers=thread.instruction_providers,
+                disabled_tools=disabled,
+                # A report turn offers no tool but `subagent_report`, which no setting withholds.
+                binding=replace(applied.binding, tools=_REPORT_ONLY)
+                if report_only
+                else applied.binding,
+                owner_id=owner_id,
+                kind=WAKE_KIND,
+                ephemeral=row is not None,
+                max_requests=GRACE_REQUESTS if report_only else applied.agent.max_requests,
+                # Edits belong to the turn that sent the message when it files in the same
+                # thread's ledger as this agent, else to the one that launched the agent. A
+                # wake that took several messages files under its lead message's prompt.
+                ledger_prompt_message_id=(
+                    self._wake_prompt(lead.id, row) if row is not None else None
+                ),
+                takes_messages=not report_only,
+            )
+        except BaseException:
+            _ = self.standing.pop(run_id, None)
+            if row is not None and records is not None:
+                await records.restore(row.id, row.status)
+            raise
+        self._runs.inbox(conversation_id, owner_id).take(lead)
         if report_only:
             return True
         self._chain[root] = spent + 1

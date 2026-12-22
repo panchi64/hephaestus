@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import cast
 
@@ -15,7 +15,9 @@ from pydantic_ai import ModelMessage, ModelRequest, ModelResponse, TextPart, Too
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
 from harness.manifests._subagent_wake import SubagentWake
+from harness.turns import UnattendedTurns
 from models.subagent import SubagentRecord
+from routes.chat.schemas import ChatCreated
 from routes.deps import app_state
 from runs import Run
 from runs.stop import StopCause
@@ -279,6 +281,41 @@ async def test_a_report_names_the_agents_still_working(monkeypatch: pytest.Monke
         model.gate.set()
         await _quiet(app)
         assert "None of your other agents is working." in _reports_to_root(model)[-1]
+
+
+async def test_a_turn_that_ends_before_its_opener_returns_is_still_settled(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    model = _Model(lambda first, _: _report("done", "wrote it") if first == WRITER else "ok")
+    model.install(monkeypatch)
+
+    def settling[**P](
+        submit: Callable[P, Awaitable[ChatCreated]], app: FastAPI, root: str
+    ) -> Callable[P, Awaitable[ChatCreated]]:
+        async def submitted(*args: P.args, **kwargs: P.kwargs) -> ChatCreated:
+            created = await submit(*args, **kwargs)
+            records = records_of(app)
+            # Not `settle_run`: the hooks it waits for include one that needs this wake's lock.
+            async with asyncio.timeout(5):
+                while created.conversation_id != root:
+                    row = await records.by_run(created.run_id)
+                    if row is not None and row.status == "done":
+                        break
+                    await asyncio.sleep(0.01)
+            return created
+
+        return submitted
+
+    async with client_app() as (_client, app):
+        root = await _root(app)
+        slow = settling(UnattendedTurns.submit, app, root)
+        monkeypatch.setattr(UnattendedTurns, "submit", slow)
+        writer = await _spawn(app, EXPLORER, WRITER, "writer", root)
+        assert (await _row(app, writer)).status == "done"
+
+        _ = await launcher_of(app).message(OWNER, root, "writer", "once more")
+        assert (await _row(app, writer)).status == "done"
+        await _quiet(app)
 
 
 async def _strand(app: FastAPI, *rows: LaunchedSubagent) -> None:

@@ -169,7 +169,17 @@ A call the level asks about is deferred by Pydantic AI before it runs. `agent/ga
 
 `agents_spawn` starts an agent on a self-contained task and returns at once; its report arrives as a wake, so a parent never blocks on its child. The roster in its description is built per run from built-ins, the project's agent files (`.claude/agents/`, `.agents/`) and the published agents. A spawned agent works in its parent's files by default; `worktree=true` gives it its own branch, which the parent merges with `agents_merge` or drops with `agents_discard`. Its model is, first match wins: the agent's pin, the model the spawner chose from the operator's choosable list, the `subagent` role, the spawner's own (`services/subagents/models.py`).
 
-A filed `subagent_report` ends the agent's turn: no model request follows it (`agent/turn.py`). Where a request still runs with a report already filed (a verifier re-attempt), it is offered the same tools, so its prefix and capability catalog don't change, and every call in it fails (`agent/code_mode.py`). A stopped agent reaches its parent as a stop, saying who stopped it, whether it filed a report first, and where a worktree agent's work was left (`harness/manifests/_subagent_wake.py`). `agents_list` marks a running or blocked agent as one whose report will arrive, so there is nothing to poll.
+A filed `subagent_report` ends the agent's turn: no model request follows it (`agent/turn.py`). Where a request still runs with a report already filed (a verifier re-attempt), it is offered the same tools, so its prefix and capability catalog don't change, and every call in it fails (`agent/code_mode.py`). A stopped agent reaches its parent as a stop, saying who or what stopped it, whether it filed a report first, and where a worktree agent's work was left (`harness/manifests/_subagent_wake.py`). Every report ends by naming the parent's agents still working, and `agents_list` marks a queued, running or blocked agent as one whose report will arrive, so there is nothing to poll.
+
+A turn that changes nothing the parent was told ends without a report:
+
+- The operator talking to the agent in its own thread. If the agent files a report there, the parent gets it.
+- An agent waiting on agents it spawned. It stays `running`, their reports wake it, and it can't report `done` while one works.
+- An agent woken after it had reported by a message its parent did not send. Its report stands. One that a new report replaces is kept, up to five.
+
+An agent whose work ended with the process is reported at the next start as stopped by a restart, and `agents_message` continues it. One blocked on a question or parked on an approval waits as before.
+
+A background command announces its end the same way (`services/vm/command_watch.py`): a notice with the exit code, which a running turn takes at its next request and an idle operator thread is woken by. A pending command keeps its machine for up to two hours.
 
 ---
 

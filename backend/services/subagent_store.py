@@ -66,11 +66,8 @@ class SubagentStore:
         model_label: str = "",
         model_source: str = "",
     ) -> None:
-        """Open a row for a sub-agent that has just been submitted.
-
-        Written after the child's turn is composed, so a failed launch leaves no phantom
-        card and no slot counted against the cap.
-        """
+        """Open a row for a sub-agent about to be submitted. A launch that then fails takes it
+        back with :meth:`forget`."""
         row = SubagentRecord(
             id=subagent_id,
             owner_id=owner_id,

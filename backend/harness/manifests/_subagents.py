@@ -21,6 +21,7 @@ import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import override
+from uuid import uuid4
 
 from agent.recompose import ParkedFacts, Recomposed, register_recompose
 from core.exceptions import InvalidInputError, NotFoundError
@@ -300,31 +301,16 @@ class ConversationSubagents(SubagentLauncher):
         root = position.root or thread
         self._wake.remember_root(conversation_id, root)
 
-        created = await self._turns.submit(
-            prompt=task,
-            conversation_id=conversation_id,
-            models=models,
-            instruction_providers=(
-                *self._ctx.instruction_providers,
-                spawned_brief(agent, policy),
-            ),
-            disabled_tools=disabled,
-            binding=binding,
-            owner_id=owner_id,
-            kind=SUBAGENT_KIND,
-            ephemeral=True,
-            max_requests=agent.max_requests,
-            ledger_prompt_message_id=parent.ledger_prompt_message_id,
-        )
-
+        run_id = uuid4().hex
+        # Before the run exists: one that ends at once is reported through its row.
         await self._records.record(
-            subagent_id=created.run_id,
+            subagent_id=run_id,
             owner_id=owner_id,
             parent_conversation_id=thread,
             root_conversation_id=root,
             depth=depth,
             child_conversation_id=conversation_id,
-            run_id=created.run_id,
+            run_id=run_id,
             parent_run_id=parent.run_id,
             spec_name=agent.name,
             handle=handle,
@@ -340,6 +326,27 @@ class ConversationSubagents(SubagentLauncher):
             model_label=models.label,
             model_source=chosen.source,
         )
+        try:
+            _ = await self._turns.submit(
+                run_id=run_id,
+                prompt=task,
+                conversation_id=conversation_id,
+                models=models,
+                instruction_providers=(
+                    *self._ctx.instruction_providers,
+                    spawned_brief(agent, policy),
+                ),
+                disabled_tools=disabled,
+                binding=binding,
+                owner_id=owner_id,
+                kind=SUBAGENT_KIND,
+                ephemeral=True,
+                max_requests=agent.max_requests,
+                ledger_prompt_message_id=parent.ledger_prompt_message_id,
+            )
+        except BaseException:
+            await self._records.forget([run_id])
+            raise
         stopped_by = self._stopper.stopped_since(thread, began) if thread else None
         if stopped_by is not None:
             # Its parent was stopped while this was being composed; the sweep missed it.
@@ -347,9 +354,9 @@ class ConversationSubagents(SubagentLauncher):
             if row is not None:
                 _ = await self._stopper.stop_rows(owner_id, [row], stopped_by)
         return LaunchedSubagent(
-            subagent_id=created.run_id,
+            subagent_id=run_id,
             conversation_id=conversation_id,
-            run_id=created.run_id,
+            run_id=run_id,
             name=agent.name,
             handle=handle,
             callsign=callsign,
