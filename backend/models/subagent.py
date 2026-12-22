@@ -94,6 +94,9 @@ class SubagentRecord(Table, table=True):
     project_id: str | None = Field(default=None)
     #: The commit the sub-agent's worktree was cut at, so a merge carries only its own work.
     base_ref: str | None = Field(default=None)
+    #: What became of that worktree: ``merged`` | ``discarded``, null while it is open and
+    #: for an agent that never had one.
+    worktree_outcome: str | None = Field(default=None)
     #: The launching turn's prompt, under which this agent's file changes are filed in the
     #: launcher's ledger; stored because a later wake still files there.
     ledger_prompt_message_id: str | None = Field(default=None)

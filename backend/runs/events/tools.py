@@ -68,6 +68,9 @@ class ToolCompleted(Body):
     parent_tool_call_id: str | None = None
     #: A file write's unified diff, for the work log. Additive to v1.
     diff: str | None = None
+    #: The handle of the sub-agent a delegation call was about, as ``GET
+    #: /conversations/{id}/subagents`` serves it. Additive to v1.
+    agent: str | None = None
 
 
 class ToolFailed(Body):

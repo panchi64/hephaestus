@@ -79,7 +79,7 @@ operator pinned to a model always runs on that one.
 
 #: What a row says about its status, so neither a spawn nor a listing reads as something to
 #: poll. ``running`` also covers an agent waiting on agents of its own, and ``blocked`` both a
-#: blocked report and an approval park: the view tells neither pair apart.
+#: blocked report and an approval park.
 _STATUS_DETAIL = {
     "queued": "Waiting for a free slot; it starts on its own, and its report will reach you.",
     "running": "At work on its task; its report will reach you.",

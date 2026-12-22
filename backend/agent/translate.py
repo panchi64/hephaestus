@@ -55,6 +55,7 @@ from runs import (
     ToolStarted,
 )
 from services.conversation_view import file_diff, tool_images
+from services.subagents.links import agent_of
 from tools.emit import RunEventEmitted
 from tools.narration import strip_narration
 
@@ -205,6 +206,7 @@ def _emit_result(
             ],
             parent_tool_call_id=parent,
             diff=diff,
+            agent=agent_of(name, result),
         )
     )
     for citation in citations_from_tool_result(content):

@@ -370,7 +370,7 @@ class ConversationInbox:
     def take(self, message: QueuedMessage) -> None:
         """Take one message a turn is about to open on."""
         if self.get(message.id) is not None:
-            self._take([message])
+            self._take([message], opens_turn=True)
 
     def stop(self) -> StopMark:
         """The operator stopped the turn: hold every delivery behind their next action, and
@@ -447,12 +447,22 @@ class ConversationInbox:
                 self.owner_id, self.conversation_id, self._waiting, self._stop
             )
 
-    def _take(self, messages: Sequence[QueuedMessage]) -> None:
+    def _take(self, messages: Sequence[QueuedMessage], *, opens_turn: bool = False) -> None:
         if not messages:
             return
         self._remove(messages)
         for message in messages:
-            self.sink(MessageInjected(message_id=message.id, source=message.source))
+            self.sink(
+                MessageInjected(
+                    message_id=message.id,
+                    source=message.source,
+                    text=shown_text(message.text),
+                    sender=message.sender,
+                    notice=message.notice,
+                    queued_at=message.queued_at,
+                    opens_turn=opens_turn,
+                )
+            )
 
     def _replace(self, message: QueuedMessage) -> None:
         self._messages = [message if m.id == message.id else m for m in self._messages]

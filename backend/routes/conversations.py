@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated
@@ -44,6 +45,7 @@ from services.settings_store import (
     get_context_thresholds,
     resolve_compaction_enabled,
 )
+from services.subagents.links import agent_of
 from services.task_list import tasks_payload
 from services.workspace_history import SnapshotView, snapshot_id_from_result
 
@@ -91,6 +93,10 @@ class ConversationSummary(BaseModel):
     # two can share a basename, which would merge two repositories into one section.
     project_id: str | None = None
     private: bool = False
+    # Live agents below this thread: those at work, and those waiting on the operator. One
+    # waiting on its parent's answer is in neither.
+    agents_working: int = 0
+    agents_waiting: int = 0
 
 
 class ToolCallImageOut(BaseModel):
@@ -126,6 +132,10 @@ class ToolCallOut(BaseModel):
     denied: bool = False
     # Same as `tool.failed`'s: the operator sent it back for a revised attempt.
     revised: bool = False
+    # Same as `tool.completed`'s: a file write's unified diff.
+    diff: str | None = None
+    # Same as `tool.completed`'s: the sub-agent a delegation call was about.
+    agent: str | None = None
 
 
 class ViewVersionRefOut(BaseModel):
@@ -310,14 +320,43 @@ def _ended(run: Run) -> datetime:
     return run.ended_at or run.created_at
 
 
+@dataclass
+class _AgentCounts:
+    working: int = 0
+    waiting: int = 0
+
+
+async def _agent_counts(request: Request) -> dict[str, _AgentCounts]:
+    """conversation id → its live agents, for the tree's root and for each one's own spawner.
+    One query for a whole listing, since the rail re-reads it on a timer."""
+    records = deps.subagent_records(request)
+    counts: dict[str, _AgentCounts] = {}
+    if records is None:
+        return counts
+    for row in await records.live(OPERATOR_ID):
+        run = _live_run(request, row.child_conversation_id)
+        waits = run is not None and awaiting_kind(run) is not None
+        if row.status == "blocked" and run is None:
+            continue  # on its parent's answer
+        for thread in {row.root_conversation_id, row.parent_conversation_id} - {None, ""}:
+            count = counts.setdefault(thread, _AgentCounts())
+            if waits:
+                count.waiting += 1
+            else:
+                count.working += 1
+    return counts
+
+
 def _summary(
     view: ConversationSummaryView,
     run: Run | None = None,
     workspaces: Mapping[str, str] | None = None,
     last_outcome: str | None = None,
+    agents: _AgentCounts | None = None,
 ) -> ConversationSummary:
     """One listing row. ``run`` is the live run, if any; ``workspaces`` maps project id →
     directory basename, none ⇒ no workspace."""
+    agents = agents or _AgentCounts()
     return ConversationSummary(
         id=view.id,
         title=view.title,
@@ -335,6 +374,8 @@ def _summary(
         workspace=(workspaces or {}).get(view.project_id or ""),
         project_id=view.project_id,
         private=view.private,
+        agents_working=agents.working,
+        agents_waiting=agents.waiting,
     )
 
 
@@ -388,6 +429,8 @@ def message_out(view: MessageView, by_id: dict[str, SnapshotView]) -> MessageOut
                 platform=t.platform,
                 denied=t.denied,
                 revised=t.revised,
+                diff=t.diff,
+                agent=agent_of(t.name, t.result),
             )
             for t in view.tools
         ],
@@ -473,6 +516,7 @@ async def _detail(
         run=run,
         workspaces=await deps.projects(request).workspace_names(OPERATOR_ID),
         last_outcome=_outcomes(request).get(conversation_id),
+        agents=(await _agent_counts(request)).get(conversation_id),
     ).model_dump()
     return ConversationDetail.model_validate(
         {
@@ -511,12 +555,14 @@ async def list_conversations(request: Request) -> list[ConversationSummary]:
     # would repeat the same few directories.
     workspaces = await deps.projects(request).workspace_names(OPERATOR_ID)
     outcomes = _outcomes(request)
+    agents = await _agent_counts(request)
     return [
         _summary(
             v,
             run=_live_run(request, v.id),
             workspaces=workspaces,
             last_outcome=outcomes.get(v.id),
+            agents=agents.get(v.id),
         )
         for v in views
     ]

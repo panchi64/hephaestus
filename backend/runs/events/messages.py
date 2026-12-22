@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
 
 from .base import Body
@@ -87,6 +88,13 @@ class MessageInjected(Body):
 
     type: Literal["message.injected"] = "message.injected"
     message_id: str
-    #: Repeated from the queue frame rather than looked up, so a client attaching after the
-    #: queue frame scrolled out of its replay window still knows whose message landed.
+    #: This and every field below repeat the queue frame's, which a client may never have
+    #: had: a message queued while no run was live emitted none, and an old one can have
+    #: scrolled out of the replay window.
     source: MessageSource = "operator"
+    text: str = ""
+    sender: str | None = None
+    notice: str | None = None
+    queued_at: datetime | None = None
+    #: The turn opened on this message, so it is already the thread's prompt row.
+    opens_turn: bool = False

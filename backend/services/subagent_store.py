@@ -20,7 +20,7 @@ from core.serde import as_utc
 from core.vault import Vault
 from models.parked_turn import ParkedTurnRecord
 from models.subagent import SubagentRecord
-from services.subagents.launcher import SubagentView
+from services.subagents.launcher import BranchState, SubagentView
 
 #: Statuses a sub-agent is still expected to report from. Both count against the cap: one
 #: that waits on an answer would otherwise let the model pile up work behind the question.
@@ -207,6 +207,21 @@ class SubagentStore:
             row.standing_status = standing
             row.ended_at = None
             session.add(row)
+
+        await in_session(self._db, work)
+
+    async def settle_worktree(self, conversation_id: str, outcome: BranchState) -> None:
+        """Record what became of the worktree of the agent whose thread this is."""
+
+        def work(session: Session) -> None:
+            row = session.exec(
+                select(SubagentRecord).where(
+                    SubagentRecord.child_conversation_id == conversation_id
+                )
+            ).first()
+            if row is not None:
+                row.worktree_outcome = outcome
+                session.add(row)
 
         await in_session(self._db, work)
 

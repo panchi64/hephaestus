@@ -18,7 +18,9 @@ from services.home.table import child_worktree_name
 from services.projects.repo import WorktreeError
 from services.projects.store import ProjectStore
 from services.projects.worktree import WorktreeBusyError, WorktreeManager
+from services.subagent_store import SubagentStore
 from services.subagents import ChildWorktree, SubagentLauncher, SubagentUnavailableError
+from services.subagents.launcher import BranchState
 
 from .deps import RunDeps
 from .failures import failed, refused, unavailable
@@ -83,6 +85,7 @@ async def merge_child(ctx: RunContext[RunDeps], name: str) -> dict[str, object]:
                 "or make the change yourself and agents_discard it",
             ],
         )
+    await _record_outcome(ctx, child, "merged")
     ctx.deps.home = None
     return {
         "name": child.handle,
@@ -103,8 +106,18 @@ async def discard_child(ctx: RunContext[RunDeps], name: str) -> dict[str, object
         conversation_id=child.holder_id,
         delegation_id=child.delegation_id,
     )
+    await _record_outcome(ctx, child, "discarded")
     ctx.deps.home = None
     return {"name": child.handle, "branch": child.branch}
+
+
+async def _record_outcome(
+    ctx: RunContext[RunDeps], child: ChildWorktree, outcome: BranchState
+) -> None:
+    """Keep what became of the worktree, which nothing on disk says once it is retired."""
+    records = ctx.deps.caps.get_optional(SubagentStore)
+    if records is not None:
+        await records.settle_worktree(child.conversation_id, outcome)
 
 
 def _worktree_services(ctx: RunContext[RunDeps]) -> tuple[WorktreeManager, ProjectStore]:
