@@ -12,7 +12,8 @@ import pytest
 from core.db import init_db, make_engine
 from core.vault import Vault
 from services.calendar import CalendarService
-from services.calendar.ics import export_calendar, export_ics, import_into, parse_ics, read_ics
+from services.calendar.ics import export_ics, parse_ics, read_ics
+from services.calendar.ics_files import export_calendar, import_into
 
 OWNER = "operator"
 MADRID = ZoneInfo("Europe/Madrid")

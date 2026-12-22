@@ -78,8 +78,9 @@ def canonical_rrule(rule: str) -> str:
 
 def normalize_rrule(rule: str, zone: tzinfo, *, all_day: bool) -> str:
     """Rewrite an ``UNTIL`` into the UTC form ``dateutil`` accepts alongside an aware
-    ``dtstart``. A date-only ``UNTIL=20260630`` is read as midnight in the expansion zone;
-    a floating ``UNTIL=20260630T235900`` likewise. An already-UTC value is left alone."""
+    ``dtstart``. A floating ``UNTIL=20260630T235900`` is read in the expansion zone. So is a
+    date-only one, which counts that whole day in on a timed series, as other calendar apps
+    do. An already-UTC value is left alone."""
     text = rule.strip()
     if text.upper().startswith("RRULE:"):
         text = text[len("RRULE:") :]
@@ -91,6 +92,8 @@ def normalize_rrule(rule: str, zone: tzinfo, *, all_day: bool) -> str:
         base = ZoneInfo("UTC") if all_day else zone
         if len(raw) == 8:
             moment = datetime.strptime(raw, "%Y%m%d").replace(tzinfo=base)
+            if not all_day:
+                moment = moment.replace(hour=23, minute=59, second=59)
         else:
             moment = datetime.strptime(raw, "%Y%m%dT%H%M%S").replace(tzinfo=base)
         return f"UNTIL={moment.astimezone(UTC):%Y%m%dT%H%M%SZ}"
@@ -155,14 +158,15 @@ def expand(
     # time with no duration rather than dropping the event from the calendar entirely.
     duration = max(end - start, timedelta(0))
 
+    cancelled = cancelled_instants(exdates)
     if not rrule:
-        return [(start, end)] if start < hi and end >= lo else []
+        shows = start not in cancelled and start < hi and end >= lo
+        return [(start, end)] if shows else []
 
     # All-day series live on the calendar grid, so they are expanded in UTC and never
     # localized; a timed series is expanded on its own wall clock (see the module docstring).
     zone = ZoneInfo("UTC") if all_day else parse_zone(timezone)
     rule = parse_rule(rrule, start.astimezone(zone), all_day=all_day)
-    cancelled = cancelled_instants(exdates)
     # `between` is start-keyed, so widen the left edge by the duration — an occurrence that
     # started before the window can still be running inside it.
     occurrences: list[tuple[datetime, datetime]] = []

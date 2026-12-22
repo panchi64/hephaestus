@@ -286,6 +286,7 @@ _exempt(
     "GET /calendar/events/{event_id}",
     "PATCH /calendar/events/{event_id}",
     "DELETE /calendar/events/{event_id}",
+    "PATCH /calendar/events/{event_id}/occurrences",
     "DELETE /calendar/events/{event_id}/occurrences",
     "POST /calendar/parse",
     "GET /mail/accounts",

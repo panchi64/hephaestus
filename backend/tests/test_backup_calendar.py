@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from services.calendar import CalendarService
 from services.calendar.caldav import CalDavSync
 
-from .test_backup_threads import OWNER, Host, host
+from ._json import obj
+from .test_backup_threads import OWNER, Host, host, payload_of, sealed, table
 from .test_caldav_sync import REMOTE_URL, FakeRemoteCalendar
 
 NINE = datetime(2026, 6, 8, 9, tzinfo=UTC)
@@ -49,6 +50,49 @@ async def test_calendars_and_events_round_trip(tmp_path: Path):
         again = await target.restore(await source.export())
         assert again.imported["calendar"] == 0
         assert again.skipped["calendar"] == 2
+
+
+async def test_changed_dates_come_back_with_their_series(tmp_path: Path):
+    async with host(tmp_path, "source") as source, host(tmp_path, "target") as target:
+        remote = FakeRemoteCalendar([])
+        synced = await _synced(_calendars(source))
+        _ = await _event(_calendars(source), synced, "Standup")
+        changes = CalDavSync(_calendars(source), connector=remote.connector)
+        _ = await changes.sync(OWNER, synced)
+        [series] = await _calendars(source).list_events(OWNER)
+        moved = NINE + timedelta(days=7, hours=3)
+        _ = await changes.change_occurrence(
+            OWNER, series.id, NINE + timedelta(days=7), starts_at=moved, title="Review"
+        )
+
+        report = await target.restore(await source.export())
+
+        # A changed date is a part of its series, not something counted.
+        assert report.imported["calendar"] == 2
+        [restored] = await _calendars(target).list_events(OWNER)
+        assert [restored] == await _calendars(source).list_events(OWNER)
+        assert [(o.title, o.starts_at) for o in restored.overrides] == [("Review", moved)]
+        result = await CalDavSync(_calendars(target), connector=remote.connector).sync(
+            OWNER, synced
+        )
+        assert (result.pulled_updated, result.pushed) == (0, 0)
+
+
+async def test_a_backup_from_before_changed_dates_still_restores(tmp_path: Path):
+    async with host(tmp_path, "source") as source, host(tmp_path, "target") as target:
+        calendars = _calendars(source)
+        home = await calendars.create_calendar(OWNER, "Home")
+        _ = await _event(calendars, home.id, "Bins out")
+        payload = payload_of(await source.export())
+        section = obj(obj(payload["sections"])["calendar"])
+        assert section.pop("CalendarOverride") == []
+        for row in table(payload, "calendar", "CalendarEvent"):
+            del row["unsure_href"]
+
+        report = await target.restore(sealed(payload))
+
+        assert report.imported["calendar"] == 2 and not report.failed["calendar"]
+        assert await _calendars(target).list_events(OWNER) == await calendars.list_events(OWNER)
 
 
 async def test_events_join_the_calendar_of_the_same_name_here(tmp_path: Path):

@@ -6,7 +6,7 @@
   then deleted from the old. That deletion would tell guests that the event is cancelled, so an
   event with guests is refused.
 - **To a calendar with no server**, the copy is deleted, so an event is refused when it has
-  guests or dates that only its document holds.
+  guests or dates that only its document holds, such as extra ones (``RDATE``).
 - **From a calendar with no server**, the next sync uploads it, as it does any event made here.
 
 When a server's answer to the last step is lost, the event is left so that the next sync, or
@@ -18,9 +18,17 @@ while another is known to exist: on the other server, or here without a link to 
 from __future__ import annotations
 
 from core.exceptions import SSRFError
-from services.calendar.dav import DavError, DavFailed, DavGone, DavRefused, OutcomeUnknown
+from services.calendar.dav import (
+    DavError,
+    DavFailed,
+    DavGone,
+    DavNotSent,
+    DavRefused,
+    OutcomeUnknown,
+)
 from services.calendar.ics import parse_ics
-from services.calendar.ics_edit import has_guests, only_a_server_holds
+from services.calendar.ics_files import complete_from
+from services.calendar.ics_guests import has_guests, only_a_server_holds
 from services.calendar.remote import (
     RemoteCalendar,
     Remotes,
@@ -31,7 +39,8 @@ from services.calendar.remote import (
     read_back,
     surely_not_made,
 )
-from services.calendar.service import CalendarService, CalendarView, EventView, ServerCopy
+from services.calendar.service import CalendarService
+from services.calendar.views import CalendarView, EventView, ServerCopy
 
 _IN_BOTH = "the event may now be in both calendars, so move it again to finish"
 _ANOTHER_VERSION = "that calendar already has another version of this event"
@@ -207,7 +216,7 @@ class EventMove:
 
         The event is unlinked from the copy first. A sync deletes a linked event whose copy is
         gone, and matches or uploads an unlinked one. The link comes back only once the copy is
-        seen to have stayed, so that later changes reach it.
+        seen to have stayed. Until then a later change looks for it first (`uploads.py`).
         """
         if has_guests(document):
             raise DavRefused(
@@ -215,20 +224,23 @@ class EventMove:
                 + "it is cancelled"
             )
         if only_a_server_holds(document):
-            raise DavRefused("the series has changed dates that only its server can hold")
-        await self._calendars.record_copy(owner_id, event.id, href=None, etag=None, exdates=None)
+            raise DavRefused("the series has dates that only its server can hold")
+        entry = next((each for each in parse_ics(document) if each.uid == event.uid), None)
+        if entry is not None:
+            _ = await complete_from(self._calendars, owner_id, event, entry)
+        _ = await self._calendars.record_copy(owner_id, event.id, href=None, unsure_href=href)
         try:
             await self._remotes.remove(source, href, etag)
         except (DavError, SSRFError) as exc:
             # The guard on addresses stops a request before it is sent.
-            stayed = isinstance(exc, SSRFError)
-            if not isinstance(exc, SSRFError | OutcomeUnknown):
+            stayed = isinstance(exc, SSRFError | DavNotSent)
+            if not isinstance(exc, SSRFError | DavNotSent | OutcomeUnknown):
                 stayed = await _is_there(source, href)
                 if stayed is False:
                     return
             if not stayed:
                 raise DavError(f"{failure_reason(exc)}; sync, then move the event again") from exc
-            await self._calendars.record_copy(
+            _ = await self._calendars.record_copy(
                 owner_id,
                 event.id,
                 href=href,

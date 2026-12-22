@@ -10,6 +10,7 @@ If the calendar isn't wired into the run, each tool fails as unavailable.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta, tzinfo
 
 from pydantic_ai import FunctionToolset, ModelRetry, RunContext, ToolFailed
@@ -23,8 +24,10 @@ from models.calendar import DEFAULT_TIMEZONE
 from services.calendar import CalendarService, EventView, OccurrenceView
 from services.calendar.caldav import CalDavSync
 from services.calendar.dav import DavError, OutcomeUnknown
+from services.calendar.occurrences import occurrence_at, original_start_of
 from services.calendar.recurrence import parse_zone
 from services.calendar.remote import failure_reason
+from services.calendar.schedule import Timed
 from services.permissions import asks
 
 from .deps import RunDeps
@@ -141,7 +144,14 @@ def calendar_toolset() -> FunctionToolset[RunDeps]:
         if service is None:
             raise unavailable(_UNAVAILABLE)
         if event_id is not None and occurrence_start is not None:
-            return await _move_occurrence(
+            if rrule is not None:
+                raise ModelRetry(
+                    render_tool_error(
+                        "one date of a series can't repeat by a rule of its own",
+                        hints=["leave out `rrule`, or `occurrence_start` to change the series"],
+                    )
+                )
+            return await _change_occurrence(
                 ctx,
                 service,
                 event_id,
@@ -149,6 +159,7 @@ def calendar_toolset() -> FunctionToolset[RunDeps]:
                 title=title,
                 start=start,
                 end=end,
+                timezone=timezone,
                 location=location,
                 description=description,
             )
@@ -229,7 +240,7 @@ def calendar_toolset() -> FunctionToolset[RunDeps]:
         try:
             if occurrence_start:
                 _ = await syncer.cancel_occurrence(
-                    ctx.deps.owner_id, event_id, _moment(occurrence_start)
+                    ctx.deps.owner_id, event_id, _moment(occurrence_start), shown=True
                 )
                 return "Cancelled that occurrence; the rest of the series is unchanged."
             await syncer.delete_event(ctx.deps.owner_id, event_id)
@@ -282,7 +293,7 @@ async def _update(
     return _event(updated)
 
 
-async def _move_occurrence(
+async def _change_occurrence(
     ctx: RunContext[RunDeps],
     service: CalendarService,
     event_id: str,
@@ -291,17 +302,20 @@ async def _move_occurrence(
     title: str | None,
     start: str | None,
     end: str | None,
+    timezone: str | None,
     location: str | None,
     description: str | None,
 ) -> dict[str, object]:
     try:
-        created = await CalDavSync(service).change_occurrence(
+        changed = await CalDavSync(service).change_occurrence(
             ctx.deps.owner_id,
             event_id,
             _moment(occurrence_start),
+            shown=True,
             title=title,
             starts_at=_moment(start) if start else None,
             ends_at=_moment(end) if end else None,
+            timezone=timezone,
             location=location,
             description=description,
         )
@@ -313,7 +327,7 @@ async def _move_occurrence(
         raise ModelRetry(
             render_tool_error("the occurrence could not be changed", cause=str(exc))
         ) from exc
-    return _event(created)
+    return _changed_date(changed)
 
 
 def _server_failed(what: str, exc: DavError | SSRFError) -> ToolFailed:
@@ -349,9 +363,8 @@ async def _name_the_deletion(
         calendar = await service.get_calendar(ctx.deps.owner_id, event.calendar_id)
     except NotFoundError as exc:
         raise _no_such_event(exc) from exc
-    occurrence = _moment(occurrence_start) if occurrence_start else None
-    line = _deletion_line(event, occurrence)
-    if calendar.synced and event.remote_href:
+    line = _deletion_line(event, _moment(occurrence_start) if occurrence_start else None)
+    if calendar.synced and event.may_be_on_server:
         line += f" The copy on the calendar's server goes too. {_GUESTS_TOLD}"
     raise ApprovalRequired(metadata={"explanation": line})
 
@@ -383,48 +396,57 @@ async def _name_the_change(
         calendar = await service.get_calendar(ctx.deps.owner_id, event.calendar_id)
     except NotFoundError as exc:
         raise _no_such_event(exc) from exc
-    if not calendar.synced or not event.remote_href:
+    if not calendar.synced or not event.may_be_on_server:
         return
     if occurrence_start is None:
         whole = "every occurrence of " if event.rrule else ""
-        line = f"Changes {whole}{_quoted_title(event)}, on the calendar's server too."
+        line = f"Changes {whole}{_quoted(event.title)}, on the calendar's server too."
     else:
-        was = _moment(occurrence_start)
-        when = _when(event, was, was + (event.ends_at - event.starts_at))
+        date = _date_at(event, _moment(occurrence_start))
         line = (
-            f"Takes the {when} occurrence of {_quoted_title(event)} out of its series, on the "
-            + "calendar's server too, and saves the changed one as its own event."
+            f"Changes only the {_when(date)} occurrence of {_quoted(date.title)}, on the "
+            + "calendar's server too; the rest of the series stays."
         )
     raise ApprovalRequired(metadata={"explanation": f"{line} {_GUESTS_TOLD}"})
 
 
-def _quoted_title(event: EventView) -> str:
-    """The title on one line in quotes, so it reads as the event's words, not the card's."""
-    return f"“{clip(' '.join(event.title.split()), _TITLE_CHARS)}”"
+def _date_at(event: EventView, shown_at: datetime) -> OccurrenceView | EventView:
+    """The one date of a series that shows at a moment. Where none does, the call goes on to
+    fail, and its card names the moment it was given."""
+    try:
+        return occurrence_at(event, original_start_of(event, shown_at))
+    except ValueError:
+        length = event.ends_at - event.starts_at
+        return replace(event, starts_at=shown_at, ends_at=shown_at + length)
+
+
+def _quoted(title: str) -> str:
+    """A title on one line in quotes, so it reads as the event's words, not the card's."""
+    return f"“{clip(' '.join(title.split()), _TITLE_CHARS)}”"
 
 
 def _deletion_line(event: EventView, occurrence: datetime | None) -> str:
     """One sentence naming the event a delete removes."""
-    title = _quoted_title(event)
     if occurrence is not None:
-        when = _when(event, occurrence, occurrence + (event.ends_at - event.starts_at))
-        return f"Cancels the {when} occurrence of {title}; the rest of the series stays."
-    when = _when(event, event.starts_at, event.ends_at)
+        date = _date_at(event, occurrence)
+        named = f"{_when(date)} occurrence of {_quoted(date.title)}"
+        return f"Cancels the {named}; the rest of the series stays."
+    title, when = _quoted(event.title), _when(event)
     if event.rrule:
         return f"Deletes every occurrence of {title}, a series starting {when}."
     return f"Deletes {title}, {when}."
 
 
-def _when(event: EventView, start: datetime, end: datetime) -> str:
-    if event.all_day:
-        day = start.astimezone(UTC)
+def _when(date: Timed) -> str:
+    if date.all_day:
+        day = date.starts_at.astimezone(UTC)
         return f"{day:%a} {day.day} {day:%b %Y}, all day"
     zone: tzinfo
     try:
-        zone = parse_zone(event.timezone)
+        zone = parse_zone(date.timezone)
     except ValueError:
         zone = UTC
-    local_start, local_end = start.astimezone(zone), end.astimezone(zone)
+    local_start, local_end = date.starts_at.astimezone(zone), date.ends_at.astimezone(zone)
     day = f"{local_start:%a} {local_start.day} {local_start:%b %Y}"
     if local_end.date() == local_start.date():
         span = f"{local_start:%H:%M}–{local_end:%H:%M}"
@@ -461,6 +483,8 @@ def _moment(raw: str) -> datetime:
 
 def _occurrence(view: OccurrenceView, nonce: str) -> dict[str, object]:
     written = f"title: {view.title}\nlocation: {view.location or ''}"
+    # Tells a date that was moved from another of its series at the same time.
+    original = {"original_start": view.original_start.isoformat()} if view.changed else {}
     return {
         "event_id": view.event_id,
         "occurrence_start": view.starts_at.isoformat(),
@@ -469,6 +493,20 @@ def _occurrence(view: OccurrenceView, nonce: str) -> dict[str, object]:
         "all_day": view.all_day,
         "recurring": view.recurring,
         "calendar_id": view.calendar_id,
+        **original,
+    }
+
+
+def _changed_date(view: OccurrenceView) -> dict[str, object]:
+    return {
+        "event_id": view.event_id,
+        "occurrence_start": view.starts_at.isoformat(),
+        "calendar_id": view.calendar_id,
+        "title": wrap_untrusted(view.title, source="calendar event title"),
+        "start": view.starts_at.isoformat(),
+        "end": view.ends_at.isoformat(),
+        "timezone": view.timezone,
+        "all_day": view.all_day,
     }
 
 

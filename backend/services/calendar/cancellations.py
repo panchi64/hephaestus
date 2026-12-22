@@ -156,13 +156,10 @@ def carry_until(old: Series, new: Series) -> str:
         return new.rrule
 
     utc = f"{_utc(end):%Y%m%dT%H%M%SZ}"
-    midnight = end.replace(hour=0, minute=0, second=0, microsecond=0)
-    # On a timed series a date ends at its first moment, so the last occurrence is before it.
-    day = end if new.all_day or end == midnight else end + _DAY
     if old.all_day != new.all_day:
         forms = [f"{end:%Y%m%d}" if new.all_day else utc]
     elif len(until) == len("20260101"):
-        forms = [until, f"{day:%Y%m%d}", utc]
+        forms = [until, f"{end:%Y%m%d}", utc]
     elif until.endswith("Z"):
         forms = [until, utc]
     else:

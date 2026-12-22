@@ -4,6 +4,7 @@ client: what each place holds after a success, a refusal, and an answer that nev
 from __future__ import annotations
 
 import asyncio
+import random
 import tempfile
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field, replace
@@ -20,11 +21,15 @@ from core.db import init_db, make_engine
 from core.exceptions import SSRFError
 from core.vault import Vault, VaultLocked
 from routes.deps import app_state
-from services.calendar import CalendarService, CalendarView, EventView
+from services.calendar import CalendarService, CalendarView, EventView, OccurrenceView
 from services.calendar.caldav import CalDavSync
 from services.calendar.dav import DavCollection, DavError, DavRefused, OutcomeUnknown
 from services.calendar.exclusive import CalendarBusy
+from services.calendar.ics_files import export_calendar, import_into
+from services.calendar.overrides import ChangedDatesLost
+from services.calendar.views import DateEdit
 
+from ._calendar_oracle import Shown, shown_in
 from ._helpers import client_app
 
 OWNER = "operator"
@@ -339,7 +344,7 @@ async def test_an_occurrence_can_be_deleted_after_its_series_moved():
 @pytest.mark.parametrize(
     ("until", "written"),
     # A date-only one isn't what RFC 5545 wants here, but it is the form this document has.
-    [("20260605T090000Z", "20260605T150000Z"), ("20260606", "20260606")],
+    [("20260605T090000Z", "20260605T150000Z"), ("20260605", "20260605")],
 )
 async def test_a_series_moved_later_in_the_day_keeps_its_last_date(until: str, written: str):
     desk = await _desk(_event(rule=f"RRULE:FREQ=DAILY;UNTIL={until}\r\n"))
@@ -514,10 +519,13 @@ async def test_a_server_that_tells_no_etag_keeps_older_local_edits():
 # --- one occurrence changed --------------------------------------------------
 
 
-async def _later(desk: Desk, event_id: str) -> EventView:
-    day = NINE + timedelta(days=7)
+#: The date the changes below are made to, by its original start.
+EIGHTH = NINE + timedelta(days=7)
+
+
+async def _later(desk: Desk, event_id: str) -> OccurrenceView:
     return await desk.sync.change_occurrence(
-        OWNER, event_id, day, starts_at=day + timedelta(hours=6)
+        OWNER, event_id, EIGHTH, starts_at=EIGHTH + timedelta(hours=6)
     )
 
 
@@ -528,23 +536,170 @@ async def _shown(desk: Desk) -> list[int]:
     return [occurrence.starts_at.hour for occurrence in found]
 
 
+async def _unchanged_by_sync(desk: Desk) -> None:
+    before, texts = await desk.event(), dict(desk.servers.objects)
+    result = await desk.sync.sync(OWNER, desk.work.id)
+    assert (result.pulled_created, result.pulled_updated, result.pushed) == (0, 0, 0)
+    assert await desk.event() == before and desk.servers.objects == texts
+
+
+async def test_a_changed_date_stays_in_its_series_with_its_guests():
+    original = _event(GUESTS + ALARM + "X-ROOM:4\r\n")
+    desk = await _desk(original)
+    event = await desk.event()
+    changed = await _later(desk, event.id)
+    assert (changed.event_id, changed.original_start, changed.changed) == (event.id, EIGHTH, True)
+    assert changed.starts_at == EIGHTH + timedelta(hours=6)
+
+    [(text, _)] = desk.servers.objects.values()
+    series, date = text.split("BEGIN:VEVENT\r\n")[1:]
+    assert original.split("BEGIN:VEVENT\r\n")[1].removesuffix("END:VCALENDAR\r\n") == series
+    assert GUESTS + ALARM in date
+    for line in ("RECURRENCE-ID:20260608T090000Z", "DTSTART:20260608T150000Z", "DURATION:PT1H",
+                 "SEQUENCE:1", "X-ROOM:4", "UID:a@remote"):  # fmt: skip
+        assert f"{line}\r\n" in date
+    assert "RRULE" not in date and "DTSTAMP" in date
+    assert await _shown(desk) == [15]
+    await _unchanged_by_sync(desk)
+
+
+async def test_a_date_changed_again_edits_its_override_and_can_then_be_deleted():
+    desk = await _desk(_event(GUESTS))
+    event_id = (await desk.event()).id
+    _ = await _later(desk, event_id)
+    again = await desk.sync.change_occurrence(OWNER, event_id, EIGHTH, title="Review")
+    assert (again.title, again.starts_at.hour) == ("Review", 15)
+    text = desk.servers.text(f"{WORK}a.ics")
+    assert text.count("RECURRENCE-ID") == 1 and text.count("SEQUENCE:1\r\n") == 1
+    assert "SUMMARY:Review" in text and "SUMMARY:Standup" in text
+    await _unchanged_by_sync(desk)
+
+    # By where it shows now, as the calendar page and Talos name it.
+    shown = EIGHTH + timedelta(hours=6)
+    stored = await desk.sync.cancel_occurrence(OWNER, event_id, shown, shown=True)
+    assert (stored.exdates, stored.overrides) == ([EIGHTH.isoformat()], ())
+    text = desk.servers.text(f"{WORK}a.ics")
+    assert "RECURRENCE-ID" not in text and "EXDATE:20260608T090000Z" in text
+    assert await _shown(desk) == []
+    await _unchanged_by_sync(desk)
+    with pytest.raises(ValueError, match="was deleted from the series"):
+        _ = await _later(desk, event_id)
+
+
+async def test_a_date_can_get_another_zone_and_be_all_day():
+    desk = await _desk(_event())
+    event_id = (await desk.event()).id
+    zoned = await desk.sync.change_occurrence(
+        OWNER, event_id, EIGHTH, starts_at=EIGHTH, timezone="Europe/Paris"
+    )
+    assert (zoned.starts_at, zoned.timezone) == (EIGHTH, "Europe/Paris")
+    text = desk.servers.text(f"{WORK}a.ics")
+    assert "DTSTART;TZID=Europe/Paris:20260608T110000" in text
+    assert text.count("BEGIN:VTIMEZONE") == 1
+    await _unchanged_by_sync(desk)
+
+    whole = await desk.sync.change_occurrence(OWNER, event_id, EIGHTH, all_day=True)
+    day = datetime(2026, 6, 8, tzinfo=UTC)
+    assert (whole.all_day, whole.starts_at, whole.ends_at) == (True, day, day + timedelta(days=1))
+    text = desk.servers.text(f"{WORK}a.ics")
+    assert "RECURRENCE-ID:20260608T090000Z" in text and "DTSTART;VALUE=DATE:20260608" in text
+    await _unchanged_by_sync(desk)
+    with pytest.raises(ValueError, match="needs a start time"):
+        _ = await desk.sync.change_occurrence(OWNER, event_id, EIGHTH, all_day=False)
+
+
+async def test_a_date_moved_to_the_second_pass_of_an_hour_stays_there():
+    """In Paris, 02:30 comes twice on October 25, and a document can only name the first."""
+    desk = await _desk(OUTLOOK)
+    event_id = (await desk.event()).id
+    date = datetime(2026, 10, 26, 9, tzinfo=PARIS)
+    second = datetime(2026, 10, 25, 1, 30, tzinfo=UTC)
+    moved = await desk.sync.change_occurrence(OWNER, event_id, date, starts_at=second)
+    assert moved.starts_at == second
+    assert "DTSTART:20261025T013000Z" in desk.servers.text(f"{WORK}a.ics")
+    await _unchanged_by_sync(desk)
+
+
+async def test_editing_the_series_carries_its_changed_dates_in_both_places():
+    desk = await _desk(_event(GUESTS))
+    event_id = (await desk.event()).id
+    _ = await _later(desk, event_id)
+    ninth = EIGHTH + timedelta(days=1)
+    _ = await desk.sync.change_occurrence(OWNER, event_id, ninth, title="Review")
+    ten = NINE + timedelta(hours=1)
+    edited = await desk.sync.update_event(
+        OWNER, event_id, title="Daily", starts_at=ten, ends_at=ten + timedelta(hours=2)
+    )
+    hour, longer = timedelta(hours=1), timedelta(hours=2)
+    assert [(o.original_start, o.title, o.starts_at, o.ends_at) for o in edited.overrides] == [
+        (EIGHTH + hour, "Daily", EIGHTH + 6 * hour, EIGHTH + 7 * hour),
+        (ninth + hour, "Review", ninth + hour, ninth + hour + longer),
+    ]
+    await _unchanged_by_sync(desk)
+
+
+async def test_a_schedule_without_a_place_for_a_changed_date_is_refused_until_told():
+    desk = await _desk(_event())
+    event = await desk.event()
+    _ = await _later(desk, event.id)
+    before, texts = await desk.event(), dict(desk.servers.objects)
+    for name in ("Work", "Local"):
+        if name == "Local":
+            local = await desk.calendar("Local", None)
+            before = await desk.sync.update_event(OWNER, event.id, calendar_id=local)
+            texts = {}
+        with pytest.raises(ChangedDatesLost, match="Jun 8, 2026"):
+            _ = await desk.sync.update_event(OWNER, event.id, clear_rrule=True)
+        assert await desk.event() == before and desk.servers.objects == texts
+    single = await desk.sync.update_event(
+        OWNER, event.id, clear_rrule=True, drop_changed_dates=True
+    )
+    assert (single.rrule, single.overrides) == (None, ())
+
+
+async def test_changing_a_date_to_what_it_is_asks_nobody():
+    desk = await _desk(_event())
+    event_id = (await desk.event()).id
+    same = await desk.sync.change_occurrence(OWNER, event_id, EIGHTH, title="Standup")
+    assert not same.changed and desk.servers.seen == []
+    with pytest.raises(ValueError, match="no date at that time"):
+        _ = await desk.sync.change_occurrence(
+            OWNER, event_id, EIGHTH + timedelta(hours=1), title="Later"
+        )
+
+
 async def test_a_changed_occurrence_survives_a_lost_answer():
     desk = await _desk(_event())
     desk.servers.lose("PUT", stay_down=False)
     _ = await _later(desk, (await desk.event()).id)
     desk.servers.restore()
+    assert await _shown(desk) == [15]
     await desk.sync_all()
     assert await _shown(desk) == [15]
 
 
-async def test_a_changed_occurrence_is_kept_when_the_outcome_is_unknown():
+@pytest.mark.parametrize("carried_out", [True, False])
+@pytest.mark.parametrize("sync_first", [True, False])
+async def test_a_changed_occurrence_whose_outcome_is_unknown_heals(
+    carried_out: bool, sync_first: bool
+):
     desk = await _desk(_event())
+    event = await desk.event()
     desk.servers.lose("PUT", stay_down=True)
-    with pytest.raises(OutcomeUnknown, match="the changed event was added"):
-        _ = await _later(desk, (await desk.event()).id)
+    if not carried_out:
+        desk.servers.rule = lambda r: httpx2.Response(500) if r.method == "PUT" else None
+    with pytest.raises(OutcomeUnknown, match="isn't known whether it made the change; sync"):
+        _ = await _later(desk, event.id)
+    assert await desk.event() == event
+
     desk.servers.restore()
+    if sync_first:
+        await desk.sync_all()
+        assert await _shown(desk) == [15 if carried_out else 9]
+    _ = await _later(desk, event.id)
     await desk.sync_all()
     assert await _shown(desk) == [15]
+    assert desk.servers.text(f"{WORK}a.ics").count("RECURRENCE-ID") == 1
 
 
 async def test_a_refused_change_of_an_occurrence_leaves_only_the_original():
@@ -552,22 +707,24 @@ async def test_a_refused_change_of_an_occurrence_leaves_only_the_original():
     desk.servers.rule = lambda r: httpx2.Response(403) if r.method == "PUT" else None
     with pytest.raises(DavRefused):
         _ = await _later(desk, (await desk.event()).id)
+    assert await _shown(desk) == [9]
     desk.servers.restore()
     await desk.sync_all()
     assert await _shown(desk) == [9]
 
 
-async def test_a_changed_occurrence_survives_a_late_cancellation():
+async def test_a_change_of_an_occurrence_made_late_arrives_with_the_next_sync():
     desk = await _desk(_event())
     desk.servers.delaying = {"PUT"}
-    with pytest.raises(OutcomeUnknown, match="the changed event was added"):
+    with pytest.raises(OutcomeUnknown, match="isn't known"):
         _ = await _later(desk, (await desk.event()).id)
+    assert await _shown(desk) == [9]
     desk.servers.catch_up()
     await desk.sync_all()
     assert await _shown(desk) == [15]
 
 
-async def test_a_changed_occurrence_is_kept_when_only_the_server_has_the_cancellation(
+async def test_a_changed_occurrence_that_only_the_server_has_arrives_with_the_next_sync(
     monkeypatch: pytest.MonkeyPatch,
 ):
     desk = await _desk(_event())
@@ -576,7 +733,7 @@ async def test_a_changed_occurrence_is_kept_when_only_the_server_has_the_cancell
         raise VaultLocked
 
     with monkeypatch.context() as patched:
-        patched.setattr(desk.service, "cancel_occurrence", locked)
+        patched.setattr(desk.service, "update_event", locked)
         with pytest.raises(VaultLocked):
             _ = await _later(desk, (await desk.event()).id)
     await desk.sync_all()
@@ -595,7 +752,7 @@ async def test_a_change_goes_on_after_its_caller_is_stopped():
     # The sync waits for the abandoned change, which holds the calendar.
     await desk.sync_all()
     assert await _shown(desk) == [15]
-    assert len(desk.servers.objects) == 2
+    assert len(desk.servers.objects) == 1
 
 
 # --- at the same time --------------------------------------------------------
@@ -1184,6 +1341,417 @@ async def test_an_event_does_not_join_a_calendar_that_has_it():
     assert len(desk.servers.objects) == 1
 
 
+# --- an event that may be on the server --------------------------------------
+
+
+async def _unsure_upload(desk: Desk, *, carried_out: bool) -> EventView:
+    """A new series whose first upload got no answer."""
+    own = await desk.service.create_event(
+        OWNER, desk.work.id, title="Own", starts_at=NINE, timezone="UTC", rrule="FREQ=DAILY"
+    )
+    if carried_out:
+        desk.servers.lose("PUT", stay_down=True)
+    else:
+        desk.servers.delaying = {"PUT"}
+    with pytest.raises(DavError):
+        await desk.sync_all()
+    left = await desk.service.get_event(OWNER, own.id)
+    assert (left.remote_href, left.unsure_href) == (None, f"{WORK}{own.uid}.ics")
+    assert left.may_be_on_server
+    return left
+
+
+def _content(event: EventView) -> tuple[object, ...]:
+    return event.title, event.exdates, event.overrides
+
+
+async def _titles(desk: Desk) -> list[str]:
+    return sorted(event.title for event in await desk.service.list_events(OWNER))
+
+
+@pytest.mark.parametrize("act", [_rename, _cancel, _later, _delete])
+@pytest.mark.parametrize("carried_out", [True, False])
+async def test_a_change_after_an_unanswered_upload_is_not_undone(act: Act, carried_out: bool):
+    desk = await _desk(_event())
+    own = await _unsure_upload(desk, carried_out=carried_out)
+    desk.servers.restore()
+    desk.servers.delaying = set()
+    _ = await act(desk, own.id)
+    if act is _delete:
+        await desk.sync_all()
+        assert await _titles(desk) == ["Standup"] and len(desk.servers.objects) == 1
+        return
+    # The first try arrives after all, and finds the event already there.
+    desk.servers.catch_up()
+    made = await desk.service.get_event(OWNER, own.id)
+    assert made.remote_href and made.unsure_href is None
+    await desk.sync_all()
+    after = await desk.service.get_event(OWNER, own.id)
+    assert _content(after) == _content(made) != _content(own)
+    assert len(desk.servers.objects) == 2
+
+
+async def test_a_change_waits_while_it_is_not_known_where_the_event_is():
+    desk = await _desk(_event())
+    own = await _unsure_upload(desk, carried_out=True)
+    for act in (_rename, _cancel, _later, _delete):
+        with pytest.raises(DavError, match="so nothing was changed; try again once"):
+            _ = await act(desk, own.id)
+        assert await desk.service.get_event(OWNER, own.id) == own
+
+
+async def test_a_failed_retry_does_not_settle_the_try_before_it():
+    desk = await _desk(_event())
+    own = await _unsure_upload(desk, carried_out=False)
+    desk.servers.delaying = set()
+    desk.servers.fail("PUT", 503)
+    with pytest.raises(DavError, match="so nothing was changed"):
+        _ = await _rename(desk, own.id)
+    assert await desk.service.get_event(OWNER, own.id) == own
+    desk.servers.restore()
+    desk.servers.catch_up()
+    _ = await _rename(desk, own.id)
+    await desk.sync_all()
+    assert await _titles(desk) == ["Daily", "Standup"]
+
+
+async def test_a_copy_that_someone_changed_since_is_not_written_over():
+    desk = await _desk(_event())
+    own = await _unsure_upload(desk, carried_out=True)
+    desk.servers.restore()
+    address = f"{WORK}{own.uid}.ics"
+    theirs = desk.servers.text(address).replace("SUMMARY:Own", "SUMMARY:Theirs")
+    desk.servers.put(address, theirs)
+    with pytest.raises(DavRefused, match="sync, then try again"):
+        _ = await _rename(desk, own.id)
+    assert desk.servers.text(address) == theirs
+    await desk.sync_all()
+    assert await _titles(desk) == ["Standup", "Theirs"]
+
+
+async def test_an_event_its_server_does_not_want_is_edited_here():
+    desk = await _desk(_event())
+    own = await _unsure_upload(desk, carried_out=False)
+    desk.servers.delaying, desk.servers.late = set(), []
+    desk.servers.fail("PUT", 403)
+    edited = await _rename(desk, own.id)
+    assert isinstance(edited, EventView) and not edited.may_be_on_server
+    assert edited.title == "Daily"
+
+
+async def test_an_upload_that_never_left_leaves_no_doubt():
+    desk = await _desk(_event())
+    own = await desk.service.create_event(OWNER, desk.work.id, title="Own", starts_at=NINE)
+
+    def unreachable(request: httpx2.Request) -> httpx2.Response | None:
+        if request.method == "PUT":
+            raise httpx2.ConnectError("unreachable", request=request)
+        return None
+
+    desk.servers.add_rule(unreachable)
+    with pytest.raises(DavError, match="could not reach"):
+        await desk.sync_all()
+    assert not (await desk.service.get_event(OWNER, own.id)).may_be_on_server
+    _ = await _rename(desk, own.id)
+
+
+@pytest.mark.parametrize("act", [_rename, _cancel, _later])
+@pytest.mark.parametrize("deleted", [True, False])
+async def test_a_change_after_an_unanswered_move_off_the_server_is_not_undone(
+    act: Act, deleted: bool
+):
+    desk = await _desk(_event())
+    event = await desk.event()
+    local = await desk.calendar("Local", None)
+    if deleted:
+        desk.servers.lose("DELETE", stay_down=True)
+    else:
+        desk.servers.delaying = {"DELETE"}
+    with pytest.raises(DavError, match="sync, then move the event again"):
+        _ = await desk.sync.update_event(OWNER, event.id, calendar_id=local)
+    assert (await desk.event()).unsure_href == f"{WORK}a.ics"
+
+    desk.servers.restore()
+    desk.servers.delaying = set()
+    _ = await act(desk, event.id)
+    made = await desk.event()
+    # The deletion, if it was only slow, no longer matches the copy.
+    desk.servers.catch_up()
+    await desk.sync_all()
+    assert _content(await desk.event()) == _content(made) != _content(event)
+    assert len(desk.servers.objects) == 1
+
+
+async def test_a_calendar_linked_elsewhere_forgets_where_an_event_may_be():
+    desk = await _desk(_event())
+    own = await _unsure_upload(desk, carried_out=False)
+    _ = await desk.service.update_calendar(OWNER, desk.work.id, caldav_url=ELSEWHERE)
+    assert not (await desk.service.get_event(OWNER, own.id)).may_be_on_server
+
+
+# --- what a server's document can hold ----------------------------------------
+
+
+def _with_dates(*dates: str, extra: str = "") -> str:
+    """The daily series with overrides, each given as its lines."""
+    events = "".join(f"BEGIN:VEVENT\r\nUID:a@remote\r\n{date}END:VEVENT\r\n" for date in dates)
+    return _event(extra).replace("END:VCALENDAR", f"{events}END:VCALENDAR")
+
+
+MOVED = (
+    "RECURRENCE-ID:20260608T090000Z\r\nSUMMARY:Moved\r\n"
+    + "DTSTART:20260608T150000Z\r\nDURATION:PT1H\r\n"
+)
+
+
+async def test_a_date_moved_in_another_app_shows_where_it_was_moved_to():
+    desk = await _desk(_event())
+    desk.servers.put(f"{WORK}a.ics", _with_dates(MOVED))
+    await desk.sync_all()
+    assert await _shown(desk) == [15]
+    # And back, when the other app takes the change away again.
+    desk.servers.put(f"{WORK}a.ics", _event())
+    await desk.sync_all()
+    assert await _shown(desk) == [9]
+
+
+async def test_a_series_stored_without_its_changed_dates_learns_them_from_an_unchanged_copy():
+    desk = await _desk(_with_dates(MOVED))
+    event = await desk.event()
+    _ = await desk.service.update_event(OWNER, event.id, overrides=())
+    _ = await desk.service.record_copy(
+        OWNER, event.id, href=event.remote_href, etag=event.remote_etag
+    )
+    assert await _shown(desk) == [9]
+    await desk.sync_all()
+    assert await _shown(desk) == [15]
+
+    # The move to a calendar without a server reads them too.
+    _ = await desk.service.update_event(OWNER, event.id, overrides=())
+    _ = await desk.service.record_copy(
+        OWNER, event.id, href=event.remote_href, etag=event.remote_etag
+    )
+    local = await desk.calendar("Local", None)
+    _ = await desk.sync.update_event(OWNER, event.id, calendar_id=local)
+    assert await _shown(desk) == [15] and desk.servers.objects == {}
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        _with_dates(MOVED, extra="EXDATE:20260608T090000Z\r\n"),
+        _with_dates(MOVED + "STATUS:CANCELLED\r\n"),
+    ],
+)
+async def test_a_date_that_is_changed_and_cancelled_does_not_show(document: str):
+    desk = await _desk(document)
+    event = await desk.event()
+    assert await _shown(desk) == [] and event.exdates == [EIGHTH.isoformat()]
+    with pytest.raises(ValueError, match="was deleted from the series"):
+        _ = await _later(desk, event.id)
+    # Nothing that shows is lost with it.
+    local = await desk.calendar("Local", None)
+    _ = await desk.sync.update_event(OWNER, event.id, calendar_id=local)
+    assert await _shown(desk) == []
+
+
+async def test_a_change_to_every_later_date_is_kept_to_its_own_and_said():
+    onward = MOVED.replace("RECURRENCE-ID:", "RECURRENCE-ID;RANGE=THISANDFUTURE:")
+    desk = await _desk(_event())
+    desk.servers.put(f"{WORK}a.ics", _with_dates(onward))
+    result = await desk.sync.sync(OWNER, desk.work.id)
+    assert (result.pulled_updated, result.skipped) == (1, 1)
+    assert await _shown(desk) == [15]
+    event = await desk.event()
+    local = await desk.calendar("Local", None)
+    for change in (
+        desk.sync.change_occurrence(OWNER, event.id, EIGHTH, title="Mine"),
+        _cancel(desk, event.id),
+        desk.sync.update_event(OWNER, event.id, starts_at=NINE + timedelta(minutes=5)),
+    ):
+        with pytest.raises(DavRefused, match="changes partway"):
+            _ = await change
+    with pytest.raises(DavRefused, match="only its server can hold"):
+        _ = await desk.sync.update_event(OWNER, event.id, calendar_id=local)
+    assert await desk.event() == event
+
+
+async def test_every_date_of_an_invitation_to_only_some_shows():
+    dates = [
+        f"RECURRENCE-ID:202606{day}T090000Z\r\nDTSTART:202606{day}T{hour}0000Z\r\n{INVITED}"
+        for day, hour in (("08", "09"), ("09", "11"))
+    ]
+    whole = _with_dates(*dates)
+    series = whole[whole.index("BEGIN:VEVENT") : whole.index("END:VEVENT") + len("END:VEVENT\r\n")]
+    desk = await _desk(whole.replace(series, ""))
+    event = await desk.event()
+    found = await desk.service.occurrences(OWNER, NINE, NINE + timedelta(days=30))
+    assert [(o.starts_at.day, o.starts_at.hour) for o in found] == [(8, 9), (9, 11)]
+    assert all(o.recurring for o in found)
+    with pytest.raises(DavRefused, match="decline them all"):
+        await desk.sync.delete_event(OWNER, event.id)
+    with pytest.raises(DavRefused, match="delete it where the calendar is kept"):
+        _ = await desk.sync.cancel_occurrence(OWNER, event.id, EIGHTH)
+    with pytest.raises(ValueError, match="change them one at a time"):
+        _ = await desk.sync.update_event(OWNER, event.id, starts_at=NINE)
+    await _unchanged_by_sync(desk)
+
+
+async def test_a_changed_date_outside_the_rule_is_changed_and_deleted_too():
+    """As one that an extra date (`RDATE`) added."""
+    extra = MOVED.replace("RECURRENCE-ID:20260608T09", "RECURRENCE-ID:20260608T20")
+    desk = await _desk(_with_dates(extra, extra="RDATE:20260608T200000Z\r\n"))
+    event_id, twenty = (await desk.event()).id, EIGHTH.replace(hour=20)
+    assert await _shown(desk) == [9, 15]
+    _ = await desk.sync.change_occurrence(
+        OWNER, event_id, twenty, starts_at=EIGHTH.replace(hour=16)
+    )
+    assert await _shown(desk) == [9, 16]
+    await _unchanged_by_sync(desk)
+    _ = await desk.sync.cancel_occurrence(OWNER, event_id, twenty)
+    assert await _shown(desk) == [9]
+    assert "EXDATE:20260608T200000Z" in desk.servers.text(f"{WORK}a.ics")
+    await _unchanged_by_sync(desk)
+
+
+async def test_a_series_made_here_is_uploaded_with_its_changed_dates():
+    desk = await _desk(_event())
+    own = await desk.service.create_event(
+        OWNER, desk.work.id, title="Own", starts_at=NINE, timezone="UTC", rrule="FREQ=DAILY"
+    )
+    _ = await _later(desk, own.id)
+    assert desk.servers.seen == []
+    await desk.sync_all()
+    assert "RECURRENCE-ID:20260608T090000Z" in desk.servers.text(f"{WORK}{own.uid}.ics")
+    result = await desk.sync.sync(OWNER, desk.work.id)
+    assert (result.pulled_updated, result.pushed) == (0, 0)
+    assert await _shown(desk) == [9, 15]
+
+
+@pytest.mark.parametrize("target", [HOME, ELSEWHERE, None])
+async def test_a_moved_series_keeps_its_changed_dates(target: str | None):
+    desk = await _desk(_event())
+    event = await desk.event()
+    _ = await _later(desk, event.id)
+    other = await desk.calendar("Other", target)
+    moved = await desk.sync.update_event(OWNER, event.id, calendar_id=other)
+    assert len(moved.overrides) == 1
+    await desk.sync_all()
+    assert await _shown(desk) == [15] and await desk.where() == ["Other"]
+
+
+# --- any changes, in any order -------------------------------------------------
+
+
+def _random_series(rng: random.Random) -> str:
+    """A series that crosses a clock change in Madrid, or one of whole days."""
+    month, day = rng.choice([(3, 20), (10, 16), (6, 1)])
+    rule = rng.choice(["FREQ=DAILY", "FREQ=DAILY;COUNT=25", "FREQ=WEEKLY", "FREQ=DAILY;INTERVAL=2"])
+    if rng.random() < 0.3:
+        times = f"DTSTART;VALUE=DATE:2026{month:02d}{day:02d}\r\nDURATION:P{rng.randint(1, 2)}D\r\n"
+    else:
+        named, hour = f";TZID=Europe/Madrid:2026{month:02d}{day:02d}", rng.choice([1, 2, 9, 22])
+        ends = rng.choice([f"DTEND{named}T{hour + 1:02d}1500", "DURATION:PT45M"])
+        times = f"DTSTART{named}T{hour:02d}3000\r\n{ends}\r\n"
+    old = "DTSTART:20260601T090000Z\r\nDURATION:PT1H\r\n"
+    return _event(GUESTS + ALARM, rule=f"RRULE:{rule}\r\n").replace(old, times)
+
+
+async def _random_change(
+    rng: random.Random, desk: Desk, event: EventView
+) -> Callable[[str], Coroutine[object, object, object]]:
+    """A change that can be made to any event like this one, by its id."""
+    shift = timedelta(days=rng.randint(-3, 3))
+    if not event.all_day:
+        shift += timedelta(minutes=rng.choice([0, 30, 90, -240]))
+    what = rng.random()
+    if what < 0.15:
+        begins, ends = event.starts_at + shift, event.ends_at + shift
+        return lambda event_id: desk.sync.update_event(
+            OWNER, event_id, starts_at=begins, ends_at=ends, drop_changed_dates=True
+        )
+    if what < 0.25:
+        title = rng.choice(["Standup", "Daily; all", "Review"])
+        return lambda event_id: desk.sync.update_event(OWNER, event_id, title=title)
+
+    span = (event.starts_at - timedelta(days=5), event.starts_at + timedelta(days=120))
+    dates = [o for o in await desk.service.occurrences(OWNER, *span) if o.event_id == event.id]
+    date = rng.choice(dates)
+    if what < 0.45:
+        return lambda event_id: desk.sync.cancel_occurrence(OWNER, event_id, date.original_start)
+    edit = DateEdit()
+    if rng.random() < 0.6:
+        edit["starts_at"] = date.starts_at + shift
+    if rng.random() < 0.4:
+        edit["title"] = rng.choice(["Standup", "Moved, once", "É" * 50])
+    if rng.random() < 0.3:
+        edit["location"] = rng.choice(["Room 2", ""])
+    if rng.random() < 0.2:
+        edit["ends_at"] = date.ends_at + timedelta(days=1)
+    if not date.all_day and rng.random() < 0.2:
+        edit["timezone"] = "America/New_York"
+    return lambda event_id: desk.sync.change_occurrence(
+        OWNER, event_id, date.original_start, **edit
+    )
+
+
+async def _shows(desk: Desk, event_id: str, start: datetime, end: datetime) -> list[Shown]:
+    return sorted(
+        (o.starts_at, o.ends_at, o.title)
+        for o in await desk.service.occurrences(OWNER, start, end)
+        if o.event_id == event_id and o.starts_at >= start
+    )
+
+
+@pytest.mark.parametrize("seed", range(24))
+async def test_the_server_the_store_and_another_expansion_agree(seed: int):
+    """The same changes to a synced series and to its twin on a calendar without a server."""
+    rng = random.Random(seed)
+    desk = await _desk(_random_series(rng))
+    event = await desk.event()
+    local = await desk.calendar("Local", None)
+    document = desk.servers.text(f"{WORK}a.ics").encode()
+    _ = await import_into(desk.service, OWNER, local, document)
+    twin = next(e for e in await desk.service.list_events(OWNER) if e.calendar_id == local)
+
+    made = 0
+    for _ in range(14):
+        change = await _random_change(rng, desk, event)
+        failures: list[bool] = []
+        for event_id in (event.id, twin.id):
+            try:
+                _ = await change(event_id)
+                failures.append(False)
+            except DavRefused, ValueError:
+                failures.append(True)
+        event = await desk.service.get_event(OWNER, event.id)
+        twin = await desk.service.get_event(OWNER, twin.id)
+        assert len(set(failures)) == 1, "one place took a change that the other refused"
+        made += not failures[0]
+        assert event.overrides == twin.overrides
+        assert sorted(event.exdates) == sorted(twin.exdates)
+
+        text = desk.servers.text(f"{WORK}a.ics")
+        assert text.count("ORGANIZER") == text.count("BEGIN:VALARM") == text.count("BEGIN:VEVENT")
+        start = event.starts_at - timedelta(days=rng.randint(0, 6))
+        for days in (3, 60):
+            window = (start, start + timedelta(days=days))
+            shows = await _shows(desk, event.id, *window)
+            assert shows == await _shows(desk, twin.id, *window) == shown_in(text, *window)
+
+    assert made > 5
+    result = await desk.sync.sync(OWNER, desk.work.id)
+    assert (result.pulled_updated, result.pushed, result.skipped) == (0, 0, 0)
+    assert await desk.service.get_event(OWNER, event.id) == event
+    # Out to a file and in again, nothing is different.
+    copy = await desk.calendar("Copy", None)
+    _ = await import_into(
+        desk.service, OWNER, copy, await export_calendar(desk.service, OWNER, local)
+    )
+    again = next(e for e in await desk.service.list_events(OWNER) if e.calendar_id == copy)
+    assert again.overrides == twin.overrides and again.exdates == twin.exdates
+
+
 # --- the workspace locks -----------------------------------------------------
 
 
@@ -1286,9 +1854,12 @@ async def test_a_change_that_outlasts_the_lock_loses_nothing(
             _ = await asyncio.wait_for(locking.changing, 10)
 
         desk = await locking.unlocked()
-        hour = 15 if act is _later else 9
+        hour = 15 if act is _later and carried_out else 9
         assert hour in await _shown(desk)
         assert set(await desk.where()) <= {"Work", ends}
+        if act is _later:
+            _ = await _later(desk, (await desk.event()).id)
+            assert await _shown(desk) == [15]
 
 
 async def test_a_change_that_waits_while_the_workspace_locks_is_not_started(tmp_path: Path):

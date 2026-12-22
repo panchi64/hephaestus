@@ -14,6 +14,7 @@ from pydantic import JsonValue
 from pydantic_ai import (
     ModelMessage,
     ModelResponse,
+    ModelRetry,
     RunContext,
     ToolApproved,
     ToolCallPart,
@@ -607,9 +608,44 @@ async def test_the_agent_moves_one_occurrence_out_of_a_synced_series(
                 start="2026-06-09T11:00:00Z",
             )
         )
-        assert "EXDATE:20260609T090000Z" in remote.stored[0].data
-        # Uploaded by the next sync, as any event made here.
-        assert (await service.get_event(deps.owner_id, s(moved["event_id"]))).remote_href is None
+        assert "RECURRENCE-ID:20260609T090000Z" in remote.stored[0].data
+        assert (moved["event_id"], moved["start"]) == (event.id, "2026-06-09T11:00:00+00:00")
+        [stored] = await service.list_events(deps.owner_id)
+        assert stored.exdates == [] and len(stored.overrides) == 1
+
+        # Named by where it shows now, the same date is changed further, and then deleted.
+        agenda = obj(
+            await _call(deps, "agenda", start="2026-06-09T00:00:00Z", end="2026-06-10T00:00:00Z")
+        )
+        [shown] = [obj(row) for row in arr(agenda["events"])]
+        assert shown["occurrence_start"] == "2026-06-09T11:00:00+00:00"
+        assert shown["original_start"] == _ONE
+        one = {"event_id": event.id, "occurrence_start": s(shown["occurrence_start"])}
+        with pytest.raises(ModelRetry, match="can't repeat by a rule of its own"):
+            _ = await _call(deps, "save", **one, rrule="FREQ=DAILY")
+        _ = await _call(deps, "save", **one, title="Review")
+        [stored] = await service.list_events(deps.owner_id)
+        assert [each.title for each in stored.overrides] == ["Review"]
+        _ = await _call(deps, "delete", **one)
+        [stored] = await service.list_events(deps.owner_id)
+        assert (stored.exdates, stored.overrides) == ([_ONE], ())
+
+
+async def test_the_agent_is_told_when_two_dates_of_a_series_are_at_one_time():
+    async with client_app() as (_client, app):
+        owner, service = await _service_deps(app)
+        _ = await service.create_calendar(owner, "Personal")
+        deps = _deps(owner, ServiceContainer.of(service))
+        nine = "2026-06-08T09:00:00+00:00"
+        series = obj(await _call(deps, "save", title="Gym", start=nine, rrule="FREQ=DAILY"))
+        event_id, ten = s(series["event_id"]), nine.replace("08T09", "10T09")
+        _ = await _call(deps, "save", event_id=event_id, occurrence_start=nine, start=ten)
+
+        with pytest.raises(ModelRetry, match="two dates of this series start at that time"):
+            _ = await _call(deps, "delete", event_id=event_id, occurrence_start=ten)
+        assert (await service.get_event(owner, event_id)).exdates == []
+        _ = await _call(deps, "delete", event_id=event_id, occurrence_start=nine)
+        assert (await service.get_event(owner, event_id)).exdates == [nine]
 
 
 async def test_the_card_names_the_servers_copy_only_when_there_is_one(
@@ -645,8 +681,8 @@ async def test_changing_one_synced_occurrence_says_the_server_and_its_guests_are
         reg, run = await _run_call(service, deps.owner_id, "auto", one, name="calendar_save")
         (asked,) = bodies_of(run, ApprovalRequired)
         assert asked.explanation == (
-            "Takes the Tue 9 Jun 2026 09:00–10:00 (UTC) occurrence of “Standup” out of its "
-            "series, on the calendar's server too, and saves the changed one as its own event. "
+            "Changes only the Tue 9 Jun 2026 09:00–10:00 (UTC) occurrence of “Standup”, on the "
+            "calendar's server too; the rest of the series stays. "
             "If other people are invited, the server may tell them."
         )
         assert remote.replaced == []
@@ -662,6 +698,13 @@ async def test_changing_one_synced_occurrence_says_the_server_and_its_guests_are
         assert resumed is not None
         await resumed.wait()
         assert len(remote.replaced) == 1
+
+        # The card for a changed date names what it is now.
+        _, run = await _run_delete(
+            service, deps.owner_id, "auto", {"event_id": event.id, "occurrence_start": _ONE}
+        )
+        (asked,) = bodies_of(run, ApprovalRequired)
+        assert asked.explanation is not None and "occurrence of “Later”" in asked.explanation
 
         whole = {"event_id": event.id, "title": "Later"}
         _, run = await _run_call(service, deps.owner_id, "auto", whole, name="calendar_save")
@@ -694,8 +737,6 @@ async def test_the_agent_falls_back_to_the_first_writable_calendar():
 
 
 async def test_a_bad_timestamp_asks_the_model_to_retry():
-    from pydantic_ai import ModelRetry
-
     async with client_app() as (_client, app):
         owner, service = await _service_deps(app)
         _ = await service.create_calendar(owner, "Personal")
@@ -788,6 +829,70 @@ async def test_editing_an_event_moves_it_and_keeps_its_zone():
         assert body["location"] == "Room 2"
         assert body["timezone"] == "Europe/Madrid"
         assert body["title"] == "Review"  # an omitted field is left alone
+
+
+async def test_one_date_of_a_series_is_changed_and_deleted_by_its_original_start():
+    async with client_app() as (client, _app):
+        calendar_id = await _calendar(client)
+        created = await client.post(
+            "/calendar/events",
+            json={
+                "calendarId": calendar_id,
+                "title": "Standup",
+                "start": "2026-06-08T09:00:00Z",
+                "end": "2026-06-08T09:15:00Z",
+                "timezone": "UTC",
+                "rrule": "FREQ=DAILY;COUNT=4",
+            },
+        )
+        url = f"/calendar/events/{s(json_body(created)['id'])}"
+        ninth, tenth = "2026-06-09T09:00:00Z", "2026-06-10T09:00:00Z"
+
+        async def shown() -> list[tuple[str, str, bool, str]]:
+            window = {"start": "2026-06-01T00:00:00Z", "end": "2026-07-01T00:00:00Z"}
+            rows = arr(json_body(await client.get("/calendar/occurrences", params=window))["items"])
+            return [
+                (s(row["start"]), s(row["originalStart"]), row["changed"] is True, s(row["title"]))
+                for row in map(obj, rows)
+            ]
+
+        # Moved onto the next date, so that two show at one time.
+        changed = await client.patch(
+            f"{url}/occurrences",
+            params={"originalStart": ninth},
+            json={"start": tenth, "title": "Review"},
+        )
+        assert changed.status_code == 200, changed.text
+        body = json_body(changed)
+        assert (body["originalStart"], body["start"]) == (ninth, tenth)
+        assert (body["end"], body["changed"]) == ("2026-06-10T09:15:00Z", True)
+        assert (body["recurring"], body["rrule"]) == (True, "FREQ=DAILY;COUNT=4")
+        assert json_body(await client.get(url))["changedDates"] == [ninth]
+        assert sorted(await shown())[1:3] == [
+            (tenth, ninth, True, "Review"),
+            (tenth, tenth, False, "Standup"),
+        ]
+
+        # Where a date shows doesn't tell them apart; the original start does.
+        ambiguous = await client.delete(f"{url}/occurrences", params={"start": tenth})
+        assert ambiguous.status_code == 422 and "two dates" in s(json_body(ambiguous)["detail"])
+        assert (await client.delete(f"{url}/occurrences")).status_code == 422
+        gone = await client.delete(f"{url}/occurrences", params={"originalStart": tenth})
+        assert gone.status_code == 200
+        assert [row[1] for row in await shown() if row[0] == tenth] == [ninth]
+
+        # An edit of the series that has no place for the changed date says so first.
+        refused = await client.patch(url, json={"clearRrule": True})
+        assert refused.status_code == 428 and "Jun 9, 2026" in s(json_body(refused)["detail"])
+        assert len(await shown()) == 3
+        dropped = await client.patch(url, json={"clearRrule": True, "dropChangedDates": True})
+        assert json_body(dropped)["changedDates"] == []
+        assert len(await shown()) == 1
+
+        nothing = await client.patch(
+            f"{url}/occurrences", params={"originalStart": ninth}, json={"title": "X"}
+        )
+        assert nothing.status_code == 422
 
 
 def _calling(name: str, args: dict[str, str]) -> FunctionModel:

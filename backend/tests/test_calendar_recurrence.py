@@ -198,7 +198,24 @@ def test_until_is_normalized_for_every_legal_form():
         window_start=datetime(2026, 6, 1, tzinfo=UTC),
         window_end=datetime(2026, 6, 30, tzinfo=UTC),
     )
-    assert len(occurrences) == 2
+    assert [occ.astimezone(madrid).day for occ, _ in occurrences] == [1, 2, 3]
+
+
+@pytest.mark.parametrize("hour", [0, 9, 23])
+@pytest.mark.parametrize(("month", "last"), [(3, 29), (10, 25)])
+def test_a_date_only_until_counts_its_whole_day_in(month: int, last: int, hour: int):
+    """On the days the clocks change in Madrid too, which are 23 and 25 hours long."""
+    start = datetime(2026, month, last - 2, hour, 30, tzinfo=MADRID)
+    occurrences = expand(
+        starts_at=start.astimezone(UTC),
+        ends_at=start.astimezone(UTC),
+        timezone="Europe/Madrid",
+        all_day=False,
+        rrule=f"FREQ=DAILY;UNTIL=2026{month:02d}{last}",
+        window_start=start,
+        window_end=start + timedelta(days=9),
+    )
+    assert [occ.astimezone(MADRID).day for occ, _ in occurrences] == [last - 2, last - 1, last]
 
 
 def test_expansion_is_capped():

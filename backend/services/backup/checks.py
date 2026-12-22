@@ -39,7 +39,7 @@ def check_row(entity: str, row: _Row) -> None:
         if not isinstance(text, str):
             raise TypeError(f"{entity}.{column} is text")
         _ = read(text)
-    if entity == "CalendarEvent":
+    if entity in ("CalendarEvent", "CalendarOverride"):
         _check_event(row)
 
 
@@ -102,17 +102,21 @@ _TEXTS: Mapping[str, Mapping[str, Callable[[str], object]]] = {
 
 
 def _check_event(row: _Row) -> None:
-    """Read an event as the calendar does, over a window that walks none of its series."""
+    """Read an event, or one changed date of it, as the calendar does, over a window that walks
+    none of its series."""
     start, end = row["starts_at"], row["ends_at"]
+    original = row.get("original_start", start)
     zone, rule = row.get("timezone", "UTC"), row.get("rrule")
     exdates = _NAMES.validate_python(row.get("exdates", []))
     if not isinstance(start, datetime) or not isinstance(end, datetime):
         raise TypeError("an event has a start and an end")
+    if not isinstance(original, datetime):
+        raise TypeError("a changed date names the one it stands in for")
     if not isinstance(zone, str) or not (rule is None or isinstance(rule, str)):
         raise TypeError("an event's zone and rule are text")
     all_day = bool(row.get("all_day"))
     try:
-        for moment in (start, end, *map(datetime.fromisoformat, exdates)):
+        for moment in (start, end, original, *map(datetime.fromisoformat, exdates)):
             _ = as_utc(moment).astimezone(parse_zone(zone))
         _ = expand(
             starts_at=start,

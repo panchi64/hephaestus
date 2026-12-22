@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import cast
 
 import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import Engine, inspect, text
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from core.db import ALEMBIC_INI, make_engine
 from core.exceptions import SchemaMigrationError
+from models.calendar import Calendar, CalendarEvent, CalendarOverride
 
 # The rest of the suite gets a cached copy of the schema instead of replaying the chain
 # (see `_schema`). These tests are *about* the chain, so they take the real one.
@@ -141,6 +143,47 @@ def test_a_standing_changes_key_is_made_whole_at_startup(key: str):
 
     assert _standing_key(engine) == ["host_path", "sha256"]
     assert _standing_rows(engine) == [(path, sha) for path, sha, _ in _ROWS]
+
+
+@pytest.mark.parametrize("restamped", [True, False])
+def test_events_from_before_changed_dates_are_kept_and_read_again(restamped: bool):
+    """The changed dates of a synced series were never stored, so its server's copy must count
+    as unread, though the event stays as it is."""
+    engine = make_engine("sqlite:///:memory:")
+    init_db(engine)
+    at = datetime(2026, 6, 1, 9, tzinfo=UTC)
+    with Session(engine) as session:
+        session.add(Calendar(id="c", owner_id="o", name_enc="x"))
+        session.flush()
+        session.add(
+            CalendarEvent(
+                id="e",
+                owner_id="o",
+                calendar_id="c",
+                title_enc="sealed",
+                starts_at=at,
+                ends_at=at,
+                exdates=["2026-06-02T09:00:00+00:00"],
+                remote_href="https://dav/e.ics",
+                remote_exdates=["2026-06-02T09:00:00+00:00"],
+            )
+        )
+        session.flush()
+        connection = session.connection()
+        if not restamped:
+            _ = connection.exec_driver_sql("DROP TABLE calendar_overrides")
+            _ = connection.exec_driver_sql("ALTER TABLE calendar_events DROP COLUMN unsure_href")
+        _ = connection.exec_driver_sql("UPDATE alembic_version SET version_num = 'c4e1a97d3b52'")
+        session.commit()
+
+    init_db(engine)
+
+    with Session(engine) as session:
+        event = session.get_one(CalendarEvent, "e")
+        assert (event.title_enc, event.exdates) == ("sealed", ["2026-06-02T09:00:00+00:00"])
+        assert (event.remote_href, event.remote_exdates) == ("https://dav/e.ics", None)
+        assert event.unsure_href is None
+        assert session.exec(select(CalendarOverride)).all() == []
 
 
 def test_init_db_reports_a_primary_key_that_differs_from_the_models():

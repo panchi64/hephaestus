@@ -61,6 +61,7 @@ SET: dict[str, dict[str, object]] = {
         "exdates": ["2026-06-15T09:00:00"],
         "remote_exdates": ["2026-06-15T09:00:00"],
     },
+    "CalendarOverride": {"event_id": _id("CalendarEvent"), "timezone": "Europe/Madrid"},
     "Conversation": {
         "id": THREAD,
         "project_id": _id("Project"),
@@ -224,6 +225,9 @@ UNREADABLE: list[tuple[str, str, JsonValue]] = [
     ("CalendarEvent", "rrule", "FREQ=NEVER"),
     ("CalendarEvent", "timezone", "Mars/Base"),
     ("CalendarEvent", "ends_at", "9999-12-31T23:59:59"),
+    ("CalendarOverride", "timezone", "Mars/Base"),
+    ("CalendarOverride", "original_start", "9999-12-31T23:59:59"),
+    ("CalendarOverride", "original_start", None),
     ("Conversation", "context_overhead", [1]),
     ("ConversationPlan", "plan_enc", "[]"),
     ("ConversationTaskList", "items_enc", "{}"),

@@ -67,6 +67,10 @@ class DavFailed(DavError):
         self.status: int = status
 
 
+class DavNotSent(DavError):
+    """The request changed nothing: it never reached the server, or was redirected."""
+
+
 class DavUnanswered(DavError):
     """The request may have reached the server, but no answer came. A write may still be
     carried out."""
@@ -390,7 +394,7 @@ class DavCollection:
                         self._auth = self._basic
                         response = await self._send(method, url, headers, content)
                     if 300 <= response.status_code < 400:
-                        raise DavError(
+                        raise DavNotSent(
                             f"the server redirected to {_target(url, response)} instead; "
                             + "link the calendar to that address"
                         )
@@ -400,7 +404,7 @@ class DavCollection:
         except TimeoutError:
             raise DavUnanswered("the CalDAV server took too long to answer") from None
         except (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout) as exc:
-            raise DavError(f"could not reach the CalDAV server: {exc}") from exc
+            raise DavNotSent(f"could not reach the CalDAV server: {exc}") from exc
         except httpx2.HTTPError as exc:
             raise DavUnanswered(f"could not reach the CalDAV server: {exc}") from exc
         except httpx2.InvalidURL:

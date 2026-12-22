@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
+from dataclasses import replace
 from typing import Protocol
 
 from core.exceptions import SSRFError
@@ -15,14 +16,16 @@ from services.calendar.dav import (
     DavError,
     DavFailed,
     DavGone,
+    DavNotSent,
     DavRefused,
     DavUnanswered,
     OutcomeUnknown,
     RemoteListing,
 )
-from services.calendar.ics import parse_event, read_components
+from services.calendar.ics import read_ics
 from services.calendar.ics_document import Document, SeriesMismatch
-from services.calendar.service import CalendarService, EventView
+from services.calendar.service import CalendarService
+from services.calendar.views import EventView
 
 
 class RemoteCalendar(Protocol):
@@ -161,7 +164,8 @@ class Remotes:
 def surely_not_made(exc: DavError) -> bool:
     """Whether a write's failure alone says that the server didn't make it. After any other,
     only what the server holds tells."""
-    return isinstance(exc, DavRefused) and not isinstance(exc, DavConflict)
+    refused = isinstance(exc, DavRefused) and not isinstance(exc, DavConflict)
+    return refused or isinstance(exc, DavNotSent)
 
 
 def may_be_late(exc: DavError) -> bool:
@@ -219,13 +223,15 @@ def _says(document: str, change: Callable[[str], str | None]) -> bool:
 def same_events(one: str, other: str) -> bool:
     """Whether two documents hold the same events, overrides included, in what is modelled."""
     try:
-        one_events, other_events = (
-            [parse_event(component) for component in read_components(document)]
-            for document in (one, other)
-        )
-    except ValueError, TypeError, AttributeError:
+        read = [read_ics(document) for document in (one, other)]
+    except ValueError:
         return False
-    return one_events == other_events
+    if any(each.unread for each in read):
+        return False
+    ours, theirs = (
+        [replace(event, exdates=sorted(event.exdates)) for event in each.events] for each in read
+    )
+    return ours == theirs
 
 
 def _differs(known: str | None, etag: str | None) -> bool:

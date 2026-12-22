@@ -8,8 +8,8 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from services.calendar.ics import parse_ics
+from services.calendar.ics_dates import without_occurrence
 from services.calendar.ics_document import SeriesMismatch
-from services.calendar.ics_edit import without_occurrence
 
 UID = "s@remote"
 NEW_YORK = ZoneInfo("America/New_York")

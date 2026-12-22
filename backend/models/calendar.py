@@ -1,8 +1,9 @@
-"""Calendar schema (`CAL-1..3`) — calendars and their events.
+"""Calendar schema (`CAL-1..3`) — calendars, their events, and the dates changed on their own.
 
-Two entities. A **`Calendar`** is a container the operator owns; it may be purely local
+A **`Calendar`** is a container the operator owns; it may be purely local
 or bound to a remote CalDAV collection (`CAL-2`), in which case it carries that server's
-URL plus sealed credentials. A **`CalendarEvent`** is one entry on it.
+URL plus sealed credentials. A **`CalendarEvent`** is one entry on it, and a
+**`CalendarOverride`** one date of a repeating event that differs from the rest.
 
 At-rest posture mirrors the rest of the app: the operator's own words — `title`,
 `description`, `location`, the calendar's `name`, and the CalDAV username/password — are
@@ -15,7 +16,9 @@ order and range-query them (`starts_at`/`ends_at`), match them on sync (`uid`,
 A recurring event is **one** row carrying its RFC 5545 ``RRULE`` string; occurrences are
 expanded at read time (`services/calendar/recurrence.py`). Materializing occurrences
 would make an open-ended rule unbounded and turn every edit into a rewrite of the series.
-Per-occurrence deletions ride along as ``exdates`` (an RFC 5545 ``EXDATE`` set).
+Per-occurrence deletions ride along as ``exdates`` (an RFC 5545 ``EXDATE`` set). A date
+changed on its own is a row of its own, since it carries content; only those that someone
+changed are ever stored.
 
 ## Time zones are stored beside the instants, not folded into them
 
@@ -36,12 +39,12 @@ from typing import ClassVar
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import JSON, Column, ForeignKey, String
-from sqlmodel import Field
+from sqlmodel import Field, UniqueConstraint
 
 from core.timezone import local_zone_key
-from models._backup import BackupSpec
+from models._backup import BackupRef, BackupSpec
 from models._fields import new_id, utcnow
-from models._table import Table
+from models._table import Table, TableArgs
 
 
 def _default_timezone() -> str:
@@ -163,6 +166,44 @@ class CalendarEvent(Table, table=True):
     # The `exdates` the server's copy had at the last sync, in the same form. What
     # `exdates` holds beyond them was cancelled only here. Null ⇒ not recorded.
     remote_exdates: list[str] | None = Field(default=None, sa_column=Column(JSON, nullable=True))
+    # Where a copy may be though `remote_href` is null: a write to the server ended without an
+    # answer. The next change to the event finds out before it is made.
+    unsure_href: str | None = Field(default=None)
 
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
+
+
+class CalendarOverride(Table, table=True):
+    """One date of a series that was changed on its own (RFC 5545 ``RECURRENCE-ID``)."""
+
+    __tablename__: ClassVar[str] = "calendar_overrides"
+    __table_args__: ClassVar[TableArgs] = (
+        UniqueConstraint("event_id", "original_start", name="uq_calendar_overrides_date"),
+    )
+    __backup__: ClassVar[BackupSpec] = BackupSpec(
+        section="calendar", order=2, part_of=BackupRef("event_id", "CalendarEvent")
+    )
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    event_id: str = Field(
+        sa_column=Column(
+            String,
+            ForeignKey("calendar_events.id", ondelete="CASCADE"),
+            index=True,
+            nullable=False,
+        )
+    )
+    # The start of the occurrence it stands in for, in the form of the event's `exdates`.
+    original_start: datetime
+
+    # AEAD ciphertext, as the event's own.
+    title_enc: str
+    description_enc: str | None = Field(default=None)
+    location_enc: str | None = Field(default=None)
+
+    # When the date is now, which can be outside the series' own span.
+    starts_at: datetime = Field(index=True)
+    ends_at: datetime = Field(index=True)
+    timezone: str = Field(default=DEFAULT_TIMEZONE)
+    all_day: bool = Field(default=False)
