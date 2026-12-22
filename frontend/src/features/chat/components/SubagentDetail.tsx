@@ -34,8 +34,7 @@ export function SubagentDetail(props: {
   roster: Subagent[];
   /** What the agent that launched it is called. */
   parent: string;
-  /** Whether this view is showing. Its ask is drawn over the chat's composer otherwise,
-   *  and in one place at a time, since its keys would bind twice. */
+  /** Whether this view is showing. Its ask is drawn over the chat's composer otherwise. */
   onScreen: boolean;
   fontStep: number;
   softWrap: boolean;

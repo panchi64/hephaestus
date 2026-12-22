@@ -70,7 +70,7 @@ export function byUrgency(a: Subagent, b: Subagent): number {
 }
 
 /** Those the chat asks for, longest running first. `shownId` is the agent whose own view
- *  is on screen: that view draws its ask, and an ask's keys must be bound once. */
+ *  is on screen: that view draws its ask, and one ask is answered in one place. */
 export function chatAsks(
   cards: Subagent[],
   shownId: string | null,

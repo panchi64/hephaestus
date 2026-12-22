@@ -257,7 +257,9 @@ export function ParkDock(props: {
               <ApprovalPanel
                 approvals={props.park.approvals}
                 named={props.park.approvals.length === 1}
-                keys={oneClick()}
+                /* The keys work from anywhere on the page, and sub-agents' asks replace
+                   each other unprompted: a press meant for one would settle the next. */
+                keys={oneClick() && !props.who}
                 onSettle={
                   oneClick() ? (given) => submit(undefined, given) : undefined
                 }
