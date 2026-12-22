@@ -10,6 +10,8 @@ from typing import NamedTuple
 from sqlalchemy import text as sa_text
 from sqlmodel import Session
 
+from .tree import Tree
+
 
 class Row(NamedTuple):
     """A persistence-ready message row, still plaintext. The drainer encrypts ``text`` +
@@ -84,6 +86,16 @@ class PersistJob:
     # opening a blob. Computed where the leaf moves, never in the drainer (the tree
     # may have moved on by then). Unused by the "pin" job, which leaves model alone.
     model: str | None = None
+    # The cached tree the job was cut from, set as it is queued. A thread deleted and then
+    # restored from a backup has another one, and the job is no longer about its messages.
+    tree: Tree | None = None
+
+
+class EmbedJob(NamedTuple):
+    """The texts of a stored turn still to be embedded, by message id."""
+
+    conversation_id: str
+    texts: list[tuple[str, str]]
 
 
 def defer_fk(session: Session) -> None:

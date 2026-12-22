@@ -11,12 +11,10 @@ from sqlalchemy import delete
 from sqlmodel import Session, col
 
 from core.db import in_session
-from core.exceptions import DegradedCapabilityError
 from models.conversation import Conversation, Message
-from services.embeddings import encode_vector
 
 from .core import StoreCore
-from .rows import PersistJob, defer_fk
+from .rows import EmbedJob, PersistJob, defer_fk
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +29,9 @@ class DrainerMixin(StoreCore):
 
     @override
     async def _persist(self, job: PersistJob) -> None:
-        if job.kind == "messages":
+        if self._cache.get(job.conversation_id) is not job.tree:
+            pass  # Deleted since, and perhaps restored: a held tree leaves the cache no other way.
+        elif job.kind == "messages":
             await self._persist_messages(job)
         elif job.kind == "active_leaf":
             await self._persist_active_leaf(job)
@@ -51,16 +51,12 @@ class DrainerMixin(StoreCore):
         self._release(job)
 
     async def _persist_messages(self, job: PersistJob) -> None:
-        # Embed off the DB thread, before the write; a missing embedder yields no vectors.
-        vectors = await self._embed_rows(job)
-
         def work(session: Session) -> None:
             # Deleted while queued: do not resurrect it as orphaned message rows.
             conversation = session.get(Conversation, job.conversation_id)
             if conversation is None:
                 return
             for row in job.rows:
-                model, dim, vector_enc = vectors.get(row.id, (None, None, None))
                 session.add(
                     Message(
                         id=row.id,
@@ -77,9 +73,6 @@ class DrainerMixin(StoreCore):
                         llm_ms=row.llm_ms,
                         ttft_ms=row.ttft_ms,
                         tool_ms=row.tool_ms,
-                        embedding_enc=vector_enc,
-                        embedding_model=model,
-                        embedding_dim=dim,
                     )
                 )
             conversation.active_leaf_id = job.active_leaf_id
@@ -87,37 +80,8 @@ class DrainerMixin(StoreCore):
             conversation.updated_at = datetime.now(UTC)
 
         await in_session(self._engine, work)
-
-    async def _embed_rows(
-        self, job: PersistJob
-    ) -> dict[str, tuple[str | None, int | None, str | None]]:
-        """Embed each row's text for cross-chat recall as ``row_id -> (model, dim,
-        encrypted_vector)``; empty when there is nothing to embed or no embedder."""
-        if self._embedder is None:
-            return {}
-        texts = [(row.id, row.text) for row in job.rows if row.text.strip()]
-        if not texts:
-            return {}
-
-        owner_id = await self.owner_of(job.conversation_id)
-        if owner_id is None:
-            return {}
-        # Best-effort: a raise here would burn the drainer's retry budget and could drop
-        # the turn, which keyword recall covers without a vector.
-        try:
-            batch = await self._embedder.embed(owner_id, [text for _id, text in texts])
-        except DegradedCapabilityError:
-            return {}
-        except Exception:
-            logger.exception(
-                "embedding messages for conversation %s failed; persisting without vectors",
-                job.conversation_id,
-            )
-            return {}
-        return {
-            row_id: (batch.model, batch.dim, encode_vector(self._vault, vector))
-            for (row_id, _text), vector in zip(texts, batch.vectors, strict=False)
-        }
+        if texts := [(row.id, row.text) for row in job.rows if row.text.strip()]:
+            self._vectors.submit(EmbedJob(job.conversation_id, texts))
 
     async def _persist_active_leaf(self, job: PersistJob) -> None:
         def work(session: Session) -> None:

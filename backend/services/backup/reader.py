@@ -23,20 +23,14 @@ _SIZED_BATCH = 1
 
 def is_counted(entity: BackupEntity, values: Mapping[str, object]) -> bool:
     """Whether a row shows up in the numbers the operator reads."""
-    return _is_theirs(entity, values) and not _is_private(entity, values)
-
-
-def is_uncounted_private(entity: BackupEntity, values: Mapping[str, object]) -> bool:
-    """Whether a row is the operator's own and stays out of the numbers for being private."""
-    return _is_theirs(entity, values) and _is_private(entity, values)
-
-
-def _is_theirs(entity: BackupEntity, values: Mapping[str, object]) -> bool:
     scratch = entity.spec.scratch_flag
-    return entity.spec.part_of is None and not (scratch is not None and values.get(scratch))
+    if entity.spec.part_of is not None or (scratch is not None and values.get(scratch)):
+        return False
+    return not is_private(entity, values)
 
 
-def _is_private(entity: BackupEntity, values: Mapping[str, object]) -> bool:
+def is_private(entity: BackupEntity, values: Mapping[str, object]) -> bool:
+    """Whether a row is filed in the Private area, so in no number."""
     flag = entity.spec.private_flag
     return flag is not None and bool(values.get(flag))
 

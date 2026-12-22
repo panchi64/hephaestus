@@ -63,7 +63,7 @@ async def _seed(engine: Engine, vault: Vault) -> MemoryStore:
 
 
 def _payload(saved: bytes) -> dict[str, JsonValue]:
-    return obj(parse_json(gzip.decompress(open_file(BACKUP_SECRET, BytesIO(saved)))))
+    return obj(parse_json(gzip.decompress(open_file(BACKUP_SECRET, BytesIO(saved)).payload)))
 
 
 async def _export(backup: BackupService, *, include: list[str] | None = None) -> bytes:
@@ -87,9 +87,10 @@ async def test_the_exported_file_carries_no_readable_user_data(tmp_path: Path):
     # Nor is any of it accidentally readable as text anywhere in the payload.
     assert b"memories" not in on_disk
 
-    # Only bookkeeping is in the clear: a format, a version, a salt, an algorithm.
+    # Only bookkeeping is in the clear: a format, a version, a salt, an algorithm, a size.
     assert header["format"] == "hephaestus-backup"
-    assert set(header) == {"format", "version", "created_at", "kdf", "cipher", "payload"}
+    bookkeeping = {"format", "version", "created_at", "kdf", "cipher", "unpacked"}
+    assert set(header) == {*bookkeeping, "payload"}
 
     assert dict((i.name, i.count) for i in manifest.items)["memories"] == 2
 
@@ -183,10 +184,12 @@ async def test_a_payload_made_to_exhaust_memory_is_given_up_on(tmp_path: Path):
     with gzip.GzipFile(fileobj=packed, mode="wb") as gz:
         for _ in range(300):
             _ = gz.write(b" " * 1024 * 1024)
-    saved = b"".join(envelope_module.seal(BACKUP_SECRET, packed.getvalue()).chunks())
-    assert len(saved) < 1024 * 1024
-    with pytest.raises(BackupTooLargeError):
-        _ = await backup.import_backup(OWNER, BACKUP_SECRET, BytesIO(saved))
+    # One file doesn't say what it unpacks to, and the other says less than it does.
+    for stated in (0, 1024):
+        file = envelope_module.seal(BACKUP_SECRET, packed.getvalue(), unpacked=stated)
+        assert file.size < 1024 * 1024
+        with pytest.raises(BackupTooLargeError):
+            _ = await backup.import_backup(OWNER, BACKUP_SECRET, BytesIO(b"".join(file.chunks())))
 
 
 async def test_an_export_knows_whether_this_host_would_take_it_back(
@@ -195,8 +198,8 @@ async def test_an_export_knows_whether_this_host_would_take_it_back(
     engine, vault, backup = await _host(tmp_path)
     _ = await _seed(engine, vault)
     file, _ = await backup.export(OWNER, BACKUP_SECRET)
-    unpacked = gzip.decompress(open_file(BACKUP_SECRET, BytesIO(b"".join(file.chunks()))))
-    assert file.unpacked == len(unpacked)
+    opened = open_file(BACKUP_SECRET, BytesIO(b"".join(file.chunks())))
+    assert file.unpacked == opened.unpacked == len(gzip.decompress(opened.payload))
     assert file.opens_here
     assert file.memory_needed >= file.size * 7
 
@@ -283,7 +286,7 @@ async def test_the_gzip_header_carries_no_second_timestamp(tmp_path: Path):
 
     envelope = await _export(backup)
 
-    raw = open_file(BACKUP_SECRET, BytesIO(envelope))
+    raw = open_file(BACKUP_SECRET, BytesIO(envelope)).payload
     assert raw[:2] == b"\x1f\x8b"  # gzip magic
     assert raw[4:8] == b"\x00\x00\x00\x00"  # MTIME field, zeroed
 

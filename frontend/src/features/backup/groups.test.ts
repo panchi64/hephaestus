@@ -36,6 +36,7 @@ const CLEAN: BackupImportReport = {
   skipped: {},
   failed: { threads: 0 },
   privateFailed: false,
+  subAgentsFailed: false,
   unknown: [],
   partlyRead: [],
   movedToPrivate: 0,
@@ -54,6 +55,7 @@ test("a restore that brought everything says only what it did", () => {
 test.each([
   [{ failed: { threads: 1 } }, "Couldn't be restored: Threads 1"],
   [{ privateFailed: true }, "Some private items couldn't be restored."],
+  [{ subAgentsFailed: true }, "Some sub-agent threads couldn't be restored."],
   [{ unknown: ["notices"] }, "Not in this version, so left out: Notices"],
   [
     { partlyRead: ["threads"] },

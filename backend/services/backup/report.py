@@ -58,6 +58,9 @@ class BackupImportReport:
     unread: dict[str, list[str]] = field(default_factory=dict)
     #: Something private couldn't be restored. No count, since one would size the area.
     private_failed: bool = False
+    #: A sub-agent's thread couldn't be restored under the thread that is here. One still
+    #: hidden is in no count, and this is all that is said of it.
+    sub_agents_failed: bool = False
     #: Restored ordinary threads let go of a file that is private here.
     released_private: bool = False
     #: How many ordinary files here became private, since only private threads use them.

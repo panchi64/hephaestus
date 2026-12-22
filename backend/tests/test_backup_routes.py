@@ -19,7 +19,7 @@ from models.conversation import Message
 from routes import backup as backup_routes
 from routes.deps import OPERATOR_ID, app_state
 from runs import Run, RunStatus, RunStream
-from services.backup import envelope
+from services.backup import BackupImportReport, ImportAftercare, envelope
 from services.backup.envelope import open_file
 from services.conversations import ConversationStore
 from services.embeddings import Embedder, EmbeddingBatch, RegistryEmbedder
@@ -76,10 +76,10 @@ async def test_the_export_is_the_file_itself():
         assert disposition.startswith('attachment; filename="hephaestus-backup-')
 
 
-async def test_an_export_holds_the_turn_still_waiting_to_be_stored():
+async def test_an_export_holds_the_newest_turn_while_the_embedding_server_hangs():
     embedding = asyncio.Event()
 
-    class SlowEmbedder(Embedder):
+    class HungEmbedder(Embedder):
         @override
         async def embed(self, owner_id: str, texts: list[str]) -> EmbeddingBatch:
             _ = await embedding.wait()
@@ -92,17 +92,16 @@ async def test_an_export_holds_the_turn_still_waiting_to_be_stored():
     async with client_app() as (client, app):
         store = app_state(app).conversations
         cid = await store.create_conversation(OPERATOR_ID)
-        store.embedder = SlowEmbedder()
-        _ = store.record(cid, [ModelRequest(parts=[UserPromptPart(content="newest")])])
-        exporting = asyncio.create_task(_exported(client))
-        await asyncio.sleep(0.05)
-        assert not exporting.done()
+        store.embedder = HungEmbedder()
+        for text in ("first", "newest"):
+            _ = store.record(cid, [ModelRequest(parts=[UserPromptPart(content=text)])])
+        async with asyncio.timeout(10):
+            saved = await _exported(client)
         embedding.set()
-        saved = await exporting
 
-        payload = parse_json(gzip.decompress(open_file(SECRET, BytesIO(saved))))
+        payload = parse_json(gzip.decompress(open_file(SECRET, BytesIO(saved)).payload))
         messages = arr(obj(obj(obj(payload)["sections"])["threads"])["Message"])
-        assert [obj(message)["text"] for message in messages] == ["newest"]
+        assert [obj(message)["text"] for message in messages] == ["first", "newest"]
 
 
 async def test_an_export_gives_up_on_turns_that_never_get_stored(monkeypatch: pytest.MonkeyPatch):
@@ -112,7 +111,7 @@ async def test_an_export_gives_up_on_turns_that_never_get_stored(monkeypatch: py
     async with client_app() as (client, _):
         with monkeypatch.context() as patched:
             patched.setattr(backup_routes, "WRITE_OUT_TIMEOUT_S", 0.01)
-            patched.setattr(ConversationStore, "flush", never)
+            patched.setattr(ConversationStore, "written", never)
             refused = await client.post("/backup/export", json={"secret": SECRET})
             assert refused.status_code == 503
             assert "still being saved" in s(json_body(refused)["detail"])
@@ -186,8 +185,36 @@ async def test_a_restored_thread_read_while_it_was_gone_shows_and_grows():
         assert len(await store.history(cid)) == 1
         _ = store.record(cid, [ModelResponse(parts=[TextPart(content="second")])])
         await store.flush()
-        store.evict([cid])
+        store.evict_cache()
         assert len(await store.history(cid)) == 2
+
+
+async def test_a_turn_sent_in_a_restored_thread_before_the_import_ends_is_kept(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    async with client_app() as (client, app):
+        store = app_state(app).conversations
+        cid = await store.create_conversation(OPERATOR_ID)
+        _ = store.record(cid, [ModelRequest(parts=[UserPromptPart(content="first")])])
+        saved = await _exported(client)
+        await store.delete_conversation(cid)
+        settle = ImportAftercare.settle
+
+        async def answered_first(
+            self: ImportAftercare, owner_id: str, report: BackupImportReport
+        ) -> None:
+            assert len(await store.history(cid)) == 1
+            _ = store.record(cid, [ModelResponse(parts=[TextPart(content="during")])])
+            await settle(self, owner_id, report)
+
+        monkeypatch.setattr(ImportAftercare, "settle", answered_first)
+        assert (await send_backup(client, saved)).status_code == 200
+
+        assert len(await store.history(cid)) == 2
+        _ = store.record(cid, [ModelRequest(parts=[UserPromptPart(content="after")])])
+        await store.flush()
+        store.evict_cache()
+        assert len(await store.history(cid)) == 3
 
 
 async def test_a_restore_embeds_what_it_brought(monkeypatch: pytest.MonkeyPatch):

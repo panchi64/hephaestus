@@ -12,11 +12,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
+from pydantic import TypeAdapter
 from sqlalchemy import JSON, Column
 from sqlalchemy.types import TypeDecorator
 
 from core.vault import Vault
 
+from .checks import check_row
 from .manifest import BackupEntity, BackupModel
 
 type _Kind = Literal["bytes", "datetime", "json", "text", "flag", "integer", "number"]
@@ -29,6 +31,8 @@ _INTEGER_LIMIT = 2**63
 class _Field:
     kind: _Kind
     sealed: bool
+    #: The type its model declares, which a JSON column doesn't enforce by itself.
+    shape: TypeAdapter[object]
 
 
 def _column_kind(column: Column[object]) -> _Kind:
@@ -62,6 +66,13 @@ _KINDS: Mapping[type[object], _Kind] = {
 }
 
 
+def _declared_shape(entity: BackupEntity, name: str) -> TypeAdapter[object]:
+    declared = entity.model.model_fields[name].annotation
+    if declared is None:
+        raise TypeError(f"{entity.name}.{name} declares no type")
+    return TypeAdapter(declared)
+
+
 class RowCodec:
     """Encodes and decodes the rows of one entity."""
 
@@ -72,6 +83,7 @@ class RowCodec:
             column.name: _Field(
                 kind=_column_kind(column),
                 sealed=column.name.endswith("_enc") or column.name in entity.spec.sealed,
+                shape=_declared_shape(entity, column.name),
             )
             for column in entity.model.__table__.columns
             if column.name not in entity.spec.omit
@@ -101,15 +113,21 @@ class RowCodec:
         """A file's row as a model instance, sealed under this host's key. A column the file
         doesn't carry takes its default.
 
-        Raises ``ValueError`` or ``TypeError`` for a value its column can't hold.
+        Raises ``KeyError``, ``ValueError`` or ``TypeError`` for a value its column can't hold
+        or its reader couldn't read back.
         """
-        built: dict[str, object] = {}
-        for name, spec in self._fields.items():
-            if name not in values:
-                continue
-            value = _from_json(values[name], spec.kind)
-            built[name] = self._seal(name, value) if spec.sealed else value
-        return self._entity.model(**built)
+        row = {
+            name: _from_json(values[name], spec)
+            for name, spec in self._fields.items()
+            if name in values
+        }
+        check_row(self._entity.name, row)
+        return self._entity.model(
+            **{
+                name: self._seal(name, value) if self._fields[name].sealed else value
+                for name, value in row.items()
+            }
+        )
 
     def _unseal(self, name: str, value: object) -> object:
         match value:
@@ -142,9 +160,12 @@ def _to_json(value: object, kind: _Kind) -> object:
     return value
 
 
-def _from_json(value: object, kind: _Kind) -> object:
+def _from_json(value: object, field: _Field) -> object:
+    kind = field.kind
     match kind, value:
-        case (_, None) | ("json", _) | ("text", str()) | ("flag", bool()):
+        case "json", _:
+            return field.shape.validate_python(value, strict=True)
+        case (_, None) | ("text", str()) | ("flag", bool()):
             return value
         case "bytes", str():
             return base64.b64decode(value)

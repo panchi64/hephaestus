@@ -62,8 +62,8 @@ class LocalThreads:
     def fit(self, family: list[FileRow], parts: Mapping[str, list[FileRow]]) -> bool:
         """Hold a family about to be written, its head first, to what this host knows.
 
-        Rewrites the rows in place, and drops the sub-agent records that name a thread outside
-        the family.
+        Rewrites the rows in place. A sub-agent's record outlives its thread, so one that names
+        a thread outside the family keeps its report and gets a thread id that nothing has.
 
         Returns:
             Whether an ordinary thread had to let go of a file that is private here.
@@ -97,8 +97,9 @@ class LocalThreads:
         if records is not None:
             root = str(family[0]["id"]) if anchor is None else self._root(anchor)
             prompts = {message["id"] for message in messages}
-            records[:] = [record for record in records if self._launched(record, threads)]
             for record in records:
+                if not self._launched(record, threads):
+                    record["child_conversation_id"] = new_id()
                 _settle_record(record, root, prompts)
         return released
 

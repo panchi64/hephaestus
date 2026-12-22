@@ -367,19 +367,66 @@ async def test_a_deleted_sub_agent_thread_comes_back_under_its_parent(tmp_path: 
         assert report.failed["threads"] == 0
 
 
-async def test_an_opened_sub_agent_thread_this_host_never_knew_is_left_out_and_said(tmp_path: Path):
-    """Its parent is here, and nothing here says the two belong together."""
+@pytest.mark.parametrize("opened", [True, False])
+@pytest.mark.parametrize("since", ["ordinary", "private"])
+async def test_a_sub_agent_thread_this_host_never_knew_is_left_out_and_said(
+    tmp_path: Path, opened: bool, since: str
+):
+    """Its parent is here, and nothing here says the two belong together. Only an opened one
+    is a thread the operator counts, and none is while the parent is private."""
     async with host(tmp_path, "source") as source, host(tmp_path, "target") as target:
         cid = await branched_thread(source.store)
         _ = await target.restore(await source.export())
+        _ = await target.store.set_private(cid, since == "private")
         _, child = await spawned(source, cid, "done")
         await source.store.flush()
-        _ = await source.store.open_child(child, OWNER)
+        if opened:
+            _ = await source.store.open_child(child, OWNER)
 
         report = await target.restore(await source.export())
 
-        assert (report.skipped["threads"], report.failed["threads"]) == (1, 1)
+        private = since == "private"
+        assert report.failed["threads"] == (1 if opened and not private else 0)
+        assert (report.sub_agents_failed, report.private_failed) == (not private, private)
         assert not await target.store.exists(child, OWNER)
+
+
+async def test_the_report_of_a_sub_agent_whose_thread_was_deleted_is_kept(tmp_path: Path):
+    async with host(tmp_path, "source") as source, host(tmp_path, "target") as target:
+        cid = await branched_thread(source.store)
+        record_id, child = await spawned(source, cid, "done")
+        await source.store.flush()
+        await source.store.delete_conversation(child)
+
+        report = await target.restore(await source.export())
+
+        [row] = target.rows(SubagentRecord)
+        view = SubagentStore(target.engine, target.vault).view(row)
+        assert (view.subagent_id, view.status, view.summary) == (record_id, "done", "found it")
+        # A thread that comes back later isn't tied to this one by what a file said.
+        assert view.conversation_id != child
+        assert not any(report.failed.values())
+
+
+async def test_what_was_still_queued_for_a_deleted_thread_stays_out_of_the_restored_one(
+    tmp_path: Path,
+):
+    async with host(tmp_path, "source") as source:
+        store = source.store
+        cid = await branched_thread(store)
+        saved, before = await source.export(), len(source.messages(cid))
+        await store.stop()  # Nothing recorded from here is written until it starts again.
+        _ = store.record(cid, turn("queued", "before the deletion"))
+        await store.delete_conversation(cid)
+        _ = store.record(cid, turn("stopped", "after the deletion"))
+
+        _ = await source.restore(saved)
+        assert len(await store.history(cid)) > 0
+        _ = store.record(cid, turn("one more", "done"))
+        await store.start()
+        await store.flush()
+
+        assert [row["text"] for row in source.messages(cid)[before:]] == ["one more", "done"]
 
 
 async def test_an_opened_thread_whose_parent_stayed_behind_stands_alone(tmp_path: Path):
@@ -469,7 +516,7 @@ async def test_a_thread_follows_its_project_to_the_twin_that_is_here(tmp_path: P
 
 
 def payload_of(saved: bytes) -> Payload:
-    return obj(parse_json(gzip.decompress(open_file(SECRET, BytesIO(saved)))))
+    return obj(parse_json(gzip.decompress(open_file(SECRET, BytesIO(saved)).payload)))
 
 
 def sealed(payload: Payload) -> bytes:

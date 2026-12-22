@@ -49,7 +49,7 @@ router = APIRouter(prefix="/backup", tags=["backup"])
 #: What a form adds around the file: its boundaries, the passphrase, the group names.
 FORM_MARGIN_BYTES = 1024 * 1024
 
-#: Each turn is embedded before it is stored, so a slow model server holds the queue up.
+#: How long an export waits for the turns still queued to be stored.
 WRITE_OUT_TIMEOUT_S = 60.0
 
 #: Whether this host would take the exported file back.
@@ -99,6 +99,8 @@ class ImportOut(CamelModel):
     failed: dict[str, int]
     # Private threads or uploads weren't restorable. Never a count.
     private_failed: bool
+    # A sub-agent's thread couldn't be added under a thread that is already here.
+    sub_agents_failed: bool
     # Tables the file carried that this build doesn't have.
     unknown: list[str]
     # Groups whose rows carried columns this build doesn't have.
@@ -205,7 +207,7 @@ async def _write_out(request: Request, include: list[str] | None) -> None:
         raise VaultLocked("the app is locked")
     if _wants(include, Conversation):
         try:
-            await asyncio.wait_for(deps.store(request).flush(), WRITE_OUT_TIMEOUT_S)
+            await asyncio.wait_for(deps.store(request).written(), WRITE_OUT_TIMEOUT_S)
         except TimeoutError:
             raise HTTPException(
                 status_code=503,
@@ -292,6 +294,7 @@ async def _merged(
         skipped=report.skipped,
         failed=report.failed,
         private_failed=report.private_failed,
+        sub_agents_failed=report.sub_agents_failed,
         unknown=list(report.unknown),
         partly_read=list(report.unread),
         moved_to_private=report.moved_to_private,

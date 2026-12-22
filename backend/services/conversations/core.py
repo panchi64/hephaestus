@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter, OrderedDict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from sqlalchemy import Engine, delete
@@ -26,7 +26,7 @@ from services.sealing import open_sealed
 from .paths import active_path_model
 from .projection import MESSAGE
 from .records import ConversationBinding, ConversationSummaryView, ModelChoice
-from .rows import HydratedRow, PersistJob, defer_fk
+from .rows import EmbedJob, HydratedRow, PersistJob, defer_fk
 from .tree import Node, Tree
 
 # How many conversation trees stay decrypted in memory; a miss costs one rehydrate.
@@ -45,12 +45,16 @@ class ConversationUnavailableError(RuntimeError):
         self.conversation_id: str = conversation_id
 
 
-def _load_rows(session: Session, conversation_id: str) -> tuple[list[HydratedRow], str | None]:
+def _load_rows(
+    session: Session, conversation_id: str
+) -> tuple[list[HydratedRow], str | None] | None:
+    """A thread's rows and its active leaf, or None when there is no such thread."""
+    conversation = session.get(Conversation, conversation_id)
+    if conversation is None:
+        return None
     rows = session.exec(
         select(Message).where(Message.conversation_id == conversation_id).order_by(col(Message.seq))
     ).all()
-    conversation = session.get(Conversation, conversation_id)
-    active = conversation.active_leaf_id if conversation is not None else None
     return [
         HydratedRow(
             id=r.id,
@@ -67,7 +71,7 @@ def _load_rows(session: Session, conversation_id: str) -> tuple[list[HydratedRow
             tool_ms=r.tool_ms,
         )
         for r in rows
-    ], active
+    ], conversation.active_leaf_id
 
 
 class StoreCore:
@@ -75,6 +79,7 @@ class StoreCore:
         # Implemented by sibling mixins; declared here so mixins can call across.
         async def _persist(self, _job: PersistJob, /) -> None: ...
         def _on_drop(self, _job: PersistJob, _exc: Exception, /) -> None: ...
+        async def _embed_stored(self, _job: EmbedJob, /) -> None: ...
         def _open_work_summary(self, _conversation: Conversation, /) -> str | None: ...
         async def get_summary(
             self, _conversation_id: str, _owner_id: str, /
@@ -123,9 +128,14 @@ class StoreCore:
             unlocked=vault.unlocked_event,
             on_drop=self._on_drop,
         )
+        # Apart from the writes, so a model server that hangs holds up no turn.
+        self._vectors: WriteBehindWorker[EmbedJob] = WriteBehindWorker(
+            self._embed_stored, name="message-embedder", unlocked=vault.unlocked_event
+        )
 
     async def start(self) -> None:
         await self._worker.start()
+        await self._vectors.start()
 
     def on_privacy(self, listener: Callable[[set[str], bool], None]) -> None:
         """Call ``listener`` with the threads filed in (True) or out of the Private area,
@@ -143,6 +153,7 @@ class StoreCore:
 
     async def stop(self) -> None:
         await self._worker.stop()
+        await self._vectors.stop()
 
     @property
     def engine(self) -> Engine:
@@ -163,17 +174,20 @@ class StoreCore:
         return self._vault
 
     async def flush(self) -> None:
-        """Wait until the write-behind queue has drained."""
+        """Wait until every queued write is stored and embedded."""
+        await self.written()
+        await self._vectors.join()
+
+    async def written(self) -> None:
+        """Wait until every queued write is stored, whether or not it is embedded yet."""
         await self._worker.join()
 
     def evict_cache(self) -> None:
-        """Drop every cached tree so the next read rehydrates from the database."""
-        self._cache.clear()
-
-    def evict(self, conversation_ids: Iterable[str]) -> None:
-        """Drop these threads' cached trees, after their rows were written past the store."""
-        for conversation_id in conversation_ids:
-            _ = self._cache.pop(conversation_id, None)
+        """Drop the cached trees so the next read rehydrates from the database, except those
+        with a write still queued or a redo under way."""
+        for conversation_id, tree in list(self._cache.items()):
+            if not (self._pending[conversation_id] or tree.redo):
+                del self._cache[conversation_id]
 
     @property
     def cached_ids(self) -> list[str]:
@@ -196,10 +210,11 @@ class StoreCore:
 
     # --- cache residency -----------------------------------------------------------
     def _cache_put(self, conversation_id: str, tree: Tree) -> Tree:
-        """Install a tree as the most-recently-used entry and trim back to the cap."""
+        """Install a tree as the most-recently-used entry and trim the others back to the cap:
+        its caller is about to extend it, so it stays even when every other entry is held."""
         self._cache[conversation_id] = tree
         self._cache.move_to_end(conversation_id)
-        self._trim_cache()
+        self._trim_cache(keep=conversation_id)
         return tree
 
     def pin(self, conversation_id: str) -> None:
@@ -222,7 +237,7 @@ class StoreCore:
             self._cache.move_to_end(conversation_id)
         return tree
 
-    def _trim_cache(self) -> None:
+    def _trim_cache(self, keep: str | None = None) -> None:
         """Drop least-recently-used trees until the cache is back within its cap.
 
         Entries with queued durable work, a parked run or a redo under way are skipped:
@@ -235,7 +250,9 @@ class StoreCore:
         for conversation_id, tree in list(self._cache.items()):
             if len(self._cache) <= self._max_cached:
                 break
-            if self._pending[conversation_id] or conversation_id in self._pinned or tree.redo:
+            if conversation_id == keep or conversation_id in self._pinned:
+                continue
+            if self._pending[conversation_id] or tree.redo:
                 continue
             # A held lock means a rehydrate is in flight; dropping it would let a second
             # one clobber the tree the first is about to install.
@@ -308,7 +325,8 @@ class StoreCore:
         return await in_session(self._engine, work)
 
     async def tree(self, conversation_id: str) -> Tree:
-        """The conversation's tree — from the cache, or rehydrated once from the DB."""
+        """The conversation's tree, from the cache or rehydrated once from the DB. A thread that
+        isn't there reads as empty and is not cached: a backup import may bring it back."""
         cached = self.cache_get(conversation_id)
         if cached is not None:
             return cached
@@ -327,12 +345,15 @@ class StoreCore:
             cached = self._cache.get(conversation_id)
             if cached is not None:
                 return cached
+            if loaded is None:
+                return Tree()
             return self._cache_put(conversation_id, self._build_tree(*loaded))
 
     def hydrate_blocking(self, conversation_id: str) -> Tree:
         """The conversation's tree read from the database on the calling thread and cached,
         for ``record()``, which cannot await. A thread with rows is never recorded into an
         empty tree, since its new nodes would reuse the sequence numbers of the stored ones.
+        One that is gone gives an empty tree that is not cached, like :meth:`tree`.
 
         Raises :class:`ConversationUnavailableError` when the rows cannot be read or opened
         (a locked vault, a database that stays busy)."""
@@ -340,6 +361,8 @@ class StoreCore:
             loaded = read_blocking(
                 self._engine, lambda session: _load_rows(session, conversation_id)
             )
+            if loaded is None:
+                return Tree()
             return self._cache_put(conversation_id, self._build_tree(*loaded))
         except (VaultLocked, OperationalError) as exc:
             raise ConversationUnavailableError(conversation_id) from exc
@@ -405,8 +428,11 @@ class StoreCore:
             if conversation is not None:
                 session.delete(conversation)
 
-        await in_session(self._engine, work)
-        _ = self._cache.pop(conversation_id, None)
+        # Under the rehydrate's lock, or one that read the rows before they went would cache
+        # them afterwards.
+        async with self._locks.setdefault(conversation_id, asyncio.Lock()):
+            await in_session(self._engine, work)
+            _ = self._cache.pop(conversation_id, None)
         _ = self._locks.pop(conversation_id, None)
         _ = self._owners.pop(conversation_id, None)
 
@@ -436,7 +462,11 @@ class StoreCore:
 
     def _submit(self, job: PersistJob) -> None:
         """Queue durable work and pin its conversation in the cache until it lands; until
-        then the cached tree is the only place the turn's structure exists."""
+        then the cached tree is the only place the turn's structure exists. A thread with no
+        cached tree is gone (:meth:`hydrate_blocking`), so there is nothing to write."""
+        job.tree = self._cache.get(job.conversation_id)
+        if job.tree is None:
+            return
         self._pending[job.conversation_id] += 1
         self._worker.submit(job)
         if attached := {uid for row in job.rows for uid in row.attachment_ids}:

@@ -12,13 +12,14 @@ The file is JSON so it survives being mailed, copied, and stored anywhere text g
 
     {"format": "hephaestus-backup", "version": 1, "created_at": "…",
      "kdf": {"algorithm": "argon2id-kek-v2", "salt": "…", "params": {"t": 4, "m": …, "p": 4}},
-     "cipher": "AES-256-GCM", "payload": "<base64 nonce||ciphertext>"}
+     "cipher": "AES-256-GCM", "unpacked": 123456, "payload": "<base64 nonce||ciphertext>"}
 
 Everything outside ``payload`` is format bookkeeping and no part of it is user data. The
 header is bound into the ciphertext as AEAD associated data, so editing it (pointing the salt
 somewhere else, say) fails the open rather than silently decrypting something else.
 
 ``argon2id-kek-v1`` files carry no ``params``; they used ``crypto.KDF_V1`` and still open.
+Neither do older files state what the payload unpacks to (``unpacked``, in bytes).
 
 The payload can be gigabytes, so a file is written and read around it in chunks and never
 parsed as one JSON document.
@@ -28,6 +29,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import os
 import re
 from collections.abc import Iterator, Mapping
@@ -40,7 +42,7 @@ from pydantic import JsonValue
 from core import crypto
 from core.exceptions import HephaestusError
 from core.serde import parse_json
-from services.shapes import as_dict
+from services.shapes import as_dict, as_int
 
 FORMAT = "hephaestus-backup"
 VERSION = 1
@@ -64,12 +66,10 @@ MAX_FILE_BYTES = min(
 MAX_DOCUMENT_BYTES = _MEMORY_BYTES // _DOCUMENT_SHARE
 TOO_LARGE = f"That file is too large to open here (at most {MAX_FILE_BYTES / 1024**3:.1f} GB)."
 
-#: Real rows compress ten times or so. A payload that unpacks to far more was made to exhaust
-#: the host that opens it, so past the floor it is refused.
+#: For a file that doesn't state what it unpacks to. Real rows compress ten times or so, so
+#: past the floor one that unpacks to far more is refused.
 _MAX_RATIO = 100
 _RATIO_FLOOR_BYTES = 256 * 1024 * 1024
-#: The nonce and tag around the payload.
-_SEAL_BYTES = 28
 
 #: Argon2 refuses a shorter one.
 _MIN_SALT_BYTES = 8
@@ -109,8 +109,7 @@ class SealedFile:
     @property
     def opens_here(self) -> bool:
         """Whether this host would take the file back."""
-        payload_bytes = len(self.sealed) - _SEAL_BYTES
-        return self.size <= MAX_FILE_BYTES and self.unpacked <= document_limit(payload_bytes)
+        return self.size <= MAX_FILE_BYTES and self.unpacked <= MAX_DOCUMENT_BYTES
 
     @property
     def memory_needed(self) -> int:
@@ -126,9 +125,29 @@ class SealedFile:
         yield self.tail
 
 
-def document_limit(payload_bytes: int) -> int:
-    """The most a payload of this size may unpack to on this host."""
-    return min(MAX_DOCUMENT_BYTES, max(_RATIO_FLOOR_BYTES, payload_bytes * _MAX_RATIO))
+@dataclass(frozen=True)
+class OpenedFile:
+    """A file's payload, still packed."""
+
+    payload: bytes
+    #: The bytes it unpacks to, as its writer stated them. None in a file that doesn't say.
+    unpacked: int | None
+
+    def limit(self) -> int:
+        """The most the payload may unpack to here.
+
+        Raises ``BackupTooLargeError`` when this host lacks the memory for what it states.
+        """
+        if self.unpacked is None:
+            guess = max(_RATIO_FLOOR_BYTES, len(self.payload) * _MAX_RATIO)
+            return min(MAX_DOCUMENT_BYTES, guess)
+        if self.unpacked > MAX_DOCUMENT_BYTES:
+            memory = math.ceil(self.unpacked * _DOCUMENT_SHARE / 1024**3)
+            raise BackupTooLargeError(
+                f"That backup is too large to unpack here. It takes a host with {memory} GB "
+                + "of memory."
+            )
+        return self.unpacked
 
 
 def _aad(header: Mapping[str, object]) -> bytes:
@@ -157,6 +176,8 @@ def seal(
         "kdf": kdf,
         "cipher": CIPHER,
     }
+    if unpacked:
+        header["unpacked"] = unpacked
     return SealedFile(
         head=json.dumps(header).removesuffix("}").encode() + b', "payload": "',
         sealed=crypto.aead_encrypt(key, payload, _aad(header)),
@@ -165,7 +186,7 @@ def seal(
     )
 
 
-def open_file(secret: str, source: BinaryIO) -> bytes:
+def open_file(secret: str, source: BinaryIO) -> OpenedFile:
     """Recover a file's payload.
 
     Raises:
@@ -184,11 +205,12 @@ def open_file(secret: str, source: BinaryIO) -> bytes:
     salt, params = _kdf(header)
     key = crypto.derive_kek(secret, salt, params)
     try:
-        return crypto.aead_decrypt(key, sealed, _aad(header))
+        payload = crypto.aead_decrypt(key, sealed, _aad(header))
     except Exception as exc:  # AEAD failure is one answer: it didn't open
         raise BackupSecretError(
             "The recovery passphrase is wrong, or the file was altered."
         ) from exc
+    return OpenedFile(payload, as_int(header.get("unpacked")))
 
 
 def _kdf(header: Mapping[str, object]) -> tuple[bytes, crypto.KdfParams]:

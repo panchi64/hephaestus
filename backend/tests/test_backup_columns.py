@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+from pydantic import JsonValue
 from sqlalchemy import JSON
 from sqlmodel import Session
 
@@ -14,7 +17,7 @@ from services.backup.codec import RowCodec
 from services.backup.manifest import BackupModel
 from services.backup.reader import columns_of
 
-from .test_backup_threads import OWNER, Host, host
+from .test_backup_threads import OWNER, Host, host, payload_of, sealed, table
 
 #: What a restored row holds instead, by table. ``...`` is a value made up here.
 CHANGED: dict[str, dict[str, object]] = {
@@ -35,39 +38,67 @@ CHANGED: dict[str, dict[str, object]] = {
 
 THREAD, CHILD, MESSAGE = "c1" * 16, "c2" * 16, "d1" * 16
 
+
+def _id(entity: str) -> str:
+    """The id of an entity's made-up row."""
+    return hashlib.sha256(entity.encode()).hexdigest()[:32]
+
+
 #: Values a made-up one can't stand in for: references, and what the code reads meaning into.
 SET: dict[str, dict[str, object]] = {
-    "Agent": {"endpoint_id": "ModelEndpoint"},
+    "Agent": {
+        "name": "scout",
+        "endpoint_id": _id("ModelEndpoint"),
+        "tools_allow_json": '["web"]',
+        "tools_deny_json": '["shell"]',
+    },
     "AppSetting": {"key": "chat.some_setting"},
-    "CalendarEvent": {"calendar_id": "Calendar", "exdates": ["2026-06-15T09:00:00"]},
+    "CalendarEvent": {
+        "calendar_id": _id("Calendar"),
+        "timezone": "Europe/Madrid",
+        "rrule": "FREQ=DAILY",
+        "exdates": ["2026-06-15T09:00:00"],
+    },
     "Conversation": {
         "id": THREAD,
-        "project_id": "Project",
-        "model_endpoint_id": "ModelEndpoint",
+        "project_id": _id("Project"),
+        "model_endpoint_id": _id("ModelEndpoint"),
         "permission_level": "plan",
         "parent_id": None,
         "ephemeral": False,
         "active_leaf_id": MESSAGE,
         "context_overhead": {"brief": 12},
     },
-    "ConversationPlan": {"conversation_id": THREAD},
-    "ConversationTaskList": {"conversation_id": THREAD},
+    "ConversationPlan": {"conversation_id": THREAD, "plan_enc": '{"title": "Ship"}'},
+    "ConversationTaskList": {
+        "conversation_id": THREAD,
+        "items_enc": '[{"id": "t1", "content": "tag"}]',
+    },
     "Message": {
         "id": MESSAGE,
         "conversation_id": THREAD,
         "parent_id": None,
-        "attachment_ids": ["Upload"],
+        "blob": '{"parts": [], "kind": "request"}',
+        "attachment_ids": [_id("Upload")],
         "compacted_through": MESSAGE,
     },
-    "ModelRole": {"endpoint_ids": ["ModelEndpoint"]},
+    "ModelRole": {"endpoint_ids": [_id("ModelEndpoint")]},
+    "Project": {"slug": "site"},
     "SearchProvider": {"engines": ["brave"], "params": {"safe": 1}},
-    "SkillFile": {"skill_id": "Skill"},
+    "Skill": {
+        "name": "fill-forms",
+        "allowed_tools_json": '["Read"]',
+        "metadata_json_enc": '{"author": "me"}',
+        "extras_json_enc": '{"paths": []}',
+    },
+    "SkillFile": {"skill_id": _id("Skill"), "relpath": "scripts/fill.py"},
     "SubagentRecord": {
         "parent_conversation_id": THREAD,
         "root_conversation_id": THREAD,
         "child_conversation_id": CHILD,
-        "project_id": "Project",
+        "project_id": _id("Project"),
         "ledger_prompt_message_id": MESSAGE,
+        "earlier_reports_enc": '["found it"]',
         "status": "failed",
     },
     "Upload": {"status": "done"},
@@ -79,15 +110,18 @@ def _made_up(entity: BackupEntity, on: Host) -> BackupModel:
     values: dict[str, object] = {}
     for column in entity.model.__table__.columns:
         given = SET.get(entity.name, {})
+        sealed = column.name.endswith("_enc") or column.name in entity.spec.sealed
         if column.name in given:
-            values[column.name] = given[column.name]
+            value = given[column.name]
+            if sealed and isinstance(value, str):
+                value = on.vault.encrypt_str(value)
+            values[column.name] = value
             continue
         assert not isinstance(column.type, JSON), f"give {entity.name}.{column.name} a value in SET"
-        sealed = column.name.endswith("_enc") or column.name in entity.spec.sealed
         text = f"{entity.name} {column.name}"
         kind = entity.model.model_fields[column.name].annotation
         if column.name == "id":
-            values["id"] = entity.name
+            values["id"] = _id(entity.name)
         elif column.name == "owner_id":
             values["owner_id"] = OWNER
         elif "bytes" in str(kind):
@@ -118,27 +152,31 @@ def _stored(entity: BackupEntity, on: Host) -> dict[str, dict[str, object]]:
     }
 
 
+def _fill(on: Host) -> None:
+    """One made-up row of every entity, and a sub-agent's thread under the one thread."""
+    with Session(on.engine) as session:
+        for entity in discover_entities():
+            session.add(_made_up(entity, on))
+            if entity.name == "Conversation":
+                session.flush()
+                child = _made_up(entity, on)
+                for name, value in (
+                    ("id", CHILD),
+                    ("parent_id", THREAD),
+                    ("ephemeral", True),
+                    ("active_leaf_id", None),
+                ):
+                    setattr(child, name, value)
+                session.add(child)
+            session.flush()
+        session.commit()
+
+
 async def test_every_column_comes_back(tmp_path: Path):
     entities = discover_entities()
     assert set(SET) | set(CHANGED) <= {entity.name for entity in entities}
     async with host(tmp_path, "source") as source, host(tmp_path, "target") as target:
-        with Session(source.engine) as session:
-            for entity in entities:
-                session.add(_made_up(entity, source))
-                if entity.name == "Conversation":
-                    session.flush()
-                    child = _made_up(entity, source)
-                    for name, value in (
-                        ("id", CHILD),
-                        ("parent_id", THREAD),
-                        ("ephemeral", True),
-                        ("active_leaf_id", None),
-                    ):
-                        setattr(child, name, value)
-                    session.add(child)
-                session.flush()
-            session.commit()
-
+        _fill(source)
         report = await target.restore(await source.export())
         assert not any(report.failed.values())
         assert not report.private_failed
@@ -155,3 +193,56 @@ async def test_every_column_comes_back(tmp_path: Path):
                         assert back[name] and back[name] != value, where
                     else:
                         assert back[name] == changed.get(name, value), where
+
+
+#: Values that fit their column and would break whoever reads the row, or name another folder.
+UNREADABLE: list[tuple[str, str, JsonValue]] = [
+    *(
+        # The same folder as the id it copies, on a disk that ignores letter case.
+        (entity.name, "id", "AB" * 16)
+        for entity in discover_entities()
+        if not entity.spec.fresh_ids
+    ),
+    ("Upload", "id", "../notes"),
+    ("Agent", "name", "../scout"),
+    ("Agent", "tools_allow_json", "5"),
+    ("Agent", "tools_deny_json", "{"),
+    ("CalendarEvent", "exdates", 5),
+    ("CalendarEvent", "exdates", ["soon"]),
+    ("CalendarEvent", "rrule", "FREQ=NEVER"),
+    ("CalendarEvent", "timezone", "Mars/Base"),
+    ("CalendarEvent", "ends_at", "9999-12-31T23:59:59"),
+    ("Conversation", "context_overhead", [1]),
+    ("ConversationPlan", "plan_enc", "[]"),
+    ("ConversationTaskList", "items_enc", "{}"),
+    ("Message", "blob", "{}"),
+    ("ModelRole", "endpoint_ids", "x"),
+    ("Project", "slug", "../site"),
+    ("SearchProvider", "engines", [1]),
+    ("SearchProvider", "params", []),
+    ("Skill", "name", "Fill-Forms"),
+    ("Skill", "allowed_tools_json", "5"),
+    ("Skill", "metadata_json_enc", "{"),
+    ("Skill", "extras_json_enc", "{"),
+    ("SkillFile", "relpath", "../fill.py"),
+    ("SubagentRecord", "earlier_reports_enc", "5"),
+]
+
+
+@pytest.mark.parametrize(("name", "column", "value"), UNREADABLE)
+async def test_a_row_that_could_not_be_read_back_is_refused_alone(
+    tmp_path: Path, name: str, column: str, value: JsonValue
+):
+    [entity] = [each for each in discover_entities() if each.name == name]
+    section = entity.spec.section
+    async with host(tmp_path, "source") as source, host(tmp_path, "target") as target:
+        _fill(source)
+        payload = payload_of(await source.export())
+        row = table(payload, section, name)[0]
+        row[column] = value
+
+        report = await target.restore(sealed(payload))
+
+        assert str(row["id"]) not in _stored(entity, target)
+        assert report.failed[section] or report.private_failed
+        assert report.imported["memories"] == 1

@@ -42,8 +42,8 @@ from .codec import RowCodec
 from .envelope import (
     MAX_PAYLOAD_BYTES,
     BackupTooLargeError,
+    OpenedFile,
     SealedFile,
-    document_limit,
     open_file,
     seal,
 )
@@ -291,15 +291,17 @@ def _sections_of(secret: str, source: BinaryIO) -> dict[str, dict[str, object]]:
     return {name: as_dict(group) or {} for name, group in found.items()}
 
 
-def _decompressed(raw: bytes) -> bytes:
-    """The payload unpacked, giving up as soon as it passes what this host can hold."""
-    limit = document_limit(len(raw))
+def _decompressed(file: OpenedFile) -> bytes:
+    """The payload unpacked, giving up as soon as it passes its limit."""
+    limit = file.limit()
     document = io.BytesIO()
     try:
-        with gzip.GzipFile(fileobj=io.BytesIO(raw)) as packed:
+        with gzip.GzipFile(fileobj=io.BytesIO(file.payload)) as packed:
             while chunk := packed.read(_UNPACK_CHUNK):
                 if document.tell() + len(chunk) > limit:
-                    raise BackupTooLargeError("That backup is too large to unpack here.")
+                    raise BackupTooLargeError(
+                        "That backup unpacks to far more than its size allows for."
+                    )
                 _ = document.write(chunk)
     except (OSError, EOFError, zlib.error) as exc:
         raise BackupPayloadError("the backup's contents could not be read") from exc

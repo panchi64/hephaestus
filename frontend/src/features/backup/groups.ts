@@ -95,6 +95,10 @@ export function reportNotes(report: BackupImportReport): Note[] {
   const failed = summarize(report.failed);
   if (failed !== NOTHING) warn(`Couldn't be restored: ${failed}`);
   if (report.privateFailed) warn("Some private items couldn't be restored.");
+  if (report.subAgentsFailed)
+    warn(
+      "Some sub-agent threads couldn't be restored. A thread that is already here doesn't get sub-agents it never had here.",
+    );
   if (report.unknown.length > 0)
     warn(
       `Not in this version, so left out: ${report.unknown.map((name) => sentenceCase(name)).join(", ")}`,

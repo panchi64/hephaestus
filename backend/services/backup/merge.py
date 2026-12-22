@@ -37,7 +37,7 @@ from services.shapes import as_int, as_list
 from .codec import RowCodec
 from .lineage import FileRow, LocalThreads
 from .manifest import BackupEntity, BackupModel, discover_entities
-from .reader import columns_of, is_counted, is_host_sealed, is_uncounted_private
+from .reader import columns_of, is_counted, is_host_sealed, is_private
 from .report import BackupImportReport
 
 logger = logging.getLogger(__name__)
@@ -48,6 +48,9 @@ _MAX_UNITS = 200
 _MAX_WEIGHT = 8 * 1024 * 1024
 
 _ID = re.compile(r"(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])")
+#: Every id this app makes (``models._fields.new_id``). Some name a folder, and where the disk
+#: ignores letter case, one that differs only by case names another row's.
+_OWN_ID = re.compile(r"[0-9a-f]{32}")
 
 
 @dataclass(frozen=True)
@@ -58,11 +61,20 @@ class FileTable:
     rows: Sequence[FileRow]
 
 
+@dataclass(frozen=True)
+class _Told:
+    """What the report may say of a family, restored or not."""
+
+    counted: int
+    #: Private here or in the file, so in no count.
+    private: bool
+    #: A sub-agent's own family, under a thread that isn't in it.
+    sub_agent: bool
+
+
 @dataclass
 class _Unit:
-    counted: int = 0
-    #: Holds a private row, which is in no count.
-    private: bool = False
+    told: _Told
     #: An ordinary thread in it let go of a file that is private here.
     released_private: bool = False
     weight: int = 0
@@ -90,6 +102,17 @@ class _Here:
             if key is not None and key in by_key:
                 return by_key[key]
         return None
+
+    def tells(self, entity: BackupEntity, family: list[FileRow]) -> _Told:
+        nested_by = entity.spec.nested_by
+        parent = family[0].get(nested_by) if nested_by is not None else None
+        hidden = isinstance(parent, str) and parent in self.private
+        private = hidden or any(is_private(entity, row) for row in family)
+        return _Told(
+            counted=0 if hidden else sum(is_counted(entity, row) for row in family),
+            private=private,
+            sub_agent=parent is not None and not private,
+        )
 
 
 class Merger:
@@ -184,16 +207,16 @@ class Merger:
         """A family ready to write, or None for one that is skipped or unreadable."""
         if is_host_sealed(entity, family[0]):
             return None
-        counted = sum(is_counted(entity, row) for row in family)
+        told = here.tells(entity, family)
         try:
             unit = self._built(entity, family, parts, here)
         except (KeyError, TypeError, ValueError) as exc:
             logger.warning("backup: refused %s row (%s)", entity.name, type(exc).__name__)
-            private = any(is_uncounted_private(entity, row) for row in family)
-            self._fail(entity, counted, private=private)
+            self._fail(entity, told)
             return None
         if isinstance(unit, str):
-            self._report.skipped[entity.spec.section] += 0 if unit in here.private else counted
+            if unit not in here.private:
+                self._report.skipped[entity.spec.section] += told.counted
             return None
         return unit
 
@@ -230,11 +253,8 @@ class Merger:
             ]
             for part, by_parent in parts
         }
-        unit = _Unit()
-        if here.threads is not None:
-            unit.released_private = here.threads.fit(rows, pieces)
-        unit.counted = sum(is_counted(entity, row) for row in rows)
-        unit.private = any(is_uncounted_private(entity, row) for row in rows)
+        released = here.threads.fit(rows, pieces) if here.threads is not None else False
+        unit = _Unit(told=here.tells(entity, rows), released_private=released)
         self._add(unit, entity, rows)
         for part, _ in parts:
             self._add(unit, part, pieces[part.name])
@@ -248,6 +268,8 @@ class Merger:
         return values
 
     def _add(self, unit: _Unit, entity: BackupEntity, rows: list[FileRow]) -> None:
+        if not all(_OWN_ID.fullmatch(str(row["id"])) for row in rows):
+            raise ValueError("an id isn't in the form this app makes")
         codec = self._codec(entity)
         unit.groups.append([codec.decode(row) for row in rows])
         unit.weight += sum(len(v) for row in rows for v in row.values() if isinstance(v, str))
@@ -334,17 +356,18 @@ class Merger:
                     await self._write(entity, [unit], parts)
                 return
             logger.warning("backup: a %s row was refused (%s)", entity.name, type(exc).__name__)
-            self._fail(entity, units[0].counted, private=units[0].private)
+            self._fail(entity, units[0].told)
             return
-        self._report.imported[entity.spec.section] += sum(unit.counted for unit in units)
+        self._report.imported[entity.spec.section] += sum(unit.told.counted for unit in units)
         self._report.released_private |= any(unit.released_private for unit in units)
         self._report.written.setdefault(entity.name, []).extend(
             model.id for unit in units for model in unit.groups[0]
         )
 
-    def _fail(self, entity: BackupEntity, counted: int, *, private: bool) -> None:
-        self._report.failed[entity.spec.section] += counted
-        self._report.private_failed |= private
+    def _fail(self, entity: BackupEntity, told: _Told) -> None:
+        self._report.failed[entity.spec.section] += told.counted
+        self._report.private_failed |= told.private
+        self._report.sub_agents_failed |= told.sub_agent
 
     def _codec(self, entity: BackupEntity) -> RowCodec:
         if entity.name not in self._codecs:

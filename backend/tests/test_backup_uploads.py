@@ -18,7 +18,7 @@ from pydantic_ai.messages import OperatorSource
 from core.parts import ATTACHMENTS_TOPIC, Attached
 from models.upload import Upload, UploadStatus
 from routes.deps import app_state
-from services.backup import ImportAftercare
+from services.backup import ImportAftercare, envelope
 from services.backup.merge import FileTable, Merger
 from services.conversations import ConversationStore
 from services.uploads import UploadStore
@@ -80,6 +80,19 @@ async def test_files_round_trip_and_are_sealed_again(tmp_path: Path):
         assert target.vault.decrypt_bytes(row.blob_enc) == NOTES
         assert target.vault.decrypt_str(row.filename_enc) == "notes.txt"
         assert target.messages(cid)[0]["attachment_ids"] == [upload_id]
+
+
+async def test_a_backup_that_packs_very_small_is_restored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(envelope, "_RATIO_FLOOR_BYTES", 1)
+    async with host(tmp_path, "source") as source, host(tmp_path, "target") as target:
+        source.add(stored_file(source, b"\0" * 2_000_000))
+        file, _ = await source.backup.export(OWNER, SECRET)
+        assert file.unpacked > file.size * 100
+        assert file.opens_here
+        report = await target.restore(b"".join(file.chunks()))
+        assert report.imported["uploads"] == 1
 
 
 async def test_an_attachment_already_here_is_pointed_at_the_local_copy(tmp_path: Path):
@@ -270,6 +283,21 @@ async def test_a_file_from_an_import_cut_short_is_still_found_by_search(
         assert (await chunks_of(app, upload_id) > 0) is not killed
     async with client_app(home=home) as (_client, app):
         assert await chunks_of(app, upload_id) > 0
+
+
+async def test_a_file_of_only_blank_text_is_not_taken_for_one_the_index_missed(tmp_path: Path):
+    """The flag is what every start looks for the missed ones by."""
+    async with host(tmp_path, "source") as source:
+        upload = stored_file(source, b" \n ", status=UploadStatus.DONE, has_text=True)
+        upload.extracted_text_enc = source.vault.encrypt_str(" \n ")
+        upload_id = upload.id
+        source.add(upload)
+        saved = await source.export()
+    async with client_app() as (client, app):
+        assert (await send_backup(client, saved)).status_code == 200
+        assert await chunks_of(app, upload_id) == 0
+        [listed] = arr(cast("JsonValue", (await client.get("/uploads")).json()))
+        assert obj(listed)["hasText"] is False
 
 
 async def test_the_contents_never_say_whether_private_threads_exist():

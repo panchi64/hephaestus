@@ -5,6 +5,7 @@
 - ``envelope``: *the file*, one JSON envelope whose payload is sealed under a separate,
   operator-supplied backup secret, portable to any other host.
 - ``reader`` and ``codec``: which rows are in, and how one is carried.
+- ``checks``: what a row must hold for this app to read it back.
 - ``merge``: writing a file's rows here without duplicating.
 - ``lineage``: which threads here a file's threads may join.
 - ``service``: the export and the import, start to finish.

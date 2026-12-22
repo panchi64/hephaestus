@@ -1,5 +1,6 @@
-"""What an import leaves to be rebuilt here: cached threads, vectors, the search index,
-unfinished extractions, and which files the Private area holds."""
+"""What an import leaves to be rebuilt here: vectors, the search index, unfinished
+extractions, and which files the Private area holds. A restored thread is in use as soon as its
+batch is written, so nothing here may touch what the store holds of it."""
 
 from __future__ import annotations
 
@@ -36,8 +37,6 @@ class ImportAftercare:
         it how many files here became private. An import that failed midway needs it too."""
         threads = report.written.get(Conversation.__name__, [])
         uploads = report.written.get(Upload.__name__, [])
-        # A thread read just after its deletion is cached as empty.
-        self.conversations.evict(threads)
         await self._announce_private(owner_id, set(threads))
         report.moved_to_private += await self._hide_private_files(owner_id, threads, uploads)
         for upload_id in uploads:

@@ -45,6 +45,8 @@ export interface BackupImportReport {
   failed: Record<string, number>;
   /** Private threads or uploads weren't restorable. Never a count. */
   privateFailed: boolean;
+  /** Sub-agent threads weren't added under a thread that is already here. */
+  subAgentsFailed: boolean;
   /** Tables the file carried that this build doesn't have. */
   unknown: string[];
   /** Groups whose rows carried details this build doesn't have. */

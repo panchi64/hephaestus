@@ -23,7 +23,7 @@ from datetime import datetime
 from typing import override
 
 import numpy as np
-from sqlalchemy import Engine, func
+from sqlalchemy import Engine, func, update
 from sqlmodel import Session, col, select
 
 from core.db import in_session
@@ -219,6 +219,7 @@ class UploadsAdapter(SourceAdapter):
             return  # removal — nothing to re-insert
         chunks = chunk_text(text)
         if not chunks:
+            await self._mark_blank(job.upload_id)
             return
         # Stamp the upload's *current* exclusion onto the rebuilt chunks (read live, so a
         # reindex of an already-excluded file doesn't quietly re-admit it to the corpus).
@@ -235,11 +236,26 @@ class UploadsAdapter(SourceAdapter):
 
     async def _text_of(self, job: UploadCatchUpJob) -> str | None:
         def work(session: Session) -> str | None:
-            upload = session.get(Upload, job.upload_id)
-            return upload.extracted_text_enc if upload is not None else None
+            return self._stored_text(session, job.upload_id)
 
-        sealed = await in_session(self._engine, work)
+        return await in_session(self._engine, work)
+
+    def _stored_text(self, session: Session, upload_id: str) -> str | None:
+        """An upload's text as it is stored now, without reading the file itself."""
+        stored = select(Upload.extracted_text_enc).where(Upload.id == upload_id)
+        sealed = session.exec(stored).first()
         return None if sealed is None else self._chunks.vault.decrypt_str(sealed)
+
+    async def _mark_blank(self, upload_id: str) -> None:
+        """Say that an upload has no text when all it has is blank, so the next start doesn't
+        take it for one the index missed."""
+
+        def work(session: Session) -> None:
+            if not (self._stored_text(session, upload_id) or "").strip():
+                blank = update(Upload).where(col(Upload.id) == upload_id).values(has_text=False)
+                _ = session.exec(blank)
+
+        await in_session(self._engine, work)
 
     async def _is_excluded(self, owner_id: str, upload_id: str) -> bool:
         """The upload row's authoritative ``kb_excluded`` (False if it's gone)."""

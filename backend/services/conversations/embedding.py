@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import override
+
 from sqlalchemy import or_
 from sqlmodel import Session, col, select
 
@@ -10,9 +12,28 @@ from models.conversation import Conversation, Message
 from services.embeddings import embed_and_seal_rows
 
 from .core import StoreCore
+from .rows import EmbedJob
 
 
 class EmbeddingMixin(StoreCore):
+    @override
+    async def _embed_stored(self, job: EmbedJob) -> None:
+        """Give a stored turn its vectors. Best-effort: one left without them is found by
+        keyword, and :meth:`backfill_embeddings` lifts it at the next start."""
+        if self._embedder is None:
+            return
+        owner_id = await self.owner_of(job.conversation_id)
+        if owner_id is None:
+            return
+        _ = await embed_and_seal_rows(
+            engine=self._engine,
+            vault=self._vault,
+            embedder=self._embedder,
+            owner_id=owner_id,
+            model_cls=Message,
+            pending=job.texts,
+        )
+
     async def backfill_embeddings(self, owner_id: str, *, batch_size: int = 64) -> int:
         """Lift messages with *no* vector into the index — the startup backlog case
         (persisted before an embedding endpoint existed). The NULL-only slice of
