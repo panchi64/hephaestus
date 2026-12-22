@@ -30,6 +30,7 @@ import type {
   ContentPart,
 } from "../model";
 import { hasLayers as turnHasLayers } from "../blocks";
+import { passageName } from "../sources";
 import type { MessageEdit } from "../messageEdits";
 import { TURN_LOCK_HINT, useTurnLocked } from "../turnLock";
 import type { ViewItem } from "../viewport/viewItems";
@@ -445,7 +446,8 @@ function SourcesRow(props: { citations: Citation[] }): JSX.Element {
               c.url ? [c.title, c.url].filter(Boolean).join("\n") : c.title
             }
           >
-            [{i() + 1}] {c.url ? hostLabel(c.url) : (c.ref ?? c.title ?? "")}
+            [{i() + 1}]{" "}
+            {c.url ? hostLabel(c.url) : passageName(c.title, c.sourceId)}
           </Chip>
         )}
       </For>

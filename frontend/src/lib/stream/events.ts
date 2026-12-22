@@ -395,9 +395,9 @@ export interface ContextInjected extends Base {
 
 /** Repeat sightings fold by `key` and keep the highest `engagement`:
  *  `listed` < `read` (reached the model) < `cited`.
- *  `url` is null for a corpus passage (`source_id` + `ref`); `snippet` is unfenced and capped. */
-export interface CitationAdded extends Base {
-  type: "citation.added";
+ *  `url` is null for a corpus passage (`source_id` + `ref`); `snippet` is unfenced and capped.
+ *  The cold DTOs carry the same shape. */
+export interface CitationWire {
   url: string | null;
   title: string | null;
   key: string;
@@ -408,6 +408,9 @@ export interface CitationAdded extends Base {
   retrieved_at: string | null;
   source_id: string | null;
   ref: string | null;
+}
+export interface CitationAdded extends Base, CitationWire {
+  type: "citation.added";
 }
 export interface ApprovalRequired extends Base {
   type: "approval.required";

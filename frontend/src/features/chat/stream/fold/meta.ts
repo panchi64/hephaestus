@@ -5,14 +5,15 @@
  */
 
 import type { RunEvent } from "~/lib/stream";
+import { toCitation } from "../../data/citations";
 import {
   toVersionChipBlock,
   toViewSnapshotRef,
 } from "../../data/viewSnapshots";
 import { refreshSessions } from "../../data/sessions";
 import { revealTitle } from "../../data/titleReveals";
-import { ENGAGEMENT_ORDER, permissionLevel } from "../../model";
-import type { Citation } from "../../model";
+import { permissionLevel } from "../../model";
+import { foldSighting } from "../../sources";
 import { appendDelta, nextId, retractDelta } from "../patch";
 import type { FoldContext } from "./types";
 
@@ -166,29 +167,11 @@ export function foldMeta(ev: RunEvent, c: FoldContext): boolean {
     case "citation.added":
       patchById(assistantId, (m) => {
         const citations = m.citations ?? (m.citations = []);
-        // One source can arrive several times — listed by a search, then read by a
-        // fetch — and the backend says which sighting is the stronger claim. So this
-        // replaces rather than skips: keep the row's position (it is the display
-        // number) and take the higher rung's detail.
-        const next: Citation = {
-          url: ev.url,
-          title: ev.title ?? undefined,
-          key: ev.key,
-          kind: ev.kind,
-          engagement: ev.engagement,
-          snippet: ev.snippet ?? undefined,
-          published: ev.published ?? undefined,
-          retrievedAt: ev.retrieved_at ?? undefined,
-          sourceId: ev.source_id ?? undefined,
-          ref: ev.ref ?? undefined,
-        };
-        const at = citations.findIndex((x) => (x.key ?? x.url) === ev.key);
+        // A repeat sighting keeps its row's position, which is the display number.
+        const next = toCitation(ev);
+        const at = citations.findIndex((x) => x.key === next.key);
         if (at < 0) citations.push(next);
-        else if (
-          ENGAGEMENT_ORDER[ev.engagement] >
-          ENGAGEMENT_ORDER[citations[at].engagement ?? "listed"]
-        )
-          citations[at] = next;
+        else citations[at] = foldSighting(citations[at], next);
       });
       return true;
     default:

@@ -359,11 +359,11 @@ export interface Citation {
   /** Null for a corpus passage; read `kind` before rendering a link. */
   url: string | null;
   title?: string;
-  /** Repeat sightings fold by this. Absent only on the cold path. */
-  key?: string;
-  kind?: "web" | "corpus";
+  /** Repeat sightings fold by this. */
+  key: string;
+  kind: "web" | "corpus";
   /** `listed` < `read` (reached the model) < `cited`; the highest sighting wins. */
-  engagement?: "listed" | "read" | "cited";
+  engagement: "listed" | "read" | "cited";
   snippet?: string;
   /** Unparsed provider date, any format. */
   published?: string;
@@ -373,10 +373,11 @@ export interface Citation {
 }
 
 /** Mirrors `core/citations.ENGAGEMENT_ORDER`. */
-export const ENGAGEMENT_ORDER: Record<
-  NonNullable<Citation["engagement"]>,
-  number
-> = { listed: 0, read: 1, cited: 2 };
+export const ENGAGEMENT_ORDER: Record<Citation["engagement"], number> = {
+  listed: 0,
+  read: 1,
+  cited: 2,
+};
 
 export interface ChatMessage {
   id: string;

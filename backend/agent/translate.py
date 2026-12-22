@@ -28,7 +28,7 @@ from pydantic_ai import (
 )
 from pydantic_ai.messages import ERROR_OUTCOMES
 
-from core.citations import Citable
+from core.citations import surfaced
 from core.diagnostics import is_platform_failure, is_revision
 from core.envelopes import result_parts
 from core.serde import jsonable
@@ -60,19 +60,7 @@ from .emit import (
 )
 from .meta import LoopBreaker
 
-#: Kept short: the full passage is already in the adjacent tool result.
-SNIPPET_MAX_CHARS = 400
-
 PREPARING_STEP_CHARS = 256
-
-
-def _clip(text: str | None) -> str | None:
-    if text is None:
-        return None
-    folded = " ".join(text.split())
-    if len(folded) <= SNIPPET_MAX_CHARS:
-        return folded or None
-    return folded[: SNIPPET_MAX_CHARS - 1] + "…"
 
 
 def citations_from_tool_result(
@@ -82,24 +70,7 @@ def citations_from_tool_result(
 
     ``retrieved_at`` defaults to now, and ``at`` lets tests pin it.
     """
-    if not isinstance(content, Citable):
-        return []
-    stamp = at or datetime.now(UTC)
-    return [
-        CitationAdded(
-            key=c.key,
-            url=c.url,
-            title=c.title,
-            kind=c.kind,
-            engagement=c.engagement,
-            snippet=_clip(c.snippet),
-            published=c.published,
-            retrieved_at=c.retrieved_at or stamp,
-            source_id=c.source_id,
-            ref=c.ref,
-        )
-        for c in content.citations()
-    ]
+    return [CitationAdded.of(c) for c in surfaced(content, at=at or datetime.now(UTC))]
 
 
 def on_chassis_event(event: object, run: Run) -> bool:

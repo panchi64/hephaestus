@@ -7,6 +7,7 @@
 
 import type { ActionTone } from "~/ui";
 import type {
+  CitationWire,
   ContentPartWire,
   ContextWindow,
   MessageSource,
@@ -174,6 +175,8 @@ export interface MessageDTO {
    *  `content` flatten away; the only place a turn's reasoning arrives. A `tool` segment
    *  names its entry in `tools`. Empty elsewhere. */
   segments?: MessageSegmentDTO[] | null;
+  /** Assistant turns: its sources, already folded by `key`. Empty elsewhere. */
+  citations?: CitationWire[];
 }
 
 export type MessageSegmentDTO =

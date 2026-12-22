@@ -33,7 +33,10 @@ from pydantic_ai.models.function import (
     FunctionModel,
 )
 
+from core.untrusted import untrusted_fence
 from services.registry import ModelRegistry, ResolvedModel
+from services.search import SearchResult, SearchResults, SearchService
+from services.webfetch import BrowserFetcher, FetchedPage
 
 from ._helpers import client_app, collect_sse_events, register_stub_provider, stub_resolution
 from ._json import arr, json_body, obj, s
@@ -45,8 +48,21 @@ FIXTURE = (
 
 #: The events that build a turn's blocks *and* have a persisted counterpart. Injected
 #: context and reviews are live-only by design, so they are not part of the parity claim.
-_BLOCK_EVENTS = {"thinking.delta", "answer.delta", "tool.started", "tool.completed", "tool.failed"}
-_EVENT_KEYS = ("type", "text", "tool_call_id", "name", "args", "result", "error")
+_BLOCK_EVENTS = {
+    "thinking.delta",
+    "answer.delta",
+    "tool.started",
+    "tool.completed",
+    "tool.failed",
+    "citation.added",
+}
+_EVENT_KEYS = (
+    *("type", "text", "tool_call_id", "name", "args", "result", "error"),
+    *("key", "url", "title", "kind", "engagement", "snippet", "published", "retrieved_at"),
+    *("source_id", "ref"),
+)
+_PAGE = "https://a.test/doc"
+_AT = "<retrieved_at>"
 
 
 def _returns(messages: list[ModelMessage]) -> int:
@@ -72,8 +88,24 @@ async def _interleaved(
     elif done == 1:
         yield {0: DeltaThinkingPart(content="Once more.")}
         yield {1: DeltaToolCall(name="files_list_files", json_args="{}", tool_call_id="c2")}
+    elif done == 2:
+        yield {0: DeltaToolCall(name="web_search", json_args='{"query": "q"}', tool_call_id="c3")}
+    elif done == 3:
+        args = json.dumps({"url": _PAGE})
+        yield {0: DeltaToolCall(name="web_fetch", json_args=args, tool_call_id="c4")}
     else:
         yield "Done."
+
+
+async def _search(_self: SearchService, *_args: object, **_kwargs: object) -> SearchResults:
+    fenced = untrusted_fence("a sentence", "0" * 16, source=_PAGE)
+    hits = [SearchResult("A Doc", _PAGE, fenced, "May"), SearchResult("B", "https://b.test", "b")]
+    return SearchResults(instruction="", results=hits)
+
+
+async def _fetch(_self: BrowserFetcher, *_args: object, **_kwargs: object) -> FetchedPage:
+    title = untrusted_fence("A Doc", "0" * 16, source=_PAGE)
+    return FetchedPage(url=_PAGE, title=title, content="body")
 
 
 def _event(ev: dict[str, JsonValue], seq: int) -> dict[str, JsonValue]:
@@ -81,6 +113,8 @@ def _event(ev: dict[str, JsonValue], seq: int) -> dict[str, JsonValue]:
     # The clock's reading changes every run; what it said is not what parity is about.
     if "result" in out:
         out["result"] = "<result>"
+    if "retrieved_at" in out:
+        out["retrieved_at"] = _AT
     return {**out, "seq": seq}
 
 
@@ -96,6 +130,7 @@ def _message(msg: dict[str, JsonValue]) -> dict[str, JsonValue]:
         "tools": tools,
         "versions": msg["versions"],
         "segments": msg["segments"],
+        "citations": [{**obj(c), "retrieved_at": _AT} for c in arr(msg["citations"])],
     }
 
 
@@ -105,6 +140,8 @@ async def test_the_stream_and_the_reload_record_the_same_turn(monkeypatch: pytes
 
     register_stub_provider(monkeypatch)
     monkeypatch.setattr(ModelRegistry, "resolve_detailed", resolve_detailed)
+    monkeypatch.setattr(SearchService, "search", _search)
+    monkeypatch.setattr(BrowserFetcher, "fetch", _fetch)
 
     async with client_app() as (client, _app):
         started = json_body(await client.post("/chat", json={"prompt": "what time is it?"}))

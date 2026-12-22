@@ -72,8 +72,8 @@ class CorpusPassages:
 
         The snippet is unfenced, for the reason given in
         :func:`core.untrusted.unfence` — the markers are how the *model* is handed
-        external text, and a citation row is read by the operator. The translator caps
-        its length; a passage is not re-copied whole onto the stream.
+        external text, and a citation row is read by the operator.
+        :func:`core.citations.surfaced` caps its length.
 
         A passage with no ``ref`` is dropped rather than cited, the symmetric case to a
         search hit with no URL: the locator *is* a corpus citation's identity, and
