@@ -42,6 +42,15 @@ describe("what an open panel draws", () => {
       below: null,
     });
   });
+
+  test("a panel too short for two draws the one last worked in", () => {
+    const panel = open("diff", "agents");
+    const alone = (focused: SurfaceId | null) =>
+      visiblePanel(panel, ALL, { focused });
+    expect(alone("agents")).toEqual({ tab: "agents", below: null });
+    expect(alone("diff")).toEqual({ tab: "diff", below: null });
+    expect(alone(null)).toEqual({ tab: "diff", below: null });
+  });
 });
 
 describe("changing it", () => {

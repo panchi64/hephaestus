@@ -27,8 +27,9 @@ const WAKE_GRACE_READS = 5;
 export interface SubagentsApi {
   /** The last answer that came back for the thread on screen. */
   latest: () => Subagent[];
-  /** The newest run on the thread itself, live or ended, as of that answer. */
-  latestRunId: () => string | null;
+  /** The newest run on the thread itself, live or ended, as of that answer. Undefined
+   *  before the first one. */
+  latestRunId: () => string | null | undefined;
   refetch: () => void;
 }
 
@@ -102,7 +103,7 @@ export function createSubagentsState(
 
   return {
     latest,
-    latestRunId: () => held()?.latestRunId ?? null,
+    latestRunId: () => held()?.latestRunId,
     refetch,
   };
 }

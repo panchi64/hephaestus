@@ -574,7 +574,7 @@ The rule generalizes: **a card is a claim on attention.** Anything ambient — t
 
 **Only the operator changes the width.** One stored width, 480px to start and 420px at least, changed by dragging the edge and reset by double-clicking it. A window too narrow for both squeezes it, down to 320px, without changing the stored width. No view has a width of its own, so nothing moves when a tab is switched.
 
-**A second view only on request.** "Show below" in a tab's menu puts one view under another, with a named header and its own close. The panel never splits itself.
+**A second view only on request.** "Show below" in a tab's menu puts one view under another, with a named header and its own close. The panel never splits itself. When it is too short for two, it draws the one last worked in, the other's tab brings that one up, and the pin returns with the room.
 
 **A view that opens itself takes a closed panel, never an open one.** A plan to approve, the first View and a browser the agent started open the panel when it is shut. When it is open, the tab is marked and the view being read stays.
 
@@ -793,7 +793,7 @@ A coloured border alone is too quiet for the one moment the run cannot continue 
 
 **The echo.** An ask is visible from anywhere, not only where it was raised: the composer's plate is replaced by a strip ("N waiting · Jump ↑"), the thread's rail row takes an inset bar and a tag, and the launchpad's activity row says what is asked. Every echo takes **the ask's own tone**: amber for an approval, blue for a question, red for a decision (`ACTION_TONES` in `ActionFrame.tsx`; nothing parks on a decision yet, so the backend's `AwaitingKind` holds only the first two). The backend reports the kind (`awaiting_kind` on runs and conversations), so a thread that isn't open echoes the same tone as one that is.
 
-**A sub-agent's ask** (`AgentAskDock`) is the same dock with the agent's name in the band. It sits above the composer rather than in its place, since the main agent isn't the one waiting; it never takes focus; and the thread's own ask comes first. Several are offered one at a time (`Next · 1 of 2`), and the one shown holds its place when another arrives. It has no `Y`/`N` keys, which work from anywhere on the page: asks replace each other unprompted, and a press meant for one would settle the next. While the agent's own view is on screen the ask is drawn there instead.
+**A sub-agent's ask** (`AgentAskDock`) is the same dock with the agent's name in the band. It sits above the composer rather than in its place, since the main agent isn't the one waiting; it never takes focus; and the thread's own ask comes first. Several are offered one at a time (`Next · 1 of 2`), and the one shown holds its place when another arrives. It has no `Y`/`N` keys, which work from anywhere on the page: asks replace each other unprompted, and a press meant for one would settle the next. While the agent's own view is on screen the ask is drawn there instead. One that can't be read says so with `Try again`, and still offers Stop and Next.
 
 **The question card** — `ActionFrame tone="question"` around `ChoiceList` (`ui/components/ChoiceList.tsx`), and the shape of **any** multi-choice ask:
 

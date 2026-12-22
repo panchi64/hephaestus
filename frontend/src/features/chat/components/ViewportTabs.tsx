@@ -30,11 +30,7 @@ const CONTROLS = 80;
  * Where the labels don't fit, the unselected tabs keep their glyph and figure and name
  * themselves on hover; the strip never wraps or drops a tab.
  */
-export function ViewportTabs(props: {
-  viewport: ChatViewport;
-  /** Whether the panel is tall enough for a second view. */
-  roomBelow: boolean;
-}): JSX.Element {
+export function ViewportTabs(props: { viewport: ChatViewport }): JSX.Element {
   const vp = () => props.viewport;
   let strip: HTMLDivElement | undefined;
   const [width, setWidth] = createSignal(Infinity);
@@ -74,10 +70,10 @@ export function ViewportTabs(props: {
       label: "Show below",
       icon: "layers",
       disabled:
-        !props.roomBelow ||
+        !vp().roomForTwo() ||
         vp().visible()?.below?.surface === id ||
         vp().tabs().length < 2,
-      hint: props.roomBelow
+      hint: vp().roomForTwo()
         ? "There is no other view to show above it."
         : "The panel is too short for two views.",
       onSelect: () => vp().showBelow(id),

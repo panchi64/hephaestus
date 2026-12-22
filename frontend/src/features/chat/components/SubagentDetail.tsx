@@ -84,13 +84,9 @@ export function SubagentDetail(props: {
     await allowDomain(agent().conversationId, host);
   };
 
-  const send = async (text: string): Promise<boolean> => {
+  const send = (text: string): Promise<boolean> => {
     setSection("transcript");
-    const accepted = stream.send(text, []);
-    // A message starts a finished agent again, and the roster stops asking once none is
-    // live.
-    setTimeout(() => props.onChanged(), 500);
-    return accepted;
+    return stream.send(text, []);
   };
 
   return (
@@ -229,7 +225,7 @@ export function SubagentDetail(props: {
         <Show when={props.onScreen && asksOperator(agent())}>
           <AgentAsk
             agent={agent()}
-            stream={stream}
+            transcript={transcript}
             onSettled={() => props.onChanged()}
           />
         </Show>

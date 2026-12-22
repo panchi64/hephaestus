@@ -2,8 +2,8 @@
  * What the side panel shows, as a value: one selected tab, and optionally a second view
  * pinned below it. Pure, so the rules are testable without a DOM.
  *
- * Only the operator adds the second view. Nothing here depends on the panel's size, so
- * opening a view never rearranges or resizes what is already on screen.
+ * Only the operator adds the second view, and opening a view never rearranges or resizes
+ * what is already on screen.
  */
 
 import type { SurfaceId } from "./surfaces";
@@ -31,6 +31,9 @@ export const CLOSED_PANEL: PanelState = { open: false, tab: null, below: null };
 
 const DEFAULT_RATIO = 0.4;
 
+/** The shortest panel body worth sharing between two views, in px. */
+export const ROOM_FOR_TWO = 440;
+
 export const clampRatio = (ratio: number): number =>
   Math.min(0.8, Math.max(0.2, ratio));
 
@@ -38,10 +41,13 @@ export const clampRatio = (ratio: number): number =>
  * What an open panel draws, given the views that have something to show in tab order, or
  * null when it is shut or none has. A stored view that is empty right now is skipped
  * rather than forgotten, so it comes back when it has something again.
+ *
+ * Without room for two (`alone`), the one last worked in is drawn alone and the pin is kept.
  */
 export function visiblePanel(
   panel: PanelState,
   available: readonly SurfaceId[],
+  alone?: { focused: SurfaceId | null },
 ): VisiblePanel | null {
   if (!panel.open) return null;
   const below =
@@ -50,6 +56,11 @@ export function visiblePanel(
   const tab = stored
     ? panel.tab
     : available.find((id) => id !== below?.surface);
+  if (alone && tab && below)
+    return {
+      tab: alone.focused === below.surface ? below.surface : tab,
+      below: null,
+    };
   if (tab) return { tab, below: below?.surface === tab ? null : below };
   return below ? { tab: below.surface, below: null } : null;
 }

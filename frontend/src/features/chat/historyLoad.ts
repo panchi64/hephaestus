@@ -81,14 +81,15 @@ export function createHistoryLoad(
  *  the newest run, skipping runs this room drove. Call inside a reactive root. */
 export function watchWokenRuns(w: {
   currentId: Accessor<string | null>;
-  latestRunId: Accessor<string | null>;
+  /** Undefined until read; null for a thread with no run the backend still knows of. */
+  latestRunId: Accessor<string | null | undefined>;
   /** The run this room is streaming. */
   liveRunId: Accessor<string | null>;
   idle: Accessor<boolean>;
   catchUp: () => void;
 }): void {
   let driven: string | null = null;
-  let seen: { thread: string | null; runId: string } | null = null;
+  let seen: { thread: string | null; runId: string | null } | null = null;
   createEffect(w.liveRunId, (runId) => {
     if (runId) driven = runId;
   });
@@ -99,12 +100,12 @@ export function watchWokenRuns(w: {
       idle: w.idle(),
     }),
     ({ thread, runId, idle }) => {
-      if (!runId) return;
-      // The first run named for a thread is the one its history was just read with.
+      if (runId === undefined) return;
+      // The first answer for a thread, a run or none, is what its history was read with.
       if (seen?.thread !== thread) seen = { thread, runId };
       if (runId === seen.runId || !idle) return;
       seen = { thread, runId };
-      if (runId !== driven) w.catchUp();
+      if (runId !== null && runId !== driven) w.catchUp();
     },
   );
 }

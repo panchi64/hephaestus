@@ -4,7 +4,7 @@ import { api } from "~/lib/api";
 import { agent } from "./__fixtures__/subagent";
 import type { Subagent } from "./data";
 import { createChatStream } from "./stream/chatStream";
-import { watchEndings } from "./subagentTranscript";
+import { useSubagentTranscript, watchEndings } from "./subagentTranscript";
 
 test("a message to an agent names no model, level or agent, so it keeps its own", async () => {
   // Refused, so nothing goes on to open a stream.
@@ -31,6 +31,63 @@ test("a message to an agent names no model, level or agent, so it keeps its own"
   ])
     expect(sent).not.toHaveProperty(own);
   post.mockRestore();
+  dispose();
+});
+
+test("the caller hears of a message once it is accepted, not when it is sent", async () => {
+  const get = spyOn(api, "get").mockResolvedValue({ items: [] });
+  let accept: (created: unknown) => void = () => {};
+  const post = spyOn(api, "post").mockReturnValue(
+    new Promise((resolve) => {
+      accept = resolve;
+    }),
+  );
+  let heard = 0;
+  const { stream, dispose } = createRoot((end) => ({
+    stream: createChatStream(
+      () => undefined,
+      () => "c-a",
+      { onSendAccepted: () => heard++ },
+    ),
+    dispose: end,
+  }));
+  flush();
+  const sent = stream.send("Which file?", []);
+  await Bun.sleep(0);
+  expect(heard).toBe(0);
+  accept({ conversation_id: "c-a", queued_message_id: "q1", run_id: null });
+  expect(await sent).toBe(true);
+  expect(heard).toBe(1);
+  post.mockRestore();
+  get.mockRestore();
+  dispose();
+});
+
+test("a thread that could not be read is read again on request", async () => {
+  let reads = 0;
+  const get = spyOn(api, "get").mockImplementation((path: string) => {
+    if (path === "/conversations/c-a") reads++;
+    return Promise.reject(new Error("offline"));
+  });
+  const { transcript, dispose } = createRoot((end) => ({
+    transcript: useSubagentTranscript(() =>
+      agent("a", { conversationId: "c-a" }),
+    ),
+    dispose: end,
+  }));
+  flush();
+  await Bun.sleep(5);
+  expect(transcript.failed()).toBe(true);
+  const before = reads;
+
+  transcript.retry();
+  flush();
+  expect(transcript.failed()).toBe(false);
+  expect(transcript.loading()).toBe(true);
+  await Bun.sleep(5);
+  expect(reads).toBe(before + 1);
+  expect(transcript.failed()).toBe(true);
+  get.mockRestore();
   dispose();
 });
 

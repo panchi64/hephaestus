@@ -1,4 +1,9 @@
-import { createEffect, createMemo, type Accessor } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  type Accessor,
+} from "solid-js";
 import { isLive, useChatSessionSettled, type Subagent } from "./data";
 import type { ChatMessage } from "./model";
 import { createChatStream } from "./stream/chatStream";
@@ -7,6 +12,8 @@ export interface SubagentTranscript {
   /** The transcript, or undefined until the first read lands. */
   messages: Accessor<ChatMessage[] | undefined>;
   failed: Accessor<boolean>;
+  /** Read it again after a failure: nothing else does while the agent sits waiting. */
+  retry: () => void;
   loading: Accessor<boolean>;
   /** The agent's own thread: what it asks, what is queued for it, and sending to it. */
   stream: ReturnType<typeof createChatStream>;
@@ -48,16 +55,28 @@ export function useSubagentTranscript(
   // one of these changes.
   const id = createMemo(() => subagent().conversationId);
   const turn = createMemo(() => `${subagent().status}:${subagent().runId}`);
-  const session = useChatSessionSettled(id, turn);
+  const [retries, setRetries] = createSignal(0);
+  const session = useChatSessionSettled(id, () => `${turn()}:${retries()}`);
+  // A read's failure stands until a later one succeeds, so a retry in flight hides it.
+  const [retrying, setRetrying] = createSignal(false);
+  createEffect(session.landed, () => void setRetrying(false));
+  const failed = (): boolean => session.failed() && !retrying();
   const stream = createChatStream(() => session.value()?.messages, id, {
     activeRun: () => session.value()?.activeRun,
+    // A message starts a finished agent again, and the roster is not polled while none
+    // is live.
+    onSendAccepted: () => onChanged?.(),
     onTurnComplete: () => onChanged?.(),
   });
   watchEndings(subagent, () => void stream.catchUp());
   return {
     messages: () => (session.value() ? stream.messages : undefined),
-    failed: session.failed,
-    loading: () => session.value() === undefined && !session.failed(),
+    failed,
+    retry: () => {
+      setRetrying(true);
+      setRetries((n) => n + 1);
+    },
+    loading: () => session.value() === undefined && !failed(),
     stream,
   };
 }

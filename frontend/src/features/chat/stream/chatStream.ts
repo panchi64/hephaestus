@@ -61,6 +61,8 @@ import { deliveryDue } from "../inbox";
 export interface ChatStreamOptions {
   /** Fired once when a brand-new conversation receives its backend id. */
   onConversationStarted?: (id: string) => void;
+  /** Fired once the backend took a send, as a turn or into the queue. */
+  onSendAccepted?: () => void;
   /** Fired when a turn finishes, done or errored. */
   onTurnComplete?: () => void;
   /** Per-instance model override instead of the global picker (compare panes). */
@@ -375,6 +377,7 @@ export function createChatStream(
       return false;
     }
     bindConversation(created.conversation_id);
+    options.onSendAccepted?.();
     if (agent !== undefined) options.onAgentSent?.(agent);
     if ("queued_message_id" in created) {
       // The conversation was busy, so the backend queued this send.

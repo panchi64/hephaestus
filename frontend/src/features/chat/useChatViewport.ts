@@ -23,6 +23,7 @@ import { collectCommands } from "./viewport/commandItems";
 import {
   pinBelow,
   resizeBelow,
+  ROOM_FOR_TWO,
   selectTab,
   unpin,
   visiblePanel,
@@ -123,6 +124,10 @@ export interface ChatViewport extends ViewportData, ViewControls {
   showBelow: (id: SurfaceId) => void;
   closeBelow: () => void;
   resizeBelow: (ratio: number) => void;
+  /** Whether the panel is tall enough for a second view. */
+  roomForTwo: Accessor<boolean>;
+  /** The height the views share, as the panel measures it. */
+  setBodyHeight: (px: number) => void;
   /** The view the operator is working in; view-scoped key bindings gate on it. */
   focusedSurface: Accessor<SurfaceId | null>;
   setFocusedSurface: (id: SurfaceId) => void;
@@ -182,7 +187,16 @@ export function useChatViewport(
     equals: (a, b) => a.length === b.length && a.every((id, i) => id === b[i]),
   });
 
-  const visible = createMemo(() => visiblePanel(state().panel, tabs()));
+  // Room is assumed until the panel is first measured.
+  const [bodyHeight, setBodyHeight] = createSignal(Infinity);
+  const roomForTwo = createMemo(() => bodyHeight() >= ROOM_FOR_TWO);
+  const visible = createMemo(() =>
+    visiblePanel(
+      state().panel,
+      tabs(),
+      roomForTwo() ? undefined : { focused: state().focused },
+    ),
+  );
   const shown = () => visible() !== null;
   const isOpen = (id: SurfaceId): boolean =>
     visible()?.tab === id || visible()?.below?.surface === id;
@@ -378,6 +392,8 @@ export function useChatViewport(
       ),
     closeBelow: () => setPanel(unpin(state().panel)),
     resizeBelow: (ratio) => setPanel(resizeBelow(state().panel, ratio)),
+    roomForTwo,
+    setBodyHeight: (px) => void setBodyHeight(px),
     focusedSurface,
     setFocusedSurface: (id) => {
       if (state().focused !== id) patch({ focused: id });

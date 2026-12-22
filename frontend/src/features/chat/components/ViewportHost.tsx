@@ -8,9 +8,6 @@ import type { SurfaceId } from "../viewport/surfaces";
 import { PaneFrame } from "./PaneFrame";
 import { surfacePanelId, ViewportTabs } from "./ViewportTabs";
 
-/** The shortest panel body worth sharing between two views. */
-const ROOM_FOR_TWO = 440;
-
 /**
  * The side panel's contents: the tabs, the selected view, and the one pinned below it.
  *
@@ -22,20 +19,17 @@ const ROOM_FOR_TWO = 440;
 export function ViewportHost(props: { viewport: ChatViewport }): JSX.Element {
   const vp = () => props.viewport;
   let body: HTMLDivElement | undefined;
-  const [height, setHeight] = createSignal(0);
   onSettled(() => {
     if (!body) return;
     const observer = new ResizeObserver(([entry]) =>
-      setHeight(entry.contentRect.height),
+      vp().setBodyHeight(entry.contentRect.height),
     );
     observer.observe(body);
     return () => observer.disconnect();
   });
-  const roomBelow = () => height() >= ROOM_FOR_TWO;
 
   const tab = () => vp().visible()?.tab;
-  // A panel that has become too short shows the selected view alone and keeps the pin.
-  const below = () => (roomBelow() ? (vp().visible()?.below ?? null) : null);
+  const below = () => vp().visible()?.below ?? null;
 
   const mounted = createMemo<{ thread: string | null; ids: SurfaceId[] }>(
     (prev) => {
@@ -61,7 +55,7 @@ export function ViewportHost(props: { viewport: ChatViewport }): JSX.Element {
 
   return (
     <div class="flex h-full min-h-0 flex-col">
-      <ViewportTabs viewport={props.viewport} roomBelow={roomBelow()} />
+      <ViewportTabs viewport={props.viewport} />
       <div ref={body} class="relative min-h-0 flex-1">
         <For each={mounted().ids}>
           {(id) => {

@@ -1,6 +1,13 @@
 import { createMemo, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { ActionFrame, LoadingText, toast } from "~/ui";
+import {
+  ActionButtons,
+  ActionFrame,
+  LoadingText,
+  Text,
+  toast,
+  type ActionButtonSpec,
+} from "~/ui";
 import { createAskPicker } from "../askPicker";
 import {
   refreshSessions,
@@ -9,11 +16,11 @@ import {
   type Subagent,
 } from "../data";
 import { agentState } from "../subagentRoster";
-import { useSubagentTranscript } from "../subagentTranscript";
-import type { createChatStream } from "../stream/chatStream";
+import {
+  useSubagentTranscript,
+  type SubagentTranscript,
+} from "../subagentTranscript";
 import { ParkDock } from "./ParkDock";
-
-type Stream = ReturnType<typeof createChatStream>;
 
 /**
  * What the thread's sub-agents need from the operator, over the composer: nobody is in
@@ -64,9 +71,9 @@ export function AgentAskDock(props: {
 function StreamedAsk(props: {
   agent: Subagent;
   onSettled: () => void;
-  next?: { label: string; onClick: () => void };
+  next?: ActionButtonSpec;
 }): JSX.Element {
-  const { stream } = useSubagentTranscript(
+  const transcript = useSubagentTranscript(
     () => props.agent,
     () => props.onSettled(),
   );
@@ -74,7 +81,7 @@ function StreamedAsk(props: {
     <div class="mb-2">
       <AgentAsk
         agent={props.agent}
-        stream={stream}
+        transcript={transcript}
         onSettled={() => props.onSettled()}
         next={props.next}
       />
@@ -85,19 +92,20 @@ function StreamedAsk(props: {
 /** One sub-agent's ask, answered through its own stream. */
 export function AgentAsk(props: {
   agent: Subagent;
-  stream: Stream;
+  transcript: SubagentTranscript;
   onSettled: () => void;
-  next?: { label: string; onClick: () => void };
+  next?: ActionButtonSpec;
 }): JSX.Element {
+  const stream = () => props.transcript.stream;
   const stop = async (): Promise<void> => {
     if (!(await stopSubagent(props.agent.conversationId)))
       toast.error("That agent could not be stopped.");
     settled();
   };
   const settle = async (
-    ...answer: Parameters<Stream["resolvePark"]>
+    ...answer: Parameters<SubagentTranscript["stream"]["resolvePark"]>
   ): Promise<void> => {
-    await props.stream.resolvePark(...answer);
+    await stream().resolvePark(...answer);
     settled();
   };
   const settled = (): void => {
@@ -107,7 +115,7 @@ export function AgentAsk(props: {
   };
   return (
     <Show
-      when={props.stream.park()}
+      when={stream().park()}
       fallback={
         <ActionFrame
           tone={
@@ -116,7 +124,32 @@ export function AgentAsk(props: {
           title={subagentName(props.agent)}
         >
           <div class="px-3 py-3">
-            <LoadingText label="Reading what it is asking for" />
+            <Show
+              when={props.transcript.failed()}
+              fallback={<LoadingText label="Reading what it is asking for" />}
+            >
+              <Text variant="body" tone="alert">
+                What it is asking for could not be read.
+              </Text>
+            </Show>
+          </div>
+          {/* Offered unread too, or one bad read would hold back every other ask. */}
+          <div class="flex justify-end border-t border-line">
+            <ActionButtons
+              buttons={[
+                { label: "Stop agent", onClick: () => void stop() },
+                ...(props.next ? [props.next] : []),
+                ...(props.transcript.failed()
+                  ? [
+                      {
+                        label: "Try again",
+                        primary: true,
+                        onClick: () => props.transcript.retry(),
+                      },
+                    ]
+                  : []),
+              ]}
+            />
           </div>
         </ActionFrame>
       }
@@ -125,8 +158,8 @@ export function AgentAsk(props: {
         <ParkDock
           park={park()}
           who={subagentName(props.agent)}
-          draft={props.stream.parkDraft()}
-          onDraft={props.stream.patchParkDraft}
+          draft={stream().parkDraft()}
+          onDraft={stream().patchParkDraft}
           onStop={() => void stop()}
           onSubmit={(settlement) => settle(park().messageId, settlement)}
           next={props.next}

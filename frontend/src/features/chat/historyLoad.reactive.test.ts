@@ -6,7 +6,9 @@ import { watchWokenRuns } from "./historyLoad";
 function watched() {
   let reads = 0;
   const [thread, setThread] = createSignal<string | null>("c1");
-  const [latest, setLatest] = createSignal<string | null>(null);
+  const [latest, setLatest] = createSignal<string | null | undefined>(
+    undefined,
+  );
   const [live, setLive] = createSignal<string | null>(null);
   const [idle, setIdle] = createSignal(true);
   const dispose = createRoot((end) => {
@@ -39,6 +41,20 @@ test("a run this room never streamed is read once, even one that has ended", () 
   flush();
   expect(w.reads()).toBe(1);
   w.setLatest("r2");
+  flush();
+  expect(w.reads()).toBe(1);
+  w.dispose();
+});
+
+test("the first run on a thread that had none is read", () => {
+  const w = watched();
+  w.setLatest(null);
+  flush();
+  expect(w.reads()).toBe(0);
+  w.setLatest("r1");
+  flush();
+  expect(w.reads()).toBe(1);
+  w.setLatest(null);
   flush();
   expect(w.reads()).toBe(1);
   w.dispose();
