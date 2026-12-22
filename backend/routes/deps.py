@@ -291,7 +291,7 @@ def prompt_context_providers(request: Source) -> tuple[PromptContextProvider, ..
     return app_state(request).prompt_context_providers
 
 
-CONVERSATION_BUSY_DETAIL = "A response is already in progress in this conversation"
+CONVERSATION_BUSY_DETAIL = "A response is already in progress in this thread."
 
 
 #: How long a request that changes a thread waits for the stored parks to be put back.
@@ -694,9 +694,7 @@ def require_operator(request: Request) -> None:
         request.headers.get("authorization"), request.cookies.get(SESSION_COOKIE)
     )
     if not auth_manager(request).verify(presented):
-        raise PermissionDeniedError(
-            "only the operator can answer this call; an API token cannot approve it"
-        )
+        raise PermissionDeniedError("Only you can answer this call. An API token can't approve it.")
 
 
 def workspace_db_intact(request: Request) -> bool:

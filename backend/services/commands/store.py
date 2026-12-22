@@ -21,7 +21,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
 from core.db import in_session
-from core.exceptions import CommandValidationError, NotFoundError
+from core.exceptions import CommandValidationError, gone
 from core.vault import Vault
 from models.command import Command
 
@@ -82,7 +82,7 @@ class CommandStore:
         def work(session: Session) -> CommandView:
             if _find_by_name(session, owner_id, fields["name"]) is not None:
                 raise CommandValidationError(
-                    "name", f"a command named /{fields['name']} already exists"
+                    "name", f"There's already a command named /{fields['name']}."
                 )
             command = Command(
                 owner_id=owner_id,
@@ -137,7 +137,7 @@ class CommandStore:
             if clean_name is not None and clean_name != command.name:
                 if _find_by_name(session, owner_id, clean_name) is not None:
                     raise CommandValidationError(
-                        "name", f"a command named /{clean_name} already exists"
+                        "name", f"There's already a command named /{clean_name}."
                     )
                 command.name = clean_name
             if clean_title is not None:
@@ -269,7 +269,7 @@ def _spec(view: CommandView) -> CommandSpec:
 def _require(session: Session, owner_id: str, command_id: str) -> Command:
     command = session.get(Command, command_id)
     if command is None or command.owner_id != owner_id:
-        raise NotFoundError("command not found")
+        raise gone("command")
     return command
 
 

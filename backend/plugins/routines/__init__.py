@@ -162,7 +162,7 @@ MANIFEST = FeatureManifest(
         title="Routines",
         description=(
             "Runs prompts on a schedule (once, interval, cron or webhook), each in a new "
-            + "chat, and fires reminders."
+            + "thread, and fires reminders."
         ),
     ),
     composes_turns=True,

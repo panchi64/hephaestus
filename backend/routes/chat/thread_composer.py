@@ -103,7 +103,7 @@ class ThreadComposer:
         """The agent and compaction context a parked turn of ``kind`` resumes with."""
         conversation_id = facts.conversation_id
         if conversation_id is None:
-            raise RecomposeError("this run had no conversation to resume in")
+            raise RecomposeError("this run had no thread to resume in")
         owner_id = facts.run.owner_id
         binding = await self.conversations.binding(conversation_id)
         try:

@@ -117,7 +117,7 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
             summary = await conversations.get_summary(run.conversation_id, OPERATOR_ID)
             # Notices show in the bell and on the lock screen while the Private area is shut.
             private = summary is not None and summary.private
-            title = summary.title if summary is not None and summary.title else "this conversation"
+            title = summary.title if summary is not None and summary.title else "this thread"
             where = "a private thread" if private else f'"{title}"'
             agent = agent_display_name(summary.agent_name if summary is not None else None)
             if run.status is RunStatus.error:

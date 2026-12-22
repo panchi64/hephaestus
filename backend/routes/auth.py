@@ -70,7 +70,7 @@ async def _open_workspace(request: Request) -> None:
     except WorkspaceOpenError as exc:
         deps.vault(request).lock()
         raise HTTPException(
-            status_code=503, detail=f"the workspace could not be opened: {exc}"
+            status_code=503, detail=f"The workspace couldn't be opened. {exc}"
         ) from None
 
 
@@ -93,9 +93,9 @@ async def setup(body: PasswordBody, request: Request, response: Response) -> Tok
     """First run only: choose the operator password (which derives the key)."""
     vault = deps.vault(request)
     if vault.is_initialized:
-        raise HTTPException(status_code=409, detail="already set up")
+        raise HTTPException(status_code=409, detail="Hephaestus is already set up.")
     if len(body.password) < _MIN_PASSWORD_LEN:
-        raise HTTPException(status_code=422, detail="password must be at least 8 characters")
+        raise HTTPException(status_code=422, detail="The password must be at least 8 characters.")
     await vault.setup(body.password)
     await _open_workspace(request)
     # The workspace this just created lives in *this* database, so the keyfile and the
@@ -120,11 +120,17 @@ async def reset(request: Request) -> ResetSummaryOut:
     """
     vault = deps.vault(request)
     if not vault.is_initialized:
-        raise HTTPException(status_code=409, detail="nothing to reset — not set up")
+        raise HTTPException(
+            status_code=409, detail="Hephaestus isn't set up yet, so there's nothing to reset."
+        )
     if vault.is_unlocked:
-        raise HTTPException(status_code=409, detail="the workspace is unlocked")
+        raise HTTPException(
+            status_code=409, detail="The workspace is unlocked, so it can't be reset."
+        )
     if deps.workspace_db_intact(request):
-        raise HTTPException(status_code=409, detail="the workspace database is intact")
+        raise HTTPException(
+            status_code=409, detail="The workspace database is intact, so it can't be reset."
+        )
     summary = await asyncio.to_thread(reset_workspace, deps.settings(request).data_dir)
     return ResetSummaryOut(
         removed=summary.removed,
@@ -137,7 +143,7 @@ async def reset(request: Request) -> ResetSummaryOut:
 async def login(body: PasswordBody, request: Request, response: Response) -> TokenResponse:
     vault = deps.vault(request)
     if not vault.is_initialized:
-        raise HTTPException(status_code=409, detail="not set up yet")
+        raise HTTPException(status_code=409, detail="Hephaestus isn't set up yet.")
     # Password guessing is rate-bound per caller (`AUTH-1`), through the same limiter the
     # gate throttles API-token guesses with — one attack, one throttle.
     limiter = auth_attempt_limiter(deps.app_state(request))
@@ -151,7 +157,7 @@ async def login(body: PasswordBody, request: Request, response: Response) -> Tok
             headers={"Retry-After": str(max(1, int(exc.retry_after_s)))},
         ) from None
     if not await vault.unlock(body.password):
-        raise HTTPException(status_code=401, detail="invalid password")
+        raise HTTPException(status_code=401, detail="That password is wrong.")
     await _open_workspace(request)
     return _issue_session(request, response)
 

@@ -27,7 +27,7 @@ from datetime import datetime
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from core.exceptions import NotFoundError
+from core.exceptions import NotFoundError, gone
 from routes import deps
 from routes.camel import CamelModel
 from routes.deps import OPERATOR_ID
@@ -246,7 +246,7 @@ async def list_accounts(request: Request) -> list[AccountOut]:
 @router.post("/accounts", status_code=201, response_model=AccountOut)
 async def create_account(body: AccountCreate, request: Request) -> AccountOut:
     if not body.address.strip():
-        raise HTTPException(status_code=422, detail="an account needs an address")
+        raise HTTPException(status_code=422, detail="Enter the account's email address.")
     try:
         view = await deps.service(request, MailService).create_account(
             OPERATOR_ID,
@@ -273,7 +273,7 @@ async def update_account(account_id: str, body: AccountUpdate, request: Request)
             enabled=body.enabled,
         )
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="account not found") from None
+        raise gone("mail account") from None
     except MailError as exc:
         raise _fail(exc) from exc
     return _account_out(view)
@@ -284,7 +284,7 @@ async def delete_account(account_id: str, request: Request) -> None:
     try:
         await deps.service(request, MailService).delete_account(OPERATOR_ID, account_id)
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="account not found") from None
+        raise gone("mail account") from None
 
 
 @router.post("/accounts/{account_id}/probe", response_model=AccountOut)
@@ -294,7 +294,7 @@ async def probe_account(account_id: str, request: Request) -> AccountOut:
     try:
         view = await deps.service(request, MailService).probe_account(OPERATOR_ID, account_id)
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="account not found") from None
+        raise gone("mail account") from None
     return _account_out(view)
 
 
@@ -303,7 +303,7 @@ async def list_folders(account_id: str, request: Request) -> list[FolderOut]:
     try:
         folders = await deps.service(request, MailService).list_folders(OPERATOR_ID, account_id)
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="account not found") from None
+        raise gone("mail account") from None
     except MailError as exc:
         raise _fail(exc) from exc
     return [_folder_out(account_id, folder) for folder in folders]
@@ -335,7 +335,7 @@ async def list_messages(
             refresh=refresh,
         )
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="account not found") from None
+        raise gone("mail account") from None
     except MailError as exc:
         raise _fail(exc) from exc
     return [_message_out(v) for v in views]
@@ -346,7 +346,7 @@ async def read_message(message_id: str, request: Request) -> MessageOut:
     try:
         detail = await deps.service(request, MailService).read_message(OPERATOR_ID, message_id)
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="message not found") from None
+        raise gone("message") from None
     except MailError as exc:
         raise _fail(exc) from exc
     return _message_out(detail.message, detail)
@@ -361,7 +361,7 @@ async def update_message(message_id: str, body: MessageUpdate, request: Request)
             OPERATOR_ID, message_id, seen=body.read, flagged=body.flagged
         )
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="message not found") from None
+        raise gone("message") from None
     except MailError as exc:
         raise _fail(exc) from exc
 
@@ -371,7 +371,7 @@ async def delete_message(message_id: str, request: Request) -> None:
     try:
         await deps.service(request, MailService).delete_message(OPERATOR_ID, message_id)
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="message not found") from None
+        raise gone("message") from None
     except MailError as exc:
         raise _fail(exc) from exc
 
@@ -389,7 +389,7 @@ async def reply_suggestions(
             OPERATOR_ID, message_id, count=max(1, min(count, 5))
         )
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="message not found") from None
+        raise gone("message") from None
     except MailError as exc:
         raise _fail(exc) from exc
     return [_suggestion_out(d) for d in drafts]
@@ -401,7 +401,7 @@ async def reply_suggestions(
 @router.post("/send", response_model=SendResult)
 async def send_message(body: SendRequest, request: Request) -> SendResult:
     if not body.to:
-        raise HTTPException(status_code=422, detail="a message needs at least one recipient")
+        raise HTTPException(status_code=422, detail="Add at least one recipient.")
     try:
         sent_id = await deps.service(request, MailService).send(
             OPERATOR_ID,
@@ -413,7 +413,7 @@ async def send_message(body: SendRequest, request: Request) -> SendResult:
             bcc=body.bcc,
         )
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="account not found") from None
+        raise gone("mail account") from None
     except MailError as exc:
         raise _fail(exc) from exc
     return SendResult(message_id=sent_id)
@@ -426,7 +426,7 @@ async def reply_to_message(message_id: str, body: ReplyRequest, request: Request
             OPERATOR_ID, message_id, body.body, reply_all=body.reply_all
         )
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="message not found") from None
+        raise gone("message") from None
     except MailError as exc:
         raise _fail(exc) from exc
     return SendResult(message_id=sent_id)
@@ -449,7 +449,7 @@ async def set_style_profile(body: StyleProfileUpdate, request: Request) -> Style
     )
     out = _profile_out(stored)
     if out is None:
-        raise HTTPException(status_code=422, detail="a style profile must not be empty")
+        raise HTTPException(status_code=422, detail="Write the style profile first.")
     return out
 
 
@@ -461,7 +461,7 @@ async def learn_style(account_id: str, request: Request) -> StyleProfileOut | No
     try:
         _ = await service.learn_style(OPERATOR_ID, account_id)
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="account not found") from None
+        raise gone("mail account") from None
     except MailError as exc:
         raise _fail(exc) from exc
     return _profile_out(await service.profiles.get(OPERATOR_ID))

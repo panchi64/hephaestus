@@ -93,12 +93,12 @@ class AnthropicNativeProvider(Provider):
         try:
             payload = await self._list_models(base_url, api_key, client=client)
         except (httpx2.HTTPError, ValueError) as exc:
-            raise DegradedCapabilityError(
-                f"could not list models from {base_url!r}: {exc}"
-            ) from exc
+            raise DegradedCapabilityError(f"Couldn't list models from {base_url!r}. {exc}") from exc
         data = payload.get("data") if isinstance(payload, dict) else None
         if not isinstance(data, list):
-            raise DegradedCapabilityError(f"{base_url!r} returned an unrecognized models payload")
+            raise DegradedCapabilityError(
+                f"{base_url!r} returned a model list Hephaestus can't read."
+            )
         ids: list[str] = []
         for row in data:
             if isinstance(row, dict):

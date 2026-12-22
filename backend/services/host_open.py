@@ -122,7 +122,7 @@ def resolve_within(roots: Sequence[Path], path: str) -> Path:
     """
     wanted = path.strip()
     if not wanted:
-        raise InvalidInputError("no path was given to open")
+        raise InvalidInputError("No path was given to open.")
     contained_anywhere = False
     for root in roots:
         rel = _relative(root, wanted)
@@ -133,19 +133,19 @@ def resolve_within(roots: Sequence[Path], path: str) -> Path:
             info = stat_within(root, rel)
         except LinkRefused as exc:
             raise PermissionDeniedError(
-                f"{wanted} goes through a link, so it isn't opened"
+                f"{wanted} goes through a link, so it isn't opened."
             ) from exc
         except OSError:
             continue
         if S_ISLNK(info.st_mode):
-            raise PermissionDeniedError(f"{wanted} is a link, so it isn't opened")
+            raise PermissionDeniedError(f"{wanted} is a link, so it isn't opened.")
         target = root / rel
         ensure_openable(target)
         return target
     if contained_anywhere:
-        raise NotFoundError(f"nothing is at that path any more: {wanted}")
+        raise NotFoundError(f"There's nothing at {wanted} any more.")
     raise PermissionDeniedError(
-        f"{wanted} isn't inside any of your projects, so it can't be opened from here"
+        f"{wanted} isn't inside any of your projects, so it can't be opened from here."
     )
 
 
@@ -183,7 +183,7 @@ async def open_path(target: Path) -> None:
             stderr=asyncio.subprocess.DEVNULL,
         )
     except OSError as exc:
-        raise RuntimeError(f"could not open {target.name}: {exc}") from exc
+        raise RuntimeError(f"Couldn't open {target.name}. {exc}") from exc
     try:
         code = await asyncio.wait_for(proc.wait(), timeout=_LAUNCH_TIMEOUT_S)
     except TimeoutError:

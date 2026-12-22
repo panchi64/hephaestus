@@ -8,10 +8,10 @@ the tool, not this surface; this is configuration only.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
-from core.exceptions import NotFoundError
+from core.exceptions import NotFoundError, gone
 from models.search import SearchProvider
 from routes import deps
 from routes.deps import OPERATOR_ID
@@ -84,7 +84,7 @@ async def get_provider(provider_id: str, request: Request) -> ProviderView:
     try:
         provider = await deps.search(request).get_provider(OPERATOR_ID, provider_id)
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="search provider not found") from None
+        raise gone("search provider") from None
     return _view(provider)
 
 
@@ -94,7 +94,7 @@ async def update_provider(provider_id: str, body: ProviderUpdate, request: Reque
     try:
         provider = await deps.search(request).update_provider(OPERATOR_ID, provider_id, **changes)
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="search provider not found") from None
+        raise gone("search provider") from None
     return _view(provider)
 
 
@@ -103,4 +103,4 @@ async def delete_provider(provider_id: str, request: Request) -> None:
     try:
         await deps.search(request).delete_provider(OPERATOR_ID, provider_id)
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="search provider not found") from None
+        raise gone("search provider") from None

@@ -15,7 +15,7 @@ from dataclasses import replace
 from fastapi import APIRouter, HTTPException, Request
 
 from agent.injections import LEDGER
-from core.exceptions import NotFoundError
+from core.exceptions import NotFoundError, gone
 from models.notification import NotificationKind
 from routes import deps
 from routes.changes import rewind_files
@@ -77,7 +77,7 @@ async def _validate_attachments(request: Request, attachment_ids: list[str]) -> 
         owned -= await store.private_among(OPERATOR_ID, attachment_ids)
     for upload_id in attachment_ids:
         if upload_id not in owned:
-            raise HTTPException(status_code=404, detail=f"attachment {upload_id!r} not found")
+            raise gone("attachment")
 
 
 def _enqueue(
@@ -166,7 +166,7 @@ async def _validate_new_thread_binding(request: Request, body: ChatCreate) -> No
     try:
         _ = await deps.projects(request).get(OPERATOR_ID, body.project_id)
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="project not found") from None
+        raise gone("project") from None
 
 
 @router.post("", status_code=202, response_model=ChatCreated | ChatQueued)
@@ -182,7 +182,7 @@ async def send_chat(
     ``plugin`` names the plugin window that posted it, which the operator allowed; the
     route never sets it, so no API client can claim a post is a plugin's."""
     if not body.prompt.strip() and not body.attachment_ids:
-        raise HTTPException(status_code=422, detail="prompt must not be empty")
+        raise HTTPException(status_code=422, detail="Write a message first.")
     await _validate_attachments(request, body.attachment_ids)
     if body.conversation_id is None:
         await _validate_new_thread_binding(request, body)
@@ -195,7 +195,7 @@ async def send_chat(
     if body.conversation_id is not None:
         # An unknown id must not silently spawn orphan messages.
         if not await store.exists(body.conversation_id, OPERATOR_ID):
-            raise HTTPException(status_code=404, detail="conversation not found")
+            raise gone("thread")
         await deps.require_private_open(request, body.conversation_id)
         await _after_restore(request)
         binding = stored = await store.binding(body.conversation_id)
@@ -211,7 +211,9 @@ async def send_chat(
         )
     applied = await thread_agent(request, binding, body.conversation_id)
     if agent_name is not None and applied.agent.name != agent_name:
-        raise HTTPException(status_code=422, detail=f"no published agent named {agent_name!r}")
+        raise HTTPException(
+            status_code=422, detail=f"There's no published agent named {agent_name!r}."
+        )
 
     # Before creating, so a model failure leaves no empty orphan conversation. An existing
     # thread keeps its own choice (a sub-agent's launch model) unless this send picks one.
@@ -318,7 +320,7 @@ async def regenerate(body: RegenerateCreate, request: Request) -> ChatCreated:
     request (``agent.history.with_turn_context``)."""
     store = deps.store(request)
     if not await store.exists(body.conversation_id, OPERATOR_ID):
-        raise HTTPException(status_code=404, detail="conversation not found")
+        raise gone("thread")
     await deps.require_private_open(request, body.conversation_id)
     await _after_restore(request)
     # Claimed before the model resolve and the leaf-moving `regenerate_point`, both real
@@ -332,13 +334,13 @@ async def regenerate(body: RegenerateCreate, request: Request) -> ChatCreated:
                 body.conversation_id, body.message_id, regenerate=True
             )
             if not valid:
-                raise HTTPException(status_code=404, detail="message not found")
+                raise gone("message")
             # Planned against the leaf as it is now; `regenerate_point` moves it.
             await _rewind_reporting(
                 request, body.conversation_id, body.message_id, body.restore_files.preview_token
             )
         if not await store.regenerate_point(body.conversation_id, body.message_id):
-            raise HTTPException(status_code=404, detail="message not found")
+            raise gone("message")
         # The turn that showed the standing blocks may be the one just set aside.
         LEDGER.forget(body.conversation_id)
         with _abandons_redo(store, body.conversation_id):
@@ -369,11 +371,11 @@ async def edit(body: EditCreate, request: Request) -> ChatCreated:
     message. As in the composer, the text is the turn of record: a stamp survives only
     while the prompt carries its token, and deleting `/name` means they no longer meant it."""
     if not body.prompt.strip() and not body.attachment_ids:
-        raise HTTPException(status_code=422, detail="prompt must not be empty")
+        raise HTTPException(status_code=422, detail="Write a message first.")
     await _validate_attachments(request, body.attachment_ids)
     store = deps.store(request)
     if not await store.exists(body.conversation_id, OPERATOR_ID):
-        raise HTTPException(status_code=404, detail="conversation not found")
+        raise gone("thread")
     await deps.require_private_open(request, body.conversation_id)
     await _after_restore(request)
     # Claimed as in regenerate, before the model resolve and `edit_point`.
@@ -388,12 +390,12 @@ async def edit(body: EditCreate, request: Request) -> ChatCreated:
                 body.conversation_id, body.message_id, regenerate=False
             )
             if not valid:
-                raise HTTPException(status_code=404, detail="message not found")
+                raise gone("message")
             await _rewind_reporting(
                 request, body.conversation_id, body.message_id, body.restore_files.preview_token
             )
         if not await store.edit_point(body.conversation_id, body.message_id):
-            raise HTTPException(status_code=404, detail="message not found")
+            raise gone("message")
         LEDGER.forget(body.conversation_id)
         with _abandons_redo(store, body.conversation_id):
             created = await submit_turn(

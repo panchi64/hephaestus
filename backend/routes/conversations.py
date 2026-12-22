@@ -27,7 +27,7 @@ from agent.title import title_from_history
 from core.compaction_sections import SummarySection
 from core.config import get_settings
 from core.envelopes import ContentPart
-from core.exceptions import DegradedCapabilityError, NotFoundError
+from core.exceptions import DegradedCapabilityError, NotFoundError, gone
 from routes import deps
 from routes.chat import thread_models, turn_scope
 from routes.deps import OPERATOR_ID
@@ -577,7 +577,7 @@ async def list_conversations(request: Request) -> list[ConversationSummary]:
 async def get_conversation(conversation_id: str, request: Request) -> ConversationDetail:
     summary = await deps.store(request).get_summary(conversation_id, OPERATOR_ID)
     if summary is None:
-        raise HTTPException(status_code=404, detail="conversation not found")
+        raise gone("thread")
     return await _detail(request, conversation_id, summary)
 
 
@@ -587,11 +587,11 @@ async def rename_conversation(
 ) -> ConversationSummary:
     store = deps.store(request)
     if await store.get_summary(conversation_id, OPERATOR_ID) is None:
-        raise HTTPException(status_code=404, detail="conversation not found")
+        raise gone("thread")
     await store.set_title(conversation_id, body.title)
     summary = await store.get_summary(conversation_id, OPERATOR_ID)
     if summary is None:  # pragma: no cover — just confirmed it exists
-        raise HTTPException(status_code=404, detail="conversation not found")
+        raise gone("thread")
     return _summary(
         summary,
         run=_live_run(request, conversation_id),
@@ -625,7 +625,7 @@ async def retitle_conversation(
     leave room for a ``<think>`` block from runtimes that ignore the lever."""
     store = deps.store(request)
     if await store.get_summary(conversation_id, OPERATOR_ID) is None:
-        raise HTTPException(status_code=404, detail="conversation not found")
+        raise gone("thread")
     pick = body or RetitleRequest()
     try:
         title = await deps.models(request).resolve_background(
@@ -634,7 +634,7 @@ async def retitle_conversation(
             override_model=pick.model,
         )
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="model endpoint not found") from None
+        raise gone("model endpoint") from None
     except DegradedCapabilityError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     name = await title_from_history(
@@ -646,11 +646,11 @@ async def retitle_conversation(
         max_tokens=get_settings().retitle_max_tokens,
     )
     if name is None:
-        raise HTTPException(status_code=503, detail="could not generate a title")
+        raise HTTPException(status_code=503, detail="The model didn't return a title. Try again.")
     await store.set_title(conversation_id, name)
     summary = await store.get_summary(conversation_id, OPERATOR_ID)
     if summary is None:  # pragma: no cover — just confirmed it exists
-        raise HTTPException(status_code=404, detail="conversation not found")
+        raise gone("thread")
     return _summary(
         summary,
         run=_live_run(request, conversation_id),
@@ -661,7 +661,7 @@ async def retitle_conversation(
 async def _require_owned(request: Request, conversation_id: str) -> ConversationSummaryView:
     summary = await deps.store(request).get_summary(conversation_id, OPERATOR_ID)
     if summary is None:
-        raise HTTPException(status_code=404, detail="conversation not found")
+        raise gone("thread")
     return summary
 
 
@@ -705,7 +705,7 @@ async def delete_message(
         orphans = await teardown.message_image_orphans(OPERATOR_ID, conversation_id, message_id)
         attached = await store.subtree_attachment_ids(conversation_id, message_id)
         if not await store.delete_message(conversation_id, message_id):
-            raise HTTPException(status_code=404, detail="message not found")
+            raise gone("message")
     finally:
         deps.release_conversation(request, conversation_id)
     await teardown.purge_uploads(OPERATOR_ID, orphans)
@@ -726,7 +726,7 @@ async def switch_version(
     deps.claim_conversation(request, conversation_id)
     try:
         if not await store.switch_version(conversation_id, message_id, body.index):
-            raise HTTPException(status_code=404, detail="version not found")
+            raise gone("version")
     finally:
         deps.release_conversation(request, conversation_id)
     return await _detail(request, conversation_id, summary)
@@ -740,7 +740,7 @@ async def pin_message(
     store = deps.store(request)
     _ = await _require_owned(request, conversation_id)
     if not await store.set_pin(conversation_id, message_id, body.pinned):
-        raise HTTPException(status_code=404, detail="message not found")
+        raise gone("message")
 
 
 @router.post("/{conversation_id}/messages/{message_id}/rewind", response_model=ConversationDetail)
@@ -753,7 +753,7 @@ async def rewind(conversation_id: str, message_id: str, request: Request) -> Con
     deps.claim_conversation(request, conversation_id)
     try:
         if not await store.rewind(conversation_id, message_id):
-            raise HTTPException(status_code=404, detail="message not found")
+            raise gone("message")
     finally:
         deps.release_conversation(request, conversation_id)
     return await _detail(request, conversation_id, summary)
@@ -775,11 +775,11 @@ async def fork(conversation_id: str, message_id: str, request: Request) -> Conve
     finally:
         deps.release_conversation(request, conversation_id)
     if forked_id is None:
-        raise HTTPException(status_code=404, detail="message not found")
+        raise gone("message")
     await _branch_the_fork(request, conversation_id, forked_id)
     summary = await store.get_summary(forked_id, OPERATOR_ID)
     if summary is None:  # pragma: no cover — just created above
-        raise HTTPException(status_code=404, detail="conversation not found")
+        raise gone("thread")
     return await _detail(request, forked_id, summary)
 
 
@@ -942,7 +942,7 @@ async def set_private(
     )
 
 
-_NOTHING_TO_FOLD = "Nothing to fold — there are no new turns since the last compaction."
+_NOTHING_TO_FOLD = "Nothing to compact. There are no new turns since the last compaction."
 
 
 async def _run_manual_fold(run: Run, request: Request, pick: CompactRequest) -> None:
@@ -1011,7 +1011,7 @@ async def compact_conversation_now(
     Why a fold declined is on the run's terminal ``detail``; ``404`` means only no such thread."""
     store = deps.store(request)
     if await store.get_summary(conversation_id, OPERATOR_ID) is None:
-        raise HTTPException(status_code=404, detail="conversation not found")
+        raise gone("thread")
     pick = body or CompactRequest()
     await deps.after_restore(request)
 
@@ -1029,7 +1029,7 @@ async def compact_conversation_now(
     except ConversationBusyError as exc:  # pragma: no cover — the claim above catches it
         raise HTTPException(
             status_code=409,
-            detail="A response is already in progress in this conversation.",
+            detail=deps.CONVERSATION_BUSY_DETAIL,
         ) from exc
     finally:
         deps.release_conversation(request, conversation_id)

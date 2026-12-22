@@ -14,7 +14,7 @@ from datetime import datetime
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from core.exceptions import NotFoundError
+from core.exceptions import NotFoundError, gone
 from core.settings_sections import SettingsSection
 from routes import deps
 from routes.camel import CamelModel
@@ -109,7 +109,7 @@ async def corpus_stats(request: Request) -> CorpusStatsOut:
 @router.post("/folders", status_code=201, response_model=CorpusSourceOut)
 async def add_folder(body: FolderCreate, request: Request) -> CorpusSourceOut:
     if not body.path.strip():
-        raise HTTPException(status_code=422, detail="path must not be empty")
+        raise HTTPException(status_code=422, detail="Enter the folder's path.")
     corpus = deps.corpus(request)
     path = body.path.strip()
     source = await corpus.add_folder(
@@ -133,7 +133,7 @@ async def add_folder(body: FolderCreate, request: Request) -> CorpusSourceOut:
 @router.delete("/folders/{source_id}", status_code=204)
 async def remove_folder(source_id: str, request: Request) -> None:
     if not await deps.corpus(request).remove_folder(OPERATOR_ID, source_id):
-        raise HTTPException(status_code=404, detail="source not found")
+        raise gone("source")
 
 
 @router.post("/sources/{source_id}/reindex", status_code=202, response_model=ReindexOut)
@@ -143,11 +143,11 @@ async def reindex_source(source_id: str, request: Request) -> ReindexOut:
             OPERATOR_ID, source_id, include_private=deps.private_visible(request)
         )
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="source not found") from None
+        raise gone("source") from None
     return ReindexOut(embedded=embedded)
 
 
 @router.post("/sources/{source_id}/rebuild", status_code=202)
 async def rebuild_source(source_id: str, request: Request) -> None:
     if not await deps.corpus(request).rebuild(OPERATOR_ID, source_id):
-        raise HTTPException(status_code=404, detail="source not found")
+        raise gone("source")

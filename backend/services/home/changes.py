@@ -29,7 +29,7 @@ from sqlalchemy import Engine, delete
 from sqlmodel import Session, col, select
 
 from core.db import in_session
-from core.exceptions import NotFoundError
+from core.exceptions import gone
 from core.vault import Vault
 from models.thread_change import ThreadChange
 
@@ -277,7 +277,7 @@ class ThreadChanges:
         def work(session: Session) -> tuple[ThreadChangeFile, bytes | None]:
             row = session.get(ThreadChange, change_id)
             if row is None or row.owner_id != owner_id or row.conversation_id != conversation_id:
-                raise NotFoundError("change not found")
+                raise gone("change")
             rel = self._vault.decrypt_str(row.path_enc)
             rows = self.files(session, owner_id, conversation_id)[(row.project_id, rel)]
             sealed = _live(rows)[0].original_enc
@@ -337,7 +337,7 @@ class ThreadChanges:
         if not first.original_kept:
             return "it was too large to keep a copy of"
         if sha_now(root, rel) != last.current_sha:
-            return "it has changed since this conversation last wrote it"
+            return "it has changed since this thread last wrote it"
         try:
             if first.original_enc is None:
                 with suppress(FileNotFoundError):

@@ -23,7 +23,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from core.exceptions import CommandValidationError, NotFoundError
+from core.exceptions import CommandValidationError
 from routes import deps
 from routes.camel import CamelModel
 from routes.deps import OPERATOR_ID
@@ -214,10 +214,7 @@ async def create_workflow(request: Request, body: WorkflowCreate) -> WorkflowOut
 
 @router.get("/workflows/{command_id}", response_model=WorkflowOut)
 async def get_workflow(request: Request, command_id: str) -> WorkflowOut:
-    try:
-        return _workflow_out(await deps.command_store(request).get(OPERATOR_ID, command_id))
-    except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from None
+    return _workflow_out(await deps.command_store(request).get(OPERATOR_ID, command_id))
 
 
 @router.patch("/workflows/{command_id}", response_model=WorkflowOut)
@@ -233,8 +230,6 @@ async def update_workflow(request: Request, command_id: str, body: WorkflowUpdat
             argument_hint=body.argument_hint,
             enabled=body.enabled,
         )
-    except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from None
     except CommandValidationError as exc:
         raise _invalid(exc) from None
     return _workflow_out(view)
@@ -242,7 +237,4 @@ async def update_workflow(request: Request, command_id: str, body: WorkflowUpdat
 
 @router.delete("/workflows/{command_id}", status_code=204)
 async def delete_workflow(request: Request, command_id: str) -> None:
-    try:
-        await deps.command_store(request).delete(OPERATOR_ID, command_id)
-    except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from None
+    await deps.command_store(request).delete(OPERATOR_ID, command_id)

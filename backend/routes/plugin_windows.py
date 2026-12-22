@@ -68,7 +68,7 @@ async def open_window(request: Request, plugin_id: str, window_id: str) -> Windo
     view = await store.get(OPERATOR_ID, plugin_id)
     window = None if view.active is None or not view.published else view.active.window(window_id)
     if view.active is None or window is None:
-        raise NotFoundError(f"{view.name} has no published window {window_id!r}")
+        raise NotFoundError(f"{view.name} has no published window called {window_id!r}.")
     session = deps.service(request, WindowSessions).open(
         owner_id=OPERATOR_ID,
         plugin_id=view.id,

@@ -113,16 +113,16 @@ type FoldFailure = Literal["summarizer_empty", "tool_call", "leaf_moved", "error
 #: summarizer that wrote nothing is worth retrying, and a leaf that moved means the fold
 #: described a path they have navigated away from.
 _FOLD_FAILURE_MESSAGES: dict[FoldFailure, str] = {
-    "summarizer_empty": "The fold did not land — the model returned no summary. Try again.",
+    "summarizer_empty": "Compacting didn't work: the model returned no summary. Try again.",
     "tool_call": (
-        "The fold did not land — the model answered with a tool call instead of the "
+        "Compacting didn't work: the model answered with a tool call instead of the "
         "summary, and it was not run. Try again."
     ),
     "leaf_moved": (
-        "The fold did not land — the conversation moved while it ran, so the summary "
+        "Compacting didn't work: the thread moved while it ran, so the summary "
         "described a path you are no longer on. Try again."
     ),
-    "error": "The fold did not land. Try again, or check the logs for what failed.",
+    "error": "Compacting didn't work. Try again, or check the logs for what failed.",
 }
 
 

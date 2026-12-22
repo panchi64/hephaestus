@@ -8,7 +8,7 @@ unknown id is a 404.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from core.exceptions import NotFoundError
@@ -53,7 +53,7 @@ async def set_credential(service: str, body: CredentialSet, request: Request) ->
     try:
         await deps.credentials(request).set_key(OPERATOR_ID, service, body.api_key)
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="unknown service") from None
+        raise NotFoundError("Hephaestus doesn't know that service.") from None
     return _view(service, has_key=bool(body.api_key))
 
 
@@ -62,5 +62,5 @@ async def clear_credential(service: str, request: Request) -> CredentialView:
     try:
         await deps.credentials(request).clear_key(OPERATOR_ID, service)
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="unknown service") from None
+        raise NotFoundError("Hephaestus doesn't know that service.") from None
     return _view(service, has_key=False)

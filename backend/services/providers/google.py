@@ -68,12 +68,12 @@ class GoogleNativeProvider(Provider):
         try:
             payload = await self._list_models(base_url, api_key, client=client)
         except (httpx2.HTTPError, ValueError) as exc:
-            raise DegradedCapabilityError(
-                f"could not list models from {base_url!r}: {exc}"
-            ) from exc
+            raise DegradedCapabilityError(f"Couldn't list models from {base_url!r}. {exc}") from exc
         models = payload.get("models") if isinstance(payload, dict) else None
         if not isinstance(models, list):
-            raise DegradedCapabilityError(f"{base_url!r} returned an unrecognized models payload")
+            raise DegradedCapabilityError(
+                f"{base_url!r} returned a model list Hephaestus can't read."
+            )
         # Gemini names come as "models/<id>" — the stored/served id is the bare one.
         ids: list[str] = []
         for row in models:

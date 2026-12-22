@@ -127,7 +127,9 @@ class ChannelHub:
                 return Inbound("refused")
             if text.strip().lower() == NEW_COMMAND:
                 await self.links.unlink(self.owner_id, channel, address)
-                return Inbound("fresh", reply="Started fresh. Your next message opens a new chat.")
+                return Inbound(
+                    "fresh", reply="Started fresh. Your next message opens a new thread."
+                )
             linked = await self.links.conversation(self.owner_id, channel, address)
             if linked is not None and await self._conversations.is_private(linked):
                 return Inbound("failed", reply=_PRIVATE_REPLY)

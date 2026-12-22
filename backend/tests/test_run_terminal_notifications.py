@@ -48,7 +48,7 @@ async def test_run_failed_notifies_when_nobody_is_watching():
         notifs = await _run_notifications(app, run.id)
         assert len(notifs) == 1
         assert notifs[0].kind == "run_failed"
-        assert notifs[0].title == 'Talos hit an error in "this conversation"'
+        assert notifs[0].title == 'Talos hit an error in "this thread"'
         assert notifs[0].conversation_id == conv_id
         assert notifs[0].body == "boom"
 
@@ -86,7 +86,7 @@ async def test_run_completed_notifies_when_nobody_is_watching():
         notifs = await _run_notifications(app, run.id)
         assert len(notifs) == 1
         assert notifs[0].kind == "run_completed"
-        assert notifs[0].title == 'Talos finished "this conversation"'
+        assert notifs[0].title == 'Talos finished "this thread"'
 
 
 async def test_a_thread_run_as_another_agent_is_notified_under_its_name():
@@ -104,7 +104,7 @@ async def test_a_thread_run_as_another_agent_is_notified_under_its_name():
         await run.wait()
 
         notifs = await _run_notifications(app, run.id)
-        assert [n.title for n in notifs] == ['scout finished "this conversation"']
+        assert [n.title for n in notifs] == ['scout finished "this thread"']
 
 
 async def test_run_completed_is_suppressed_with_a_live_subscriber():

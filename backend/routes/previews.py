@@ -33,7 +33,7 @@ from websockets.asyncio.client import ClientConnection
 from websockets.asyncio.client import connect as ws_connect
 from websockets.exceptions import ConnectionClosed, InvalidHandshake
 
-from core.exceptions import PrivateAreaLocked
+from core.exceptions import PrivateAreaLocked, gone
 from core.shutdown import ends_on_shutdown, wait_shutdown
 from routes import deps
 from routes.private_stream import LOCK_POLL_S, hidden_check, until_hidden
@@ -152,7 +152,7 @@ def _response_headers(headers: httpx2.Headers, prefix: str) -> dict[str, str]:
 async def proxy_http(token: str, path: str, request: Request) -> Response:
     preview = await _preview(request, token)
     if preview is None:
-        raise HTTPException(status_code=404, detail="preview not found")
+        raise gone("preview")
     if await preview.locked():
         raise PrivateAreaLocked
     handle = preview.handle
@@ -174,7 +174,9 @@ async def proxy_http(token: str, path: str, request: Request) -> Response:
     try:
         response = await client.send(upstream, stream=True)
     except httpx2.HTTPError as exc:
-        raise HTTPException(status_code=502, detail=f"preview server error: {exc}") from exc
+        raise HTTPException(
+            status_code=502, detail=f"The preview server didn't answer. {exc}"
+        ) from exc
 
     async def _body():
         # The finally returns the upstream connection to the pool even when the

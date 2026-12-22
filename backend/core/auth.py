@@ -239,9 +239,11 @@ async def _reject(
     await send({"type": "http.response.body", "body": body})
 
 
+LOCKED_DETAIL = "Hephaestus is locked. Unlock it to continue."
+
 # What a failed API-token authentication should become on the wire.
 _Rejection = tuple[int, str, list[tuple[bytes, bytes]]]
-_UNAUTHENTICATED: _Rejection = (401, "authentication required", [])
+_UNAUTHENTICATED: _Rejection = (401, "Sign in to continue.", [])
 
 
 async def _authenticate_api_token(
@@ -273,7 +275,7 @@ async def _authenticate_api_token(
     if required is None or required not in identity.scopes:
         # Deny-by-default: an unclaimed path (`/tokens`, `/vault`, `/shell`) is out of
         # reach for every token, whatever it carries.
-        return (403, "this token's scopes do not cover this endpoint", [])
+        return (403, "This token's scopes don't cover this request.", [])
 
     await store.touch(identity.token_id)
     return None
@@ -320,9 +322,9 @@ class AuthMiddleware:
                     return await _reject(send, *rejection)
                 cast("dict[str, object]", scope.setdefault("state", {}))[_VIA_API_TOKEN] = True
         if not state.vault.is_unlocked:
-            return await _reject(send, 423, "the vault is locked")
+            return await _reject(send, 423, LOCKED_DETAIL)
         # Unlocked but not yet open (mounting, migrating) or failed to open: nothing the
         # request could read is wired yet.
         if not state.workspace.is_open:
-            return await _reject(send, 423, "the workspace is not open")
+            return await _reject(send, 423, "The workspace isn't open yet. Try again shortly.")
         await self.app(scope, receive, send)

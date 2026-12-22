@@ -291,7 +291,7 @@ class PrivateArea:
             PrivateAreaLocked: the area is locked.
         """
         if filing_in and await self._verifier(owner_id) is None:
-            raise InvalidInputError("Set a PIN before making a chat private.")
+            raise InvalidInputError("Set a PIN before making a thread private.")
         if not self.is_unlocked():
             raise PrivateAreaLocked
         self.touch()

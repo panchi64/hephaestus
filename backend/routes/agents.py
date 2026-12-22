@@ -14,7 +14,11 @@ from typing import Annotated
 from fastapi import APIRouter, File, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel
 
-from core.exceptions import AgentValidationError, DegradedCapabilityError, NotFoundError
+from core.exceptions import (
+    AgentValidationError,
+    DegradedCapabilityError,
+    gone,
+)
 from prompts.voice import CLASSES
 from routes import deps
 from routes.camel import CamelModel
@@ -238,16 +242,16 @@ async def import_agent(request: Request, file: Annotated[UploadFile, File()]) ->
     """Import an agent file as a draft."""
     content = await file.read(_IMPORT_MAX_BYTES + 1)
     if not content:
-        raise HTTPException(status_code=422, detail="file is empty")
+        raise HTTPException(status_code=422, detail="That file is empty.")
     if len(content) > _IMPORT_MAX_BYTES:
-        raise HTTPException(status_code=413, detail="an agent file is at most 64 KB")
+        raise HTTPException(status_code=413, detail="That agent file is over the 64 KB limit.")
     try:
         text = content.decode("utf-8")
         agent = await deps.agent_store(request).import_file(
             OPERATOR_ID, text, filename=file.filename or "agent.md"
         )
     except UnicodeDecodeError:
-        raise HTTPException(status_code=422, detail="an agent file is UTF-8 text") from None
+        raise HTTPException(status_code=422, detail="An agent file has to be UTF-8 text.") from None
     except AgentValidationError as exc:
         raise _invalid(exc) from None
     return await _resolved(request, agent)
@@ -301,7 +305,7 @@ async def set_agent_model(
     agent = await _find(request, agent_id, root)
     if agent.name == DEFAULT_AGENT:
         raise HTTPException(
-            status_code=422, detail="the default agent runs on the chat model; set that instead"
+            status_code=422, detail="Talos runs on the Chat model. Change that instead."
         )
     if not body.empty:
         try:
@@ -342,7 +346,7 @@ async def _find(request: Request, agent_id: str, root: Path | None) -> AgentDefi
     else:
         agent = await deps.agent_store(request).get(OPERATOR_ID, agent_id)
     if agent is None:
-        raise NotFoundError("agent not found")
+        raise gone("agent")
     (pinned,) = await deps.agents(request).pinned(OPERATOR_ID, (agent,))
     return pinned
 

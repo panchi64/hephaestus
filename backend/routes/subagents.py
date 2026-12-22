@@ -30,7 +30,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from core.exceptions import NotFoundError
+from core.exceptions import NotFoundError, gone
 from routes import deps
 from routes.camel import CamelModel
 from routes.conversations import TaskOut
@@ -172,7 +172,7 @@ async def list_subagents(conversation_id: str, request: Request) -> SubagentList
     """
     launcher = deps.capabilities(request).get_optional(SubagentLauncher)
     if launcher is None:
-        raise HTTPException(status_code=404, detail="sub-agents are not available")
+        raise HTTPException(status_code=404, detail="Sub-agents aren't available.")
     views = await launcher.below(OPERATOR_ID, conversation_id)
     tasks = await asyncio.gather(*(_tasks_of(request, view) for view in views))
     store = deps.store(request)
@@ -207,12 +207,12 @@ async def agent_changes(conversation_id: str, request: Request) -> AgentChangesO
     launcher = deps.capabilities(request).get_optional(SubagentLauncher)
     row = await records.by_child(conversation_id) if records is not None else None
     if launcher is None or row is None or row.owner_id != OPERATOR_ID:
-        raise HTTPException(status_code=404, detail="not a sub-agent's thread")
+        raise HTTPException(status_code=404, detail="This isn't a sub-agent's thread.")
     try:
         child = await launcher.worktree(OPERATOR_ID, row.parent_conversation_id, row.handle)
         project = await deps.projects(request).get(OPERATOR_ID, child.project_id)
     except (SubagentUnavailableError, NotFoundError) as exc:
-        raise HTTPException(status_code=404, detail="this agent has no branch open") from exc
+        raise HTTPException(status_code=404, detail="This sub-agent has no branch open.") from exc
     try:
         diff = await deps.worktrees(request).child_diff(
             project_id=child.project_id,
@@ -248,14 +248,14 @@ async def stop_agents(conversation_id: str, request: Request) -> StoppedAgents:
     """
     stopper = deps.capabilities(request).get_optional(SubtreeStopper)
     if stopper is None:
-        raise HTTPException(status_code=404, detail="sub-agents are not available")
+        raise HTTPException(status_code=404, detail="Sub-agents aren't available.")
     if not await deps.store(request).exists(conversation_id, OPERATOR_ID):
-        raise HTTPException(status_code=404, detail="conversation not found")
+        raise gone("thread")
     await deps.after_restore(request)
     registry = deps.registry(request)
     if registry.active_run_for(conversation_id, OPERATOR_ID) is not None:
         raise HTTPException(
-            status_code=409, detail="the thread has a run of its own; cancel that run instead"
+            status_code=409, detail="This thread has a run of its own. Stop that run instead."
         )
     inbox = registry.inbox(conversation_id, OPERATOR_ID)
     mark = inbox.stop()
@@ -275,11 +275,11 @@ async def stop_agent(conversation_id: str, request: Request) -> StoppedAgents:
     hears of the stop."""
     stopper = deps.capabilities(request).get_optional(SubtreeStopper)
     if stopper is None:
-        raise HTTPException(status_code=404, detail="sub-agents are not available")
+        raise HTTPException(status_code=404, detail="Sub-agents aren't available.")
     await deps.after_restore(request)
     stopped = await stopper.stop_agent(OPERATOR_ID, conversation_id)
     if not stopped:
-        raise HTTPException(status_code=409, detail="that agent is not working")
+        raise HTTPException(status_code=409, detail="That sub-agent isn't running.")
     return StoppedAgents(stopped=stopped)
 
 

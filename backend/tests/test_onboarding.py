@@ -84,7 +84,7 @@ async def test_complete_refuses_until_the_workspace_can_hold_a_conversation():
         endpoint_id = await _add_endpoint(client, context_window=None)
         _ = await client.post(f"/models/endpoints/{endpoint_id}/test")
         refused = await client.post("/onboarding/complete")
-        assert "No chat model" in s(json_body(refused)["detail"])
+        assert "No Chat model" in s(json_body(refused)["detail"])
 
         bound = await client.put(
             "/models/roles/main", json={"endpoint_ids": [endpoint_id], "model": "m"}
@@ -123,7 +123,7 @@ async def test_a_chat_model_on_an_untested_endpoint_is_refused():
         _ = await client.put("/models/roles/main", json={"endpoint_ids": [untested], "model": "m"})
         refused = await client.post("/onboarding/complete")
         assert refused.status_code == 409
-        assert "chat model's endpoint" in s(json_body(refused)["detail"])
+        assert "Chat model's endpoint" in s(json_body(refused)["detail"])
 
 
 async def test_a_slow_server_is_offered_without_its_details(monkeypatch: pytest.MonkeyPatch):

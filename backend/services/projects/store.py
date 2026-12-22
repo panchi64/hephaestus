@@ -249,15 +249,15 @@ class ProjectStore:
         root = Path(root_path).expanduser()
         if not root.is_absolute():
             # A relative path would resolve against the server's cwd.
-            raise InvalidInputError("project path must be absolute")
+            raise InvalidInputError("Enter the project's full path.")
         if not root.is_dir():
-            raise InvalidInputError(f"no such directory: {root}")
+            raise InvalidInputError(f"There's no folder at {root}.")
         resolved = root.resolve()
         data = self._data_dir
         if data is not None and (_nests(resolved, data) or _nests(data, resolved)):
             # Its files would reach the agent's computer, the vault and Private area with them.
             raise InvalidInputError(
-                f"{resolved} holds Hephaestus's own data, so it can't be a project"
+                f"{resolved} holds Hephaestus's own data, so it can't be a project."
             )
         return resolved
 

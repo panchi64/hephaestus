@@ -15,10 +15,10 @@ from __future__ import annotations
 from datetime import datetime
 from typing import ClassVar
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict
 
-from core.exceptions import NotFoundError
+from core.exceptions import NotFoundError, gone
 from routes import deps
 from routes.deps import OPERATOR_ID
 from routes.http import content_disposition
@@ -88,7 +88,7 @@ async def set_snapshot_keeper(snapshot_id: str, body: KeeperUpdate, request: Req
     """Bookmark or unbookmark a version — a durable keeper in an otherwise disposable
     timeline."""
     if not await deps.workspace_history(request).set_keeper(OPERATOR_ID, snapshot_id, body.keeper):
-        raise HTTPException(status_code=404, detail="snapshot not found")
+        raise gone("snapshot")
 
 
 @router.get("/snapshots/{snapshot_id}/files", response_model=list[SnapshotFileOut])
@@ -96,7 +96,7 @@ async def list_snapshot_files(snapshot_id: str, request: Request) -> list[Snapsh
     try:
         files = await deps.workspace_history(request).files(OPERATOR_ID, snapshot_id)
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="snapshot not found") from None
+        raise gone("snapshot") from None
     return [SnapshotFileOut.model_validate(f) for f in files]
 
 
@@ -105,7 +105,7 @@ async def get_snapshot_file(snapshot_id: str, path: str, request: Request) -> Re
     try:
         content = await deps.workspace_history(request).file_bytes(OPERATOR_ID, snapshot_id, path)
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="snapshot file not found") from None
+        raise gone("file") from None
     name = path.rsplit("/", 1)[-1]
     headers = {
         **_VIEW_HEADERS,
@@ -123,7 +123,7 @@ async def get_snapshot_diff(
     try:
         diffs = await deps.workspace_history(request).diff(OPERATOR_ID, snapshot_id, base)
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="snapshot not found") from None
+        raise gone("snapshot") from None
     return [SnapshotDiffOut.model_validate(d) for d in diffs]
 
 
@@ -155,7 +155,7 @@ async def get_preview_content(artifact_id: str, request: Request) -> Response:
     try:
         blob = await deps.artifacts(request).content(OPERATOR_ID, artifact_id)
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="view preview not found") from None
+        raise gone("preview") from None
     headers = {
         **_VIEW_HEADERS,
         "Content-Disposition": content_disposition(blob.filename, inline=True, fallback="view"),

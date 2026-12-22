@@ -582,7 +582,7 @@ async def drive_turn(
                 LimitNotice(
                     limit="continue",
                     message=(
-                        f"The model connection failed ({type(exc).__name__}); retrying in "
+                        "The model connection failed; retrying in "
                         + f"{wait_s:.0f}s ({transient_retries} of "
                         + f"{settings.auto_continue_transient_max})"
                     ),

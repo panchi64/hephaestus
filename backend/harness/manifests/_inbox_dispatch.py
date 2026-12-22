@@ -32,6 +32,7 @@ from pydantic_ai.messages import CapabilityPart
 
 from agent.injected import injected_part
 from agent.recompose import ParkedFacts, Recomposed, register_recompose
+from core.exceptions import HephaestusError
 from core.parts import COMMAND_FINISHED_TOPIC
 from core.tasks import wait_all
 from harness.manifest import HarnessContext
@@ -51,6 +52,18 @@ from services.subagents import ROOT_HANDLE
 from services.workspace import split_workspace_key
 
 logger = logging.getLogger(__name__)
+
+
+def _said(exc: Exception) -> str:
+    """Why a turn could not start, as a sentence for a notification."""
+    if isinstance(exc, HTTPException):
+        text = str(exc.detail)
+    elif isinstance(exc, HephaestusError):
+        text = str(exc)
+    else:
+        return "Something went wrong; the backend log has the detail."
+    return f"{text[:1].upper()}{text[1:].rstrip('.')}."
+
 
 #: The kind a turn opened by an agent's delivery is submitted under (``runs/lanes.py``).
 WAKE_KIND = "wake"
@@ -321,10 +334,10 @@ class InboxDispatcher:
             except HTTPException as exc:
                 if exc.status_code == 409:
                     return
-                reason = str(exc.detail)
+                reason = _said(exc)
             except Exception as exc:
                 logger.exception("inbox: could not start %s on %s", lead.id, conversation_id)
-                reason = type(exc).__name__
+                reason = _said(exc)
             if lead.source != "operator":
                 return
             await self._hold_failed(owner_id, conversation_id, lead, reason)
@@ -366,7 +379,7 @@ class InboxDispatcher:
                 "system",
                 "Queued message could not start",
                 body=(
-                    f"Your queued message could not start ({reason}), so it is held. "
+                    f"Your queued message could not start, so it is held. {reason} "
                     + "Edit or release it to try again."
                 ),
                 conversation_id=conversation_id,
@@ -438,7 +451,7 @@ class InboxDispatcher:
             logger.warning("inbox: cannot open a turn on %s", conversation_id, exc_info=True)
             if report_only:
                 return False
-            reason = str(exc.detail) if isinstance(exc, HTTPException) else type(exc).__name__
+            reason = _said(exc)
             await self._stall(root, owner_id, conversation_id, reason=reason)
             return False
         # Nobody is in front of a wake turn, so it is not offered the tools that stop and
@@ -542,7 +555,7 @@ class InboxDispatcher:
             f"This thread's sub-agents ran {WAKE_CHAIN_LIMIT} turns without you, so their "
             + "reports are held."
             if reason is None
-            else f"This thread's sub-agent reports could not start a turn: {reason}."
+            else f"This thread's sub-agent reports could not start a turn. {reason}"
         )
         try:
             _ = await notifications.notify(

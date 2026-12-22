@@ -21,7 +21,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.datastructures import UploadFile
 
-from core.auth import via_api_token
+from core.auth import LOCKED_DETAIL, via_api_token
 from core.vault import VaultLocked
 from models.conversation import Conversation
 from models.memory import Memory
@@ -137,7 +137,7 @@ async def backup_contents(request: Request) -> ContentsOut:
     try:
         items = await service.counts(OPERATOR_ID)
     except VaultLocked:
-        raise HTTPException(status_code=409, detail="the app is locked") from None
+        raise HTTPException(status_code=409, detail=LOCKED_DETAIL) from None
     return ContentsOut(
         sections=list(service.sections()),
         items=[_item_out(i) for i in items],
@@ -166,7 +166,7 @@ async def export_backup(body: ExportIn, request: Request) -> StreamingResponse:
         )
     except VaultLocked:
         # Nothing can be read out to export while the app itself is locked.
-        raise HTTPException(status_code=409, detail="the app is locked") from None
+        raise HTTPException(status_code=409, detail=LOCKED_DETAIL) from None
     except BackupTooLargeError as exc:
         raise HTTPException(status_code=413, detail=str(exc)) from None
     return StreamingResponse(
@@ -292,7 +292,7 @@ async def _merged(
     except (BackupFormatError, BackupPayloadError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     except VaultLocked:
-        raise HTTPException(status_code=409, detail="the app is locked") from None
+        raise HTTPException(status_code=409, detail=LOCKED_DETAIL) from None
     return ImportOut(
         imported=report.imported,
         skipped=report.skipped,

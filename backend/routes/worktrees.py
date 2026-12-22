@@ -20,7 +20,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from core.exceptions import NotFoundError
+from core.exceptions import NotFoundError, gone
 from routes import deps
 from routes.camel import CamelModel
 from routes.deps import OPERATOR_ID
@@ -110,11 +110,11 @@ async def _resolve(request: Request, conversation_id: str) -> tuple[ProjectView,
     """The thread's project and its root path, or a 4xx explaining which half is missing."""
     binding = await deps.store(request).binding(conversation_id)
     if not binding.worktree or not binding.project_id:
-        raise HTTPException(status_code=404, detail="not a worktree conversation")
+        raise HTTPException(status_code=404, detail="This isn't a worktree thread.")
     try:
         project = await deps.projects(request).get(OPERATOR_ID, binding.project_id)
     except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise gone("project") from exc
     return project, Path(project.root_path)
 
 

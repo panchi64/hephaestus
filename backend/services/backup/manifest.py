@@ -75,7 +75,7 @@ LEFT_OUT = (
     ),
     LeftOut("files in project folders", "the operator's own files on disk"),
     LeftOut(
-        "files, previews and history in a thread's workspace",
+        "each thread's working files, previews and history",
         "tied to folders and VM state on this host",
         (
             "artifacts",

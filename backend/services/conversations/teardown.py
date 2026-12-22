@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from core.exceptions import NotFoundError, UnmergedWorkError
+from core.exceptions import NotFoundError, UnmergedWorkError, gone
 from models.subagent import SubagentRecord
 from runs import ConversationBusyError, InboxDispatch, RunRegistry
 from runs.stop import StopCause
@@ -129,7 +129,7 @@ class ConversationTeardown:
         self._registry.claim(conversation_id, owner_id)
         try:
             if await self._store.get_summary(conversation_id, owner_id) is None:
-                raise NotFoundError("conversation not found")
+                raise gone("thread")
             await self._settle_code_branch(owner_id, conversation_id, discard=discard_branch)
             subagents = await self._subagents(owner_id, conversation_id)
             thread_ids = {conversation_id, *(row.child_conversation_id for row in subagents)}
@@ -340,9 +340,9 @@ class ConversationTeardown:
             return
         if diff.files_changed and not discard:
             raise UnmergedWorkError(
-                f"This conversation has unmerged work on {diff.branch}: "
+                f"This thread has unmerged work on {diff.branch}: "
                 + f"{diff.files_changed} file(s), +{diff.insertions} −{diff.deletions}. "
-                + "Merge it first, or delete with discardBranch=true to throw it away."
+                + "Merge it first, or discard the branch when you delete."
             )
         await self._worktrees.discard(
             root, project_id=binding.project_id, conversation_id=conversation_id

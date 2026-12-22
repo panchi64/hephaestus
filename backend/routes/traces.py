@@ -33,7 +33,7 @@ async def conversation_traces(request: Request, conversation_id: str) -> list[Tu
 async def run_trace(request: Request, run_id: str) -> list[SpanCompleted]:
     rows = await deps.traces(request).run_trace(run_id)
     if not rows:
-        raise HTTPException(status_code=404, detail="no trace for this run")
+        raise HTTPException(status_code=404, detail="There's no trace for this run.")
     conversation_id = next((r.conversation_id for r in rows if r.conversation_id), None)
     if conversation_id is not None:
         await deps.require_private_open(request, conversation_id)

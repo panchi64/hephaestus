@@ -197,7 +197,7 @@ async def _validate_pre_authorized(request: Request, values: list[str]) -> None:
     if unknown:
         raise HTTPException(
             status_code=422,
-            detail=f"unknown pre-authorization scope(s): {', '.join(sorted(unknown))}",
+            detail=f"There are no pre-authorization scopes called {', '.join(sorted(unknown))}.",
         )
 
 
@@ -470,5 +470,5 @@ async def fire_webhook(token: str, request: Request) -> None:
         None,
     )
     if matched is None:
-        raise HTTPException(status_code=404, detail="not found")
+        raise HTTPException(status_code=404, detail="There's no webhook at this address.")
     _ = await deps.service(request, SchedulerService).fire_now(matched.id)

@@ -11,7 +11,7 @@ from typing import override
 from sqlmodel import Session, col, select
 
 from core.db import in_session
-from core.exceptions import NotFoundError
+from core.exceptions import NotFoundError, gone
 from models.conversation import Conversation
 from models.thread_worktree import ThreadWorktree
 from runs.overhead import TurnOverhead
@@ -368,9 +368,9 @@ class MetadataMixin(StoreCore):
         def work(session: Session) -> str:
             conversation = session.get(Conversation, conversation_id)
             if conversation is None or conversation.owner_id != owner_id:
-                raise NotFoundError("conversation not found")
+                raise gone("thread")
             if conversation.parent_id is None:
-                raise NotFoundError("not a spawned agent's thread")
+                raise NotFoundError("This isn't a sub-agent's thread.")
             conversation.ephemeral = False
             return conversation.parent_id
 

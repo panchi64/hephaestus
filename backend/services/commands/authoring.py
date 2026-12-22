@@ -62,15 +62,17 @@ def validate_name(raw: str) -> str:
     """
     value = raw.strip().lstrip("/").lower().replace(" ", "-")
     if not value:
-        raise CommandValidationError("name", "a command needs a name to be typed by")
+        raise CommandValidationError("name", "Give the command a name to type.")
     if len(value) > NAME_MAX_CHARS:
-        raise CommandValidationError("name", f"the name is over {NAME_MAX_CHARS} characters")
+        raise CommandValidationError(
+            "name", f"Keep the name to {NAME_MAX_CHARS} characters or fewer."
+        )
     if not _NAME.match(value):
         raise CommandValidationError(
             "name",
             (
-                f"{value!r} is not a usable command name — lowercase letters, digits, "
-                "hyphens and underscores only"
+                f"{value!r} can't be a command name. Use lowercase letters, digits, "
+                "hyphens and underscores only."
             ),
         )
     return value
@@ -82,10 +84,12 @@ def validate_body(raw: str) -> str:
     value = raw.strip()
     if not value:
         raise CommandValidationError(
-            "body", "a command needs a template to put in front of the model"
+            "body", "Write the template the command puts in front of the model."
         )
     if len(value) > BODY_MAX_CHARS:
-        raise CommandValidationError("body", f"the template is over {BODY_MAX_CHARS} characters")
+        raise CommandValidationError(
+            "body", f"Keep the template to {BODY_MAX_CHARS} characters or fewer."
+        )
     return value
 
 
@@ -99,7 +103,7 @@ def validate_line(raw: str, *, field: str, limit: int, required: bool = False) -
     """
     value = _WHITESPACE_RUN.sub(" ", raw or "").strip()
     if required and not value:
-        raise CommandValidationError(field, f"a command needs a {field}")
+        raise CommandValidationError(field, f"Give the command a {field}.")
     if len(value) > limit:
-        raise CommandValidationError(field, f"the {field} is over {limit} characters")
+        raise CommandValidationError(field, f"Keep the {field} to {limit} characters or fewer.")
     return value

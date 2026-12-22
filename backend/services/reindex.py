@@ -119,7 +119,7 @@ class EmbeddingReindexer:
                 state="degraded",
                 memories=0,
                 messages=0,
-                detail="no embedding model configured",
+                detail="no Search & memory model configured",
             )
             return
         try:

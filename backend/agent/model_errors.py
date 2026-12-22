@@ -115,23 +115,19 @@ def context_limit_message(run: Run, *, compacted: bool = False) -> str:
     """The operator-facing stop message — names the model's context window (the number the
     operator needs) when known, says what the run already tried, and what is left to try.
 
-    ``compacted`` is whether this turn *did* fold the thread and still overran. The two
-    cases need different sentences: after a fold, compacting again is not the answer and
-    offering it would send the operator round the same loop; before one, it is the cheapest
-    thing they can do and it is one menu item away. "Start a new chat" is deliberately not
-    the lead in either case — it is the one option that abandons the thread, and it was
-    reading as the recommendation."""
+    ``compacted`` is whether this turn compacted the thread and still overran: compacting
+    again is then not offered. Starting a new thread never leads, as it abandons this one."""
     window = run.context_window
     ceiling = f" of {window:,} tokens" if window else ""
     if compacted:
         return (
             f"This turn still exceeded the model's context window{ceiling} after its earlier "
-            "messages were folded into a summary. Edit or rewind to remove content — or "
-            "start a new chat — to keep going."
+            "messages were compacted into a summary. Edit or rewind to remove content, or "
+            "start a new thread, to keep going."
         )
     return (
-        f"This conversation reached the model's context window{ceiling} and can't continue. "
-        "Compact now (in the conversation menu) folds the earlier turns into a summary; "
+        f"This thread reached the model's context window{ceiling} and can't continue. "
+        "Compact now, in the thread menu, compacts the earlier turns into a summary; "
         "editing or rewinding removes them outright."
     )
 

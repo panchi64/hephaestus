@@ -835,28 +835,28 @@ class ModelRegistry:
             if code in (401, 403):
                 return "auth", "The API key was rejected — check it's correct and active."
             if code == 429:
-                return "rate_limited", "Rate-limited by the provider — try again shortly."
+                return "rate_limited", "Rate-limited by the endpoint — try again shortly."
             if code in (404, 405):
                 # Reachable, just no model-listing API — still usable for chat (model
                 # discovery treats a missing /models the same way: degrade, not fail).
-                return "ok", "Reachable — the provider lists no models, but the connection works."
+                return "ok", "Reachable — the endpoint lists no models, but the connection works."
             if code >= 500:
                 return (
                     "server_error",
-                    f"The provider returned a server error ({code}) — it may be down "
+                    f"The endpoint returned a server error ({code}) — it may be down "
                     + "or overloaded; try again shortly.",
                 )
-            return "bad_response", f"The provider returned an unexpected status ({code})."
+            return "bad_response", f"The endpoint returned an unexpected status ({code})."
         except httpx2.ConnectTimeout:
             # A connect timeout means the host never completed the TCP handshake — an
             # unreachable host, not a slow-but-alive provider (that's a ReadTimeout).
-            return "unreachable", "Couldn't reach the provider in time — check the base URL."
+            return "unreachable", "Couldn't reach the endpoint in time — check the base URL."
         except httpx2.TimeoutException:
-            return "timeout", "The provider was slow to respond — try again shortly."
+            return "timeout", "The endpoint was slow to respond — try again shortly."
         except httpx2.ConnectError:
             return "unreachable", "Couldn't connect — check the base URL and your network."
         except httpx2.HTTPError, ValueError:
-            return "bad_response", "The provider's response couldn't be understood."
+            return "bad_response", "The endpoint's response couldn't be understood."
         return "ok", "Reachable and the API key was accepted."
 
     def _to_spec(

@@ -27,7 +27,7 @@ class VMStatus(BaseModel):
 def _vm(request: Request) -> ServicesMachine:
     vm = deps.vm(request)
     if vm is None:
-        raise HTTPException(status_code=404, detail="the VM is not configured")
+        raise HTTPException(status_code=404, detail="The VM isn't set up on this machine.")
     return vm
 
 

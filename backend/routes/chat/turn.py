@@ -21,7 +21,7 @@ from agent.prelude import keep_if_unstarted, unprepared_setup
 from agent.summarize import AutoCompactPolicy
 from core.config import get_settings
 from core.container import ServiceContainer
-from core.exceptions import DegradedCapabilityError, NotFoundError
+from core.exceptions import DegradedCapabilityError, NotFoundError, gone
 from routes import deps
 from routes.chat.schemas import ChatCreated
 from routes.deps import OPERATOR_ID
@@ -86,7 +86,7 @@ async def resolve_turn_models(
             override_model=model,
         )
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="model endpoint not found") from None
+        raise HTTPException(status_code=404, detail=str(gone("model endpoint"))) from None
     except DegradedCapabilityError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     # No context window, no turn. It is discovered from the provider where possible
@@ -100,9 +100,9 @@ async def resolve_turn_models(
         raise HTTPException(
             status_code=422,
             detail=(
-                "this model's endpoint doesn't report a context window, so the "
-                "conversation can't be kept inside it — set one on the endpoint under "
-                "settings › models › advanced before sending"
+                "This model's endpoint doesn't report a context window, so the thread "
+                "can't be kept inside it. Set one on the endpoint in Settings → Models "
+                "before sending."
             ),
         )
     resolved = main.model

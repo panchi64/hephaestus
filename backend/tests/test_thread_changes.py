@@ -88,7 +88,7 @@ async def test_a_file_changed_since_is_left_alone(tmp_path: Path):
 
     report = await store.revert(OWNER, "c1", {"p1": root})
     assert report.reverted == []
-    assert report.skipped == [("app.py", "it has changed since this conversation last wrote it")]
+    assert report.skipped == [("app.py", "it has changed since this thread last wrote it")]
     assert (root / "app.py").read_text() == "the operator's own edit\n"
 
 
