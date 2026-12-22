@@ -5,9 +5,9 @@ import {
   ActionFrame,
   LoadingText,
   Text,
-  toast,
   type ActionButtonSpec,
 } from "~/ui";
+import { roomThread, threadToast } from "../whileShown";
 import { createAskPicker } from "../askPicker";
 import { couldnt } from "../couldnt";
 import {
@@ -105,10 +105,11 @@ export function AgentAsk(props: {
 }): JSX.Element {
   const stream = () => props.transcript.stream;
   const stop = async (): Promise<void> => {
+    const say = threadToast(roomThread());
     try {
       await stopSubagent(props.agent.conversationId);
     } catch (err) {
-      toast.error(couldnt(`stop ${subagentShortName(props.agent)}`, err));
+      say.error(couldnt(`stop ${subagentShortName(props.agent)}`, err));
     }
     settled();
   };

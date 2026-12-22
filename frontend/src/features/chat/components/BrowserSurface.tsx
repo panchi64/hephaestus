@@ -36,6 +36,7 @@ import {
 } from "../data";
 import type { BrowserState } from "../browserState";
 import { couldnt } from "../couldnt";
+import { threadToast } from "../whileShown";
 import {
   heldButton,
   isPasteChord,
@@ -367,10 +368,12 @@ export function BrowserSurface(props: {
     setOpening(true);
     try {
       await openBrowser(id);
+      // The panel shows the open thread's browser, which may be another by now.
+      if (props.conversationId() !== id) return;
       props.browser.opened();
       setAttempt((n) => n + 1);
     } catch (err) {
-      toast.error(couldnt("open the browser", err));
+      threadToast(id).error(couldnt("open the browser", err));
     } finally {
       setOpening(false);
     }
@@ -388,9 +391,9 @@ export function BrowserSurface(props: {
     if (!ok) return;
     try {
       await closeBrowser(id);
-      props.browser.ended();
+      if (props.conversationId() === id) props.browser.ended();
     } catch (err) {
-      toast.error(couldnt("end the browser session", err));
+      threadToast(id).error(couldnt("end the browser session", err));
     }
   }
 

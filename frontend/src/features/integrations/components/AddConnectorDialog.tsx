@@ -9,6 +9,7 @@ import {
   Resource,
   Row,
   Select,
+  SavingFields,
   Stack,
   Text,
   toast,
@@ -138,11 +139,11 @@ export function AddConnectorDialog(props: {
         </Row>
       }
     >
-      <fieldset class="contents" disabled={saving()}>
+      <SavingFields saving={saving()}>
         <Resource data={presets} onRetry={refreshIntegrationPresets}>
           {form}
         </Resource>
-      </fieldset>
+      </SavingFields>
     </Modal>
   );
 }

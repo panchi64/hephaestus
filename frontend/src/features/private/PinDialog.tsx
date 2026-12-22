@@ -9,6 +9,7 @@ import {
   Input,
   Reveal,
   Row,
+  SavingFields,
   Stack,
   StatusFlag,
   Text,
@@ -144,47 +145,49 @@ function PinForm(props: {
         </Text>
       </Stack>
 
-      <Show when={mode() === "change" || mode() === "reset"}>
+      <SavingFields saving={pending()}>
+        <Show when={mode() === "change" || mode() === "reset"}>
+          <Input
+            label={mode() === "reset" ? "Password" : "Current PIN"}
+            type="password"
+            inputmode={mode() === "reset" ? "text" : "numeric"}
+            autocomplete={mode() === "reset" ? "current-password" : "off"}
+            value={proof()}
+            onInput={(e) => {
+              setProof(e.currentTarget.value);
+              setError("");
+            }}
+          />
+        </Show>
         <Input
-          label={mode() === "reset" ? "Password" : "Current PIN"}
-          type="password"
-          inputmode={mode() === "reset" ? "text" : "numeric"}
-          autocomplete={mode() === "reset" ? "current-password" : "off"}
-          value={proof()}
-          onInput={(e) => {
-            setProof(e.currentTarget.value);
-            setError("");
-          }}
-        />
-      </Show>
-      <Input
-        label={choosing() ? "New PIN" : "PIN"}
-        type="password"
-        inputmode="numeric"
-        autocomplete="off"
-        autofocus
-        maxlength={12}
-        placeholder="••••"
-        value={pin()}
-        onInput={(e) => {
-          setPin(e.currentTarget.value);
-          setError("");
-        }}
-      />
-      <Show when={choosing()}>
-        <Input
-          label="Confirm PIN"
+          label={choosing() ? "New PIN" : "PIN"}
           type="password"
           inputmode="numeric"
           autocomplete="off"
+          autofocus
           maxlength={12}
-          value={confirmPin()}
+          placeholder="••••"
+          value={pin()}
           onInput={(e) => {
-            setConfirmPin(e.currentTarget.value);
+            setPin(e.currentTarget.value);
             setError("");
           }}
         />
-      </Show>
+        <Show when={choosing()}>
+          <Input
+            label="Confirm PIN"
+            type="password"
+            inputmode="numeric"
+            autocomplete="off"
+            maxlength={12}
+            value={confirmPin()}
+            onInput={(e) => {
+              setConfirmPin(e.currentTarget.value);
+              setError("");
+            }}
+          />
+        </Show>
+      </SavingFields>
       <Show when={error()}>
         <Reveal>
           <Text variant="caption" tone="alert">

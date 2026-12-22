@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
+import { createDraft } from "~/lib/createDraft";
 import { createSettled } from "~/lib/settled";
 import {
   ErrorState,
@@ -63,7 +64,7 @@ export function LibraryFileBrowser(props: {
   const [picked, setPicked] = createSignal("");
   const [folded, setFolded] = createSignal<ReadonlySet<string>>(new Set());
   const [adding, setAdding] = createSignal(false);
-  const [newPath, setNewPath] = createSignal("");
+  const newPath = createDraft(() => "");
 
   const selected = () =>
     props.files.some((f) => f.path === picked()) ? picked() : mainPath();
@@ -116,14 +117,14 @@ export function LibraryFileBrowser(props: {
   }
 
   async function submitNew(): Promise<void> {
-    const typed = newPath();
+    const typed = newPath.value();
     const relpath = typed.trim().replace(/^\/+/, "");
     if (!relpath || !props.onAddFile) return;
     if (!(await props.onAddFile(relpath))) return;
     setPicked(relpath);
-    if (newPath() !== typed) return;
-    setNewPath("");
-    setAdding(false);
+    // Another path typed meanwhile keeps the field open.
+    if (newPath.value() === typed) setAdding(false);
+    newPath.keep("", typed);
   }
 
   const node = (n: TreeNode, depth: number): JSX.Element => {
@@ -201,9 +202,9 @@ export function LibraryFileBrowser(props: {
                 <Input
                   aria-label="New file path"
                   placeholder="references/notes.md"
-                  value={newPath()}
+                  value={newPath.value()}
                   autofocus
-                  onInput={(e) => setNewPath(e.currentTarget.value)}
+                  onInput={(e) => newPath.set(e.currentTarget.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") void submitNew();
                     if (e.key === "Escape") {

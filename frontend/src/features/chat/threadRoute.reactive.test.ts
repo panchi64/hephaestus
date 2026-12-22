@@ -10,6 +10,11 @@ import {
   settlePin,
 } from "~/features/private/store";
 import {
+  activeProjectId,
+  setActiveProject,
+  setUnscoped,
+} from "~/lib/stores/projects";
+import {
   setStagedProjectId,
   stagedProjectId,
 } from "~/lib/stores/stagedProject";
@@ -32,6 +37,7 @@ import {
 import { createRoomAttachments } from "./roomAttachments";
 import { rememberScroll } from "./scrollMemory";
 import { followThreadRoute } from "./useThreadRoute";
+import { roomThread, threadToast } from "./whileShown";
 
 /* The real controller, stream and route over a fake backend and a fake history. */
 
@@ -142,6 +148,12 @@ async function backend(url: string, init?: RequestInit): Promise<Response> {
       ];
     return json({ conversation_id: id, run_id: `run-${id}` });
   }
+  const activated = /^\/projects\/([^/]+)\/activate$/.exec(path)?.[1];
+  if (activated || path === "/projects/deactivate")
+    return json({
+      projects: activated ? [{ id: activated }] : [],
+      activeId: activated ?? null,
+    });
   if (path === "/models/roles/main" && refuseModel)
     return json({ detail: "e1 is disabled" }, 422);
   if (init?.method === "PATCH" && path.includes("/inbox/")) {
@@ -180,7 +192,7 @@ async function backend(url: string, init?: RequestInit): Promise<Response> {
     if (holdDetail) await holdDetail;
     if (detailFails) return json({ detail: "boom" }, 500);
     const thread = threads.find((t) => t.id === id);
-    if (!thread) return json({ detail: "conversation not found" }, 404);
+    if (!thread) return json({ detail: "This thread no longer exists." }, 404);
     if (thread.private && !unlocked)
       return json({ detail: "private_locked" }, 403);
     return json({
@@ -322,6 +334,7 @@ beforeEach(async () => {
     relock_at: null,
     relock_minutes: 15,
   });
+  setUnscoped(true);
   refreshSessions();
   await settle();
   detailReads = [];
@@ -333,6 +346,7 @@ afterEach(async () => {
   tab = undefined;
   settlePin(false);
   mainChat().seat(null);
+  setUnscoped(true);
   await settle();
 });
 
@@ -395,6 +409,25 @@ test("a first turn puts its id in the URL while it streams, and reads no history
   expect(chat.currentId()).toBe(id);
   expect(chat.history()).toBe("ready");
 });
+
+for (const left of [false, true])
+  test(`a thread started in a project the rail doesn't list brings it into the scope${left ? ", even left before the answer" : ""}`, async () => {
+    await setActiveProject(null);
+    await visit("/calendar");
+    newThread({ projectId: "p7" });
+    await settle();
+    const answer = holdAnswers();
+    void mainChat().stream.send("hello", []);
+    await settle();
+    expect(activeProjectId()).toBeNull();
+    if (left) openThread("a");
+    await settle();
+    answer();
+    await settle();
+    expect(activeProjectId()).toBe("p7");
+    for (const run of runs.values()) run.end();
+    await settle();
+  });
 
 test("leaving before the id arrives stays left, and the run keeps streaming", async () => {
   const page = await visit("/chat/new");
@@ -1620,6 +1653,26 @@ test("a plugin window a private thread's run opens is marked untold, an ordinary
     const opened = pluginWindows().find((w) => w.pluginId === `plugin-${id}`);
     expect(opened?.untold).toBe(untold);
   }
+});
+
+test("an act that ends after the lock names nothing of a private thread, but does of others", async () => {
+  threads = [{ id: "p", title: "Diary", private: true }, ...threads];
+  refreshSessions();
+  const errors = spyOn(toast, "error").mockReturnValue(0);
+  await visit("/chat/p");
+  const ofPrivate = threadToast(roomThread());
+  const ofOrdinary = threadToast("a");
+  ofPrivate.error("diary.md was left as it is.");
+  setArea(false);
+  await settle();
+  ofPrivate.error("diary.md was left as it is.");
+  ofOrdinary.error("notes.md was left as it is.");
+  expect(errors.mock.calls.map(([said]) => said)).toEqual([
+    "diary.md was left as it is.",
+    "Couldn't finish something in a private thread.",
+    "notes.md was left as it is.",
+  ]);
+  errors.mockRestore();
 });
 
 test("moving a thread into the Private area drops the stored scroll positions", async () => {

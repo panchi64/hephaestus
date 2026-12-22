@@ -88,6 +88,11 @@ export function openThreadId(): string | null {
   return place.at === "thread" ? place.id : mainChat().currentId();
 }
 
+/** Whether the page is a new thread with nothing sent in it. */
+export const onNewThread = (): boolean =>
+  placeOf(navigator?.pathname() ?? "").at === "new" &&
+  mainChat().currentId() === null;
+
 /** A thread was deleted or put away: leave it for a new one if it is the open one. From
  *  another page this only empties the room. */
 export function closeThread(id: string): void {

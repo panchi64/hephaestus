@@ -1,5 +1,6 @@
-import { createSignal, For } from "solid-js";
+import { For } from "solid-js";
 import type { JSX } from "@solidjs/web";
+import { createDraft } from "~/lib/createDraft";
 import { Button, Chip, Input, Row, Stack, Text } from "~/ui";
 
 const SNOWFLAKE = /^\d+$/;
@@ -13,16 +14,14 @@ export function IdListField(props: {
   onAdd: (id: string) => Promise<boolean>;
   onRemove: (id: string) => void;
 }): JSX.Element {
-  const [draft, setDraft] = createSignal("");
-  const value = () => draft().trim();
+  const draft = createDraft(() => "");
+  const value = () => draft.value().trim();
   const valid = () => SNOWFLAKE.test(value()) && !props.ids.includes(value());
 
   const add = async () => {
     if (!valid()) return;
-    const sent = value();
-    if (await props.onAdd(sent)) {
-      setDraft((now) => (now.trim() === sent ? "" : now));
-    }
+    const sent = draft.value();
+    if (await props.onAdd(sent.trim())) draft.keep("", sent);
   };
 
   return (
@@ -60,9 +59,9 @@ export function IdListField(props: {
           aria-label={`Add to ${props.label}`}
           placeholder="Numeric id"
           inputmode="numeric"
-          value={draft()}
+          value={draft.value()}
           invalid={value() !== "" && !valid()}
-          onInput={(e) => setDraft(e.currentTarget.value)}
+          onInput={(e) => draft.set(e.currentTarget.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") void add();
           }}

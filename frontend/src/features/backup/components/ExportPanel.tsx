@@ -10,6 +10,7 @@ import {
   Panel,
   Resource,
   Row,
+  SavingFields,
   Stack,
   StatusFlag,
   Text,
@@ -171,16 +172,18 @@ export function ExportPanel(): JSX.Element {
           </Text>
           <InfoHint label="Chosen for each export and stored nowhere. It is the only thing that opens the file: lose it and the backup can't be recovered." />
         </Row>
-        <Input
-          type="password"
-          aria-label="Recovery passphrase"
-          value={secret()}
-          onInput={(e) => {
-            setSecret(e.currentTarget.value);
-            setError(null);
-          }}
-          placeholder="••••••••"
-        />
+        <SavingFields saving={exporting()}>
+          <Input
+            type="password"
+            aria-label="Recovery passphrase"
+            value={secret()}
+            onInput={(e) => {
+              setSecret(e.currentTarget.value);
+              setError(null);
+            }}
+            placeholder="••••••••"
+          />
+        </SavingFields>
         <Show when={error()}>
           {(reason) => (
             <ErrorState

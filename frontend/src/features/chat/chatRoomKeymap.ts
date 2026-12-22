@@ -5,9 +5,6 @@
  * and the composer keep every unmodified key for typing. `mod+shift+u` swings between the
  * panel and the transcript. Paging versions and flipping preview/code also need the View
  * to be the focused one of two views on screen.
- *
- * Esc is yielded to any other open dialog, which handles it itself. The panel's own sheet
- * marks itself `data-view-sheet` so it isn't counted as one.
  */
 
 import { useKeymap, type KeyBinding } from "~/lib/keymap";
@@ -28,10 +25,6 @@ export interface ChatRoomKeymapDeps {
 
 export function registerChatRoomKeymap(deps: ChatRoomKeymapDeps): void {
   const { viewport } = deps;
-  const otherDialogOpen = () =>
-    document.querySelector(
-      '[role="dialog"][aria-modal="true"]:not([data-view-sheet])',
-    ) !== null;
 
   /** While the panel has focus at all. */
   const inPanel = viewport.hasFocus;
@@ -97,7 +90,7 @@ export function registerChatRoomKeymap(deps: ChatRoomKeymapDeps): void {
     ...digitBindings(),
     {
       combo: "escape",
-      when: () => viewport.hasFocus() && !otherDialogOpen(),
+      when: inPanel,
       run: () => {
         if (viewport.sheetOpen()) viewport.closeSheet();
         else deps.focusTranscript();

@@ -12,6 +12,7 @@ import type { JSX } from "@solidjs/web";
 import { createSettled } from "~/lib/settled";
 import { SandboxedFrame } from "~/features/chat/components/SandboxedFrame";
 import { newThread, openThread, openThreadId } from "~/features/chat/data";
+import { areaShut } from "~/features/chat/privateArea";
 import { openWindowSession } from "~/features/plugins/windows";
 import {
   Button,
@@ -93,6 +94,10 @@ export function PluginWindow(props: {
   let bridgedSrc: string | undefined;
   onSettled(() => () => disconnect?.());
 
+  /** One a private thread's run opened can be named after what was said there, so while the
+   *  area is shut it goes by its plugin's name. */
+  const title = (): string =>
+    props.win.untold && areaShut() ? props.win.plugin : props.win.title;
   const close = (): void => windowActions.close(props.win.key);
   const focus = (): void => windowActions.focus(props.win.key);
   const reload = (): void => {
@@ -119,7 +124,9 @@ export function PluginWindow(props: {
     disconnect = connectBridge(frame, {
       plugin: props.win.plugin,
       window: props.win.window,
-      title: props.win.title,
+      get title() {
+        return title();
+      },
       bridgeToken: current.bridgeToken,
       permissions: current.permissions,
       close,
@@ -137,7 +144,7 @@ export function PluginWindow(props: {
   return (
     <section
       role="dialog"
-      aria-label={props.win.title}
+      aria-label={title()}
       class={cx(
         "pointer-events-auto absolute flex flex-col border bg-surface shadow-2",
         props.top ? "border-line-strong" : "border-line",
@@ -164,12 +171,12 @@ export function PluginWindow(props: {
         }}
       >
         <Text variant="micro" class="truncate">
-          {props.win.title.toUpperCase()}
+          {title().toUpperCase()}
         </Text>
         <div class="flex items-center gap-1">
           <button
             type="button"
-            aria-label={`Reload ${props.win.title}`}
+            aria-label={`Reload ${title()}`}
             class="p-1 text-dim hover:text-text"
             onClick={reload}
           >
@@ -177,7 +184,7 @@ export function PluginWindow(props: {
           </button>
           <button
             type="button"
-            aria-label={`Close ${props.win.title}`}
+            aria-label={`Close ${title()}`}
             class="p-1 text-dim hover:text-text"
             onClick={close}
           >
@@ -203,7 +210,7 @@ export function PluginWindow(props: {
               <Loading fallback={<LoadingText label="Opening" />}>
                 <SandboxedFrame
                   src={session().src}
-                  title={props.win.title}
+                  title={title()}
                   policy="plugin"
                   onLoad={onFrameLoad}
                 />

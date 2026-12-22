@@ -1,5 +1,11 @@
-/** Changes to a value the server only takes whole. They run one at a time, each on what
- *  the server holds by then, so none overwrites another and a failed one leaves no trace. */
+/**
+ * Changes to a value the server only takes whole. They run one at a time, each on what
+ * the server holds by then, so none overwrites another and a failed one leaves no trace.
+ *
+ * @param read Fetches the value as the server holds it.
+ * @param write Replaces it.
+ * @returns Applies one change; rejects if its read or its write fails.
+ */
 export function createSerialEdits<T>(
   read: () => Promise<T>,
   write: (next: T) => Promise<void>,

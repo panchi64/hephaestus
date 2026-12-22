@@ -25,9 +25,9 @@ const stale = {
 };
 const busy = {
   status: 409,
-  detail: "A response is already in progress in this conversation",
+  detail: "A response is already in progress in this thread.",
 };
-const notFound = { status: 404, detail: "conversation not found" };
+const notFound = { status: 404, detail: "This thread no longer exists." };
 
 function run(opts: {
   previews: RewindPreview[];

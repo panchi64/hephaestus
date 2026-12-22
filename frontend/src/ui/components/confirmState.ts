@@ -20,6 +20,9 @@ export interface ConfirmOptions {
   /** Text the operator is asked about in full, such as a message a plugin would send,
    *  shown under the detail and expandable when long. */
   quote?: string;
+  /** Reactive. The question is cancelled once this is false, for one that names something
+   *  a lock can hide while it is open. */
+  during?: () => boolean;
 }
 
 export type ConfirmChoice = "confirm" | "alternate" | "cancel";
@@ -74,6 +77,9 @@ export function settle(choice: ConfirmChoice): void {
   setTyped("");
   c.resolve(choice);
 }
+
+/** The open question's `during` has turned false. */
+export const lapsed = (): boolean => current()?.during?.() === false;
 
 /** The confirm button is waiting for the required word. */
 export const gated = (): boolean => {

@@ -13,6 +13,7 @@ import {
   createMemo,
   createRoot,
   createSignal,
+  onFlush,
   type Accessor,
 } from "solid-js";
 import { api } from "~/lib/api";
@@ -60,6 +61,20 @@ let picks = 0;
 /** Activations still in the air. */
 let activations = 0;
 
+/** The selected project if the listing shows it: an archived one is left out. */
+const listed = (dto: ProjectsDTO): string | null =>
+  dto.projects.some((p) => p.id === dto.activeId) ? dto.activeId : null;
+
+/** The selection last asked to be cleared. Asked once, since the answer brings a listing
+ *  that would ask again if the backend kept it. */
+let clearing: string | null = null;
+function clearSelection(unlisted: string | null): void {
+  if (unlisted === clearing) return;
+  clearing = unlisted;
+  if (unlisted !== null && activations === 0)
+    void select(null).catch(() => undefined);
+}
+
 const store = createRoot(() => {
   const session = useSession();
 
@@ -87,8 +102,13 @@ const store = createRoot(() => {
       // A listing fetched before an activation describes the selection being left. The
       // activation reads a fresh one when it lands.
       if (!dto || activations > 0) return;
-      setActiveId(dto.activeId);
-      if (!unscoped) setProjectScope(dto.activeId);
+      const selected = listed(dto);
+      setActiveId(selected);
+      if (!unscoped) setProjectScope(selected);
+      // Archived, here or in another window, while it was selected. The backend keeps the
+      // selection, and would file and filter by a project no surface shows.
+      const unlisted = selected === null ? dto.activeId : null;
+      onFlush(() => clearSelection(unlisted));
     },
   );
 
@@ -146,16 +166,20 @@ export function refreshProjects(): void {
 
 /** Take the selection from a listing a write returned. */
 function adopt(dto: ProjectsDTO): void {
-  store.setActiveId(dto.activeId);
-  setProjectScope(store.unscoped() ? ALL_PROJECTS : dto.activeId);
+  const selected = listed(dto);
+  store.setActiveId(selected);
+  setProjectScope(store.unscoped() ? ALL_PROJECTS : selected);
 }
 
 /** Switch the active project, or pass `null` to clear it. Rejects only if this is still the
  *  newest pick: a superseded one's failure is no longer news. */
-export async function setActiveProject(
-  projectId: string | null,
-): Promise<void> {
+export function setActiveProject(projectId: string | null): Promise<void> {
   store.setUnscoped(false);
+  return select(projectId);
+}
+
+/** Move the stored selection, whether or not "All projects" lies over it. */
+async function select(projectId: string | null): Promise<void> {
   const mine = ++picks;
   activations += 1;
   try {
@@ -177,6 +201,16 @@ export async function setActiveProject(
 export function setUnscoped(on: boolean): void {
   store.setUnscoped(on);
   setProjectScope(on ? ALL_PROJECTS : store.activeId());
+}
+
+/** Bring a project into the rail's scope without taking anything out of it: from "Unfiled
+ *  only" it is activated, which adds it to the unfiled, and over another project the scope
+ *  widens to all of them. */
+export async function showProject(projectId: string): Promise<void> {
+  const active = activeProjectId();
+  if (store.unscoped() || active === projectId) return;
+  if (active === null) await setActiveProject(projectId);
+  else setUnscoped(true);
 }
 
 export async function createProject(
@@ -203,6 +237,22 @@ export async function updateProject(
   const updated = await api.patch<Project>(`/projects/${id}`, patch);
   refreshProjects();
   return updated;
+}
+
+/**
+ * Hides a project and clears it from the selection.
+ *
+ * @returns Undoes both. The selection comes back only if nothing has been picked since.
+ */
+export async function archiveProject(id: string): Promise<() => Promise<void>> {
+  const wasSelected = store.activeId() === id;
+  await updateProject(id, { archived: true });
+  if (wasSelected) await select(null).catch(() => undefined);
+  const after = picks;
+  return async () => {
+    await updateProject(id, { archived: false });
+    if (wasSelected && picks === after) await select(id);
+  };
 }
 
 export async function deleteProject(id: string): Promise<void> {

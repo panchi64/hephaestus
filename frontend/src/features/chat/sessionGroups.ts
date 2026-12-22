@@ -103,6 +103,22 @@ export function groupSessions(
   return groups;
 }
 
+/** The threads the rail has a row for: all but those of a project that isn't listed. A
+ *  nested thread goes with the one it hangs from. */
+export function withRow(
+  sessions: ChatSummary[],
+  directories: readonly WorkspaceDirectory[],
+): ChatSummary[] {
+  const listed = new Set(directories.map((d) => d.id));
+  const { ordinary, privateRows } = splitPrivate(sessions);
+  const shown = new Set(privateRows);
+  for (const { session, anchor } of nestUnderParents(ordinary))
+    if (!anchor.projectId || listed.has(anchor.projectId)) shown.add(session);
+  return shown.size === sessions.length
+    ? sessions
+    : sessions.filter((s) => shown.has(s));
+}
+
 /** The list split into the Private area's threads and the rest, each keeping its order.
  *  Private threads file only under the area's own section, never by project, pin or
  *  recency, so none of them can surface beside an ordinary thread. */

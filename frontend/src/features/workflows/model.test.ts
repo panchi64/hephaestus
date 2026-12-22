@@ -3,7 +3,6 @@ import {
   normalizeWorkflowName,
   WORKFLOW_NAME_PATTERN,
   charCount,
-  draftAfterSave,
   workflowStatusFlag,
   workflowStatusLabel,
 } from "./model";
@@ -67,28 +66,5 @@ describe("workflow status", () => {
     expect(workflowStatusLabel(false)).toBe("HIDDEN");
     expect(workflowStatusFlag(true)).toBe("nominal");
     expect(workflowStatusFlag(false)).toBe("idle");
-  });
-});
-
-describe("draftAfterSave", () => {
-  const sent = {
-    name: "Stand Up",
-    title: "Standup",
-    description: "",
-    argumentHint: "",
-    body: "Summarise.",
-  };
-  const stored = { ...sent, name: "stand-up" };
-
-  it("takes what the backend stored", () => {
-    expect(draftAfterSave(sent, sent, stored)).toEqual(stored);
-  });
-
-  it("keeps a field typed in while the save ran", () => {
-    const draft = { ...sent, body: "Summarise yesterday." };
-    expect(draftAfterSave(draft, sent, stored)).toEqual({
-      ...stored,
-      body: "Summarise yesterday.",
-    });
   });
 });

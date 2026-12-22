@@ -1,6 +1,7 @@
 import { For, Show, createMemo, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Button, Disclosure, EmptyState, toast } from "~/ui";
+import { Button, Disclosure, EmptyState } from "~/ui";
+import { threadToast } from "../whileShown";
 import { useAgentDirectory } from "../agentDirectory";
 import {
   isLive,
@@ -61,10 +62,11 @@ export function SubagentsSurface(props: {
   const live = () => vp().subagents().filter(isLive).length;
 
   const stop = async (agent: Subagent): Promise<void> => {
+    const say = threadToast(vp().conversationId());
     try {
       await stopSubagent(agent.conversationId);
     } catch (err) {
-      toast.error(couldnt(`stop ${subagentShortName(agent)}`, err));
+      say.error(couldnt(`stop ${subagentShortName(agent)}`, err));
     }
     vp().refetchSubagents();
   };
@@ -75,19 +77,18 @@ export function SubagentsSurface(props: {
     try {
       await stopThreadAgents(id);
     } catch (err) {
-      toast.error(couldnt("stop the sub-agents", err));
+      threadToast(id).error(couldnt("stop the sub-agents", err));
     }
     vp().refetchSubagents();
   };
 
   const openAgentThread = async (agent: Subagent): Promise<void> => {
     if (!agent.opened) {
+      const say = threadToast(vp().conversationId());
       try {
         await openSubagentThread(agent.conversationId);
       } catch (err) {
-        toast.error(
-          couldnt(`open ${subagentShortName(agent)} as a thread`, err),
-        );
+        say.error(couldnt(`open ${subagentShortName(agent)} as a thread`, err));
         return;
       }
       refreshSessions();

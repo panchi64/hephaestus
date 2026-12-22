@@ -19,8 +19,8 @@ export interface OverlayStack {
   push: (entry: OverlayEntry) => () => void;
   isTop: (entry: OverlayEntry) => boolean;
   top: () => OverlayEntry | undefined;
-  /** Whether a dialog is open that `el` is not part of. */
-  covers: (el: Element) => boolean;
+  /** Whether a dialog is open that `el` is not part of; without one, whether any is. */
+  covers: (el?: Element | null) => boolean;
   onKeyDown: (e: KeyboardEvent) => void;
 }
 
@@ -93,7 +93,7 @@ export function createOverlayStack(): OverlayStack {
     top,
     covers: (el) => {
       const dialog = entries.findLast((entry) => entry.dialog);
-      return dialog !== undefined && !dialog.root()?.contains(el);
+      return dialog !== undefined && !(el && dialog.root()?.contains(el));
     },
     onKeyDown(e) {
       const entry = top();
@@ -110,8 +110,9 @@ export function createOverlayStack(): OverlayStack {
 
 export const overlays = createOverlayStack();
 
-/** Whether a dialog, drawer, menu, popover or lightbox is open. A page-level key handler
- *  that would act behind one checks this, or `defaultPrevented`, and stands down. */
+/** Whether a dialog, drawer, menu, popover or lightbox is open. A key handler of the page's
+ *  own that would act behind one checks this, or `defaultPrevented`, and stands down;
+ *  `~/lib/keymap` does so for its bindings. */
 export const isOverlayOpen = (): boolean => overlays.top() !== undefined;
 
 /** Focuses an element for the page rather than for a press of the operator's (a thread

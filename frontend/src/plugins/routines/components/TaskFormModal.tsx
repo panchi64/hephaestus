@@ -15,6 +15,7 @@ import {
   Resource,
   Row,
   Select,
+  SavingFields,
   Stack,
   Text,
   Textarea,
@@ -159,7 +160,7 @@ export function TaskFormModal(props: {
         </Row>
       }
     >
-      <fieldset class="contents" disabled={form.saving}>
+      <SavingFields saving={form.saving}>
         <Stack gap={4}>
           <Select
             label="Kind"
@@ -271,7 +272,7 @@ export function TaskFormModal(props: {
             </Stack>
           </Show>
         </Stack>
-      </fieldset>
+      </SavingFields>
     </Modal>
   );
 }

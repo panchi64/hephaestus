@@ -18,23 +18,24 @@ import {
   endpointsListing,
   modelPickerGroups,
 } from "~/lib/stores/models";
+import { createDraft } from "~/lib/createDraft";
 import {
+  changeChoosableModels,
   refreshChoosableModels,
-  saveChoosableModels,
   useChoosableModels,
 } from "../data";
-import { createDraft } from "../createDraft";
 import {
   CHOOSABLE_NOTE_MAX,
   choosableKey,
+  withRestored,
   type ChoosableModel,
 } from "../model";
 
-type Entry = Pick<ChoosableModel, "endpointId" | "model" | "note">;
-
-const save = async (next: readonly Entry[]): Promise<boolean> => {
+const save = async (
+  ...change: Parameters<typeof changeChoosableModels>
+): Promise<boolean> => {
   try {
-    await saveChoosableModels(next);
+    await changeChoosableModels(...change);
     return true;
   } catch (e) {
     toast.error(`Couldn't save the list of models. ${errorText(e)}`);
@@ -69,32 +70,48 @@ export function ChoosableModels(): JSX.Element {
 function ChoosableList(props: { entries: ChoosableModel[] }): JSX.Element {
   const [picked, setPicked] = createSignal("");
   const [note, setNote] = createSignal("");
+  const [adding, setAdding] = createSignal(false);
   useUnsavedGuard(() => note().trim() !== "");
 
   const add = async (): Promise<void> => {
-    const sel = decodeModelValue(picked());
-    if (!sel) return;
+    const sent = { picked: picked(), note: note() };
+    const sel = decodeModelValue(sent.picked);
+    if (!sel || adding()) return;
     const entry = {
       endpointId: sel.endpointId,
       model: sel.model,
-      note: note().trim(),
+      note: sent.note.trim(),
     };
-    if (await save([...props.entries, entry])) {
-      setPicked("");
-      setNote("");
-    }
+    setAdding(true);
+    const added = await save((list) => [...list, entry]);
+    setAdding(false);
+    if (!added) return;
+    setPicked((now) => (now === sent.picked ? "" : now));
+    setNote((now) => (now === sent.note ? "" : now));
   };
 
   const remove = async (target: ChoosableModel): Promise<void> => {
-    const before = props.entries;
-    if (await save(before.filter((e) => e !== target)))
-      toast.success(`Removed ${target.model}.`, {
-        action: { label: "Undo", onClick: () => void save(before) },
-      });
+    const key = choosableKey(target);
+    let at = 0;
+    const removed = await save((list) => {
+      at = list.findIndex((e) => choosableKey(e) === key);
+      return list.filter((e) => choosableKey(e) !== key);
+    });
+    if (!removed) return;
+    toast.success(`Removed ${target.model}.`, {
+      action: {
+        label: "Undo",
+        onClick: () => void save((list) => withRestored(list, target, at)),
+      },
+    });
   };
 
   const editNote = (target: ChoosableModel, text: string): Promise<boolean> =>
-    save(props.entries.map((e) => (e === target ? { ...e, note: text } : e)));
+    save((list) =>
+      list.map((e) =>
+        choosableKey(e) === choosableKey(target) ? { ...e, note: text } : e,
+      ),
+    );
 
   return (
     <>
@@ -124,7 +141,12 @@ function ChoosableList(props: { entries: ChoosableModel[] }): JSX.Element {
           aria-label="Note for the new model"
           onInput={(e) => setNote(e.currentTarget.value)}
         />
-        <Button leading="plus" disabled={!picked()} onClick={() => void add()}>
+        <Button
+          leading="plus"
+          disabled={!picked()}
+          pending={adding()}
+          onClick={() => void add()}
+        >
           Add
         </Button>
       </Row>
@@ -144,8 +166,10 @@ function ChoosableRow(props: {
       ?.name ?? "missing";
 
   const saveNote = async (): Promise<void> => {
-    if (draft.dirty() && (await props.onSaveNote(draft.value().trim())))
-      toast.success("Note saved.");
+    const sent = draft.value();
+    if (!draft.dirty() || !(await props.onSaveNote(sent.trim()))) return;
+    draft.keep(sent.trim(), sent);
+    toast.success("Note saved.");
   };
 
   return (

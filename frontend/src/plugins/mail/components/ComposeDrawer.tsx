@@ -8,6 +8,7 @@ import {
   errorText,
   Input,
   Row,
+  SavingFields,
   Stack,
   Textarea,
   useUnsavedGuard,
@@ -110,7 +111,7 @@ export function ComposeDrawer(props: ComposeDrawerProps): JSX.Element {
       }
     >
       <Stack gap={4}>
-        <fieldset class="contents" disabled={sending()}>
+        <SavingFields saving={sending()}>
           <Input
             label="To"
             value={to()}
@@ -136,7 +137,7 @@ export function ComposeDrawer(props: ComposeDrawerProps): JSX.Element {
             value={body()}
             onInput={(e) => setBody(e.currentTarget.value)}
           />
-        </fieldset>
+        </SavingFields>
       </Stack>
     </Drawer>
   );

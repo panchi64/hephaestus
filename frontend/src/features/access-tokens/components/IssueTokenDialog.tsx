@@ -8,6 +8,7 @@ import {
   Input,
   Modal,
   Resource,
+  SavingFields,
   Stack,
   Text,
   toast,
@@ -68,45 +69,47 @@ export function IssueTokenDialog(props: {
       class="max-w-lg"
     >
       <Stack gap={3}>
-        <Input
-          label="Label"
-          value={label()}
-          onInput={(e) => setLabel(e.currentTarget.value)}
-          placeholder="laptop CLI"
-          hint="How you'll recognize this token later. The token itself is shown only once."
-        />
-        <Stack gap={2}>
-          <Text variant="label" tone="bright">
-            Scopes
-          </Text>
-          <Text variant="caption" tone="dim">
-            The token reaches only what you grant here. Anything outside its
-            scopes is refused, including issuing tokens, the vault, backups, and
-            the host shell, which no token can ever reach.
-          </Text>
-          <Resource
-            data={scopes}
-            errorMessage="Couldn't read the scopes"
-            onRetry={refreshTokenScopes}
-          >
-            {(list) => (
-              <For each={list()}>
-                {(scope) => (
-                  <Stack gap={0}>
-                    <Checkbox
-                      label={scope.label}
-                      checked={chosen().includes(scope.id)}
-                      onChange={() => toggle(scope.id)}
-                    />
-                    <Text variant="caption" tone="dim" class="pl-6">
-                      {scope.description}
-                    </Text>
-                  </Stack>
-                )}
-              </For>
-            )}
-          </Resource>
-        </Stack>
+        <SavingFields saving={saving()}>
+          <Input
+            label="Label"
+            value={label()}
+            onInput={(e) => setLabel(e.currentTarget.value)}
+            placeholder="laptop CLI"
+            hint="How you'll recognize this token later. The token itself is shown only once."
+          />
+          <Stack gap={2}>
+            <Text variant="label" tone="bright">
+              Scopes
+            </Text>
+            <Text variant="caption" tone="dim">
+              The token reaches only what you grant here. Anything outside its
+              scopes is refused, including issuing tokens, the vault, backups,
+              and the host shell, which no token can ever reach.
+            </Text>
+            <Resource
+              data={scopes}
+              errorMessage="Couldn't read the scopes"
+              onRetry={refreshTokenScopes}
+            >
+              {(list) => (
+                <For each={list()}>
+                  {(scope) => (
+                    <Stack gap={0}>
+                      <Checkbox
+                        label={scope.label}
+                        checked={chosen().includes(scope.id)}
+                        onChange={() => toggle(scope.id)}
+                      />
+                      <Text variant="caption" tone="dim" class="pl-6">
+                        {scope.description}
+                      </Text>
+                    </Stack>
+                  )}
+                </For>
+              )}
+            </Resource>
+          </Stack>
+        </SavingFields>
         <div class="flex justify-end gap-2">
           <Button
             variant="ghost"

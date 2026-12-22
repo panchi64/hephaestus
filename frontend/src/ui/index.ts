@@ -172,6 +172,10 @@ export {
   type ButtonSize,
 } from "./components/Button";
 export { Input, type InputProps } from "./components/Input";
+export {
+  SavingFields,
+  type SavingFieldsProps,
+} from "./components/SavingFields";
 export { PathInput, type PathInputProps } from "./components/PathInput";
 export { Textarea, type TextareaProps } from "./components/Textarea";
 export { Composer } from "./components/composer/Composer";

@@ -9,8 +9,8 @@
  */
 
 import { createSignal, onCleanup } from "solid-js";
-import { toast } from "~/ui";
 import { couldnt } from "../couldnt";
+import { roomThread, threadToast } from "../whileShown";
 
 /** A file the panel's DOWNLOAD control can fetch on demand. `getBlob` is a thunk
  *  because the bytes are usually already in hand and should not be re-fetched, but
@@ -79,9 +79,10 @@ export function activeDownload(): ActiveDownload | null {
 export function triggerDownload(): void {
   const download = activeDownload();
   if (!download) return;
+  const say = threadToast(roomThread());
   download.getBlob().then(
     (blob) => downloadBlob(download.name, blob),
-    (err: unknown) => toast.error(couldnt(`download ${download.name}`, err)),
+    (err: unknown) => say.error(couldnt(`download ${download.name}`, err)),
   );
 }
 

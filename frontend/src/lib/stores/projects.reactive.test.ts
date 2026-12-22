@@ -7,10 +7,38 @@ import { ALL_PROJECTS } from "~/lib/api/projectScope";
 const real = { fetch: globalThis.fetch, localStorage: globalThis.localStorage };
 
 const saved = new Map([["heph.projects.active", ALL_PROJECTS]]);
-const listing = { projects: [], activeId: "p1" };
+/** What the backend holds. Its listing leaves archived projects out, but not a selection
+ *  that names one. */
+const held = {
+  activeId: "p1" as string | null,
+  archived: new Map([
+    ["p1", false],
+    ["p2", false],
+  ]),
+};
+const listing = () => ({
+  projects: [...held.archived]
+    .filter(([, archived]) => !archived)
+    .map(([id]) => ({ id, name: id })),
+  activeId: held.activeId,
+});
 let unlocked = false;
 let refuse = false;
+/** A backend that answers a cleared selection without clearing it. */
+let stuck = false;
 let asked: { path: string; scope: string | null }[] = [];
+
+function projects(path: string, init?: RequestInit): unknown {
+  const [, , id, act] = path.split("/");
+  if (act === "activate") held.activeId = id!;
+  else if (id === "deactivate" && !stuck) held.activeId = null;
+  else if (init?.method === "PATCH") {
+    const { archived } = JSON.parse(String(init.body)) as { archived: boolean };
+    held.archived.set(id!, archived);
+    return { id, name: id };
+  }
+  return listing();
+}
 
 const settle = async (): Promise<void> => {
   for (let i = 0; i < 8; i++) {
@@ -49,7 +77,7 @@ beforeAll(async () => {
       return Promise.resolve(
         refuse
           ? Response.json({ detail: "The database is busy" }, { status: 500 })
-          : Response.json(listing),
+          : Response.json(projects(path, init)),
       );
     },
   });
@@ -103,4 +131,88 @@ test("leaving All projects lands on the backend's stored project", async () => {
   store.refreshProjects();
   await settle();
   expect(asked).toEqual([{ path: "/projects", scope: "p1" }]);
+});
+
+/** Where the client, the saved header and the backend each say the scope is. */
+const scopes = () => [
+  store.activeProjectId(),
+  saved.get("heph.projects.active") ?? null,
+  held.activeId,
+];
+
+test("archiving the selected project clears it everywhere, and Undo brings it back", async () => {
+  expect(scopes()).toEqual(["p1", "p1", "p1"]);
+  const undo = await store.archiveProject("p1");
+  await settle();
+  expect(scopes()).toEqual([null, null, null]);
+  await undo();
+  await settle();
+  expect(scopes()).toEqual(["p1", "p1", "p1"]);
+});
+
+test("Undo leaves a project picked since", async () => {
+  const undo = await store.archiveProject("p1");
+  await store.setActiveProject("p2");
+  await undo();
+  await settle();
+  expect(scopes()).toEqual(["p2", "p2", "p2"]);
+  expect(store.projectsListing()?.projects.map((p) => p.id)).toEqual([
+    "p1",
+    "p2",
+  ]);
+});
+
+test("archiving another project leaves the selection alone", async () => {
+  await store.archiveProject("p1");
+  await settle();
+  expect(scopes()).toEqual(["p2", "p2", "p2"]);
+  held.archived.set("p1", false);
+});
+
+test("a selected project another window archived is cleared at the next read", async () => {
+  held.archived.set("p2", true);
+  store.refreshProjects();
+  await settle();
+  expect(scopes()).toEqual([null, null, null]);
+  held.archived.set("p2", false);
+});
+
+test("a backend that keeps such a selection is asked to clear it once", async () => {
+  await store.setActiveProject("p2");
+  await settle();
+  stuck = true;
+  held.archived.set("p2", true);
+  asked = [];
+  store.refreshProjects();
+  await settle();
+  await settle();
+  expect(
+    asked.filter(({ path }) => path === "/projects/deactivate"),
+  ).toHaveLength(1);
+  expect(store.activeProjectId()).toBeNull();
+  stuck = false;
+  held.archived.set("p2", false);
+});
+
+test("a selected project another window deleted is cleared at the next read", async () => {
+  await store.setActiveProject("p2");
+  await settle();
+  held.archived.delete("p2");
+  held.activeId = null;
+  store.refreshProjects();
+  await settle();
+  expect(scopes()).toEqual([null, null, null]);
+  held.archived.set("p2", false);
+});
+
+test("showing a project widens the scope and takes nothing out of it", async () => {
+  await store.showProject("p1");
+  await settle();
+  expect(scopes()).toEqual(["p1", "p1", "p1"]);
+
+  await store.showProject("p2");
+  await settle();
+  expect(store.isUnscoped()).toBe(true);
+  expect(saved.get("heph.projects.active")).toBe(ALL_PROJECTS);
+  expect(held.activeId).toBe("p1");
 });

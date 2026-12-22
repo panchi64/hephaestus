@@ -1,13 +1,32 @@
 import type { JSX } from "@solidjs/web";
-import { Button, copyToClipboard, Modal, Stack, Text } from "~/ui";
+import {
+  Button,
+  confirm,
+  copyToClipboard,
+  Modal,
+  Stack,
+  Text,
+  useUnsavedGuard,
+} from "~/ui";
 import type { IssuedAccessToken } from "../model";
 
-/** The one showing of a new token. It closes by Done alone, since the token can't be
- *  shown again. */
+const askToLeave = (): Promise<boolean> =>
+  confirm({
+    title: "Leave without the token?",
+    detail:
+      "It can't be shown again. If you haven't copied it, you will have to issue a new one.",
+    confirmLabel: "Leave",
+    cancelLabel: "Stay",
+    tone: "alert",
+  });
+
+/** The one showing of a new token. It closes by Done alone, and Back or a closed tab asks,
+ *  since the token can't be shown again. */
 export function NewTokenDialog(props: {
   token: IssuedAccessToken | null;
   onDone: () => void;
 }): JSX.Element {
+  useUnsavedGuard(() => props.token !== null, askToLeave);
   const copy = () => {
     if (props.token) void copyToClipboard(props.token.token, "Token");
   };

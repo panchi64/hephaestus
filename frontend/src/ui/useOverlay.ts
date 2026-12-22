@@ -44,16 +44,32 @@ export interface Overlay {
   };
 }
 
-/** Where focus went back to for each overlay box that has closed, so a dialog opened from
- *  a menu item, itself gone by then, returns focus to the menu's trigger. */
-const returnedTo = new WeakMap<Element, Element>();
+/** What each overlay box that has closed was opened from, so a dialog opened from a menu
+ *  item, itself gone by then, returns focus to the menu's trigger. */
+const openedFrom = new WeakMap<Element, Element[]>();
 
-function returnTarget(origin: Element | null): HTMLElement | undefined {
-  let el = origin;
-  // Up through the removed box, then across to where that box returned focus.
-  while (el && !el.isConnected) el = returnedTo.get(el) ?? el.parentElement;
-  if (el instanceof HTMLElement && el !== document.body) return el;
-  return overlays.top()?.root();
+/** An element and what it was inside, which can't be read once it is removed. */
+function pathTo(el: Element | null): Element[] {
+  const path: Element[] = [];
+  for (let at = el; at; at = at.parentElement) path.push(at);
+  return path;
+}
+
+/** Where focus goes when an overlay closes: the element it came from, or, once that is
+ *  gone, what the closed overlay that held it was opened from. */
+function returnTarget(path: Element[]): HTMLElement | undefined {
+  const top = overlays.top()?.root();
+  const crossed = new Set<Element>();
+  let at = path;
+  while (at.length > 0 && !at[0].isConnected) {
+    if (top && at.includes(top)) return top;
+    const box = at.find((el) => openedFrom.has(el) && !crossed.has(el));
+    if (!box) return top;
+    crossed.add(box);
+    at = openedFrom.get(box) ?? [];
+  }
+  const el = at[0];
+  return el instanceof HTMLElement && el !== document.body ? el : top;
 }
 
 function focusInside(root: HTMLElement | undefined): void {
@@ -74,7 +90,7 @@ export function useOverlay(options: OverlayOptions): Overlay {
 
   createEffect(
     // Read while computing, before anything inside the overlay can take focus.
-    () => (isOpen() ? { origin: document.activeElement } : null),
+    () => (isOpen() ? { from: pathTo(document.activeElement) } : null),
     (opened) => {
       if (!opened) return;
       const remove = overlays.push(entry);
@@ -86,12 +102,12 @@ export function useOverlay(options: OverlayOptions): Overlay {
         const wasTop = overlays.isTop(entry);
         remove();
         const root = options.root();
-        if (root && opened.origin) returnedTo.set(root, opened.origin);
+        if (root) openedFrom.set(root, opened.from);
         const active = document.activeElement;
         const held =
           !active || active === document.body || root?.contains(active);
         if (wasTop && held)
-          returnTarget(opened.origin)?.focus({ preventScroll: true });
+          returnTarget(opened.from)?.focus({ preventScroll: true });
       };
     },
   );

@@ -113,10 +113,10 @@ export function NotificationPanel(props: { close: () => void }): JSX.Element {
     );
   };
 
-  const row = (n: Notification, fading: boolean) => (
+  const row = (n: Notification, fading: () => boolean) => (
     <NotificationRow
       notification={n}
-      fading={fading}
+      fading={fading()}
       onOpen={open}
       onToggleRead={toggleRead}
       onDismiss={(item) =>
@@ -202,7 +202,7 @@ export function NotificationPanel(props: { close: () => void }): JSX.Element {
               when={unreadRows().length > 0}
               fallback={none("check", "All caught up")}
             >
-              <For each={unreadRows()}>{(n) => row(n, leaving())}</For>
+              <For each={unreadRows()}>{(n) => row(n, leaving)}</For>
             </Show>
           }
         >
@@ -216,7 +216,7 @@ export function NotificationPanel(props: { close: () => void }): JSX.Element {
                   <Text variant="micro" tone="dim" class="block px-3 pb-1 pt-2">
                     {group.label}
                   </Text>
-                  <For each={group.items}>{(n) => row(n, false)}</For>
+                  <For each={group.items}>{(n) => row(n, () => false)}</For>
                 </section>
               )}
             </For>

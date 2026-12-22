@@ -14,8 +14,12 @@ keepDraftsInMemory(NEW_PRIVATE_DRAFT);
 /** The key the room's composer keeps a saved thread's unsent draft under. */
 export const threadDraftKey = (id: string): string => `chat:${id}`;
 
+/** The key a thread's half-typed edits of sent messages are kept under
+ *  (`messageEdits.ts`). */
+export const threadEditsKey = (id: string): string => `edits:${id}`;
+
 /** The key `SubagentDetail` keeps the draft of a message to a sub-agent under. */
-const agentDraftKey = (id: string): string => `agent:${id}`;
+export const agentDraftKey = (id: string): string => `agent:${id}`;
 
 /** Whether a thread is in the Private area, or `unknown` until something has said. */
 export type Filing = "private" | "ordinary" | "unknown";
@@ -26,9 +30,10 @@ const HOMES: Record<Filing, DraftHome> = {
   unknown: "undecided",
 };
 
-/** Keep a thread's drafts where its filing allows: its own, and the one written to it from
- *  its parent's panel. */
+/** Keep a thread's drafts where its filing allows: its own, its message edits, and the one
+ *  written to it from its parent's panel. */
 export function fileDrafts(id: string, filing: Filing): void {
   setDraftHome(threadDraftKey(id), HOMES[filing]);
+  setDraftHome(threadEditsKey(id), HOMES[filing]);
   setDraftHome(agentDraftKey(id), HOMES[filing]);
 }

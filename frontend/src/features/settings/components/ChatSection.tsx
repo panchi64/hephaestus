@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { createMemo, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { errorText, Panel, Resource, Stack, Toggle, toast } from "~/ui";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
@@ -38,7 +38,9 @@ function createSavingSwitch(
   save: (on: boolean) => Promise<unknown>,
   what: string,
 ): { on: () => boolean; flip: (next: boolean) => Promise<void> } {
-  const [on, setOn] = createSignal(() => stored());
+  // A memo, so another field's save, which re-reads every setting, doesn't reset the switch.
+  const read = createMemo(() => stored());
+  const [on, setOn] = createSignal(() => read());
   return {
     on,
     flip: async (next) => {

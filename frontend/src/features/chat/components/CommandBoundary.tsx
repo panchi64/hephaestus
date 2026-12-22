@@ -1,6 +1,7 @@
 import { Show, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Button, Row, Stack, Text, toast } from "~/ui";
+import { Button, Row, Stack, Text } from "~/ui";
+import { roomThread, threadToast } from "../whileShown";
 import { allowableHost, boundaryReadout } from "../commandBoundary";
 import { useAllowHost } from "../allowHostContext";
 import { couldnt } from "../couldnt";
@@ -99,12 +100,13 @@ function AllowHost(props: { host: string }): JSX.Element {
   async function allow(): Promise<void> {
     if (!allowHost || state() !== "idle") return;
     setState("pending");
+    const say = threadToast(roomThread());
     try {
       await allowHost(props.host);
       setState("allowed");
     } catch (err) {
       setState("idle");
-      toast.error(couldnt(`allow ${props.host}`, err));
+      say.error(couldnt(`allow ${props.host}`, err));
     }
   }
 

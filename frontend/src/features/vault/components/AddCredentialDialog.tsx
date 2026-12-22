@@ -6,6 +6,7 @@ import {
   errorText,
   Input,
   Modal,
+  SavingFields,
   Stack,
   Text,
   toast,
@@ -70,7 +71,7 @@ export function AddCredentialDialog(props: {
       }
     >
       <Stack gap={3}>
-        <fieldset class="contents" disabled={busy()}>
+        <SavingFields saving={busy()}>
           <Input
             label="Name"
             value={draft().name}
@@ -95,7 +96,7 @@ export function AddCredentialDialog(props: {
             onInput={(e) => set("password", e.currentTarget.value)}
             placeholder="••••••••"
           />
-        </fieldset>
+        </SavingFields>
         <Show when={error()}>
           <Text variant="caption" tone="alert">
             {error()}

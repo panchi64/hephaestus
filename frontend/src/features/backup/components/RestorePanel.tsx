@@ -9,6 +9,7 @@ import {
   Input,
   Panel,
   Row,
+  SavingFields,
   Stack,
   StatusFlag,
   Text,
@@ -141,16 +142,18 @@ export function RestorePanel(): JSX.Element {
           />
         </div>
 
-        <Input
-          label="Recovery passphrase"
-          type="password"
-          value={secret()}
-          onInput={(e) => {
-            setSecret(e.currentTarget.value);
-            setError(null);
-          }}
-          placeholder="••••••••"
-        />
+        <SavingFields saving={restoring()}>
+          <Input
+            label="Recovery passphrase"
+            type="password"
+            value={secret()}
+            onInput={(e) => {
+              setSecret(e.currentTarget.value);
+              setError(null);
+            }}
+            placeholder="••••••••"
+          />
+        </SavingFields>
 
         <Show when={error()}>
           {(reason) => (

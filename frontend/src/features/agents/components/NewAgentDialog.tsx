@@ -4,6 +4,7 @@ import {
   Button,
   Modal,
   Select,
+  SavingFields,
   Stack,
   Text,
   discardThen,
@@ -134,7 +135,7 @@ export function NewAgentDialog(props: {
           A new agent starts as a draft. Publish it once its instructions and
           limits read right.
         </Text>
-        <fieldset class="contents" disabled={busy()}>
+        <SavingFields saving={busy()}>
           <IdentityFields
             name={name()}
             description={description()}
@@ -164,7 +165,7 @@ export function NewAgentDialog(props: {
               sub-agent model, or the launching agent's own.
             </Text>
           </Stack>
-        </fieldset>
+        </SavingFields>
         <Show when={formError()}>
           <Text variant="caption" tone="alert">
             {formError()}

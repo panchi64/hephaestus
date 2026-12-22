@@ -23,11 +23,16 @@ export interface QueuedEditDeps {
   onSave: (text: string) => void;
   /** Ask the run to hold this message back, or to stop. */
   onHold?: (held: boolean) => void;
+  /** Called as the editor opens, for where its text goes if it is taken off screen with
+   *  changes in it: the thread can be another one by then. */
+  returnTo?: () => (text: string) => void;
 }
 
 export interface QueuedEdit {
   editing: Accessor<boolean>;
   draft: Accessor<string>;
+  /** Something other than what the message says is typed. */
+  changed: Accessor<boolean>;
   /** A keystroke. */
   write: (text: string) => void;
   start: () => void;
@@ -41,6 +46,9 @@ export function createQueuedEdit(deps: QueuedEditDeps): QueuedEdit {
   const [draft, setDraft] = createSignal("");
   // A plain copy, since a save can come in the same tick as the keystroke before it.
   let written = "";
+  const [opened, setOpened] = createSignal("");
+  let from = "";
+  let giveBack: ((text: string) => void) | undefined;
   let holding = false;
 
   const write = (text: string): void => {
@@ -58,11 +66,15 @@ export function createQueuedEdit(deps: QueuedEditDeps): QueuedEdit {
 
   const close = (): void => {
     setEditing(false);
+    giveBack = undefined;
     release();
   };
 
   const start = (): void => {
-    write(deps.initial());
+    from = deps.initial();
+    setOpened(from);
+    write(from);
+    giveBack = deps.returnTo?.();
     setEditing(true);
     if (!deps.messageId() || !deps.queued()) return;
     holding = true;
@@ -76,7 +88,22 @@ export function createQueuedEdit(deps: QueuedEditDeps): QueuedEdit {
   };
 
   // Disposal may not write the editor's own signals, and nothing reads them after it.
-  onCleanup(release);
+  onCleanup(() => {
+    release();
+    const typed = written.trim();
+    const back = giveBack;
+    // A microtask later the composer going with this editor has let go of its draft.
+    if (back && typed && typed !== from.trim())
+      queueMicrotask(() => back(typed));
+  });
 
-  return { editing, draft, write, start, cancel: close, save };
+  return {
+    editing,
+    draft,
+    changed: () => editing() && draft().trim() !== opened().trim(),
+    write,
+    start,
+    cancel: close,
+    save,
+  };
 }

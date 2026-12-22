@@ -1,5 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { namesPath, pickedPath } from "./useFileRefs";
+import { namesPath, notePicked, pickedIn, pickedPath } from "./useFileRefs";
+
+test("a message sent again carries the files picked for it, in its own project only", () => {
+  notePicked("p", "src/a.ts");
+  notePicked("p", "src/b.ts");
+  const text = "read @src/a.ts";
+  expect(pickedIn("p", text)).toEqual(["src/a.ts"]);
+  // Withdrawn or refused, then sent again.
+  expect(pickedIn("p", text)).toEqual(["src/a.ts"]);
+  expect(pickedIn("q", text)).toEqual([]);
+  expect(pickedIn(null, text)).toEqual([]);
+});
 
 /**
  * The rule that decides whether a staged reference still rides the send.

@@ -14,7 +14,8 @@ export interface OpenComposer {
   receive: (text: string, files: ComposerAttachment[]) => void;
 }
 
-let open: OpenComposer | null = null;
+/** The composers on screen: the room's and a sub-agent's. */
+const open = new Set<OpenComposer>();
 /** Drafts persist text only, so returned files wait here, for this page's life. */
 const files = new Map<string, ComposerAttachment[]>();
 
@@ -24,12 +25,10 @@ const left = new Map<string, string>();
 const given = new Map<string, { text: string; files: ComposerAttachment[] }>();
 let waiting: () => readonly { draft: string }[] = () => [];
 
-/** Called by the room while it is mounted; returns the release. */
+/** Called by whatever draws a composer, while it is mounted; returns the release. */
 export function provideComposer(composer: OpenComposer): () => void {
-  open = composer;
-  return () => {
-    if (open === composer) open = null;
-  };
+  open.add(composer);
+  return () => void open.delete(composer);
 }
 
 /** Called once by the controller, with the new threads whose first message is still out. */
@@ -42,7 +41,9 @@ export function returnDraft(
   text: string,
   returned: ComposerAttachment[] = [],
 ): void {
-  if (open?.key() === key) return open.receive(text, returned);
+  // The newest, since one being replaced can still be on its way out.
+  const here = [...open].findLast((composer) => composer.key() === key);
+  if (here) return here.receive(text, returned);
   saveDraft(key, above(text, loadDraft(key)));
   keepReturnedFiles(key, returned);
 }

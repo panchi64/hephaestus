@@ -20,3 +20,4 @@ export {
 } from "./store";
 export { PinDialogHost } from "./PinDialog";
 export { useRelockTimer } from "./useRelockTimer";
+export { useToastLock } from "./useToastLock";

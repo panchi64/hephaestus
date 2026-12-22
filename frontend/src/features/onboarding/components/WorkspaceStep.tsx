@@ -1,6 +1,14 @@
 import { createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { errorText, Input, MetaAction, Text, toast, useTheme } from "~/ui";
+import {
+  errorText,
+  Input,
+  MetaAction,
+  SavingFields,
+  Text,
+  toast,
+  useTheme,
+} from "~/ui";
 import {
   createSearchProvider,
   useSearchProvidersSettled,
@@ -12,15 +20,17 @@ import { StepShell } from "./StepShell";
 
 /** Web search as one row: the built-in SearXNG unless the operator gives an address of
  *  their own. The full provider list stays in Settings. */
-function SearchRow(): JSX.Element {
+function SearchRow(props: {
+  url: string;
+  onUrl: (url: string) => void;
+}): JSX.Element {
   const readout = useWebSearchReadout(useSearchProvidersSettled().value);
   const [open, setOpen] = createSignal(false);
-  const [url, setUrl] = createSignal("");
   const [saving, setSaving] = createSignal(false);
 
   const add = async (): Promise<void> => {
-    const baseUrl = url().trim();
-    if (!baseUrl) return;
+    const baseUrl = props.url.trim();
+    if (!baseUrl || saving()) return;
     setSaving(true);
     try {
       await createSearchProvider({
@@ -30,7 +40,7 @@ function SearchRow(): JSX.Element {
         engines: [],
         params: {},
       });
-      setUrl("");
+      props.onUrl("");
       setOpen(false);
       toast.success("Searches now go to your SearXNG.");
     } catch (e) {
@@ -81,15 +91,17 @@ function SearchRow(): JSX.Element {
           }}
         >
           <div class="min-w-0 flex-1">
-            <Input
-              label="SearXNG address"
-              value={url()}
-              onInput={(e) => setUrl(e.currentTarget.value)}
-              placeholder="http://127.0.0.1:8888"
-            />
+            <SavingFields saving={saving()}>
+              <Input
+                label="SearXNG address"
+                value={props.url}
+                onInput={(e) => props.onUrl(e.currentTarget.value)}
+                placeholder="http://127.0.0.1:8888"
+              />
+            </SavingFields>
           </div>
           <MetaAction
-            disabled={saving() || !url().trim()}
+            disabled={saving() || !props.url.trim()}
             onClick={() => void add()}
           >
             {saving() ? "adding…" : "add"}
@@ -107,6 +119,7 @@ export function WorkspaceStep(props: {
   onContinue: () => void;
 }): JSX.Element {
   const theme = useTheme();
+  const [searchUrl, setSearchUrl] = createSignal("");
   const themeValue = () =>
     theme.preference === "system" ? DEFAULT_PICK : theme.preference;
   const pickTheme = async (id: string): Promise<void> => {
@@ -118,6 +131,7 @@ export function WorkspaceStep(props: {
   return (
     <StepShell
       briefing={workspaceBriefing()}
+      unsaved={searchUrl().trim() !== ""}
       title="Preferences"
       aside="Optional"
       buttons={[
@@ -147,7 +161,7 @@ export function WorkspaceStep(props: {
           ]}
           onPick={pickTheme}
         />
-        <SearchRow />
+        <SearchRow url={searchUrl()} onUrl={setSearchUrl} />
       </div>
     </StepShell>
   );

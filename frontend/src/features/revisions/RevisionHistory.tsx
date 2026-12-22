@@ -95,6 +95,9 @@ export function RevisionHistory(props: {
   const pendingChanges = (): FileChange[] => pending.value() ?? [];
 
   async function restore(n: number): Promise<void> {
+    // The page can move on while the question is open.
+    const item = props.base;
+    const onRestored = props.onRestored;
     const restored = await confirmThen({
       title: `Restore version ${n}?`,
       detail: restoreDetail(props.unsaved ?? false),
@@ -103,7 +106,7 @@ export function RevisionHistory(props: {
       run: async () => {
         setRestoring(true);
         try {
-          await restoreRevision(props.base, n);
+          await restoreRevision(item, n);
         } finally {
           setRestoring(false);
         }
@@ -113,7 +116,7 @@ export function RevisionHistory(props: {
     });
     if (restored) {
       setSelected(null);
-      props.onRestored();
+      onRestored();
     }
   }
 

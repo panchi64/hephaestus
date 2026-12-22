@@ -6,6 +6,7 @@ import {
   Panel,
   Resource,
   Row,
+  SavingFields,
   Stack,
   StatusFlag,
   Text,
@@ -79,7 +80,7 @@ function SetForm(props: {
         void save();
       }}
     >
-      <fieldset class="contents" disabled={busy()}>
+      <SavingFields saving={busy()}>
         <Input
           type="password"
           autocomplete="off"
@@ -98,7 +99,7 @@ function SetForm(props: {
             props.onDraft({ ...props.draft, host: e.currentTarget.value })
           }
         />
-      </fieldset>
+      </SavingFields>
       <Row gap={2}>
         <Button
           type="submit"
@@ -143,17 +144,20 @@ export function PluginSecrets(props: {
   const rows = (): SecretRow[] =>
     secretRows(currentManifest(props.plugin)?.secrets ?? {}, stored());
 
-  const remove = (row: SecretRow): Promise<boolean> =>
-    confirmThen({
+  const remove = (row: SecretRow): Promise<boolean> => {
+    // The page can move on while the question is open.
+    const pluginId = props.plugin.id;
+    return confirmThen({
       title: `Remove ${row.name}?`,
       detail:
         "The stored value is deleted. The plugin cannot use it until you set it again.",
       confirmLabel: "Remove",
       tone: "alert",
-      run: () => deletePluginSecret(props.plugin.id, row.name),
+      run: () => deletePluginSecret(pluginId, row.name),
       success: `${row.name} removed`,
       failure: (err) => failureText(`Couldn't remove ${row.name}`, err),
     });
+  };
 
   return (
     <Panel label="Secrets">

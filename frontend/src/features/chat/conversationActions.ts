@@ -29,6 +29,7 @@ import type { ChatMessage } from "./model";
 import { askPutBack } from "./askRestore";
 import { fetchTurnChanges, putBackTurn } from "./data/putBack";
 import { putBackSummary } from "./putBack";
+import { threadToast } from "./whileShown";
 
 function confirmDelete(title: string, detail: string): Promise<boolean> {
   return confirm({ title, detail, confirmLabel: "Delete", tone: "alert" });
@@ -66,7 +67,7 @@ export async function retitleConversation(
     await regenerateTitle(conversationId);
     toast.success("Title regenerated");
   } catch (err) {
-    toast.error(couldnt("regenerate the title", err));
+    threadToast(conversationId).error(couldnt("regenerate the title", err));
   } finally {
     markRetitling(conversationId, false);
   }
@@ -88,7 +89,7 @@ export async function deleteConversationFlow(
     toast.success("Thread deleted");
     return true;
   } catch (err) {
-    toast.error(couldnt("delete the thread", err));
+    threadToast(conversationId).error(couldnt("delete the thread", err));
     return false;
   }
 }
@@ -104,15 +105,18 @@ export interface ConversationActionDeps {
    *  removes the thread. */
   sending: () => boolean;
   /** Resolves whether the message is gone; a failure has already been reported. */
-  removeMessage: (messageId: string) => Promise<boolean>;
+  removeMessage: (
+    messageId: string,
+    conversationId: string,
+  ) => Promise<boolean>;
   /** The thread's browser, which an open marks as running. */
   browser: BrowserState;
   /** Put the browser panel on screen. */
   showBrowser: () => void;
   /** The thread deleted, which the operator may have left while it was. */
   onDeleted: (conversationId: string) => void;
-  /** The fork's id — the room opens it, leaving the source untouched. */
-  onForked: (conversationId: string) => void;
+  /** Goes to a thread: the fork just made. */
+  openThread: (conversationId: string) => void;
 }
 
 export interface ConversationActions {
@@ -146,30 +150,27 @@ export function createConversationActions(
     await retitleConversation(id);
   }
 
-  /** Open a new conversation carrying history up to this turn.
-   *
-   *  The backend returns the *fork's* detail, so the room reseats onto the new id
-   *  rather than reloading the source and hunting for it. The source thread is
-   *  untouched, which is the whole point — a tangent shouldn't cost the
-   *  conversation it came from. */
+  /** Start a thread carrying the history up to this turn, and go to it unless the operator
+   *  has gone elsewhere meanwhile. The source thread is untouched. */
   async function fork(messageId: string): Promise<void> {
     const id = deps.conversationId();
     if (!id || deps.sending()) return;
     try {
-      deps.onForked(await forkConversation(id, messageId));
-      toast.success("Forked into a new thread");
+      const forked = await forkConversation(id, messageId);
+      if (deps.conversationId() === id) {
+        deps.openThread(forked);
+        toast.success("Forked into a new thread");
+      } else
+        toast.success("Forked into a new thread", {
+          action: { label: "Open", onClick: () => deps.openThread(forked) },
+        });
     } catch (err) {
-      toast.error(couldnt("fork this thread", err));
+      threadToast(id).error(couldnt("fork this thread", err));
     }
   }
 
-  /** Show the thread's browser in the panel — the headless Chromium the agent drives,
-   *  watched and steered by the operator from here, so they can log in or land on a page
-   *  before handing the thread on.
-   *
-   *  A session that is already running is only shown; nothing is posted. No success
-   *  toast: the panel arriving is the confirmation. Only a failure has anything to say,
-   *  and the backend's own sentence says it better than a generic line would. */
+  /** Show the thread's browser in the panel, so the operator can log in or land on a page
+   *  before handing the thread on. A session already running is only shown. */
   async function open(): Promise<void> {
     const id = deps.conversationId();
     if (!id) return;
@@ -177,9 +178,11 @@ export function createConversationActions(
       try {
         await openBrowser(id);
       } catch (err) {
-        toast.error(couldnt("open the browser", err));
+        threadToast(id).error(couldnt("open the browser", err));
         return;
       }
+      // Both below are the open thread's, which may be another by now.
+      if (deps.conversationId() !== id) return;
       deps.browser.opened();
     }
     deps.showBrowser();
@@ -199,7 +202,8 @@ export function createConversationActions(
       "This permanently deletes it, everything after it, and their images.",
     );
     if (!ok) return;
-    if (await deps.removeMessage(messageId)) toast.success("Message deleted");
+    if (await deps.removeMessage(messageId, id))
+      toast.success("Message deleted");
   }
 
   async function putBack(messageId: string): Promise<void> {
@@ -211,10 +215,11 @@ export function createConversationActions(
         toast.info("This turn changed no files in your projects.");
         return;
       }
-      if (!(await askPutBack(changes))) return;
-      toast.success(putBackSummary(await putBackTurn(id, messageId)));
+      if (!(await askPutBack(id, changes))) return;
+      const result = await putBackTurn(id, messageId);
+      threadToast(id).success(putBackSummary(result));
     } catch (err) {
-      toast.error(couldnt("put this turn back", err));
+      threadToast(id).error(couldnt("put this turn back", err));
     }
   }
 

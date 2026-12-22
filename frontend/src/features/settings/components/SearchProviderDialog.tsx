@@ -8,6 +8,7 @@ import {
   Input,
   Modal,
   Row,
+  SavingFields,
   Stack,
   Textarea,
   Toggle,
@@ -98,52 +99,54 @@ export function SearchProviderDialog(props: {
       class="max-w-lg"
     >
       <Stack gap={3}>
-        <Input
-          label="Name"
-          value={form().name}
-          onInput={(e) => set("name", e.currentTarget.value)}
-          placeholder="e.g. searxng"
-        />
-        <Input
-          label="Base URL"
-          value={form().baseUrl}
-          onInput={(e) => set("baseUrl", e.currentTarget.value)}
-          placeholder="http://localhost:8080"
-        />
-        <Input
-          label="Engines (optional, comma-separated)"
-          value={form().engines}
-          onInput={(e) => set("engines", e.currentTarget.value)}
-          placeholder="google, duckduckgo"
-          hint="Limit which SearXNG engines answer. Blank = the instance default."
-        />
-        <Input
-          label={
-            props.provider
-              ? "API key (blank keeps the stored one)"
-              : "API key (optional)"
-          }
-          type="password"
-          value={form().apiKey}
-          onInput={(e) => set("apiKey", e.currentTarget.value)}
-          placeholder="••••••••"
-          hint="Only for a guarded instance; most SearXNG setups need none."
-        />
-        <Textarea
-          label="Advanced params (optional, JSON)"
-          value={form().params}
-          onInput={(e) => set("params", e.currentTarget.value)}
-          placeholder={'{ "language": "en" }'}
-          rows={3}
-        />
-        <Row gap={4} align="center" justify="between">
-          <Field label="Enabled" orientation="row" value="" />
-          <Toggle
-            aria-label="Enabled"
-            checked={form().enabled}
-            onChange={(on) => set("enabled", on)}
+        <SavingFields saving={saving()}>
+          <Input
+            label="Name"
+            value={form().name}
+            onInput={(e) => set("name", e.currentTarget.value)}
+            placeholder="e.g. searxng"
           />
-        </Row>
+          <Input
+            label="Base URL"
+            value={form().baseUrl}
+            onInput={(e) => set("baseUrl", e.currentTarget.value)}
+            placeholder="http://localhost:8080"
+          />
+          <Input
+            label="Engines (optional, comma-separated)"
+            value={form().engines}
+            onInput={(e) => set("engines", e.currentTarget.value)}
+            placeholder="google, duckduckgo"
+            hint="Limit which SearXNG engines answer. Blank = the instance default."
+          />
+          <Input
+            label={
+              props.provider
+                ? "API key (blank keeps the stored one)"
+                : "API key (optional)"
+            }
+            type="password"
+            value={form().apiKey}
+            onInput={(e) => set("apiKey", e.currentTarget.value)}
+            placeholder="••••••••"
+            hint="Only for a guarded instance; most SearXNG setups need none."
+          />
+          <Textarea
+            label="Advanced params (optional, JSON)"
+            value={form().params}
+            onInput={(e) => set("params", e.currentTarget.value)}
+            placeholder={'{ "language": "en" }'}
+            rows={3}
+          />
+          <Row gap={4} align="center" justify="between">
+            <Field label="Enabled" orientation="row" value="" />
+            <Toggle
+              aria-label="Enabled"
+              checked={form().enabled}
+              onChange={(on) => set("enabled", on)}
+            />
+          </Row>
+        </SavingFields>
         <div class="flex justify-end gap-2">
           <Button
             variant="ghost"

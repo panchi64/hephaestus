@@ -4,14 +4,17 @@ import type { TurnChanges } from "./data/putBack";
 import type { RewindPreview } from "./data/rewind";
 import { putBackRows } from "./putBack";
 import { rewindRows, type RestoreChoice } from "./rewindRestore";
+import { whileShown } from "./whileShown";
 
 /** Put the file rewind to the operator in the shared confirmation dialog. */
 export async function askRestore(
+  conversationId: string,
   preview: RewindPreview,
   changed: boolean,
 ): Promise<RestoreChoice> {
   const choice = await choose({
     title: "Restore files first?",
+    during: whileShown(conversationId),
     detail:
       "Turns from here on changed files in your folders. Restoring overwrites them with how they were before.",
     confirmLabel: "Restore files and continue",
@@ -32,9 +35,13 @@ export async function askRestore(
 }
 
 /** Ask before putting one turn's changes back. */
-export function askPutBack(changes: TurnChanges): Promise<boolean> {
+export function askPutBack(
+  conversationId: string,
+  changes: TurnChanges,
+): Promise<boolean> {
   return confirm({
     title: "Put back this turn?",
+    during: whileShown(conversationId),
     detail:
       "Files go back to how they were before this turn, whatever changed them.",
     confirmLabel: "Put back",

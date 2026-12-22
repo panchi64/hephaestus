@@ -28,6 +28,7 @@
 import { createMemo, createSignal, type Accessor } from "solid-js";
 import { api, isApiError } from "~/lib/api";
 import { toast, type ActionTone } from "~/ui";
+import { roomThread, threadToast } from "../whileShown";
 import { couldnt } from "../couldnt";
 import { awaitingKindOf } from "./awaitingKind";
 import { liveRunIdOf } from "./liveRun";
@@ -298,6 +299,7 @@ export function createApprovalOps(deps: ApprovalDeps): ApprovalOps {
     const msg = deps.messages.find((m) => m.id === messageId);
     if (!msg?.runId) return;
     const decisions = body.decisions ?? [];
+    const say = threadToast(roomThread());
     try {
       const outcome = await api.post<ApprovalOutcomeDTO>(
         `/runs/${msg.runId}/approve`,
@@ -322,7 +324,7 @@ export function createApprovalOps(deps: ApprovalDeps): ApprovalOps {
               b.command.phase = "stale";
           }
         });
-        toast.error(err.detail);
+        say.error(err.detail);
         // The thread the decision was for is no longer the one on screen.
         if (!deps.messages.some((m) => m.id === messageId)) return;
         deps.reconcileStaleDecision().catch(() => {
@@ -334,7 +336,7 @@ export function createApprovalOps(deps: ApprovalDeps): ApprovalOps {
       }
       // A transient failure (network blip, 5xx): the decision may not have
       // landed at all, so keep the card interactive and let the operator retry.
-      toast.error(
+      say.error(
         couldnt(body.answers?.length ? "send the answer" : "send that", err),
       );
     }

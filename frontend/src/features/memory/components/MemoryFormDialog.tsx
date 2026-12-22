@@ -7,6 +7,7 @@ import {
   errorText,
   Input,
   Modal,
+  SavingFields,
   Stack,
   Textarea,
   toast,
@@ -62,7 +63,7 @@ export function MemoryFormDialog(props: {
       title={props.memory ? "Edit memory" : "Add memory"}
     >
       <Stack gap={3}>
-        <fieldset class="contents" disabled={saving()}>
+        <SavingFields saving={saving()}>
           <Input
             label="Description"
             value={description()}
@@ -81,7 +82,7 @@ export function MemoryFormDialog(props: {
             checked={pinned()}
             onChange={setPinned}
           />
-        </fieldset>
+        </SavingFields>
         <div class="flex justify-end gap-2">
           <Button
             variant="ghost"

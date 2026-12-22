@@ -56,6 +56,49 @@ test("a message that takes the operator off the page leaves no draft behind", ()
   expect(loadDraft("home")).toBe("");
 });
 
+// The preload fails this if the send reads a signal inside the effect that lets it go.
+for (const left of [false, true])
+  test(`a send held for an upload ${left ? "is called off by a switch" : "goes once the file lands"}`, async () => {
+    const [status, setStatus] = createSignal<"uploading" | "ready">(
+      "uploading",
+    );
+    const [key, setKey] = createSignal("home");
+    const files = () => [
+      { id: "u1", name: "a.png", status: status(), kbExcluded: false },
+    ];
+    const sent: string[] = [];
+    const { submit, unmount } = createRoot((end) => {
+      const [text, setText] = createSignal("look at this");
+      const props: ComposerProps = {
+        get storageKey() {
+          return key();
+        },
+        onSend: (said) => void sent.push(`${said}:${files()[0].status}`),
+      };
+      const send = createComposerSend({
+        props,
+        text,
+        setText,
+        items: files,
+        field: () => undefined,
+        announce: () => {},
+      });
+      return { submit: send.submit, unmount: end };
+    });
+    flush();
+    submit();
+    flush();
+    expect(sent).toEqual([]);
+
+    setStatus("ready");
+    if (left) setKey("elsewhere");
+    flush();
+    await Promise.resolve();
+    flush();
+    expect(sent).toEqual(left ? [] : ["look at this:ready"]);
+    unmount();
+  });
+
 test("a refused message is back in the field and in storage", async () => {
   saveDraft("home", "mend the roof");
   const composer = mount(() => Promise.resolve(false));

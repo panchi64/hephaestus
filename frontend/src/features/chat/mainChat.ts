@@ -22,7 +22,8 @@ import {
   setRunErrored,
 } from "~/lib/stores/chatActivity";
 import { markConversationRead } from "~/lib/stores/notifications";
-import { moveDraft } from "~/ui";
+import { showProject } from "~/lib/stores/projects";
+import { moveDraft, toast } from "~/ui";
 import { agentToSend } from "~/features/agents/model";
 import { toWindowSpec } from "~/features/plugins/windows";
 import { windowActions } from "~/lib/stores/pluginWindows";
@@ -33,6 +34,7 @@ import {
 } from "~/features/private";
 import { markLocked, pinRequest } from "~/features/private/store";
 import { stagedProjectId } from "~/lib/stores/stagedProject";
+import { couldnt } from "./couldnt";
 import { fetchIsPrivate, isRefusedByLock } from "./data/conversations";
 import {
   refreshSessions,
@@ -57,6 +59,7 @@ import { forgetStoredScroll } from "./scrollMemory";
 import { createChatStream } from "./stream/chatStream";
 import { fileDrafts, threadDraftKey, type Filing } from "./threadDrafts";
 import { createThreadFilings } from "./threadFilings";
+import { provideRoom } from "./whileShown";
 
 export interface MainChat {
   /** The thread the room is seated on; null is a new one. A new thread takes its backend
@@ -143,6 +146,7 @@ export function mainChat(): MainChat {
     // The thread whose first turn is streaming here: its transcript is ahead of the backend.
     const [firstTurnOf, setFirstTurnOf] = createSignal<string | null>(null);
     const filings = createThreadFilings();
+    provideRoom({ isShut: filings.isShut, current: () => seated });
     const [visit, setVisit] = createSignal<NewThreadVisit>(BARE_VISIT, {
       equals: sameVisit,
     });
@@ -213,6 +217,14 @@ export function mainChat(): MainChat {
     const unanswered = new Set<NewThreadVisit>();
     let creating: NewThreadVisit = BARE_VISIT;
     const [createdIn, setCreatedIn] = createSignal<string | undefined>();
+    /** The backend lists one project scope, and a thread just created must be in it, or it
+     *  has no row in the rail. */
+    const listUnder = (created: NewThreadVisit): void => {
+      if (created.projectId === undefined) return;
+      void showProject(created.projectId).catch((err: unknown) =>
+        toast.error(couldnt("show the thread's project", err)),
+      );
+    };
     /** The new thread has its backend id. It is the same thread, so what the operator
      *  chose and typed for it moves across before the seat does; anything left behind
      *  would read as another thread's. */
@@ -223,6 +235,7 @@ export function mainChat(): MainChat {
       filings.file([{ id, private: creating.private }]);
       moveDraft(creating.draft, threadDraftKey(id));
       setCreatedIn(creating.projectId);
+      listUnder(creating);
       setFirstTurnOf(id);
       seated = id;
       setCurrentId(id);
@@ -292,7 +305,10 @@ export function mainChat(): MainChat {
       creating = mine;
       unanswered.add(mine);
       try {
-        return await stream.send(...args);
+        const sent = await stream.send(...args);
+        // Still unanswered here: it was accepted after the operator had left it.
+        if (sent && unanswered.has(mine)) listUnder(mine);
+        return sent;
       } finally {
         unanswered.delete(mine);
         gatherLeft();

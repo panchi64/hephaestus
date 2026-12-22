@@ -11,7 +11,7 @@ import {
   useUnsavedGuard,
 } from "~/ui";
 import { inertBand } from "../contextBands";
-import { createDraft, type Draft } from "../createDraft";
+import { createDraft, type Draft } from "~/lib/createDraft";
 import { saveChatSettings } from "../data";
 import type { ChatSettings } from "../model";
 import { SettingHeader, wholeNumber } from "./NumberSetting";
@@ -41,9 +41,10 @@ export function ContextGaugeSetting(props: {
 
   const save = async () => {
     if (!dirty() || saving()) return;
+    const sent = { warn: warn.value(), alert: alert.value() };
     // At 100 the amber band would be unreachable.
-    const low = wholeNumber(warn.value(), { max: 99 });
-    const high = wholeNumber(alert.value(), { min: 2, max: 100 });
+    const low = wholeNumber(sent.warn, { max: 99 });
+    const high = wholeNumber(sent.alert, { min: 2, max: 100 });
     if (low === null || high === null) {
       toast.error("Enter whole percentages: amber 1–99, red 2–100.");
       return;
@@ -59,8 +60,8 @@ export function ContextGaugeSetting(props: {
         contextWarnThreshold: low / 100,
         contextAlertThreshold: high / 100,
       });
-      warn.keep(percent(saved.contextWarnThreshold));
-      alert.keep(percent(saved.contextAlertThreshold));
+      warn.keep(percent(saved.contextWarnThreshold), sent.warn);
+      alert.keep(percent(saved.contextAlertThreshold), sent.alert);
       toast.success("Context bar updated");
     } catch (err) {
       toast.error(`Couldn't update the context bar. ${errorText(err)}`);

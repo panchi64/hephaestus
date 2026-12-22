@@ -2,9 +2,11 @@ import { query, revalidate } from "@solidjs/router";
 import { createMemo, createSignal, onSettled, type Accessor } from "solid-js";
 import { api } from "~/lib/api";
 import type { ReindexStatusDTO } from "~/lib/api/models-types";
+import { createSerialEdits } from "~/lib/serialEdits";
 import { createSettled, type Settled } from "~/lib/settled";
 import { usePoll } from "~/lib/usePoll";
 import {
+  fetchRoles,
   refreshEndpoints,
   setEndpointEnabled,
   setRoleBinding as bindRole,
@@ -25,6 +27,7 @@ import {
 import type {
   AgentTool,
   CapabilityHealth,
+  ChoosableEntry,
   ChoosableModel,
   ChatSettings,
   EndpointInput,
@@ -153,24 +156,51 @@ export async function deleteEndpoint(id: string): Promise<void> {
 
 /* ── Role bindings ────────────────────────────────────────────────────────── */
 
-/** Bind a role to an ordered chain (and, for `embedding`, a pinned model) via
- *  the store's single role-write action, then refresh this screen's embedding
- *  readouts. Errors are intentionally *not* swallowed — the backend rejects a
- *  non-embeddings model with a 422, and the caller surfaces that detail.
- *
- *  Returns whether the bind kicked off a background re-embed — only possible for
- *  the `embedding` role, and only when the endpoint/model actually changed — so
- *  the caller can acknowledge the work the operator just set in motion. */
-export async function setRoleBinding(
+/** A role's ordered chain (first = primary) and the model pinned on it. */
+export interface RoleChain {
+  endpointIds: string[];
+  model: string | null;
+}
+
+const roleEdits = new Map<
+  string,
+  ReturnType<typeof createSerialEdits<RoleChain>>
+>();
+
+function editsOf(
   role: string,
-  endpointIds: string[],
-  model: string | null = null,
+): ReturnType<typeof createSerialEdits<RoleChain>> {
+  const known = roleEdits.get(role);
+  if (known) return known;
+  const edits = createSerialEdits<RoleChain>(
+    async () => {
+      const bound = (await fetchRoles())[role];
+      return {
+        endpointIds: bound?.endpointIds ?? [],
+        model: bound?.model ?? null,
+      };
+    },
+    ({ endpointIds, model }) => bindRole(role, endpointIds, model),
+  );
+  roleEdits.set(role, edits);
+  return edits;
+}
+
+/**
+ * Applies one change to a role's binding, which the backend only replaces whole, and
+ * refreshes this screen's embedding readouts. Rejects with the backend's reason, such as
+ * the 422 for a non-embeddings model.
+ *
+ * @returns Whether it started a background re-embed, which only `embedding` can.
+ */
+export async function changeRoleBinding(
+  role: string,
+  edit: (current: RoleChain) => RoleChain,
 ): Promise<boolean> {
-  await bindRole(role, endpointIds, model);
+  await editsOf(role)(edit);
   void refreshCapabilityHealth(); // a bind can flip recall health
-  // A changed embedding endpoint/model strands existing vectors, so the backend
-  // heals them with a background re-embed. Pull the just-started status so the
-  // live readout (and its poller) reflect it; report whether one kicked off.
+  // The backend re-embeds what a changed embedding model stranded: read the status it has
+  // just started, so the live readout and its poller show it.
   if (role !== "embedding") return false;
   await refreshReindexStatus();
   return reindexStatus()?.state === "running";
@@ -517,9 +547,11 @@ const toChoosable = (dto: ChoosableModelDTO): ChoosableModel => ({
   local: dto.local,
 });
 
+const readChoosableModels = async (): Promise<ChoosableModel[]> =>
+  (await api.get<ChoosableModelDTO[]>("/models/choosable")).map(toChoosable);
+
 const getChoosableModels = query(
-  async (): Promise<ChoosableModel[]> =>
-    (await api.get<ChoosableModelDTO[]>("/models/choosable")).map(toChoosable),
+  readChoosableModels,
   "settings:choosable-models",
 );
 
@@ -533,11 +565,12 @@ export function refreshChoosableModels(): void {
   revalidate(getChoosableModels.key);
 }
 
-/** Replace the whole list. A new entry on a non-tool-calling endpoint is a 422, on a
- *  missing one a 404; an entry already saved stays even while unavailable. */
-export async function saveChoosableModels(
-  entries: readonly Pick<ChoosableModel, "endpointId" | "model" | "note">[],
-): Promise<void> {
+/** Applies one change to the stored list, which the backend only replaces whole. A new
+ *  entry on a non-tool-calling endpoint is a 422, on a missing one a 404; an entry already
+ *  saved stays even while unavailable. */
+export const changeChoosableModels = createSerialEdits<
+  readonly ChoosableEntry[]
+>(readChoosableModels, async (entries) => {
   await api.put("/models/choosable", {
     models: entries.map((e) => ({
       endpoint_id: e.endpointId,
@@ -546,7 +579,7 @@ export async function saveChoosableModels(
     })),
   });
   refreshChoosableModels();
-}
+});
 
 const getAgentTools = query(
   () => api.get<AgentTool[]>("/tools"),

@@ -2,8 +2,8 @@
 
 import { confirmThen, toast, type MenuItem } from "~/ui";
 import {
+  archiveProject,
   deleteProject,
-  updateProject,
   type Project,
 } from "~/lib/stores/projects";
 import {
@@ -12,38 +12,47 @@ import {
 } from "~/lib/stores/stagedProject";
 import { DELETE_PROJECT_DETAIL } from "~/features/projects/model";
 import { couldnt } from "./couldnt";
-import { closeThread, openThreadId, refreshSessions } from "./data";
+import { closeThread, openThread, openThreadId, refreshSessions } from "./data";
 import type { ChatSummary } from "./model";
-
-function unstage(projectId: string): void {
-  if (stagedProjectId() === projectId) setStagedProjectId(undefined);
-}
+import { onNewThread } from "./threadNavigation";
 
 /** Hides the project and its threads; nothing is deleted. */
 async function archive(
   project: Project,
   threads: readonly ChatSummary[],
 ): Promise<void> {
+  const staged = stagedProjectId() === project.id;
+  let restore: () => Promise<void>;
   try {
-    await updateProject(project.id, { archived: true });
+    restore = await archiveProject(project.id);
   } catch (err) {
     toast.error(couldnt(`archive ${project.name}`, err));
     return;
   }
-  unstage(project.id);
   // Left open, an archived thread would have no row in the rail.
   const open = openThreadId();
-  if (open && threads.find((s) => s.id === open)?.projectId === project.id)
-    closeThread(open);
+  const closed =
+    open && threads.find((s) => s.id === open)?.projectId === project.id
+      ? open
+      : null;
+  if (closed) closeThread(closed);
+
+  const undo = async (): Promise<void> => {
+    try {
+      await restore();
+    } catch (err) {
+      toast.error(couldnt(`bring back ${project.name}`, err));
+      return;
+    }
+    // Only over the empty new thread the archive left behind, not where the operator has
+    // gone since.
+    if (!onNewThread()) return;
+    if (closed) openThread(closed);
+    else if (staged && stagedProjectId() === undefined)
+      setStagedProjectId(project.id);
+  };
   toast.success(`Archived ${project.name}`, {
-    action: {
-      label: "Undo",
-      onClick: () =>
-        void updateProject(project.id, { archived: false }).catch(
-          (err: unknown) =>
-            toast.error(couldnt(`bring back ${project.name}`, err)),
-        ),
-    },
+    action: { label: "Undo", onClick: () => void undo() },
   });
 }
 
@@ -56,7 +65,6 @@ function remove(project: Project): Promise<boolean> {
     tone: "alert",
     run: async () => {
       await deleteProject(project.id);
-      unstage(project.id);
       refreshSessions();
     },
     success: `Deleted ${project.name}`,

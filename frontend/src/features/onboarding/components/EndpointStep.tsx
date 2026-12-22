@@ -3,8 +3,10 @@ import type { JSX } from "@solidjs/web";
 import { contextWindow } from "~/lib/format";
 import {
   ChoiceList,
+  discardThen,
   errorText,
   MetaAction,
+  SavingFields,
   toast,
   type ChoiceOption,
 } from "~/ui";
@@ -54,6 +56,8 @@ export function EndpointStep(props: {
   const [saving, setSaving] = createSignal(false);
   /** The endpoint the briefing talks about: the one last added, edited or tested. */
   const [latestId, setLatestId] = createSignal<string | null>(null);
+  const leaveForm = (): void =>
+    void discardThen(editor.dirty(), () => setForm(false));
 
   const list = (): ModelEndpoint[] => endpoints() ?? [];
   const groupSize = (id: string): number =>
@@ -244,10 +248,11 @@ export function EndpointStep(props: {
       <StepShell
         status={<StatusBlock label="Connections" lines={statusLines()} />}
         briefing={briefing()}
+        unsaved={editor.dirty()}
         title={editor.values().name || "Endpoint"}
         aside="Required"
         buttons={[
-          { label: "Back", kbd: "esc", onClick: () => setForm(false) },
+          { label: "Back", kbd: "esc", onClick: leaveForm },
           {
             label: saving() ? "Saving…" : "Save & test",
             kbd: "↵",
@@ -264,16 +269,21 @@ export function EndpointStep(props: {
             void saveForm();
           }}
           onKeyDown={(e) => {
-            if (e.key === "Escape") setForm(false);
+            if (e.key !== "Escape" || e.defaultPrevented) return;
+            // Or the question this opens would take the same key as its answer.
+            e.preventDefault();
+            leaveForm();
           }}
         >
-          <EndpointForm
-            essentials
-            values={editor.values()}
-            keyHint={editor.keyHint()}
-            requiresKey={editor.requiresKey()}
-            onChange={editor.onChange}
-          />
+          <SavingFields saving={saving()}>
+            <EndpointForm
+              essentials
+              values={editor.values()}
+              keyHint={editor.keyHint()}
+              requiresKey={editor.requiresKey()}
+              onChange={editor.onChange}
+            />
+          </SavingFields>
         </form>
       </StepShell>
     </Show>

@@ -157,7 +157,7 @@ export interface RoleBinding {
 /** role → its binding. */
 export type RoleBindings = Record<string, RoleBinding>;
 
-async function fetchRoles(): Promise<RoleBindings> {
+export async function fetchRoles(): Promise<RoleBindings> {
   const dto = await api.get<Record<string, RoleViewDTO>>("/models/roles");
   const out: RoleBindings = {};
   for (const [role, v] of Object.entries(dto)) {

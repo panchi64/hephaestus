@@ -16,6 +16,7 @@ import type { ConversationActions } from "../conversationActions";
 import type { createChatStream } from "../stream/chatStream";
 import type { TranscriptFollow } from "../transcriptScroll";
 import type { ChatViewport } from "../useChatViewport";
+import { messageEdit, type MessageEdit } from "../messageEdits";
 import { screenshotIndex } from "../screenshots";
 import { TranscriptContexts } from "./TranscriptContexts";
 import { InboxRows } from "./InboxRows";
@@ -32,6 +33,8 @@ export interface TranscriptViewProps {
   historyError: () => string | undefined;
   onRetryHistory: () => void;
   onWithdrawQueued: (messageId: string) => void;
+  /** See `QueuedEditDeps.returnTo`. */
+  returnTo: () => (text: string) => void;
   /** Shared with the composer dock so the two agree. */
   measure: string;
   /** Px height of the title block laid over the top of this scroll region. */
@@ -45,6 +48,11 @@ const ARRIVING_TAIL = 8;
 
 export function TranscriptView(props: TranscriptViewProps): JSX.Element {
   const screenshots = createMemo(() => screenshotIndex(props.stream.messages));
+  // The stream's thread, not the room's: the rows are its messages.
+  const editOf = (messageId: string): MessageEdit | undefined => {
+    const id = props.stream.conversationId();
+    return id === null ? undefined : messageEdit(id, messageId);
+  };
 
   // Ticks so "today" rolls over on a thread left open overnight.
   const now = useNow(60_000);
@@ -163,6 +171,7 @@ export function TranscriptView(props: TranscriptViewProps): JSX.Element {
                             void props.stream.compactAndContinue(message.id)
                           }
                           compacting={props.stream.compacting()}
+                          editOf={editOf}
                           onEditMessage={(id, text) =>
                             props.stream.edit(id, text)
                           }
@@ -201,6 +210,7 @@ export function TranscriptView(props: TranscriptViewProps): JSX.Element {
                   onEdit={(id, text) => void props.stream.editQueued(id, text)}
                   onWithdraw={(id) => props.onWithdrawQueued(id)}
                   onHold={(id, held) => void props.stream.holdQueued(id, held)}
+                  returnTo={props.returnTo}
                 />
               </ErrorBoundary>
               <div ref={props.scroll.endRef} aria-hidden="true" />

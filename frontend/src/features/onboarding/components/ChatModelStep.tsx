@@ -5,6 +5,7 @@ import {
   ChoiceList,
   errorText,
   Input,
+  SavingFields,
   Text,
   toast,
   type ChoiceOption,
@@ -147,11 +148,14 @@ export function ChatModelStep(props: {
       toast.error("Enter the window as a whole number of tokens, like 32768.");
       return;
     }
+    setBusy(true);
     try {
       await updateEndpoint(id, { contextWindow: n });
       refreshRoles();
     } catch (e) {
       toast.error(`Couldn't set the context window. ${errorText(e)}`);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -173,6 +177,7 @@ export function ChatModelStep(props: {
     <StepShell
       status={<StatusBlock label="Chat model" lines={status()} />}
       briefing={briefing()}
+      unsaved={needsWindow() && windowDraft().trim() !== ""}
       title="Pick the chat model"
       aside="Required"
     >
@@ -184,14 +189,16 @@ export function ChatModelStep(props: {
             void saveWindow();
           }}
         >
-          <Input
-            label="Context window"
-            value={windowDraft()}
-            onInput={(e) => setWindowDraft(e.currentTarget.value)}
-            placeholder="32768"
-            inputmode="numeric"
-            hint={sendBlockedReason() ?? undefined}
-          />
+          <SavingFields saving={busy()}>
+            <Input
+              label="Context window"
+              value={windowDraft()}
+              onInput={(e) => setWindowDraft(e.currentTarget.value)}
+              placeholder="32768"
+              inputmode="numeric"
+              hint={sendBlockedReason() ?? undefined}
+            />
+          </SavingFields>
         </form>
       </Show>
       <Show

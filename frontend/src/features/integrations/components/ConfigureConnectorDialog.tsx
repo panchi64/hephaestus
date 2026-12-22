@@ -8,6 +8,7 @@ import {
   Input,
   Modal,
   Row,
+  SavingFields,
   Stack,
   Text,
   toast,
@@ -89,7 +90,7 @@ export function ConfigureConnectorDialog(props: {
           <Field label="ID" value={props.integration.id} />
         </Row>
 
-        <fieldset class="contents" disabled={saving()}>
+        <SavingFields saving={saving()}>
           <Input
             label="Base URL"
             value={url()}
@@ -111,7 +112,7 @@ export function ConfigureConnectorDialog(props: {
                 : "Paste your key here"
             }
           />
-        </fieldset>
+        </SavingFields>
 
         <Show when={props.integration.lastTestedAt}>
           {(at) => <Field label="Last tested" value={dateTime(at())} />}

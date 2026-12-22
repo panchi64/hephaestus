@@ -277,6 +277,59 @@ test("a dialog that isn't dismissible ignores Escape and the backdrop", async ()
   );
 }, 30_000);
 
+test("a page key does nothing under a dialog, unless the dialog holds what it acts on", async () => {
+  const press = (key: string, more = "") =>
+    js(
+      `document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', bubbles: true, cancelable: true${more} }))`,
+    );
+  // `mod` is ⌘ on macOS and Ctrl elsewhere.
+  const chord = async () => {
+    await press("b", ", metaKey: true");
+    await press("b", ", ctrlKey: true");
+  };
+  await press("?");
+  expect(await log()).toEqual(["page-key"]);
+
+  await js("window.probe.modal(true)");
+  await formFocused();
+  await press("?");
+  await chord();
+  expect(await log()).toEqual(["page-key", "dialog-key"]);
+
+  await js("window.probe.ask()");
+  await until(
+    "the question",
+    "document.activeElement.textContent === 'Cancel'",
+  );
+  await chord();
+  expect(await log()).toEqual(["page-key", "dialog-key"]);
+}, 30_000);
+
+test("a question goes once what it names may no longer be shown", async () => {
+  await js("window.probe.ask()");
+  await until(
+    "the question",
+    "document.activeElement.textContent === 'Cancel'",
+  );
+  await js("window.probe.lapse()");
+  await until("the answer", "window.probeLog.length === 1");
+  expect(await log()).toEqual(["asked:false"]);
+  expect(await dialogs()).toEqual([]);
+}, 30_000);
+
+test("a field takes no typing while its form is saved, and has focus back after", async () => {
+  await js("window.probe.modal(true)");
+  await formFocused();
+  await js("window.probe.saving(true)");
+  expect(
+    await js("document.getElementById('modal-name').matches(':disabled')"),
+  ).toBe(true);
+  // What a browser does itself, at a time of its own, once a focused field is disabled.
+  await js("document.activeElement.blur()");
+  await js("window.probe.saving(false)");
+  await until("focus to return", "document.activeElement.id === 'modal-name'");
+}, 30_000);
+
 test("Enter submits from a field but not a textarea, and the chord from both", async () => {
   await js("window.probe.modal(true)");
   await formFocused();

@@ -1,7 +1,14 @@
 import { createEffect, createSignal, Match, Show, Switch } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { createSettled } from "~/lib/settled";
-import { ConstructionReveal, errorText, Resource, Text, toast } from "~/ui";
+import {
+  ConstructionReveal,
+  errorText,
+  Resource,
+  Text,
+  toast,
+  useUnsavedGuard,
+} from "~/ui";
 import { useModelReads } from "~/features/settings/useModelReads";
 import {
   endpointsLanded,
@@ -23,7 +30,7 @@ import {
   type LocalServer,
   type StepId,
 } from "./model";
-import { BriefingSlot } from "./components/briefingSlot";
+import { StepSlotContext } from "./components/stepSlot";
 import { ChatModelStep } from "./components/ChatModelStep";
 import { TalosBriefing } from "./components/TalosBriefing";
 import { EndpointStep } from "./components/EndpointStep";
@@ -47,6 +54,8 @@ export function OnboardingScreen(): JSX.Element {
   const [step, setStep] = createSignal<StepId | null>(null);
   const [visited, setVisited] = createSignal<Set<StepId>>(new Set());
   const [briefing, setBriefing] = createSignal("");
+  const [unsaved, setUnsaved] = createSignal(false);
+  const leave = useUnsavedGuard(unsaved);
 
   let placed = false;
   createEffect(
@@ -103,7 +112,7 @@ export function OnboardingScreen(): JSX.Element {
   });
 
   const go = (id: StepId): void => {
-    if (reachable(id)) setStep(id);
+    if (reachable(id) && id !== step()) void leave(() => setStep(id));
   };
   const next = (): void => {
     const s = step();
@@ -113,7 +122,7 @@ export function OnboardingScreen(): JSX.Element {
   const back = (): void => {
     const s = step();
     const previous = s ? STEPS[stepIndex(s) - 1] : undefined;
-    if (previous) setStep(previous.id);
+    if (previous) void leave(() => setStep(previous.id));
   };
 
   /** A refused finish: the read counts at the refusal, until both reads land again and
@@ -183,7 +192,7 @@ export function OnboardingScreen(): JSX.Element {
             {stepCounter(step() ?? "endpoint")}
           </Text>
           <TalosBriefing text={briefing()} />
-          <BriefingSlot value={setBriefing}>
+          <StepSlotContext value={{ setBriefing, setUnsaved }}>
             <Show when={step()} keyed>
               {(current) => (
                 <Switch>
@@ -217,7 +226,7 @@ export function OnboardingScreen(): JSX.Element {
                 </Switch>
               )}
             </Show>
-          </BriefingSlot>
+          </StepSlotContext>
         </ConstructionReveal>
       </main>
     </div>

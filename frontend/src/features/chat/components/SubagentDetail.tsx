@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Button, Composer, cx, MetClock, Tabs, Text, type TabItem } from "~/ui";
 import { AllowHostContext, type AllowHost } from "../allowHostContext";
@@ -10,9 +10,11 @@ import {
   type Subagent,
 } from "../data";
 import { allowDomain } from "../data/egress";
+import { provideComposer, returnDraft } from "../returnedDrafts";
 import { createStickToBottom } from "../stickToBottom";
 import { asksOperator, fullness, stateSpec } from "../subagentRoster";
 import { useSubagentTranscript } from "../subagentTranscript";
+import { agentDraftKey } from "../threadDrafts";
 import { taskSummary, tasksAt } from "../taskItems";
 import { withdrawQueued } from "../withdrawQueued";
 import { AgentAsk } from "./AgentAskDock";
@@ -47,6 +49,18 @@ export function SubagentDetail(props: {
   const agent = () => props.agent;
   const transcript = useSubagentTranscript(agent, () => props.onChanged());
   const { stream } = transcript;
+  const draftKey = (): string => agentDraftKey(agent().conversationId);
+  onCleanup(
+    provideComposer({
+      key: draftKey,
+      receive: (text) => stream.stashDraft(text),
+    }),
+  );
+  /** Gives text back to this agent's draft, whether or not its panel is still up. */
+  const returnTo = (): ((text: string) => void) => {
+    const initialKey = draftKey();
+    return (text) => returnDraft(initialKey, text);
+  };
   const state = () => stateSpec(agent(), props.parent);
   const [section, setSection] = createSignal<Section>("transcript");
 
@@ -217,13 +231,16 @@ export function SubagentDetail(props: {
         <InboxRows
           inbox={stream.inbox()}
           onEdit={(id, text) => void stream.editQueued(id, text)}
-          onWithdraw={(id) =>
+          returnTo={returnTo}
+          onWithdraw={(id) => {
+            const thread = agent().conversationId;
             void withdrawQueued(id, {
               items: stream.inbox().items,
-              withdraw: stream.withdrawQueued,
-              giveBack: stream.stashDraft,
-            })
-          }
+              withdraw: (each) => stream.withdrawQueued(each, thread),
+              takesFiles: false,
+              giveBack: returnTo(),
+            });
+          }}
           onHold={(id, held) => void stream.holdQueued(id, held)}
         />
       </Transcript>
@@ -241,7 +258,7 @@ export function SubagentDetail(props: {
             bare
             label={`Message ${subagentName(agent())}`}
             placeholder={`Message ${subagentShortName(agent())}…`}
-            storageKey={`agent:${agent().conversationId}`}
+            storageKey={draftKey()}
             prefill={stream.undeliveredDraft()}
             onPrefillConsumed={stream.clearUndeliveredDraft}
             onSend={send}

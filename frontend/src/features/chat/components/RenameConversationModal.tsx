@@ -1,67 +1,95 @@
-import { createSignal } from "solid-js";
+import { createEffect, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Button, discardThen, Input, Modal, Stack, toast } from "~/ui";
+import {
+  Button,
+  discardThen,
+  Input,
+  Modal,
+  SavingFields,
+  Stack,
+  toast,
+} from "~/ui";
 import { couldnt } from "../couldnt";
 import { renameConversation } from "../data";
+import { threadToast, whileShown } from "../whileShown";
+
+interface RenameTarget {
+  id: string;
+  title: string;
+}
 
 export interface RenameConversation {
-  /** Open the dialog, seeded with the thread's current title. */
-  open: () => void;
+  /** Open the dialog for one thread. It stays that thread's, whichever one the page moves
+   *  to behind it. */
+  open: (target: RenameTarget) => void;
   /** The dialog itself; place it once, anywhere in the caller's tree. */
   element: JSX.Element;
 }
 
 /** Renaming a thread: the opener for a menu item, and the dialog it opens. */
-export function createRenameConversation(source: {
-  conversationId: () => string | null;
-  currentTitle: () => string | undefined;
-}): RenameConversation {
-  const [isOpen, setIsOpen] = createSignal(false);
-  const [was, setWas] = createSignal("");
+export function createRenameConversation(): RenameConversation {
+  const [target, setTarget] = createSignal<RenameTarget | null>(null);
   const [value, setValue] = createSignal("");
   const [saving, setSaving] = createSignal(false);
-  const close = () => setIsOpen(false);
-  const changed = () => value().trim() !== was();
+  const close = (): void => {
+    setTarget(null);
+    setValue("");
+  };
+  const changed = (): boolean => {
+    const thread = target();
+    return thread !== null && value().trim() !== thread.title;
+  };
   const ready = () => changed() && value().trim() !== "" && !saving();
 
+  // The lock takes a private thread's title off the screen, and the dialog holds it.
+  createEffect(
+    () => {
+      const thread = target();
+      return thread !== null && !whileShown(thread.id)();
+    },
+    (hidden) => {
+      if (hidden) close();
+    },
+  );
+
   const submit = async (): Promise<void> => {
-    const id = source.conversationId();
-    if (!id || !ready()) return;
+    const thread = target();
+    if (!thread || !ready()) return;
     setSaving(true);
     try {
-      await renameConversation(id, value().trim());
-      close();
+      await renameConversation(thread.id, value().trim());
+      setTarget((now) => (now === thread ? null : now));
       toast.success("Thread renamed");
     } catch (err) {
-      toast.error(couldnt("rename the thread", err));
+      threadToast(thread.id).error(couldnt("rename the thread", err));
     } finally {
       setSaving(false);
     }
   };
 
   return {
-    open: () => {
-      const title = source.currentTitle() ?? "";
-      setWas(title);
-      setValue(title);
-      setIsOpen(true);
+    open: (thread) => {
+      setTarget(thread);
+      setValue(thread.title);
     },
     element: (
       <Modal
-        open={isOpen()}
+        open={target() !== null}
         onClose={close}
         dirty={changed()}
         onSubmit={() => void submit()}
         title="Rename thread"
       >
         <Stack gap={3}>
-          <Input
-            label="Title"
-            autofocus
-            value={value()}
-            onInput={(e) => setValue(e.currentTarget.value)}
-            placeholder="Thread title"
-          />
+          <SavingFields saving={saving()}>
+            <Input
+              label="Title"
+              autofocus
+              value={value()}
+              onInput={(e) => setValue(e.currentTarget.value)}
+              placeholder="Thread title"
+            />
+          </SavingFields>
           <div class="flex justify-end gap-2">
             <Button
               variant="ghost"

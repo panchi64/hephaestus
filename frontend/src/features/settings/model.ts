@@ -66,9 +66,39 @@ export interface ChoosableModel {
   local: boolean;
 }
 
+/** `chain` with one endpoint swapped with its neighbor, or as it is where there is none. */
+export function moved(
+  chain: readonly string[],
+  id: string,
+  by: -1 | 1,
+): string[] {
+  const at = chain.indexOf(id);
+  const neighbor = chain[at + by];
+  return at < 0 || neighbor === undefined
+    ? [...chain]
+    : chain.with(at, neighbor).with(at + by, id);
+}
+
+/** What the backend stores of a choosable model. */
+export type ChoosableEntry = Pick<
+  ChoosableModel,
+  "endpointId" | "model" | "note"
+>;
+
 /** What makes two listings of a choosable model the same entry. */
-export const choosableKey = (entry: ChoosableModel): string =>
+export const choosableKey = (entry: ChoosableEntry): string =>
   `${entry.endpointId}/${entry.model}`;
+
+/** `list` with a removed entry back where it was, unless it is there again already. */
+export function withRestored(
+  list: readonly ChoosableEntry[],
+  entry: ChoosableEntry,
+  at: number,
+): readonly ChoosableEntry[] {
+  return list.some((e) => choosableKey(e) === choosableKey(entry))
+    ? list
+    : list.toSpliced(at, 0, entry);
+}
 
 /** Progress of the background re-embed of every memory and chat message after the
  *  embedding model changes; semantic recall is degraded until it finishes. */

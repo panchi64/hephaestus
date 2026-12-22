@@ -16,6 +16,7 @@ import {
   useUnsavedGuard,
 } from "~/ui";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
+import { createDraft } from "~/lib/createDraft";
 import { usePathPicker } from "~/lib/hostPicker";
 import {
   activeProjectId,
@@ -32,19 +33,19 @@ export function ProjectsScreen(): JSX.Element {
   const projects = useProjects();
   const picker = usePathPicker();
 
-  const [name, setName] = createSignal("");
-  const [path, setPath] = createSignal("");
+  const name = createDraft(() => "");
+  const path = createDraft(() => "");
   const [adding, setAdding] = createSignal(false);
-  useUnsavedGuard(() => name().trim() !== "" || path().trim() !== "");
+  useUnsavedGuard(() => name.dirty() || path.dirty());
 
   const add = async (): Promise<void> => {
-    const sent = { name: name(), path: path() };
+    const sent = { name: name.value(), path: path.value() };
     if (!sent.path.trim()) return;
     setAdding(true);
     try {
       const created = await createProject(sent.name.trim(), sent.path.trim());
-      setName((now) => (now === sent.name ? "" : now));
-      setPath((now) => (now === sent.path ? "" : now));
+      name.keep("", sent.name);
+      path.keep("", sent.path);
       toast.success(`Added ${created.name}`);
     } catch (err) {
       toast.error(`Couldn't add the project: ${errorText(err)}`);
@@ -80,8 +81,8 @@ export function ProjectsScreen(): JSX.Element {
         </Text>
         <PathInput
           label="Folder"
-          value={path()}
-          onChange={setPath}
+          value={path.value()}
+          onChange={path.set}
           onBrowse={
             picker()
               ? () =>
@@ -95,16 +96,16 @@ export function ProjectsScreen(): JSX.Element {
         />
         <Input
           label="Name"
-          value={name()}
-          onChange={setName}
+          value={name.value()}
+          onInput={(e) => name.set(e.currentTarget.value)}
           placeholder="Defaults to the folder name"
         />
         <Row gap={2}>
           <Button
             variant="primary"
             onClick={() => void add()}
-            disabled={adding() || !path().trim()}
-            disabledReason={path().trim() ? undefined : "Enter a folder first"}
+            disabled={adding() || !path.dirty()}
+            disabledReason={path.dirty() ? undefined : "Enter a folder first"}
           >
             {adding() ? "Adding…" : "Add project"}
           </Button>

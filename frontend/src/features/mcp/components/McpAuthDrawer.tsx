@@ -7,6 +7,7 @@ import {
   Input,
   Row,
   Select,
+  SavingFields,
   Stack,
   Text,
   toast,
@@ -92,7 +93,7 @@ export function McpAuthDrawer(props: {
           <span class="text-bright">{props.server.name}</span>
         </Text>
 
-        <fieldset class="contents" disabled={saving()}>
+        <SavingFields saving={saving()}>
           <Select
             label="Auth method"
             value={method()}
@@ -130,7 +131,7 @@ export function McpAuthDrawer(props: {
               placeholder="••••••••"
             />
           </Show>
-        </fieldset>
+        </SavingFields>
 
         <Show when={error()}>
           <Text variant="caption" tone="alert">

@@ -25,11 +25,13 @@ function keepsBlock(block: AssistantBlock): boolean {
 /** Settle the turn streaming into `id`, stopped for the reason `detail` gives, marking the row
  *  the backend marks: the run's first answer, or the prompt when nothing was written. False
  *  when only the backend can say how the thread reads now: a regenerate or an edit that wrote
- *  nothing goes back to the answer it had, which is no longer here. */
+ *  nothing goes back to the answer it had, which is no longer here. `onMarked` gets the row's
+ *  id. */
 export function markStopped(
   messages: ChatMessage[],
   id: string,
   detail = OPERATOR_STOP_DETAIL,
+  onMarked?: (id: string) => void,
 ): boolean {
   const at = messages.findIndex((m) => m.id === id);
   if (at < 0) return true;
@@ -54,6 +56,7 @@ export function markStopped(
   if (marked) {
     marked.blocked = true;
     marked.blockedDetail = detail;
+    onMarked?.(marked.id);
   }
   return true;
 }

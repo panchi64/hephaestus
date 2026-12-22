@@ -20,6 +20,7 @@ import {
 } from "~/ui";
 import { dateTime, plural } from "~/lib/format";
 import { createInFlight } from "~/lib/inFlight";
+import { createDraft } from "~/lib/createDraft";
 import { createSettled } from "~/lib/settled";
 import { usePoll } from "~/lib/usePoll";
 import {
@@ -44,9 +45,9 @@ export function RagConfigScreen(): JSX.Element {
   const read = useRagSources();
   const sources = createSettled(read);
   const stats = createSettled(useIndexStats());
-  const [newPath, setNewPath] = createSignal("");
+  const newPath = createDraft(() => "");
   const [rebuilding, setRebuilding] = createSignal(false);
-  useUnsavedGuard(() => newPath().trim() !== "");
+  useUnsavedGuard(newPath.dirty);
 
   // The reindex call stays open for the whole re-crawl and re-embed, per source.
   const reindexing = createInFlight();
@@ -82,12 +83,13 @@ export function RagConfigScreen(): JSX.Element {
   }
 
   async function handleAddSource() {
-    const path = newPath().trim();
+    const sent = newPath.value();
+    const path = sent.trim();
     if (!path) return;
     await addingSource.run(path, async () => {
       try {
         await addRagSource(path);
-        setNewPath((now) => (now.trim() === path ? "" : now));
+        newPath.keep("", sent);
         toast.success("Folder added. Indexing has started.", {
           duration: 5000,
         });
@@ -232,10 +234,10 @@ export function RagConfigScreen(): JSX.Element {
               <Input
                 label="Folder path"
                 placeholder="/Users/you/Documents"
-                value={newPath()}
-                onInput={(e) => setNewPath(e.currentTarget.value)}
+                value={newPath.value()}
+                onInput={(e) => newPath.set(e.currentTarget.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && newPath().trim())
+                  if (e.key === "Enter" && newPath.dirty())
                     void handleAddSource();
                 }}
                 type="text"
@@ -244,7 +246,7 @@ export function RagConfigScreen(): JSX.Element {
             <Button
               variant="primary"
               leading="plus"
-              disabled={!newPath().trim()}
+              disabled={!newPath.dirty()}
               pending={addingSource.any()}
               onClick={() => void handleAddSource()}
             >

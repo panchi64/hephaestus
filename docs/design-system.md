@@ -760,7 +760,7 @@ One implementation note that is easy to get wrong: the entry animation runs with
 
 **A thread with nothing said yet** shows what the first message will run with (project, model, permission level) and a few commands that fill the composer, left-aligned on the turns' text edge. It replaces the generic empty state there because every value on it is live.
 
-**Keyboard shortcuts are listed in Settings → Keyboard**, grouped by where they apply, and `?` opens the list. A binding added to a surface needs its row in `lib/shortcuts.ts`. A key without ⌘, Ctrl or Alt never fires while a field has focus.
+**Keyboard shortcuts are listed in Settings → Keyboard**, grouped by where they apply, and `?` opens the list. A binding added to a surface needs its row in `lib/shortcuts.ts`. A key without ⌘, Ctrl or Alt never fires while a field has focus or a menu is open, and no page key fires under a dialog unless the dialog holds what it acts on (the rail, open over a narrow page).
 
 ### 10.14 Console group
 
@@ -931,7 +931,9 @@ A run is Queued, Running, Waiting, Done, Failed, Stopped or Limit reached, and r
 ### Behaviour
 
 - **Times and numbers** are local and 12-hour, through `~/lib/format`. *Check: `bans.ts`.*
-- **Saving.** A toggle, select or picker saves at once, stays silent on success, and reverts with a toast on failure. Typed fields have a Save button that is enabled only when something changed, then a toast. *By review.*
+- **Saving.** A toggle, select or picker saves at once, stays silent on success, and reverts with a toast on failure. Typed fields have a Save button that is enabled only when something changed, then a toast. Text typed while a save runs is never lost: a field that stays uses `createDraft`, and a form that closes or clears wraps its fields in `SavingFields`. *By review.*
+- **Undo** reverses its own change on what is there now, and never restores an earlier copy of the whole. *By review.*
+- **Questions.** What a dialog acts on is fixed when it opens, since the page can move behind it. One that names something a lock can hide passes `during`. *By review.*
 - **Unsaved edits.** Closing or leaving asks "Discard your changes?" only when something was typed. *Check: `dirty` is a required prop of `Modal`, `Drawer` and `FramedOverlay`. A page calls `useUnsavedGuard`, by review.*
 - **Confirming.** Ask first when an action can't be undone or writes outside Hephaestus. If it can be undone, act at once and offer Undo. The confirm button repeats the trigger's verb. *By review.*
 - **Success toasts** appear only after the work succeeded. *Check: `bans.ts` for one in a `finally`; otherwise by review.*

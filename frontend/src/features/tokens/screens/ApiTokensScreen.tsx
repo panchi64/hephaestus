@@ -11,6 +11,7 @@ import {
   Panel,
   Resource,
   Row,
+  SavingFields,
   Stack,
   StatusFlag,
   Text,
@@ -162,18 +163,20 @@ export function ApiTokensScreen(): JSX.Element {
           <Text variant="micro" tone="dim">
             {editing()?.purpose}
           </Text>
-          <Input
-            label={
-              editing()?.hasKey
-                ? "API key (replaces the stored one)"
-                : "API key"
-            }
-            type="password"
-            value={apiKey()}
-            onInput={(e) => setApiKey(e.currentTarget.value)}
-            placeholder="••••••••"
-            hint="Sealed at rest and never shown again after saving."
-          />
+          <SavingFields saving={saving()}>
+            <Input
+              label={
+                editing()?.hasKey
+                  ? "API key (replaces the stored one)"
+                  : "API key"
+              }
+              type="password"
+              value={apiKey()}
+              onInput={(e) => setApiKey(e.currentTarget.value)}
+              placeholder="••••••••"
+              hint="Sealed at rest and never shown again after saving."
+            />
+          </SavingFields>
           <div class="flex justify-end gap-2">
             <Button
               variant="ghost"

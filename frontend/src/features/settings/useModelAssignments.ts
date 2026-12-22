@@ -10,7 +10,7 @@ import {
   type ModelEndpoint,
   type ModelSelection,
 } from "~/lib/stores/models";
-import { setRoleBinding, setSelectedModel } from "./data";
+import { changeRoleBinding, setSelectedModel, type RoleChain } from "./data";
 import { MODEL_ROLE_NAMES } from "./model";
 
 /** The jobs a model can be given, by the backend's role id. */
@@ -57,14 +57,6 @@ export function useModelAssignments() {
   const roleEndpoint = (role: AssignableRole): ModelEndpoint | undefined =>
     endpointById(roles()?.[role]?.endpointIds?.[0]);
 
-  /** The role's chain with `head` promoted to primary and every other member kept behind
-   *  it: picking a model must not silently drop the fallbacks configured on the ENDPOINTS
-   *  tab (the invariant `FallbackChainsSection` holds when reordering). */
-  const chainHeadedBy = (role: AssignableRole, head: string): string[] => [
-    head,
-    ...(roles()?.[role]?.endpointIds ?? []).filter((id) => id !== head),
-  ];
-
   /** A role's pick as one picker value: the pinned model, else the head endpoint's own
    *  default — what the backend resolves to. Picking always pins explicitly. */
   const roleValue = (role: AssignableRole): string => {
@@ -74,14 +66,13 @@ export function useModelAssignments() {
     return model ? encodeModelValue({ endpointId: ep.id, model }) : "";
   };
 
-  /** Binds `role` to a chain and model; an empty chain is its default. */
+  /** Changes what `role` is bound to; an empty chain is its default. */
   const bind = async (
     role: AssignableRole,
-    chain: string[],
-    model: string | null,
+    edit: (current: RoleChain) => RoleChain,
   ): Promise<void> => {
     try {
-      if (await setRoleBinding(role, chain, model))
+      if (await changeRoleBinding(role, edit))
         toast.info("Re-embedding memories and threads for the new model…");
     } catch (e) {
       const name = MODEL_ROLE_NAMES[role].toLowerCase();
@@ -89,19 +80,27 @@ export function useModelAssignments() {
     }
   };
 
-  /** Binds `role` to the picked endpoint and model. */
+  /** Binds `role` to the picked endpoint and model, with the rest of its chain kept behind
+   *  as fallbacks. */
   const bindPicked = async (
     role: AssignableRole,
     value: string,
   ): Promise<void> => {
     const sel = decodeModelValue(value);
-    if (sel) await bind(role, chainHeadedBy(role, sel.endpointId), sel.model);
+    if (!sel) return;
+    await bind(role, ({ endpointIds }) => ({
+      endpointIds: [
+        sel.endpointId,
+        ...endpointIds.filter((id) => id !== sel.endpointId),
+      ],
+      model: sel.model,
+    }));
   };
 
   /** Unbinds `role`, back to its default: background work on the chat model, keyword
    *  recall. */
   const clearRole = (role: AssignableRole): Promise<void> =>
-    bind(role, [], null);
+    bind(role, () => ({ endpointIds: [], model: null }));
 
   /** Binds `role` to the pick, or unbinds it back to its default for the empty value. */
   const pickOrInherit = (role: InheritingRole, value: string): Promise<void> =>

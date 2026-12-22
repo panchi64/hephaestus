@@ -22,6 +22,7 @@ import {
   Menu,
   Modal,
   RailRow,
+  SavingFields,
   Select,
   StatusBar,
   StatusCell,
@@ -39,6 +40,10 @@ declare global {
       go: (to: string) => void;
       /** Asks a destructive question over whatever is open. */
       ask: () => void;
+      /** What that question names may no longer be shown. */
+      lapse: () => void;
+      /** Holds the modal's first field while a save runs. */
+      saving: (on: boolean) => void;
     };
   }
 }
@@ -49,6 +54,8 @@ const log = (entry: string): void => void window.probeLog.push(entry);
 
 const [pageDirty, setPageDirty] = createSignal(false);
 const [paneDirty, setPaneDirty] = createSignal(false);
+const [standing, setStanding] = createSignal(true);
+const [saving, setSaving] = createSignal(false);
 const [modal, setModal] = createSignal({
   open: false,
   dirty: false,
@@ -168,10 +175,27 @@ function Page(): JSX.Element {
         title: "Sure?",
         confirmLabel: "Yes",
         tone: "alert",
+        during: standing,
       }).then((yes) => log(`asked:${yes}`));
     },
+    lapse: () => {
+      setStanding(false);
+      flush();
+    },
+    saving: (on) => {
+      setSaving(on);
+      flush();
+    },
   };
-  useKeymap(() => [{ combo: "escape", run: () => log("page-escape") }]);
+  useKeymap(() => [
+    { combo: "escape", run: () => log("page-escape") },
+    { combo: "?", run: () => log("page-key") },
+    {
+      combo: "mod+b",
+      surface: () => document.getElementById("modal-done"),
+      run: () => log("dialog-key"),
+    },
+  ]);
   const closeModal = () => {
     log("modal-closed");
     setModal((m) => ({ ...m, open: false }));
@@ -247,7 +271,9 @@ function Page(): JSX.Element {
         title="A form"
         footer={<Button id="modal-done">Done</Button>}
       >
-        <input id="modal-name" autofocus />
+        <SavingFields saving={saving()}>
+          <input id="modal-name" autofocus />
+        </SavingFields>
         <textarea id="modal-notes" />
       </Modal>
     </div>

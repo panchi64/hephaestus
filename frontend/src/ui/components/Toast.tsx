@@ -58,6 +58,9 @@ export const toast = {
   warn: (m: string, o: ToastOptions = {}) => push(m, { ...o, tone: "warn" }),
   info: (m: string, o: ToastOptions = {}) => push(m, { ...o, tone: "info" }),
   dismiss,
+  clear: (): void => {
+    setItems([]);
+  },
 };
 
 const toneText: Record<ToastTone, string> = {

@@ -14,6 +14,7 @@ import {
   errorText,
   toast,
 } from "~/ui";
+import { fieldsAfterSave } from "~/lib/createDraft";
 import { dateTime } from "~/lib/format";
 import { failureText } from "~/features/library/model";
 import { setWorkflowShownWithToast } from "../actions";
@@ -25,7 +26,6 @@ import {
 } from "../data";
 import {
   charCount,
-  draftAfterSave,
   draftOf,
   hasDraftChanges,
   workflowStatusFlag,
@@ -102,7 +102,7 @@ function WorkflowEditor(props: {
       const saved = await updateWorkflow(props.id, sent);
       // From what came back: the backend normalises the name.
       const next = draftOf(saved);
-      setDraft((d) => draftAfterSave(d, sent, next));
+      setDraft((d) => fieldsAfterSave(d, sent, next));
       setStored(next);
       setShowSaved(true);
       toast.success("Workflow saved");

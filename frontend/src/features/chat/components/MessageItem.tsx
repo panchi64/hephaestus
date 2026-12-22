@@ -1,10 +1,19 @@
-import { For, Match, Show, Switch, createSignal, onSettled } from "solid-js";
+import {
+  createMemo,
+  createSignal,
+  For,
+  Match,
+  onSettled,
+  Show,
+  Switch,
+} from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   Button,
   Chip,
   Icon,
   Markdown,
+  SavingFields,
   ScrollFade,
   Stack,
   Text,
@@ -21,6 +30,7 @@ import type {
   ContentPart,
 } from "../model";
 import { hasLayers as turnHasLayers } from "../blocks";
+import type { MessageEdit } from "../messageEdits";
 import { TURN_LOCK_HINT, useTurnLocked } from "../turnLock";
 import type { ViewItem } from "../viewport/viewItems";
 import { BlockedFooter } from "./BlockedFooter";
@@ -42,6 +52,8 @@ export interface MessageItemProps {
   ) => void | Promise<void>;
   onRegenerate?: () => void;
   onEditMessage?: (id: string, text: string) => void | Promise<boolean>;
+  /** Where the edit of a message is kept while its row is off screen. */
+  editOf?: (id: string) => MessageEdit | undefined;
   /** Deletes this turn and everything after it. */
   onDelete?: () => void;
   /** Rewinds to and including this turn. */
@@ -121,6 +133,7 @@ export function MessageItem(props: MessageItemProps): JSX.Element {
             <UserTurn
               message={props.message}
               onEditMessage={props.onEditMessage}
+              editOf={props.editOf}
               onDelete={props.onDelete}
               onFork={props.onFork}
               onSwitchVersion={props.onSwitchVersion}
@@ -270,6 +283,7 @@ function UserText(props: { text: string; parts?: ContentPart[] }): JSX.Element {
 function UserTurn(props: {
   message: ChatMessage;
   onEditMessage?: MessageItemProps["onEditMessage"];
+  editOf?: MessageItemProps["editOf"];
   onDelete?: () => void;
   onFork?: () => void;
   onSwitchVersion?: (id: string, index: number) => void;
@@ -279,21 +293,33 @@ function UserTurn(props: {
   compacting?: boolean;
 }): JSX.Element {
   const m = () => props.message;
-  const [editing, setEditing] = createSignal(false);
-  const [draft, setDraft] = createSignal("");
-  const startEdit = (): void => {
-    setDraft(m().content);
-    setEditing(true);
+  const kept = createMemo(() => props.editOf?.(props.message.id));
+  /** What is typed over the message; null while it isn't being edited. */
+  const [typed, setTyped] = createSignal(() => kept()?.text ?? null);
+  const [saving, setSaving] = createSignal(false);
+  const editing = () => typed() !== null;
+  const draft = () => typed() ?? "";
+  const changed = () => editing() && draft().trim() !== m().content.trim();
+  const write = (text: string): void => {
+    setTyped(text);
+    // An editor with nothing changed in it is not worth opening again.
+    kept()?.keep(text.trim() === m().content.trim() ? null : text);
   };
-  const changed = () => draft().trim() !== m().content.trim();
-  const cancel = (): void => {
-    void discardThen(changed(), () => setEditing(false));
+  const close = (): void => {
+    setTyped(null);
+    kept()?.keep(null);
   };
+  const cancel = (): void => void discardThen(changed(), close);
   const save = async (): Promise<void> => {
-    const text = draft().trim();
+    const edit = kept();
+    setSaving(true);
     // Stays open with the draft when the edit was not submitted.
-    if ((await props.onEditMessage?.(m().id, text)) !== false)
-      setEditing(false);
+    const sent = await props.onEditMessage?.(m().id, draft().trim());
+    setSaving(false);
+    if (sent === false) return;
+    setTyped(null);
+    // The one it was typed in: the row can show another thread's message by now.
+    edit?.keep(null);
   };
 
   return (
@@ -320,7 +346,7 @@ function UserTurn(props: {
           <div class="absolute right-full bottom-0 mr-2">
             <MessageActions
               message={m()}
-              onEdit={startEdit}
+              onEdit={() => setTyped(m().content)}
               onFork={props.onFork}
               onDelete={props.onDelete}
               onTogglePin={props.onTogglePin}
@@ -345,12 +371,14 @@ function UserTurn(props: {
           }
         >
           <div class="px-3.5 pt-1.5 pb-[11px]">
-            <Textarea
-              value={draft()}
-              rows={3}
-              onInput={(e) => setDraft(e.currentTarget.value)}
-              aria-label="Edit message"
-            />
+            <SavingFields saving={saving()}>
+              <Textarea
+                value={draft()}
+                rows={3}
+                onInput={(e) => write(e.currentTarget.value)}
+                aria-label="Edit message"
+              />
+            </SavingFields>
             <div class="mt-1 flex justify-end gap-2">
               <Button variant="ghost" size="sm" onClick={cancel}>
                 Cancel
@@ -359,6 +387,7 @@ function UserTurn(props: {
                 variant="primary"
                 size="sm"
                 disabled={!draft().trim() || !changed()}
+                pending={saving()}
                 onClick={() => void save()}
               >
                 Save

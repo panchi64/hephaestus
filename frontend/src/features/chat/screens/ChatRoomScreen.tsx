@@ -93,6 +93,7 @@ import {
   parsePermissionLevel,
 } from "../model";
 import { NewThreadPlate } from "../components/NewThreadPlate";
+import { threadToast } from "../whileShown";
 import { noteQueued, withdrawQueued } from "../withdrawQueued";
 import { UnreadCell } from "../components/UnreadCell";
 import { createRoomReads, unreadLine } from "../roomReads";
@@ -215,7 +216,7 @@ function ChatRoom(): JSX.Element {
         );
       } catch (err) {
         // A 409 means a run of the thread's own started meanwhile; its cancel is the stop.
-        toast.error(couldnt("stop the sub-agents", err));
+        threadToast(id).error(couldnt("stop the sub-agents", err));
       } finally {
         subagents.refetch();
       }
@@ -365,10 +366,11 @@ function ChatRoom(): JSX.Element {
     onFlush(() => returnDraft(draftKey(), text));
   });
 
-  const rename = createRenameConversation({
-    conversationId: currentId,
-    currentTitle: () => currentSummary()?.title,
-  });
+  const rename = createRenameConversation();
+  const renameThis = (): void => {
+    const id = currentId();
+    if (id !== null) rename.open({ id, title: title() ?? "" });
+  };
 
   const actions = createConversationActions({
     conversationId: currentId,
@@ -379,7 +381,7 @@ function ChatRoom(): JSX.Element {
     browser,
     showBrowser: () => viewport.showSurface("browser"),
     onDeleted: closeThread,
-    onForked: openThread,
+    openThread,
   });
   const titleWorking = () => stream.titlePending() || actions.retitling();
 
@@ -439,10 +441,7 @@ function ChatRoom(): JSX.Element {
       item.id.startsWith("file-")
         ? fileRefs.onPick(item)
         : commands.onPick(item, how),
-    onClear: () => {
-      commands.clear();
-      fileRefs.clear();
-    },
+    onClear: commands.clear,
   };
 
   /** Sends after both staged sets are checked against the typed text. An action sends
@@ -455,7 +454,7 @@ function ChatRoom(): JSX.Element {
     attachmentIds: string[],
   ): Promise<boolean> => {
     const intent = commands.consume(text);
-    const refs = fileRefs.consume(text);
+    const refs = fileRefs.refsIn(text);
     if (intent.kind === "acted") return true;
     const from = draftKey();
     // Read before the first await: the Composer clears its files once this returns.
@@ -463,7 +462,7 @@ function ChatRoom(): JSX.Element {
     const sent = await stream.send(text, attachmentIds, {
       command: intent.command,
       fileRefs: refs,
-      onQueued: (id) => noteQueued(id, files),
+      onQueued: (id) => noteQueued(id, { files, refs }),
     });
     if (sent || (mounted && composerUp() && draftKey() === from)) {
       noteSend(files, sent);
@@ -519,13 +518,20 @@ function ChatRoom(): JSX.Element {
     onEdit: (id: string, text: string) => void stream.editQueued(id, text),
     onWithdraw: (id: string) => {
       const from = draftKey();
+      const thread = currentId();
+      if (thread === null) return;
       void withdrawQueued(id, {
         items: inbox().items,
-        withdraw: stream.withdrawQueued,
+        withdraw: (each) => stream.withdrawQueued(each, thread),
+        takesFiles: true,
         giveBack: (text, files) => returnDraft(from, text, files),
       });
     },
     onHold: (id: string, held: boolean) => void stream.holdQueued(id, held),
+    returnTo: () => {
+      const from = draftKey();
+      return (text: string) => returnDraft(from, text);
+    },
     onResume: () => void stream.resumeInbox(),
   };
 
@@ -603,6 +609,7 @@ function ChatRoom(): JSX.Element {
               historyError={historyError}
               onRetryHistory={reloadHistory}
               onWithdrawQueued={inboxActions.onWithdraw}
+              returnTo={inboxActions.returnTo}
               measure={MEASURE}
               insetTop={overlayHeight}
               empty={
@@ -643,7 +650,7 @@ function ChatRoom(): JSX.Element {
                   viewport={viewport}
                   branch={branch.latest}
                   actions={{
-                    rename: rename.open,
+                    rename: renameThis,
                     retitle: () => void actions.retitle(),
                     compact: () => void stream.compactNow(),
                     openBrowser: () => void actions.openBrowser(),

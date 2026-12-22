@@ -1,6 +1,6 @@
 import { createEffect, createMemo, useContext } from "solid-js";
 import { useBeforeLeave, useLocation, useNavigate } from "@solidjs/router";
-import { askDiscard, discardThen } from "./discard";
+import { askDiscard } from "./discard";
 import { InDialog } from "./useOverlay";
 
 /** The query key of the settings dialog, which opens over a page without unmounting it. */
@@ -35,11 +35,13 @@ export function leavesView(
  *
  * @param dirty Whether there are unsaved edits. A handler that saves and then navigates
  *   clears this and calls `flush()` first, or the navigation still sees the edits.
+ * @param ask Asks whether to leave, for something at stake other than typed edits.
  * @returns Runs an action after asking, or at once when nothing is unsaved. For a way out
  *   that is not a navigation, such as an in-app Back.
  */
 export function useUnsavedGuard(
   dirty: () => boolean,
+  ask: () => Promise<boolean> = askDiscard,
 ): (action: () => void) => Promise<void> {
   const inDialog = useContext(InDialog);
   const unsaved = createMemo(() => dirty());
@@ -67,7 +69,7 @@ export function useUnsavedGuard(
     const from = e.from.pathname;
     if (!leavesView(from + e.from.search, to, inDialog)) return;
     e.preventDefault();
-    void askDiscard().then((discard) => {
+    void ask().then((discard) => {
       if (!discard) return;
       const target = parse(to);
       // The page took a new URL while the question was up (a new thread got its id), and
@@ -89,5 +91,7 @@ export function useUnsavedGuard(
     },
   );
 
-  return (action) => discardThen(unsaved(), () => leave(action));
+  return async (action) => {
+    if (!unsaved() || (await ask())) leave(action);
+  };
 }

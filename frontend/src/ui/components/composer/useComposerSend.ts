@@ -1,6 +1,7 @@
 import {
   createEffect,
   createSignal,
+  onFlush,
   type Accessor,
   type Setter,
 } from "solid-js";
@@ -69,9 +70,14 @@ export function createComposerSend(deps: {
         setUploadFailed(true);
         return;
       }
-      // If the message can no longer go (a blocker appeared, the field emptied) the wait just ends.
-      if (canSend()) submit();
-      else setAwaiting(false);
+      // After the flush: sending reads the field and the files, and flushes itself.
+      onFlush(() => {
+        if (!awaiting()) return;
+        // If the message can no longer go (a blocker appeared, the field emptied) the wait
+        // just ends.
+        if (canSend()) submit();
+        else setAwaiting(false);
+      });
     },
   );
 

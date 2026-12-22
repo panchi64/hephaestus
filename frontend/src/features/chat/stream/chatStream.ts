@@ -19,7 +19,7 @@ import {
 } from "~/lib/stores/models";
 import type { PluginWindowOpened, TaskItem } from "~/lib/stream";
 import type { PlanDocument } from "../model";
-import { toast } from "~/ui";
+import { threadToast } from "../whileShown";
 import { CONTINUE_PROMPT } from "../data/constants";
 import { collectLateTitle, readConversation } from "../data/conversations";
 import { refreshSessions } from "../data/sessions";
@@ -432,7 +432,7 @@ export function createChatStream(
       // screen once the operator has moved to another thread.
       if (!live && onThread()) hideTurn();
       started?.(null);
-      toast.error(why);
+      threadToast(body.conversation_id).error(why);
       return false;
     };
     if (model)
@@ -544,6 +544,7 @@ export function createChatStream(
 
   /** Cancels server-side first, since a run survives a dropped SSE. */
   async function stopTurn(onThread: () => boolean): Promise<void> {
+    const say = threadToast(activeConversationId);
     let runId = foldState.activeRunId;
     if (runId === null && starting?.onThread()) {
       runId = await starting.run;
@@ -560,7 +561,7 @@ export function createChatStream(
         stopped = true;
       } catch (err) {
         // The local abort below still stops the UI.
-        toast.error(couldnt("stop the reply", err));
+        say.error(couldnt("stop the reply", err));
       }
     }
     // Everything below ends the turn on screen, which is another thread's by now.
@@ -667,7 +668,7 @@ export function createChatStream(
     compactAndContinue,
     cancel,
     inbox: steering.inbox,
-    withdrawQueued: (id: string) => steering.withdraw(id),
+    withdrawQueued: steering.withdraw,
     editQueued: (id: string, text: string) => steering.edit(id, text),
     holdQueued: (id: string, held: boolean) => steering.hold(id, held),
     /** Releases a Stop's hold. */

@@ -15,14 +15,23 @@ export interface ConfirmThenOptions extends ConfirmOptions {
  *  the action ran and succeeded. */
 export async function confirmThen(opts: ConfirmThenOptions): Promise<boolean> {
   if (!(await confirm(opts))) return false;
+  // What the question may no longer name, its outcome may not either.
+  const hidden = (): boolean => opts.during?.() === false;
   try {
     await opts.run();
   } catch (err) {
     toast.error(
-      typeof opts.failure === "string" ? opts.failure : opts.failure(err),
+      hidden()
+        ? "Couldn't finish something that is hidden now."
+        : typeof opts.failure === "string"
+          ? opts.failure
+          : opts.failure(err),
     );
     return false;
   }
-  if (opts.success) toast.success(opts.success);
+  if (opts.success)
+    toast.success(
+      hidden() ? "Something that is hidden now finished." : opts.success,
+    );
   return true;
 }

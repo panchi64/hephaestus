@@ -27,6 +27,7 @@ import {
   type RestoreChoice,
   type RestoreFiles,
 } from "../rewindRestore";
+import { threadToast } from "../whileShown";
 import { nextId, reconcileTranscript } from "./patch";
 
 /** Writes the transcript through a draft. Returning undefined keeps an updater from
@@ -74,6 +75,7 @@ export interface BranchingContext extends TranscriptStore {
   reattachToLiveRun: (conversationId: string) => Promise<void>;
   /** Show the dry run of a file rewind and return the operator's choice. */
   askRestore: (
+    conversationId: string,
     preview: RewindPreview,
     changed: boolean,
   ) => Promise<RestoreChoice>;
@@ -129,7 +131,8 @@ export function createBranchingOps(ctx: BranchingContext) {
     try {
       const outcome = await sendWithRestore({
         fetchPreview: () => fetchRewindPreview(conversationId, messageId),
-        ask: ctx.askRestore,
+        ask: (preview, changed) =>
+          ctx.askRestore(conversationId, preview, changed),
         send: (restore) => {
           if (onThread()) {
             ctx.setSending(true);
@@ -202,13 +205,14 @@ export function createBranchingOps(ctx: BranchingContext) {
       await ctx.driveRun(created.run_id, messageId);
     } catch (err) {
       if (onThread() && surfaceBusy(err)) return;
-      toast.error(couldnt("regenerate the answer", err));
+      threadToast(conversationId).error(couldnt("regenerate the answer", err));
       if (onThread()) ctx.setSending(false);
     }
   }
 
-  /** Re-ask an edited user turn (`messageId`) as a new version. False when not submitted
-   *  (cancelled, refused or failed) so the caller keeps the draft. */
+  /** Re-ask an edited user turn (`messageId`) as a new version. Resolves once it is
+   *  accepted, or with false when it wasn't (cancelled, refused or failed), so the caller
+   *  keeps the draft. */
   async function edit(
     messageId: string,
     newText: string,
@@ -271,11 +275,15 @@ export function createBranchingOps(ctx: BranchingContext) {
           assistantMsg,
         ]),
       );
-      await ctx.driveRun(created.run_id, assistantId);
+      // Not awaited: the edit is in, and its editor closes while the answer streams.
+      void ctx.driveRun(created.run_id, assistantId).catch((err: unknown) => {
+        threadToast(conversationId).error(couldnt("follow the reply", err));
+        if (onThread()) ctx.setSending(false);
+      });
       return true;
     } catch (err) {
       if (onThread() && surfaceBusy(err)) return false;
-      toast.error(couldnt("save the edit", err));
+      threadToast(conversationId).error(couldnt("save the edit", err));
       if (onThread()) ctx.setSending(false);
       return false;
     }
@@ -297,7 +305,7 @@ export function createBranchingOps(ctx: BranchingContext) {
       reseatIfCurrent(conversationId, detail);
       ctx.onTurnComplete?.();
     } catch (err) {
-      toast.error(couldnt("switch versions", err));
+      threadToast(conversationId).error(couldnt("switch versions", err));
     }
   }
 
@@ -315,7 +323,7 @@ export function createBranchingOps(ctx: BranchingContext) {
       // Unconditional, like the refresh: the rewind happened whichever thread is on screen.
       toast.success("Rewound. Your next message starts a new version");
     } catch (err) {
-      toast.error(couldnt("rewind the thread", err));
+      threadToast(conversationId).error(couldnt("rewind the thread", err));
     }
   }
 
@@ -345,15 +353,19 @@ export function createBranchingOps(ctx: BranchingContext) {
       } catch (err) {
         started(null);
         if (onThread()) ctx.setSending(false);
-        toast.error(couldnt("compact this thread", err));
+        threadToast(conversationId).error(couldnt("compact this thread", err));
       }
     });
   }
 
-  /** Delete a turn and everything after it. Resolves whether it is gone. */
-  async function removeMessage(messageId: string): Promise<boolean> {
-    const conversationId = ctx.conversationId();
-    if (conversationId === null || ctx.sending()) return false;
+  /** Delete a turn and everything after it, in the open thread unless another is named: the
+   *  room can move on while the operator is asked. Resolves whether it is gone. */
+  async function removeMessage(
+    messageId: string,
+    conversationId = ctx.conversationId(),
+  ): Promise<boolean> {
+    if (conversationId === null) return false;
+    if (conversationId === ctx.conversationId() && ctx.sending()) return false;
     try {
       const detail = await api.del<ConversationDetailDTO>(
         `/conversations/${conversationId}/messages/${messageId}`,
@@ -362,7 +374,7 @@ export function createBranchingOps(ctx: BranchingContext) {
       ctx.onTurnComplete?.();
       return true;
     } catch (err) {
-      toast.error(couldnt("delete the message", err));
+      threadToast(conversationId).error(couldnt("delete the message", err));
       return false;
     }
   }
@@ -386,7 +398,9 @@ export function createBranchingOps(ctx: BranchingContext) {
       ctx.patchById(messageId, (m) => {
         m.pinned = !next;
       });
-      toast.error(couldnt(next ? "pin the message" : "unpin the message", err));
+      threadToast(conversationId).error(
+        couldnt(next ? "pin the message" : "unpin the message", err),
+      );
     }
   }
 
@@ -396,6 +410,7 @@ export function createBranchingOps(ctx: BranchingContext) {
     snapshotId: string,
     keeper: boolean,
   ): Promise<void> {
+    const conversationId = ctx.conversationId();
     ctx.setSnapshots((prev) =>
       prev.map((s) => (s.snapshotId === snapshotId ? { ...s, keeper } : s)),
     );
@@ -407,7 +422,7 @@ export function createBranchingOps(ctx: BranchingContext) {
           s.snapshotId === snapshotId ? { ...s, keeper: !keeper } : s,
         ),
       );
-      toast.error(
+      threadToast(conversationId).error(
         couldnt(
           keeper ? "mark the version as a keeper" : "unmark the keeper",
           err,

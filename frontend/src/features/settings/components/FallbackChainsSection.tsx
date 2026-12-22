@@ -11,8 +11,8 @@ import {
   Text,
   toast,
 } from "~/ui";
-import { setRoleBinding } from "../data";
-import { BINDABLE_ROLES, MODEL_ROLE_NAMES } from "../model";
+import { changeRoleBinding } from "../data";
+import { BINDABLE_ROLES, MODEL_ROLE_NAMES, moved } from "../model";
 import { healthStatus } from "./EndpointHealthFlag";
 import {
   endpointsListing,
@@ -30,8 +30,6 @@ export function FallbackChainsSection(): JSX.Element {
 
   const chainFor = (role: ChainRole): string[] =>
     roles()?.[role]?.endpointIds ?? [];
-  const modelFor = (role: ChainRole): string | null =>
-    roles()?.[role]?.model ?? null;
   const endpointById = (id: string): ModelEndpoint | undefined =>
     (endpoints() ?? []).find((e) => e.id === id);
   const endpointName = (id: string): string => endpointById(id)?.name ?? id;
@@ -47,9 +45,16 @@ export function FallbackChainsSection(): JSX.Element {
   };
 
   // Re-binding keeps the pinned model: reordering must not change which model answers.
-  const applyChain = async (role: ChainRole, next: string[]) => {
+  const applyChain = async (
+    role: ChainRole,
+    edit: (chain: string[]) => string[],
+  ) => {
     try {
-      if (await setRoleBinding(role, next, modelFor(role)))
+      const reembeds = await changeRoleBinding(role, (bound) => ({
+        ...bound,
+        endpointIds: edit(bound.endpointIds),
+      }));
+      if (reembeds)
         toast.info("Re-embedding memories and threads for the new model…");
     } catch (e) {
       const name = MODEL_ROLE_NAMES[role].toLowerCase();
@@ -57,19 +62,11 @@ export function FallbackChainsSection(): JSX.Element {
     }
   };
   const addToRole = (role: ChainRole, id: string) =>
-    applyChain(role, [...chainFor(role), id]);
+    applyChain(role, (chain) => (chain.includes(id) ? chain : [...chain, id]));
   const removeFromRole = (role: ChainRole, id: string) =>
-    applyChain(
-      role,
-      chainFor(role).filter((x) => x !== id),
-    );
-  const moveInRole = (role: ChainRole, index: number, dir: -1 | 1) => {
-    const chain = [...chainFor(role)];
-    const j = index + dir;
-    if (j < 0 || j >= chain.length) return;
-    [chain[index], chain[j]] = [chain[j], chain[index]];
-    return applyChain(role, chain);
-  };
+    applyChain(role, (chain) => chain.filter((x) => x !== id));
+  const moveInRole = (role: ChainRole, id: string, by: -1 | 1) =>
+    applyChain(role, (chain) => moved(chain, id, by));
 
   return (
     <Show when={endpoints() && roles()}>
@@ -138,7 +135,7 @@ export function FallbackChainsSection(): JSX.Element {
                                 leading="chevron-up"
                                 aria-label="Move earlier in the chain"
                                 disabled={i() === 0}
-                                onClick={() => void moveInRole(role, i(), -1)}
+                                onClick={() => void moveInRole(role, id, -1)}
                               />
                               <Button
                                 variant="ghost"
@@ -146,7 +143,7 @@ export function FallbackChainsSection(): JSX.Element {
                                 leading="chevron-down"
                                 aria-label="Move later in the chain"
                                 disabled={i() === chainFor(role).length - 1}
-                                onClick={() => void moveInRole(role, i(), 1)}
+                                onClick={() => void moveInRole(role, id, 1)}
                               />
                               <Button
                                 variant="ghost"

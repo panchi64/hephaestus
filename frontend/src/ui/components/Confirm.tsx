@@ -1,4 +1,4 @@
-import { Show } from "solid-js";
+import { createEffect, onFlush, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Modal } from "./Modal";
 import { Button } from "./Button";
@@ -10,6 +10,7 @@ import {
   current,
   enterConfirms,
   gated,
+  lapsed,
   setTyped,
   settle,
   typed,
@@ -21,10 +22,13 @@ export function ConfirmHost(): JSX.Element {
   // Enter presses the focused button, so focus never starts on a destructive one.
   const focusCancel = () => alert() && !current()?.requireText;
   const focusConfirm = () => !alert() && !current()?.requireText;
+  createEffect(lapsed, (over) => {
+    if (over) onFlush(() => settle("cancel"));
+  });
 
   return (
     <Modal
-      open={current() !== null}
+      open={current() !== null && !lapsed()}
       dirty={false}
       onClose={() => settle("cancel")}
       onSubmit={() => {

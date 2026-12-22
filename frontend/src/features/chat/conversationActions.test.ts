@@ -14,8 +14,10 @@ const spies = [
 const [success, error] = spies;
 afterEach(() => spies.forEach((spy) => spy.mockClear()));
 
-/** Deletes the thread's one message, saying yes to the dialog. */
-async function deleteMessage(): Promise<{ rewritten: boolean }> {
+/** Deletes the thread's one message, saying yes to the dialog, over the thread `behind` if
+ *  the room has moved there meanwhile. */
+async function deleteMessage(behind = "c"): Promise<{ rewritten: boolean }> {
+  let open = "c";
   const messages: ChatMessage[] = [
     { id: "m1", role: "user", content: "hello", createdAt: "" },
   ];
@@ -25,7 +27,7 @@ async function deleteMessage(): Promise<{ rewritten: boolean }> {
     setMessages: () => (rewritten = true),
     setUsage: () => null,
     setSnapshots: () => [],
-    conversationId: () => "c",
+    conversationId: () => open,
     holdThread: () => () => true,
     leftBehind: () => {},
     announceStart: () => () => {},
@@ -38,7 +40,7 @@ async function deleteMessage(): Promise<{ rewritten: boolean }> {
     askRestore: async () => "cancel",
   });
   const actions = createConversationActions({
-    conversationId: () => "c",
+    conversationId: () => open,
     messages,
     speaker: () => "Talos",
     sending: () => false,
@@ -46,10 +48,11 @@ async function deleteMessage(): Promise<{ rewritten: boolean }> {
     browser: {} as never,
     showBrowser: () => {},
     onDeleted: () => {},
-    onForked: () => {},
+    openThread: () => {},
   });
   const deleting = actions.removeMessage("m1");
   flush();
+  open = behind;
   settle("confirm");
   await deleting;
   return { rewritten };
@@ -65,6 +68,13 @@ test("a message that could not be deleted stays, and nothing says it went", asyn
   expect(error).toHaveBeenCalledWith(
     "Couldn't delete the message. the store is read-only",
   );
+  del.mockRestore();
+});
+
+test("the thread asked about is the one changed, whichever is open by the answer", async () => {
+  const del = spyOn(api, "del").mockResolvedValue({ messages: [] });
+  expect(await deleteMessage("another")).toEqual({ rewritten: false });
+  expect(del).toHaveBeenCalledWith("/conversations/c/messages/m1");
   del.mockRestore();
 });
 

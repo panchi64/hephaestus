@@ -8,7 +8,6 @@ import {
   Resource,
   Text,
   confirm,
-  toast,
   type TextTone,
 } from "~/ui";
 import { plural } from "~/lib/format";
@@ -21,6 +20,7 @@ import {
   type ProjectChanges,
   type RevertReport,
 } from "../data";
+import { threadToast, whileShown } from "../whileShown";
 
 /**
  * What the thread changed in the operator's own project folders, and the way to put it
@@ -37,12 +37,13 @@ const STATUS: Record<ChangedFile["status"], { word: string; tone: TextTone }> =
 
 const NOT_READ = { path: "", patch: null };
 
-function toastReport(report: RevertReport): void {
+function toastReport(thread: string, report: RevertReport): void {
+  const say = threadToast(thread);
   const back = report.reverted.length;
-  if (back) toast.success(`Put back ${plural(back, "file")}`);
+  if (back) say.success(`Put back ${plural(back, "file")}`);
   for (const skipped of report.skipped) {
     // The backend's reason, verbatim: it names why this one file was left alone.
-    toast.error(`${skipped.path} was left as it is: ${skipped.reason}.`);
+    say.error(`${skipped.path} was left as it is: ${skipped.reason}.`);
   }
 }
 
@@ -158,13 +159,13 @@ export function ProjectChangesList(props: {
       p.files.filter((f) => !f.reverted && f.revertible),
     );
 
-  const revert = async (ids?: string[]): Promise<void> => {
+  const revert = async (thread: string, ids?: string[]): Promise<void> => {
     setBusy(true);
     try {
-      toastReport(await revertChanges(props.conversationId, ids));
+      toastReport(thread, await revertChanges(thread, ids));
       props.onChanged();
     } catch (err) {
-      toast.error(
+      threadToast(thread).error(
         couldnt(
           ids?.length === 1 ? "put the file back" : "put the files back",
           err,
@@ -175,17 +176,21 @@ export function ProjectChangesList(props: {
     }
   };
 
+  // Both read the thread before they ask: the page can move to another behind the question.
   const revertOne = async (file: ChangedFile): Promise<void> => {
+    const thread = props.conversationId;
     const ok = await confirm({
       title: `Put back ${file.path}?`,
+      during: whileShown(thread),
       detail: putBackDetail(file.status),
       confirmLabel: "Put back",
       tone: "alert",
     });
-    if (ok) await revert([file.id]);
+    if (ok) await revert(thread, [file.id]);
   };
 
   const revertAll = async (): Promise<void> => {
+    const thread = props.conversationId;
     const ok = await confirm({
       title: `Put back ${plural(pending().length, "file")}?`,
       detail:
@@ -193,7 +198,7 @@ export function ProjectChangesList(props: {
       confirmLabel: "Put all back",
       tone: "alert",
     });
-    if (ok) await revert();
+    if (ok) await revert(thread);
   };
 
   return (

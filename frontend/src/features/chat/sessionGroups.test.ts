@@ -6,6 +6,7 @@ import {
   groupSessions,
   rowAge,
   splitPrivate,
+  withRow,
   type SessionGroup,
   type WorkspaceDirectory,
 } from "./sessionGroups";
@@ -44,6 +45,22 @@ const NOW = new Date(2026, 8, 10, 15, 0);
 function daysAgo(n: number): string {
   return new Date(2026, 8, 10 - n, 12, 0).toISOString();
 }
+
+test("the rail counts only the threads it has a row for", () => {
+  const list = [
+    session("loose"),
+    session("filed", { projectId: "p" }),
+    session("archived", { projectId: "gone" }),
+    session("under-archived", { parentId: "archived" }),
+    session("secret", { projectId: "gone", private: true }),
+  ];
+  const shown = withRow(list, [dir("p")]);
+  expect(shown.map((s) => s.id)).toEqual(["loose", "filed", "secret"]);
+  const drawn = groupSessions(splitPrivate(list).ordinary, {
+    directories: [dir("p")],
+  }).flatMap((g) => g.sessions);
+  expect(drawn).toHaveLength(splitPrivate(shown).ordinary.length);
+});
 
 describe("groupSessions", () => {
   test("threads with no project file by recency", () => {

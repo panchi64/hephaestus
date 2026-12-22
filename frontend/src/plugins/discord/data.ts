@@ -2,7 +2,7 @@ import { query, revalidate } from "@solidjs/router";
 import { createMemo, type Accessor } from "solid-js";
 import { api } from "~/lib/api";
 import type { ChannelLink, DiscordConfig, DiscordStatus } from "./model";
-import { createSerialEdits } from "./serialEdits";
+import { createSerialEdits } from "~/lib/serialEdits";
 
 interface StatusDto {
   configured: boolean;

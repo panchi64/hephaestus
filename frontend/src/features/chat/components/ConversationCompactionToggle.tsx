@@ -1,6 +1,7 @@
 import { createMemo, createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Segmented, toast } from "~/ui";
+import { Segmented } from "~/ui";
+import { threadToast } from "../whileShown";
 import { fetchAutoCompactOverride, setAutoCompactOverride } from "../data";
 import { createSettled } from "~/lib/settled";
 import { couldnt } from "../couldnt";
@@ -66,7 +67,9 @@ export function ConversationCompactionToggle(props: {
       const result = await setAutoCompactOverride(id, next);
       setSaved({ id, ...result });
     } catch (err) {
-      toast.error(couldnt("change auto-compaction for this thread", err));
+      threadToast(id).error(
+        couldnt("change auto-compaction for this thread", err),
+      );
     }
   }
 

@@ -1,6 +1,13 @@
 import { createEffect, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Button, discardThen, Modal, Stack, useUnsavedGuard } from "~/ui";
+import {
+  Button,
+  discardThen,
+  Modal,
+  SavingFields,
+  Stack,
+  useUnsavedGuard,
+} from "~/ui";
 import type { ModelEndpoint } from "~/lib/stores/models";
 import { useEndpointEditor } from "../useEndpointEditor";
 import { EndpointForm } from "./EndpointForm";
@@ -50,15 +57,17 @@ export function EndpointFormDialog(props: {
       class="max-w-lg"
     >
       <Stack gap={3}>
-        <EndpointForm
-          editing={!!props.endpoint}
-          values={editor.values()}
-          providerOptions={editor.providerOptions()}
-          keyHint={editor.keyHint()}
-          requiresKey={editor.requiresKey()}
-          usesEffort={editor.usesEffort()}
-          onChange={editor.onChange}
-        />
+        <SavingFields saving={saving()}>
+          <EndpointForm
+            editing={!!props.endpoint}
+            values={editor.values()}
+            providerOptions={editor.providerOptions()}
+            keyHint={editor.keyHint()}
+            requiresKey={editor.requiresKey()}
+            usesEffort={editor.usesEffort()}
+            onChange={editor.onChange}
+          />
+        </SavingFields>
         <div class="flex justify-end gap-2">
           <Button
             variant="ghost"

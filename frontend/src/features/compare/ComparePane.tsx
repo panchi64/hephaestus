@@ -87,6 +87,8 @@ export function ComparePaneView(props: {
   const [wide, setWide] = createSignal(false);
 
   const deleteMessage = async (id: string): Promise<void> => {
+    // The page can move on while the question is open.
+    const target = stream();
     const agreed = await confirm({
       title: "Delete this message?",
       detail: "This removes it and everything after it.",
@@ -94,7 +96,7 @@ export function ComparePaneView(props: {
       tone: "alert",
     });
     // `removeMessage` reports its own failure and resolves false.
-    if (agreed && (await stream().removeMessage(id)))
+    if (agreed && (await target.removeMessage(id)))
       toast.success("Message deleted");
   };
 
@@ -154,7 +156,7 @@ export function ComparePaneView(props: {
                     });
                 }}
                 onRegenerate={() => void stream().regenerate(message.id)}
-                onEditMessage={(id, text) => void stream().edit(id, text)}
+                onEditMessage={(id, text) => stream().edit(id, text)}
                 onSwitchVersion={(id, i) => void stream().switchVersion(id, i)}
                 onTogglePin={() => void stream().toggleMessagePin(message.id)}
                 onRewind={() => void stream().rewind(message.id)}

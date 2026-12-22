@@ -15,7 +15,11 @@ import {
   stopNotifications,
 } from "~/lib/stores/notifications";
 import { loadBuiltinPluginSwitches } from "~/features/plugins";
-import { PinDialogHost, useRelockTimer } from "~/features/private";
+import {
+  PinDialogHost,
+  useRelockTimer,
+  useToastLock,
+} from "~/features/private";
 import { useAmbientSignals } from "./ambient/useAmbientSignals";
 import { PluginWindowLayer } from "./plugin-windows";
 import {
@@ -43,13 +47,14 @@ export function AppShell(props: { children: JSX.Element }): JSX.Element {
   const overPage = useNarrowRail(() => rail);
   const settings = useSettingsRoute();
   useKeymap(() => [
-    { combo: "mod+b", run: toggleRailCollapsed },
+    { combo: "mod+b", surface: () => rail, run: toggleRailCollapsed },
     // `?` is Shift+/ on most layouts, so both spellings are bound.
     { combo: "?", run: () => settings.show("keyboard") },
     { combo: "shift+?", run: () => settings.show("keyboard") },
   ]);
   useAmbientSignals();
   useRelockTimer(() => session.isAuthenticated);
+  useToastLock();
 
   // The feed lives as long as the session, so no state survives a lock.
   createEffect(

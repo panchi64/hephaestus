@@ -19,6 +19,7 @@ export interface ShortcutGroup {
 const GROUPS = [
   {
     label: "Anywhere",
+    scope: "Except while a dialog is open",
     shortcuts: [
       { keys: ["mod", "shift", "O"], action: "New thread" },
       { keys: ["mod", "alt", "↑"], action: "Open the thread above" },

@@ -4,24 +4,13 @@ import { Chip, confirmThen, Icon } from "~/ui";
 import { couldnt } from "../couldnt";
 import { fetchGrants, revokeGrant } from "../data";
 import { createSettled } from "~/lib/settled";
+import { whileShown } from "../whileShown";
 import { StatRow } from "./StatRow";
 import type { ApprovalGrant } from "../model";
 
-/** The conversation's active auto-approval grants — what the operator allowed to
- *  skip the per-call approval prompt for the rest of this thread, each named by its
- *  tool. Renders nothing when
- *  there are none, and carries no band of its own: it is one row of the conversation's
- *  stats panel, which owns the layout.
- *
- *  **It lives behind Stats, not on the row under the composer.** It was a count on that
- *  line with the chips one popover further away, and before that a run of chips inline —
- *  the widest thing the old status band carried. Either way it was a per-thread setting
- *  parked among the glance items, and the line it sat in is now kept for what changes
- *  turn to turn. In the panel the operator has already opened, the chips can sit in the
- *  open: that *is* the place you go when "am I still auto-approving anything?" matters.
- *
- *  Re-reads when the thread changes or the `revalidate` accessor ticks (e.g. a grant
- *  was just recorded). */
+/** The tools the operator allowed to skip the approval prompt for the rest of this thread,
+ *  as one row of its stats panel; nothing when there are none. Re-reads when the thread
+ *  changes or `revalidate` ticks. */
 export function ConversationGrants(props: {
   conversationId: () => string | null;
   revalidate?: () => unknown;
@@ -61,6 +50,7 @@ export function ConversationGrants(props: {
     const name = label(grant);
     void confirmThen({
       title: `Stop auto-approving ${name}?`,
+      during: whileShown(id),
       detail:
         "You will be asked again the next time this thread calls this tool.",
       confirmLabel: "Stop auto-approving",

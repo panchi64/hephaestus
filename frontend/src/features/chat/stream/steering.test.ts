@@ -122,10 +122,20 @@ describe("acting on a queued message", () => {
     const h = harness();
     h.seed(["a", "b"]);
     const del = spy(spyOn(api, "del")).mockResolvedValue(undefined);
-    expect((await h.ops.withdraw("a"))?.text).toBe("text a");
+    expect(await h.ops.withdraw("a")).toBe(true);
     expect(del).toHaveBeenCalledWith("/conversations/A/inbox/a");
     expect(h.ids()).toEqual(["b"]);
     expect(h.released).toEqual([false]);
+  });
+
+  test("a withdraw confirmed after a switch still acts on its own thread", async () => {
+    const h = harness();
+    h.seed(["a"]);
+    const del = spy(spyOn(api, "del")).mockResolvedValue(undefined);
+    h.switchTo("B");
+    expect(await h.ops.withdraw("a", "A")).toBe(true);
+    expect(del).toHaveBeenCalledWith("/conversations/A/inbox/a");
+    expect(h.released).toEqual([]);
   });
 
   test("a withdraw the backend refuses keeps the item", async () => {
@@ -133,7 +143,7 @@ describe("acting on a queued message", () => {
     h.seed(["a"]);
     spy(spyOn(api, "del")).mockRejectedValue({ status: 403, detail: "no" });
     spy(spyOn(api, "get")).mockResolvedValue(dto(["a"]));
-    expect(await h.ops.withdraw("a")).toBeNull();
+    expect(await h.ops.withdraw("a")).toBe(false);
     expect(h.ids()).toEqual(["a"]);
   });
 
@@ -156,6 +166,15 @@ describe("acting on a queued message", () => {
     await h.ops.edit("a", "my rewrite");
     expect(h.ops.undeliveredDraft()).toBe("my rewrite");
     expect(h.returned).toEqual([]);
+  });
+
+  test("an edit that fails for any other reason hands the typing back too", async () => {
+    const h = harness();
+    h.seed(["a"]);
+    spy(spyOn(api, "patch")).mockRejectedValue({ status: 500, detail: "no" });
+    await h.ops.edit("a", "my rewrite");
+    expect(h.ops.undeliveredDraft()).toBe("my rewrite");
+    expect(h.ops.inbox().items[0]?.text).toBe("text a");
   });
 
   test("one refused after a switch goes back to the thread it was made in", async () => {

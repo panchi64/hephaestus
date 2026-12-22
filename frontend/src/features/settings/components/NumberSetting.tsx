@@ -10,7 +10,7 @@ import {
   toast,
   useUnsavedGuard,
 } from "~/ui";
-import { createDraft } from "../createDraft";
+import { createDraft } from "~/lib/createDraft";
 
 /** A whole number within `[min, max]`, or null when the field can't supply one.
  *  `Number("")` is 0, so a blanked field has to be rejected explicitly rather than read
@@ -72,7 +72,8 @@ export function NumberSetting(props: {
 
   const save = async () => {
     if (!dirty() || saving()) return;
-    const n = wholeNumber(draft.value(), {
+    const sent = draft.value();
+    const n = wholeNumber(sent, {
       min: props.min ?? 1,
       max: props.max,
     });
@@ -83,7 +84,7 @@ export function NumberSetting(props: {
     setSaving(true);
     try {
       const saved = await props.save(n);
-      draft.keep(text(saved));
+      draft.keep(text(saved), sent);
       toast.success(`${props.noun} updated`);
     } catch (err) {
       toast.error(

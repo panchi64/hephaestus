@@ -1,6 +1,14 @@
 import { For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Button, ConsoleGroup, Row, Stack, Text, Textarea } from "~/ui";
+import {
+  Button,
+  ConsoleGroup,
+  discardThen,
+  Row,
+  Stack,
+  Text,
+  Textarea,
+} from "~/ui";
 import { useAgentName } from "../agentDirectory";
 import {
   idleReason,
@@ -17,6 +25,8 @@ export interface InboxActions {
   onEdit?: (messageId: string, text: string) => void;
   onWithdraw?: (messageId: string) => void;
   onHold?: (messageId: string, held: boolean) => void;
+  /** See `QueuedEditDeps.returnTo`. */
+  returnTo?: () => (text: string) => void;
   /** Release a Stop's hold on the inbox. */
   onResume?: () => void;
 }
@@ -45,13 +55,14 @@ export function InboxDock(
   const legend = (): string =>
     props.inbox.waiting ? "Waiting for you" : "Waiting to send";
   const rows = (): JSX.Element => (
-    <For each={props.inbox.items}>
+    // By id: every read of the inbox hands back new items, and a row can hold an editor.
+    <For each={props.inbox.items} keyed={(item) => item.id}>
       {(item) => (
         <Show
-          when={isOperatorItem(item)}
-          fallback={<WaitingRow inbox={props.inbox} item={item} />}
+          when={isOperatorItem(item())}
+          fallback={<WaitingRow inbox={props.inbox} item={item()} />}
         >
-          <OperatorRow inbox={props.inbox} item={item} actions={props} />
+          <OperatorRow inbox={props.inbox} item={item()} actions={props} />
         </Show>
       )}
     </For>
@@ -135,6 +146,7 @@ function OperatorRow(props: {
     initial: () => props.item.text,
     onHold: (held) => props.actions.onHold?.(props.item.id, held),
     onSave: (text) => props.actions.onEdit?.(props.item.id, text),
+    returnTo: () => props.actions.returnTo?.() ?? (() => {}),
   });
 
   return (
@@ -184,7 +196,11 @@ function OperatorRow(props: {
           aria-label="Edit queued message"
         />
         <Row justify="end" gap={2}>
-          <Button variant="ghost" size="sm" onClick={edit.cancel}>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => void discardThen(edit.changed(), edit.cancel)}
+          >
             Cancel
           </Button>
           <Button

@@ -30,10 +30,6 @@ function failureToast(failure: RunFailure, runKind: string | null): string {
     : `${UNKNOWN_FAILURE.said} ${failure.message}`.trim();
 }
 
-/** The backend's sentence without the exception class it names in brackets. */
-const retryToast = (message: string): string =>
-  message.replace(/ \([A-Z]\w*\)/, "");
-
 /** Names the control that answers it, which a turn already compacted isn't offered. */
 const contextToast = (detail: string | null | undefined): string =>
   detail === CONTEXT_OVERFLOW_AFTER_FOLD_DETAIL
@@ -54,22 +50,17 @@ export function foldLifecycle(ev: RunEvent, c: FoldContext): boolean {
       });
       rememberFailure(assistantId, failure);
       setMessages((list) => {
-        markStopped(list, assistantId, ERRORED_DETAIL);
-        const marked = list.findLast((m) => m.blocked);
-        if (marked?.blockedDetail === ERRORED_DETAIL)
-          rememberFailure(marked.id, failure);
+        markStopped(list, assistantId, ERRORED_DETAIL, (id) =>
+          rememberFailure(id, failure),
+        );
       });
       deps.setErrored(true);
       deps.setRunQueue?.(null);
       return true;
     }
     case "run.metrics":
-      // The backend derives the window's fullness; the meter just renders it.
-      // Authoritative either way: a null context (this turn ran on a windowless
-      // model, or reported no usage) clears a stale reading rather than keeping it.
-      // *Absent* is not null — a frame that carries no `context` field at all says
-      // nothing about the window, and reading it as a clear would drop the meter on
-      // a frame that merely was not about it.
+      // Null clears a stale reading (a windowless model, or no usage reported). A frame
+      // with no `context` field says nothing about the window.
       if (ev.context !== undefined) deps.setUsage(ev.context);
       deps.setStats(toStats(ev));
       return true;
@@ -80,7 +71,7 @@ export function foldLifecycle(ev: RunEvent, c: FoldContext): boolean {
         patchById(assistantId, (m) => {
           m.retrying = true;
         });
-        if (announce) toast.info(retryToast(ev.message));
+        if (announce) toast.info(ev.message);
       } else if (announce && ev.limit === "context") {
         toast.error(contextToast(ev.detail));
       } else if (announce && ev.limit !== "verify") {
@@ -92,29 +83,16 @@ export function foldLifecycle(ev: RunEvent, c: FoldContext): boolean {
         m.retrying = false;
         dropPreparing(m);
       });
-      // A blocked outcome is a real stopping point, not a normal finish —
-      // leave a persistent marker on the turn (the limit.notice toast alone
-      // vanishes, and a reload would otherwise show a turn that just stops).
+      // Marked on the turn, since the limit.notice toast alone vanishes.
       if (ev.outcome === "blocked")
         patchById(assistantId, (m) => {
           m.blocked = true;
           m.blockedDetail = ev.detail ?? undefined;
         });
-      // A fold still in flight at the terminal never landed, so its turn goes: an
-      // unsettled fold is not a fold, and the raw working it was showing is not
-      // something to leave on screen as though it were the summary. Ordinarily there
-      // is nothing to drop — a fold inside a chat turn settled long before the turn
-      // ended — so this is the abandoned case, which is where the *reason* matters.
+      // A fold still in flight here never landed, and its raw working is not a summary.
       setMessages(dropLiveFolds);
-      // The backend's own sentence, which is the only place the distinction lives:
-      // "nothing new since the last fold", "the summarizer wrote nothing" and "the
-      // conversation moved under it" are three different things to have happened and
-      // lead to three different next moves.
-      //
-      // Guarded on the run's *kind*, not on whether a live turn was dropped. A fold
-      // that declines before it announces itself has nothing to abandon — and that is
-      // the single most likely way for this button to do nothing, so keying the report
-      // on the abandoned turn would go quiet in exactly the case that needs a sentence.
+      // On the run's kind, not on whether a live fold was dropped: one that declines before
+      // it announces itself has none, and still owes the operator its reason.
       if (
         announce &&
         deps.state.runKind === FOLD_RUN_KIND &&

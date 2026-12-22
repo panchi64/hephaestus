@@ -21,6 +21,7 @@ import {
   type BranchState,
   type FileChange,
 } from "../data";
+import { threadToast, whileShown } from "../whileShown";
 import { PaneToolbar } from "./PaneFrame";
 
 /**
@@ -278,19 +279,20 @@ export function DiffSurface(props: {
       detail:
         "This writes to your own copy of the project. The files below are overwritten with this branch's changes. If one conflicts with a change of yours, nothing is merged.",
       confirmLabel: "Merge",
+      during: whileShown(b.conversationId),
       content: () => <MergedFiles files={files(b)} />,
     });
     if (!ok) return;
     setBusy(true);
     try {
       await mergeBranch(b.conversationId);
-      toast.success(`Merged into ${b.baseRef}`);
+      threadToast(b.conversationId).success(`Merged into ${b.baseRef}`);
       props.onChanged();
       // The project's uncommitted count and current branch just changed.
       refreshProjects();
     } catch (err) {
       // Git's conflict message verbatim: the operator resolves it.
-      toast.error(couldnt("merge this branch", err));
+      threadToast(b.conversationId).error(couldnt("merge this branch", err));
     } finally {
       setBusy(false);
     }
@@ -310,7 +312,7 @@ export function DiffSurface(props: {
       toast.success("Branch discarded");
       props.onChanged();
     } catch (err) {
-      toast.error(couldnt("discard this branch", err));
+      threadToast(b.conversationId).error(couldnt("discard this branch", err));
     } finally {
       setBusy(false);
     }

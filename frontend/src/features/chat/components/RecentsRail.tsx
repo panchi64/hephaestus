@@ -1,4 +1,10 @@
-import { createEffect, createMemo, createSignal, flush, Show } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  onSettled,
+  Show,
+} from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   ensureUnlocked,
@@ -29,7 +35,10 @@ import {
   refreshProjects,
   type Project,
 } from "~/lib/stores/projects";
-import { stagedProjectId } from "~/lib/stores/stagedProject";
+import {
+  setStagedProjectId,
+  stagedProjectId,
+} from "~/lib/stores/stagedProject";
 import {
   closeThread,
   isPinned,
@@ -59,7 +68,7 @@ import { directoryLabel, useAddDirectory } from "../addDirectory";
 import { usePoll } from "~/lib/usePoll";
 import type { ChatActivity } from "../model";
 import { TURN_LOCK_HINT } from "../turnLock";
-import type { WorkspaceDirectory } from "../sessionGroups";
+import { withRow, type WorkspaceDirectory } from "../sessionGroups";
 import { CollapsedThreads } from "./CollapsedThreads";
 import { SessionList, type ListFailure } from "./SessionList";
 
@@ -134,6 +143,13 @@ export function RecentsRail(props: {
     () => new Map((visible() ?? []).map((p) => [p.id, p])),
   );
 
+  /** `rows` without the threads of an archived project, which "All projects" still sends. */
+  const listed = createMemo(() => {
+    const list = rows();
+    const dirs = directories();
+    return list && dirs ? withRow(list, dirs) : list;
+  });
+
   /** A first read that failed. Later ones leave the last good list up. */
   const failure = createMemo((): ListFailure | undefined => {
     if (!sessions() && sessionsFailed())
@@ -159,6 +175,26 @@ export function RecentsRail(props: {
     while: anyActive,
     visibleOnly: true,
   });
+
+  // Another window can archive, delete or switch projects, and nothing tells this one.
+  onSettled(() => {
+    const onFocus = (): void => refreshProjects();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  });
+
+  // A project that leaves the listing, archived or deleted wherever, can take no new thread.
+  // One staged a moment ago is not in it yet, so what counts is that it was.
+  createEffect(
+    () => ({
+      listed: new Set(projectsListing()?.projects.map((p) => p.id)),
+      staged: stagedProjectId(),
+    }),
+    ({ listed: now, staged }, was) => {
+      if (staged && was?.listed.has(staged) && !now.has(staged))
+        setStagedProjectId(undefined);
+    },
+  );
 
   // The backend answers for one project scope at a time.
   createEffect(
@@ -193,15 +229,18 @@ export function RecentsRail(props: {
   // One menu for every row, so the list doesn't mount a portal and listeners per thread.
   const threadMenu = createContextMenu();
 
-  // Captured on select: the menu closes first, so its open key is null at dialog time.
-  const [renameTarget, setRenameTarget] = createSignal<{
-    id: string;
-    title: string;
-  } | null>(null);
-  const rename = createRenameConversation({
-    conversationId: () => renameTarget()?.id ?? null,
-    currentTitle: () => renameTarget()?.title,
-  });
+  // The menu goes with its row: a lock or a delete elsewhere takes the thread away.
+  createEffect(
+    () => {
+      const key = threadMenu.openKey();
+      return key !== null && rows()?.every((s) => s.id !== key) === true;
+    },
+    (gone) => {
+      if (gone) threadMenu.close();
+    },
+  );
+
+  const rename = createRenameConversation();
 
   /** Only actions that work by id: copy, fork and compact need messages the rail lacks. */
   const threadActions = (): MenuItem[] => {
@@ -220,11 +259,7 @@ export function RecentsRail(props: {
       {
         label: "Rename thread",
         icon: "edit",
-        onSelect: () => {
-          setRenameTarget({ id, title });
-          flush();
-          rename.open();
-        },
+        onSelect: () => rename.open({ id, title }),
       },
       {
         label: "Regenerate title",
@@ -260,10 +295,22 @@ export function RecentsRail(props: {
   let searchField: HTMLInputElement | undefined;
   let list: HTMLDivElement | undefined;
   let strip: HTMLDivElement | undefined;
+  /** What had focus when the search was asked for by its key. */
+  let searchedFrom: Element | null = null;
   const focusSearch = () => {
+    searchedFrom = document.activeElement;
     props.onExpand?.();
     // After the rail has expanded: a field inside a hidden column takes no focus.
     queueMicrotask(() => searchField?.focus());
+  };
+  /** Back to where the search was asked for, or to the rail itself while it is a dialog and
+   *  covers that. */
+  const leaveSearch = () => {
+    setQuery("");
+    searchField?.blur();
+    const back = searchField?.closest("[role=dialog]") ?? searchedFrom;
+    if (back instanceof HTMLElement && back.isConnected) back.focus();
+    searchedFrom = null;
   };
   /** Steps through the rendered rows, so rows under a closed heading are skipped. */
   const step = (delta: 1 | -1) => {
@@ -284,16 +331,21 @@ export function RecentsRail(props: {
       openThread(ids[next]);
   };
   const roomOnScreen = () => view().kind === "thread" || view().kind === "new";
+  // On a narrow window the open rail is a dialog, and these stay live in it.
+  const surface = () => list;
   useKeymap(() => [
-    { combo: "/", run: focusSearch },
+    { combo: "/", surface, run: focusSearch },
     // The room's own binding answers while it is up, and keeps the open thread's project.
+    // Under the rail as a dialog that one is out of reach, and this is the rail's own "new".
     {
       combo: "mod+shift+o",
-      when: () => !roomOnScreen(),
-      run: () => newThread(),
+      surface,
+      when: () =>
+        !roomOnScreen() || list?.closest("[role=dialog]") instanceof Element,
+      run: () => start(),
     },
-    { combo: "mod+alt+arrowup", run: () => step(-1) },
-    { combo: "mod+alt+arrowdown", run: () => step(1) },
+    { combo: "mod+alt+arrowup", surface, run: () => step(-1) },
+    { combo: "mod+alt+arrowdown", surface, run: () => step(1) },
   ]);
 
   const notifications = useNotifications();
@@ -322,7 +374,7 @@ export function RecentsRail(props: {
           ref={(el) => {
             strip = el;
           }}
-          sessions={rows()}
+          sessions={listed()}
           failure={failure()}
           currentId={currentId()}
           unread={(id) => unreadIds().has(id)}
@@ -348,10 +400,7 @@ export function RecentsRail(props: {
               kbd="/"
               value={query()}
               onInput={setQuery}
-              onEscape={() => {
-                setQuery("");
-                searchField?.blur();
-              }}
+              onEscape={leaveSearch}
             />
           }
           end={
@@ -382,7 +431,7 @@ export function RecentsRail(props: {
         <ListGroupHeader
           variant="section"
           label="Recents"
-          count={rows()?.length}
+          count={listed()?.length}
           aside={props.filter}
         />
         {/* No rule above the list (design §7): it would read as the first row's border. */}
@@ -393,7 +442,7 @@ export function RecentsRail(props: {
           class="scrollbar-thin min-h-0 flex-1 overflow-y-auto"
         >
           <SessionList
-            sessions={rows}
+            sessions={listed}
             failure={failure()}
             currentId={currentId()}
             menu={threadMenu}

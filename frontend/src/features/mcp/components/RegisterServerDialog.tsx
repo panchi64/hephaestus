@@ -8,6 +8,7 @@ import {
   Modal,
   Row,
   Select,
+  SavingFields,
   Stack,
   Text,
   toast,
@@ -92,7 +93,7 @@ export function RegisterServerDialog(props: {
       }
     >
       <Stack gap={4}>
-        <fieldset class="contents" disabled={registering()}>
+        <SavingFields saving={registering()}>
           <Input
             label="Server name"
             value={name()}
@@ -127,7 +128,7 @@ export function RegisterServerDialog(props: {
               placeholder="e.g. npx -y @modelcontextprotocol/server-name"
             />
           </Show>
-        </fieldset>
+        </SavingFields>
         <Text variant="caption" tone="dim">
           Registering connects to the server and discovers its tools. Each tool
           arrives switched on but untrusted, so it asks before it runs. For a
