@@ -52,9 +52,8 @@ export interface SessionListProps {
   /** The rail's one menu instance, shared by every row. */
   menu: ContextMenuApi;
   onSelect: (id: string) => void;
-  /** The projects threads file under, or undefined while the listing is loading. That is
-   *  not the same as empty: a thread whose project isn't listed is left out (see
-   *  `groupSessions`), so an empty list would blank the rail for the width of a fetch. */
+  /** Undefined while loading, never empty: `groupSessions` drops threads of unlisted
+   *  projects, so an empty list would blank the rail for the width of a fetch. */
   directories: readonly WorkspaceDirectory[] | undefined;
   /** What each project's heading reports about its folder, by project id. */
   status?: (projectId: string) => FolderStatus | undefined;
@@ -78,12 +77,8 @@ export interface SessionListProps {
   >;
 }
 
-/** The rail's thread list: searchable, pinned threads first, the rest newest first.
- *
- *  A thread with a project files under that project's heading, which collapses, carries
- *  controls, and is there even with no threads, because it is where work starts. A thread
- *  with none files under a recency caption (`sessionGroups.ts`). A search opens every
- *  project with a match: a match the operator cannot see is the same as no match. */
+/** The rail's thread list, grouped by `sessionGroups.ts`. A project's heading shows even with
+ *  no threads, because it is where work starts. */
 export function SessionList(props: SessionListProps): JSX.Element {
   const view = createListView<ChatSummary>({
     source: () => props.sessions(),
@@ -176,9 +171,8 @@ export function SessionList(props: SessionListProps): JSX.Element {
         }
       >
         <Show when={groups().length > 0} fallback={none()}>
-          {/* Keyed by kind and id: each read regroups the list into new objects, and a
-              reference-keyed list would remount every row on each one. The kind is part
-              of the key, so only one of the two arms below ever renders for a section. */}
+          {/* Keyed by string: each read regroups into new objects, and a reference-keyed
+              list would remount every row. */}
           <For each={groupKeys()}>
             {(key) => (
               <Show when={groupByKey().get(key)}>
@@ -278,10 +272,8 @@ function RecencySection(props: {
   );
 }
 
-/** A project's threads under a heading that collapses.
- *
- *  A chevron rather than the plus/minus the rail's areas use: the row carries a real plus
- *  meaning "start a thread here", which a plus marker would be confused with. */
+/** A chevron, not the plus/minus of the rail's areas: this row's own plus means "start a
+ *  thread here". */
 function DirectorySection(props: {
   group: DirectoryGroup;
   currentId: string | null;
@@ -296,9 +288,7 @@ function DirectorySection(props: {
   onSelect: (id: string) => void;
   unread?: (id: string) => boolean;
 }): JSX.Element {
-  // The operator's own open or close wins and outlives a reload. Untouched, a section is
-  // open only where work is likeliest to continue: it holds the open thread, will take the
-  // staged one, or leads.
+  // The operator's own open or close wins and outlives a reload.
   const stored = () => workspaceOpen(props.group.id);
   const holdsCurrent = () =>
     props.group.sessions.some((s) => s.id === props.currentId);
@@ -444,7 +434,6 @@ function describeFolder(status: FolderStatus): {
   }
 }
 
-/** What the heading says about the project's folder. */
 function FolderStatusMark(props: { status: FolderStatus }): JSX.Element {
   const said = createMemo(() => describeFolder(props.status));
   return (

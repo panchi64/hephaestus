@@ -1,7 +1,6 @@
 /**
- * The first message of a thread started from another surface. That surface unmounts as the
- * room mounts, so the message is parked here until the new thread is seated. Taking it
- * clears it, and it lives in memory only, so neither a revisit nor a reload sends it again.
+ * Parks the first message of a thread started elsewhere until the room seats it. Taking it
+ * clears it and it is memory-only, so neither a revisit nor a reload sends it again.
  */
 
 import { createSignal } from "solid-js";

@@ -1,17 +1,6 @@
 /**
- * What the operator can do to the *thread*, as opposed to a turn inside it: retitle, fork,
- * copy, open the thread's browser, put a turn's files back, and the two deletes.
- *
- * The exported `retitleConversation` / `deleteConversationFlow` take an id, so the rail's
- * per-row menu can act on a thread that isn't open. `createConversationActions` wraps them
- * for the room, adding what is about the room: the retitle throbber and restaging the
- * composer once the open thread is gone.
- *
- * A delete also removes the image uploads it leaves unreferenced; the backend decides
- * which, since an image may still be attached elsewhere.
- *
- * A thread with a live run is not deleted: aborting the local SSE does not stop the run
- * server-side. The menus disable the row ("Stop the turn first") instead.
+ * Actions on a whole thread. A thread with a live run is not deleted, since aborting the local
+ * SSE doesn't stop the run, so the menus disable the row instead.
  */
 
 import { createSignal, type Accessor } from "solid-js";
@@ -35,9 +24,8 @@ function confirmDelete(title: string, detail: string): Promise<boolean> {
   return confirm({ title, detail, confirmLabel: "Delete", tone: "alert" });
 }
 
-/** The threads whose titles the backend is naming right now. Keyed by thread rather than
- *  held by the room, so the throbber stays on the thread being named whichever thread is
- *  open, and module-level because a retitle outlives the menu that started it. */
+/** Threads being retitled: keyed by thread so the throbber doesn't follow the room, and
+ *  module-level because a retitle outlives the menu that started it. */
 const [retitlingIds, setRetitlingIds] = createSignal<ReadonlySet<string>>(
   new Set(),
 );
@@ -51,7 +39,6 @@ function markRetitling(conversationId: string, active: boolean): void {
   });
 }
 
-/** True while *this* thread is being named. Null (a staged thread) is never naming. */
 export function isRetitling(conversationId: string | null): boolean {
   return conversationId !== null && retitlingIds().has(conversationId);
 }
@@ -73,9 +60,8 @@ export async function retitleConversation(
   }
 }
 
-/** Confirm and delete a thread. Resolves true only when it is actually gone, so a
- *  caller can decide what to reseat *after* the operator has agreed rather than
- *  before. Callers keep the row disabled while the thread has a live run. */
+/** Confirm and delete a thread; true only when it is gone. Callers keep the row disabled
+ *  while the thread has a live run. */
 export async function deleteConversationFlow(
   conversationId: string,
 ): Promise<boolean> {
@@ -111,7 +97,6 @@ export interface ConversationActionDeps {
   ) => Promise<boolean>;
   /** The thread's browser, which an open marks as running. */
   browser: BrowserState;
-  /** Put the browser panel on screen. */
   showBrowser: () => void;
   /** The thread deleted, which the operator may have left while it was. */
   onDeleted: (conversationId: string) => void;
@@ -120,9 +105,7 @@ export interface ConversationActionDeps {
 }
 
 export interface ConversationActions {
-  /** True while *the open thread's* title is being regenerated — the header's
-   *  throbber. Scoped to the conversation, so leaving mid-retitle takes the throbber
-   *  with it rather than stamping it on whatever thread is opened next. */
+  /** True while the open thread is being retitled. */
   retitling: Accessor<boolean>;
   retitle: () => Promise<void>;
   fork: (messageId: string) => Promise<void>;
@@ -144,9 +127,7 @@ export function createConversationActions(
   async function retitle(): Promise<void> {
     const id = deps.conversationId();
     if (!id) return;
-    // The registry owns the in-flight guard as well as the indicator — a second press
-    // from the rail's menu, on the same thread, must be the same no-op as a second
-    // press from this menu.
+    // The in-flight guard is shared with the rail's menu, not held here.
     await retitleConversation(id);
   }
 

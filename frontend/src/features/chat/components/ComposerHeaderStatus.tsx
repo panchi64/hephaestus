@@ -13,15 +13,12 @@ export interface ComposerHeaderStatusProps {
   streaming: () => boolean;
   /** Stop was pressed and the run has not let go yet. */
   stopping: () => boolean;
-  /** That run is a compaction rather than a turn. */
   compacting: () => boolean;
   /** The run's model request failed and is being sent again. */
   retrying: () => boolean;
   /** The live run's transport gave up reconnecting. */
   detached: () => boolean;
-  /** The run's own start instant and newest step, as the stream reported them. */
   runClock: () => RunClock | null;
-  /** Where the run waits for its model endpoint, when it is waiting. */
   runQueue: () => RunQueue | null;
   /** The backend's status for this thread's live run, when it has one. */
   activity: () => ChatActivity | undefined;
@@ -31,7 +28,6 @@ export interface ComposerHeaderStatusProps {
   lastOutcome: () => ChatOutcome | undefined;
   /** The thread's live sub-agents, which go on after its own turn has ended. */
   agents: () => RosterCounts;
-  /** Show them. */
   onAgents: () => void;
 }
 
@@ -48,24 +44,8 @@ const STATUS_CLASS: Record<Status, string> = {
 };
 
 /**
- * The left of the composer's plate: what the thread is doing, said where the operator
- * is about to type. At rest it names the thread — `New thread · ready` before one
- * exists — so the unit says which thread the next message goes into.
- *
- * **Precedence, highest first**, and each rung says why it outranks the next:
- * - `Stopping` — it answers the operator's own press, which the backend can take a while to.
- * - `Disconnected` — a run whose transport gave up is still guarded as in flight, so the
- *   plate would otherwise go on claiming a run nothing is listening to.
- * - A run waiting in line for its model endpoint: `waiting for <endpoint> · #<place>`,
- *   until `run.started` ends the wait.
- * - The live run: `Streaming`, `Retrying` while its model request is sent again, or
- *   `Compacting`, the step it is on once the stream has reported one, and its sub-agents.
- * - Sub-agents still at it after the turn has ended, so the thread never reads `ready`
- *   while work goes on in it.
- * - The resolved run state from the same `runState.ts` table the rail reads — except
- *   `done`, which is the ordinary ending and says nothing `ready` does not. So a
- *   failed, blocked or cancelled run, and one the backend reports live that this room
- *   is not driving, are named in their own tone beside the thread's name.
+ * The thread's state, or its name at rest. The order of the cases is precedence:
+ * `Disconnected` outranks the run, which is still guarded as in flight with nothing listening.
  */
 export function ComposerHeaderStatus(
   props: ComposerHeaderStatusProps,
@@ -149,11 +129,7 @@ export interface ComposerHeaderAsideProps {
   branch: () => string | undefined;
 }
 
-/**
- * The right of the composer's plate: the run's clock while one streams (from the
- * backend's own `run.started` instant — never estimated), queued messages waiting on
- * the operator's say-so, and otherwise the branch a worktree thread writes to.
- */
+/** The clock runs from the backend's `run.started` instant and is never estimated. */
 export function ComposerHeaderAside(
   props: ComposerHeaderAsideProps,
 ): JSX.Element {

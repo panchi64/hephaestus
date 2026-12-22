@@ -7,10 +7,7 @@ import {
   type PermissionLevel,
 } from "../model";
 
-/** Each level's square, warming as the list gives more rope: grey for the level that
- *  only reads, amber for the one that asks at the computer's edge, red for the one where
- *  nothing asks at all. Keyed by the type, so a further level fails to compile until it
- *  is given one. */
+/** Each level's square, warmer the more the level may do without asking. */
 const SWATCH: Record<PermissionLevel, string> = {
   plan: "bg-mark",
   auto: "bg-warn",

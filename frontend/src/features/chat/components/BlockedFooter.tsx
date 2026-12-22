@@ -29,9 +29,8 @@ function OpenModels(): JSX.Element {
   );
 }
 
-/** Why a turn stopped and what can be done about it, on whichever message carries the turn's
- *  `blocked_reason`. A request refused as too long, matched on the backend's exact detail
- *  string, also offers Compact and retry. */
+/** Sits on whichever message carries the turn's `blocked_reason`. Compact and retry is offered
+ *  by matching the backend's exact overflow detail string. */
 export function BlockedFooter(props: BlockedFooterProps): JSX.Element {
   const overflowed = () => props.detail === CONTEXT_OVERFLOW_DETAIL;
   const marker = () => stopMarker(props.detail);

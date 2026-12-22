@@ -41,9 +41,8 @@ const BAR_ONLY = "@max-composer-narrow/composer:hidden";
  *  matches this query and shows. */
 const MENU_ONLY = "@min-[0px]/composer:hidden";
 
-/** The end of the composer's status row, and the task rows it opens at the top of the dock.
- *  Functions rather than nodes: the row goes with the Composer while a run is parked and is
- *  mounted afresh when it comes back. */
+/** Returns functions, not nodes: the status row unmounts with the Composer while a run is
+ *  parked and is mounted afresh afterwards. */
 export function createConversationStatus(
   props: ConversationStatusProps,
 ): ConversationStatus {
