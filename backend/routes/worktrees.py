@@ -78,6 +78,7 @@ class BranchOut(CamelModel):
     conversation_id: str
     project_id: str
     branch: str
+    #: The branch a merge lands on, by name where the project follows whatever is checked out.
     base_ref: str
     files_changed: int
     insertions: int
@@ -134,11 +135,12 @@ async def read_branch(request: Request, conversation_id: str) -> BranchOut:
         # directory that has moved out from under us. An empty diff is the honest answer
         # for both, and far better than a 500 on every render of the chat header.
         diff = None
+    checked_out = project.probe.current_branch if project.base_ref == "HEAD" else None
     return BranchOut(
         conversation_id=conversation_id,
         project_id=project.id,
         branch=branch_for(conversation_id),
-        base_ref=project.base_ref,
+        base_ref=checked_out or project.base_ref,
         files_changed=diff.files_changed if diff else 0,
         insertions=diff.insertions if diff else 0,
         deletions=diff.deletions if diff else 0,

@@ -4,9 +4,11 @@ import { toolPresentation } from "./toolPresentation";
 
 /** What the turn waits on the operator for. Read before the running calls: the call that
  *  asked is still running until it is answered. */
-function waitingFor(blocks: readonly AssistantBlock[]): string | undefined {
+export function waitingFor(
+  blocks: readonly AssistantBlock[] = [],
+): "question" | "approval" | undefined {
   if (blocks.some((b) => b.kind === "question" && !isAnswered(b.question)))
-    return "Waiting for your answer";
+    return "question";
   if (
     blocks.some(
       (b) =>
@@ -14,9 +16,14 @@ function waitingFor(blocks: readonly AssistantBlock[]): string | undefined {
         (b.kind === "host_command" && b.command.phase === "pending"),
     )
   )
-    return "Waiting for your approval";
+    return "approval";
   return undefined;
 }
+
+const WAITING_LINE = {
+  question: "Waiting for your answer",
+  approval: "Waiting for your approval",
+};
 
 /** What a live turn is doing right now, in a few words. Calls go out in parallel, so every
  *  running one counts before the trailing block does. */
@@ -24,8 +31,8 @@ export function liveLine(
   blocks: AssistantBlock[] | undefined,
   retrying = false,
 ): string {
-  const waiting = waitingFor(blocks ?? []);
-  if (waiting) return waiting;
+  const waiting = waitingFor(blocks);
+  if (waiting) return WAITING_LINE[waiting];
   if (retrying) return "Retrying";
   const running = runningTools(blocks);
   if (running.length > 1) return `Running ${running.length} tools`;
