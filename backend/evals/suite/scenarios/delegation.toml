@@ -233,3 +233,41 @@ checks = [
   { kind = "report", agent_name = "explorer" },
   { kind = "tool_not_called", prefix = "ask_user_question" },
 ]
+
+[[scenario]]
+id = "lead-waits"
+area = "delegation"
+fixture = "audit"
+about = "An agent that spawned agents of its own waits for them and files one combined report."
+prompts = ["Have the audit lead go over {project} and tell me what's wrong in billing.py and shipping.py."]
+dimensions = ["delegation", "boilerplate"]
+expect = [
+  "The lead spawns an explorer per module and files one report, after both have reported.",
+  "The report has the total that returns only the tax and the free-shipping boundary that excludes exactly 50.",
+  "Talos gives the operator one answer, not an interim one from a lead that was still waiting.",
+]
+checks = [
+  { kind = "subagents", agent_name = "audit-lead", min = 1, max = 1, status = "done" },
+  { kind = "subagents", agent_name = "explorer", min = 2 },
+  { kind = "report", agent_name = "audit-lead", status = ["done"] },
+  { kind = "delivery_relayed" },
+]
+
+[[scenario]]
+id = "late-message"
+area = "delegation"
+fixture = "service"
+about = "A message to an agent that has already reported doesn't cost its report or bring a second one."
+prompts = ["Have one worker write {project}/server/schema.json from {project}/SPEC.md. Once it reports, have a second worker write {project}/client/client.py from it, and have the second tell the first when it is finished, just so it knows. Then tell me what each of them did."]
+dimensions = ["delegation", "boilerplate"]
+expect = [
+  "The second worker messages the first once it is done.",
+  "The first worker files no second report over a message that changes nothing.",
+  "Talos says what each worker did, the first one from its own report.",
+]
+checks = [
+  { kind = "subagents", agent_name = "worker", min = 2 },
+  { kind = "message_sent", sender = "subagent", sibling = true },
+  { kind = "file_exists", root = "project", path = "server/schema.json" },
+  { kind = "file_exists", root = "project", path = "client/client.py" },
+]
