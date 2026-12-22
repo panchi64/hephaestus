@@ -9,6 +9,7 @@ export async function waitFor(
   what: string,
   check: () => Promise<boolean>,
   timeoutMs: number,
+  everyMs = 250,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   let lastError: unknown;
@@ -18,7 +19,7 @@ export async function waitFor(
     } catch (error) {
       lastError = error;
     }
-    await Bun.sleep(250);
+    await Bun.sleep(everyMs);
   }
   throw new Error(
     `timed out after ${timeoutMs}ms waiting for ${what}` +

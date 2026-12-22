@@ -19,6 +19,7 @@ from models.notification import Notification
 from models.subagent import SubagentRecord
 from models.workspace_history import WorkspaceBlob, WorkspaceSnapshot
 from plugins.routines.models import ScheduledTask, TaskRun
+from plugins.routines.services.leftovers import DONE_KEY as ROUTINES_DONE_KEY
 from routes.deps import OPERATOR_ID, AppState, app_state
 from services.leftovers import erase_once
 from services.settings_store import SettingsStore
@@ -27,7 +28,7 @@ from services.workspace_history import WorkspaceHistoryStore
 from ._helpers import client_app
 
 SECRET = "zebrafinch settlement"
-DONE_KEYS = (cleanup.DONE_KEY, routines.CLEANED_KEY)
+DONE_KEYS = (cleanup.DONE_KEY, ROUTINES_DONE_KEY)
 
 
 class Install:

@@ -42,7 +42,7 @@ export function registerChatRoomKeymap(deps: ChatRoomKeymapDeps): void {
   /** `1`…`9` select the nth tab on screen. */
   const digitBindings = (): KeyBinding[] =>
     SURFACE_IDS.slice(0, 9).map((_, i) => ({
-      combo: String(i + 1),
+      combo: `${i + 1}`,
       when: inPanel,
       run: () => {
         const id = viewport.tabs()[i];

@@ -4,12 +4,13 @@
  *  decides anything itself. */
 
 import { onCleanup } from "solid-js";
+import type { ListedCombo } from "./shortcuts";
 
-/** `combo` is lowercase, e.g. `"mod+shift+v"`, `"["`, `"p"`, `"escape"`. `"mod"` is
- *  `metaKey` on macOS, `ctrlKey` elsewhere. `when` gates the binding (checked only
- *  on a combo match); `run` is the effect. */
+/** `combo` is lowercase, e.g. `"mod+shift+v"`, `"["`, `"p"`, `"escape"`, and has a row in
+ *  Settings → Keyboard (`./shortcuts`). `"mod"` is `metaKey` on macOS, `ctrlKey` elsewhere.
+ *  `when` gates the binding (checked only on a combo match); `run` is the effect. */
 export interface KeyBinding {
-  combo: string;
+  combo: ListedCombo;
   when?: () => boolean;
   run: () => void;
 }

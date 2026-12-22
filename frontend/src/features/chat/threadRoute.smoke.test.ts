@@ -3,8 +3,15 @@
  * must not remount between threads, over a stub backend. The rules behind it are covered
  * by `threadRoute.test.ts` and `threadRoute.reactive.test.ts`.
  */
-import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { useDevServer, waitFor } from "../../../test/devServer";
+import {
+  EMPTY_WORKSPACE,
+  json,
+  OPENING,
+  silentStream,
+  useStandInBackend,
+} from "../../../test/standInBackend";
 
 interface Thread {
   id: string;
@@ -25,14 +32,6 @@ let stops = 0;
 let held: PromiseWithResolvers<void> | null = null;
 let refusing = false;
 
-const CORS = {
-  "access-control-allow-origin": "*",
-  "access-control-allow-headers": "*",
-  "access-control-allow-methods": "*",
-};
-const json = (body: unknown, status = 200): Response =>
-  Response.json(body, { status, headers: CORS });
-
 const row = (t: Thread) => ({
   ...t,
   created_at: "2026-12-22T10:00:00Z",
@@ -48,21 +47,6 @@ const privateStatus = () => ({
   relock_at: null,
   relock_minutes: 15,
 });
-
-const FIXED: Record<string, unknown> = {
-  "/auth/status": {
-    initialized: true,
-    unlocked: true,
-    auth_enabled: false,
-    db_missing: false,
-    workspace: "open",
-    workspace_failure: null,
-  },
-  "/onboarding": { completed: true },
-  "/projects": { projects: [], activeId: null },
-  "/models/roles": {},
-  "/notifications": { items: [], unread_count: 0, next_cursor: null },
-};
 
 const UPLOAD = {
   id: "u1",
@@ -80,14 +64,10 @@ const UPLOAD = {
   updatedAt: "2026-12-22T10:00:00Z",
 };
 
-const LISTS = ["/models/endpoints", "/models/providers", "/plugins", "/agents"];
-
-async function answer(request: Request): Promise<Response> {
-  if (request.method === "OPTIONS")
-    return new Response(null, { headers: CORS });
-  const { pathname } = new URL(request.url);
-  if (pathname in FIXED) return json(FIXED[pathname]);
-  if (LISTS.includes(pathname)) return json([]);
+async function answer(
+  pathname: string,
+  request: Request,
+): Promise<Response | undefined> {
   if (pathname === "/private/status") return json(privateStatus());
   if (pathname === "/private/lock") {
     unlocked = false;
@@ -118,9 +98,7 @@ async function answer(request: Request): Promise<Response> {
   }
   // A run that never says anything: every turn here stays in flight.
   if (pathname.endsWith("/events") && pathname.startsWith("/runs/"))
-    return new Response(new ReadableStream({ start() {} }), {
-      headers: { ...CORS, "content-type": "text/event-stream" },
-    });
+    return silentStream();
   const id = /^\/conversations\/([^/]+)$/.exec(pathname)?.[1];
   const thread = threads.find((t) => t.id === id);
   if (thread?.private && !unlocked)
@@ -139,11 +117,9 @@ async function answer(request: Request): Promise<Response> {
       context: null,
       permission_level: "auto",
     });
-  return json({ detail: "not found" }, 404);
 }
 
-const backend = Bun.serve({ port: 0, idleTimeout: 0, fetch: answer });
-process.env.PUBLIC_API_BASE = `http://127.0.0.1:${backend.port}`;
+useStandInBackend({ ...OPENING, ...EMPTY_WORKSPACE }, answer);
 const ORIGIN = useDevServer();
 
 let view: Bun.WebView;
@@ -215,11 +191,6 @@ afterEach(async () => {
   );
   view.close();
   expect(reported).toEqual([]);
-});
-
-afterAll(() => {
-  delete process.env.PUBLIC_API_BASE;
-  void backend.stop(true);
 });
 
 test("⌘⇧O straight after loading another page opens a new thread", async () => {

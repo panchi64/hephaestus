@@ -18,24 +18,6 @@ const LABELS: Record<string, string> = {
   uploads: "Uploads",
 };
 
-/** What a backup leaves behind, as the page lists it. */
-export const NOT_INCLUDED = [
-  "the secrets vault",
-  "files in project folders",
-  "files, previews and history in a thread's workspace",
-  "messages still queued in a thread",
-  "folders in the knowledge base",
-  "earlier versions of skills and agents",
-  "standing approvals and allowed sites",
-  "permissions set for external tools",
-  "routines",
-  "plugins and mail accounts",
-  "integrations and MCP servers",
-  "access tokens and service credentials",
-  "notifications",
-  "usage and trace history",
-];
-
 /** A section's name as the operator reads it. */
 export function groupLabel(section: BackupInclude): string {
   return LABELS[section] ?? sentenceCase(section);

@@ -21,6 +21,8 @@ export type BackupInclude = string;
 export interface BackupContents {
   sections: BackupInclude[];
   items: BackupManifestItem[];
+  /** What stays behind whatever is chosen, in the operator's words. */
+  notIncluded: string[];
   /** The largest file an import takes. */
   maxFileBytes: number;
 }

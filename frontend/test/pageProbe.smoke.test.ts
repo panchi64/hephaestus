@@ -1,0 +1,80 @@
+/** What the page walk's checks catch and what they let through, on small pages of their own.
+ *  Excluded from `bun run test`; `bun run test:smoke` runs it. */
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { brokenLayout, failedReads, inPage } from "./pageProbe";
+
+let view: Bun.WebView;
+beforeAll(() => {
+  view = new Bun.WebView({ headless: true, width: 420, height: 600 });
+});
+afterAll(() => view.close());
+
+const show = (body: string): Promise<void> =>
+  view.navigate(
+    `data:text/html,${encodeURIComponent(`<!doctype html><style>* { margin: 0; box-sizing: border-box } button, input { width: 100px; height: 30px }</style><main>${body}</main>`)}`,
+  );
+
+const RETRY = `<div data-read="error">Couldn't load it <button>Retry</button></div>`;
+
+test.each([
+  ["an error with Retry", RETRY, []],
+  ["an error alone", `<div data-read="error">No</div>`, ["no error with"]],
+  ["a spinner", `<i data-read="loading">Loading</i>`, ["no error", "loading"]],
+  ["an empty state", `${RETRY}<p data-read="empty">None</p>`, ["empty: None"]],
+  ["a zero", `${RETRY}<p>Drafts <b>0</b></p>`, ["zero: Drafts 0"]],
+  ["a measure starting with 0", `${RETRY}<b>0.5 s</b>`, []],
+  ["a hidden spinner", `${RETRY}<i hidden data-read="loading">x</i>`, []],
+])("a failed read shown as %s", async (_, body, expected) => {
+  await show(body);
+  const details = (await inPage(view, failedReads, "main")).map(
+    ({ detail }) => detail,
+  );
+  expect(details).toHaveLength(expected.length);
+  for (const [i, start] of expected.entries())
+    expect(details[i]).toStartWith(start);
+});
+
+test.each([
+  ["side by side", `<button>A</button><button>B</button>`, []],
+  [
+    "one pushed onto the other",
+    `<button>A</button><button style="margin-left: -40px">B</button>`,
+    ["overlap"],
+  ],
+  [
+    "a clear button in its field",
+    `<div style="position: relative; width: 100px"><input><button style="position: absolute; right: 0; width: 20px">x</button></div>`,
+    [],
+  ],
+  [
+    "a menu over the page",
+    `<button>A</button><div style="position: fixed; top: 0; left: 0"><button>B</button></div>`,
+    [],
+  ],
+  [
+    "one scrolled out of sight under the other",
+    `<div style="height: 30px; overflow: hidden"><button style="display: block">A</button><button>B</button></div><button>C</button>`,
+    [],
+  ],
+  [
+    "one past the window's edge",
+    `<div style="overflow: hidden"><button style="margin-left: 380px">A</button></div>`,
+    ["sideways scroll"],
+  ],
+  [
+    "a list wider than its box",
+    `<div style="overflow-y: auto; height: 90px"><p style="width: 600px">A</p></div>`,
+    ["sideways scroll"],
+  ],
+  [
+    "a table that scrolls on purpose",
+    `<div class="overflow-x-auto" style="overflow-x: auto"><p style="width: 600px">A</p></div>`,
+    [],
+  ],
+])("a layout with %s", async (_, body, expected) => {
+  await show(body);
+  const checks = (await inPage(view, brokenLayout, "main")).map(
+    ({ check }) => check,
+  );
+  expect<string[]>(checks).toEqual(expected);
+});

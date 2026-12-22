@@ -42,6 +42,7 @@ from services.backup import (
     BackupTooLargeError,
     ImportAftercare,
     SealedFile,
+    not_included,
 )
 
 router = APIRouter(prefix="/backup", tags=["backup"])
@@ -79,6 +80,8 @@ class ContentsOut(CamelModel):
 
     sections: list[str]
     items: list[ManifestItemOut]
+    # What stays behind whatever is chosen, in the operator's words.
+    not_included: list[str]
     # The largest file an import takes. The page checks it, since a browser reports a
     # refused upload as a dropped connection.
     max_file_bytes: int
@@ -138,6 +141,7 @@ async def backup_contents(request: Request) -> ContentsOut:
     return ContentsOut(
         sections=list(service.sections()),
         items=[_item_out(i) for i in items],
+        not_included=not_included(),
         max_file_bytes=MAX_FILE_BYTES,
     )
 

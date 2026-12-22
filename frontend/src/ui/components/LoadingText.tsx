@@ -12,7 +12,7 @@ export interface LoadingTextProps {
  *  never a spinner (§6 states, §8 motion). */
 export function LoadingText(props: LoadingTextProps): JSX.Element {
   return (
-    <Text variant="label" tone="dim" class={props.class}>
+    <Text variant="label" tone="dim" data-read="loading" class={props.class}>
       <Ellipsis>{props.label ?? "Loading"}</Ellipsis>
     </Text>
   );

@@ -25,7 +25,6 @@ import {
   groupAmount,
   groupLabel,
   isPartial,
-  NOT_INCLUDED,
   type Note,
 } from "../groups";
 import { Notes } from "./Notes";
@@ -161,9 +160,13 @@ export function ExportPanel(): JSX.Element {
           Anyone with this file and its recovery passphrase can read them
           without the PIN.
         </Text>
-        <Text variant="caption" tone="dim">
-          {`Not included: ${NOT_INCLUDED.join("; ")}.`}
-        </Text>
+        <Show when={contents.value()}>
+          {(loaded) => (
+            <Text variant="caption" tone="dim">
+              {`Not included: ${loaded().notIncluded.join("; ")}.`}
+            </Text>
+          )}
+        </Show>
         <Divider />
         <Row gap={2} align="center">
           <Text variant="label" tone="dim">

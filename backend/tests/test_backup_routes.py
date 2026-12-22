@@ -265,6 +265,7 @@ async def test_contents_reports_the_discovered_groups():
             dict((obj(i)["name"], obj(i)["count"]) for i in arr(contents["items"]))["memories"] == 1
         )
         assert n(contents["maxFileBytes"]) > 0
+        assert "the secrets vault" in arr(contents["notIncluded"])
 
 
 async def test_export_then_reimport_is_idempotent():

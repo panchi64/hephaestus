@@ -306,7 +306,7 @@ export {
   ErrorBoundary,
   type ErrorBoundaryProps,
 } from "./components/ErrorBoundary";
-export { Resource, type ResourceProps } from "./components/Resource";
+export { Resource, errorText, type ResourceProps } from "./components/Resource";
 export {
   DirectoryScreen,
   type DirectoryEmpty,

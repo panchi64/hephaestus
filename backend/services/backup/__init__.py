@@ -1,7 +1,7 @@
 """Backup & restore (`BACKUP-1`, `BACKUP-2`).
 
 - ``manifest``: *what* goes in a backup, discovered from the ``__backup__`` markers the
-  entities carry, so nothing central has to be edited when a feature adds a table.
+  entities carry, and what stays behind, with the reason.
 - ``envelope``: *the file*, one JSON envelope whose payload is sealed under a separate,
   operator-supplied backup secret, portable to any other host.
 - ``reader`` and ``codec``: which rows are in, and how one is carried.
@@ -21,7 +21,7 @@ from .envelope import (
     BackupTooLargeError,
     SealedFile,
 )
-from .manifest import BackupEntity, discover_entities, sections
+from .manifest import BackupEntity, discover_entities, not_included, sections
 from .report import BackupImportReport, BackupManifest, BackupManifestItem
 from .service import BackupPayloadError, BackupService
 
@@ -40,5 +40,6 @@ __all__ = [
     "ImportAftercare",
     "SealedFile",
     "discover_entities",
+    "not_included",
     "sections",
 ]

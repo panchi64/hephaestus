@@ -16,6 +16,8 @@ from fastapi.routing import iter_route_contexts
 from app import create_app
 from routes.deps import private_gate, private_upload_gate
 
+from ._accounted import assert_accounted
+
 #: Path parameters each gate dependency resolves to a thread or a file.
 _GATE_PARAMS = {
     private_gate: ("conversation_id", "snapshot_id", "artifact_id"),
@@ -355,11 +357,8 @@ def _routes() -> dict[str, bool]:
 
 def test_every_route_is_gated_or_says_why_not():
     routes = _routes()
-    listed = {**_GATED_IN_HANDLER, **_EXEMPT}
-    unaccounted = sorted(r for r, gated in routes.items() if not gated and r not in listed)
-    assert unaccounted == []
-    assert sorted(set(listed) - set(routes)) == [], "listed routes that no longer exist"
-    assert sorted(r for r in listed if routes[r]) == [], "listed routes that are already gated"
+    ungated = [route for route, gated in routes.items() if not gated]
+    assert_accounted(ungated, [*_GATED_IN_HANDLER, *_EXEMPT])
 
 
 def test_nothing_that_names_a_thread_or_file_is_exempt():

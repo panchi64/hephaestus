@@ -17,6 +17,7 @@ from services.backup.codec import RowCodec
 from services.backup.manifest import BackupModel
 from services.backup.reader import columns_of
 
+from ._accounted import assert_accounted
 from .test_backup_threads import OWNER, Host, host, payload_of, sealed, table
 
 #: What a restored row holds instead, by table. ``...`` is a value made up here.
@@ -105,6 +106,11 @@ SET: dict[str, dict[str, object]] = {
 }
 
 
+def _named(columns: dict[str, dict[str, object]]) -> set[str]:
+    """Each column of ``columns`` as ``Entity.column``."""
+    return {f"{entity}.{name}" for entity, names in columns.items() for name in names}
+
+
 def _made_up(entity: BackupEntity, on: Host) -> BackupModel:
     """A row with every column set to something its default isn't."""
     values: dict[str, object] = {}
@@ -174,7 +180,9 @@ def _fill(on: Host) -> None:
 
 async def test_every_column_comes_back(tmp_path: Path):
     entities = discover_entities()
-    assert set(SET) | set(CHANGED) <= {entity.name for entity in entities}
+    columns = {f"{e.name}.{column.name}" for e in entities for column in e.model.__table__.columns}
+    assert _named(SET) <= columns, "a value set for a column that no longer exists"
+    altered: set[str] = set()
     async with host(tmp_path, "source") as source, host(tmp_path, "target") as target:
         _fill(source)
         report = await target.restore(await source.export())
@@ -188,11 +196,14 @@ async def test_every_column_comes_back(tmp_path: Path):
             for row_id, row in sent.items():
                 back = came[row_id] if "id" not in changed else next(iter(came.values()))
                 for name, value in row.items():
+                    if back[name] == value:
+                        continue
                     where = f"{entity.name}.{name}"
-                    if changed.get(name) is ...:
-                        assert back[name] and back[name] != value, where
-                    else:
-                        assert back[name] == changed.get(name, value), where
+                    altered.add(where)
+                    if name in changed:
+                        instead = changed[name]
+                        assert back[name] if instead is ... else back[name] == instead, where
+    assert_accounted(altered, _named(CHANGED))
 
 
 #: Values that fit their column and would break whoever reads the row, or name another folder.

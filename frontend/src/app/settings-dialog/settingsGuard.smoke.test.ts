@@ -3,14 +3,16 @@
  * a new thread takes its id when the first `POST /chat` answers. The real app over a stub
  * backend that holds that answer.
  */
-import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { useDevServer, waitFor } from "../../../test/devServer";
+import {
+  EMPTY_WORKSPACE,
+  json,
+  OPENING,
+  silentStream,
+  useStandInBackend,
+} from "../../../test/standInBackend";
 
-const CORS = {
-  "access-control-allow-origin": "*",
-  "access-control-allow-headers": "*",
-  "access-control-allow-methods": "*",
-};
 const NOW = "2026-12-22T10:00:00Z";
 const THREAD = {
   id: "made",
@@ -34,42 +36,11 @@ const WORKFLOW = {
   updatedAt: NOW,
 };
 
-const FIXED: Record<string, unknown> = {
-  "/auth/status": {
-    initialized: true,
-    unlocked: true,
-    auth_enabled: false,
-    db_missing: false,
-    workspace: "open",
-    workspace_failure: null,
-  },
-  "/onboarding": { completed: true },
-  "/private/status": {
-    pin_set: false,
-    unlocked: false,
-    relock_at: null,
-    relock_minutes: 15,
-  },
-  "/projects": { projects: [], activeId: null },
-  "/models/roles": {},
-  "/models/endpoints": [],
-  "/models/providers": [],
-  "/plugins": [],
-  "/agents": [],
-  "/commands/workflows": [WORKFLOW],
-  "/notifications": { items: [], unread_count: 0, next_cursor: null },
-};
-
 let posts = 0;
 let made = false;
 let answered = Promise.withResolvers<void>();
 
-async function answer(request: Request): Promise<Response> {
-  const json = (body: unknown, status = 200) =>
-    Response.json(body, { status, headers: CORS });
-  if (request.method === "OPTIONS") return json(null);
-  const { pathname } = new URL(request.url);
-  if (pathname in FIXED) return json(FIXED[pathname]);
+async function answer(pathname: string): Promise<Response | undefined> {
   if (pathname === "/conversations") return json(made ? [THREAD] : []);
   if (pathname === "/chat") {
     posts++;
@@ -77,10 +48,7 @@ async function answer(request: Request): Promise<Response> {
     made = true;
     return json({ conversation_id: THREAD.id, run_id: "run" });
   }
-  if (pathname === "/runs/run/events")
-    return new Response(new ReadableStream({ start() {} }), {
-      headers: { ...CORS, "content-type": "text/event-stream" },
-    });
+  if (pathname === "/runs/run/events") return silentStream();
   if (made && pathname === `/conversations/${THREAD.id}`)
     return json({
       ...THREAD,
@@ -88,11 +56,12 @@ async function answer(request: Request): Promise<Response> {
       context: null,
       permission_level: "auto",
     });
-  return json({ detail: "not found" }, 404);
 }
 
-const backend = Bun.serve({ port: 0, idleTimeout: 0, fetch: answer });
-process.env.PUBLIC_API_BASE = `http://127.0.0.1:${backend.port}`;
+useStandInBackend(
+  { ...OPENING, ...EMPTY_WORKSPACE, "/commands/workflows": [WORKFLOW] },
+  answer,
+);
 const ORIGIN = useDevServer();
 
 let view: Bun.WebView;
@@ -155,11 +124,6 @@ afterEach(async () => {
   );
   view.close();
   expect(reported).toEqual([]);
-});
-
-afterAll(() => {
-  delete process.env.PUBLIC_API_BASE;
-  void backend.stop(true);
 });
 
 test("a new thread taking its id leaves the edit over it alone, and still guarded", async () => {
