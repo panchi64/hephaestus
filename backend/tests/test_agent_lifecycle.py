@@ -277,7 +277,7 @@ async def test_an_agent_cannot_be_done_while_its_own_still_work(monkeypatch: pyt
 
 
 async def test_a_report_names_the_agents_still_working(monkeypatch: pytest.MonkeyPatch):
-    model = _Model(lambda first, _latest: _report("done", "ok") if first in {GATED, WRITER} else "")
+    model = _Model(lambda first, _: _report("done", "ok") if first in {GATED, WRITER} else "ok")
     model.install(monkeypatch)
     async with client_app() as (_client, app):
         root = await _root(app)
