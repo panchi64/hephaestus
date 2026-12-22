@@ -1,6 +1,7 @@
 import { Show, createEffect, createSignal, onSettled, untrack } from "solid-js";
 import { Portal, type JSX } from "@solidjs/web";
 import { cx } from "../cx";
+import { useOverlay } from "../useOverlay";
 import {
   computePlacement,
   type Placement,
@@ -49,9 +50,6 @@ export interface PopoverProps {
   class?: string;
 }
 
-/** Open, Escape-dismissable panels, innermost last. */
-const escapeStack: object[] = [];
-
 /** Whether two placements would paint identically — the panel is positioned entirely
  *  from these four numbers. */
 function samePlacement(a: Placement | null, b: Placement): boolean {
@@ -93,22 +91,10 @@ export interface FloatingPanelProps {
    *  dropdowns want; a context menu passes a handler that closes, so the operator's
    *  next right-click reaches the row underneath instead of the backdrop. */
   onBackdropContextMenu?: (e: MouseEvent) => void;
-  /** Place the panel and nothing else: **no backdrop, no Escape listener**. The caller
-   *  owns dismissal entirely.
-   *
-   *  For a panel anchored to something the operator is still *typing into* — the
-   *  composer's `/` and `@` menus. Both defaults are actively wrong there and in ways
-   *  that read as flakiness rather than as a bug:
-   *
-   *  - The backdrop is a full-screen `fixed inset-0`, so while the menu is open every
-   *    click on the field underneath hits it instead. The caret cannot be repositioned,
-   *    and mousedown on a non-focusable div blurs the field mid-sentence.
-   *  - The Escape listener is a bare `document` keydown with no editable-target check
-   *    (unlike `~/lib/keymap`), so one Escape would close the menu *and* whatever else
-   *    is listening behind it.
-   *
-   *  Dismissal is not lost, it moves: a menu that lives off the field's own content
-   *  closes when the token does, and the field handles its own Escape. */
+  /** Place the panel and nothing else: no backdrop, and not on the overlay stack. The
+   *  caller owns dismissal. For a panel over a field still being typed into (the
+   *  composer's `/` and `@` menus), where a backdrop would take the field's clicks and
+   *  blur it, and where the field handles its own Escape. */
   passive?: boolean;
   /** Hold the panel to the anchor's width rather than letting its content set it —
    *  see `Placement.maxWidth`. For a panel that reads as an extension of a full-width
@@ -180,33 +166,22 @@ export function FloatingPanel(props: FloatingPanelProps): JSX.Element {
     },
   );
 
-  // Escape closes while open (the backdrop handles outside clicks). Both are skipped
-  // for a `passive` panel, whose caller owns dismissal — see the prop. Only the most
-  // recently opened panel answers, so a select nested in a menu closes alone.
-  createEffect(
-    () => props.open() && !props.passive,
-    (listening) => {
-      if (!listening) return;
-      const token = {};
-      escapeStack.push(token);
-      const onKey = (e: KeyboardEvent) => {
-        if (e.key === "Escape" && escapeStack.at(-1) === token) props.onClose();
-      };
-      document.addEventListener("keydown", onKey);
-      return () => {
-        document.removeEventListener("keydown", onKey);
-        escapeStack.splice(escapeStack.indexOf(token), 1);
-      };
-    },
-  );
+  const overlay = useOverlay({
+    open: () => props.open() && !props.passive,
+    dialog: false,
+    root: () => panelRef,
+    onDismiss: () => props.onClose(),
+  });
 
   return (
     <Show when={props.open()}>
       <Portal>
         <Show when={!props.passive}>
+          {/* Level with the dialogs, so a menu opened inside one closes on a click
+              anywhere in it instead of letting the click through. */}
           <div
-            class="fixed inset-0 z-40"
-            onClick={() => props.onClose()}
+            class="fixed inset-0 z-50"
+            {...overlay.backdrop}
             onContextMenu={(e) => props.onBackdropContextMenu?.(e)}
           />
         </Show>

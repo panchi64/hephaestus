@@ -182,7 +182,11 @@ export type {
   ComposerRecallApi,
   PickMode,
 } from "./components/composer/types";
-export { moveDraft, saveDraft } from "./components/composer/composerDraft";
+export {
+  loadDraft,
+  moveDraft,
+  saveDraft,
+} from "./components/composer/composerDraft";
 export {
   ComposerMenu,
   type ComposerMenuProps,
@@ -314,16 +318,19 @@ export {
   type ToastAction,
   type ToastOptions,
 } from "./components/Toast";
+export { ConfirmHost } from "./components/Confirm";
 export {
   confirm,
   choose,
-  ConfirmHost,
   type ConfirmChoice,
   type ChooseOptions,
   type ConfirmTone,
   type ConfirmOptions,
-} from "./components/Confirm";
+} from "./components/confirmState";
 export { confirmThen, type ConfirmThenOptions } from "./components/confirmThen";
+export { isOverlayOpen } from "./overlayStack";
+export { discardThen } from "./discard";
+export { useUnsavedGuard } from "./useUnsavedGuard";
 export {
   ForbiddenView,
   type ForbiddenViewProps,

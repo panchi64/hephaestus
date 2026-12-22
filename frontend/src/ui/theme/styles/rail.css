@@ -112,11 +112,12 @@
   font-weight: 600;
 }
 
-/* A thread row: an 8px glyph column, the title, a readout. */
+/* A thread row: an 8px glyph column, the title, a readout. The readout is capped, so a
+   long one is clipped rather than pushing the title out or running over it. */
 .heph-rail-row {
   position: relative;
   display: grid;
-  grid-template-columns: 8px minmax(0, 1fr) auto;
+  grid-template-columns: 8px minmax(0, 1fr) fit-content(60%);
   align-items: center;
   column-gap: 10px;
   min-height: 32px;
@@ -173,6 +174,9 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  overflow-x: clip;
+  white-space: nowrap;
   font-family: var(--font-mono);
   font-size: var(--type-micro-size);
   line-height: 1;

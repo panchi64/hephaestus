@@ -26,7 +26,7 @@ export function AttachButton(props: {
 }): JSX.Element {
   return (
     <Show when={props.attachments}>
-      <Tooltip label="Attach files" side="top" delay={600}>
+      <Tooltip label="Attach files" side="top" delay={600} class="shrink-0">
         <StatusCell
           aria-label="Attach files"
           disabled={props.disabled}

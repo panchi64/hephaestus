@@ -4,7 +4,7 @@ import { createListView, type SortDef, type SortDir } from "~/lib/list";
 import type { IconName } from "../icons/registry";
 import { Row } from "../primitives/Row";
 import { Stack } from "../primitives/Stack";
-import type { ConfirmOptions } from "./Confirm";
+import type { ConfirmOptions } from "./confirmState";
 import { confirmThen } from "./confirmThen";
 import { EmptyState } from "./EmptyState";
 import { ListToolbar } from "./ListToolbar";

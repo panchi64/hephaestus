@@ -1,10 +1,11 @@
-import { Show, omit } from "solid-js";
+import { Show, createUniqueId, omit } from "solid-js";
 import { Dynamic, type JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { Icon, type IconProps } from "../primitives/Icon";
 import { Ellipsis } from "./Ellipsis";
 import { Frames } from "./Frames";
 import { safeHref } from "./markdownLinks";
+import { AnchoredTip } from "./Tooltip";
 
 export type ButtonVariant = "primary" | "default" | "ghost" | "danger";
 export type ButtonSize = "sm" | "md" | "lg";
@@ -40,6 +41,31 @@ export interface ButtonProps extends Omit<
   /** The label while `pending` ("Unlocking"), without an ellipsis: the stepped
    *  ellipsis replaces the throbber as the working indicator. */
   pendingLabel?: string;
+  /** Why the button is off, as a sentence. While `disabled`, it shows as a tooltip and
+   *  describes the button to a screen reader, and the button stays focusable so both can
+   *  be reached. Ignored while enabled or `pending`. */
+  disabledReason?: string;
+}
+
+/** Takes a press on a button that looks off but, unlike a natively disabled one, still
+ *  receives it. */
+const swallow = (e: Event): void => {
+  e.preventDefault();
+  e.stopPropagation();
+};
+
+/** The reason, hidden from the button's own name but readable through
+ *  `aria-describedby`, and shown as a tip on the button it sits in. */
+function DisabledReason(props: { id: string; reason: string }): JSX.Element {
+  let ref: HTMLSpanElement | undefined;
+  return (
+    <>
+      <span ref={ref} id={props.id} hidden>
+        {props.reason}
+      </span>
+      <AnchoredTip anchor={() => ref?.parentElement} label={props.reason} />
+    </>
+  );
 }
 
 /* `primary` is an inverted Swiss-modernist slab — the brightest thing in its
@@ -97,14 +123,22 @@ export function Button(props: ButtonProps): JSX.Element {
     "pending",
     "pendingLabel",
     "disabled",
+    "disabledReason",
+    "onClick",
     "class",
     "children",
   );
   const variant = () => props.variant ?? "default";
+  const reasonId = createUniqueId();
   // Pulled out of `rest` on purpose: `rest` is spread *after* these attributes, so a
   // `disabled` left in it would overwrite the one `pending` derives — with `undefined`,
   // re-enabling the control mid-action.
   const disabled = () => props.pending || props.disabled || undefined;
+  const reason = () =>
+    props.disabled && !props.pending ? props.disabledReason : undefined;
+  /** Off, but not natively: an anchor has no `disabled`, and a natively disabled button
+   *  gets no hover or focus to show its reason on. */
+  const inert = () => Boolean(disabled() && (href() || reason()));
   // An outbound address may come from data, so it clears the answer links' scheme
   // allowlist or the control is no link at all. An in-app path is the caller's own.
   const href = () =>
@@ -116,12 +150,15 @@ export function Button(props: ButtonProps): JSX.Element {
       target={href() && props.external ? "_blank" : undefined}
       rel={href() && props.external ? "noreferrer noopener" : undefined}
       type={href() ? undefined : (props.type ?? "button")}
-      disabled={href() ? undefined : disabled()}
-      aria-disabled={href() && disabled() ? "true" : undefined}
+      disabled={inert() ? undefined : disabled()}
+      aria-disabled={inert() ? "true" : undefined}
+      aria-describedby={reason() ? reasonId : undefined}
       aria-busy={props.pending ? "true" : undefined}
+      onClick={inert() ? swallow : props.onClick}
       class={cx(
         "inline-flex items-center justify-center whitespace-nowrap transition-colors",
         "disabled:cursor-not-allowed disabled:opacity-40",
+        "aria-disabled:cursor-not-allowed aria-disabled:opacity-40",
         props.active && variant() === "ghost"
           ? GHOST_ACTIVE_CLASS
           : variantClass[variant()],
@@ -155,6 +192,9 @@ export function Button(props: ButtonProps): JSX.Element {
           size={props.iconSize ?? iconSize[props.size ?? "md"]}
           stroke={props.iconSize ? 24 / props.iconSize : undefined}
         />
+      </Show>
+      <Show when={reason()}>
+        {(text) => <DisabledReason id={reasonId} reason={text()} />}
       </Show>
     </Dynamic>
   );

@@ -3,6 +3,7 @@ import { Portal, type JSX } from "@solidjs/web";
 import { bytes, pad } from "~/lib/format";
 import { Text } from "../primitives/Text";
 import { Icon } from "../primitives/Icon";
+import { useOverlay } from "../useOverlay";
 import { ImageFrame } from "./ImageFrame";
 import { RegistrationFrame } from "./RegistrationFrame";
 
@@ -58,14 +59,21 @@ export function Lightbox(props: LightboxProps): JSX.Element {
   const prev = (): void => go(-1);
   const next = (): void => go(1);
 
-  // Keyboard maps to the on-screen controls while open; torn down on close/cleanup.
+  let panel: HTMLDivElement | undefined;
+  const overlay = useOverlay({
+    open: () => props.open,
+    dialog: true,
+    root: () => panel,
+    onDismiss: () => props.onClose(),
+  });
+
   createEffect(
     () => props.open,
     (open) => {
       if (!open) return;
       const onKey = (e: KeyboardEvent): void => {
-        if (e.key === "Escape") props.onClose();
-        else if (e.key === "ArrowLeft") prev();
+        if (!overlay.isTop()) return;
+        if (e.key === "ArrowLeft") prev();
         else if (e.key === "ArrowRight") next();
       };
       window.addEventListener("keydown", onKey);
@@ -77,9 +85,14 @@ export function Lightbox(props: LightboxProps): JSX.Element {
     <Show when={props.open}>
       <Portal>
         <div
+          ref={(el) => {
+            panel = el;
+          }}
           role="dialog"
           aria-modal="true"
-          class="fixed inset-0 z-50 flex flex-col bg-bg"
+          aria-label={active()?.filename}
+          tabindex={-1}
+          class="fixed inset-0 z-50 flex flex-col bg-bg outline-none"
         >
           <RegistrationFrame class="flex min-h-0 flex-1 flex-col">
             <header class="flex items-center justify-between gap-4 px-6 py-4">

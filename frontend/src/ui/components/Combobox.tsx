@@ -15,7 +15,11 @@ import { type IconName } from "../icons/registry";
 import { cursorStep } from "./listCursor";
 import { Popover } from "./Popover";
 import { ListGroupHeader } from "./ListGroupHeader";
-import { STATUS_CELL_ACTION_CLASS, STATUS_CELL_CLASS } from "./StatusBar";
+import {
+  STATUS_CELL_ACTION_CLASS,
+  STATUS_CELL_CLASS,
+  STATUS_CELL_FLEXIBLE_CLASS,
+} from "./StatusBar";
 
 export interface ComboboxOption {
   value: string;
@@ -190,9 +194,7 @@ export function Combobox(props: ComboboxProps): JSX.Element {
               ? cx(
                   STATUS_CELL_CLASS,
                   STATUS_CELL_ACTION_CLASS,
-                  // `min-w-0`: a cell sizes to its content, but this one holds a model
-                  // id that may run to forty characters, and it must truncate inside a
-                  // capped wrapper rather than push the bar wider.
+                  STATUS_CELL_FLEXIBLE_CLASS,
                   "w-full min-w-0 text-text",
                 )
               : cx(

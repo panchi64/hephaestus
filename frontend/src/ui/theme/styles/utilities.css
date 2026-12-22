@@ -23,6 +23,14 @@
    query on the override side makes that ordering work for the rule. */
 @custom-variant no-hover (@media (hover: none));
 
+/* An inline box can't clip, so `truncate` on a bare span would do nothing. In the base
+   layer, so any display utility on the element (`flex`, `hidden`) still wins. */
+@layer base {
+  :where(span, a, code, time).truncate {
+    display: block;
+  }
+}
+
 /* The house scroll affordance for a strip or panel that scrolls inside the
    layout rather than being the page. The platform default is a chunky bar that
    reads as chrome from another application; this is a thin, token-backed one

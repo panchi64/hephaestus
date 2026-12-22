@@ -63,6 +63,7 @@ export function ProjectsScreen(): JSX.Element {
       title: `Remove ${label}?`,
       detail:
         "This only removes the project. The directory and its files are left exactly as they are, and anything filed under it — conversations, tasks, indexed folders — becomes unfiled rather than being deleted.",
+      confirmLabel: "Remove",
       tone: "alert",
       run: () => deleteProject(id),
       success: `Removed ${label}`,

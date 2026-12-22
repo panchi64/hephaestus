@@ -1,4 +1,4 @@
-import { confirm, type ConfirmOptions } from "./Confirm";
+import { confirm, type ConfirmOptions } from "./confirmState";
 import { toast } from "./Toast";
 
 export interface ConfirmThenOptions extends ConfirmOptions {

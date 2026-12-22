@@ -9,18 +9,17 @@
   cursor: not-allowed;
 }
 
-/* Keyboard focus: a soft neutral halo, never an outline (§6.1).
-
-   TEXT-ENTRY FIELDS ARE DELIBERATELY EXCLUDED. `input` and `textarea` announce
-   their own focus with a blinking caret — an unambiguous, native indicator that
-   no other control has — so any shadow we add on top is pure decoration around
-   the thing the operator is already looking at. A ring reads as a border drawn
-   on them; a halo reads worse. The caret is the affordance.
-
-   Everything else still needs one: a focused button or link has no caret, and a
-   keyboard user who cannot see where they are is the accessibility failure this
-   rule exists to prevent. */
-:where(button, a, [role="button"], select, summary, [tabindex]):focus-visible {
+/* Keyboard focus: a soft neutral halo, never an outline (§6.1). Two are left out: a
+   text field, whose caret already says it, and a dialog, which holds focus only as the
+   starting point for Tab and would lose its own shadow to the halo. */
+:where(
+  button,
+  a,
+  [role="button"],
+  select,
+  summary,
+  [tabindex]:not([role="dialog"])
+):focus-visible {
   outline: none;
   box-shadow: var(--shadow-focus);
 }
