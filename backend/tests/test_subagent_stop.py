@@ -231,7 +231,7 @@ async def test_stopping_a_blocked_agent_with_no_run_left_names_it(
 
         stopped = await launcher_of(app).stop("operator", root, "asker")
 
-        assert stopped == ["asker"]
+        assert stopped.handles == ["asker"]
         settled = await records_of(app).by_child(child.conversation_id)
         assert settled is not None and settled.status == "cancelled"
 

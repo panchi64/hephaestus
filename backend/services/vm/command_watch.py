@@ -67,6 +67,8 @@ class WatchedCommand:
     held: bool = False
     #: Its machine was deleted or restarted.
     ended: bool = False
+    #: Another agent on the same computer stopped it, which publishes no exit code.
+    stopped: bool = False
 
 
 class CommandWatch:
@@ -188,7 +190,7 @@ class CommandWatch:
             # A tool call may have taken it while the file was read.
             if self._pending.get(where) is not entry or entry.held:
                 continue
-            if code is None and not entry.ended:
+            if code is None and not entry.ended and not entry.stopped:
                 continue
             del self._pending[where]
             elapsed = self._clock() - entry.started
@@ -226,7 +228,8 @@ def _notice(entry: WatchedCommand, code: int | None, elapsed: float) -> str:
     # The UI reads the last "exit code <n>" in the text, so the command is quoted first.
     if code is None:
         command = _QUOTED_EXIT.sub(r"\1: ", command)
-        head = f"Background command `{entry.command_id}` ended with its computer."
+        how = "was stopped by another agent" if entry.stopped else "ended with its computer"
+        head = f"Background command `{entry.command_id}` {how}."
         tail = (
             f"It ran for {took}; its exit code and result are unknown. `shell_check_command` "
             + "with that ID has what it wrote, and may still call it running."

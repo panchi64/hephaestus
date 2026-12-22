@@ -20,7 +20,7 @@ from pydantic_ai.toolsets import ToolsetTool, WrapperToolset
 
 from core.config import get_settings
 from core.diagnostics import render_tool_error, suggest
-from core.text import elide_middle
+from core.untrusted import elide_middle_fenced
 from core.workspace_envelope import neutralized_tags
 from services.agent_models import AgentModels, ChoosableModel
 from services.agents import (
@@ -256,13 +256,13 @@ def add_delegation_tools(toolset: FunctionToolset[RunDeps]) -> None:
         """Stop an agent you spawned, or one below it, and everything it spawned.
         One stopped mid-turn still sends you a report saying so, with any it filed first and
         where a worktree agent's work was left. For one that was blocked or waiting, this
-        result is the whole story."""
+        result is the whole story, with `left` saying where its worktree is."""
         launcher = require_launcher(ctx)
         try:
             stopped = await launcher.stop(ctx.deps.owner_id, ctx.deps.conversation_id or "", name)
         except SubagentUnavailableError as exc:
             raise delegation_failure(exc) from exc
-        return {"stopped": stopped}
+        return {"stopped": stopped.handles, **({"left": stopped.left} if stopped.left else {})}
 
 
 def spawn_description(roster: Mapping[str, AgentDefinition], models: str) -> str:
@@ -361,7 +361,7 @@ def _earlier(view: SubagentView) -> dict[str, object]:
         return {}
     return {
         "earlier_reports": [
-            report_envelope(elide_middle(report, _EARLIER_REPORT_CHARS))
+            report_envelope(elide_middle_fenced(report, _EARLIER_REPORT_CHARS))
             for report in view.earlier_reports
         ]
     }

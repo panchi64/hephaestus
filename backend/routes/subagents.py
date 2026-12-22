@@ -2,8 +2,9 @@
 
 One read, deliberately. Everything else a card needs is already a route: the transcript is
 ``GET /conversations/{child_id}/messages`` (a sub-agent is a conversation), the live tail
-``GET /runs/{run_id}/events``, approval ``POST /runs/{run_id}/approve``, and stopping
-``POST /runs/{run_id}/cancel``. Copies of those would be a second surface that goes stale.
+``GET /runs/{run_id}/events`` and approval ``POST /runs/{run_id}/approve``. Copies of those
+would be a second surface that goes stale. Stopping is a route here, since an agent waiting on
+its own agents is live with no run to cancel.
 
 A list rather than a feed: the watched thing outlives every stream to hang it on (a
 sub-agent's run stream ends with it, the launching thread's with its turn, usually earlier),
@@ -47,7 +48,7 @@ class Subagent(BaseModel):
     id: str
     #: The sub-agent's own thread, where its transcript is read.
     conversation_id: str
-    #: Its run, for live tail, approvals and cancelling (all run routes).
+    #: Its run, for live tail and approvals (both run routes).
     run_id: str
     #: The roster spec it was launched from.
     name: str
@@ -189,6 +190,20 @@ async def stop_agents(conversation_id: str, request: Request) -> StoppedAgents:
         raise
     if not stopped:
         inbox.undo_stop(mark)
+    return StoppedAgents(stopped=stopped)
+
+
+@router.post("/{conversation_id}/agent/stop", response_model=StoppedAgents)
+async def stop_agent(conversation_id: str, request: Request) -> StoppedAgents:
+    """Stop the agent whose own thread this is, and every live agent below it. Its parent
+    hears of the stop."""
+    stopper = deps.capabilities(request).get_optional(SubtreeStopper)
+    if stopper is None:
+        raise HTTPException(status_code=404, detail="sub-agents are not available")
+    await deps.after_restore(request)
+    stopped = await stopper.stop_agent(OPERATOR_ID, conversation_id)
+    if not stopped:
+        raise HTTPException(status_code=409, detail="that agent is not working")
     return StoppedAgents(stopped=stopped)
 
 

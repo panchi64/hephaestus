@@ -200,10 +200,11 @@ export async function stopThreadAgents(
   return res.stopped;
 }
 
-/** Cancel one agent's run. Resolves false when the backend refused it. */
-export async function stopSubagent(runId: string): Promise<boolean> {
+/** Stop one agent and everything below it, by its own thread: one waiting on its agents
+ *  has no run to cancel. Resolves false when the backend refused it. */
+export async function stopSubagent(conversationId: string): Promise<boolean> {
   try {
-    await api.post(`/runs/${runId}/cancel`, {});
+    await api.post(`/conversations/${conversationId}/agent/stop`, {});
     return true;
   } catch (err) {
     console.warn("sub-agent could not be stopped", err);

@@ -80,6 +80,7 @@ from services.subagents.launcher import (
     SubagentView,
 )
 from services.subagents.models import spawn_model
+from services.subagents.stopper import Stopped
 from services.workspace import DELEGATION_SEP, split_workspace_key
 
 from ._subagent_stop import SubagentStopper
@@ -637,7 +638,7 @@ class ConversationSubagents(SubagentLauncher):
         return view
 
     @override
-    async def stop(self, owner_id: str, conversation_id: str, handle: str) -> list[str]:
+    async def stop(self, owner_id: str, conversation_id: str, handle: str) -> Stopped:
         position = await self._position(owner_id, conversation_id)
         row = await self._resolve(owner_id, position.root, handle)
         if not await self._is_below(row, conversation_id):

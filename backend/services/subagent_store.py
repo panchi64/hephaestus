@@ -124,6 +124,7 @@ class SubagentStore:
                     self._keep_earlier(row, summary)
                 row.summary_enc = summary_enc
             row.filed_status = None
+            row.standing_status = None
             if error_enc is not None:
                 row.error_enc = error_enc
             if context_used is not None:
@@ -192,8 +193,9 @@ class SubagentStore:
 
         return await in_session(self._db, work)
 
-    async def reopen(self, subagent_id: str, run_id: str) -> None:
-        """Mark an agent working again on a new run, after a message woke it."""
+    async def reopen(self, subagent_id: str, run_id: str, *, standing: str | None = None) -> None:
+        """Mark an agent working again on a new run, after a message woke it. ``standing`` is
+        the status it goes back to when that run owes no report."""
 
         def work(session: Session) -> None:
             row = session.get(SubagentRecord, subagent_id)
@@ -202,10 +204,31 @@ class SubagentStore:
             row.run_id = run_id
             row.status = "running"
             row.filed_status = None
+            row.standing_status = standing
             row.ended_at = None
             session.add(row)
 
         await in_session(self._db, work)
+
+    async def owe_report(self, subagent_id: str) -> None:
+        """Make the agent's current turn owe a report, so its earlier status no longer stands."""
+
+        def work(session: Session) -> None:
+            row = session.get(SubagentRecord, subagent_id)
+            if row is not None:
+                row.standing_status = None
+                session.add(row)
+
+        await in_session(self._db, work)
+
+    async def standing(self) -> list[SubagentRecord]:
+        """Every row whose current turn owes no report."""
+
+        def work(session: Session) -> list[SubagentRecord]:
+            query = select(SubagentRecord).where(col(SubagentRecord.standing_status).is_not(None))
+            return list(session.exec(query).all())
+
+        return await in_session(self._db, work)
 
     async def restore(self, subagent_id: str, status: str, *, replacing: str = "running") -> None:
         """Put an agent that ended without reporting back to ``status``, unless its row has
@@ -216,6 +239,7 @@ class SubagentStore:
             if row is None or row.status != replacing:
                 return
             row.status = status
+            row.standing_status = None
             row.ended_at = datetime.now(UTC)
             session.add(row)
 

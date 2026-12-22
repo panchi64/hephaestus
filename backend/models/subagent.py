@@ -80,6 +80,9 @@ class SubagentRecord(Table, table=True):
     #: The status ``summary_enc`` was filed with while it is still on its way to the parent;
     #: null once it is there. Set at startup, the process ended before handing it over.
     filed_status: str | None = Field(default=None)
+    #: The status it had ended with, while its current turn owes no report (a message its
+    #: parent did not send woke it). A turn that dies with the process goes back to this.
+    standing_status: str | None = Field(default=None)
     #: Why it failed, sealed like the report (a failure message quotes the work too).
     error_enc: str | None = Field(default=None)
     #: Where the sub-agent works, and the names its worktree is found by: (the owner half

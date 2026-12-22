@@ -600,6 +600,13 @@ class TestIsolation:
             assert "agents_merge" in report
             assert (root / "hello.txt").read_text() == "unsaved\n"
 
+            # Waiting on agents of its own: open, with no run whose end would park it.
+            await records_of(app).reopen(row.id, row.run_id)
+            stopped = await launcher_of(app).stop("operator", parent, "rewriter")
+            assert stopped.handles == ["rewriter"]
+            [left] = stopped.left
+            assert opened[0].branch in left and "agents_merge" in left
+
     async def test_a_definition_that_works_apart_gets_a_worktree_unasked(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ):

@@ -159,6 +159,14 @@ async def test_a_chain_that_overflows_everywhere_stops_as_context(
     assert run.end_code == "context_overflow"
 
 
+async def test_an_unreachable_backup_does_not_hide_a_prompt_that_is_too_long(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    overflow = _fails(400, "maximum context length exceeded")
+    run = await _run_on(monkeypatch, FallbackModel(overflow, _fails(503)))
+    assert run.end_code == "context_overflow"
+
+
 @pytest.mark.parametrize(("metadata", "bound"), [(None, 7.0), ({SIDE_RUN: True}, None)])
 async def test_only_a_turns_own_requests_carry_the_bound(
     metadata: dict[str, object] | None, bound: float | None

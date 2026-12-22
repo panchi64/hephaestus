@@ -250,8 +250,12 @@ async def _watched(
     finally:
         if held is not None:
             watch.release(held)
-    if seen:
-        watch.forget(deps.workspace_key, command_id)
+    if seen and held is not None:
+        # An agent sharing the computer may read or stop another thread's command.
+        if held.conversation_id == deps.conversation_id:
+            watch.forget(deps.workspace_key, command_id)
+        elif name == "stop_command":
+            held.stopped = True
     return result
 
 

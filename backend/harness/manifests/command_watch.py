@@ -19,17 +19,18 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     dispatcher = ctx.services.get(InboxDispatcher)
 
     async def announce(owner_id: str, conversation_id: str, text: str, *, wake: bool) -> None:
-        spawned = await records.by_child(conversation_id) is not None
         # A deleted thread's inbox must not be made again.
         if await conversations.get_summary(conversation_id, owner_id) is None:
             return
-        # A spawned agent with no run has filed its report, so nothing would read it.
-        if spawned and runs.active_run_for(conversation_id, owner_id) is None:
+        row = await records.by_child(conversation_id)
+        # One still `running` with no run waits on its own agents, and may need the result.
+        waiting = row is None or (row.status == "running" and wake)
+        if not waiting and runs.active_run_for(conversation_id, owner_id) is None:
             return
         _ = runs.inbox(conversation_id, owner_id).enqueue(
             text, source="system", notice=COMMAND_FINISHED_TOPIC
         )
-        if wake and not spawned:
+        if wake:
             await dispatcher.dispatch(owner_id, conversation_id)
 
     watch = CommandWatch(announce, ctx.services.get_optional(ConversationMachines))

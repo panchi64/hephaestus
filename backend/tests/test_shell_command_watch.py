@@ -116,6 +116,23 @@ async def test_a_check_that_saw_the_end_cancels_the_notice(tmp_path: Path):
 
 
 @pytest.mark.usefixtures("vm")
+@pytest.mark.parametrize("tool", ["check_command", "stop_command"])
+async def test_another_thread_seeing_the_end_leaves_the_notice(tmp_path: Path, tool: str):
+    shell = _Shell(tmp_path)
+    command_id = await shell.start("true" if tool == "check_command" else "sleep 30")
+    shell.ctx.deps.conversation_id = "c2"
+
+    for _ in range(100):
+        out = await shell.call(tool, {"command_id": command_id})
+        if tool == "stop_command" or "[status: finished]" in out:
+            break
+        await asyncio.sleep(0.02)
+
+    [text] = await shell.announced()
+    assert ("stopped by another agent" in text) == (tool == "stop_command")
+
+
+@pytest.mark.usefixtures("vm")
 async def test_a_check_of_a_running_command_keeps_the_notice(tmp_path: Path):
     shell = _Shell(tmp_path)
     gate = tmp_path / "go"

@@ -1,4 +1,4 @@
-"""Added a filed status to sub-agents
+"""Added what an agent owes to sub-agents
 
 Revision ID: e2b7c95d1f48
 Revises: c4d81f7a2e96
@@ -17,17 +17,20 @@ down_revision: str | Sequence[str] | None = 'c4d81f7a2e96'
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
+_ADDED = ('filed_status', 'standing_status')
+
 
 def upgrade() -> None:
-    """Add the column, unless a database restamped before ``a6e9f8da8606`` has it already."""
-    found = sa.inspect(op.get_bind()).get_columns('subagent_records')
-    if any(column['name'] == 'filed_status' for column in found):
-        return
+    """Add the columns, unless a database restamped before ``a6e9f8da8606`` has them already."""
+    found = {c['name'] for c in sa.inspect(op.get_bind()).get_columns('subagent_records')}
     with op.batch_alter_table('subagent_records', schema=None) as batch_op:
-        batch_op.add_column(sa.Column('filed_status', sa.String(), nullable=True))
+        for name in _ADDED:
+            if name not in found:
+                batch_op.add_column(sa.Column(name, sa.String(), nullable=True))
 
 
 def downgrade() -> None:
     """Downgrade schema."""
     with op.batch_alter_table('subagent_records', schema=None) as batch_op:
-        batch_op.drop_column('filed_status')
+        for name in reversed(_ADDED):
+            batch_op.drop_column(name)

@@ -199,18 +199,19 @@ def _leaves(failure: Exception) -> Iterator[Exception]:
         yield failure
 
 
-def _recovery_rank(exc: Exception) -> int:
+def _chain_rank(exc: Exception) -> int:
     if is_context_overflow(exc):
-        return 2
-    return 1 if is_transient(exc) else 0
+        return 1
+    return 2 if is_transient(exc) else 0
 
 
 def chain_failure(group: ExceptionGroup[Exception]) -> Exception:
-    """The failure that speaks for a chain: a first-event timeout only when all are one, else
-    the one least open to recovery."""
+    """The failure that speaks for a chain: one the operator must fix, then a prompt too long,
+    which folding fixes and a resend can't, then a transient one. A first-event timeout only
+    when all are one."""
     failures = list(_leaves(group))
     others = [exc for exc in failures if first_event_wait_s(exc) is None]
-    return min(others, key=_recovery_rank) if others else failures[0]
+    return min(others, key=_chain_rank) if others else failures[0]
 
 
 def refused_response(history: Sequence[ModelMessage]) -> ModelResponse | None:

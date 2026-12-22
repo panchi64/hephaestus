@@ -24,6 +24,7 @@ from typing import Literal
 
 from services.agent_models import ChoosableModel
 from services.agents.definition import AgentDefinition
+from services.subagents.stopper import Stopped
 
 #: ``retry`` when other arguments would succeed, ``refused`` for a policy limit,
 #: ``unavailable`` for a missing capability, ``failed`` when the act did not go through.
@@ -273,9 +274,9 @@ class SubagentLauncher(ABC):
         """One agent of the caller's tree, with its report if it has finished."""
 
     @abstractmethod
-    async def stop(self, owner_id: str, conversation_id: str, handle: str) -> list[str]:
+    async def stop(self, owner_id: str, conversation_id: str, handle: str) -> Stopped:
         """Stop an agent the caller's thread spawned, directly or further down, and every
-        agent below it. Returns the handles of the agents that were stopped."""
+        agent below it."""
 
     @abstractmethod
     async def tree(self, owner_id: str, conversation_id: str) -> list[SubagentView]:

@@ -30,6 +30,7 @@ from services.subagents import (
     FiledReport,
     LaunchedSubagent,
     Recipient,
+    Stopped,
     SubagentLauncher,
     SubagentParent,
     SubagentUnavailableError,
@@ -101,7 +102,7 @@ class _Launcher(SubagentLauncher):
         return SubagentView("s1", "child", "r1", "worker", handle, "fix it", self.status)
 
     @override
-    async def stop(self, owner_id: str, conversation_id: str, handle: str) -> list[str]:
+    async def stop(self, owner_id: str, conversation_id: str, handle: str) -> Stopped:
         raise NotImplementedError
 
     @override

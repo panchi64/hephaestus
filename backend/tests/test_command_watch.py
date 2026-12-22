@@ -31,7 +31,7 @@ from ._helpers import (
 )
 from ._json import json_body, s
 from .test_agent_trees import EXPLORER
-from .test_subagents_launch import launcher_of
+from .test_subagents_launch import launcher_of, records_of
 
 COMMAND_ID = "a" * 32
 FOLDER = f".pydantic-ai-harness/shell/{COMMAND_ID}"
@@ -538,6 +538,32 @@ async def test_a_spawned_agent_that_has_ended_is_not_woken(
         assert len(runs.list()) == before
         assert _notices(seen) == []
         assert runs.inbox(launched.conversation_id, OPERATOR_ID).messages == ()
+
+
+async def test_an_agent_waiting_on_its_own_hears_of_its_command(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    gate = asyncio.Event()
+    gate.set()
+    seen = _model(monkeypatch, gate)
+    async with client_app() as (_client, app):
+        root = await app_state(app).conversations.create_conversation(OPERATOR_ID, title="root")
+        launched = await launcher_of(app).launch(
+            OPERATOR_ID,
+            EXPLORER,
+            "look",
+            handle="reader",
+            parent=SubagentParent(conversation_id=root),
+        )
+        await settle(app)
+        await records_of(app).reopen(launched.subagent_id, launched.run_id)
+        _watch_one(_wired(app), tmp_path, conversation_id=launched.conversation_id)
+        _ = _publish(tmp_path, '{"pid": 4, "exit_code": 1}')
+
+        await _wired(app).sweep()
+        await settle(app)
+
+        assert any("exit code 1" in text for text in _notices(seen))
 
 
 async def test_a_deleted_thread_gets_nothing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):

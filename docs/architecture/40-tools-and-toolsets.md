@@ -177,9 +177,11 @@ A turn that changes nothing the parent was told ends without a report:
 - An agent waiting on agents it spawned. It stays `running`, their reports wake it, and it can't report `done` while one works. An agent whose current turn owes no report doesn't count as working. If the last one it waits on ends without a report, a `report-due` notice sets it going.
 - An agent woken after it had reported by a message its parent did not send. Its report stands. One that a new report replaces is kept, up to five.
 
-An agent whose work ended with the process is reported at the next start as stopped by a restart, and `agents_message` continues it. If it had already filed, that report is handed over instead. One blocked on a question or parked on an approval waits as before.
+An agent whose work ended with the process is reported at the next start as stopped by a restart, and `agents_message` continues it. If it had already filed, that report is handed over instead. One with a message waiting in its inbox goes on with that, and one that was only reading a note goes back to the status it had. One blocked on a question or parked on an approval waits as before.
 
-A background command announces its end the same way (`services/vm/command_watch.py`): a notice with the exit code, which a running turn takes at its next request and an idle operator thread is woken by. A pending command keeps its machine from idling out for up to two hours, though not from eviction when room is needed. If the machine or the app ends within that time, the thread is told that too.
+A stopped agent takes no turn until the operator writes to it. Stopping one that waits on its own agents, which has no run to cancel, parks its worktree at once: `agents_stop` returns where the work is, and the panel stops an agent by its thread (`POST /conversations/{id}/agent/stop`).
+
+A background command announces its end the same way (`services/vm/command_watch.py`): a notice with the exit code, which a running turn takes at its next request and an idle operator thread, or an agent waiting on its own, is woken by. An agent whose work is over is not. Only the thread that started a command cancels its notice by reading the end. A pending command keeps its machine from idling out for up to two hours, though not from eviction when room is needed. If the machine or the app ends within that time, the thread is told that too.
 
 ---
 

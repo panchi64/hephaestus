@@ -32,6 +32,7 @@ from pydantic_ai.messages import CapabilityPart
 
 from agent.injected import injected_part
 from agent.recompose import ParkedFacts, Recomposed, register_recompose
+from core.parts import COMMAND_FINISHED_TOPIC
 from core.tasks import wait_all
 from harness.manifest import HarnessContext
 from harness.manifests._subagent_tree import Settling
@@ -304,6 +305,9 @@ class InboxDispatcher:
             lead = inbox.lead()
             if lead is None or (lead.source != "operator" and self.stalled(conversation_id)):
                 return
+            if lead.notice == COMMAND_FINISHED_TOPIC and await self._has_ended(conversation_id):
+                _ = inbox.withdraw(lead.id)
+                continue
             if await self._waits_for_unlock(owner_id, conversation_id):
                 return
             try:
@@ -324,6 +328,13 @@ class InboxDispatcher:
             if lead.source != "operator":
                 return
             await self._hold_failed(owner_id, conversation_id, lead, reason)
+
+    async def _has_ended(self, conversation_id: str) -> bool:
+        """Whether this is a spawned agent's thread and its work is over, so a command it left
+        running is no reason for another turn."""
+        records = self._ctx.services.get_optional(SubagentStore)
+        row = await records.by_child(conversation_id) if records is not None else None
+        return row is not None and (row.standing_status or row.status) != "running"
 
     async def _waits_for_unlock(self, owner_id: str, conversation_id: str) -> bool:
         """Whether this is a private thread whose area is locked, noted to go on once it opens."""
@@ -413,8 +424,10 @@ class InboxDispatcher:
             return False
         records = self._ctx.services.get_optional(SubagentStore)
         row = await records.by_child(conversation_id) if records is not None else None
-        if report_only and (row is None or row.status == "cancelled"):
-            return False
+        if (report_only and row is None) or (row is not None and row.status == "cancelled"):
+            return False  # only the operator takes a stopped agent up again
+        # A turn that owed no report and died with an earlier process left the row open.
+        ended = (row.standing_status or row.status) if row is not None else ""
         try:
             thread = await self._composer.resolve(owner_id, conversation_id)
             applied, models = thread.applied, thread.models
@@ -440,16 +453,15 @@ class InboxDispatcher:
         run_id = uuid4().hex
         parent = await self.parent_handle(row) if row is not None else ""
         if (
-            row is not None
-            and not report_only
-            and row.status in REPORTED_STATUSES
+            not report_only
+            and ended in REPORTED_STATUSES
             and not (lead.source == "agent" and lead.sender == parent)
         ):
-            self.standing[run_id] = row.status
+            self.standing[run_id] = ended
         if row is not None and records is not None:
             # Before the run exists: one that ends at once settles the row, and a later write
             # would leave the agent working forever.
-            await records.reopen(row.id, run_id)
+            await records.reopen(row.id, run_id, standing=self.standing.get(run_id))
         opening = injected_part(lead)
         try:
             _ = await self._turns.submit(
@@ -483,13 +495,13 @@ class InboxDispatcher:
         except BaseException:
             _ = self.standing.pop(run_id, None)
             if row is not None and records is not None:
-                await records.restore(row.id, row.status)
+                await records.restore(row.id, ended)
             raise
         inbox = self._runs.inbox(conversation_id, owner_id)
         # No await since the run was registered, so it has taken nothing yet: what waits here
         # is what its first request takes, and `deliver` sees to anything later.
-        if any(m.source == "agent" and m.sender == parent for m in inbox.deliverable()):
-            _ = self.standing.pop(run_id, None)
+        instructed = any(m.source == "agent" and m.sender == parent for m in inbox.deliverable())
+        now_owes = instructed and self.standing.pop(run_id, None) is not None
         inbox.take(lead)
         if report_only:
             return True
@@ -497,6 +509,8 @@ class InboxDispatcher:
         self._chain.move_to_end(root)
         while len(self._chain) > 64:
             _ = self._chain.popitem(last=False)
+        if now_owes and row is not None and records is not None:
+            await records.owe_report(row.id)
         return True
 
     async def parent_handle(self, row: SubagentRecord) -> str:

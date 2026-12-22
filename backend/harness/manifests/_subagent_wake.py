@@ -30,7 +30,7 @@ from weakref import WeakValueDictionary
 from core.diagnostics import plain_error
 from core.exceptions import NotFoundError
 from core.fork import MergeReport
-from core.text import elide_middle
+from core.untrusted import elide_middle_fenced
 from harness.manifest import HarnessContext
 from harness.manifests._inbox_dispatch import WAKE_CHAIN_LIMIT, WAKE_KIND, InboxDispatcher
 from harness.manifests._subagent_tree import Settling, working_children
@@ -305,6 +305,8 @@ class SubagentWake:
         if status_of(run) in {"done", "stopped"} and await self._waits(
             row.owner_id, row.child_conversation_id
         ):
+            if stands is not None:
+                await self._records.owe_report(row.id)
             return True  # the report it waits for wakes it
         if stands is None:
             return False
@@ -334,33 +336,47 @@ class SubagentWake:
         """Report every agent whose work ended with an earlier process, at startup. One that
         waits on an agent below it is left open: that agent's report wakes it. A report filed
         before the process ended is handed over as it was."""
+        for row in await self._records.standing():
+            run = self._runs.active_run_for(row.child_conversation_id, row.owner_id)
+            if run is not None and run.id == row.run_id and row.standing_status is not None:
+                self._dispatcher.standing[run.id] = row.standing_status  # parked, now resumable
         rows = await self._records.stranded(before)
-        waited_on = {row.parent_conversation_id for row in rows}
+        waited_on = {row.parent_conversation_id for row in rows if row.standing_status is None}
         for stale in rows:
-            thread = stale.child_conversation_id
-            if (
-                thread in self._settling
-                or self._runs.active_run_for(thread, stale.owner_id) is not None
-                or stale.filed_status is None
-                and (thread in waited_on or await self._waits(stale.owner_id, thread))
-            ):
-                continue
-            # Read again: a restored inbox or park may have settled it since.
-            row = await self._records.by_child(thread)
-            if row is None or row.run_id != stale.run_id:
-                continue
-            if row.filed_status is not None:
-                filed = self._records.view(row).summary
-                await self._close(
-                    row, _Outcome(row.filed_status, filed, None, filed=row.filed_status)
-                )
-                continue
-            if row.status != "running":
-                continue
-            answer = await self._latest_answer(thread)
-            self._runs.inbox(thread, row.owner_id).note_stop(StopCause.restart)
-            error = stopped_phrase(StopCause.restart)
-            await self._close(row, _Outcome("stopped", answer, error, cause=StopCause.restart))
+            try:
+                await self._report_stranded(stale, waited_on)
+            except Exception:
+                logger.exception("subagents: could not report %s after a restart", stale.id)
+
+    async def _report_stranded(self, stale: SubagentRecord, waited_on: set[str]) -> None:
+        thread, owner_id = stale.child_conversation_id, stale.owner_id
+        inbox = self._runs.inbox(thread, owner_id)
+        # What waits in its inbox opens its next turn, which owes the report.
+        resumes = inbox.has_deliverable() and not inbox.waiting_for_operator
+        if (
+            thread in self._settling
+            or self._runs.active_run_for(thread, owner_id) is not None
+            or stale.filed_status is None
+            and (resumes or thread in waited_on or await self._waits(owner_id, thread))
+        ):
+            return
+        # Read again: a restored inbox or park may have settled it since.
+        row = await self._records.by_child(thread)
+        if row is None or row.run_id != stale.run_id:
+            return
+        if row.filed_status is not None:
+            filed = self._records.view(row).summary
+            await self._close(row, _Outcome(row.filed_status, filed, None, filed=row.filed_status))
+            return
+        if row.status != "running":
+            return
+        if row.standing_status is not None:
+            await self._records.restore(row.id, row.standing_status)
+            return
+        answer = await self._latest_answer(thread)
+        inbox.note_stop(StopCause.restart)
+        error = stopped_phrase(StopCause.restart)
+        await self._close(row, _Outcome("stopped", answer, error, cause=StopCause.restart))
 
     async def stopped_idle(self, row: SubagentRecord, cause: StopCause) -> None:
         """Tell an agent's parent of a stop that found the agent with no run to end, and so
@@ -381,7 +397,7 @@ class SubagentWake:
                 )
             except Exception:
                 logger.exception("subagents: could not store the report of %s", row.id)
-        parked = await self._park(row)
+        parked = await self.park(row)
         if not row.parent_conversation_id:
             # Spawned from a run with no thread of its own.
             await self._settle(row, outcome, parked, run)
@@ -508,7 +524,7 @@ class SubagentWake:
         except NotFoundError:
             return None
 
-    async def _park(self, row: SubagentRecord) -> str | None:
+    async def park(self, row: SubagentRecord) -> str | None:
         """Commit the worktree a sub-agent was spawned into and say where it is, for its
         parent to review and merge. None for one that worked in its parent's files."""
         holder, delegation = split_workspace_key(row.workspace_key or "")
@@ -606,8 +622,14 @@ class SubagentWake:
             text, source=source, sender=sender
         )
         self._dispatcher.note_ledger_prompt(queued.id, ledger_prompt_message_id, ledger_thread)
-        if run is not None and source == "agent" and sender == parent:
-            _ = self._dispatcher.standing.pop(run.id, None)
+        if (
+            row is not None
+            and run is not None
+            and source == "agent"
+            and sender == parent
+            and self._dispatcher.standing.pop(run.id, None) is not None
+        ):
+            await self._records.owe_report(row.id)
         return True
 
 
@@ -650,7 +672,7 @@ def _status_label(status: str, cause: StopCause | None, *, filed: str | None) ->
 
 def _preview(summary: str, handle: str, limit: int) -> str:
     """A report over ``limit`` characters as its head and tail, with where to read it all."""
-    shown = elide_middle(summary, limit)
+    shown = elide_middle_fenced(summary, limit)
     if shown == summary:
         return summary
     return (
