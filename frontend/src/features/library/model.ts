@@ -2,6 +2,8 @@
  *  description in frontmatter over a markdown body, with a draft/published
  *  lifecycle, so the directory, the read view and the editor are one design. */
 
+import { isApiError } from "~/lib/api";
+
 export const LIBRARY_TABS = [
   { value: "all", label: "All" },
   { value: "published", label: "Published" },
@@ -23,6 +25,11 @@ export interface LibraryGroup<T> {
   label: string;
   note: string;
   items: T[];
+}
+
+/** The sentence for a failed action, with the backend's reason when it gave one. */
+export function failureText(what: string, err: unknown): string {
+  return isApiError(err) ? `${what}: ${err.detail}` : `${what}.`;
 }
 
 /** The rows a tab shows. Published and draft partition the list. */

@@ -34,7 +34,7 @@ export function ModelPicker(props: {
     const all = [
       {
         label: "Default",
-        options: [{ value: THREAD_MODEL, label: "Sub-agent default" }],
+        options: [{ value: THREAD_MODEL, label: "Sub-agent model" }],
       },
       ...modelPickerGroups(),
     ];

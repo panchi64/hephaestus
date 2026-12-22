@@ -5,8 +5,12 @@ import {
   refreshRevisions,
   revisionsBase,
 } from "~/features/revisions";
-import { Button, EmptyState, Resource, Segmented } from "~/ui";
-import { LibraryDetail, type LibraryFileSource } from "~/features/library";
+import { Button, ErrorState, Segmented } from "~/ui";
+import {
+  LibraryDetail,
+  LibraryDetailResource,
+  type LibraryFileSource,
+} from "~/features/library";
 import {
   refreshPluginDetail,
   usePluginDetail,
@@ -27,10 +31,14 @@ import {
   exportWithToast,
   openWindowsWithToast,
   publishWithConfirm,
-  unpublishWithToast,
+  disableWithToast,
 } from "../actions";
 import { PluginOverview } from "../components/PluginOverview";
-import { PluginSecrets } from "../components/PluginSecrets";
+import {
+  PluginSecrets,
+  hasSecretInput,
+  type SecretDraft,
+} from "../components/PluginSecrets";
 import { PluginStateFlags } from "../components/PluginStateFlags";
 
 function metaOf(p: Plugin): string {
@@ -50,35 +58,16 @@ export function PluginDetailScreen(props: {
   const resource = usePluginDetail(() => props.id);
 
   return (
-    <Resource
+    <LibraryDetailResource
       data={resource}
-      loadingLabel="Loading plugin"
-      errorMessage="Plugin unavailable"
+      noun="plugin"
+      nouns="plugins"
+      icon="plug"
+      onBack={props.onBack}
       onRetry={refreshPluginDetail}
-      isEmpty={(plugin) => plugin === undefined}
-      empty={
-        <EmptyState
-          icon="plug"
-          message="Plugin not found"
-          hint="The requested plugin does not exist."
-          action={
-            <Button
-              variant="default"
-              leading="chevron-left"
-              onClick={props.onBack}
-            >
-              Back to plugins
-            </Button>
-          }
-        />
-      }
     >
-      {(plugin) => (
-        <Show when={plugin()}>
-          {(p) => <PluginDetail plugin={p()} onBack={props.onBack} />}
-        </Show>
-      )}
-    </Resource>
+      {(p) => <PluginDetail plugin={p()} onBack={props.onBack} />}
+    </LibraryDetailResource>
   );
 }
 
@@ -95,6 +84,7 @@ function PluginDetail(props: {
     return p().draft ? "draft" : "active";
   };
   const files = usePluginFilesSettled(() => p().id, shown);
+  const [secretDraft, setSecretDraft] = createSignal<SecretDraft | null>(null);
 
   const fileSources = (): LibraryFileSource[] =>
     (files.value() ?? []).map((f) => ({
@@ -111,8 +101,8 @@ function PluginDetail(props: {
     if (await publishWithConfirm(target)) changed();
   }
 
-  async function unpublish(target: Plugin): Promise<void> {
-    if (await unpublishWithToast(target)) changed();
+  async function disable(target: Plugin): Promise<void> {
+    if (await disableWithToast(target)) changed();
   }
 
   async function discard(target: Plugin): Promise<void> {
@@ -133,6 +123,7 @@ function PluginDetail(props: {
       meta={metaOf(p())}
       flags={<PluginStateFlags plugin={p()} />}
       published={p().published}
+      unsaved={hasSecretInput(secretDraft())}
       onExport={() => void exportWithToast(p())}
       canEdit={false}
       actions={
@@ -165,7 +156,7 @@ function PluginDetail(props: {
               {
                 label: "Disable",
                 icon: "pause" as const,
-                onSelect: () => void unpublish(p()),
+                onSelect: () => void disable(p()),
               },
             ]
           : []),
@@ -188,30 +179,44 @@ function PluginDetail(props: {
       overview={<PluginOverview plugin={p()} />}
       files={fileSources()}
       contentsHeader={
-        <Show when={p().draft && p().active}>
-          <Segmented
-            aria-label="Version shown"
-            fill={false}
-            value={shown() === "active" ? "active" : "draft"}
-            onChange={setPicked}
-            options={[
-              { value: "draft", label: "Draft" },
-              { value: "active", label: "Published" },
-            ]}
-          />
-        </Show>
+        <>
+          <Show when={files.failed()}>
+            <ErrorState
+              message="Couldn't load the files"
+              onRetry={refreshPluginDetail}
+            />
+          </Show>
+          <Show when={p().draft && p().active}>
+            <Segmented
+              aria-label="Version shown"
+              fill={false}
+              value={shown() === "active" ? "active" : "draft"}
+              onChange={setPicked}
+              options={[
+                { value: "draft", label: "Draft" },
+                { value: "active", label: "Published" },
+              ]}
+            />
+          </Show>
+        </>
       }
-      history={
+      history={() => (
         <RevisionHistory
           base={revisionsBase("plugins", p().id)}
           onRestored={changed}
         />
-      }
+      )}
       extraTabs={[
         {
           value: "secrets",
           label: `Secrets · ${Object.keys((p().draft ?? p().active)?.secrets ?? {}).length}`,
-          content: <PluginSecrets plugin={p()} />,
+          content: (
+            <PluginSecrets
+              plugin={p()}
+              draft={secretDraft()}
+              onDraft={setSecretDraft}
+            />
+          ),
         },
       ]}
     />

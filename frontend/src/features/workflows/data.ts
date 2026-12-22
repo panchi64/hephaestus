@@ -99,10 +99,6 @@ export async function deleteWorkflow(id: string): Promise<void> {
 
 /* ── Errors ───────────────────────────────────────────────────────────────── */
 
-export function workflowErrorMessage(err: unknown, fallback: string): string {
-  return isApiError(err) ? err.detail : fallback;
-}
-
 /** The input a 422 blamed, when it named one, so a form can attach the message to that
  *  control instead of only toasting it. */
 export function workflowErrorField(err: unknown): string | null {

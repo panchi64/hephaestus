@@ -1,7 +1,16 @@
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { createSettled } from "~/lib/settled";
-import { Icon, Input, Markdown, Panel, Text, cx } from "~/ui";
+import {
+  ErrorState,
+  Icon,
+  Input,
+  Markdown,
+  Panel,
+  Text,
+  cx,
+  errorText,
+} from "~/ui";
 import {
   buildFileTree,
   isMarkdownPath,
@@ -48,7 +57,8 @@ export function LibraryFileBrowser(props: {
   version: number;
   error: string | null;
   onDeleteFile?: (path: string) => void;
-  onAddFile?: (relpath: string) => Promise<void>;
+  /** Resolves false when the file wasn't added. */
+  onAddFile?: (relpath: string) => Promise<boolean>;
 }): JSX.Element {
   const mainPath = () => props.files[0]?.path ?? "";
   const [picked, setPicked] = createSignal("");
@@ -64,13 +74,20 @@ export function LibraryFileBrowser(props: {
       props.files.slice(1).map((f) => f.path),
     ),
   );
+  const [attempt, setAttempt] = createSignal(0);
+  const [loadError, setLoadError] = createSignal("");
   const text = createSettled(
     createMemo(async () => {
       const file = props.files.find((f) => f.path === selected());
       void props.version;
+      void attempt();
       return {
         path: file?.path ?? "",
-        content: (await file?.load()) ?? "",
+        content:
+          (await file?.load().catch((err: unknown) => {
+            setLoadError(errorText(err));
+            throw err;
+          })) ?? "",
       };
     }),
   );
@@ -102,7 +119,7 @@ export function LibraryFileBrowser(props: {
   async function submitNew(): Promise<void> {
     const relpath = newPath().trim().replace(/^\/+/, "");
     if (!relpath || !props.onAddFile) return;
-    await props.onAddFile(relpath);
+    if (!(await props.onAddFile(relpath))) return;
     setPicked(relpath);
     setNewPath("");
     setAdding(false);
@@ -258,11 +275,11 @@ export function LibraryFileBrowser(props: {
             <Show
               when={!text.failed()}
               fallback={
-                <div class="p-3">
-                  <Text variant="micro" tone="alert">
-                    Could not load this file.
-                  </Text>
-                </div>
+                <ErrorState
+                  message="Couldn't load this file"
+                  hint={loadError()}
+                  onRetry={() => setAttempt((n) => n + 1)}
+                />
               }
             >
               <Show

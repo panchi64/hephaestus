@@ -10,11 +10,12 @@ import {
   StatusFlag,
   Text,
   confirmThen,
+  discardThen,
   toast,
 } from "~/ui";
+import { failureText } from "~/features/library/model";
 import {
   deletePluginSecret,
-  pluginErrorMessage,
   refreshSecrets,
   setPluginSecret,
   usePluginSecrets,
@@ -26,14 +27,29 @@ import {
   type SecretRow,
 } from "../model";
 
+/** The one secret form that is open and what has been typed into it. */
+export interface SecretDraft {
+  name: string;
+  value: string;
+  host: string;
+}
+
+export function hasSecretInput(draft: SecretDraft | null): boolean {
+  return draft !== null && (draft.value !== "" || draft.host !== "");
+}
+
 function SetForm(props: {
   pluginId: string;
   row: SecretRow;
-  onDone: () => void;
+  draft: SecretDraft;
+  onDraft: (draft: SecretDraft | null) => void;
 }): JSX.Element {
-  const [value, setValue] = createSignal("");
-  const [host, setHost] = createSignal("");
   const [busy, setBusy] = createSignal(false);
+  const value = () => props.draft.value;
+  const host = () => props.draft.host;
+  function close(): void {
+    props.onDraft(null);
+  }
 
   async function save(): Promise<void> {
     if (!value() || busy()) return;
@@ -46,9 +62,9 @@ function SetForm(props: {
         host().trim() || undefined,
       );
       toast.success(`${props.row.name} saved`);
-      props.onDone();
+      props.onDraft(null);
     } catch (err) {
-      toast.error(pluginErrorMessage(err, `Could not save ${props.row.name}.`));
+      toast.error(failureText(`Couldn't save ${props.row.name}`, err));
     } finally {
       setBusy(false);
     }
@@ -67,14 +83,18 @@ function SetForm(props: {
         autocomplete="off"
         label="Value"
         value={value()}
-        onInput={(e) => setValue(e.currentTarget.value)}
+        onInput={(e) =>
+          props.onDraft({ ...props.draft, value: e.currentTarget.value })
+        }
       />
       <Input
         label="Host override (optional)"
         placeholder={props.row.declaredHost ?? props.row.host}
         hint="Defaults to the host the plugin declares."
         value={host()}
-        onInput={(e) => setHost(e.currentTarget.value)}
+        onInput={(e) =>
+          props.onDraft({ ...props.draft, host: e.currentTarget.value })
+        }
       />
       <Row gap={2}>
         <Button
@@ -86,7 +106,11 @@ function SetForm(props: {
         >
           Save
         </Button>
-        <Button variant="ghost" size="sm" onClick={props.onDone}>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => void discardThen(hasSecretInput(props.draft), close)}
+        >
           Cancel
         </Button>
       </Row>
@@ -96,9 +120,18 @@ function SetForm(props: {
 
 /** Each secret the plugin declares, the host it is sent to, and whether a value
  *  is stored. Values are write-only. */
-export function PluginSecrets(props: { plugin: Plugin }): JSX.Element {
+export function PluginSecrets(props: {
+  plugin: Plugin;
+  draft: SecretDraft | null;
+  onDraft: (draft: SecretDraft | null) => void;
+}): JSX.Element {
   const stored = usePluginSecrets(() => props.plugin.id);
-  const [editing, setEditing] = createSignal<string | null>(null);
+  function setForm(name: string): void {
+    props.onDraft({ name, value: "", host: "" });
+  }
+  const open = (name: string): void => {
+    void discardThen(hasSecretInput(props.draft), setForm.bind(null, name));
+  };
 
   const rows = (): SecretRow[] =>
     secretRows(currentManifest(props.plugin)?.secrets ?? {}, stored());
@@ -112,8 +145,7 @@ export function PluginSecrets(props: { plugin: Plugin }): JSX.Element {
       tone: "alert",
       run: () => deletePluginSecret(props.plugin.id, row.name),
       success: `${row.name} removed`,
-      failure: (err) =>
-        pluginErrorMessage(err, `Could not remove ${row.name}.`),
+      failure: (err) => failureText(`Couldn't remove ${row.name}`, err),
     });
 
   return (
@@ -121,7 +153,7 @@ export function PluginSecrets(props: { plugin: Plugin }): JSX.Element {
       <Resource
         data={stored}
         loadingLabel="Loading secrets"
-        errorMessage="Could not load the secrets"
+        errorMessage="Couldn't load the secrets"
         onRetry={refreshSecrets}
         isEmpty={() => rows().length === 0}
         emptyMessage="No secrets"
@@ -156,13 +188,13 @@ export function PluginSecrets(props: { plugin: Plugin }): JSX.Element {
                         Sent to {row.host}
                       </Text>
                     </Stack>
-                    <Show when={editing() !== row.name}>
+                    <Show when={props.draft?.name !== row.name}>
                       <Row gap={2}>
                         <Button
                           variant="default"
                           size="sm"
                           leading="key"
-                          onClick={() => setEditing(row.name)}
+                          onClick={() => open(row.name)}
                         >
                           {row.isSet ? "Replace" : "Set"}
                         </Button>
@@ -179,12 +211,17 @@ export function PluginSecrets(props: { plugin: Plugin }): JSX.Element {
                       </Row>
                     </Show>
                   </div>
-                  <Show when={editing() === row.name}>
-                    <SetForm
-                      pluginId={props.plugin.id}
-                      row={row}
-                      onDone={() => setEditing(null)}
-                    />
+                  <Show
+                    when={props.draft?.name === row.name ? props.draft : null}
+                  >
+                    {(draft) => (
+                      <SetForm
+                        pluginId={props.plugin.id}
+                        row={row}
+                        draft={draft()}
+                        onDraft={props.onDraft}
+                      />
+                    )}
                   </Show>
                 </Stack>
               )}

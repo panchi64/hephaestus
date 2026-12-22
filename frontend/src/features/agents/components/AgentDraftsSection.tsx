@@ -1,10 +1,11 @@
-import { Errored, Loading } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { DraftsPanel } from "~/features/library";
+import { failureText } from "~/features/library/model";
+import { Resource } from "~/ui";
 import {
-  agentErrorMessage,
   discardAgentDraft,
   publishAgentDraft,
+  refreshAgentDrafts,
   useAgentDrafts,
 } from "../data";
 
@@ -12,17 +13,22 @@ import {
 export function AgentDraftsSection(): JSX.Element {
   const drafts = useAgentDrafts();
   return (
-    <Errored fallback={<></>}>
-      <Loading>
+    <Resource
+      data={drafts}
+      loading={<></>}
+      errorMessage="Couldn't load the agent drafts"
+      onRetry={refreshAgentDrafts}
+    >
+      {(rows) => (
         <DraftsPanel
           noun="agent"
           kind="agents"
-          drafts={drafts()}
+          drafts={rows()}
           publish={(draft, digest) => publishAgentDraft(draft.name, digest)}
           discard={(draft) => discardAgentDraft(draft.name)}
-          errorMessage={agentErrorMessage}
+          errorMessage={(err, what) => failureText(what, err)}
         />
-      </Loading>
-    </Errored>
+      )}
+    </Resource>
   );
 }

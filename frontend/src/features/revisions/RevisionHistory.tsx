@@ -3,6 +3,7 @@ import type { JSX } from "@solidjs/web";
 import {
   Button,
   DiffView,
+  ErrorState,
   Panel,
   Resource,
   Row,
@@ -12,11 +13,12 @@ import {
   confirmThen,
   type Status,
 } from "~/ui";
-import { isApiError } from "~/lib/api";
+import { failureText } from "~/features/library/model";
 import { bytes, longTimestamp, plural, relativeTime } from "~/lib/format";
 import {
   patchStats,
   refreshRevisions,
+  restoreDetail,
   restoreRevision,
   usePendingChangesSettled,
   useRevisionDiff,
@@ -77,6 +79,8 @@ function ChangeList(props: { changes: FileChange[] }): JSX.Element {
  *  revisions path (see `revisionsBase`). */
 export function RevisionHistory(props: {
   base: string;
+  /** Whether the screen holds unsaved edits, which `onRestored` drops. */
+  unsaved?: boolean;
   /** Called after a restore, so the screen refetches the item. */
   onRestored: () => void;
 }): JSX.Element {
@@ -93,9 +97,9 @@ export function RevisionHistory(props: {
   async function restore(n: number): Promise<void> {
     const restored = await confirmThen({
       title: `Restore version ${n}?`,
-      detail:
-        "The current contents are replaced with this version. A published item records the restore as a new version.",
+      detail: restoreDetail(props.unsaved ?? false),
       confirmLabel: "Restore",
+      tone: props.unsaved ? "alert" : undefined,
       run: async () => {
         setRestoring(true);
         try {
@@ -105,8 +109,7 @@ export function RevisionHistory(props: {
         }
       },
       success: `Restored version ${n}`,
-      failure: (err) =>
-        isApiError(err) ? err.detail : `Could not restore version ${n}.`,
+      failure: (err) => failureText(`Couldn't restore version ${n}`, err),
     });
     if (restored) {
       setSelected(null);
@@ -118,7 +121,7 @@ export function RevisionHistory(props: {
     <Resource
       data={revisions}
       loadingLabel="Loading history"
-      errorMessage="Could not load the history"
+      errorMessage="Couldn't load the history"
       onRetry={refreshRevisions}
       isEmpty={(rows) => rows.length === 0}
       emptyMessage="No versions yet"
@@ -126,6 +129,12 @@ export function RevisionHistory(props: {
     >
       {(rows) => (
         <Stack gap={4}>
+          <Show when={pending.failed()}>
+            <ErrorState
+              message="Couldn't load the unpublished changes"
+              onRetry={refreshRevisions}
+            />
+          </Show>
           <Show when={pendingChanges().length > 0}>
             <Panel
               label="Unpublished changes"
@@ -187,7 +196,8 @@ export function RevisionHistory(props: {
                         <Resource
                           data={diff}
                           loadingLabel="Loading diff"
-                          errorMessage="Could not load the diff"
+                          errorMessage="Couldn't load the diff"
+                          onRetry={refreshRevisions}
                           isEmpty={(c) => !c || c.length === 0}
                           emptyMessage="Identical to the current contents"
                         >

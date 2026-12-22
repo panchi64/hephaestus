@@ -11,22 +11,13 @@ import {
   Row,
   StatusFlag,
   Text,
-  toast,
 } from "~/ui";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
 import { relativeTime } from "~/lib/format";
-import {
-  deleteWorkflow,
-  refreshWorkflows,
-  updateWorkflow,
-  useWorkflows,
-  workflowErrorMessage,
-} from "../data";
-import {
-  workflowStatusFlag,
-  workflowStatusLabel,
-  type Workflow,
-} from "../model";
+import { failureText } from "~/features/library/model";
+import { setWorkflowShownWithToast } from "../actions";
+import { deleteWorkflow, refreshWorkflows, useWorkflows } from "../data";
+import { workflowStatusFlag, workflowStatusLabel } from "../model";
 import { NewWorkflowDialog } from "../components/NewWorkflowDialog";
 
 export function WorkflowsDirectoryScreen(props: {
@@ -36,36 +27,6 @@ export function WorkflowsDirectoryScreen(props: {
 }): JSX.Element {
   const workflows = useWorkflows();
   const [newOpen, setNewOpen] = createSignal(false);
-
-  async function handleEnabledToggle(workflow: Workflow): Promise<void> {
-    const next = !workflow.enabled;
-    try {
-      await updateWorkflow(workflow.id, { enabled: next });
-    } catch (err) {
-      toast.error(
-        workflowErrorMessage(
-          err,
-          `Could not turn "/${workflow.name}" ${next ? "on" : "off"}`,
-        ),
-      );
-      return;
-    }
-    toast.success(
-      next
-        ? `"/${workflow.name}" is in the menu again.`
-        : `"/${workflow.name}" is out of the menu — still here, not offered.`,
-      {
-        action: {
-          label: "Undo",
-          onClick: () => {
-            updateWorkflow(workflow.id, { enabled: !next }).catch(() =>
-              toast.error("Could not undo"),
-            );
-          },
-        },
-      },
-    );
-  }
 
   return (
     <DirectoryScreen
@@ -90,11 +51,11 @@ export function WorkflowsDirectoryScreen(props: {
           items={[
             { label: "Total", value: String(items().length) },
             {
-              label: "In the menu",
+              label: "In menu",
               value: String(items().filter((w) => w.enabled).length),
             },
             {
-              label: "Off",
+              label: "Hidden",
               value: String(items().filter((w) => !w.enabled).length),
               tone: "dim",
             },
@@ -107,7 +68,7 @@ export function WorkflowsDirectoryScreen(props: {
             <Text variant="micro" tone="dim">
               Who sees these
             </Text>
-            <InfoHint label="Only you. A workflow is reached by typing its name in the composer — unlike a skill, the agent is never shown the list and cannot invoke one on its own." />
+            <InfoHint label="Only you. A workflow is reached by typing its name in the composer. Unlike a skill, Talos is never shown the list and can't invoke one on its own." />
           </Row>
         </div>
       }
@@ -135,14 +96,14 @@ export function WorkflowsDirectoryScreen(props: {
         confirm: (workflow) => ({
           title: `Delete "/${workflow.name}"?`,
           detail:
-            "The template is permanently removed and the name stops working in the composer. Turning it off instead keeps it here.",
+            "The template is permanently removed and the name stops working in the composer. Hiding it from the menu instead keeps it here.",
           confirmLabel: "Delete",
           tone: "alert",
         }),
         run: (workflow) => deleteWorkflow(workflow.id),
         success: (workflow) => `Deleted "/${workflow.name}"`,
         failure: (err, workflow) =>
-          workflowErrorMessage(err, `Could not delete "/${workflow.name}"`),
+          failureText(`Couldn't delete "/${workflow.name}"`, err),
       }}
       dialogs={
         <NewWorkflowDialog
@@ -157,8 +118,6 @@ export function WorkflowsDirectoryScreen(props: {
     >
       {(workflow, actions) => (
         <ListRow
-          // The slash is part of what the operator is looking at: this row is a
-          // thing they type, not a record they own.
           label={`/${workflow.name}`}
           leading="terminal"
           onClick={() => props.onOpen(workflow.id)}
@@ -196,10 +155,14 @@ export function WorkflowsDirectoryScreen(props: {
                     },
                     {
                       label: workflow.enabled
-                        ? "Take out of the menu"
-                        : "Put back in the menu",
+                        ? "Hide from menu"
+                        : "Show in menu",
                       icon: "check",
-                      onSelect: () => void handleEnabledToggle(workflow),
+                      onSelect: () =>
+                        void setWorkflowShownWithToast(
+                          workflow,
+                          !workflow.enabled,
+                        ),
                     },
                     {
                       label: "Delete",

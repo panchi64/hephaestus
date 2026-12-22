@@ -1,10 +1,11 @@
 import { windowActions } from "~/lib/stores/pluginWindows";
+import { failureText } from "~/features/library/model";
+import { switchWithToast } from "~/features/library/actions";
 import { confirmThen, toast } from "~/ui";
 import {
   deletePlugin,
   discardDraft,
   exportPlugin,
-  pluginErrorMessage,
   publishPlugin,
   unpublishPlugin,
 } from "./data";
@@ -21,26 +22,32 @@ import { fetchPluginWindows } from "./windows";
 export async function publishWithConfirm(plugin: Plugin): Promise<boolean> {
   const target = publishTarget(plugin);
   if (!target) return false;
+  const [verb, done] = plugin.draft
+    ? ["Publish", "published"]
+    : ["Enable", "enabled"];
   return confirmThen({
-    title: `Publish "${plugin.name}"?`,
-    detail: `Its ${target.tools.length === 1 ? "tool becomes" : "tools become"} callable in the conversation's VM. ${accessSummary(target).join(" ")}`,
-    confirmLabel: "Publish",
+    title: `${verb} "${plugin.name}"?`,
+    detail: `Its ${target.tools.length === 1 ? "tool becomes" : "tools become"} callable in the thread's VM. ${accessSummary(target).join(" ")}`,
+    confirmLabel: verb,
     run: () => publishPlugin(plugin.id),
-    success: `"${plugin.name}" published`,
+    success: `"${plugin.name}" ${done}`,
     failure: (err) =>
-      pluginErrorMessage(err, `Could not publish "${plugin.name}".`),
+      failureText(`Couldn't ${verb.toLowerCase()} "${plugin.name}"`, err),
   });
 }
 
-export async function unpublishWithToast(plugin: Plugin): Promise<boolean> {
-  try {
-    await unpublishPlugin(plugin.id);
-    toast.success(`"${plugin.name}" disabled — its tools are off.`);
-    return true;
-  } catch (err) {
-    toast.error(pluginErrorMessage(err, `Could not disable "${plugin.name}".`));
-    return false;
-  }
+/** Offers Undo only without a pending draft, which publishing again would promote. */
+export async function disableWithToast(plugin: Plugin): Promise<boolean> {
+  const done = `"${plugin.name}" disabled. Its tools are off.`;
+  const undoable = !hasPendingDraft(plugin);
+  const disabled = await switchWithToast({
+    run: (on) => (on ? publishPlugin(plugin.id) : unpublishPlugin(plugin.id)),
+    on: false,
+    failure: `Couldn't disable "${plugin.name}"`,
+    done: undoable ? done : undefined,
+  });
+  if (disabled && !undoable) toast.success(done);
+  return disabled;
 }
 
 /** Resolves true when the plugin no longer exists afterwards. */
@@ -59,7 +66,7 @@ export async function discardWithConfirm(plugin: Plugin): Promise<boolean> {
       deleted = left === null;
       toast.success(left ? "Draft discarded" : `Deleted "${plugin.name}"`);
     },
-    failure: (err) => pluginErrorMessage(err, "Could not discard the draft."),
+    failure: (err) => failureText("Couldn't discard the draft", err),
   });
   return ok && deleted;
 }
@@ -74,8 +81,7 @@ export async function deleteWithConfirm(plugin: Plugin): Promise<boolean> {
     tone: "alert",
     run: () => deletePlugin(plugin.id),
     success: `Deleted "${plugin.name}"`,
-    failure: (err) =>
-      pluginErrorMessage(err, `Could not delete "${plugin.name}".`),
+    failure: (err) => failureText(`Couldn't delete "${plugin.name}"`, err),
   });
 }
 
@@ -86,7 +92,7 @@ export async function openWindowsWithToast(plugin: Plugin): Promise<void> {
     for (const spec of await fetchPluginWindows())
       if (spec.pluginId === plugin.id) windowActions.open(spec, viewport);
   } catch (err) {
-    toast.error(pluginErrorMessage(err, `Could not open "${plugin.name}".`));
+    toast.error(failureText(`Couldn't open "${plugin.name}"`, err));
   }
 }
 
@@ -94,6 +100,6 @@ export async function exportWithToast(plugin: Plugin): Promise<void> {
   try {
     await exportPlugin(plugin.id, plugin.name);
   } catch (err) {
-    toast.error(pluginErrorMessage(err, `Could not export "${plugin.name}".`));
+    toast.error(failureText(`Couldn't export "${plugin.name}"`, err));
   }
 }

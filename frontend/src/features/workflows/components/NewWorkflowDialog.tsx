@@ -1,11 +1,16 @@
 import { createEffect, createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Button, Modal, Stack, Text, Textarea } from "~/ui";
 import {
-  createWorkflow,
-  workflowErrorField,
-  workflowErrorMessage,
-} from "../data";
+  Button,
+  Modal,
+  Stack,
+  Text,
+  Textarea,
+  discardThen,
+  errorText,
+} from "~/ui";
+import { failureText } from "~/features/library/model";
+import { createWorkflow, workflowErrorField } from "../data";
 import { charCount, WORKFLOW_BODY_MAX } from "../model";
 import { WorkflowFields, type WorkflowFieldErrors } from "./WorkflowFields";
 
@@ -43,6 +48,9 @@ export function NewWorkflowDialog(props: {
   const canSubmit = () =>
     name().trim() !== "" && body().trim() !== "" && !busy();
 
+  const dirty = () => name() !== "" || body() !== "";
+  const cancel = () => void discardThen(dirty(), props.onClose);
+
   async function submit(): Promise<void> {
     if (!canSubmit()) return;
     setBusy(true);
@@ -52,15 +60,11 @@ export function NewWorkflowDialog(props: {
       const workflow = await createWorkflow(name().trim(), body().trim());
       props.onCreated(workflow.id);
     } catch (err) {
-      const message = workflowErrorMessage(
-        err,
-        "Could not create the workflow.",
-      );
       const field = workflowErrorField(err);
       if (field === "name" || field === "body") {
-        setErrors({ [field]: message });
+        setErrors({ [field]: errorText(err) });
       } else {
-        setFormError(message);
+        setFormError(failureText("Couldn't create the workflow", err));
       }
     } finally {
       setBusy(false);
@@ -70,11 +74,13 @@ export function NewWorkflowDialog(props: {
   return (
     <Modal
       open={props.open}
+      dirty={dirty()}
       onClose={props.onClose}
+      onSubmit={() => void submit()}
       title="New workflow"
       footer={
         <>
-          <Button variant="ghost" onClick={props.onClose}>
+          <Button variant="ghost" onClick={cancel}>
             Cancel
           </Button>
           <Button
@@ -91,8 +97,7 @@ export function NewWorkflowDialog(props: {
       <Stack gap={3}>
         <Text variant="caption" tone="dim">
           Typing /NAME in the composer puts this template in front of the model
-          for that turn. Only you can reach it — the agent is never shown the
-          list.
+          for that turn. Only you can reach it: Talos is never shown the list.
         </Text>
         <WorkflowFields
           compact
@@ -118,7 +123,6 @@ export function NewWorkflowDialog(props: {
           rows={6}
           onInput={(e) => setBody(e.currentTarget.value)}
         />
-        {/* A rejection that named no field — shown verbatim, same as the rest. */}
         <Show when={formError()}>
           <Text variant="caption" tone="alert">
             {formError()}

@@ -26,7 +26,7 @@ export function SkillIdentityFields(props: {
       nameMax={SKILL_NAME_MAX}
       descriptionMax={SKILL_DESCRIPTION_MAX}
       namePlaceholder="summarize-document"
-      descriptionPlaceholder="What this skill does and when the agent should reach for it."
+      descriptionPlaceholder="What this skill does and when Talos should reach for it."
     />
   );
 }

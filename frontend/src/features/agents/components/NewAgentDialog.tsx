@@ -1,13 +1,17 @@
 import { createEffect, createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Button, Modal, Select, Stack, Text } from "~/ui";
-import { IdentityFields } from "~/features/library";
 import {
-  agentErrorField,
-  agentErrorMessage,
-  createAgent,
-  useAgentClassesSettled,
-} from "../data";
+  Button,
+  Modal,
+  Select,
+  Stack,
+  Text,
+  discardThen,
+  errorText,
+} from "~/ui";
+import { IdentityFields } from "~/features/library";
+import { failureText } from "~/features/library/model";
+import { agentErrorField, createAgent, useAgentClassesSettled } from "../data";
 import { AGENT_DESCRIPTION_MAX, AGENT_NAME_PATTERN } from "../model";
 import { ModelPicker, type ModelChoice } from "./ModelPicker";
 
@@ -60,10 +64,16 @@ export function NewAgentDialog(props: {
     description().trim() !== "" &&
     classOptions().length > 0 &&
     !busy();
+  const dirty = () =>
+    name() !== "" ||
+    description() !== "" ||
+    agentClass() !== undefined ||
+    model().model !== null;
+  const cancel = () => void discardThen(dirty(), props.onClose);
   const classHint = (): string =>
     errors().agent_class ??
     (classes.failed()
-      ? "Could not load the agent classes."
+      ? "Couldn't load the agent classes."
       : "Fixes its role, how it reports, and the sound of its callsign.");
 
   async function submit(): Promise<void> {
@@ -81,16 +91,15 @@ export function NewAgentDialog(props: {
       });
       props.onCreated(agent.id);
     } catch (err) {
-      const message = agentErrorMessage(err, "Could not create the agent.");
       const field = agentErrorField(err);
       if (
         field === "name" ||
         field === "description" ||
         field === "agent_class"
       ) {
-        setErrors({ [field]: message });
+        setErrors({ [field]: errorText(err) });
       } else {
-        setFormError(message);
+        setFormError(failureText("Couldn't create the agent", err));
       }
     } finally {
       setBusy(false);
@@ -100,11 +109,13 @@ export function NewAgentDialog(props: {
   return (
     <Modal
       open={props.open}
+      dirty={dirty()}
       onClose={props.onClose}
+      onSubmit={() => void submit()}
       title="New agent"
       footer={
         <>
-          <Button variant="ghost" onClick={props.onClose}>
+          <Button variant="ghost" onClick={cancel}>
             Cancel
           </Button>
           <Button

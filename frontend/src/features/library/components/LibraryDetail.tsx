@@ -1,6 +1,5 @@
-import { createSignal, createStore, For, onSettled, Show } from "solid-js";
+import { createSignal, For, onSettled, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { isApiError } from "~/lib/api";
 import {
   Button,
   Icon,
@@ -12,10 +11,15 @@ import {
   Text,
   Toggle,
   Tooltip,
-  toast,
+  discardThen,
+  useUnsavedGuard,
   type IconName,
   type MenuItem,
 } from "~/ui";
+import {
+  createLibraryEdits,
+  type LibraryEditSource,
+} from "../createLibraryEdits";
 import {
   LibraryFileBrowser,
   type LibraryFileSource,
@@ -27,17 +31,13 @@ export interface LibraryProperty {
   value: JSX.Element;
 }
 
-/** Why a save was refused, shaped for the line under the path header. */
-function saveMessage(err: unknown): string {
-  if (!isApiError(err)) return "Could not save.";
-  return err.field ? `${err.field}: ${err.detail}` : err.detail;
+/** Unsaved edits, for a History tab that would overwrite them. */
+export interface UnsavedEdits {
+  dirty: () => boolean;
+  discard: () => void;
 }
 
-/** The read view both Skills and Agents open to: back link, a header with the
- *  item's name, state and actions, and Overview / Contents tabs. Edit does not
- *  navigate — it turns the Contents pane into an editor in place, and the
- *  header's Export / publish / Edit are replaced by Cancel and Save. */
-export function LibraryDetail(props: {
+export interface LibraryDetailProps extends LibraryEditSource {
   backLabel: string;
   onBack: () => void;
   icon: IconName;
@@ -66,36 +66,29 @@ export function LibraryDetail(props: {
   contentsHeader?: JSX.Element;
   /** Tabs after History. */
   extraTabs?: { value: string; label: string; content: JSX.Element }[];
-  /** The first file is the item's own markdown file. */
   files: LibraryFileSource[];
-  /** Persist one file's full text. Throws the backend's rejection. */
-  saveFile?: (path: string, text: string) => Promise<void>;
-  onDeleteFile?: (path: string) => Promise<void>;
-  onAddFile?: (relpath: string) => Promise<void>;
-  /** Unsaved edits made outside the files (the agent's model). */
-  extraDirty?: boolean;
-  saveExtra?: () => Promise<void>;
-  resetExtra?: () => void;
+  /** Unsaved edits that Save doesn't write, such as a typed secret; Back asks first. */
+  unsaved?: boolean;
   /** Version history; adds a History tab when present. */
-  history?: JSX.Element;
-}): JSX.Element {
-  const [tab, setTab] = createSignal("overview");
-  const [editing, setEditing] = createSignal(false);
-  const [mode, setMode] = createSignal<ViewMode>("preview");
-  const [drafts, setDrafts] = createStore<Record<string, string>>({});
-  const [saved, setSaved] = createStore<Record<string, string>>({});
-  const [version, setVersion] = createSignal(0);
-  const [error, setError] = createSignal<string | null>(null);
-  const [busy, setBusy] = createSignal(false);
+  history?: (edits: UnsavedEdits) => JSX.Element;
+}
 
-  const dirtyPaths = () =>
-    Object.keys(drafts).filter((p) => drafts[p] !== saved[p]);
-  const dirty = () => dirtyPaths().length > 0 || Boolean(props.extraDirty);
+/** The read view both Skills and Agents open to: back link, a header with the
+ *  item's name, state and actions, and Overview / Contents tabs. Edit does not
+ *  navigate: it turns the Contents pane into an editor in place, and the
+ *  header's Export / publish / Edit are replaced by Cancel and Save. */
+export function LibraryDetail(props: LibraryDetailProps): JSX.Element {
+  const [tab, setTab] = createSignal("overview");
+  // The Preview/Source choice, which only lasts as long as one edit or read.
+  const [picked, setPicked] = createSignal<ViewMode | null>(null);
+  const edit = createLibraryEdits(props);
+  const mode = (): ViewMode =>
+    picked() ?? (edit.editing() ? "source" : "preview");
+  const leave = useUnsavedGuard(() => edit.dirty() || Boolean(props.unsaved));
 
   function startEdit(): void {
-    setEditing(true);
-    setMode("source");
-    setError(null);
+    setPicked(null);
+    edit.start();
   }
   onSettled(() => {
     if (!props.startEditing || !props.canEdit) return;
@@ -104,66 +97,22 @@ export function LibraryDetail(props: {
   });
 
   function cancel(): void {
-    clearDrafts();
-    props.resetExtra?.();
-    setError(null);
-    setEditing(false);
-    setMode("preview");
-  }
-
-  function clearDrafts(): void {
-    setDrafts((d) => {
-      for (const path of Object.keys(d)) delete d[path];
-    });
+    setPicked(null);
+    edit.cancel();
   }
 
   async function save(): Promise<void> {
-    if (!dirty() || busy()) return;
-    setBusy(true);
-    setError(null);
-    const main = props.files[0]?.path;
-    // The item's own file first: a bad name or frontmatter stops the save
-    // before any bundle file is touched.
-    const paths = [
-      ...dirtyPaths().filter((p) => p === main),
-      ...dirtyPaths().filter((p) => p !== main),
-    ];
-    try {
-      for (const path of paths) await props.saveFile?.(path, drafts[path]);
-      await props.saveExtra?.();
-    } catch (err) {
-      setError(saveMessage(err));
-      setBusy(false);
-      return;
-    }
-    clearDrafts();
-    setVersion((n) => n + 1);
-    setEditing(false);
-    setMode("preview");
-    setBusy(false);
-    toast.success("Saved");
+    await edit.save();
+    if (!edit.editing()) setPicked(null);
   }
 
-  async function addFile(relpath: string): Promise<void> {
-    try {
-      await props.onAddFile?.(relpath);
-      setVersion((n) => n + 1);
-    } catch (err) {
-      setError(saveMessage(err));
-    }
-  }
-
-  async function deleteFile(path: string): Promise<void> {
-    try {
-      await props.onDeleteFile?.(path);
-      setDrafts((d) => {
-        delete d[path];
-      });
-      setVersion((n) => n + 1);
-    } catch (err) {
-      setError(saveMessage(err));
-    }
-  }
+  const unsaved: UnsavedEdits = {
+    dirty: edit.dirty,
+    discard: () => {
+      setPicked(null);
+      edit.discard();
+    },
+  };
 
   return (
     <Stack gap={4}>
@@ -171,7 +120,7 @@ export function LibraryDetail(props: {
         variant="ghost"
         size="sm"
         leading="chevron-left"
-        onClick={props.onBack}
+        onClick={() => void leave(props.onBack)}
         class="self-start"
       >
         {props.backLabel}
@@ -188,7 +137,7 @@ export function LibraryDetail(props: {
                 {props.name}
               </Text>
               {props.flags}
-              <Show when={editing()}>
+              <Show when={edit.editing()}>
                 <Text variant="micro" tone="dim">
                   EDITING
                 </Text>
@@ -202,7 +151,7 @@ export function LibraryDetail(props: {
 
         <Row gap={2} align="center">
           <Show
-            when={editing()}
+            when={edit.editing()}
             fallback={
               <>
                 <Button
@@ -257,14 +206,18 @@ export function LibraryDetail(props: {
               </>
             }
           >
-            <Button variant="ghost" size="sm" onClick={cancel}>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => void discardThen(edit.dirty(), cancel)}
+            >
               Cancel
             </Button>
             <Button
               variant="primary"
               size="sm"
               leading="check"
-              disabled={!dirty() || busy()}
+              disabled={!edit.dirty() || edit.busy()}
               onClick={() => void save()}
             >
               Save
@@ -291,7 +244,7 @@ export function LibraryDetail(props: {
         {(t) => <Show when={tab() === t.value}>{t.content}</Show>}
       </For>
 
-      <Show when={tab() === "history"}>{props.history}</Show>
+      <Show when={tab() === "history"}>{props.history?.(unsaved)}</Show>
 
       <Show when={tab() === "overview"}>
         <Show
@@ -303,7 +256,7 @@ export function LibraryDetail(props: {
               </Panel>
               <Panel label="Properties">
                 <Stack gap={2}>
-                  <For each={props.properties?.(editing())}>
+                  <For each={props.properties?.(edit.editing())}>
                     {(p) => (
                       <div class="grid grid-cols-[10rem_minmax(0,1fr)] items-baseline gap-3">
                         <Text variant="meta" tone="dim">
@@ -329,25 +282,17 @@ export function LibraryDetail(props: {
         <LibraryFileBrowser
           files={props.files}
           mode={mode()}
-          onMode={setMode}
-          editing={editing()}
-          drafts={drafts}
-          onDraft={(path, text) =>
-            setDrafts((d) => {
-              d[path] = text;
-            })
-          }
-          onLoaded={(path, text) =>
-            setSaved((s) => {
-              s[path] = text;
-            })
-          }
-          version={version()}
-          error={error()}
+          onMode={setPicked}
+          editing={edit.editing()}
+          drafts={edit.drafts}
+          onDraft={edit.onDraft}
+          onLoaded={edit.onLoaded}
+          version={edit.version()}
+          error={edit.error()}
           onDeleteFile={
-            props.onDeleteFile ? (p) => void deleteFile(p) : undefined
+            props.onDeleteFile ? (p) => void edit.deleteFile(p) : undefined
           }
-          onAddFile={props.onAddFile ? addFile : undefined}
+          onAddFile={props.onAddFile ? edit.addFile : undefined}
         />
       </Show>
     </Stack>

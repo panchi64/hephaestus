@@ -48,7 +48,7 @@ export function DraftsPanel<T extends DraftRow>(
         review: await fetchDraftReview(props.kind, draft.name),
       });
     } catch (err) {
-      toast.error(props.errorMessage(err, `Could not read "${draft.name}"`));
+      toast.error(props.errorMessage(err, `Couldn't read "${draft.name}"`));
     }
   };
 
@@ -66,7 +66,7 @@ export function DraftsPanel<T extends DraftRow>(
         await openReview(draft);
       } else {
         toast.error(
-          props.errorMessage(err, `Could not publish "${draft.name}"`),
+          props.errorMessage(err, `Couldn't publish "${draft.name}"`),
         );
       }
     } finally {
@@ -85,7 +85,7 @@ export function DraftsPanel<T extends DraftRow>(
     try {
       await props.discard(draft);
     } catch (err) {
-      toast.error(props.errorMessage(err, `Could not discard "${draft.name}"`));
+      toast.error(props.errorMessage(err, `Couldn't discard "${draft.name}"`));
     }
   };
 

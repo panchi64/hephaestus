@@ -1,7 +1,8 @@
 import { createEffect, createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Button, Modal, Stack, Text } from "~/ui";
-import { createSkill, skillErrorField, skillErrorMessage } from "../data";
+import { Button, Modal, Stack, Text, discardThen, errorText } from "~/ui";
+import { failureText } from "~/features/library/model";
+import { createSkill, skillErrorField } from "../data";
 import {
   SkillIdentityFields,
   type SkillFieldErrors,
@@ -36,6 +37,9 @@ export function NewSkillDialog(props: {
   const canSubmit = () =>
     name().trim() !== "" && description().trim() !== "" && !busy();
 
+  const dirty = () => name() !== "" || description() !== "";
+  const cancel = () => void discardThen(dirty(), props.onClose);
+
   async function submit(): Promise<void> {
     if (!canSubmit()) return;
     setBusy(true);
@@ -45,12 +49,11 @@ export function NewSkillDialog(props: {
       const skill = await createSkill(name().trim(), description().trim());
       props.onCreated(skill.id);
     } catch (err) {
-      const message = skillErrorMessage(err, "Could not create the skill.");
       const field = skillErrorField(err);
       if (field === "name" || field === "description") {
-        setErrors({ [field]: message });
+        setErrors({ [field]: errorText(err) });
       } else {
-        setFormError(message);
+        setFormError(failureText("Couldn't create the skill", err));
       }
     } finally {
       setBusy(false);
@@ -60,11 +63,13 @@ export function NewSkillDialog(props: {
   return (
     <Modal
       open={props.open}
+      dirty={dirty()}
       onClose={props.onClose}
+      onSubmit={() => void submit()}
       title="New skill"
       footer={
         <>
-          <Button variant="ghost" onClick={props.onClose}>
+          <Button variant="ghost" onClick={cancel}>
             Cancel
           </Button>
           <Button
@@ -80,8 +85,8 @@ export function NewSkillDialog(props: {
     >
       <Stack gap={3}>
         <Text variant="caption" tone="dim">
-          The agent matches on DESCRIPTION — say what the skill does and when to
-          reach for it. A new skill starts as a draft.
+          Talos matches on the description, so say what the skill does and when
+          to reach for it. A new skill starts as a draft.
         </Text>
         <SkillIdentityFields
           name={name()}
@@ -92,7 +97,6 @@ export function NewSkillDialog(props: {
           disabled={busy()}
           autofocus
         />
-        {/* A rejection that named no field — shown verbatim, same as the rest. */}
         <Show when={formError()}>
           <Text variant="caption" tone="alert">
             {formError()}

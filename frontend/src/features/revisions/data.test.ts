@@ -1,5 +1,18 @@
 import { describe, expect, it } from "bun:test";
-import { patchStats, revisionsBase, toFileChange, toRevision } from "./data";
+import {
+  patchStats,
+  restoreDetail,
+  revisionsBase,
+  toFileChange,
+  toRevision,
+} from "./data";
+
+describe("restoreDetail", () => {
+  it("names the unsaved edits only when there are some", () => {
+    expect(restoreDetail(true)).toContain("unsaved changes are discarded");
+    expect(restoreDetail(false)).not.toContain("unsaved");
+  });
+});
 
 describe("toRevision", () => {
   it("renames the snake_case wire fields", () => {

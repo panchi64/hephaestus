@@ -269,7 +269,7 @@ async function fetchDrafts(): Promise<DraftRow[]> {
 
 const getAgentDrafts = query(fetchDrafts, "agents:drafts");
 
-function refreshDrafts(): void {
+export function refreshAgentDrafts(): void {
   revalidate(getAgentDrafts.key);
 }
 
@@ -286,24 +286,17 @@ export async function publishAgentDraft(
     `/agents/drafts/${encodeURIComponent(name)}/publish`,
     { digest },
   );
-  refreshDrafts();
+  refreshAgentDrafts();
   refreshAll();
   return toAgent(dto);
 }
 
 export async function discardAgentDraft(name: string): Promise<void> {
   await api.del(`/agents/drafts/${encodeURIComponent(name)}`);
-  refreshDrafts();
+  refreshAgentDrafts();
 }
 
 /* ── Errors ───────────────────────────────────────────────────────────────── */
-
-/** The backend's message for a failure, verbatim; `fallback` covers a
- *  transport failure that produced none. */
-export function agentErrorMessage(err: unknown, fallback: string): string {
-  return isApiError(err) ? err.detail : fallback;
-}
-
 /** The input a 422 blamed, when it named one. */
 export function agentErrorField(err: unknown): string | null {
   return isApiError(err) ? (err.field ?? null) : null;

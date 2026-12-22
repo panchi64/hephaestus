@@ -1,17 +1,19 @@
-import { Errored, For, Loading, Show } from "solid-js";
+import { For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   Disclosure,
   Markdown,
   Panel,
+  Resource,
   StatusFlag,
   Text,
   Toggle,
   toast,
 } from "~/ui";
+import { failureText } from "~/features/library/model";
 import {
+  refreshBuiltInSkills,
   setBuiltInSkillEnabled,
-  skillErrorMessage,
   useBuiltInSkills,
 } from "../data";
 import { SHADOWED_HINT, type BuiltInSkill } from "../model";
@@ -22,9 +24,9 @@ async function handleToggle(skill: BuiltInSkill): Promise<void> {
     await setBuiltInSkillEnabled(skill.name, next);
   } catch (err) {
     toast.error(
-      skillErrorMessage(
+      failureText(
+        `Couldn't ${next ? "enable" : "disable"} "${skill.name}"`,
         err,
-        `Could not ${next ? "enable" : "disable"} "${skill.name}"`,
       ),
     );
   }
@@ -35,13 +37,15 @@ async function handleToggle(skill: BuiltInSkill): Promise<void> {
 export function BuiltInSkillsSection(): JSX.Element {
   const skills = useBuiltInSkills();
 
-  // A failed load leaves the section out rather than tripping the route's boundary.
   return (
-    <Errored fallback={<></>}>
-      <Loading>
-        <BuiltInPanel skills={skills()} />
-      </Loading>
-    </Errored>
+    <Resource
+      data={skills}
+      loading={<></>}
+      errorMessage="Couldn't load the built-in skills"
+      onRetry={refreshBuiltInSkills}
+    >
+      {(rows) => <BuiltInPanel skills={rows()} />}
+    </Resource>
   );
 }
 

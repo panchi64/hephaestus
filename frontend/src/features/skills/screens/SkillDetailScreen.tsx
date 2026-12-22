@@ -1,17 +1,9 @@
-import { Errored, For, Loading, Show } from "solid-js";
+import { For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import {
-  StatusFlag,
-  Chip,
-  Button,
-  EmptyState,
-  LoadingText,
-  confirm,
-  confirmThen,
-  toast,
-} from "~/ui";
+import { StatusFlag, Chip, confirm } from "~/ui";
 import {
   LibraryDetail,
+  LibraryDetailResource,
   type LibraryFileSource,
   type LibraryProperty,
 } from "~/features/library";
@@ -22,16 +14,17 @@ import {
 } from "~/features/revisions";
 import { relativeTime } from "~/lib/format";
 import {
-  deleteSkill,
+  deleteSkillWithConfirm,
+  exportSkillWithToast,
+  setSkillPinnedWithToast,
+  setSkillPublishedWithToast,
+} from "../actions";
+import {
   deleteSkillFile,
-  exportSkill,
   getSkillDocument,
   getSkillFileText,
   putSkillDocument,
   putSkillFile,
-  setSkillPinned,
-  setSkillPublished,
-  skillErrorMessage,
   refreshSkillDetail,
   useSkillDetail,
 } from "../data";
@@ -95,65 +88,8 @@ export function SkillDetailScreen(props: {
 }): JSX.Element {
   const skill = useSkillDetail(() => props.id);
 
-  async function togglePublished(s: Skill): Promise<void> {
-    const next = !s.published;
-    try {
-      await setSkillPublished(s.id, next);
-      refreshRevisions();
-      toast.success(
-        next
-          ? "Published — Talos and your agents can see this skill now."
-          : "Unpublished — back to draft.",
-      );
-    } catch (err) {
-      toast.error(
-        skillErrorMessage(
-          err,
-          `Could not ${next ? "publish" : "unpublish"} the skill.`,
-        ),
-      );
-    }
-  }
-
-  async function togglePinned(s: Skill): Promise<void> {
-    const next = !s.pinned;
-    try {
-      await setSkillPinned(s.id, next);
-      toast.success(
-        next
-          ? "Pinned — named in every conversation."
-          : "Unpinned — found by search only.",
-      );
-    } catch (err) {
-      toast.error(
-        skillErrorMessage(
-          err,
-          `Could not ${next ? "pin" : "unpin"} the skill.`,
-        ),
-      );
-    }
-  }
-
   async function remove(s: Skill): Promise<void> {
-    const deleted = await confirmThen({
-      title: `Delete "${s.name}"?`,
-      detail:
-        "The skill and every file in its bundle are permanently removed. Export it first if you want a copy.",
-      confirmLabel: "Delete",
-      tone: "alert",
-      run: () => deleteSkill(s.id),
-      success: `Deleted "${s.name}"`,
-      failure: (err) => skillErrorMessage(err, `Could not delete "${s.name}"`),
-    });
-    if (deleted) props.onBack();
-  }
-
-  async function exportIt(s: Skill): Promise<void> {
-    try {
-      await exportSkill(s.id, s.name);
-    } catch (err) {
-      toast.error(skillErrorMessage(err, "Could not export the skill."));
-    }
+    if (await deleteSkillWithConfirm(s)) props.onBack();
   }
 
   async function saveFile(s: Skill, path: string, text: string): Promise<void> {
@@ -169,7 +105,7 @@ export function SkillDetailScreen(props: {
     await putSkillFile(s.id, relpath, new File([""], baseName(relpath)));
   }
 
-  async function removeFile(s: Skill, path: string): Promise<void> {
+  async function removeFile(s: Skill, path: string): Promise<boolean> {
     const ok = await confirm({
       title: `Delete ${path}?`,
       detail: "The file is permanently removed from the bundle.",
@@ -177,95 +113,92 @@ export function SkillDetailScreen(props: {
       tone: "alert",
     });
     if (ok) await deleteSkillFile(s.id, path);
+    return ok;
   }
 
-  const unavailable = (loadError: string | null): JSX.Element => (
-    <EmptyState
-      icon="layers"
-      message={loadError ? "Skill unavailable" : "Skill not found"}
-      hint={loadError ?? "The requested skill does not exist."}
-      action={
-        <Button variant="default" leading="chevron-left" onClick={props.onBack}>
-          Back to skills
-        </Button>
-      }
-    />
-  );
-
   return (
-    <Errored
-      fallback={(err) =>
-        unavailable(skillErrorMessage(err(), "Could not load this skill."))
-      }
+    <LibraryDetailResource
+      data={skill}
+      noun="skill"
+      nouns="skills"
+      icon="note"
+      onBack={props.onBack}
+      onRetry={refreshSkillDetail}
     >
-      <Loading fallback={<LoadingText label="Loading skill" />}>
-        <Show when={skill()} fallback={unavailable(null)}>
-          {(s) => (
-            <LibraryDetail
-              backLabel="Skills"
-              onBack={props.onBack}
-              icon="layers"
-              name={s().name}
-              meta={`${s().source} · updated ${relativeTime(s().updatedAt)}`}
-              flags={
-                <>
-                  <Show when={s().source !== "authored"}>
-                    <StatusFlag status={skillSourceFlag[s().source]}>
-                      {s().source.toUpperCase()}
-                    </StatusFlag>
-                  </Show>
-                  <StatusFlag status={skillStatusFlag(s().published)}>
-                    {skillStatusLabel(s().published)}
-                  </StatusFlag>
-                  <Show when={s().pinned}>
-                    <StatusFlag status="idle">PINNED</StatusFlag>
-                  </Show>
-                </>
-              }
-              published={s().published}
-              onTogglePublished={() => void togglePublished(s())}
-              pinned={s().pinned}
-              onTogglePinned={() => void togglePinned(s())}
-              pinHint={PIN_HINT}
-              onExport={() => void exportIt(s())}
-              canEdit
-              startEditing={props.editing}
-              menuItems={[
-                {
-                  label: s().published ? "Unpublish" : "Publish",
-                  icon: "check",
-                  onSelect: () => void togglePublished(s()),
-                },
-                {
-                  label: s().pinned ? "Unpin" : "Pin to brief",
-                  icon: "check",
-                  disabled: !s().published,
-                  hint: PIN_DRAFT_HINT,
-                  onSelect: () => void togglePinned(s()),
-                },
-                {
-                  label: "Delete",
-                  icon: "trash",
-                  danger: true,
-                  onSelect: () => void remove(s()),
-                },
-              ]}
-              description={s().description}
-              properties={() => propertiesOf(s())}
-              files={filesOf(s())}
-              saveFile={(path, text) => saveFile(s(), path, text)}
-              history={
-                <RevisionHistory
-                  base={revisionsBase("skills", s().id)}
-                  onRestored={refreshSkillDetail}
-                />
-              }
-              onAddFile={(relpath) => addFile(s(), relpath)}
-              onDeleteFile={(path) => removeFile(s(), path)}
+      {(s) => (
+        <LibraryDetail
+          backLabel="Skills"
+          onBack={props.onBack}
+          icon="note"
+          name={s().name}
+          meta={`${s().source} · updated ${relativeTime(s().updatedAt)}`}
+          flags={
+            <>
+              <Show when={s().source !== "authored"}>
+                <StatusFlag status={skillSourceFlag[s().source]}>
+                  {s().source.toUpperCase()}
+                </StatusFlag>
+              </Show>
+              <StatusFlag status={skillStatusFlag(s().published)}>
+                {skillStatusLabel(s().published)}
+              </StatusFlag>
+              <Show when={s().pinned}>
+                <StatusFlag status="idle">PINNED</StatusFlag>
+              </Show>
+            </>
+          }
+          published={s().published}
+          onTogglePublished={() =>
+            void setSkillPublishedWithToast(s(), !s().published, false)
+          }
+          pinned={s().pinned}
+          onTogglePinned={() =>
+            void setSkillPinnedWithToast(s(), !s().pinned, false)
+          }
+          pinHint={s().published ? PIN_HINT : PIN_DRAFT_HINT}
+          onExport={() => void exportSkillWithToast(s())}
+          canEdit
+          startEditing={props.editing}
+          menuItems={[
+            {
+              label: s().published ? "Unpublish" : "Publish",
+              icon: "check",
+              onSelect: () =>
+                void setSkillPublishedWithToast(s(), !s().published, true),
+            },
+            {
+              label: s().pinned ? "Unpin" : "Pin to brief",
+              icon: "check",
+              disabled: !s().published,
+              hint: PIN_DRAFT_HINT,
+              onSelect: () =>
+                void setSkillPinnedWithToast(s(), !s().pinned, true),
+            },
+            {
+              label: "Delete",
+              icon: "trash",
+              danger: true,
+              onSelect: () => void remove(s()),
+            },
+          ]}
+          description={s().description}
+          properties={() => propertiesOf(s())}
+          files={filesOf(s())}
+          saveFile={(path, text) => saveFile(s(), path, text)}
+          history={(edits) => (
+            <RevisionHistory
+              base={revisionsBase("skills", s().id)}
+              unsaved={edits.dirty()}
+              onRestored={() => {
+                edits.discard();
+                refreshSkillDetail();
+              }}
             />
           )}
-        </Show>
-      </Loading>
-    </Errored>
+          onAddFile={(relpath) => addFile(s(), relpath)}
+          onDeleteFile={(path) => removeFile(s(), path)}
+        />
+      )}
+    </LibraryDetailResource>
   );
 }

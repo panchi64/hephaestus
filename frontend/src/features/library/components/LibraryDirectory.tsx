@@ -40,6 +40,8 @@ export interface LibraryDirectoryProps<T extends LibraryEntry> {
   nouns: string;
   icon: IconName;
   items: T[];
+  /** Revalidates the read behind `items` before Retry. */
+  onRetry: () => void;
   sorts: Record<string, SortDef<T>>;
   initialSort: string;
   initialDir: SortDir;
@@ -84,10 +86,12 @@ export function LibraryDirectory<T extends LibraryEntry>(
 
   const label = (item: T): string => props.rowLabel?.(item) ?? item.name;
 
-  const emptyHint = (): string =>
-    tab() === "all"
-      ? props.emptyCreateHint
-      : `No ${props.nouns} match the current filter.`;
+  const emptyHint = (): string => {
+    if (tab() === "all") return props.emptyCreateHint;
+    return tab() === "published"
+      ? "Publish a draft to see it here."
+      : `There are no drafts. New and imported ${props.nouns} start as one.`;
+  };
 
   return (
     <DirectoryScreen
@@ -125,6 +129,7 @@ export function LibraryDirectory<T extends LibraryEntry>(
         />
       }
       items={() => filterByTab(props.items, tab())}
+      onRetry={props.onRetry}
       band={() => {
         const published = () => props.items.filter((i) => i.published).length;
         return (
@@ -168,7 +173,10 @@ export function LibraryDirectory<T extends LibraryEntry>(
       initialDir={props.initialDir}
       empty={{
         icon: props.icon,
-        message: `No ${props.nouns}`,
+        message:
+          tab() === "all"
+            ? `No ${props.nouns}`
+            : `No ${tab() === "published" ? "published" : "draft"} ${props.nouns}`,
         hint: emptyHint(),
       }}
       noMatch={{ hint: `No ${props.nouns} match your search.` }}
