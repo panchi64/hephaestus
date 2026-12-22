@@ -41,7 +41,7 @@ export function createRoomAttachments(
   const receive = (files: ComposerAttachment[]): void => {
     if (!files.length) return;
     noteSend(files, false);
-    attachments.restore([...attachments.snapshot(), ...files]);
+    attachments.add(files);
   };
   const keep = (): void => {
     const files = shown?.files.filter((f) => f.status === "ready") ?? [];

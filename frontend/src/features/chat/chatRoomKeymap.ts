@@ -21,6 +21,9 @@ export interface ChatRoomKeymapDeps {
   focusTranscript: () => void;
   /** Stage a new conversation — the one binding that is not the viewport's. */
   startNew: () => void;
+  /** Whether the composer is offering Stop for a run of this thread. */
+  canStop: () => boolean;
+  stop: () => void;
 }
 
 export function registerChatRoomKeymap(deps: ChatRoomKeymapDeps): void {
@@ -99,6 +102,13 @@ export function registerChatRoomKeymap(deps: ChatRoomKeymapDeps): void {
         if (viewport.sheetOpen()) viewport.closeSheet();
         else deps.focusTranscript();
       },
+    },
+    {
+      // The composer handles its own Esc. This is for focus anywhere else on the page, such
+      // as nowhere, once the menu that regenerated a message has gone with it.
+      combo: "escape",
+      when: () => !viewport.hasFocus() && deps.canStop(),
+      run: deps.stop,
     },
   ]);
 }

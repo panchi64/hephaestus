@@ -335,6 +335,8 @@ function ChatRoom(): JSX.Element {
     viewport,
     focusTranscript: () => transcript.element()?.focus(),
     startNew,
+    canStop: () => stream.sending() && !stream.park(),
+    stop: () => void stopRun(),
   });
 
   const { attachments, receive, noteSend } = createRoomAttachments(mainChat());

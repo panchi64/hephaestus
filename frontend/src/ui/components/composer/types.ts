@@ -22,6 +22,8 @@ export interface ComposerAttachmentsApi {
   snapshot: () => ComposerAttachment[];
   /** Put a snapshot back, resuming progress tracking for anything still in flight. */
   restore: (items: ComposerAttachment[]) => void;
+  /** Put a snapshot's chips after the ones already here. */
+  add: (items: ComposerAttachment[]) => void;
   /** Re-run a failed chip's upload or extraction. */
   retry: (id: string) => void;
 }

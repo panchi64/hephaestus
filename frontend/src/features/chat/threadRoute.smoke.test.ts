@@ -372,13 +372,25 @@ test("a message refused after leaving its thread waits there, file and all", asy
   await shows("roof.txt");
 }, 120_000);
 
-/** Starts a run in thread `a`, then presses Stop with a correction typed. The stop is still
- *  in flight when this returns; the result lets it through. */
-async function stopWithCorrection(): Promise<() => void> {
+/** Starts a run in thread `a`, which stays in flight. */
+async function startRun(): Promise<void> {
   await visit("/chat/a");
   await shows("Words of a");
   await send("Mend the roof");
   await until("the run", "!!document.querySelector('main [data-tone=stop]')");
+}
+
+test("Esc stops the run when nothing on the page has focus", async () => {
+  await startRun();
+  await js("document.activeElement.blur()");
+  await press("Escape", "");
+  await waitFor("the stop", async () => stops === 1, 5_000);
+}, 120_000);
+
+/** Starts a run, then presses Stop with a correction typed. The stop is still in flight when
+ *  this returns; the result lets it through. */
+async function stopWithCorrection(): Promise<() => void> {
+  await startRun();
   const stopping = Promise.withResolvers<void>();
   held = stopping;
   await js(`(() => {

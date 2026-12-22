@@ -295,6 +295,12 @@ export function createComposerAttachments(
     setItems(() => saved.map((a) => ({ ...a })));
   };
 
+  const add = (returned: ComposerAttachment[]): void => {
+    setItems((list) => {
+      list.push(...returned.map((a) => ({ ...a })));
+    });
+  };
+
   const toggleKbExcluded = (id: string): void => {
     const current = items.find((a) => a.id === id);
     if (!current) return;
@@ -324,6 +330,7 @@ export function createComposerAttachments(
     clear,
     snapshot,
     restore,
+    add,
     retry,
   };
 }
