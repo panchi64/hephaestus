@@ -94,6 +94,13 @@ export const BANS: Ban[] = [
       "The form open by the time this answers can be another one. Begin the save with `createFormSave` from `~/lib/createFormSave`, and close only `if (sent.here())`.",
   },
   {
+    // "/" alone is home, which is always there.
+    selector:
+      ":matches(JSXAttribute[name.name='href'], JSXAttribute[name.name='href'] > JSXExpressionContainer, CallExpression[callee.name='navigate']) > :matches(Literal[value=/^\\u002F[a-z]/], TemplateLiteral[quasis.0.value.raw=/^\\u002F[a-z]/])",
+    message:
+      'Nothing checks that this page exists. Write it as a `PagePath` from `~/routes`, such as `"/calendar" satisfies PagePath`; a settings section opens with `useSettingsRoute`.',
+  },
+  {
     word: /\bconversations?\b/i,
     message: 'Say "thread", not "conversation".',
   },

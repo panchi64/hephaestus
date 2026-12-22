@@ -14,7 +14,11 @@ import { setPluginSwitches } from "~/lib/stores/builtinPlugins";
 import { BUILTIN_PLUGINS } from "~/plugins/registry";
 import { Router, type PagePath } from "~/routes";
 import { useDevServer, waitFor } from "../../test/devServer";
-import { KNOWN_FAILURES, READS_NOTHING } from "../../test/knownFailures";
+import {
+  GOES_ELSEWHERE,
+  KNOWN_FAILURES,
+  READS_NOTHING,
+} from "../../test/knownFailures";
 import {
   brokenLayout,
   failedReads,
@@ -153,6 +157,7 @@ async function note(
 test("every page opens, reports a failed read and fits the window", async () => {
   const pages = allPages();
   const refusedOn = new Map<string, Set<string>>();
+  const elsewhere = new Set<string>();
   for (const page of pages) {
     refused.clear();
     await view.resize(WIDTHS[0], 900);
@@ -160,8 +165,10 @@ test("every page opens, reports a failed read and fits the window", async () => 
     await holdStill(page);
     const landed = await view.evaluate<string>("location.pathname");
     const asked = new URL(page.path, ORIGIN).pathname;
-    // A redirect to a page that is walked under its own name.
-    if (landed !== asked && pages.some(({ path }) => path === landed)) continue;
+    if (landed !== asked && pages.some(({ path }) => path === landed)) {
+      elsewhere.add(page.name);
+      continue;
+    }
     if (!(page.name in READS_NOTHING))
       await note(page, () => inPage(view, failedReads, page.region, REASON));
     refusedOn.set(page.name, new Set(refused));
@@ -191,7 +198,13 @@ test("every page opens, reports a failed read and fits the window", async () => 
       const reads = refusedOn.get(name);
       return !reads || [...reads].some((path) => !shell?.has(path));
     }),
-  }).toEqual({ broken: {}, noLongerBroken: [], readsAfterAll: [] });
+    goesElsewhere: [...elsewhere].sort(),
+  }).toEqual({
+    broken: {},
+    noLongerBroken: [],
+    readsAfterAll: [],
+    goesElsewhere: Object.keys(GOES_ELSEWHERE).sort(),
+  });
 }, 180_000);
 
 test("the shell sets the theme before the app runs", async () => {

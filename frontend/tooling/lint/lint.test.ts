@@ -74,6 +74,17 @@ const CASES: [bad: string, good: string, says: string][] = [
     "createFormSave",
   ],
   [
+    `navigate("/routines");`,
+    `navigate("/tasks" satisfies PagePath); x = <a href="/" />; y = <a href="https://a.example" />;`,
+    "PagePath",
+  ],
+  ["navigate(`/calender?x=${day}`);", "navigate(to.path);", "PagePath"],
+  [
+    `x = <Button href={"/tasks"} />;`,
+    `x = <Button href={page} />;`,
+    "PagePath",
+  ],
+  [
     `x = <p>Start a conversation</p>;`,
     `x = <p class="conversation">{conversation.title}</p>;`,
     "thread",

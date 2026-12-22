@@ -940,7 +940,7 @@ A run is Queued, Running, Waiting, Done, Failed, Stopped or Limit reached, and r
 - **Errors** read "Couldn't …" and give the backend's reason. *Checks: `bans.ts` for `instanceof Error`; the page walk for a failed read's reason.*
 - **Loading, empty, failed.** Use `Resource` or `DirectoryScreen`. A failed first read shows an error with Retry, never a spinner, an empty state or a zero. *Check: the page walk (`src/app/boot.smoke.test.ts`).* An empty state offers the control it mentions. *By review.*
 - **Copy** that names a button, page or setting uses its exact label. Settings paths read "Settings → Models". *By review.*
-- **Links and shortcuts.** Page paths and settings sections are types, so a wrong one doesn't compile, and a key bound through `lib/keymap` has to be listed in `lib/shortcuts.ts`. *Check: the type check.*
+- **Links and shortcuts.** Page paths and settings sections are types, so a wrong one doesn't compile, and a key bound through `lib/keymap` has to be listed in `lib/shortcuts.ts`. *Checks: the type check; `bans.ts` for a path written as plain text.*
 - **Layers.** Dialogs come from `~/ui`, so Esc closes the top one only. *Check: `bans.ts`.*
 - **Small screens.** Every page works at 420px: nothing scrolls sideways and no control covers another. *Check: the page walk, at 420, 900 and 1440px.*
 
