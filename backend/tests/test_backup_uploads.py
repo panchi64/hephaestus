@@ -119,7 +119,7 @@ async def test_the_size_covers_only_files_that_are_not_private(tmp_path: Path):
         source.add(_file(source), _file(source, b"secret" * 100, private=True))
 
         counts = {item.name: item for item in await source.backup.counts(OWNER)}
-        file, manifest = await source.backup.export(OWNER, SECRET)
+        file, manifest = await source.backup.export(OWNER, SECRET, private_open=True)
 
         assert (counts["uploads"].count, counts["uploads"].size) == (1, len(NOTES))
         assert {i.name: i for i in manifest.items}["uploads"] == counts["uploads"]

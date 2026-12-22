@@ -6,12 +6,15 @@ from collections.abc import Iterable, Iterator, Mapping
 from typing import cast
 
 from sqlalchemy import Column, ColumnElement, Select, func, select
-from sqlmodel import Session
+from sqlmodel import Session, col
 
 from models.app_setting import AppSetting
 from services.private_area import PIN_VERIFIER_KEY
 
 from .manifest import BackupEntity, discover_entities
+
+#: Set once a backup has been restored into this workspace.
+RESTORED_KEY = "backup.restored"
 
 #: Rows held in memory at once. A sized entity's rows can each be a whole file.
 _BATCH = 200
@@ -78,6 +81,29 @@ class OwnedRows:
                 continue
             if not is_host_sealed(entity, values):
                 yield values
+
+    def may_hold_private(self) -> bool:
+        """Whether this host can hold private rows: a PIN is set, or a backup was restored
+        here, which can bring some to a host without one. Answered from those two facts, so
+        asking for the PIN says nothing about what is there; the rows themselves are only a
+        backstop for a private row that arrived some other way."""
+        connection = self._session.connection()
+        marks = select(col(AppSetting.id)).where(
+            col(AppSetting.owner_id) == self._owner_id,
+            col(AppSetting.key).in_((PIN_VERIFIER_KEY, RESTORED_KEY)),
+        )
+        if connection.execute(marks.limit(1)).first() is not None:
+            return True
+        for entity in self._by_name.values():
+            if entity.spec.private_flag is None:
+                continue
+            table = entity.model.__table__
+            stmt = select(table.c["id"]).where(
+                table.c["owner_id"] == self._owner_id, table.c[entity.spec.private_flag]
+            )
+            if connection.execute(stmt.limit(1)).first() is not None:
+                return True
+        return False
 
     def count(self, entity: BackupEntity) -> int:
         """How many rows of ``entity`` the operator is told about, counted in SQL."""

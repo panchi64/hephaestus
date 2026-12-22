@@ -8,8 +8,10 @@ secret: the login password is neither needed there nor sufficient here.
 
 **Import** opens the file and merges it (``services/backup/merge``).
 
-Private threads and uploads are in every backup and come back private. No count includes them,
-since the page is readable while the Private area is locked.
+Private threads and uploads are in every backup of their groups and come back private, so
+exporting those groups takes an open Private area: the file can be read anywhere with a
+passphrase chosen on the spot. No count includes them, since the page is readable while the
+area is locked.
 
 The secrets manager (``models/secret``) carries no backup marker: its whole point is a second
 lock, which a file protected by one operator-supplied secret would undo.
@@ -30,7 +32,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session
 
 from core.db import in_session
-from core.exceptions import HephaestusError
+from core.exceptions import HephaestusError, PrivateAreaLocked
 from core.serde import parse_json
 from core.vault import Vault
 from services.settings_store import SettingsStore
@@ -40,7 +42,7 @@ from .codec import RowCodec
 from .envelope import MAX_PAYLOAD_BYTES, BackupTooLargeError, SealedFile, open_file, seal
 from .manifest import discover_entities, sections
 from .merge import FileTable, Merger
-from .reader import OwnedRows, is_counted
+from .reader import RESTORED_KEY, OwnedRows, is_counted
 from .report import BackupImportReport, BackupManifest, BackupManifestItem
 
 # Where the last export's manifest is remembered, so the screen can say what the operator
@@ -109,7 +111,12 @@ class BackupService:
     # --- export (`BACKUP-1`) --------------------------------------------------------
 
     async def export(
-        self, owner_id: str, secret: str, *, include: Sequence[str] | None = None
+        self,
+        owner_id: str,
+        secret: str,
+        *,
+        include: Sequence[str] | None = None,
+        private_open: bool = False,
     ) -> tuple[SealedFile, BackupManifest]:
         """Build the encrypted file plus the manifest describing what went into it. The
         caller reports it delivered with :meth:`record_export`.
@@ -118,16 +125,33 @@ class BackupService:
         marked entity behind it contributes nothing and is reported as empty rather than
         invented.
 
+        ``private_open`` says the caller may see the Private area now. It is settled once, up
+        front: a group is exported with every private row it has or not at all, so the area
+        relocking midway changes nothing.
+
         Raises:
             BackupTooLargeError: there is more than one file can hold.
+            PrivateAreaLocked: a wanted group can hold private rows, this host can too, and
+                ``private_open`` is false.
         """
         if not secret:
             raise ValueError("a backup secret is required")
         wanted = None if include is None else frozenset(include)
         created_at = datetime.now(UTC)
-        raw, items = await in_session(
-            self._engine, lambda session: self._payload(session, owner_id, created_at, wanted)
+        guarded = not private_open and any(
+            entity.spec.private_flag is not None
+            and (wanted is None or entity.spec.section in wanted)
+            for entity in discover_entities()
         )
+
+        def work(session: Session) -> tuple[bytes, tuple[BackupManifestItem, ...]]:
+            owned = OwnedRows(session, owner_id)
+            # In the snapshot the rows are read from, so none can turn private in between.
+            if guarded and owned.may_hold_private():
+                raise PrivateAreaLocked
+            return self._payload(owned, created_at, wanted)
+
+        raw, items = await in_session(self._engine, work)
         # Argon2id is deliberately expensive; keep it off the event loop.
         file = await asyncio.to_thread(seal, secret, raw, created_at=created_at)
         return file, BackupManifest(created_at=created_at, items=items)
@@ -137,11 +161,7 @@ class BackupService:
         await self._settings.set(owner_id, LAST_EXPORT_KEY, manifest.to_json())
 
     def _payload(
-        self,
-        session: Session,
-        owner_id: str,
-        created_at: datetime,
-        wanted: frozenset[str] | None,
+        self, owned: OwnedRows, created_at: datetime, wanted: frozenset[str] | None
     ) -> tuple[bytes, tuple[BackupManifestItem, ...]]:
         """The export document, gzipped, and what it holds.
 
@@ -150,7 +170,7 @@ class BackupService:
         ``discover_entities`` keeps a section's entities together, so each section's object
         opens and closes in one pass.
         """
-        owned, tally = OwnedRows(session, owner_id), _Tally(sorted(wanted or ()))
+        tally = _Tally(sorted(wanted or ()))
         buffer = io.BytesIO()
         # mtime=0: the document stamps its own `created_at`.
         with gzip.GzipFile(fileobj=buffer, mode="wb", compresslevel=_GZIP_LEVEL, mtime=0) as gz:
@@ -211,6 +231,8 @@ class BackupService:
             BackupTooLargeError: the file is bigger than this host opens.
         """
         file_sections = await asyncio.to_thread(_sections_of, secret, source)
+        # Before the first row, whatever the file holds: see `OwnedRows.may_hold_private`.
+        await self._settings.set(owner_id, RESTORED_KEY, "true")
         report = BackupImportReport()
         merger = Merger(self._engine, self._vault, owner_id, report)
         entities = discover_entities()

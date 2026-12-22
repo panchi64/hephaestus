@@ -71,6 +71,9 @@ class _Here:
     """What this host already holds of an entity."""
 
     ids: set[str]
+    #: Those filed in the Private area here. A file's row that matches one goes unreported:
+    #: saying it is already here would say it is hidden here.
+    private: set[str]
     #: For each key the entity declares, the local id behind each value of it.
     keys: list[tuple[tuple[str, ...], dict[tuple[object, ...], str]]]
 
@@ -124,8 +127,10 @@ class Merger:
             self._targets[ref.entity] = set(connection.execute(select(target.c["id"])).scalars())
 
         keys = [key for key in (entity.spec.natural_key, *entity.spec.alternate_keys) if key]
+        ids, flag = select(table.c["id"]), entity.spec.private_flag
         here = _Here(
-            ids=set(connection.execute(select(table.c["id"])).scalars()),
+            ids=set(connection.execute(ids).scalars()),
+            private=set(connection.execute(ids.where(table.c[flag])).scalars()) if flag else set(),
             keys=[(key, {}) for key in keys],
         )
         columns = tuple(dict.fromkeys(name for key in keys for name in key))
@@ -179,10 +184,10 @@ class Merger:
             logger.warning("backup: unreadable %s row (%s)", entity.name, type(exc).__name__)
             self._fail(entity, counted)
             return None
-        if unit is None:
-            self._report.skipped[entity.spec.section] += counted
-        else:
-            unit.counted = counted
+        if isinstance(unit, str):
+            self._report.skipped[entity.spec.section] += 0 if unit in here.private else counted
+            return None
+        unit.counted = counted
         return unit
 
     def _built(
@@ -191,8 +196,9 @@ class Merger:
         family: list[FileRow],
         parts: list[tuple[BackupEntity, dict[str, list[FileRow]]]],
         here: _Here,
-    ) -> _Unit | None:
-        """The family's rows sealed for this host, or None when its head is already here.
+    ) -> _Unit | str:
+        """The family's rows sealed for this host, or the local id of its head when that is
+        already here.
 
         Raises ``KeyError``, ``TypeError`` or ``ValueError`` for a row that can't be read.
         """
@@ -200,11 +206,11 @@ class Merger:
         if not isinstance(file_id, str):
             raise TypeError("a row's id is text")
         if file_id in here.ids:
-            return None
+            return file_id
         local_id = here.twin(entity, head)
         if local_id is not None:
             self._remap[file_id] = local_id
-            return None
+            return local_id
         if entity.spec.fresh_ids:
             head["id"] = self._remap[file_id] = new_id()
 

@@ -1,5 +1,6 @@
 import { query, revalidate } from "@solidjs/router";
 import { createMemo, type Accessor } from "solid-js";
+import { ensureUnlocked, isPrivateLocked } from "~/features/private";
 import { api } from "~/lib/api";
 import type {
   BackupContents,
@@ -37,12 +38,24 @@ export function useBackupContents(): Accessor<BackupContents> {
 /* ── Mutations ────────────────────────────────────────────────────────────── */
 
 /** The backup file, sealed under `secret` alone, which is stored nowhere. A Blob, since a
- *  large file doesn't fit in one JavaScript string. */
+ *  large file doesn't fit in one JavaScript string. Undefined when the backend wanted the
+ *  Private area open and the operator dismissed the PIN prompt.
+ *
+ *  Asks through `ensureUnlocked`, not `withPrivateAccess`: a workspace a backup was
+ *  restored into may have no PIN yet, and then the prompt has to choose one. */
 export async function exportBackup(
   secret: string,
   include: BackupInclude[],
-): Promise<Blob> {
-  const file = await api.postForBlob("/backup/export", { secret, include });
+): Promise<Blob | undefined> {
+  const request = () => api.postForBlob("/backup/export", { secret, include });
+  let file: Blob;
+  try {
+    file = await request();
+  } catch (err) {
+    if (!isPrivateLocked(err)) throw err;
+    if (!(await ensureUnlocked())) return undefined;
+    file = await request();
+  }
   refreshBackup();
   return file;
 }

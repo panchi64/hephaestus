@@ -72,6 +72,7 @@ export function ExportPanel(): JSX.Element {
     setExporting(true);
     try {
       const blob = await exportBackup(secret(), includes());
+      if (!blob) return;
       setReady({ name: backupFileName(new Date()), blob });
       setSecret("");
       toast.success("Backup ready to download.");
@@ -147,8 +148,9 @@ export function ExportPanel(): JSX.Element {
           </Show>
         </Stack>
         <Text variant="caption" tone="dim">
-          Private threads and uploads are always included with their groups and
-          stay private after a restore. They are not in the numbers above.
+          Threads and Uploads always include private ones, so exporting either
+          asks for your PIN while the Private area is locked. Private ones
+          aren't in the numbers above, and they stay private after a restore.
           Anyone with this file and its recovery passphrase can read them
           without the PIN.
         </Text>

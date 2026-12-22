@@ -63,7 +63,7 @@ class Host:
 
     async def export(self, include: list[str] | None = None) -> bytes:
         await self.store.flush()
-        file, _ = await self.backup.export(OWNER, SECRET, include=include)
+        file, _ = await self.backup.export(OWNER, SECRET, include=include, private_open=True)
         return b"".join(file.chunks())
 
     async def restore(self, saved: bytes) -> BackupImportReport:
@@ -241,7 +241,7 @@ async def test_private_threads_travel_uncounted_and_stay_private(tmp_path: Path)
         ordinary = await branched_thread(source.store)
         hidden = await branched_thread(source.store, private=True)
         before = {item.name: item.count for item in await source.backup.counts(OWNER)}
-        file, manifest = await source.backup.export(OWNER, SECRET)
+        file, manifest = await source.backup.export(OWNER, SECRET, private_open=True)
 
         report = await target.restore(b"".join(file.chunks()))
 

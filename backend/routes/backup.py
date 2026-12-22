@@ -121,10 +121,16 @@ async def backup_contents(request: Request) -> ContentsOut:
 @router.post("/export", response_class=StreamingResponse)
 async def export_backup(body: ExportIn, request: Request) -> StreamingResponse:
     """The backup file itself. It is finished before the first byte is sent, so a failure is
-    an ordinary error answer and never a file cut short."""
+    an ordinary error answer and never a file cut short. A group that can hold private rows is
+    refused while the Private area is locked, whether or not it holds any."""
     service = deps.backup(request)
+    private_open = deps.private_visible(request)
+    if private_open:
+        deps.private_area(request).touch()
     try:
-        file, manifest = await service.export(OPERATOR_ID, body.secret, include=body.include)
+        file, manifest = await service.export(
+            OPERATOR_ID, body.secret, include=body.include, private_open=private_open
+        )
     except VaultLocked:
         # Nothing can be read out to export while the app itself is locked.
         raise HTTPException(status_code=409, detail="the app is locked") from None
