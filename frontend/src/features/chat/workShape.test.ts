@@ -87,6 +87,22 @@ describe("workShape reports the run's last step", () => {
     expect(s.latest?.detail).toBeUndefined();
   });
 
+  test("a step about a sub-agent says which, for the row to name it", () => {
+    const merge: AssistantBlock = {
+      kind: "tool",
+      id: "a",
+      tool: {
+        id: "a",
+        name: "agents_merge",
+        args: "",
+        status: "ok",
+        detail: "fixer",
+        agent: "fixer",
+      },
+    };
+    expect(shape([merge]).latest?.agent).toBe("fixer");
+  });
+
   test("an unregistered tool still gets a family glyph and a humanized label", () => {
     // `external_*` connector tools are discovered per operator and can never be
     // enumerated in the table, so the header must not depend on a table hit.
