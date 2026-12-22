@@ -880,6 +880,19 @@ test("text a closed window left on its own thread opens in the next new one", as
   expect(page.path()).toBe("/chat/new");
 });
 
+test("text a closed window left is never offered to a private thread", async () => {
+  lockedElsewhere();
+  stored.set("heph.draft.chat:new:lost", "left behind");
+  await visit("/chat/a");
+  newThread({ private: true });
+  await settle();
+  expect(mainChat().draftKey()).not.toBe("chat:new:lost");
+  expect(loadDraft(mainChat().draftKey())).toBe("");
+  newThread();
+  await settle();
+  expect(mainChat().draftKey()).toBe("chat:new:lost");
+});
+
 test("a new thread's own draft is locked against other windows", async () => {
   const asked = lockedElsewhere();
   await visit("/");

@@ -32,7 +32,7 @@ from routes.deps import app_state
 from runs import Endpoint, Event, ParkedJournal, Run, RunRegistry, RunStatus, RunStream
 from runs.stop import StopCause
 from services.agents import builtin_roster
-from services.conversations import ConversationBinding
+from services.conversations import ConversationBinding, ConversationStore
 from services.registry import ModelRegistry
 from services.subagents import SubagentLauncher
 
@@ -120,6 +120,14 @@ async def test_a_regenerate_parked_across_a_restart_still_answers_as_a_new_versi
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     install_sensitive_tool(monkeypatch)
+    moves: list[bool] = []
+    store_leaf = ConversationStore.store_parked_leaf
+
+    def noted(self: ConversationStore, conversation_id: str, *, parked: bool) -> None:
+        moves.append(parked)
+        store_leaf(self, conversation_id, parked=parked)
+
+    monkeypatch.setattr(ConversationStore, "store_parked_leaf", noted)
 
     async def approve(client: httpx2.AsyncClient, run_id: str, call_id: str) -> None:
         decision = {"tool_call_id": call_id, "approved": True}
@@ -143,10 +151,13 @@ async def test_a_regenerate_parked_across_a_restart_still_answers_as_a_new_versi
     async with client_app(home=tmp_path) as (client, app):
         swap_tool_catalog(app, danger_categories())
         _ = await await_parked(app, again)
+        moves.clear()
         await approve(client, again, call_id)
         view = await app_state(app).conversations.messages_view(conv)
         assert view[0].id == before[0]
         assert (view[1].version_index, view[1].version_count) == (1, 2)
+        # The resumed run may still crash, so the previous answer is stored as open again.
+        assert moves and not any(moves)
 
 
 async def test_a_crash_leaves_the_park_to_restore(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
