@@ -422,7 +422,7 @@ async def test_a_never_pushed_event_is_deleted_without_the_server():
             DavError("redirected to https://op:hunter2@dav.example.com:8443/x?t=hunter2 instead"),
             "redirected to https://dav.example.com:8443/x instead",
         ),
-        (DavError("could not reach https://op:hunter/2@dav.example.com/"), "another address"),
+        (DavError("could not reach https://op:hunter/2@dav.example.com/"), "an unreadable address"),
         (SSRFError("refused to fetch 'https://op:hunter2@h/': host 'h' did not resolve"), "found"),
         (RuntimeError("hunter2"), "something unexpected"),
     ],

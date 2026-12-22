@@ -45,6 +45,18 @@ def is_blocked(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     )
 
 
+def bare_url(url: str) -> str:
+    """``url`` without its credentials, query or fragment, any of which can hold a secret:
+    the form that may go into a message or a log."""
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+        port = f":{parts.port}" if parts.port else ""
+    except ValueError:
+        return "an unreadable address"
+    return f"{parts.scheme}://{host}{port}{parts.path}" if host else "an address with no host"
+
+
 async def assert_public_url(url: str) -> None:
     """Refuse ``url`` unless it is http(s) and every address its host resolves to
     is publicly routable. Raises :class:`SSRFError` otherwise.
@@ -61,15 +73,16 @@ async def assert_public_url(url: str) -> None:
     open-redirect cases, not a timed rebind.
     """
     parts = urlsplit(url)
+    refused = f"refused to fetch {bare_url(url)!r}"
     if parts.scheme not in _ALLOWED_SCHEMES:
-        raise SSRFError(f"refused to fetch {url!r}: scheme {parts.scheme!r} is not allowed")
+        raise SSRFError(f"{refused}: scheme {parts.scheme!r} is not allowed")
     # Embedded credentials (user:pass@host) would be sent to the host as auth —
     # a public host could then harvest a secret the URL was tricked into carrying.
     if parts.username or parts.password:
-        raise SSRFError(f"refused to fetch {url!r}: URLs with embedded credentials are not allowed")
+        raise SSRFError(f"{refused}: URLs with embedded credentials are not allowed")
     host = parts.hostname
     if not host:
-        raise SSRFError(f"refused to fetch {url!r}: no host")
+        raise SSRFError(f"{refused}: no host")
 
     loop = asyncio.get_running_loop()
     try:
@@ -77,11 +90,11 @@ async def assert_public_url(url: str) -> None:
             None, lambda: socket.getaddrinfo(host, parts.port, proto=socket.IPPROTO_TCP)
         )
     except socket.gaierror as exc:
-        raise SSRFError(f"refused to fetch {url!r}: host {host!r} did not resolve") from exc
+        raise SSRFError(f"{refused}: host {host!r} did not resolve") from exc
 
     addresses = {info[4][0] for info in infos}
     if not addresses:
-        raise SSRFError(f"refused to fetch {url!r}: host {host!r} did not resolve")
+        raise SSRFError(f"{refused}: host {host!r} did not resolve")
     for addr in addresses:
         # An address this can't parse is one it can't prove is public, so it is refused
         # rather than passed through — the guard fails closed. (Scoped link-local forms
@@ -90,9 +103,7 @@ async def assert_public_url(url: str) -> None:
             parsed = ipaddress.ip_address(addr)
         except ValueError as exc:
             raise SSRFError(
-                f"refused to fetch {url!r}: host {host!r} resolved to unparseable address {addr!r}"
+                f"{refused}: host {host!r} resolved to unparseable address {addr!r}"
             ) from exc
         if is_blocked(parsed):
-            raise SSRFError(
-                f"refused to fetch {url!r}: host {host!r} resolves to non-public address {addr}"
-            )
+            raise SSRFError(f"{refused}: host {host!r} resolves to non-public address {addr}")

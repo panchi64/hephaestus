@@ -34,7 +34,7 @@ from routes import deps
 from routes.camel import CamelModel
 from routes.deps import OPERATOR_ID
 from services.calendar import CalendarView, EventView, OccurrenceView
-from services.calendar.caldav import CalDavSync, failure_reason
+from services.calendar.caldav import CalDavSync, SyncResult, failure_reason
 from services.calendar.dav import DavError
 from services.calendar.ics import ICS_MEDIA_TYPE, export_calendar, import_into
 from services.calendar.nl import EventDraft
@@ -266,6 +266,20 @@ async def delete_calendar(calendar_id: str, request: Request) -> Response:
     return Response(status_code=204)
 
 
+async def _sync(syncer: CalDavSync, calendar_id: str) -> SyncResult | str:
+    """Sync one calendar, or say why its server couldn't be used."""
+    try:
+        return await syncer.sync(OPERATOR_ID, calendar_id)
+    except (DavError, SSRFError) as exc:
+        # No traceback: it can quote the server's URL as saved, password included.
+        reason = failure_reason(exc)
+        logger.warning("calendar sync failed for %s: %s", calendar_id, reason)
+        return reason
+    except Exception as exc:
+        logger.warning("calendar sync failed for %s", calendar_id, exc_info=True)
+        return failure_reason(exc)
+
+
 @router.post("/calendars/{calendar_id}/sync", response_model=SyncOut)
 async def sync_calendar(calendar_id: str, request: Request) -> SyncOut:
     """Reconcile a calendar with its CalDAV server (`CAL-2`).
@@ -275,13 +289,11 @@ async def sync_calendar(calendar_id: str, request: Request) -> SyncOut:
     rather than a bad call.
     """
     service = deps.calendar(request)
-    try:
-        result = await CalDavSync(service).sync(OPERATOR_ID, calendar_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except Exception as exc:  # any transport failure is an upstream error
-        logger.warning("calendar sync failed for %s", calendar_id, exc_info=True)
-        raise HTTPException(status_code=502, detail=failure_reason(exc)) from exc
+    if not (await service.get_calendar(OPERATOR_ID, calendar_id)).synced:
+        raise HTTPException(status_code=422, detail="this calendar isn't linked to a server")
+    result = await _sync(CalDavSync(service), calendar_id)
+    if isinstance(result, str):
+        raise HTTPException(status_code=502, detail=result)
 
     calendar = await service.get_calendar(OPERATOR_ID, calendar_id)
     return SyncOut(
@@ -313,13 +325,9 @@ async def sync_all_calendars(request: Request) -> SyncAllOut:
     changed = 0
     failed: list[SyncFailureOut] = []
     for calendar in remote:
-        try:
-            result = await syncer.sync(OPERATOR_ID, calendar.id)
-        except Exception as exc:  # one bad binding must not sink the others
-            logger.warning("calendar sync failed for %s", calendar.id, exc_info=True)
-            failed.append(
-                SyncFailureOut(id=calendar.id, name=calendar.name, reason=failure_reason(exc))
-            )
+        result = await _sync(syncer, calendar.id)
+        if isinstance(result, str):
+            failed.append(SyncFailureOut(id=calendar.id, name=calendar.name, reason=result))
             continue
         changed += (
             result.pulled_created + result.pulled_updated + result.pushed + result.removed_locally

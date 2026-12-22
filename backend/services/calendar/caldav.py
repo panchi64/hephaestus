@@ -25,9 +25,9 @@ from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, replace
 from typing import Protocol
-from urllib.parse import urlsplit
 
 from core.exceptions import SSRFError
+from core.ssrf import bare_url
 from services.calendar.dav import DavCollection, DavError, DavRefused, RemoteListing
 from services.calendar.ics import export_ics, parse_ics
 from services.calendar.service import CalendarService
@@ -64,27 +64,15 @@ class SyncResult:
 _URL = re.compile(r"[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)
 
 
-def _bare_url(match: re.Match[str]) -> str:
-    """The URL without its credentials or query, either of which can hold a secret."""
-    try:
-        parts = urlsplit(match.group())
-        host = parts.hostname
-        port = f":{parts.port}" if parts.port else ""
-    except ValueError:
-        return "another address"
-    return f"{parts.scheme}://{host}{port}{parts.path}" if host else "another address"
-
-
 def failure_reason(exc: Exception) -> str:
     """Why a server couldn't be used, safe to show: no credential, and nothing from an
     error this module didn't expect."""
     if isinstance(exc, SSRFError):
-        # The guard's own text quotes the URL as saved, password included.
         if "did not resolve" in str(exc):
             return "the server's address could not be found"
         return "the server's address is not one Hephaestus is allowed to reach"
     if isinstance(exc, DavError):
-        return _URL.sub(_bare_url, str(exc))
+        return _URL.sub(lambda found: bare_url(found.group()), str(exc))
     return "something unexpected went wrong, and the backend log has the details"
 
 
