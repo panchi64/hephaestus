@@ -5,12 +5,12 @@ import { useAgentDirectory } from "../agentDirectory";
 import {
   isLive,
   openSubagentThread,
+  openThread,
   refreshSessions,
   stopSubagent,
   type Subagent,
 } from "../data";
 import { stopThreadAgents } from "../data/subagents";
-import { mainChat } from "../mainChat";
 import { arrange, byUrgency, type Placed } from "../subagentRoster";
 import type { ChatViewport } from "../useChatViewport";
 import { SubagentCard } from "./SubagentCard";
@@ -77,7 +77,7 @@ export function SubagentsSurface(props: {
     vp().refetchSubagents();
   };
 
-  const openThread = async (agent: Subagent): Promise<void> => {
+  const openAgentThread = async (agent: Subagent): Promise<void> => {
     if (!agent.opened) {
       if ((await openSubagentThread(agent.conversationId)) === null) {
         toast.error("That agent could not be opened as a thread.");
@@ -86,7 +86,7 @@ export function SubagentsSurface(props: {
       refreshSessions();
       vp().refetchSubagents();
     }
-    mainChat().setCurrentId(agent.conversationId);
+    openThread(agent.conversationId);
   };
 
   // Takes an accessor: read at the call, the whole list would be rebuilt on every poll.
@@ -172,7 +172,7 @@ export function SubagentsSurface(props: {
                   softWrap={vp().state().softWrap}
                   onSelect={vp().selectAgent}
                   onStop={() => void stop(shown())}
-                  onOpenThread={() => void openThread(shown())}
+                  onOpenThread={() => void openAgentThread(shown())}
                   onChanged={vp().refetchSubagents}
                 />
               )}

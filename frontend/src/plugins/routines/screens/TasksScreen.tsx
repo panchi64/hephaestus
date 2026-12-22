@@ -1,6 +1,5 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { useNavigate } from "@solidjs/router";
 import { createSettled } from "~/lib/settled";
 import {
   ASSET_IDS,
@@ -23,7 +22,7 @@ import {
   toast,
 } from "~/ui";
 import { relativeTime, timestamp } from "~/lib/format";
-import { openConversation } from "~/features/chat/data";
+import { openThread } from "~/features/chat/data";
 import { DraftsPanel } from "~/features/library";
 import {
   approveTask,
@@ -51,7 +50,6 @@ const KIND_ICON: Record<TaskKind, "chat" | "bell"> = {
 
 export function TasksScreen(): JSX.Element {
   const tasksResource = useScheduledTasks();
-  const navigate = useNavigate();
   const tasksListing = createSettled(tasksResource);
   const templates = createSettled(useRoutineTemplates());
   const routineDrafts = createSettled(useRoutineDrafts());
@@ -76,12 +74,6 @@ export function TasksScreen(): JSX.Element {
   const webhookCount = createMemo(
     () => tasks().filter((t) => t.schedule.type === "webhook").length,
   );
-
-  function openThread(task: ScheduledTask) {
-    if (!task.conversationId) return;
-    openConversation(task.conversationId);
-    navigate("/chat");
-  }
 
   async function approve(task: ScheduledTask) {
     setApprovingId(task.id);
@@ -455,7 +447,9 @@ export function TasksScreen(): JSX.Element {
                                   variant="ghost"
                                   size="sm"
                                   leading="chat"
-                                  onClick={() => openThread(task)}
+                                  onClick={() =>
+                                    openThread(task.conversationId!)
+                                  }
                                 >
                                   Open latest thread
                                 </Button>

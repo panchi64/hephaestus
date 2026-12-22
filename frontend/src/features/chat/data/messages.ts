@@ -1,14 +1,7 @@
 /**
- * A persisted turn, read as the transcript's own vocabulary.
- *
- * The cold conversation load's half of the pair — `toMessage` rebuilds an assistant
- * turn's blocks from the order the backend recorded them in (`segments`), the same order
- * the live stream handed them over in. Everything it reaches for (a host command, a
- * version chip, a citation) comes from the module that owns that shape, so the two
- * readers of a payload cannot disagree about what it means.
- *
- * Pure: nothing here touches a store, a resource or the network. Ordering, deduping and
- * placement beyond a single turn belong to whoever is folding.
+ * A persisted turn as the transcript's own types: the cold load's counterpart of the live
+ * fold. `toMessage` rebuilds an assistant turn's blocks in the order the backend recorded
+ * them (`segments`), which is the order they streamed in.
  */
 
 import { asCompactionReason } from "../compactionReason";
@@ -174,11 +167,12 @@ export function toMessage(dto: MessageDTO): ChatMessage {
     tokensBefore: dto.tokens_before ?? undefined,
     tokensAfter: dto.tokens_after ?? undefined,
     compactionReason: asCompactionReason(dto.compaction_reason),
-    // Length, not `??`: the backend defaults this to `[]` on *every* row, and an empty
-    // array is not nullish — so `?? undefined` would hang a useless empty list off every
-    // user and assistant turn. Absent-not-empty, the same rule the fields above follow.
+    // Length, not `??`: the backend sends `[]` on every row.
     summarySections: dto.sections?.length ? dto.sections : undefined,
     restored: dto.restored?.length ? dto.restored : undefined,
+    // On the prompt when the turn stopped with nothing written, else on the answer.
+    blocked: dto.blocked_reason != null,
+    blockedDetail: dto.blocked_reason ?? undefined,
   };
   if (dto.role !== "assistant") return base;
   const blocks: AssistantBlock[] = [];
@@ -276,8 +270,6 @@ export function toMessage(dto: MessageDTO): ChatMessage {
     content: "",
     blocks,
     citations: citations.length ? citations : undefined,
-    blocked: dto.blocked_reason != null,
-    blockedDetail: dto.blocked_reason ?? undefined,
     model: dto.model ?? undefined,
   };
 }

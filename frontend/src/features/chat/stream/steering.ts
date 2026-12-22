@@ -36,6 +36,9 @@ export interface SteeringDeps {
    *  release lets the queue move): go find it. `due` is whether something was released
    *  for certain, so a turn that already ran to its end still gets shown. */
   afterRelease: (due: boolean) => void;
+  /** An edit came too late, and the operator has since left the thread it was made in: put
+   *  its text back in that thread's draft. Without this it goes through `stash`. */
+  onEditReturned?: (conversationId: string, text: string) => void;
 }
 
 export interface SteeringOps {
@@ -149,6 +152,8 @@ export function createSteeringOps(deps: SteeringDeps): SteeringOps {
       if (isApiError(err) && err.status === 404) {
         tooLate("edit");
         // What they typed has no message to land on any more.
+        if (deps.onEditReturned && id !== deps.conversationId())
+          return deps.onEditReturned(id, text);
         stash(text);
         void refresh();
       } else {

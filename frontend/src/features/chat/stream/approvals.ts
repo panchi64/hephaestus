@@ -322,6 +322,8 @@ export function createApprovalOps(deps: ApprovalDeps): ApprovalOps {
           }
         });
         toast.error(err.detail);
+        // The thread the decision was for is no longer the one on screen.
+        if (!deps.messages.some((m) => m.id === messageId)) return;
         deps.reconcileStaleDecision().catch(() => {
           toast.error(
             "Couldn't reload this chat. Switch away and back to refresh it.",

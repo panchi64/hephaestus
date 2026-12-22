@@ -1,14 +1,7 @@
 /**
- * The small mutations the fold performs on one assistant message.
- *
- * Every one of these takes a message and edits it in place — they are meant to be called
- * from inside a store setter's draft updater, where the draft is mutable. Keeping them
- * out of the fold's switch is what stops that switch from being an argument about *how* a
- * block is found or created while it is trying to say *which* block an event belongs to.
- *
- * The identity counter lives here too, because the same rule governs it: a live block and
- * a live message both need an id that no persisted row will ever collide with, and one
- * counter is the only way to be sure of that.
+ * The mutations the fold performs on one assistant message. Each edits the message in place,
+ * so it is called inside a store setter's draft updater. Live messages and blocks share one
+ * id counter, so none collides with another or with a persisted row.
  */
 
 import { createStore, flush, reconcile } from "solid-js";
@@ -48,19 +41,9 @@ export function createTranscript(): {
 export type PatchById = (id: string, fn: (m: ChatMessage) => void) => void;
 
 /**
- * Bind a `patchById` to one transcript store.
- *
- * A factory rather than a plain function because of the hint it keeps. Every
- * `answer.delta` and `thinking.delta` patches a message by id — once per *token* — and
- * resolving that id with a `findIndex` walks the array through Solid's store proxy,
- * materializing a wrapper per element on the way. The id is nearly always the bubble the
- * run is folding into, and it is nearly always in the same place it was a token ago, so
- * the last hit is remembered and checked first: the common case costs one comparison,
- * and anything that moves the message (an injected boundary, a withdraw, a reseat, the
- * server's ids being adopted) simply misses the hint and falls back to the scan.
- *
- * The fold and the controller both need this, over the same store — two copies of it
- * were two places to remember the scan was the expensive part.
+ * Bind a `patchById` to one transcript store. It remembers the last hit and checks it
+ * first: every streamed token patches by id, and a scan materializes a store proxy per
+ * message. A message that moved misses the hint and falls back to the scan.
  */
 export function createPatchById(
   messages: ChatMessage[],
@@ -138,15 +121,17 @@ export function findTool(
 
 /** Remove the top-level block of a call still in `preparing` — all of them, or one id. */
 export function dropPreparing(m: ChatMessage, toolCallId?: string): void {
-  if (!m.blocks) return;
-  m.blocks = m.blocks.filter(
-    (b) =>
-      !(
-        b.kind === "tool" &&
-        b.tool.status === "preparing" &&
-        (toolCallId === undefined || b.tool.id === toolCallId)
-      ),
-  );
+  const blocks = m.blocks ?? [];
+  // Spliced in place: a new array would remount the blocks that stay.
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const b = blocks[i];
+    if (
+      b.kind === "tool" &&
+      b.tool.status === "preparing" &&
+      (toolCallId === undefined || b.tool.id === toolCallId)
+    )
+      blocks.splice(i, 1);
+  }
 }
 
 /** The terminal block for one call, keyed by tool_call_id.

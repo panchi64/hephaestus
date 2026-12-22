@@ -10,9 +10,14 @@ import {
   type Accessor,
 } from "solid-js";
 import { usePoll } from "~/lib/usePoll";
-import { useChatSessionSettled } from "./data/conversations";
+import { useChatSession } from "./data/conversations";
 import { refreshSessions, useChatSessions } from "./data/sessions";
-import { historyStatus, type HistoryStatus } from "./historyStatus";
+import {
+  historyFailure,
+  historyStatus,
+  type HistoryFailure,
+  type HistoryStatus,
+} from "./historyStatus";
 import type { ChatSession } from "./model";
 
 /** How often an open, idle thread looks at the list for a run started out of sight. */
@@ -28,15 +33,51 @@ export interface HistoryLoad {
   reloadHistory: () => void;
 }
 
+/** `unread` names a thread whose transcript is still being written by its first run here,
+ *  which has nothing to read until that run ends. */
 export function createHistoryLoad(
   currentId: Accessor<string | null>,
+  unread: Accessor<string | null>,
 ): HistoryLoad {
   // A revision bump makes the read ask again for the same source.
   const [reloads, setReloads] = createSignal(0);
-  const session = useChatSessionSettled(currentId, reloads);
+  const source = createMemo(() => {
+    const id = currentId();
+    return id === unread() ? null : id;
+  });
+  const read = useChatSession(source, reloads);
+  const [held, setHeld] = createSignal<ChatSession | undefined>();
+  // How the latest attempt ended; a fresh object each time, so a repeat failure counts.
+  const [ended, setEnded] = createSignal<{ why: HistoryFailure | null }>({
+    why: null,
+  });
+  // Tagged with its thread, so a switch reads as loading.
+  const [failure, setFailure] = createSignal<{
+    id: string | null;
+    why: HistoryFailure;
+  } | null>(null);
+  // A same-thread reload stays "ready", so this blocks a second concurrent read.
+  let reloading = false;
+  createEffect(read, {
+    effect: (session) => {
+      setEnded({ why: null });
+      setHeld(() => session);
+    },
+    error: (err) => {
+      setEnded({ why: historyFailure(err) });
+    },
+  });
+  createEffect(
+    () => ({ last: ended(), id: source() }),
+    ({ last, id }, prev) => {
+      if (last === prev?.last) return;
+      reloading = false;
+      setFailure(last.why === null ? null : { id, why: last.why });
+    },
+  );
   const loaded = (): ChatSession | undefined => {
-    const read = session.value();
-    return read?.id === currentId() ? read : undefined;
+    const session = held();
+    return session?.id === currentId() ? session : undefined;
   };
   const fromLoaded =
     <T>(pick: (s: ChatSession) => T) =>
@@ -44,34 +85,18 @@ export function createHistoryLoad(
       const s = loaded();
       return s ? pick(s) : undefined;
     };
-  // `failed` stays set until a later read succeeds, so it counts only for the thread
-  // and attempt it landed on; a switch or a retry reads as loading.
-  const [failedFor, setFailedFor] = createSignal<string | null>(null);
-  // A same-thread reload stays "ready", so this blocks a second concurrent read.
-  let reloading = false;
-  createEffect(
-    () => ({
-      landed: session.landed(),
-      failed: session.failed(),
-      id: currentId(),
-    }),
-    ({ landed, failed, id }, prev) => {
-      if (prev && landed === prev.landed) return;
-      reloading = false;
-      setFailedFor(failed ? id : null);
-    },
-  );
-  const history = createMemo(() =>
-    historyStatus({
-      id: currentId(),
-      failed: failedFor() !== null && failedFor() === currentId(),
+  const history = createMemo(() => {
+    const failed = failure();
+    return historyStatus({
+      id: source(),
+      failure: failed && failed.id === source() ? failed.why : null,
       holdsThisThread: loaded() !== undefined,
-    }),
-  );
+    });
+  });
   const reloadHistory = (): void => {
     if (reloading) return;
     reloading = true;
-    setFailedFor(null);
+    setFailure(null);
     setReloads((n) => n + 1);
   };
   return { loaded, fromLoaded, history, reloadHistory };

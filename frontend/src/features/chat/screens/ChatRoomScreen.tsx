@@ -19,32 +19,35 @@ import {
 } from "~/ui";
 import {
   conversationGrantsRevision,
-  chatDraftKey,
-  consumePendingDraft,
-  consumeRequestedSession,
-  entryIntentRevision,
-  entrySessionId,
+  closeThread,
   fetchOwnCallsign,
-  mainChat,
+  newThread,
+  openThread,
   refreshSessions,
   subagentShortName,
   titleReveals,
-  useChatSessions,
 } from "../data";
+import { mainChat } from "../mainChat";
+import {
+  provideComposer,
+  returnDraft,
+  takeReturnedFiles,
+} from "../returnedDrafts";
+import { ThreadGate } from "../components/ThreadGate";
+import { isApiError } from "~/lib/api";
 import { DEFAULT_EFFORT } from "~/lib/effort";
 import {
   effectiveEndpoint,
   effectiveUsesEffort,
   selectedModelLabel,
   sendBlockedReason,
-  setSelectedModel,
 } from "~/lib/stores/models";
 import {
   setStagedProjectId,
   stagedProjectId,
 } from "~/lib/stores/stagedProject";
 import { createComposerAttachments } from "~/features/uploads/data";
-import { setStagedPrivate, stagedPrivate } from "~/features/private";
+import { stagedPrivate } from "~/features/private";
 import { projectsListing } from "~/lib/stores/projects";
 import { createSettled } from "~/lib/settled";
 import { directoryLabel } from "../addDirectory";
@@ -87,7 +90,7 @@ import { createRenameConversation } from "../components/RenameConversationModal"
 import { createComposerCommands } from "../commands/useComposerCommands";
 import { createComposerFileRefs } from "../files/useFileRefs";
 import { InboxDock } from "../components/InboxDock";
-import { createComposerRecall } from "../composerRecall";
+import { createReturningRecall } from "../returningRecall";
 import {
   PERMISSION_LEVELS,
   nextPermissionLevel,
@@ -100,23 +103,29 @@ import { NewThreadPlate } from "../components/NewThreadPlate";
  *  stays full width so the scrollbar sits at the pane's edge. */
 const MEASURE = "mx-auto w-full max-w-4xl";
 
-/** Chat room: a live streaming conversation. On entry it resumes the last conversation
- *  only while it's warm (recency-gated), otherwise it opens a fresh composer; the
- *  overview launchpad can also hand it a thread to open or a message to start. */
+/** The thread the URL names, or why it can't be shown. */
 export function ChatRoomScreen(): JSX.Element {
-  const sessions = useChatSessions();
-  // Stream, selected conversation (null = new, unsaved) and history live in a
-  // module-level controller so navigating away mid-turn doesn't tear down the run.
+  return (
+    <ThreadGate>
+      <ChatRoom />
+    </ThreadGate>
+  );
+}
+
+function ChatRoom(): JSX.Element {
   const {
     currentId,
-    openId,
-    setCurrentId,
+    visit,
+    draftKey,
+    holdSeat,
+    createdIn,
+    summary: currentSummary,
+    title,
+    privateId,
     history,
     reloadHistory,
     stream,
     browserOpenedSeq,
-    warmResolved,
-    markWarmResolved,
     permission,
     setPermission,
     permissionPending,
@@ -127,12 +136,9 @@ export function ChatRoomScreen(): JSX.Element {
   } = mainChat();
 
   /** The project a staged thread would be scoped to; undefined once saved. Shared by the
-   *  header subtitle and the composer picker.
-   *
-   *  Staged means no backend id anywhere (`openId`, not `currentId`): the seat stays
-   *  empty through a new thread's first turn, so `currentId` would still read as staged. */
+   *  header subtitle and the composer picker. */
   const stagedProject = createMemo(() => {
-    if (openId() !== null) return undefined;
+    if (currentId() !== null) return undefined;
     const id = stagedProjectId();
     return id
       ? projectsListing()?.projects.find((p) => p.id === id)
@@ -149,66 +155,18 @@ export function ChatRoomScreen(): JSX.Element {
       stream.messages.findLast((m) => m.role === "user")?.id ?? null,
   });
 
-  // `openId`, not `currentId`: during a new thread's first turn the seat is not yet on the
-  // backend's id, so the auto-generated name could not resolve until the stream ended.
-  const currentSummary = createMemo(() => {
-    const id = openId();
-    return id ? sessions()?.find((s) => s.id === id) : undefined;
-  });
-  const headerTitle = () => currentSummary()?.title ?? "New conversation";
+  const headerTitle = () => title() ?? "Thread";
 
   /** Which thread the recap was dismissed for; view state only, keyed by thread so one
    *  dismissal doesn't hide the next thread's recap. */
   const [recapDismissed, setRecapDismissed] = createSignal<string | null>(null);
   const recapSummary = createMemo(() =>
-    recapDismissed() === openId() ? undefined : currentSummary(),
+    recapDismissed() === currentId() ? undefined : currentSummary(),
   );
   const headerReveal = () => {
-    const id = openId();
+    const id = currentId();
     return id ? titleReveals[id] : undefined;
   };
-
-  // Resolve the entry intent: new-from-overview › open-specific › recency.
-  createEffect(
-    () => ({
-      list: sessions(),
-      warm: warmResolved(),
-      intent: entryIntentRevision(),
-      current: currentId(),
-    }),
-    ({ list, warm, current }) => {
-      // Launchpad intents apply on every entry, even after the one-time warm resume below.
-      const draft = consumePendingDraft();
-      if (draft) {
-        // An empty draft (discovery unresolved on the overview) must not clobber the sticky selection.
-        if (draft.model) void setSelectedModel(draft.model);
-        // Applied before the thread is created so the first turn runs at this level.
-        if (draft.permissionLevel) setPermission(draft.permissionLevel);
-        setCurrentId(null);
-        queueMicrotask(
-          () =>
-            void stream.send(draft.text, draft.attachmentIds, {
-              // Without it the literal `/reviewer …` would be sent with nothing marking the token as a command.
-              command: draft.command ?? null,
-            }),
-        );
-        markWarmResolved();
-        return;
-      }
-      const requested = consumeRequestedSession();
-      if (requested) {
-        setCurrentId(requested);
-        markWarmResolved();
-        return;
-      }
-      // Once per session: room state persists across navigation, so a remount must not
-      // move the operator off the thread (or fresh composer) they left open.
-      if (warm) return;
-      if (!list) return;
-      if (current === null) setCurrentId(entrySessionId(list));
-      markWarmResolved();
-    },
-  );
 
   /** The staged project as the header names it; none for a saved thread (its branch chip covers that). */
   const workspaceHint = (): string | undefined => {
@@ -216,18 +174,21 @@ export function ChatRoomScreen(): JSX.Element {
     return project ? directoryLabel(project) : undefined;
   };
 
-  /** Unconditional: used when the shown thread is gone, so it can never decline. */
-  const clearThread = () => setCurrentId(null);
-
-  /** A fresh composer on request; it keeps the current thread's project and privacy. From
-   *  an already staged composer it changes nothing. */
-  const startNew = () => {
-    if (openId() !== null) {
-      setStagedProjectId(currentSummary()?.projectId);
-      setStagedPrivate(currentSummary()?.private ?? false);
-    }
-    clearThread();
+  /** Whether the open thread, or the one staged, is filed in the Private area. */
+  const isPrivate = (): boolean => {
+    const id = currentId();
+    if (id === null) return stagedPrivate();
+    return currentSummary()?.private ?? privateId() === id;
   };
+
+  /** A new thread on request; it keeps the current one's project and privacy. From an
+   *  already staged composer it changes nothing. */
+  const startNew = () =>
+    newThread({
+      projectId:
+        currentId() === null ? stagedProjectId() : currentSummary()?.projectId,
+      private: isPrivate(),
+    });
 
   const allowHost = async (host: string): Promise<void> => {
     const id = currentId();
@@ -251,24 +212,35 @@ export function ChatRoomScreen(): JSX.Element {
       if (id === null) return;
       try {
         const stopped = await stopThreadAgents(id);
-        if (stopped.length > 0) toast.success("Agents stopped");
-        else toast.info("No agents were running");
+        toast.info(
+          stopped.length > 0
+            ? "Sub-agents stopped"
+            : "No sub-agents were running",
+        );
       } catch (err) {
         // A 409 means a run of the thread's own started meanwhile; its cancel is the stop.
         toast.error(
-          (err as { detail?: string })?.detail ?? "Unable to stop the agents.",
+          isApiError(err)
+            ? `Couldn't stop the sub-agents. ${err.detail}`
+            : "Couldn't stop the sub-agents.",
         );
       } finally {
         subagents.refetch();
       }
       return;
     }
+    const from = draftKey();
+    const onThread = holdSeat();
     await stream.cancel();
-    if (!correction) return void toast.success("Run cancelled");
-    toast.success("Run cancelled — sending your correction");
+    if (!correction) return void toast.info("Stopped");
+    // The composer cleared the correction on Stop, so one that can't go is put back.
+    if (!onThread()) {
+      returnDraft(from, correction);
+      return void toast.info("Stopped");
+    }
+    toast.info("Stopped. Sending your correction");
     // No attachment ids: attaching is unavailable while a run streams.
-    // The composer cleared the correction on STOP, so a refusal restores it via the prefill.
-    if (!(await sendTurn(correction, []))) stream.stashDraft(correction);
+    if (!(await sendTurn(correction, []))) returnDraft(draftKey(), correction);
   };
 
   onSettled(() => {
@@ -286,12 +258,11 @@ export function ChatRoomScreen(): JSX.Element {
     branch.refetch();
   };
 
-  // `openId`, since a new thread's agents work and ask during its first turn too.
   const launches = createMemo(() =>
     launchCount(stream.messages.at(-1)?.blocks),
   );
   const subagents = createSubagentsState(
-    openId,
+    currentId,
     () => `${stream.sending()}:${launches()}`,
   );
 
@@ -313,7 +284,7 @@ export function ChatRoomScreen(): JSX.Element {
   const speaker = (): string =>
     (currentSummary()?.parentId ? ownCallsign() : undefined) ??
     agentDisplayName(threadAgentName(currentSummary()?.agentName));
-  const viewport = useChatViewport(openId, {
+  const viewport = useChatViewport(currentId, {
     ...stream,
     speaker,
     browser,
@@ -325,7 +296,7 @@ export function ChatRoomScreen(): JSX.Element {
   });
 
   watchWokenRuns({
-    currentId: openId,
+    currentId,
     latestRunId: subagents.latestRunId,
     liveRunId: stream.liveRunId,
     idle: () => !stream.sending() && history() === "ready",
@@ -363,23 +334,51 @@ export function ChatRoomScreen(): JSX.Element {
     startNew,
   });
 
-  // The controller moves a new thread's draft across when it adopts its id, using this same key.
-  const composerKey = () => chatDraftKey(currentId());
-
-  // Attachments are transient: switching threads discards them. Not when the seat only
-  // moves from null to the id the stream was already bound to (same thread, now named);
-  // clearing then would drop files attached during the first turn.
-  const attachments = createComposerAttachments(() =>
-    openId() === null ? stagedPrivate() : (currentSummary()?.private ?? false),
-  );
+  // Attachments are transient: switching threads discards them, except those a refused
+  // message brought back. A new thread taking its backend id is the same thread, and keeps
+  // files attached during its first turn.
+  const attachments = createComposerAttachments(isPrivate);
   createEffect(
-    () => ({ id: currentId(), bound: stream.conversationId() }),
-    ({ id, bound }, prev) => {
-      if (prev && id === prev.id) return;
-      if (isNamedInPlace(id, prev?.id, bound)) return;
+    () => ({
+      id: currentId(),
+      visit: visit().visit,
+      bound: stream.conversationId(),
+      key: draftKey(),
+    }),
+    (now, prev) => {
+      const same =
+        prev && now.id === prev.id && (now.id || now.visit === prev.visit);
+      if (same || isNamedInPlace(now.id, prev?.id, now.bound)) return;
       attachments.clear();
+      const files = takeReturnedFiles(now.key);
+      if (files.length) attachments.restore(files);
     },
   );
+
+  /** Text on its way into the composer: a command picked on the empty thread's plate, or a
+   *  refused message coming back. */
+  const [prefill, setPrefill] = createSignal<string | null>(null);
+  // A parked run has taken the composer's place, so a draft is saved for its return.
+  const composerUp = createMemo(() => !stream.park());
+  let mounted = true;
+  const release = provideComposer({
+    key: () => (composerUp() ? draftKey() : null),
+    receive: (text, files) => {
+      setPrefill((now) => (now ? `${now}\n${text}` : text));
+      if (files.length)
+        attachments.restore([...attachments.snapshot(), ...files]);
+    },
+  });
+  onCleanup(() => {
+    mounted = false;
+    release();
+  });
+  // Text the stream hands back is always the open thread's.
+  createEffect(stream.undeliveredDraft, (text) => {
+    if (text === null) return;
+    stream.clearUndeliveredDraft();
+    onFlush(() => returnDraft(draftKey(), text));
+  });
 
   const rename = createRenameConversation({
     conversationId: currentId,
@@ -394,8 +393,8 @@ export function ChatRoomScreen(): JSX.Element {
     removeMessage: stream.removeMessage,
     browser,
     showBrowser: () => viewport.showSurface("browser"),
-    onDeleted: clearThread,
-    onForked: setCurrentId,
+    onDeleted: closeThread,
+    onForked: openThread,
   });
   const titleWorking = () => stream.titlePending() || actions.retitling();
 
@@ -410,12 +409,13 @@ export function ChatRoomScreen(): JSX.Element {
 
   // Derived once for both menus: the `@` files and `/` commands must come from the same
   // checkout. A memo, or each refresh of the thread list would read the commands again.
-  const composerProjectId = createMemo<string | null>(
-    () =>
-      currentSummary()?.projectId ??
-      (currentId() === null ? stagedProjectId() : null) ??
-      null,
-  );
+  // A thread just created has no row yet, only the project it was sent with.
+  const composerProjectId = createMemo<string | null>(() => {
+    const summary = currentSummary();
+    if (summary) return summary.projectId ?? null;
+    if (currentId() === null) return stagedProjectId() ?? null;
+    return (history() === "idle" ? createdIn() : undefined) ?? null;
+  });
 
   // Every `/` action reuses a relay this room already owns. `fork` takes the newest turn.
   const agents = useAgentsSettled(() => composerProjectId() ?? undefined).value;
@@ -429,7 +429,7 @@ export function ChatRoomScreen(): JSX.Element {
       if (last) void actions.fork(last.id);
     },
     retitle: () => void actions.retitle(),
-    newThread: clearThread,
+    newThread: startNew,
     setPermissionLevel: (level) => {
       const parsed = parsePermissionLevel(level);
       if (parsed) setPermission(parsed);
@@ -462,35 +462,42 @@ export function ChatRoomScreen(): JSX.Element {
 
   /** Sends after both staged sets are checked against the typed text. An action sends
    *  nothing to the model (a fully typed command counts too; `consume` reads it off the
-   *  text). Resolves `false` when the backend refused the turn so the Composer restores
-   *  the text and attachments; an action resolves `true`. */
-  const sendTurn = (
+   *  text). Resolves `false` when the backend refused the turn and the composer it came
+   *  from is still up to restore the text and attachments; otherwise they are returned to
+   *  that thread's draft here. An action resolves `true`. */
+  const sendTurn = async (
     text: string,
     attachmentIds: string[],
   ): Promise<boolean> => {
     const intent = commands.consume(text);
     const refs = fileRefs.consume(text);
-    if (intent.kind === "acted") return Promise.resolve(true);
-    return stream.send(text, attachmentIds, {
+    if (intent.kind === "acted") return true;
+    const from = draftKey();
+    // Read before the first await: the Composer clears its files once this returns.
+    const files = attachmentIds.length ? attachments.snapshot() : [];
+    const sent = await stream.send(text, attachmentIds, {
       command: intent.command,
       fileRefs: refs,
     });
+    if (sent || (mounted && composerUp() && draftKey() === from)) return sent;
+    returnDraft(from, text, files);
+    return true;
   };
 
   // ArrowUp in the empty composer edits the newest queued message; same hold protocol as
   // the bubble and the dock (see `composerRecall.ts`).
-  const recall = createComposerRecall({
+  const recall = createReturningRecall({
+    draftKey,
     items: () => stream.inbox().items,
     editQueued: (id, text) => void stream.editQueued(id, text),
     holdQueued: (id, held) => void stream.holdQueued(id, held),
-    stash: stream.stashDraft,
   });
   // Leaving the thread releases the hold, or its run would stall on a message nobody edits.
-  // The cancel runs after the flush: it reads the edit and the inbox as they are then.
+  // It runs after the flush: it reads the edit and the inbox as they are then.
   createEffect(
     () => currentId(),
     () => {
-      onFlush(recall.cancel);
+      onFlush(recall.leave);
     },
     { defer: true },
   );
@@ -499,7 +506,7 @@ export function ChatRoomScreen(): JSX.Element {
   createEffect(
     () => Boolean(stream.park()),
     (parked) => {
-      if (parked) onFlush(recall.cancel);
+      if (parked) onFlush(recall.leave);
     },
   );
 
@@ -544,9 +551,6 @@ export function ChatRoomScreen(): JSX.Element {
     liveRunId: stream.liveRunId,
     grantsRevalidate: conversationGrantsRevision,
   });
-
-  /** A command picked on the empty thread's plate, on its way into the composer. */
-  const [commandPrefill, setCommandPrefill] = createSignal<string | null>(null);
 
   /** No-op while pending: the level in hand is a placeholder to step from. */
   const cyclePermission = () => {
@@ -603,7 +607,7 @@ export function ChatRoomScreen(): JSX.Element {
                   }
                   private={stagedPrivate()}
                   commands={commands.all()}
-                  onCommand={(name) => setCommandPrefill(`/${name} `)}
+                  onCommand={(name) => setPrefill(`/${name} `)}
                 />
               }
             />
@@ -638,7 +642,7 @@ export function ChatRoomScreen(): JSX.Element {
                   <ThreadRecap
                     summary={recapSummary}
                     streaming={stream.sending}
-                    onDismiss={() => setRecapDismissed(openId())}
+                    onDismiss={() => setRecapDismissed(currentId())}
                   />
                 </div>
               </div>
@@ -695,16 +699,13 @@ export function ChatRoomScreen(): JSX.Element {
                   onStop={(correction) => void stopRun(correction)}
                   onSend={sendTurn}
                   menu={composerMenu}
-                  recall={recall}
+                  recall={recall.api}
                   // The backend's context-window refusal, surfaced before the send.
                   sendBlocked={sendBlockedReason()}
                   attachments={attachments}
-                  storageKey={composerKey()}
-                  prefill={stream.undeliveredDraft() ?? commandPrefill()}
-                  onPrefillConsumed={() => {
-                    stream.clearUndeliveredDraft();
-                    setCommandPrefill(null);
-                  }}
+                  storageKey={draftKey()}
+                  prefill={prefill()}
+                  onPrefillConsumed={() => setPrefill(null)}
                   onShiftTab={cyclePermission}
                   headerStart={
                     <ComposerHeaderStatus
@@ -772,7 +773,7 @@ export function ChatRoomScreen(): JSX.Element {
                       {/* The project is chosen while staged and only named once saved,
                           since re-pointing would strand the thread's worktree. */}
                       <Show
-                        when={openId() === null}
+                        when={currentId() === null}
                         fallback={
                           <Show when={savedProjectLabel()}>
                             {(label) => <StatusCell>{label()}</StatusCell>}

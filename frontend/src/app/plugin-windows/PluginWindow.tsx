@@ -1,4 +1,3 @@
-import { useNavigate } from "@solidjs/router";
 import {
   createMemo,
   createSignal,
@@ -12,9 +11,9 @@ import {
 import type { JSX } from "@solidjs/web";
 import { createSettled } from "~/lib/settled";
 import { SandboxedFrame } from "~/features/chat/components/SandboxedFrame";
-import { chatDraftKey } from "~/features/chat/data";
+import { newThread, openThread, openThreadId } from "~/features/chat/data";
 import { openWindowSession } from "~/features/plugins/windows";
-import { Button, Icon, LoadingText, Text, cx, saveDraft } from "~/ui";
+import { Button, Icon, LoadingText, Text, cx } from "~/ui";
 import { connectBridge } from "./bridge/broker";
 import {
   windowActions,
@@ -63,7 +62,6 @@ export function PluginWindow(props: {
   top: boolean;
   onSettled: () => void;
 }): JSX.Element {
-  const navigate = useNavigate();
   const [reloadKey, setReloadKey] = createSignal(0);
   // Keyed by window and reload count: moving or resizing the window must not open a
   // new session, which would reload its page.
@@ -118,8 +116,11 @@ export function PluginWindow(props: {
       permissions: current.permissions,
       close,
       openChat: (prompt) => {
-        if (prompt) saveDraft(chatDraftKey(null), prompt);
-        navigate("/chat");
+        const open = openThreadId();
+        if (prompt)
+          newThread({ message: { text: prompt, model: null, unsent: true } });
+        else if (open !== null) openThread(open);
+        else newThread();
       },
       reopen: reload,
     });

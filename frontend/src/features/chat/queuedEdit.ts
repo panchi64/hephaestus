@@ -1,20 +1,11 @@
 /**
- * Editing a message that is still queued on a live run — the rule, without the markup.
+ * Editing a message that is still queued on a live run, shared by the queued bubble, the
+ * dock's row and the composer's recall. State only; two rules:
  *
- * Three surfaces edit the same thing: the queued bubble at the foot of the thread, the
- * row the dock lists, and the composer's recall. They look nothing alike, so they are not
- * one component with a variant. What they must not differ on is the *protocol*, which is
- * two rules and easy to half-implement:
- *
- *   1. **Take the hold before the first keystroke.** The race is with the inbox's next
- *      delivery, not with the operator's typing: by the time they have written anything
- *      the message may already have been injected and the edit lost.
- *   2. **Release it on every way out** — saved, cancelled, or the surface unmounted under
- *      them. The hold stops delivery, so a forgotten one stalls the queue with nothing on
- *      screen to explain the stall.
- *
- * It is state only: no fetch, no timer, no DOM. What `onEdit`/`onHold` actually do is the
- * consuming layer's business.
+ *   1. Take the hold before the first keystroke. The race is with the inbox's next
+ *      delivery, which can inject the message before anything is typed.
+ *   2. Release it on every way out: saved, cancelled or unmounted. A forgotten hold stalls
+ *      the queue with nothing on screen to explain it.
  */
 
 import { createSignal, onCleanup, type Accessor } from "solid-js";
@@ -48,13 +39,21 @@ export interface QueuedEdit {
 export function createQueuedEdit(deps: QueuedEditDeps): QueuedEdit {
   const [editing, setEditing] = createSignal(false);
   const [draft, setDraft] = createSignal("");
+  // A plain copy, since a save can come in the same tick as the keystroke before it.
+  let written = "";
+  let holding = false;
 
   const write = (text: string): void => {
+    written = text;
     setDraft(text);
   };
 
+  // Owed for every hold taken, even once the message has left this client's inbox: that is
+  // also what a switch of thread looks like, and there the backend still holds it.
   const release = (): void => {
-    if (deps.messageId() && deps.queued()) deps.onHold?.(false);
+    if (!holding) return;
+    holding = false;
+    deps.onHold?.(false);
   };
 
   const close = (): void => {
@@ -65,19 +64,19 @@ export function createQueuedEdit(deps: QueuedEditDeps): QueuedEdit {
   const start = (): void => {
     write(deps.initial());
     setEditing(true);
-    if (deps.queued()) deps.onHold?.(true);
+    if (!deps.messageId() || !deps.queued()) return;
+    holding = true;
+    deps.onHold?.(true);
   };
 
   const save = (): void => {
-    const text = draft().trim();
+    const text = written.trim();
     if (text) deps.onSave(text);
     close();
   };
 
   // Disposal may not write the editor's own signals, and nothing reads them after it.
-  onCleanup(() => {
-    if (editing()) release();
-  });
+  onCleanup(release);
 
   return { editing, draft, write, start, cancel: close, save };
 }

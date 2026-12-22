@@ -1,6 +1,5 @@
 import { createEffect, createMemo, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { useNavigate } from "@solidjs/router";
 import { Composer, toast } from "~/ui";
 import {
   overviewBand,
@@ -18,14 +17,7 @@ import { dayPartOf, pickGreeting } from "../greetings";
 import { HomePlate } from "../components/HomePlate";
 import { ActivityLedger } from "../components/ActivityLedger";
 import { SystemFooter } from "../components/SystemFooter";
-// The overview is a launchpad INTO chat, so it reads the chat feature's data seam
-// directly (one source of truth for threads and entry intents). The model selection is
-// global app state; the picker is the shared `ModelPicker`.
-import {
-  openConversation,
-  startConversation,
-  useChatSessions,
-} from "~/features/chat/data";
+import { newThread, openThread, useChatSessions } from "~/features/chat/data";
 import {
   effectiveContextWindow,
   sendBlockedReason,
@@ -57,7 +49,6 @@ const DATE_FORMAT = new Intl.DateTimeFormat("en-GB", {
 
 /** The launchpad. */
 export function DashboardScreen(): JSX.Element {
-  const navigate = useNavigate();
   const overview = useOverview();
   const settledOverview = createSettled(overview);
   const settledRuns = createSettled(useActiveRuns());
@@ -150,15 +141,17 @@ export function DashboardScreen(): JSX.Element {
     // `/level auto` on its own is not a message: the level is staged and there is
     // nothing to open a thread with. Clearing the composer is the feedback.
     if (intent.kind === "acted") return;
-    startConversation(text, effectiveSelection(), attachmentIds, {
-      command: intent.command,
-      permissionLevel: pendingLevel(),
+    newThread({
+      projectId: stagedProjectId(),
+      message: {
+        text,
+        model: effectiveSelection(),
+        attachmentIds,
+        attachments: attachments.snapshot(),
+        command: intent.command,
+        permissionLevel: pendingLevel(),
+      },
     });
-    navigate("/chat");
-  };
-  const openThread = (id: string) => {
-    openConversation(id);
-    navigate("/chat");
   };
 
   return (

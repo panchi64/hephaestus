@@ -43,7 +43,11 @@ import {
   type ClearResultDTO,
   type DataKind,
 } from "./clearData";
-import { mainChat, refreshSessions } from "~/features/chat/data";
+import {
+  closeThread,
+  openThreadId,
+  refreshSessions,
+} from "~/features/chat/data";
 import { refreshUploads } from "~/features/uploads/data";
 
 // The endpoint catalog, the provider presets, and the role bindings (reads AND
@@ -491,8 +495,8 @@ export async function clearData(kind: DataKind): Promise<ClearResult> {
       await api.post<ClearResultDTO>(`/data/clear/${kind}`),
     );
     if (kind === "chats") {
-      const chat = mainChat();
-      if (openThreadCleared(chat.currentId(), result)) chat.setCurrentId(null);
+      const open = openThreadId();
+      if (open !== null && openThreadCleared(open, result)) closeThread(open);
     }
     return result;
   } finally {

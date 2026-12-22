@@ -21,6 +21,7 @@ import type {
   ContentPart,
 } from "../model";
 import { hasLayers as turnHasLayers } from "../blocks";
+import { stopMarker } from "../data/stopMarker";
 import { TURN_LOCK_HINT, useTurnLocked } from "../turnLock";
 import type { ViewItem } from "../viewport/viewItems";
 import { TURN_GAP } from "./BlockRow";
@@ -130,6 +131,23 @@ export function MessageItem(props: MessageItemProps): JSX.Element {
             />
           </Match>
         </Switch>
+        {/* A turn these rows opened, stopped with nothing written, has no other row to mark. */}
+        <Show
+          when={
+            props.message.blocked &&
+            (props.message.role === "subagent" ||
+              props.message.role === "notice")
+          }
+        >
+          <div class="px-2 py-1.5">
+            <BlockedFooter
+              detail={props.message.blockedDetail}
+              onContinue={props.onContinue}
+              onCompactAndRetry={props.onCompactAndRetry}
+              compacting={props.compacting}
+            />
+          </div>
+        </Show>
       </div>
     </div>
   );
@@ -195,11 +213,14 @@ function BlockedFooter(props: {
   compacting?: boolean;
 }): JSX.Element {
   const overflowed = () => props.detail === CONTEXT_OVERFLOW_DETAIL;
+  const marker = () => stopMarker(props.detail);
   return (
     <div class="flex flex-wrap items-center gap-2 text-warn">
-      <Icon name="warning" size={12} />
-      <Text variant="micro" tone="warn">
-        Stopped: {props.detail ?? "a run limit was reached"}
+      <Show when={!marker().byOperator}>
+        <Icon name="warning" size={12} />
+      </Show>
+      <Text variant="micro" tone={marker().byOperator ? "dim" : "warn"}>
+        {marker().text}
       </Text>
       <Show when={overflowed() && props.onCompactAndRetry}>
         {/* Must show pending: a second press skips the fold and resends the oversized request. */}
@@ -400,7 +421,7 @@ function UserTurn(props: {
           <Show when={m().fileRefs?.length}>
             <MessageFileRefs paths={m().fileRefs!} />
           </Show>
-          {/* A bound that tripped before any response stamps the stop on the prompt itself. */}
+          {/* A turn stopped with nothing written carries its marker on the prompt. */}
           <Show when={m().blocked}>
             <BlockedFooter
               detail={m().blockedDetail}

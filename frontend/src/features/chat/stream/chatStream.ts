@@ -56,13 +56,20 @@ import {
 } from "./patch";
 import { createResumeOps } from "./resume";
 import { createSteeringOps } from "./steering";
+import { markStopped } from "./stopped";
 import { deliveryDue } from "../inbox";
 
 export interface ChatStreamOptions {
+  /** Which new thread a null `key()` stands for. A change while the key stays null is a
+   *  switch to another new thread. */
+  visit?: () => unknown;
   /** Fired once when a brand-new conversation receives its backend id. */
   onConversationStarted?: (id: string) => void;
   /** Fired once the backend took a send, as a turn or into the queue. */
   onSendAccepted?: () => void;
+  /** Fired with the text of a queued-message edit that came too late, once the operator has
+   *  left its thread. Unset, the text goes to `undeliveredDraft`. */
+  onEditReturned?: (conversationId: string, text: string) => void;
   /** Fired when a turn finishes, done or errored. */
   onTurnComplete?: () => void;
   /** Per-instance model override instead of the global picker (compare panes). */
@@ -146,6 +153,22 @@ export function createChatStream(
     setBoundConversationId(id);
   };
 
+  let bindings = 0;
+  /** Marks the open thread, returning whether the stream has stayed on it. Not an id check:
+   *  a new thread has no id, and leaving a thread drops its drive even if it is reopened. */
+  const holdThread = (): (() => boolean) => {
+    const at = bindings;
+    return () => bindings === at;
+  };
+  /** The backend accepted work for a thread left meanwhile. Its run is found when the thread
+   *  is reopened, or here if it already has been. */
+  const leftBehind = (id: string): void => {
+    if (!options.ephemeral) refreshSessions();
+    if (activeConversationId !== id) return;
+    void steering.refresh();
+    void catchUp();
+  };
+
   const store: TranscriptStore = { setMessages, setUsage, setSnapshots };
   const reseat = (detail: ConversationDetailDTO) =>
     reseatFromDetail(store, detail);
@@ -167,6 +190,7 @@ export function createChatStream(
     conversationId: () => activeConversationId,
     // Reached at call time: declared below.
     afterRelease: (due) => void followQueued(due),
+    onEditReturned: options.onEditReturned,
   });
 
   const foldEvent = createFolder({
@@ -243,10 +267,12 @@ export function createChatStream(
   // Never re-seeds over a live conversation.
   createThreadBinding({
     key,
+    visit: options.visit,
     initial,
     messages,
     boundTo: () => activeConversationId,
     onBind: (id) => {
+      bindings++;
       // Returning to a still-streaming thread must let the cold-reattach effect fire
       // again for the same run id.
       reattachedRunId = null;
@@ -363,18 +389,24 @@ export function createChatStream(
           ? true
           : undefined,
     };
+    const onThread = holdThread();
     try {
       // A private thread asks for the PIN if the area has locked since it was opened.
       created = await withPrivateAccess(() =>
         api.post<ChatSendDTO>("/chat", body),
       );
     } catch (err) {
-      // A queued send drew nothing, and the live run is not ours to end.
-      if (!live) hideTurn();
+      // A queued send drew nothing, and the live run is not ours to end. Nor is anything on
+      // screen once the operator has moved to another thread.
+      if (!live && onThread()) hideTurn();
       toast.error(
         (err as { detail?: string })?.detail ?? "Unable to reach Talos.",
       );
       return false;
+    }
+    if (!onThread()) {
+      leftBehind(created.conversation_id);
+      return true;
     }
     bindConversation(created.conversation_id);
     options.onSendAccepted?.();
@@ -415,10 +447,10 @@ export function createChatStream(
   /** Manual fallback for a context-overflow block. The thread is rechecked after the fold, or
    *  `continueTurn` could send into a thread the operator moved to. */
   async function compactAndContinue(messageId?: string): Promise<void> {
-    const conversationId = activeConversationId;
-    if (conversationId === null) return;
+    if (activeConversationId === null) return;
+    const onThread = holdThread();
     await branching.compactNow();
-    if (activeConversationId !== conversationId) return;
+    if (!onThread()) return;
     await continueTurn(messageId);
   }
 
@@ -448,34 +480,44 @@ export function createChatStream(
   /** Cancels server-side first, since a run survives a dropped SSE. */
   async function cancel(): Promise<void> {
     const runId = foldState.activeRunId;
+    // `detached` (transport gave up) counts as in-flight too.
+    const stopping = messages.find((x) => x.streaming || x.detached)?.id;
+    let stopped = false;
+    const onThread = holdThread();
     if (runId) {
       try {
         // Stop holds the inbox until the next send or an explicit resume.
         await api.post(`/runs/${runId}/cancel`, { hold_inbox: true });
+        stopped = true;
       } catch (err) {
         // The local abort below still stops the UI.
         toast.error(
-          (err as { detail?: string })?.detail ?? "Unable to cancel the run.",
+          (err as { detail?: string })?.detail ?? "Couldn't stop the reply.",
         );
       }
     }
+    // Everything below ends the turn on screen, which is another thread's by now.
+    if (!onThread()) return;
     foldState.activeRunId = null;
     // `stop`, not `supersede`: the drive must still run its teardown and reconcile.
-    drive.stop();
+    const ended = drive.stop();
     setMessages((m) => {
-      // `detached` (transport gave up) counts as in-flight too.
       const target = m.find((x) => x.streaming || x.detached);
       if (target) {
         target.streaming = false;
         target.queued = false;
         target.detached = false;
       }
+      // Marked now rather than when the thread is re-read, so the marker doesn't pop in.
+      if (stopped && stopping !== undefined) markStopped(m, stopping);
     });
     setSending(false);
     // The drive's teardown also reads the inbox, but a detached drive skips it.
     void steering.refresh();
     // A kept draft would be seeded into the next park under a different question.
     approvals.clearParkDraft();
+    // A caller may send next, and the stopped turn's teardown would end that turn too.
+    await ended;
   }
 
   const branching = createBranchingOps({
@@ -484,6 +526,8 @@ export function createChatStream(
     setUsage,
     setSnapshots,
     conversationId: () => activeConversationId,
+    holdThread,
+    leftBehind,
     sending,
     setSending,
     patchById,

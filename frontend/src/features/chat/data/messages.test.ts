@@ -111,6 +111,17 @@ describe("toMessage decodes a compaction divider", () => {
   });
 });
 
+test.each(["user", "assistant", "subagent", "notice"] as const)(
+  "a stop recorded on the %s row comes across",
+  (role) => {
+    const row: MessageDTO = { id: "m-1", role, content: "", tools: [] };
+    const stopped = toMessage({ ...row, blocked_reason: "cancelled" });
+    expect(stopped.blocked).toBe(true);
+    expect(stopped.blockedDetail).toBe("cancelled");
+    expect(toMessage(row).blocked).toBe(false);
+  },
+);
+
 describe("toMessage replays an assistant turn in emission order", () => {
   const call = (id: string, over: Partial<ToolCallDTO> = {}): ToolCallDTO => ({
     id,

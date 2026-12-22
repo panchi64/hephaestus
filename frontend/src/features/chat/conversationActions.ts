@@ -108,8 +108,8 @@ export interface ConversationActionDeps {
   browser: BrowserState;
   /** Put the browser panel on screen. */
   showBrowser: () => void;
-  /** The open thread is gone; the room stages a new one. */
-  onDeleted: () => void;
+  /** The thread deleted, which the operator may have left while it was. */
+  onDeleted: (conversationId: string) => void;
   /** The fork's id — the room opens it, leaving the source untouched. */
   onForked: (conversationId: string) => void;
 }
@@ -191,7 +191,7 @@ export function createConversationActions(
   async function removeConversation(): Promise<void> {
     const id = deps.conversationId();
     if (!id || deps.sending()) return;
-    if (await deleteConversationFlow(id)) deps.onDeleted();
+    if (await deleteConversationFlow(id)) deps.onDeleted(id);
   }
 
   async function removeMessage(messageId: string): Promise<void> {

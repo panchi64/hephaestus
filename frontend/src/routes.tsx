@@ -14,7 +14,11 @@ export const Router = createRouter({
           path: "/calendar",
           component: lazy(() => import("./routes/(app)/calendar")),
         },
-        { path: "/chat", component: lazy(() => import("./routes/(app)/chat")) },
+        // One entry for every thread, so the room stays mounted between them.
+        {
+          path: "/chat/:threadId?",
+          component: lazy(() => import("./routes/(app)/chat")),
+        },
         {
           path: "/compare",
           component: lazy(() => import("./routes/(app)/compare")),

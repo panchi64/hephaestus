@@ -1,10 +1,9 @@
 import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { useNavigate } from "@solidjs/router";
 import { Button, EmptyState, Tabs, Text } from "~/ui";
 import { useNotifications } from "~/lib/stores/notifications";
 import type { Notification } from "~/lib/stream/notificationEvents";
-import { openConversation } from "~/features/chat/data";
+import { openThread } from "~/features/chat/data";
 import { groupByDay } from "./groupByDay";
 import { NotificationRow } from "./NotificationRow";
 
@@ -15,7 +14,6 @@ const FADE_MS = 180;
 
 export function NotificationPanel(props: { close: () => void }): JSX.Element {
   const notifications = useNotifications();
-  const navigate = useNavigate();
   const [tab, setTab] = createSignal<Tab>("unread");
   // Rows read since the panel opened stay on the Unread tab, so acting on one
   // doesn't move the list under the pointer.
@@ -37,10 +35,7 @@ export function NotificationPanel(props: { close: () => void }): JSX.Element {
     remember([n.id]);
     void notifications.markRead([n.id]);
     props.close();
-    if (n.conversationId) {
-      openConversation(n.conversationId);
-      navigate("/chat");
-    }
+    if (n.conversationId) openThread(n.conversationId);
   };
 
   const toggleRead = (n: Notification) => {

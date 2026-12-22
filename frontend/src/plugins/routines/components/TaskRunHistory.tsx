@@ -1,6 +1,5 @@
 import { createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { useNavigate } from "@solidjs/router";
 import {
   Button,
   ExpandableText,
@@ -13,7 +12,7 @@ import {
   type Status,
 } from "~/ui";
 import { relativeTime, timestamp } from "~/lib/format";
-import { openConversation } from "~/features/chat/data";
+import { openThread } from "~/features/chat/data";
 import { useTaskRuns } from "../data";
 import type { TaskRun, TaskRunOutcome } from "../model";
 
@@ -60,19 +59,12 @@ const RUNS_PAGE = 6;
  *  `useTaskRuns`, mounted only while the routine row is expanded. */
 export function TaskRunHistory(props: { taskId: string }): JSX.Element {
   const runsResource = useTaskRuns(() => props.taskId);
-  const navigate = useNavigate();
   const [limit, setLimit] = createSignal(RUNS_PAGE);
   const [outputRun, setOutputRun] = createSignal<TaskRun | null>(null);
 
   const runs = () => runsResource() ?? [];
   const shown = () => runs().slice(0, limit());
   const hidden = () => Math.max(runs().length - limit(), 0);
-
-  function openRunConversation(run: TaskRun) {
-    if (!run.conversationId) return;
-    openConversation(run.conversationId);
-    navigate("/chat");
-  }
 
   return (
     <Stack gap={2}>
@@ -116,7 +108,7 @@ export function TaskRunHistory(props: { taskId: string }): JSX.Element {
                       leading="chat"
                       onClick={(e) => {
                         e.stopPropagation();
-                        openRunConversation(run);
+                        if (run.conversationId) openThread(run.conversationId);
                       }}
                     >
                       View chat

@@ -57,6 +57,10 @@ export interface BranchingContext extends TranscriptStore {
   messages: ChatMessage[];
   /** A getter, because `send` adopts a new thread's id mid-flight. */
   conversationId: () => string | null;
+  /** Marks the open thread, returning whether the stream has stayed on it. */
+  holdThread: () => () => boolean;
+  /** The backend accepted work for a thread the operator has left since. */
+  leftBehind: (conversationId: string) => void;
   sending: () => boolean;
   setSending: (value: boolean) => void;
   patchById: (id: string, fn: (m: ChatMessage) => void) => void;
@@ -116,15 +120,20 @@ export function createBranchingOps(ctx: BranchingContext) {
   async function postOffering(
     conversationId: string,
     messageId: string,
+    onThread: () => boolean,
     post: (restore?: RestoreFiles) => Promise<ChatCreatedDTO>,
   ): Promise<ChatCreatedDTO | null> {
     offering = true;
+    let claimed = false;
     try {
       const outcome = await sendWithRestore({
         fetchPreview: () => fetchRewindPreview(conversationId, messageId),
         ask: ctx.askRestore,
         send: (restore) => {
-          ctx.setSending(true);
+          if (onThread()) {
+            ctx.setSending(true);
+            claimed = true;
+          }
           return post(restore);
         },
         isMissing: (err) => isApiError(err) && err.status === 404,
@@ -135,7 +144,10 @@ export function createBranchingOps(ctx: BranchingContext) {
             confirmLabel: "Continue without restoring",
           }),
       });
-      return outcome.sent ? outcome.value : null;
+      if (outcome.sent) return outcome.value;
+      // A post refused as stale set `sending` before the operator was asked again.
+      if (claimed && onThread()) ctx.setSending(false);
+      return null;
     } finally {
       offering = false;
     }
@@ -152,17 +164,23 @@ export function createBranchingOps(ctx: BranchingContext) {
     if (i < 0) return;
     const override = ctx.overrideSelection();
     const sel = override ?? effectiveSelection();
+    const onThread = ctx.holdThread();
     try {
-      const created = await postOffering(conversationId, messageId, (restore) =>
-        api.post<ChatCreatedDTO>("/chat/regenerate", {
-          conversation_id: conversationId,
-          message_id: messageId,
-          endpoint_id: override?.endpointId,
-          model: override?.model,
-          restore_files: restore,
-        }),
+      const created = await postOffering(
+        conversationId,
+        messageId,
+        onThread,
+        (restore) =>
+          api.post<ChatCreatedDTO>("/chat/regenerate", {
+            conversation_id: conversationId,
+            message_id: messageId,
+            endpoint_id: override?.endpointId,
+            model: override?.model,
+            restore_files: restore,
+          }),
       );
       if (!created) return;
+      if (!onThread()) return ctx.leftBehind(conversationId);
       const reset: ChatMessage = {
         id: messageId,
         role: "assistant",
@@ -178,9 +196,9 @@ export function createBranchingOps(ctx: BranchingContext) {
       );
       await ctx.driveRun(created.run_id, messageId);
     } catch (err) {
-      if (surfaceBusy(err)) return;
+      if (onThread() && surfaceBusy(err)) return;
       toastError(err, "Unable to regenerate the answer.");
-      ctx.setSending(false);
+      if (onThread()) ctx.setSending(false);
     }
   }
 
@@ -203,19 +221,28 @@ export function createBranchingOps(ctx: BranchingContext) {
     const override = selection ?? ctx.overrideSelection();
     const sel = override ?? effectiveSelection();
     const prompt = newText.trim();
+    const onThread = ctx.holdThread();
     try {
-      const created = await postOffering(conversationId, messageId, (restore) =>
-        api.post<ChatCreatedDTO>("/chat/edit", {
-          conversation_id: conversationId,
-          message_id: messageId,
-          prompt,
-          endpoint_id: override?.endpointId,
-          model: override?.model,
-          attachment_ids: ids,
-          restore_files: restore,
-        }),
+      const created = await postOffering(
+        conversationId,
+        messageId,
+        onThread,
+        (restore) =>
+          api.post<ChatCreatedDTO>("/chat/edit", {
+            conversation_id: conversationId,
+            message_id: messageId,
+            prompt,
+            endpoint_id: override?.endpointId,
+            model: override?.model,
+            attachment_ids: ids,
+            restore_files: restore,
+          }),
       );
       if (!created) return false;
+      if (!onThread()) {
+        ctx.leftBehind(conversationId);
+        return true;
+      }
       const editedUser: ChatMessage = {
         ...ctx.messages[j],
         content: prompt,
@@ -242,9 +269,9 @@ export function createBranchingOps(ctx: BranchingContext) {
       await ctx.driveRun(created.run_id, assistantId);
       return true;
     } catch (err) {
-      if (surfaceBusy(err)) return false;
+      if (onThread() && surfaceBusy(err)) return false;
       toastError(err, "Unable to submit the edit.");
-      ctx.setSending(false);
+      if (onThread()) ctx.setSending(false);
       return false;
     }
   }
@@ -297,6 +324,7 @@ export function createBranchingOps(ctx: BranchingContext) {
     // The claim is taken before the first await. Failure is reported inside the task so
     // `run` resolves; callers treat a fold as fire-and-forget.
     await compacting.run(conversationId, async () => {
+      const onThread = ctx.holdThread();
       try {
         // A send during the fold queues instead of starting a turn.
         ctx.setSending(true);
@@ -304,10 +332,11 @@ export function createBranchingOps(ctx: BranchingContext) {
           `/conversations/${conversationId}/compact`,
           focus ? { focus } : {},
         );
+        if (!onThread()) return ctx.leftBehind(conversationId);
         // No anchor message: the compaction frames seat their own turn.
         await ctx.driveRun(started.run_id, "");
       } catch (err) {
-        ctx.setSending(false);
+        if (onThread()) ctx.setSending(false);
         toastError(err, "Unable to compact this conversation.");
       }
     });

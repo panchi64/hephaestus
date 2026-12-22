@@ -2,10 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { createRoot, createSignal, flush, OBSERVE } from "solid-js";
 import type { RunEvent } from "~/lib/stream";
 import { emptyInbox, type InboxState } from "../inbox";
+import { toMessage } from "../data/messages";
+import { OPERATOR_STOP_DETAIL } from "../data/stopMarker";
 import type { ChatMessage } from "../model";
 import { createThreadBinding } from "./binding";
 import { createFolder, type FoldState } from "./fold";
 import { adoptLiveIdentity } from "./reseatIdentity";
+import { markStopped } from "./stopped";
 import {
   createPatchById,
   createTranscript,
@@ -142,6 +145,54 @@ describe.skipIf(!OBSERVE)(
         expect(h.messages[1].id).toBe("m-42");
         expect(h.messages[1].streaming).toBeUndefined();
         expect(textOf(h.messages[1])).toBe("done");
+      });
+    });
+
+    test("a stopped answer keeps its text and marker as the thread is re-read", () => {
+      owned(() => {
+        const h = harness();
+        h.fold("a-live-1", delta("half an ans"));
+        const live = h.messages[1];
+        const block = live.blocks?.[0];
+        h.fold("a-live-1", {
+          type: "tool.preparing",
+          seq: ++seq,
+          ts: "",
+          tool_call_id: "cut",
+          name: "web_search",
+          args_chars: 4,
+        });
+        expect(live.blocks).toHaveLength(2);
+        h.setMessages((m) => {
+          markStopped(m, "a-live-1");
+        });
+        expect(live.blocks).toHaveLength(1);
+        expect(textOf(live)).toBe("half an ans");
+        expect(live.blockedDetail).toBe(OPERATOR_STOP_DETAIL);
+
+        const next = [
+          toMessage({ id: "u1", role: "user", content: "go on", tools: [] }),
+          toMessage({
+            id: "m-42",
+            role: "assistant",
+            content: "half an ans",
+            tools: [],
+            segments: [{ kind: "text", text: "half an ans" }],
+            blocked_reason: OPERATOR_STOP_DETAIL,
+          }),
+        ];
+        const renames = adoptLiveIdentity(h.messages, next);
+        h.setMessages((m) => {
+          for (const [i, id] of renames) m[i].id = id;
+        });
+        h.setMessages(reconcileTranscript(next));
+
+        // The same row and block, so nothing on screen is remounted.
+        expect(h.messages[1]).toBe(live);
+        expect(h.messages[1].blocks?.[0]).toBe(block);
+        expect(textOf(h.messages[1])).toBe("half an ans");
+        expect(h.messages[1].blocked).toBe(true);
+        expect(h.messages[1].blockedDetail).toBe(OPERATOR_STOP_DETAIL);
       });
     });
 

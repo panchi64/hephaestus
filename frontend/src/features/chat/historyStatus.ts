@@ -1,31 +1,32 @@
-/**
- * Where the open thread's history is: not asked for, on its way, failed, or here.
- *
- * The transcript used to have two states — messages, or "Start a conversation" — and a
- * thread whose history was still loading, or had failed to load, looked exactly like a
- * thread with nothing in it. Opening one showed the empty state for the length of every
- * read, and a read that failed showed it for good: no error, nothing to retry, and
- * re-clicking the row did nothing because the selection had not changed.
- *
- * Pure, so the rule is written down once and the room only reads the answer.
- */
+/** Where the open thread's history is. Kept apart from "no messages", or a thread still
+ *  loading, or one that failed to, looks like a thread with nothing in it. */
 
-/** `idle` is a thread with no history to read — a new one, or the one a first turn is
- *  still creating. `loading` and `error` are about the read; `ready` is the thread. */
-export type HistoryStatus = "idle" | "loading" | "error" | "ready";
+import { isApiError } from "~/lib/api";
+import { isPrivateLocked } from "~/features/private/api";
+
+/** Why a read failed: `missing` is an id the backend doesn't know, `locked` a private
+ *  thread refused while its area is shut, `error` anything a retry might clear. */
+export type HistoryFailure = "missing" | "locked" | "error";
+
+/** `idle` is a thread with no history to read: a new one, or the one a first turn is
+ *  still creating. */
+export type HistoryStatus = "idle" | "loading" | "ready" | HistoryFailure;
+
+export function historyFailure(err: unknown): HistoryFailure {
+  if (isPrivateLocked(err)) return "locked";
+  return isApiError(err) && err.status === 404 ? "missing" : "error";
+}
 
 export function historyStatus(input: {
-  /** The thread the room is seated on. */
+  /** The thread being read. */
   id: string | null;
-  /** The latest read failed. */
-  failed: boolean;
-  /** Whether the value held is *this* thread's. The read keeps the last thread's value
-   *  while the next fetch is in flight, so having a value says nothing about whose
-   *  history it is. */
+  /** Why the latest read of it failed, or null. */
+  failure: HistoryFailure | null;
+  /** Whether the value held is this thread's: the read keeps the last thread's value
+   *  while the next is in flight. */
   holdsThisThread: boolean;
 }): HistoryStatus {
   if (input.id === null) return "idle";
-  if (input.failed) return "error";
-  if (input.holdsThisThread) return "ready";
-  return "loading";
+  if (input.failure !== null) return input.failure;
+  return input.holdsThisThread ? "ready" : "loading";
 }

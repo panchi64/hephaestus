@@ -28,12 +28,15 @@ const dto = (ids: string[], waiting = false): InboxDTO => ({
 function harness(initial: string | null = "A") {
   let conversationId: string | null = initial;
   const released: boolean[] = [];
+  const returned: [string, string][] = [];
   const ops = createSteeringOps({
     conversationId: () => conversationId,
     afterRelease: (due) => released.push(due),
+    onEditReturned: (id, text) => returned.push([id, text]),
   });
   return {
     ops,
+    returned,
     released,
     switchTo: (id: string | null) => {
       conversationId = id;
@@ -152,6 +155,24 @@ describe("acting on a queued message", () => {
     spy(spyOn(api, "get")).mockResolvedValue(dto([]));
     await h.ops.edit("a", "my rewrite");
     expect(h.ops.undeliveredDraft()).toBe("my rewrite");
+    expect(h.returned).toEqual([]);
+  });
+
+  test("one refused after a switch goes back to the thread it was made in", async () => {
+    const h = harness();
+    h.seed(["a"]);
+    let refuse: (err: unknown) => void = () => {};
+    spy(spyOn(api, "patch")).mockReturnValue(
+      new Promise((_resolve, reject) => {
+        refuse = reject;
+      }),
+    );
+    const edited = h.ops.edit("a", "my rewrite");
+    h.switchTo("B");
+    refuse({ status: 404, detail: "gone" });
+    await edited;
+    expect(h.returned).toEqual([["A", "my rewrite"]]);
+    expect(h.ops.undeliveredDraft()).toBeNull();
   });
 
   test("hold marks the item held", async () => {
