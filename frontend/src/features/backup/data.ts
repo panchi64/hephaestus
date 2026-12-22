@@ -3,8 +3,6 @@ import { createMemo, type Accessor } from "solid-js";
 import { api } from "~/lib/api";
 import type {
   BackupContents,
-  BackupEnvelope,
-  BackupExport,
   BackupImportReport,
   BackupInclude,
   BackupManifest,
@@ -25,9 +23,7 @@ export function refreshBackup(): void {
   revalidate([getLastBackup.key, getBackupContents.key]);
 }
 
-/** The last export the operator took, or null if they never have — the backend
- *  reports the absence rather than inventing one, and the screen renders its own
- *  empty state from that. */
+/** The last export that was sent in full, or null if there never was one. */
 export function useLastBackup(): Accessor<BackupManifest | null> {
   return createMemo(() => getLastBackup());
 }
@@ -40,41 +36,39 @@ export function useBackupContents(): Accessor<BackupContents> {
 
 /* ── Mutations ────────────────────────────────────────────────────────────── */
 
-/**
- * Take an export, encrypted under `secret` alone — the recovery passphrase is
- * separate from the login password and is not stored anywhere, so losing it makes
- * the file unrecoverable. `include` omitted ⇒ every section.
- *
- * The envelope comes back as a JSON object rather than a file download; the caller
- * serializes it to disk with the bytes already in hand.
- */
+/** The backup file, sealed under `secret` alone, which is stored nowhere. A Blob, since a
+ *  large file doesn't fit in one JavaScript string. */
 export async function exportBackup(
   secret: string,
-  include?: BackupInclude[],
-): Promise<BackupExport> {
-  const result = await api.post<BackupExport>("/backup/export", {
-    secret,
-    ...(include ? { include } : {}),
-  });
+  include: BackupInclude[],
+): Promise<Blob> {
+  const file = await api.postForBlob("/backup/export", { secret, include });
   refreshBackup();
-  return result;
+  return file;
+}
+
+/** The upload form: the file as it is on disk, and the passphrase in the body, where no
+ *  log records it. */
+export function importForm(secret: string, file: File): FormData {
+  const form = new FormData();
+  form.append("secret", secret);
+  form.append("file", file, file.name);
+  return form;
 }
 
 /**
- * Merge an archive into this host. Never an overwrite: records that already exist
+ * Merge a backup file into this host. Never an overwrite: records that already exist
  * are skipped, so importing the same file twice changes nothing the second time.
- * A wrong secret answers 400, a malformed archive 422.
+ * A wrong secret answers 400, a malformed file 422, an oversized one 413.
  */
 export async function importBackup(
   secret: string,
-  envelope: BackupEnvelope,
-  include?: BackupInclude[],
+  file: File,
 ): Promise<BackupImportReport> {
-  const report = await api.post<BackupImportReport>("/backup/import", {
-    secret,
-    envelope,
-    ...(include ? { include } : {}),
-  });
+  const report = await api.postForm<BackupImportReport>(
+    "/backup/import",
+    importForm(secret, file),
+  );
   refreshBackup();
   return report;
 }

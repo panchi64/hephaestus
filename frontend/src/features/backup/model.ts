@@ -2,7 +2,10 @@
 
 export interface BackupManifestItem {
   name: string;
+  /** Private threads and uploads are backed up but never counted, here or in `size`. */
   count: number;
+  /** Total bytes, for a group whose files have sizes. */
+  size: number | null;
 }
 
 export interface BackupManifest {
@@ -10,30 +13,25 @@ export interface BackupManifest {
   items: BackupManifestItem[];
 }
 
-/** A selectable backup section. Deliberately an open string rather than a union:
- *  the backend discovers the groups from its own models and reports them on
- *  `/backup/contents`, so a closed list here would be a second, staler menu. */
+/** A selectable backup section. An open string rather than a union: the backend
+ *  discovers the groups from its own models and reports them on `/backup/contents`. */
 export type BackupInclude = string;
 
 /** What an export would contain if taken right now. */
 export interface BackupContents {
   sections: BackupInclude[];
   items: BackupManifestItem[];
+  /** The largest file an import takes. */
+  maxFileBytes: number;
 }
 
-/** The encrypted archive itself — opaque to the frontend, which only relays it
- *  between the backend and a file on disk. */
-export type BackupEnvelope = Record<string, unknown>;
-
-export interface BackupExport {
-  envelope: BackupEnvelope;
-  manifest: BackupManifest;
-}
-
-/** What a merge actually did, per section. `unknown` names groups the file carried
- *  that this build has no table for — reported so a partial restore is never silent. */
+/** What a merge did, per section. */
 export interface BackupImportReport {
   imported: Record<string, number>;
+  /** Already here, so left alone. */
   skipped: Record<string, number>;
+  /** In the file but not restorable. */
+  failed: Record<string, number>;
+  /** Groups the file carried that this build has no table for. */
   unknown: string[];
 }

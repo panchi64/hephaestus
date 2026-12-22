@@ -137,50 +137,63 @@ export interface RequestOptions {
   headers?: Record<string, string>;
 }
 
+/** Every request goes through here: bearer auth, the 401/423 handling, and a refusal
+ *  thrown as an {@link ApiError}. Resolves with a successful response, its body unread. */
+async function send(
+  method: string,
+  path: string,
+  body?: BodyInit,
+  opts?: RequestOptions,
+): Promise<Response> {
+  const res = await trackedFetch(`${API_BASE}${path}`, {
+    method,
+    headers: authHeaders(opts?.headers),
+    credentials: "omit",
+    signal: opts?.signal,
+    body,
+  });
+  if (res.status === 401 || res.status === 423) handleAuthFailure();
+  if (!res.ok) throw await toApiError(res);
+  return res;
+}
+
+function sendJson(
+  method: string,
+  path: string,
+  body?: unknown,
+  opts?: RequestOptions,
+): Promise<Response> {
+  if (body === undefined) return send(method, path, undefined, opts);
+  return send(method, path, JSON.stringify(body), {
+    ...opts,
+    headers: { ...opts?.headers, "Content-Type": "application/json" },
+  });
+}
+
+/** Empty-body successes (204 No Content, 202 Accepted for async work) carry no JSON, so
+ *  the text is parsed only when there is some. */
+async function parsed<T>(res: Response): Promise<T> {
+  const text = await res.text();
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+
 async function request<T>(
   method: string,
   path: string,
   body?: unknown,
   opts?: RequestOptions,
 ): Promise<T> {
-  const headers = authHeaders(opts?.headers);
-  const init: RequestInit = {
-    method,
-    headers,
-    credentials: "omit",
-    signal: opts?.signal,
-  };
-  if (body !== undefined) {
-    headers["Content-Type"] = "application/json";
-    init.body = JSON.stringify(body);
-  }
-  const res = await trackedFetch(`${API_BASE}${path}`, init);
-  if (res.status === 401 || res.status === 423) handleAuthFailure();
-  if (!res.ok) throw await toApiError(res);
-  // Empty-body successes (204 No Content, 202 Accepted for async work) carry no JSON;
-  // read text first and parse only when there's something to parse.
-  const text = await res.text();
-  return (text ? JSON.parse(text) : undefined) as T;
+  return parsed<T>(await sendJson(method, path, body, opts));
 }
 
 /** Send a multipart form (file upload). The browser sets the multipart
- *  Content-Type+boundary itself, so we must NOT set it here. Bearer auth and the
- *  401/423 handling match the JSON path. */
+ *  Content-Type+boundary itself, so we must NOT set it here. */
 async function sendForm<T>(
   method: string,
   path: string,
   form: FormData,
 ): Promise<T> {
-  const res = await trackedFetch(`${API_BASE}${path}`, {
-    method,
-    headers: authHeaders(),
-    credentials: "omit",
-    body: form,
-  });
-  if (res.status === 401 || res.status === 423) handleAuthFailure();
-  if (!res.ok) throw await toApiError(res);
-  const text = await res.text();
-  return (text ? JSON.parse(text) : undefined) as T;
+  return parsed<T>(await send(method, path, form));
 }
 
 export const api = {
@@ -201,19 +214,15 @@ export const api = {
    *  mapping every other verb gets.
    *
    *  For the callers that need something off the *envelope* rather than the body — a
-   *  content header the bytes cannot carry themselves. `getBlob` is this plus `.blob()`,
-   *  rather than a second copy of the auth dance. */
-  async getResponse(path: string): Promise<Response> {
-    const res = await trackedFetch(`${API_BASE}${path}`, {
-      headers: authHeaders(),
-      credentials: "omit",
-    });
-    if (res.status === 401 || res.status === 423) handleAuthFailure();
-    if (!res.ok) throw await toApiError(res);
-    return res;
-  },
+   *  content header the bytes cannot carry themselves. */
+  getResponse: (path: string): Promise<Response> => send("GET", path),
   /** Fetch raw bytes (auth-gated content like artifacts) for a blob URL. */
   async getBlob(path: string): Promise<Blob> {
     return (await api.getResponse(path)).blob();
+  },
+  /** POST JSON and take the answer as raw bytes. For a file made on request, which may be
+   *  longer than a JavaScript string can be. */
+  async postForBlob(path: string, body?: unknown): Promise<Blob> {
+    return (await sendJson("POST", path, body)).blob();
   },
 };

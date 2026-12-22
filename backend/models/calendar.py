@@ -39,26 +39,16 @@ from sqlalchemy import JSON, Column, ForeignKey, String
 from sqlmodel import Field
 
 from core.timezone import local_zone_key
+from models._backup import BackupSpec
 from models._fields import new_id, utcnow
 from models._table import Table
 
 
 def _default_timezone() -> str:
-    """The zone an event whose creator named none is written in — the operator's own,
-    where the host will say what that is.
+    """The operator's own zone, so "3pm" from an agent told the local time means 3pm here.
 
-    This used to be UTC unconditionally, on the reasoning that a host-derived default makes
-    the same payload mean different things on two machines. That is the right rule for a
-    multi-tenant service and the wrong one here: there is one operator, on one machine,
-    and the events they create are for their own calendar. UTC meant "3pm" from an agent
-    that had just been told the local time landed in the afternoon somewhere else.
-
-    Portability is kept where it actually lives — the key is read from the host in a
-    POSIX-portable way (:mod:`core.timezone`) and *validated* against the tz database here,
-    so a `TZ` holding a POSIX rule string, a system with no zoneinfo link, or a bare
-    offset falls back to UTC rather than reaching a caller that will try to construct a
-    `ZoneInfo` from it. Resolved once at import: the host's zone does not change under a
-    running process, and this is a column default.
+    Validated against the tz database: a `TZ` holding a POSIX rule string or a bare offset
+    falls back to UTC rather than reaching a caller that constructs a `ZoneInfo` from it.
     """
     key = local_zone_key()
     try:
@@ -71,11 +61,8 @@ def _default_timezone() -> str:
 #: The default IANA zone for an event whose creator named none.
 DEFAULT_TIMEZONE = _default_timezone()
 
-#: The zone for a timestamp that genuinely *is* UTC — an all-day date (RFC 5545 dates are
-#: days, not instants, so localizing one would put the same event on two different days for
-#: two readers) and an imported event whose file named no zone we could read. Deliberately
-#: **not** :data:`DEFAULT_TIMEZONE`: the two were the same string while the default was UTC,
-#: and following it now would silently relabel data whose zone was never in question.
+#: The zone for a timestamp that genuinely *is* UTC: an all-day date (RFC 5545 dates are
+#: days, not instants) and an imported event whose file named no zone we could read.
 UTC_TIMEZONE = "UTC"
 
 
@@ -88,6 +75,14 @@ def new_uid() -> str:
 
 class Calendar(Table, table=True):
     __tablename__: ClassVar[str] = "calendars"
+    # Two calendars on one CalDAV collection would each push their own events to it, so the
+    # collection alone identifies one. The name counts only together with it: a local
+    # calendar merged into a synced one of the same name would be uploaded.
+    __backup__: ClassVar[BackupSpec] = BackupSpec(
+        section="calendar",
+        natural_key=("name_enc", "caldav_url"),
+        alternate_keys=(("caldav_url",),),
+    )
 
     id: str = Field(default_factory=new_id, primary_key=True)
     owner_id: str = Field(index=True)
@@ -114,6 +109,11 @@ class Calendar(Table, table=True):
 
 class CalendarEvent(Table, table=True):
     __tablename__: ClassVar[str] = "calendar_events"
+    # Keyed as sync matches events. `remote_href` travels too: without it the next sync
+    # would upload again an event that has since been deleted on the server.
+    __backup__: ClassVar[BackupSpec] = BackupSpec(
+        section="calendar", natural_key=("calendar_id", "uid"), order=1
+    )
 
     id: str = Field(default_factory=new_id, primary_key=True)
     owner_id: str = Field(index=True)

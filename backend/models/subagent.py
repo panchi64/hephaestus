@@ -8,7 +8,8 @@ ended. Kept in memory it would die with the process, leaving unreachable convers
 It is also the single source for the cap (how many are live), the parent's wake (where to
 deliver a report) and the panel, so no copy can go stale.
 
-No ``__backup__``: a sub-agent's work is session history, exported if at all with its thread.
+A backup carries it with its thread. The run it was on stays behind, so one that was working or
+waiting on an answer is restored as stopped, and what names its workspace is left out.
 """
 
 from __future__ import annotations
@@ -18,12 +19,21 @@ from typing import ClassVar
 
 from sqlmodel import Field
 
+from models._backup import BackupRef, BackupSpec
 from models._fields import new_id, utcnow
 from models._table import Table
 
 
 class SubagentRecord(Table, table=True):
     __tablename__: ClassVar[str] = "subagent_records"
+    __backup__: ClassVar[BackupSpec] = BackupSpec(
+        section="threads",
+        order=2,
+        part_of=BackupRef("parent_conversation_id", "Conversation"),
+        omit=("workspace_key", "delegation_id", "base_ref", "filed_status", "standing_status"),
+        refs=(BackupRef("project_id", "Project"),),
+        restore_as={"status": {"running": "stopped", "blocked": "stopped"}},
+    )
 
     #: Rides the wire as ``subagent_id`` and keys a panel card. The model addresses a
     #: sub-agent by ``handle`` instead.

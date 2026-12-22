@@ -25,12 +25,29 @@ from typing import ClassVar
 from sqlalchemy import JSON, Column, UniqueConstraint
 from sqlmodel import Field
 
+from models._backup import BackupRef, BackupSpec
 from models._fields import new_id, utcnow
 from models._table import Table, TableArgs
 
 
 class Conversation(Table, table=True):
     __tablename__: ClassVar[str] = "conversations"
+    # No natural key: two threads are the same thread only by id. A thread that is already
+    # here is skipped whole, since either side may have grown and the two trees share one
+    # `seq` counter. A restored thread never comes back at Full, a standing permission.
+    __backup__: ClassVar[BackupSpec] = BackupSpec(
+        section="threads",
+        requires=("agents", "settings", "uploads"),
+        nested_by="parent_id",
+        scratch_flag="ephemeral",
+        private_flag="private",
+        omit=("workspace_key",),
+        refs=(
+            BackupRef("project_id", "Project"),
+            BackupRef("model_endpoint_id", "ModelEndpoint", clears=("model_name",)),
+        ),
+        restore_as={"permission_level": {"full": "auto", "yolo": "auto"}},
+    )
 
     id: str = Field(default_factory=new_id, primary_key=True)
     owner_id: str = Field(index=True)
@@ -150,6 +167,17 @@ class Message(Table, table=True):
     # order in which rows were created.
     __table_args__: ClassVar[TableArgs] = (
         UniqueConstraint("conversation_id", "seq", name="uq_message_conv_seq"),
+    )
+    # Vectors are left out: the importing host embeds with its own model. The blob names
+    # attached uploads by id in the listing the model was shown.
+    __backup__: ClassVar[BackupSpec] = BackupSpec(
+        section="threads",
+        order=1,
+        part_of=BackupRef("conversation_id", "Conversation"),
+        sort_by="seq",
+        sealed=("text", "blob"),
+        quotes_ids=("text", "blob"),
+        omit=("embedding_enc", "embedding_model", "embedding_dim"),
     )
 
     id: str = Field(default_factory=new_id, primary_key=True)

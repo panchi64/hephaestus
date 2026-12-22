@@ -20,6 +20,7 @@ import {
 import { useAuthedBlobUrl } from "~/lib/api";
 import { useUploadsSettled } from "~/features/uploads/data";
 import type { Upload } from "~/features/uploads/model";
+import { attachmentLabel } from "../attachmentLabel";
 
 interface MessageAttachmentsProps {
   /** Upload ids attached to this sent user turn. */
@@ -77,9 +78,8 @@ function ImageThumb(props: {
 /** Read-only attachments on a sent user turn. Resolves each id against the uploads
  *  seam (the single source of truth — current KB membership, not a stale copy):
  *  image uploads render as inline previews opening a shared Lightbox, everything
- *  else as a filename chip linking to the file (a since-deleted upload reads as an
- *  error chip). Until the seam resolves nothing is classified — otherwise every id,
- *  images included, would briefly look "missing" and flash as error chips. */
+ *  else as a chip (`attachmentLabel`). Until the seam resolves nothing is classified,
+ *  or every id, images included, would briefly look missing. */
 export function MessageAttachments(
   props: MessageAttachmentsProps,
 ): JSX.Element {
@@ -138,11 +138,14 @@ export function MessageAttachments(
           <For each={others()}>
             {(id) => {
               const u = () => byId().get(id);
+              const label = () =>
+                attachmentLabel(u(), uploads.value() !== undefined);
               return (
                 <AttachmentChip
-                  name={u()?.name ?? id}
-                  status={u() ? undefined : "error"}
-                  kbExcluded={u()?.kbExcluded ?? false}
+                  name={label().name}
+                  status={label().failed ? "error" : undefined}
+                  error="The list of uploads didn't load."
+                  kbExcluded={u()?.kbExcluded}
                 />
               );
             }}
