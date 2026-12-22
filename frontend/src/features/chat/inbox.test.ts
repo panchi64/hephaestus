@@ -35,6 +35,9 @@ describe("how waiting items read", () => {
     expect(waitingLabel(item({ source: "system", notice: "open-tasks" }))).toBe(
       "Open tasks",
     );
+    expect(
+      waitingLabel(item({ source: "system", notice: "command-finished" })),
+    ).toBe("Command finished");
   });
 
   test("a held item, a stopped inbox and paused agents each explain the wait", () => {

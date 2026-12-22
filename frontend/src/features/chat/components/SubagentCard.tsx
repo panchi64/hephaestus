@@ -9,10 +9,11 @@ import { fullness, gaugeTone, latestLine } from "../subagentRoster";
 export const LEDGER_COLUMNS =
   "grid grid-cols-[72px_minmax(0,1fr)_56px] gap-x-2 @2xl:grid-cols-[136px_minmax(0,1.2fr)_minmax(0,1fr)_56px_56px] @2xl:gap-x-3";
 
-/** No state is told apart by hue alone: running also blinks, blocked also takes the
- *  amber edge and the WAITING tag, cancelled also dims the row. */
+/** No state is told apart by hue alone: running blinks, queued is hollow, blocked takes
+ *  the amber edge and the WAITING tag, cancelled and stopped dim the row. */
 const GLYPH: Record<SubagentStatus, string> = {
   running: "bg-nominal heph-caret",
+  queued: "border border-text",
   blocked: "bg-warn",
   done: "bg-text",
   failed: "bg-alert",
@@ -23,11 +24,12 @@ const GLYPH: Record<SubagentStatus, string> = {
 /** For the row's accessible name; the glyph is hidden from screen readers. */
 const LABEL: Record<SubagentStatus, string> = {
   running: "working",
+  queued: "queued",
   blocked: "waiting for you",
   done: "done",
   failed: "failed",
   cancelled: "stopped",
-  stopped: "stopped at a limit",
+  stopped: "stopped early",
 };
 
 /** Running: the live edge. Blocked: the action tier's echo. Inset shadows cost no layout. */

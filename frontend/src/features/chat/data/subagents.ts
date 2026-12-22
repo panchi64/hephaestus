@@ -53,10 +53,16 @@ export interface Subagent {
   opened: boolean;
 }
 
-/** `blocked` is waiting on the operator. `stopped` is an agent a time or turn limit
- *  ended, with partial work its parent may continue. */
+/** `queued` waits for a free slot, `blocked` for the operator. `stopped` is partial work,
+ *  cut off by a time or turn limit or a restart, that its parent may continue. */
 export type SubagentStatus =
-  "running" | "blocked" | "done" | "failed" | "cancelled" | "stopped";
+  | "running"
+  | "queued"
+  | "blocked"
+  | "done"
+  | "failed"
+  | "cancelled"
+  | "stopped";
 
 /** `pin` is the operator's model on the agent; `spawn`, one the launching agent picked
  *  from the operator's list; `role`, the sub-agent model; `parent`, the launcher's own. */
@@ -91,7 +97,11 @@ export function designationText(who: {
 
 /** Still expected to report. */
 export function isLive(subagent: Subagent): boolean {
-  return subagent.status === "running" || subagent.status === "blocked";
+  return (
+    subagent.status === "running" ||
+    subagent.status === "queued" ||
+    subagent.status === "blocked"
+  );
 }
 
 interface SubagentDTO {

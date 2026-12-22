@@ -13,6 +13,7 @@ import { SubagentTranscript } from "./SubagentTranscript";
  *  that is a request rather than a report, so it is the only one that warns. */
 const FLAG: Record<SubagentStatus, "nominal" | "warn" | "alert" | "idle"> = {
   running: "nominal",
+  queued: "idle",
   blocked: "warn",
   done: "nominal",
   failed: "alert",
@@ -22,11 +23,12 @@ const FLAG: Record<SubagentStatus, "nominal" | "warn" | "alert" | "idle"> = {
 
 const LABEL: Record<SubagentStatus, string> = {
   running: "Working",
+  queued: "Queued",
   blocked: "Waiting for you",
   done: "Done",
   failed: "Failed",
   cancelled: "Stopped",
-  stopped: "Stopped at a limit",
+  stopped: "Stopped early",
 };
 
 /**
