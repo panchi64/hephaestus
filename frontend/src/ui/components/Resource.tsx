@@ -1,5 +1,6 @@
 import { Errored, Loading, Show, type Accessor } from "solid-js";
 import type { JSX } from "@solidjs/web";
+import { isApiError } from "~/lib/api";
 import { LoadingText } from "./LoadingText";
 import { EmptyState } from "./EmptyState";
 import { ErrorState } from "./ErrorState";
@@ -63,6 +64,8 @@ export function Resource<T>(props: ResourceProps<T>): JSX.Element {
   );
 }
 
+/** What went wrong, in the backend's words when it gave any. */
 export function errorText(err: unknown): string {
+  if (isApiError(err)) return err.detail;
   return err instanceof Error ? err.message : String(err);
 }
