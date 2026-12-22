@@ -68,13 +68,15 @@ class SubagentRecord(Table, table=True):
     callsign: str = Field(default="")
     #: What it was asked to do. User content, so sealed.
     task_enc: str
-    #: ``running`` | ``blocked`` | ``done`` | ``failed`` | ``cancelled``.
+    #: ``running`` | ``blocked`` | ``done`` | ``failed`` | ``cancelled`` | ``stopped``.
     #:
-    #: ``blocked`` is parked on an approval the operator has not answered. A row still
-    #: ``running`` at startup is reconciled to ``cancelled``: its run died with the process.
+    #: ``blocked`` waits on its parent's answer. A row still ``running`` at startup whose run
+    #: died with the process is reported ``stopped``.
     status: str = Field(default="running", index=True)
     #: Its report, sealed; null until it finishes.
     summary_enc: str | None = Field(default=None)
+    #: The reports ``summary_enc`` replaced, a sealed JSON list, newest first.
+    earlier_reports_enc: str | None = Field(default=None)
     #: Why it failed, sealed like the report (a failure message quotes the work too).
     error_enc: str | None = Field(default=None)
     #: Where the sub-agent works, and the names its worktree is found by: (the owner half

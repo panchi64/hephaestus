@@ -311,6 +311,12 @@ class _Launcher:
     async def awaiting_reports(self, _owner_id: str, _conversation_id: str) -> bool:
         return self.out
 
+    async def working_children(self, _owner_id: str, _conversation_id: str) -> list[str]:
+        return []
+
+    async def may_end_unreported(self, _owner: str, _conversation_id: str, _run_id: str) -> bool:
+        return self.out
+
     async def file_report(
         self, _owner_id: str, _conversation_id: str, _run_id: str, _report: FiledReport
     ) -> str:

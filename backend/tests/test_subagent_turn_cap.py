@@ -177,7 +177,7 @@ async def test_a_capped_child_ends_blocked_and_its_wake_is_capped_too(
         (report_turn,) = _turns_of(app, started.conversation_id)[1:]
         await settle_run(app, report_turn.id)
         queued = app_state(app).runs.inbox(parent, OWNER).messages
-        assert any("did not finish" in m.text and "request limit" in m.text for m in queued)
+        assert any("stopped at its turn limit" in m.text for m in queued)
         release.set()
         await _quiet(app)
 

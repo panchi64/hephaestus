@@ -525,7 +525,7 @@ class TestTheReportContract:
             await _wake(app).settled(run, False)
 
             prompt = _prompt(composed[0])
-            assert prompt.endswith("): stopped, after filing a blocked report.\n\nall good")
+            assert "): stopped, after filing a blocked report.\n\nall good\n\n" in prompt
             await _drain(app)
 
     async def test_the_agent_is_sent_back_once_before_its_answer_stands(self):
@@ -567,6 +567,9 @@ class TestTheReportContract:
         filed: list[FiledReport] = []
 
         class SlowLauncher:
+            async def working_children(self, _owner_id: str, _conversation_id: str) -> list[str]:
+                return []
+
             async def file_report(
                 self, _owner_id: str, _conversation_id: str, _run_id: str, report: FiledReport
             ) -> str:
@@ -640,8 +643,17 @@ class TestWhoStoppedIt:
         [
             ("cancelled", StopCause.operator, "stopped by the operator, before filing a report"),
             ("cancelled", StopCause.parent, "stopped by its parent, before filing a report"),
-            ("blocked", StopCause.time_limit, "blocked (stalled)"),
-            ("blocked", StopCause.turn_limit, "blocked (turn limit)"),
+            (
+                "stopped",
+                StopCause.time_limit,
+                "stopped after going quiet too long, before filing a report",
+            ),
+            (
+                "stopped",
+                StopCause.turn_limit,
+                "stopped at its turn limit, before filing a report",
+            ),
+            ("stopped", StopCause.restart, "stopped by a restart, before filing a report"),
         ],
     )
     def test_the_heading_names_the_cause(self, status: str, cause: StopCause, heading: str):
@@ -703,15 +715,15 @@ class TestWhoStoppedIt:
 
     def test_a_stall_says_the_work_is_partial_not_that_it_awaits_an_answer(self):
         text = report_text(
-            "blocked", "migrate", "worker", "half", None, None, cause=StopCause.time_limit
+            "stopped", "migrate", "worker", "half", None, None, cause=StopCause.time_limit
         )
 
-        assert "its work is partial: it went quiet too long" in text
+        assert "its work is partial" in text
         assert "answer it with" not in text
 
     def test_a_turn_limit_says_the_work_is_partial_and_can_be_continued(self):
         text = report_text(
-            "blocked", "migrate", "worker", "half", None, None, cause=StopCause.turn_limit
+            "stopped", "migrate", "worker", "half", None, None, cause=StopCause.turn_limit
         )
 
         assert "its work is partial" in text
@@ -730,8 +742,16 @@ class TestWhoStoppedIt:
                 StopCause.parent,
                 "stopped by its parent, before filing a report",
             ),
-            (RunStatus.blocked, StopCause.time_limit, "blocked (stalled)"),
-            (RunStatus.blocked, StopCause.turn_limit, "blocked (turn limit)"),
+            (
+                RunStatus.blocked,
+                StopCause.time_limit,
+                "stopped after going quiet too long, before filing a report",
+            ),
+            (
+                RunStatus.blocked,
+                StopCause.turn_limit,
+                "stopped at its turn limit, before filing a report",
+            ),
         ],
     )
     async def test_a_run_ending_carries_its_cause_into_the_report(
@@ -801,7 +821,7 @@ class TestTheReportTurnAfterALimit:
 
             (report,) = app_state(app).runs.inbox("parent-1", "operator").messages
             assert "half the tables moved" in report.text
-            assert "): blocked (turn limit)." in report.text
+            assert "): stopped at its turn limit, after filing a blocked report." in report.text
 
     async def test_a_report_turn_that_files_nothing_reports_the_limit(
         self, monkeypatch: pytest.MonkeyPatch
@@ -819,7 +839,7 @@ class TestTheReportTurnAfterALimit:
             await wake.settled(grace, False)
 
             (report,) = app_state(app).runs.inbox("parent-1", "operator").messages
-            assert "): blocked (stalled)." in report.text
+            assert "): stopped after going quiet too long, before filing" in report.text
 
     async def test_a_stop_during_the_report_turn_stays_a_stop(
         self, monkeypatch: pytest.MonkeyPatch
@@ -857,7 +877,7 @@ class TestTheReportTurnAfterALimit:
             await _wake(app).settled(cut, False)
 
             (report,) = app_state(app).runs.inbox("parent-1", "operator").messages
-            assert "): blocked (stalled)." in report.text
+            assert "): stopped after going quiet too long, before filing" in report.text
 
     async def test_a_message_that_woke_it_first_reports_instead(
         self, monkeypatch: pytest.MonkeyPatch

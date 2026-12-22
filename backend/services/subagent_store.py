@@ -9,28 +9,31 @@ title: they are the agent's words about the operator's work.
 
 from __future__ import annotations
 
-import logging
 from datetime import UTC, datetime
 
+from pydantic import TypeAdapter
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
 from core.db import in_session
+from core.serde import as_utc
 from core.vault import Vault
 from models.parked_turn import ParkedTurnRecord
 from models.subagent import SubagentRecord
 from services.subagents.launcher import SubagentView
 
-logger = logging.getLogger(__name__)
-
-#: Statuses a sub-agent is still expected to report from. Both count against the cap: a
-#: sub-agent parked on an approval waits on a person, and releasing its budget would let the
-#: model pile up work behind an undecided approval.
-#:
-#: Only ``running`` is written; the parked state is read off the live Run by
-#: :meth:`SubagentStore.view`'s caller. ``blocked`` is in the set so a future writer of it
-#: keeps counting. ``stopped`` (ended at a time or turn limit) is terminal and holds no slot.
+#: Statuses a sub-agent is still expected to report from. Both count against the cap: one
+#: that waits on an answer would otherwise let the model pile up work behind the question.
+#: ``stopped`` (cut off by a limit or a restart) holds no slot.
 LIVE_STATUSES: frozenset[str] = frozenset({"running", "blocked"})
+
+#: Statuses an agent has handed something back with, and can be woken from.
+ENDED_STATUSES: frozenset[str] = frozenset({"done", "failed", "blocked", "stopped"})
+
+#: How many replaced reports a row keeps.
+_EARLIER_KEPT = 5
+
+_REPORTS: TypeAdapter[tuple[str, ...]] = TypeAdapter(tuple[str, ...])
 
 
 class SubagentStore:
@@ -108,7 +111,8 @@ class SubagentStore:
         context_window: int | None = None,
     ) -> None:
         """Close a row out. Idempotent: the run's terminal hook and an operator's cancel can
-        both fire for one sub-agent."""
+        both fire for one sub-agent. A ``summary`` that replaces another keeps it among the
+        earlier reports."""
         summary_enc = None if summary is None else self._vault.encrypt_str(summary)
         error_enc = None if error is None else self._vault.encrypt_str(error)
 
@@ -118,6 +122,12 @@ class SubagentStore:
                 return
             row.status = status
             if summary_enc is not None:
+                replaced = self._opened(row.summary_enc)
+                if replaced is not None and replaced != summary:
+                    kept = (replaced, *self._earlier(row))[:_EARLIER_KEPT]
+                    row.earlier_reports_enc = self._vault.encrypt_str(
+                        _REPORTS.dump_json(kept).decode()
+                    )
                 row.summary_enc = summary_enc
             if error_enc is not None:
                 row.error_enc = error_enc
@@ -176,6 +186,26 @@ class SubagentStore:
             session.add(row)
 
         await in_session(self._db, work)
+
+    async def restore(self, subagent_id: str, status: str) -> None:
+        """Put back the status an agent had ended with, after a turn that changed nothing."""
+
+        def work(session: Session) -> None:
+            row = session.get(SubagentRecord, subagent_id)
+            if row is None or row.status != "running":
+                return
+            row.status = status
+            row.ended_at = datetime.now(UTC)
+            session.add(row)
+
+        await in_session(self._db, work)
+
+    def _opened(self, sealed: str | None) -> str | None:
+        return None if sealed is None else self._vault.decrypt_str(sealed)
+
+    def _earlier(self, row: SubagentRecord) -> tuple[str, ...]:
+        opened = self._opened(row.earlier_reports_enc)
+        return () if opened is None else _REPORTS.validate_json(opened)
 
     async def by_run(self, run_id: str) -> SubagentRecord | None:
         """The sub-agent a Run belongs to, or None for an ordinary run; lets the terminal
@@ -262,34 +292,23 @@ class SubagentStore:
 
         await in_session(self._db, work)
 
-    async def reconcile_stranded(self) -> int:
-        """Close out every row left live by a process that died, at startup.
+    async def stranded(self, before: datetime) -> list[SubagentRecord]:
+        """Every row spawned ``before`` this process that still says ``running`` with no
+        parked run to resume: work that ended with an earlier process, or that waits on an
+        agent whose work did. One ``blocked`` on a question needs no run and is not here."""
 
-        A row still ``running`` after a restart describes work that stopped with the process,
-        and would count against the cap and promise a report forever; it becomes
-        ``cancelled``. A row whose run is stored as parked stays live, since it resumes when
-        the operator answers.
-        """
-
-        def work(session: Session) -> int:
+        def work(session: Session) -> list[SubagentRecord]:
             parked = set(session.exec(select(ParkedTurnRecord.run_id)).all())
-            rows = [
+            rows = session.exec(
+                select(SubagentRecord).where(SubagentRecord.status == "running")
+            ).all()
+            return [
                 row
-                for row in session.exec(
-                    select(SubagentRecord).where(col(SubagentRecord.status).in_(LIVE_STATUSES))
-                ).all()
-                if row.run_id not in parked
+                for row in rows
+                if row.run_id not in parked and as_utc(row.started_at) < before
             ]
-            for row in rows:
-                row.status = "cancelled"
-                row.ended_at = row.ended_at or datetime.now(UTC)
-                session.add(row)
-            return len(rows)
 
-        stranded = await in_session(self._db, work)
-        if stranded:
-            logger.info("subagents: reconciled %s stranded run(s) to cancelled", stranded)
-        return stranded
+        return await in_session(self._db, work)
 
     def view(
         self,
@@ -317,8 +336,9 @@ class SubagentStore:
             parent_conversation_id=row.parent_conversation_id,
             depth=row.depth,
             status=status or row.status,
-            summary=(None if row.summary_enc is None else self._vault.decrypt_str(row.summary_enc)),
-            error=None if row.error_enc is None else self._vault.decrypt_str(row.error_enc),
+            summary=self._opened(row.summary_enc),
+            earlier_reports=self._earlier(row),
+            error=self._opened(row.error_enc),
             context_used=context_used if context_used is not None else row.context_used,
             context_window=(context_window if context_window is not None else row.context_window),
             model_label=row.model_label,

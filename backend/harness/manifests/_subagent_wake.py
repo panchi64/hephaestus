@@ -8,14 +8,21 @@ the inbox dispatcher (``_inbox_dispatch.py``), which keeps the tree's unattended
 Every report says how the work ended. A spawned agent files one with ``subagent_report``
 (``tools/report.py``), held here by run until it ends. An unattended turn ending without
 one is reported failed, so the parent always hears done, blocked or failed. One that a
-limit cut off first gets a single short turn to file it.
+limit cut off first gets a single short turn to file it, and one that ended with the process
+is reported at the next start.
+
+Three turns end unreported with nothing to say: the operator talking to the agent in its
+own thread, an agent waiting on the ones it spawned, and one woken after it had reported by
+a message its parent did not send.
 """
 
 from __future__ import annotations
 
 import logging
 from collections import Counter, OrderedDict
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -197,8 +204,8 @@ class SubagentWake:
     # -- a sub-agent finished -------------------------------------------------------
 
     async def _report(self, run: Run) -> None:
-        """Report every turn a spawned agent finishes (first, message-woken, or sent by the
-        operator after opening it) to the thread that spawned it."""
+        """Report how a spawned agent's turn ended to the thread that spawned it, unless the
+        turn changed nothing that thread was told."""
         if run.conversation_id is None or not is_chat_turn(run.kind):
             return
         row = await self._records.by_child(run.conversation_id)
@@ -206,6 +213,8 @@ class SubagentWake:
             return  # an ordinary thread, not one of ours
         cut_short = self._graced.pop(row.child_conversation_id, None)
         filed = run.id in self._filed
+        if not filed and await self._ends_unheard(run, row, reporting=cut_short is not None):
+            return
         outcome = await self._outcome(run, row.child_conversation_id)
         if cut_short is not None and run.status is not RunStatus.cancelled:
             outcome = _after_report_turn(outcome, cut_short, filed=filed)
@@ -220,18 +229,62 @@ class SubagentWake:
                 # Stopped before its report turn could open: the stop is the outcome.
                 cause = self.stop_cause(row.child_conversation_id)
                 outcome = _Outcome("cancelled", outcome.summary, outcome.error, cause=cause)
+        await self._close(row, outcome, run)
+
+    async def _ends_unheard(self, run: Run, row: SubagentRecord, *, reporting: bool) -> bool:
+        """Whether an unreported turn leaves what the agent's parent was told as it is, with
+        its row put right. ``reporting`` marks the short turn a limit-stopped agent gets."""
+        if is_attended(run.kind):
+            return True  # the operator talking to it in its own thread
+        if run.stop_cause is StopCause.shutdown:
+            return True  # the next process tells it (`restarted`), as after a crash
+        if run.status is RunStatus.cancelled or reporting:
+            return False
+        if self._runs.active_run_for(row.child_conversation_id, row.owner_id) is not None:
+            return True  # a delivery woke it again already; that turn reports
+        if run.status is RunStatus.done and await self._waits(
+            row.owner_id, row.child_conversation_id
+        ):
+            return True  # the report it waits for wakes it
+        stands = self._dispatcher.standing.get(run.id)
+        if stands is None:
+            return False
+        await self._records.restore(row.id, stands)
+        return True
+
+    async def restarted(self, before: datetime) -> None:
+        """Report every agent whose work ended with an earlier process, at startup. One that
+        waits on an agent below it is left open: that agent's report wakes it."""
+        rows = await self._records.stranded(before)
+        waited_on = {row.parent_conversation_id for row in rows}
+        for row in rows:
+            thread = row.child_conversation_id
+            if (
+                thread in waited_on
+                or self._runs.active_run_for(thread, row.owner_id) is not None
+                or await self._waits(row.owner_id, thread)
+            ):
+                continue
+            answer = await self._latest_answer(thread)
+            self._runs.inbox(thread, row.owner_id).note_stop(StopCause.restart)
+            error = stopped_phrase(StopCause.restart)
+            await self._close(row, _Outcome("stopped", answer, error, cause=StopCause.restart))
+
+    async def _close(self, row: SubagentRecord, outcome: _Outcome, run: Run | None = None) -> None:
+        """Settle an agent's row with ``outcome`` and deliver it to the thread that spawned it."""
         summary = outcome.summary
         if outcome.status == "cancelled" and outcome.cause is not None:
             self.note_stop(row.child_conversation_id, outcome.cause)
         parked = await self._park(row)
+        metrics = run.metrics if run is not None else None
         try:
             await self._records.settle(
                 row.id,
-                status=_stored_status(outcome),
+                status=outcome.status,
                 summary=None if summary is None else _joined(summary, parked),
                 error=outcome.error,
-                context_used=(getattr(run.metrics, "context_used", None) if run.metrics else None),
-                context_window=run.context_window,
+                context_used=getattr(metrics, "context_used", None) if metrics else None,
+                context_window=run.context_window if run is not None else None,
             )
         except Exception:
             # Guarded alone: closing the row is bookkeeping, delivery is the work. A failed
@@ -242,6 +295,7 @@ class SubagentWake:
         if not row.parent_conversation_id:
             return  # spawned from a run with no thread of its own
         handle = row.handle or row.spec_name
+        others = await self.working_children(row.owner_id, row.parent_conversation_id)
         _ = await self.deliver(
             row.owner_id,
             row.parent_conversation_id,
@@ -257,6 +311,7 @@ class SubagentWake:
                 cause=outcome.cause,
                 filed=outcome.filed,
                 preview_chars=self._ctx.settings.tool_output_spill_chars,
+                working=[o.handle or o.spec_name for o in others if o.id != row.id],
             ),
             sender=handle,
         )
@@ -266,7 +321,7 @@ class SubagentWake:
         """Whether a limit cut this unattended agent off before it filed a report."""
         return (
             not filed
-            and outcome.status == "blocked"
+            and outcome.status == "stopped"
             and outcome.cause in _GRACED_CAUSES
             and not is_attended(run.kind)
             and row.status != "cancelled"
@@ -302,12 +357,14 @@ class SubagentWake:
     async def _outcome(self, run: Run, conversation_id: str) -> _Outcome:
         """How the sub-agent's turn ended, and what it has to say.
 
-        A filed report decides it, unless the agent was stopped, which is then the outcome
+        A filed report decides it, unless someone stopped the agent, which is then the outcome
         and the report its body. Without one, an agent that errored, was stopped or ended
         unreported still did work, so its last answer is handed over beside the failure.
         """
         filed = self._filed.pop(run.id, None)
-        if filed is not None and run.status is not RunStatus.cancelled:
+        if filed is not None and (
+            run.status is not RunStatus.cancelled or run.stop_cause is StopCause.shutdown
+        ):
             return _Outcome(filed.status, filed.text, None, filed=filed.status)
         if filed is not None:
             reason = stopped_phrase(run.stop_cause)
@@ -316,9 +373,6 @@ class SubagentWake:
             )
         answer = await self._latest_answer(conversation_id)
         if run.status is RunStatus.done:
-            if is_attended(run.kind):
-                # The operator talked to it in its own thread; its answer is the report.
-                return _Outcome("done", answer or "(it answered with nothing)", None)
             return _Outcome("failed", answer, NO_REPORT)
         reason = stopped_phrase(run.stop_cause)
         if run.error or run.detail:
@@ -397,6 +451,9 @@ class SubagentWake:
             text, source=source, sender=sender
         )
         self._dispatcher.note_ledger_prompt(queued.id, ledger_prompt_message_id, ledger_thread)
+        run = self._runs.active_run_for(conversation_id, owner_id)
+        if row is not None and run is not None and run.id in self._dispatcher.standing:
+            await self._dispatcher.owe_if_parent_wrote(self._records, row, run.id)
         await self._dispatcher.dispatch(owner_id, conversation_id)
         return True
 
@@ -407,39 +464,35 @@ def status_of(run: Run) -> str:
     if run.status is RunStatus.cancelled:
         return "cancelled"
     # A run a limit ended is unfinished work the parent can continue, not a failure.
-    recoverable = run.stop_cause in _LIMIT_LABELS
-    return "blocked" if run.status is RunStatus.blocked and recoverable else "failed"
+    recoverable = run.stop_cause in _CUT_OFF
+    return "stopped" if run.status is RunStatus.blocked and recoverable else "failed"
 
 
 def _after_report_turn(outcome: _Outcome, cut_short: _Outcome, *, filed: bool) -> _Outcome:
     """What the parent hears after a report turn: what the limit left when it filed
-    nothing, and its report otherwise, a ``blocked`` one keeping the limit that caused it."""
+    nothing, and its report otherwise. A ``blocked`` one says what the limit left undone, so
+    the limit stays the outcome."""
     if not filed:
         return cut_short
-    if outcome.status == "blocked" and outcome.cause is None:
-        return replace(outcome, cause=cut_short.cause)
+    if outcome.status == "blocked":
+        return replace(outcome, status="stopped", cause=cut_short.cause)
     return outcome
 
 
-def _stored_status(outcome: _Outcome) -> str:
-    """A limit ending is reported as blocked but stored as stopped: terminal, so it holds
-    no slot and the panel does not offer an approval for it."""
-    if outcome.status == "blocked" and outcome.cause in _LIMIT_LABELS:
-        return "stopped"
-    return outcome.status
-
-
-_LIMIT_LABELS = {StopCause.time_limit: "stalled", StopCause.turn_limit: "turn limit"}
+#: How each ending that leaves partial work reads, which its parent can continue.
+_CUT_OFF = {
+    StopCause.time_limit: "stopped after going quiet too long",
+    StopCause.turn_limit: "stopped at its turn limit",
+    StopCause.restart: "stopped by a restart",
+}
 
 
 def _status_label(status: str, cause: StopCause | None, *, filed: str | None) -> str:
-    if status == "cancelled":
-        after = f"after filing a {filed} report" if filed else "before filing a report"
-        return f"{stopped_phrase(cause)}, {after}"
-    limit = _LIMIT_LABELS.get(cause) if cause is not None else None
-    if status == "blocked" and limit is not None:
-        return f"blocked ({limit})"
-    return status
+    if status not in {"cancelled", "stopped"}:
+        return status
+    after = f"after filing a {filed} report" if filed else "before filing a report"
+    phrase = _CUT_OFF.get(cause) if status == "stopped" and cause is not None else None
+    return f"{phrase or stopped_phrase(cause)}, {after}"
 
 
 def _preview(summary: str, handle: str, limit: int) -> str:
@@ -476,16 +529,11 @@ def _recovery(status: str, handle: str, cause: StopCause | None = None) -> list[
     """What the parent can do next, for a report that did not end in finished work."""
     if status == "cancelled" and cause is StopCause.operator:
         return [OPERATOR_STOPPED]
-    if status == "blocked" and cause in _LIMIT_LABELS:
-        why = (
-            "it ran out of turns"
-            if cause is StopCause.turn_limit
-            else "it went quiet too long and was stopped"
-        )
+    if status == "stopped":
         return [
-            f"its work is partial: {why} before finishing",
+            "its work is partial",
             f"continue it with `agents_message` to `{handle}`; it picks up where it stopped",
-            f"or `agents_stop` `{handle}` and take the work back",
+            "or take the work back and do it yourself",
         ]
     if status == "blocked":
         return [
@@ -513,9 +561,10 @@ def report_text(
     cause: StopCause | None = None,
     filed: str | None = None,
     preview_chars: int | None = None,
+    working: Sequence[str] | None = None,
 ) -> str:
     """A sub-agent's hand-back as the launching model reads it: who, how it ended, what went
-    wrong, its report, where its work is, and what to do next.
+    wrong, its report, where its work is, what to do next, and which others still work.
 
     Named by handle, since several sub-agents may share a spec. Callsign and class follow
     (the operator may use either); the spec appears only when it differs from the handle.
@@ -525,7 +574,7 @@ def report_text(
     extras = [name for name in (designation(callsign, agent_class),) if name]
     if spec_name != handle:
         extras.append(spec_name)
-    stopped = status == "cancelled"
+    stopped = status in {"cancelled", "stopped"}
     parts = [report_heading(handle, extras, _status_label(status, cause, filed=filed))]
     if error and not stopped:
         parts.append(f"error: {error}")
@@ -537,4 +586,9 @@ def report_text(
     hints = _recovery(status, handle, cause)
     if hints:
         parts.append("\n".join(f"  help: {hint}" for hint in hints))
+    if working:
+        listed = ", ".join(f"`{name}`" for name in working)
+        parts.append(f"Still working when this was filed: {listed}.")
+    elif working is not None:
+        parts.append("None of your other agents is working.")
     return "\n\n".join(parts)

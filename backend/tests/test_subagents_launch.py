@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -345,35 +346,17 @@ class TestTheRegister:
             assert [row.child_conversation_id for row in rows] == [started.conversation_id]
             assert rows[0].spec_name == "explorer"
 
-    async def test_a_stranded_row_is_reconciled_rather_than_left_running(self):
+    async def test_only_an_earlier_processs_running_row_is_stranded(self):
         async with client_app() as (_client, app):
             records = records_of(app)
-            # Recorded directly: a real launch would race the hook that settles the row.
-            subagent_id = f"stranded-{uuid4().hex}"
-            await records.record(
-                subagent_id=subagent_id,
-                owner_id="operator",
-                parent_conversation_id="parent-1",
-                root_conversation_id="parent-1",
-                depth=1,
-                child_conversation_id="child-1",
-                run_id="gone-with-the-process",
-                parent_run_id=None,
-                spec_name="explorer",
-                handle="the-stranded-one",
-                task="look",
-                workspace_policy="shared",
-                workspace_key="parent-1",
-                delegation_id=None,
-            )
+            began = datetime.now(UTC)
+            row = await _record_child(records, "parent-1", "child-1")
 
-            _ = await records.reconcile_stranded()
-
-            # The returned count is not asserted: the pass is global.
-            row = await records.get(subagent_id, "operator")
-            assert row is not None
-            assert row.status == "cancelled"
-            assert row.ended_at is not None
+            assert await records.stranded(began) == []
+            later = datetime.now(UTC)
+            assert [stranded.id for stranded in await records.stranded(later)] == [row]
+            await records.settle(row, status="blocked", summary="which branch?")
+            assert await records.stranded(later) == []
 
 
 async def _record_child(records: SubagentStore, parent: str, child: str) -> str:

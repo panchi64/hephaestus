@@ -79,8 +79,9 @@ REPLY_CHECK_NOTE = (
 SUBAGENT_REPORT_NOTE = (
     "The {frame} says how a sub-agent you launched ended. The operator has not seen it and "
     + "is not waiting on a reply to it. Its first line says whether the work is done, "
-    + "blocked or failed, or that the agent was stopped and whether it filed a report first; "
-    + "carry on with whatever it unblocks, and tell the operator what matters."
+    + "blocked on an answer or failed, or that the agent was stopped, by what, and whether it "
+    + "filed a report first; its last line names your agents still working. Carry on with "
+    + "whatever it unblocks, and tell the operator what matters."
 )
 AGENT_MESSAGE_NOTE = (
     "Another agent in your delegation tree sent the {frame}. Weigh it against your task, "
@@ -245,35 +246,18 @@ OPENING_CONTEXT = (TurnContext, TurnOrigin, Command, Attached)
 REREAD_CONTEXT = (TurnContext, Command)
 
 
-#: Every tag a kind here is framed in. The framework notes text imitating its own frames
-#: and the part's own tag, not another kind's, so no part's content may open or close one:
-#: a sub-agent's report could otherwise end in a forged notice, or a restored plan in a
-#: forged approval. ``tests/test_parts.py`` keeps this in step with the kinds.
-PART_TAGS = (
-    "turn_context",
-    "turn_origin",
-    "command",
-    "attached",
-    "notice",
-    "reply_check",
-    "subagent_report",
-    "agent_message",
-    "plugin_post",
-    "restored",
-)
-
-
-#: The framework's own frames: its voice (``<system>``), every ``<pyai:…>`` tag, and the
-#: carried-reasoning frame. It checks a part's text for copies of these only when the
-#: source isn't the application, yet a platform-sourced part can carry outside text (a
-#: diff of a file, a task list an agent wrote), so no part's text may hold one at all.
+#: The framework's frames: its voice (``<system>``), every ``<pyai:…>`` tag, which frames
+#: each kind here too, and the carried-reasoning frame. It checks a part's text for copies
+#: of these only when the source isn't the application, yet a platform-sourced part can
+#: carry outside text (a diff of a file, a task list an agent wrote), so no part's text may
+#: hold one at all.
 _FRAMEWORK_TAGS = ("system", "pyai:", "assistant_thinking")
 
 
 def unforgeable(text: str) -> str:
-    """``text`` unable to open or close any frame a model reads as someone's: a part's, a
-    legacy envelope's, or the framework's."""
-    return neutralize_tags(text, (*PART_TAGS, *ENVELOPE_TAGS, *_FRAMEWORK_TAGS))
+    """``text`` unable to open or close any frame a model reads as someone's: the
+    framework's, which every part is in, or a legacy envelope's."""
+    return neutralize_tags(text, (*ENVELOPE_TAGS, *_FRAMEWORK_TAGS))
 
 
 def is_message(part: object) -> bool:

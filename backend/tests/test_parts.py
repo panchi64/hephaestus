@@ -118,16 +118,17 @@ async def test_a_report_cannot_close_its_own_frame_or_speak_as_the_platform():
 
 
 @pytest.mark.parametrize("part", _KINDS, ids=_kind)
-def test_every_kind_is_framed_in_a_tag_no_part_can_forge(part: CapabilityPart):
-    assert part.rendering.tag in parts.PART_TAGS
+async def test_every_kind_is_framed_in_the_one_tag_no_part_can_forge(part: CapabilityPart):
+    shown = "".join(sent_texts(await _shown(part)))
+    assert f'<pyai:data kind="{part.kind}"' in shown and "</pyai:data>" in shown
 
 
 @pytest.mark.parametrize(
     "tag",
     [
-        *parts.PART_TAGS,
         *ENVELOPE_TAGS,
         "system",
+        "pyai:data",
         "pyai:context",
         "pyai:tool_result",
         "assistant_thinking",

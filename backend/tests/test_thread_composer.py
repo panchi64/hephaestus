@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -122,6 +123,6 @@ async def test_startup_reconcile_leaves_a_parked_subagent_live(
         assert records is not None
         _ = await await_parked(app, started.run_id)
 
-        assert await records.reconcile_stranded() == 0
+        assert await records.stranded(datetime.now(UTC)) == []
         row = await records.get(started.subagent_id, "operator")
-        assert row is not None and row.status != "cancelled"
+        assert row is not None and row.status == "running"

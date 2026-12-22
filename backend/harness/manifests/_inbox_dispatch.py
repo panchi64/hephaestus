@@ -39,7 +39,8 @@ from runs import QueuedMessage, Run, RunRegistry
 from services.agents.definition import ToolAccess
 from services.conversations import ConversationStore
 from services.notifications import NotificationService
-from services.subagent_store import SubagentStore
+from services.subagent_store import ENDED_STATUSES, SubagentStore
+from services.subagents import ROOT_HANDLE
 from services.workspace import split_workspace_key
 
 logger = logging.getLogger(__name__)
@@ -371,6 +372,15 @@ class InboxDispatcher:
             applied=applied,
             depth=row.depth if row is not None else 0,
         )
+        stands = (
+            row.status
+            if row is not None
+            and records is not None
+            and not report_only
+            and row.status in ENDED_STATUSES
+            and not await self._parent_wrote(records, row, [lead])
+            else None
+        )
         opening = injected_part(lead)
         created = await self._turns.submit(
             # The part a delivery injected into a running turn arrives as, so the model
@@ -397,6 +407,8 @@ class InboxDispatcher:
             ledger_prompt_message_id=(self._wake_prompt(lead.id, row) if row is not None else None),
             takes_messages=not report_only,
         )
+        if stands is not None and created.run_id:
+            self.standing[created.run_id] = stands
         self._runs.inbox(conversation_id, owner_id).take(lead)
         if row is not None and records is not None:
             await records.reopen(row.id, created.run_id or "")
@@ -407,6 +419,23 @@ class InboxDispatcher:
         while len(self._chain) > 64:
             _ = self._chain.popitem(last=False)
         return True
+
+    async def _parent_wrote(
+        self, records: SubagentStore, row: SubagentRecord, opening: list[QueuedMessage]
+    ) -> bool:
+        """Whether the agent's parent sent one of the messages its next turn takes: those in
+        ``opening`` or what waits in its inbox."""
+        parent = await records.by_child(row.parent_conversation_id)
+        name = parent.handle if parent is not None else ROOT_HANDLE
+        waiting = self._runs.inbox(row.child_conversation_id, row.owner_id).deliverable()
+        return any(m.source == "agent" and m.sender == name for m in [*opening, *waiting])
+
+    async def owe_if_parent_wrote(
+        self, records: SubagentStore, row: SubagentRecord, run_id: str
+    ) -> None:
+        """Hold the turn ``run_id`` to a report again once the agent's parent has written."""
+        if await self._parent_wrote(records, row, []):
+            _ = self.standing.pop(run_id, None)
 
     async def _stall(
         self, root: str, owner_id: str, conversation_id: str, *, reason: str | None = None
