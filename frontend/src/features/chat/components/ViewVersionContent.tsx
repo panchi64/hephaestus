@@ -6,6 +6,7 @@ import {
   refresh,
   Show,
   Switch,
+  type Accessor,
 } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { api, useAuthedBlobUrl } from "~/lib/api";
@@ -96,30 +97,32 @@ export function ViewVersionContent(props: {
   const codeLang = (): string | undefined =>
     extensionOf(props.title) ?? undefined;
 
-  const urlArm = (render: (url: string) => JSX.Element): JSX.Element => (
+  const urlArm = (
+    render: (url: Accessor<string>) => JSX.Element,
+  ): JSX.Element => (
     <Resource
       data={objectUrl}
       loadingLabel="Loading view"
       errorMessage="Couldn't load this version"
     >
-      {(url) => <Show when={url()}>{(u) => render(u())}</Show>}
+      {(url) => <Show when={url()}>{render}</Show>}
     </Resource>
   );
 
-  const blobArm = (render: (b: Blob) => JSX.Element): JSX.Element => (
+  const blobArm = (render: (b: Accessor<Blob>) => JSX.Element): JSX.Element => (
     <Resource
       data={blob}
       loadingLabel="Loading view"
       errorMessage="Couldn't load this version"
       onRetry={() => void refresh(blob)}
     >
-      {(b) => render(b())}
+      {render}
     </Resource>
   );
 
-  const inlineText = (b: Blob): JSX.Element => (
+  const inlineText = (b: Accessor<Blob>): JSX.Element => (
     <BlobRead
-      data={b}
+      data={b()}
       read={readBlobText}
       loadingLabel="Loading view"
       errorMessage="Couldn't load this version"
@@ -165,7 +168,7 @@ export function ViewVersionContent(props: {
       <Match when={kind() === "image"}>
         {urlArm((url) => (
           <img
-            src={url}
+            src={url()}
             alt={props.title}
             class="h-full w-full object-contain"
           />
@@ -174,7 +177,7 @@ export function ViewVersionContent(props: {
       <Match when={kind() === "html"}>
         {urlArm((url) => (
           <SandboxedFrame
-            src={url}
+            src={url()}
             title={props.title}
             reloadKey={props.reloadKey}
             fontStep={props.fontStep}
@@ -184,7 +187,7 @@ export function ViewVersionContent(props: {
       <Match when={kind() === "svg"}>
         {blobArm((b) => (
           <SvgContent
-            data={b}
+            data={b()}
             name={props.title}
             fontStep={props.fontStep}
             softWrap={props.softWrap}
@@ -195,7 +198,7 @@ export function ViewVersionContent(props: {
       <Match when={kind() === "csv"}>
         {blobArm((b) => (
           <CsvTable
-            data={b}
+            data={b()}
             name={props.title}
             fontStep={props.fontStep}
             softWrap={props.softWrap}
@@ -206,7 +209,7 @@ export function ViewVersionContent(props: {
       <Match when={kind() === "json"}>
         {blobArm((b) => (
           <JsonTree
-            data={b}
+            data={b()}
             name={props.title}
             fontStep={props.fontStep}
             softWrap={props.softWrap}
@@ -217,7 +220,7 @@ export function ViewVersionContent(props: {
       <Match when={kind() === "pdf"}>
         {blobArm((b) => (
           <PdfViewer
-            data={b}
+            data={b()}
             name={props.title}
             fontStep={props.fontStep}
             softWrap={props.softWrap}
@@ -228,7 +231,7 @@ export function ViewVersionContent(props: {
       <Match when={kind() === "audio" || kind() === "video"}>
         {blobArm((b) => (
           <MediaPlayer
-            data={b}
+            data={b()}
             name={props.title}
             fontStep={props.fontStep}
             softWrap={props.softWrap}
@@ -240,14 +243,14 @@ export function ViewVersionContent(props: {
         {blobArm((b) => (
           <Show
             when={
-              b.size <
+              b().size <
               (kind() === "markdown"
                 ? INLINE_MARKDOWN_THRESHOLD
                 : INLINE_TEXT_THRESHOLD)
             }
             fallback={
               <RawTextViewer
-                data={b}
+                data={b()}
                 name={props.title}
                 fontStep={props.fontStep}
                 softWrap={props.softWrap}
@@ -266,13 +269,13 @@ export function ViewVersionContent(props: {
               {props.title}
             </Text>
             <Text variant="micro" tone="dim">
-              {bytes(b.size)} · {kind().toUpperCase()}
+              {bytes(b().size)} · {kind().toUpperCase()}
             </Text>
             <Button
               variant="ghost"
               size="sm"
               leading="download"
-              onClick={() => downloadBlob(props.title, b)}
+              onClick={() => downloadBlob(props.title, b())}
             >
               Download
             </Button>
