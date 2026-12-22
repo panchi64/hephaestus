@@ -38,7 +38,7 @@ A file read or written here is invisible to the file tools: `files_edit_file` ta
 read through `files_read_file`, and the operator sees a diff for the file tools' edits.
 
 - Chain dependent steps with `&&`. Independent commands can go out as parallel calls.
-- A command is stopped after `timeout_seconds` (default {SHELL_TIMEOUT_S:.0f}). For \
+- A command is stopped after `timeout` seconds (default {SHELL_TIMEOUT_S:.0f}). For \
 anything that keeps running (a dev server, a watcher, a long build), use \
 `shell_start_command`.
 - Output past {SHELL_MAX_OUTPUT_CHARS:,} characters keeps its tail. A long result is saved \
@@ -131,7 +131,7 @@ TOOL_LEAD: Mapping[str, str] = {
 ARG_TEXT: Mapping[str, Mapping[str, str]] = {
     "shell_run_command": {
         "command": "The command, as you would type it in a terminal.",
-        "timeout_seconds": f"Seconds before the command is stopped. Default {SHELL_TIMEOUT_S:.0f}.",
+        "timeout": f"Seconds before the command is stopped. Default {SHELL_TIMEOUT_S:.0f}.",
     },
     **{
         f"files_{tool}": {"path": f"Paths: {_PATHS}"}

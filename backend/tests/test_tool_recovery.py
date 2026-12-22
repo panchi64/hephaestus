@@ -220,6 +220,29 @@ async def test_a_call_asking_for_longer_is_given_it() -> None:
     assert "built within 1.0s" in str(result.content)
 
 
+@pytest.mark.parametrize(
+    ("category", "given_it"), [("shell", True), ("external", False)], ids=["shell", "external"]
+)
+async def test_only_the_shells_bare_timeout_is_read_as_seconds(
+    category: str, given_it: bool
+) -> None:
+    toolset: FunctionToolset[RunDeps] = FunctionToolset()
+
+    @toolset.tool_plain
+    async def run_command(timeout: float) -> str:
+        await asyncio.sleep(0.1)
+        return f"ran within {timeout}s"
+
+    _, messages, _ = await _drive(
+        f"{category}_run_command",
+        call_timeout_s=0.05,
+        args={"timeout": 1.0},
+        extra={category: toolset},
+    )
+    [result] = _results(messages)
+    assert ("ran within 1.0s" in str(result.content)) is given_it
+
+
 async def test_a_category_that_cannot_list_its_tools_does_not_end_the_run() -> None:
     answer, _, _ = await _drive("boom_explode", extra={"down": _Down()})
     assert answer == "carried on"

@@ -9,6 +9,7 @@ from typing import cast
 import pydantic_ai_harness._output as harness_output
 import pydantic_ai_harness.file_system._toolset as harness_files
 import pydantic_ai_harness.playwright._toolset as harness_browser
+import pydantic_ai_harness.shell._limits as harness_limits
 import pydantic_ai_harness.shell._toolset as harness_shell
 import pytest
 from playwright.async_api import Error as PlaywrightError
@@ -18,7 +19,13 @@ from pydantic_ai_harness.playwright import EgressPolicy
 
 from tools.browse_output import shaped_result
 from tools.fenced import fenced_result
-from tools.shell_output import NOTES_HEADING, UNKNOWN_COMMAND, framed_output, with_notes
+from tools.shell_output import (
+    NOTES_HEADING,
+    TRUNCATED,
+    UNKNOWN_COMMAND,
+    framed_output,
+    with_notes,
+)
 
 _FENCE = '<untrusted id="'
 
@@ -134,8 +141,10 @@ def test_the_harness_strings_rewritten_here_are_still_the_harnesss():
     """An upgrade that rewords one of these turns its handling off silently: pinned here."""
     shell = inspect.getsource(harness_shell)
     assert UNKNOWN_COMMAND.rstrip() in shell
-    assert "[Command timed out after" in shell and "[status: " in shell and "[stopped]" in shell
-    assert "output truncated, showing last" in inspect.getsource(harness_output)
+    assert "[status: " in shell and "[stopped]" in shell
+    timed_out = framed_output("run_command", f"[stdout]\nok\n{harness_limits.format_timeout(5.0)}")
+    assert "timed out" in _outside(timed_out)
+    assert TRUNCATED.match(harness_output.truncate_tail("x" * 200, 100))
     assert "Path not found: " in inspect.getsource(harness_files)
     assert "f'JS error: " in inspect.getsource(harness_browser)
 

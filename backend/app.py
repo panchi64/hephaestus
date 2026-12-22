@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -100,6 +101,8 @@ async def _wire(app: FastAPI, settings: Settings, lifecycle: LifecycleRegistry) 
     """Build the process-scoped units and the closed workspace, opening it when a boot
     passphrase is configured."""
     state = app_state(app)
+    # Pydantic AI otherwise asks info.pydantic.dev for newer releases once a day.
+    _ = os.environ.setdefault("PYDANTIC_AI_NO_VERSION_CHECK", "1")
     # Before anything can start an agent, so no run goes untraced. The trace store attaches
     # to the sink when the workspace opens.
     state.span_sink = SpanSink(asyncio.get_running_loop())
