@@ -6,6 +6,7 @@ import {
   failureOf,
   plainFailure,
   rememberFailure,
+  turnFailure,
 } from "./runFailure";
 
 const said = (kind: string | null, message = ""): string | undefined =>
@@ -44,6 +45,30 @@ describe("a model's failure in plain words", () => {
   });
 });
 
+describe("a failure read back after a reload", () => {
+  const read = (detail: string) => {
+    const failure = turnFailure("never-seen", detail);
+    return failure && plainFailure(failure)?.said;
+  };
+
+  test("is told by its class, then by its status, on a redo's note too", () => {
+    expect(read(`${ERRORED_DETAIL} (ModelRateLimitError 429)`)).toContain(
+      "limiting how many requests",
+    );
+    expect(read(`${ERRORED_DETAIL} (ModelHTTPError 402)`)).toContain(
+      "out of credit",
+    );
+    expect(
+      read(`regenerate unanswered: ${ERRORED_DETAIL} (ModelNotFoundError 404)`),
+    ).toContain("no model by that name");
+  });
+
+  test("claims nothing for an older row or another stop", () => {
+    expect(turnFailure("never-seen", ERRORED_DETAIL)).toBeUndefined();
+    expect(turnFailure("never-seen", "no activity for 1 s")).toBeUndefined();
+  });
+});
+
 describe("carrying a failure across a re-read", () => {
   const row = (id: string, over: Partial<ChatMessage> = {}): ChatMessage => ({
     id,
@@ -58,7 +83,12 @@ describe("carrying a failure across a re-read", () => {
     rememberFailure("a-live-9", failure);
     carryFailure(
       [row("u-live-9"), row("a-live-9", { role: "assistant" })],
-      [row("n1", { blocked: true, blockedDetail: ERRORED_DETAIL })],
+      [
+        row("n1", {
+          blocked: true,
+          blockedDetail: `${ERRORED_DETAIL} (ModelAuthenticationError 401)`,
+        }),
+      ],
     );
     expect(failureOf("n1")).toEqual(failure);
   });

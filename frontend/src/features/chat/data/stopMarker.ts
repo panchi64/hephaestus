@@ -7,8 +7,12 @@ import {
  *  operator stopped. */
 export const OPERATOR_STOP_DETAIL = "cancelled by the operator";
 
-/** Mirrored verbatim from `agent/flush.py`: the `blocked_reason` of a turn that failed. */
+/** Mirrored verbatim from `agent/flush.py`: how the `blocked_reason` of a turn that failed
+ *  begins. The error's class and HTTP status follow in brackets: `… (ModelHTTPError 429)`. */
 export const ERRORED_DETAIL = "an unexpected error stopped this turn";
+const ERRORED = new RegExp(
+  `^${ERRORED_DETAIL}(?: \\((\\w+)(?: (\\d{3}))?\\))?$`,
+);
 
 /** Mirrored from `services/conversations/recording.py`: how the marker opens on a turn the
  *  thread went back to because redoing it wrote nothing. The stop's own reason follows. */
@@ -38,8 +42,30 @@ const PLAIN_REASONS: Record<string, string> = {
   [CONTEXT_OVERFLOW_DETAIL]: "this thread is too long for the model",
   [CONTEXT_OVERFLOW_AFTER_FOLD_DETAIL]:
     "this thread is still too long for the model after compacting",
-  [ERRORED_DETAIL]: "something went wrong",
 };
+
+export interface StoredFailure {
+  /** Null on a row stored before the class was. */
+  kind: string | null;
+  status: number | null;
+  /** The marked turn is the answer kept from before a redo that failed. */
+  redo: boolean;
+}
+
+/** What a stored reason says of a failure, or undefined for any other stop. */
+export function storedFailure(
+  detail: string | undefined,
+): StoredFailure | undefined {
+  const redo = UNANSWERED.find(({ prefix }) => detail?.startsWith(prefix));
+  const found = ERRORED.exec(detail?.slice(redo?.prefix.length ?? 0) ?? "");
+  if (!found) return undefined;
+  const [, kind, status] = found;
+  return {
+    kind: kind ?? null,
+    status: status ? Number(status) : null,
+    redo: redo !== undefined,
+  };
+}
 
 /** A stopped turn's `blocked_reason`, as the transcript words it. */
 export function stopMarker(detail: string | undefined): StopMarker {
@@ -65,6 +91,8 @@ export function stopMarker(detail: string | undefined): StopMarker {
   const reason =
     detail === undefined
       ? "a run limit was reached"
-      : (PLAIN_REASONS[detail] ?? detail.replace(/^stopped: /, ""));
+      : storedFailure(detail)
+        ? "something went wrong"
+        : (PLAIN_REASONS[detail] ?? detail.replace(/^stopped: /, ""));
   return { text: `Stopped: ${reason}`, byOperator: false, resumable: true };
 }

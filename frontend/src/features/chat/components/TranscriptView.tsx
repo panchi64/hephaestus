@@ -31,6 +31,7 @@ export interface TranscriptViewProps {
   /** Why the history could not be read, in the backend's words. */
   historyError: () => string | undefined;
   onRetryHistory: () => void;
+  onWithdrawQueued: (messageId: string) => void;
   /** Shared with the composer dock so the two agree. */
   measure: string;
   /** Px height of the title block laid over the top of this scroll region. */
@@ -198,7 +199,7 @@ export function TranscriptView(props: TranscriptViewProps): JSX.Element {
                 <InboxRows
                   inbox={props.stream.inbox()}
                   onEdit={(id, text) => void props.stream.editQueued(id, text)}
-                  onWithdraw={(id) => void props.stream.withdrawQueued(id)}
+                  onWithdraw={(id) => props.onWithdrawQueued(id)}
                   onHold={(id, held) => void props.stream.holdQueued(id, held)}
                 />
               </ErrorBoundary>

@@ -505,8 +505,8 @@ def build_chat_orchestrator(
                 title_settings=title_settings,
                 workspace_key=workspace_key,
             )
-        except Exception:
-            flush.flush_error()
+        except Exception as exc:
+            flush.flush_error(exc)
             flush.disarm()
             raise
         # Recorded before the model is called so a thread opened mid-run has it and an early
@@ -648,13 +648,13 @@ def build_chat_orchestrator(
                     await store.set_overhead(conversation_id, run.context_overhead)
                 except Exception:
                     logger.warning("failed to record context overhead", exc_info=True)
-        except Exception:
+        except Exception as exc:
             # Persist what the turn produced, with a legible marker, so an escaped error
             # doesn't drop the operator's prompt. Never touches `run.status`: the registry
             # decides the outcome. Flushes via `_turn_messages_or_prompt` because an error
             # before the first step leaves `partial_history_ref` empty and the typed prompt
             # would be lost.
-            flush.flush_error()
+            flush.flush_error(exc)
             # The task is unwinding, so no further hook call is legitimate.
             flush.disarm()
             raise
@@ -751,10 +751,10 @@ def build_resume_orchestrator(
                     conversation_id=parked.conversation_id,
                     is_first_turn=parked.persist_from == 0,
                 )
-        except Exception:
+        except Exception as exc:
             # As in the chat orchestrator: an unhandled exception must not drop the turn,
             # which on a resume includes everything since the park.
-            flush.flush_error()
+            flush.flush_error(exc)
             flush.disarm()
             raise
 

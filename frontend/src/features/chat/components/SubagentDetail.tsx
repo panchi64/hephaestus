@@ -14,6 +14,7 @@ import { createStickToBottom } from "../stickToBottom";
 import { asksOperator, fullness, stateSpec } from "../subagentRoster";
 import { useSubagentTranscript } from "../subagentTranscript";
 import { taskSummary, tasksAt } from "../taskItems";
+import { withdrawQueued } from "../withdrawQueued";
 import { AgentAsk } from "./AgentAskDock";
 import { InboxRows } from "./InboxRows";
 import { SubagentChanges, SubagentReports } from "./SubagentSections";
@@ -216,7 +217,13 @@ export function SubagentDetail(props: {
         <InboxRows
           inbox={stream.inbox()}
           onEdit={(id, text) => void stream.editQueued(id, text)}
-          onWithdraw={(id) => void stream.withdrawQueued(id)}
+          onWithdraw={(id) =>
+            void withdrawQueued(id, {
+              items: stream.inbox().items,
+              withdraw: stream.withdrawQueued,
+              giveBack: stream.stashDraft,
+            })
+          }
           onHold={(id, held) => void stream.holdQueued(id, held)}
         />
       </Transcript>

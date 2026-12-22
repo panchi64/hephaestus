@@ -29,6 +29,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from pydantic_ai import ModelMessage
+from pydantic_ai.exceptions import ModelHTTPError
 
 from runs import Run
 from runs.events.tools import ToolCompleted, ToolFailed
@@ -41,6 +42,14 @@ from .history import CallOutcome, TurnStart, close_tool_calls
 # via `blocked_reason` so a reload shows the same explanation the live stream did, without
 # touching `run.status`, which the registry itself decides).
 ERRORED_DETAIL = "an unexpected error stopped this turn"
+
+
+def errored_detail(exc: Exception) -> str:
+    """The marker of a turn ``exc`` stopped, naming its class and any HTTP status
+    (``… (ModelHTTPError 429)``), which `data/stopMarker.ts` reads back. Never its message:
+    a provider's text can quote the request or a key, and the column is plain."""
+    status = f" {exc.status_code}" if isinstance(exc, ModelHTTPError) else ""
+    return f"{ERRORED_DETAIL} ({type(exc).__name__}{status})"
 
 
 @dataclass(frozen=True)
@@ -107,12 +116,12 @@ class TurnFlush:
         # status once the cancellation lands, and blocking here would clobber it.
         self._write(cancelled_phrase(self.run.stop_cause), block=False, fallback=None)
 
-    def flush_error(self) -> None:
+    def flush_error(self, exc: Exception) -> None:
         """The unwinding-exception path. Never touches ``run.status`` — for an unhandled
         exception the registry decides the terminal outcome."""
         if self.done:
             return
-        self._write(ERRORED_DETAIL, block=False, fallback=StopCause.error)
+        self._write(errored_detail(exc), block=False, fallback=StopCause.error)
 
     def _write(self, detail: str, *, block: bool, fallback: StopCause | None) -> None:
         """Record the turn so far; ``fallback`` names who stopped it when the run doesn't."""

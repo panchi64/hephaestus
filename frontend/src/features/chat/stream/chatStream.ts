@@ -344,6 +344,8 @@ export function createChatStream(
       fileRefs?: string[];
       /** The chat model to switch to first; the message isn't sent if that fails. */
       model?: ModelSelection | null;
+      /** Called with the queued message's id when the thread was busy. */
+      onQueued?: (messageId: string) => void;
     } = {},
   ): Promise<boolean> {
     const { continuesMessageId, command, fileRefs, model } = extras;
@@ -448,6 +450,8 @@ export function createChatStream(
       return refused(couldnt("send the message", err));
     }
     started?.(created.run_id ?? null);
+    if ("queued_message_id" in created)
+      extras.onQueued?.(created.queued_message_id);
     if (!onThread()) {
       leftBehind(created.conversation_id);
       return true;

@@ -26,6 +26,7 @@ import {
   holdItem,
   inboxFromDto,
   removeItem,
+  type InboxItem,
   type InboxState,
 } from "../inbox";
 
@@ -55,7 +56,9 @@ export interface SteeringOps {
   settle: () => Promise<InboxDTO | null>;
   /** Back to an empty inbox — the thread changed. */
   reset: () => void;
-  withdraw: (messageId: string) => Promise<void>;
+  /** Resolves with the message taken back, so the caller can return its text, or null when
+   *  it was not: that has already been reported. */
+  withdraw: (messageId: string) => Promise<InboxItem | null>;
   edit: (messageId: string, text: string) => Promise<void>;
   /** Ask the inbox to hold a message back, or to stop holding it. Taken while the
    *  operator has it open in an editor, released when they save or give up. */
@@ -123,13 +126,15 @@ export function createSteeringOps(deps: SteeringDeps): SteeringOps {
     toast.warn(`Too late to ${what}. The message already reached the model.`);
   };
 
-  async function withdraw(messageId: string): Promise<void> {
+  async function withdraw(messageId: string): Promise<InboxItem | null> {
     const id = deps.conversationId();
-    if (id === null) return;
+    const item = current.items.find((each) => each.id === messageId);
+    if (id === null) return null;
     try {
       await api.del(`/conversations/${id}/inbox/${messageId}`);
       setInbox(removeItem(current, messageId));
       if (id === deps.conversationId()) deps.afterRelease(false);
+      return item ?? null;
     } catch (err) {
       if (isApiError(err) && err.status === 404) {
         tooLate("withdraw");
@@ -137,6 +142,7 @@ export function createSteeringOps(deps: SteeringDeps): SteeringOps {
       } else {
         toast.error(couldnt("withdraw the message", err));
       }
+      return null;
     }
   }
 

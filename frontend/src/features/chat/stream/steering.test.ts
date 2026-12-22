@@ -122,7 +122,7 @@ describe("acting on a queued message", () => {
     const h = harness();
     h.seed(["a", "b"]);
     const del = spy(spyOn(api, "del")).mockResolvedValue(undefined);
-    await h.ops.withdraw("a");
+    expect((await h.ops.withdraw("a"))?.text).toBe("text a");
     expect(del).toHaveBeenCalledWith("/conversations/A/inbox/a");
     expect(h.ids()).toEqual(["b"]);
     expect(h.released).toEqual([false]);
@@ -133,7 +133,7 @@ describe("acting on a queued message", () => {
     h.seed(["a"]);
     spy(spyOn(api, "del")).mockRejectedValue({ status: 403, detail: "no" });
     spy(spyOn(api, "get")).mockResolvedValue(dto(["a"]));
-    await h.ops.withdraw("a");
+    expect(await h.ops.withdraw("a")).toBeNull();
     expect(h.ids()).toEqual(["a"]);
   });
 

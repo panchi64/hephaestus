@@ -32,7 +32,7 @@ BUILTIN_ACTIONS: tuple[CommandSpec, ...] = (
         action="compact",
         title="Compact now",
         description=(
-            "Fold this thread's earlier turns into a summary without waiting for the threshold."
+            "Compact this thread's earlier turns into a summary without waiting for the threshold."
         ),
         argument_hint="what the summary should keep",
     ),
@@ -50,7 +50,7 @@ BUILTIN_ACTIONS: tuple[CommandSpec, ...] = (
         kind="action",
         action="retitle",
         title="Retitle this thread",
-        description="Have the backend name the conversation again from what it now holds.",
+        description="Name this thread again from what it now holds.",
     ),
     CommandSpec(
         name="new",
@@ -58,7 +58,7 @@ BUILTIN_ACTIONS: tuple[CommandSpec, ...] = (
         kind="action",
         action="new-thread",
         title="New thread",
-        description="Start a fresh conversation in the current mode.",
+        description="Start a new thread in the same project.",
     ),
     CommandSpec(
         name="level",

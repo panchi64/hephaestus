@@ -1,12 +1,14 @@
 /** A failed run in plain words: what went wrong with the model's endpoint and what to do. */
 
-import { ERRORED_DETAIL } from "./data/stopMarker";
+import { storedFailure } from "./data/stopMarker";
 import type { ChatMessage } from "./model";
 
 /** From `run.error`. `kind` is the backend's exception class, which names the cause. */
 export interface RunFailure {
   kind: string | null;
+  /** Empty for a failure read back from the thread, which keeps only its class and status. */
   message: string;
+  status?: number | null;
 }
 
 export interface PlainFailure {
@@ -130,7 +132,7 @@ export function plainFailure(failure: RunFailure): PlainFailure | undefined {
   const { kind, message } = failure;
   if (kind && Object.hasOwn(BY_KIND, kind)) return PLAIN[BY_KIND[kind]];
   // How the library prints an HTTP error, which is all a sub-agent's row keeps of one.
-  const status = /^status_code: (\d{3})\b/.exec(message)?.[1];
+  const status = failure.status ?? /^status_code: (\d{3})\b/.exec(message)?.[1];
   return status ? PLAIN[byStatus(Number(status))] : undefined;
 }
 
@@ -140,12 +142,26 @@ export const UNKNOWN_FAILURE: PlainFailure = {
   inModels: false,
 };
 
-/** Failures seen by this window, by the row that shows them. The backend stores only that a
- *  turn failed, so a reload has no more to say than that. */
+/** Failures seen by this window, by the row that shows them: the thread stores no message. */
 const seen = new Map<string, RunFailure>();
 
 export const failureOf = (messageId: string): RunFailure | undefined =>
   seen.get(messageId);
+
+/** A marked turn's failure: as this window saw it, else as the thread stored it. Undefined
+ *  for another kind of stop, and for a row stored before the class was. */
+export function turnFailure(
+  messageId: string,
+  detail: string | undefined,
+): RunFailure | undefined {
+  const stored = storedFailure(detail);
+  if (!stored) return undefined;
+  const live = failureOf(messageId);
+  if (live) return live;
+  return stored.kind === null
+    ? undefined
+    : { kind: stored.kind, status: stored.status, message: "" };
+}
 
 export function rememberFailure(messageId: string, failure: RunFailure): void {
   seen.set(messageId, failure);
@@ -161,6 +177,6 @@ export function carryFailure(
     .map((m) => failureOf(m.id))
     .findLast((each) => each !== undefined);
   const marked = next.findLast((m) => m.blocked);
-  if (failure && marked?.blockedDetail?.endsWith(ERRORED_DETAIL))
+  if (failure && marked && storedFailure(marked.blockedDetail))
     rememberFailure(marked.id, failure);
 }

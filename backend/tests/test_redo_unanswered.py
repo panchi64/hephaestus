@@ -41,7 +41,7 @@ from ._json import json_body, s
 _REASONS = {
     "cancel": "cancelled by the operator",
     "timeout": "no activity for 1 second",
-    "error": "an unexpected error stopped this turn",
+    "error": "an unexpected error stopped this turn (RuntimeError)",
 }
 
 

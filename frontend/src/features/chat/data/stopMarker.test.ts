@@ -45,6 +45,10 @@ test.each([
     "Stopped: reached the agent's request limit",
   ],
   ["an unexpected error stopped this turn", "Stopped: something went wrong"],
+  [
+    "an unexpected error stopped this turn (ModelHTTPError 503)",
+    "Stopped: something went wrong",
+  ],
   [CONTEXT_OVERFLOW_DETAIL, "Stopped: this thread is too long for the model"],
   [undefined, "Stopped: a run limit was reached"],
 ])("%s reads as %s", (detail, text) => {

@@ -356,7 +356,7 @@ async def test_an_error_keeps_the_text_and_drops_the_call_it_cut(tmp_path: Path)
     await thread.reload()
     assert await thread.shown() == [
         ("user", "the question", None),
-        ("assistant", _HALF, "an unexpected error stopped this turn"),
+        ("assistant", _HALF, "an unexpected error stopped this turn (RuntimeError)"),
     ]
     messages = await thread.next_request()
     assert _text(messages) == [_HALF]
@@ -383,7 +383,7 @@ async def test_exhausted_retries_keep_only_the_last_attempt(
     await thread.reload()
     assert await thread.shown() == [
         ("user", "the question", None),
-        ("assistant", _HALF, "an unexpected error stopped this turn"),
+        ("assistant", _HALF, "an unexpected error stopped this turn (ModelHTTPError 503)"),
     ]
     assert _text(await thread.next_request()) == [_HALF]
     await thread.store.stop()

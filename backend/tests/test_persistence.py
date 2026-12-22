@@ -579,14 +579,15 @@ async def test_unhandled_exception_persists_the_partial_turn_and_errors(tmp_path
 
     views = await store.messages_view(conv)
     assert views[0].role == "user"
-    assert views[-1].blocked_reason == "an unexpected error stopped this turn"
+    marker = "an unexpected error stopped this turn (RuntimeError)"
+    assert views[-1].blocked_reason == marker
 
     # Reload parity: a cold store rehydrates the same marker from the DB.
     await store.stop()
     cold = ConversationStore(db_engine, await _unlocked_vault(tmp_path))
     await cold.start()
     cold_views = await cold.messages_view(conv)
-    assert cold_views[-1].blocked_reason == "an unexpected error stopped this turn"
+    assert cold_views[-1].blocked_reason == marker
     await cold.stop()
 
 

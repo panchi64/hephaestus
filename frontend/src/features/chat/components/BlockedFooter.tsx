@@ -3,8 +3,8 @@ import type { JSX } from "@solidjs/web";
 import { useSettingsRoute } from "~/app/settings-dialog/useSettingsRoute";
 import { CONTEXT_OVERFLOW_DETAIL } from "~/lib/stream";
 import { Button, Disclosure, Icon, Text } from "~/ui";
-import { ERRORED_DETAIL, stopMarker } from "../data/stopMarker";
-import { failureOf, plainFailure, UNKNOWN_FAILURE } from "../runFailure";
+import { stopMarker, storedFailure } from "../data/stopMarker";
+import { plainFailure, turnFailure, UNKNOWN_FAILURE } from "../runFailure";
 
 export interface BlockedFooterProps {
   messageId: string;
@@ -35,11 +35,14 @@ function OpenModels(): JSX.Element {
 export function BlockedFooter(props: BlockedFooterProps): JSX.Element {
   const overflowed = () => props.detail === CONTEXT_OVERFLOW_DETAIL;
   const marker = () => stopMarker(props.detail);
-  const failure = createMemo(() =>
-    props.detail?.endsWith(ERRORED_DETAIL)
-      ? failureOf(props.messageId)
-      : undefined,
-  );
+  const failure = createMemo(() => turnFailure(props.messageId, props.detail));
+  /** The endpoint's own text, or what is left of it once the page has been reloaded. */
+  const details = () => {
+    const failed = failure();
+    if (!failed || failed.message) return failed?.message;
+    const named = [failed.kind, failed.status].filter(Boolean).join(" ");
+    return `${named}. The error's own text isn't kept after a reload.`;
+  };
   const plain = createMemo(() => {
     const failed = failure();
     return failed && (plainFailure(failed) ?? UNKNOWN_FAILURE);
@@ -49,7 +52,9 @@ export function BlockedFooter(props: BlockedFooterProps): JSX.Element {
     if (!known) return marker().text;
     const said = `${known.said} ${known.next}`;
     // The turn on screen is an earlier answer, so the marker says that first.
-    return props.detail === ERRORED_DETAIL ? said : `${marker().text} ${said}`;
+    return storedFailure(props.detail)?.redo
+      ? `${marker().text} ${said}`
+      : said;
   };
   return (
     <div class="flex flex-col gap-1">
@@ -90,7 +95,7 @@ export function BlockedFooter(props: BlockedFooterProps): JSX.Element {
           </Button>
         </Show>
       </div>
-      <Show when={failure()?.message}>
+      <Show when={details()}>
         {(message) => (
           <Disclosure label="Details">
             <Text

@@ -93,6 +93,7 @@ import {
   parsePermissionLevel,
 } from "../model";
 import { NewThreadPlate } from "../components/NewThreadPlate";
+import { noteQueued, withdrawQueued } from "../withdrawQueued";
 import { UnreadCell } from "../components/UnreadCell";
 import { createRoomReads, unreadLine } from "../roomReads";
 import { couldnt } from "../couldnt";
@@ -462,6 +463,7 @@ function ChatRoom(): JSX.Element {
     const sent = await stream.send(text, attachmentIds, {
       command: intent.command,
       fileRefs: refs,
+      onQueued: (id) => noteQueued(id, files),
     });
     if (sent || (mounted && composerUp() && draftKey() === from)) {
       noteSend(files, sent);
@@ -515,7 +517,14 @@ function ChatRoom(): JSX.Element {
   const dockVisible = () => dockOpen() && inbox().items.length > 0;
   const inboxActions = {
     onEdit: (id: string, text: string) => void stream.editQueued(id, text),
-    onWithdraw: (id: string) => void stream.withdrawQueued(id),
+    onWithdraw: (id: string) => {
+      const from = draftKey();
+      void withdrawQueued(id, {
+        items: inbox().items,
+        withdraw: stream.withdrawQueued,
+        giveBack: (text, files) => returnDraft(from, text, files),
+      });
+    },
     onHold: (id: string, held: boolean) => void stream.holdQueued(id, held),
     onResume: () => void stream.resumeInbox(),
   };
@@ -593,6 +602,7 @@ function ChatRoom(): JSX.Element {
               history={history}
               historyError={historyError}
               onRetryHistory={reloadHistory}
+              onWithdrawQueued={inboxActions.onWithdraw}
               measure={MEASURE}
               insetTop={overlayHeight}
               empty={

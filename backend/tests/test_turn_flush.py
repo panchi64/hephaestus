@@ -19,8 +19,9 @@ from pydantic_ai import (
     ToolReturnPart,
     UserPromptPart,
 )
+from pydantic_ai.exceptions import ModelHTTPError, ModelRateLimitError
 
-from agent.flush import ERRORED_DETAIL, PersistContext, TurnFlush
+from agent.flush import ERRORED_DETAIL, PersistContext, TurnFlush, errored_detail
 from agent.history import (
     UNFINISHED_CALL,
     TurnStart,
@@ -122,7 +123,7 @@ def test_a_recorded_turn_is_not_recorded_again_by_the_error_path():
     flush.arm()
 
     _cancel(run)
-    flush.flush_error()  # the task then unwinds
+    flush.flush_error(RuntimeError("late"))  # the task then unwinds
 
     assert len(recorded) == 1
     assert recorded[0][1] == _CANCELLED  # the cancel's marker, not overwritten
@@ -188,9 +189,7 @@ async def test_a_stop_mid_batch_keeps_what_each_call_did():
     )
     _ = run.emit(ToolCompleted(tool_call_id="a", name="files_write_file", result="Wrote a.md."))
     _ = run.emit(ToolFailed(tool_call_id="c", name="shell_run_command", error="exit 1"))
-    _ = run.emit(
-        ToolCompleted(tool_call_id="n", name="files_read_file", parent_tool_call_id="b")
-    )
+    _ = run.emit(ToolCompleted(tool_call_id="n", name="files_read_file", parent_tool_call_id="b"))
     recorded: Recorded = []
     _flush(
         run,
@@ -271,7 +270,7 @@ def test_an_error_s_unfinished_calls_are_not_blamed_on_the_operator():
         lambda: [_message("q"), calls],
         lambda: PersistContext(conversation_id="c", start=TurnStart()),
         recorded,
-    ).flush_error()
+    ).flush_error(RuntimeError("boom"))
 
     closing = recorded[0][0][-1]
     assert isinstance(closing, ModelRequest)
@@ -288,7 +287,12 @@ def test_the_error_path_marks_the_turn_with_its_own_sentence():
         recorded,
     )
 
-    flush.flush_error()
+    refused = ModelHTTPError.for_category(
+        ModelRateLimitError, status_code=429, model_name="m", body="key sk-secret is over its limit"
+    )
+    flush.flush_error(refused)
 
-    assert recorded[0][1] == ERRORED_DETAIL
+    # The class and status, which the client words; never what the provider wrote.
+    assert recorded[0][1] == f"{ERRORED_DETAIL} (ModelRateLimitError 429)"
+    assert errored_detail(ValueError("private")) == f"{ERRORED_DETAIL} (ValueError)"
     assert run.status is not RunStatus.blocked  # the registry decides an error's outcome
