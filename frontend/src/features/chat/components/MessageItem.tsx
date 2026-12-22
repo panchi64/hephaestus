@@ -234,7 +234,7 @@ function BlockedFooter(props: {
           Compact and retry
         </Button>
       </Show>
-      <Show when={props.onContinue}>
+      <Show when={marker().resumable && props.onContinue}>
         <Button
           variant="ghost"
           size="sm"

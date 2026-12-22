@@ -99,7 +99,7 @@ from .naming import (
     release_title,
 )
 from .parking import DEFAULT_BINDING, ParkedTurn
-from .prelude import TurnSetup, opening_request, prepare_turn, record_prompt
+from .prelude import opening_request, prepare_turn, record_prompt, unprepared_setup
 from .recompose import ParkedFacts, Recomposed
 from .summarize import (
     AutoCompactPolicy,
@@ -398,7 +398,12 @@ def build_chat_orchestrator(
         # defaults, the right record for a turn that stopped before it began.
         # `setup.turn_start` is one shared mutable object because an in-turn fold moves it
         # and `drive_turn` rewrites it in place.
-        setup = TurnSetup(prompt_part=prompt_part)
+        setup = unprepared_setup(
+            prompt=prompt,
+            prompt_part=prompt_part,
+            attachment_ids=attachment_ids if uploads is not None else None,
+            file_refs=file_refs,
+        )
         # Only a fresh prompt records a user request to stamp; a regenerate re-answers one
         # already stamped, and `prepare_turn` ignores the expansion's twin for the same reason.
         stamped = command if prompt is not None else None
@@ -419,6 +424,10 @@ def build_chat_orchestrator(
                 # As far as the prelude got: the context resolved so far rides along, so
                 # writing this back over a recorded prompt keeps what it held.
                 return [opening_request(setup, prompt)]
+            # A regenerate stopped inside the prelude opens on the request it re-answers.
+            if store is not None and conversation_id is not None and run.prompt_message_id:
+                asked = store.recorded_request(conversation_id, run.prompt_message_id)
+                return [asked] if asked is not None else []
             return []
 
         def _flush_context() -> PersistContext:
@@ -436,7 +445,9 @@ def build_chat_orchestrator(
             )
             return PersistContext(
                 conversation_id=conversation_id,
-                start=TurnStart(prompt_message_id=setup.turn_start.prompt_message_id),
+                start=TurnStart(
+                    prompt_message_id=setup.turn_start.prompt_message_id or run.prompt_message_id
+                ),
                 clean_drop=_flush_clean_drop(),
             )
 
@@ -469,32 +480,35 @@ def build_chat_orchestrator(
         if prompt is None and store is not None and conversation_id is not None:
             run.prompt_message_id = await store.leaf_id(conversation_id)
 
-        # Outside the `try` below on purpose: an exception here takes the armed hooks' path,
-        # not `flush.flush_error()`.
-        await prepare_turn(
-            setup,
-            run,
-            agent,
-            prompt=prompt,
-            store=store,
-            conversation_id=conversation_id,
-            settings=settings,
-            caps=capabilities,
-            uploads=uploads,
-            attachment_ids=attachment_ids,
-            file_refs=file_refs,
-            turn_context=turn_context,
-            caller_context=context,
-            vision=vision,
-            binding=binding,
-            prompt_context_providers=prompt_context_providers,
-            auto_compact=auto_compact,
-            disabled_tools=disabled_tools,
-            context_window=context_window,
-            title_model=title_model,
-            title_settings=title_settings,
-            workspace_key=workspace_key,
-        )
+        try:
+            await prepare_turn(
+                setup,
+                run,
+                agent,
+                prompt=prompt,
+                store=store,
+                conversation_id=conversation_id,
+                settings=settings,
+                caps=capabilities,
+                uploads=uploads,
+                attachment_ids=attachment_ids,
+                file_refs=file_refs,
+                turn_context=turn_context,
+                caller_context=context,
+                vision=vision,
+                binding=binding,
+                prompt_context_providers=prompt_context_providers,
+                auto_compact=auto_compact,
+                disabled_tools=disabled_tools,
+                context_window=context_window,
+                title_model=title_model,
+                title_settings=title_settings,
+                workspace_key=workspace_key,
+            )
+        except Exception:
+            flush.flush_error()
+            flush.disarm()
+            raise
         # Recorded before the model is called so a thread opened mid-run has it and an early
         # stop leaves it standing.
         record_prompt(

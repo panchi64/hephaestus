@@ -8,6 +8,8 @@ first; the launch is identical (``submit_turn``).
 from __future__ import annotations
 
 import logging
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import replace
 
 from fastapi import APIRouter, HTTPException, Request
@@ -294,6 +296,17 @@ async def send_chat(
         deps.release_conversation(request, conversation_id)
 
 
+@contextmanager
+def _abandons_redo(store: ConversationStore, conversation_id: str) -> Generator[None]:
+    """Put the leaf a regenerate or edit moved back if its turn can't be submitted, or the
+    thread would end on a prompt whose answer is out of reach."""
+    try:
+        yield
+    except BaseException:
+        store.abandon_redo(conversation_id)
+        raise
+
+
 @router.post("/regenerate", status_code=202, response_model=ChatCreated)
 async def regenerate(body: RegenerateCreate, request: Request) -> ChatCreated:
     """Re-answer a turn: drop back to the user request that produced ``message_id`` and run
@@ -328,16 +341,17 @@ async def regenerate(body: RegenerateCreate, request: Request) -> ChatCreated:
             raise HTTPException(status_code=404, detail="message not found")
         # The turn that showed the standing blocks may be the one just set aside.
         LEDGER.forget(body.conversation_id)
-        created = await submit_turn(
-            request,
-            prompt=None,
-            conversation_id=body.conversation_id,
-            models=models,
-            # After `regenerate_point`, which puts the re-answered turn at the leaf; before
-            # it this would report whichever turn the thread ended on. `@` references need
-            # no such step: their marker persisted with the prompt.
-            command=(await store.turn_stamps(body.conversation_id)).command,
-        )
+        with _abandons_redo(store, body.conversation_id):
+            created = await submit_turn(
+                request,
+                prompt=None,
+                conversation_id=body.conversation_id,
+                models=models,
+                # After `regenerate_point`, which puts the re-answered turn at the leaf;
+                # before it this would report whichever turn the thread ended on. `@`
+                # references need no such step: their marker persisted with the prompt.
+                command=(await store.turn_stamps(body.conversation_id)).command,
+            )
         _resumed(request, body.conversation_id)
         return created
     finally:
@@ -381,15 +395,16 @@ async def edit(body: EditCreate, request: Request) -> ChatCreated:
         if not await store.edit_point(body.conversation_id, body.message_id):
             raise HTTPException(status_code=404, detail="message not found")
         LEDGER.forget(body.conversation_id)
-        created = await submit_turn(
-            request,
-            prompt=body.prompt,
-            conversation_id=body.conversation_id,
-            models=models,
-            attachment_ids=body.attachment_ids,
-            file_refs=stamps.file_refs,
-            command=stamps.command,
-        )
+        with _abandons_redo(store, body.conversation_id):
+            created = await submit_turn(
+                request,
+                prompt=body.prompt,
+                conversation_id=body.conversation_id,
+                models=models,
+                attachment_ids=body.attachment_ids,
+                file_refs=stamps.file_refs,
+                command=stamps.command,
+            )
         _resumed(request, body.conversation_id)
         return created
     finally:

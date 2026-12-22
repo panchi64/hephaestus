@@ -50,19 +50,16 @@ describe("markStopped marks the row the backend marks", () => {
     ["blank text", [text("\n")]],
     ["a call still being written", [call("preparing")]],
   ])("the prompt, when the answer holds %s", (_name, blocks) => {
-    const thread = [user("u"), answer("a", blocks)];
-    markStopped(thread, "a");
-    expect(marked(thread)).toEqual(["u"]);
+    const thread = [user("u-live-1"), answer("a", blocks)];
+    expect(markStopped(thread, "a")).toBe(true);
+    expect(marked(thread)).toEqual(["u-live-1"]);
   });
 
-  test.each(["subagent", "notice"] as const)(
-    "the %s row that opened a turn with nothing written",
-    (role) => {
-      const thread = [user("u"), { ...user("r"), role }, answer("a", [])];
-      markStopped(thread, "a");
-      expect(marked(thread)).toEqual(["r"]);
-    },
-  );
+  test("no row, when a turn already recorded was redone and wrote nothing", () => {
+    const thread = [user("u"), answer("a", [thinking])];
+    expect(markStopped(thread, "a")).toBe(false);
+    expect(marked(thread)).toEqual([]);
+  });
 
   test("the first answer of a run a message split", () => {
     const thread = [

@@ -8,7 +8,7 @@ from .core import StoreCore
 from .paths import active_path_model, bounds_turn, is_user_prompt, opens_turn, turn_start_index
 from .projection import MESSAGE, project
 from .rows import PersistJob, Row
-from .tree import Node, Tree
+from .tree import Node, Redo, Tree
 
 #: How long a forked thread's title may run before it is cut. The source's title is
 #: already a short summary, so this only bites on a hand-typed rename.
@@ -28,20 +28,6 @@ class NavigationMixin(StoreCore):
     # update. Regenerate/edit only reposition the leaf; the caller's next turn records the
     # new branch.
 
-    def _move_leaf(self, conversation_id: str, leaf_id: str | None) -> None:
-        """Queue an active-leaf move; the denormalized model rides along because the new
-        path may have run on a different one."""
-        tree = self._cache.get(conversation_id)
-        model = active_path_model(tree.active_path()) if tree is not None else None
-        self._submit(
-            PersistJob(
-                kind="active_leaf",
-                conversation_id=conversation_id,
-                active_leaf_id=leaf_id,
-                model=model,
-            )
-        )
-
     async def _reseat_to_parent(
         self, conversation_id: str, message_id: str, *, require_parent: bool
     ) -> bool:
@@ -58,9 +44,20 @@ class NavigationMixin(StoreCore):
         node = tree.nodes.get(message_id)
         if node is None or (require_parent and node.parent_id is None):
             return False
+        tree.redo = Redo(message_id, tree.active_leaf_id, edit=not require_parent)
         tree.active_leaf_id = node.parent_id
         self._move_leaf(conversation_id, tree.active_leaf_id)
         return True
+
+    def abandon_redo(self, conversation_id: str) -> None:
+        """Undo :meth:`regenerate_point` or :meth:`edit_point` for a turn that never
+        started."""
+        tree = self._cache.get(conversation_id)
+        if tree is None or tree.redo is None:
+            return
+        redo, tree.redo = tree.redo, None
+        tree.active_leaf_id = redo.leaf_id
+        self._move_leaf(conversation_id, tree.active_leaf_id)
 
     async def is_reseat_point(
         self, conversation_id: str, message_id: str, *, regenerate: bool

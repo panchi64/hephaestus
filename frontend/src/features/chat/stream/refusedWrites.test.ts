@@ -52,6 +52,7 @@ test("cancelling the second restore prompt frees the room", async () => {
     conversationId: () => "c",
     holdThread: () => () => true,
     leftBehind: () => {},
+    announceStart: () => () => {},
     sending: () => sending.at(-1) ?? false,
     setSending: (value) => sending.push(value),
     patchById: () => {},

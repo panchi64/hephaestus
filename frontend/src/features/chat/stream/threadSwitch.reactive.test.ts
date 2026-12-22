@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createRoot, createSignal, flush } from "solid-js";
 import { API_BASE } from "~/lib/config";
+import type { MessageDTO } from "../data/wire";
 import type { ActiveRun, ChatMessage } from "../model";
 import { createChatStream } from "./chatStream";
 
@@ -32,6 +33,8 @@ let read: string[] = [];
 let opened: string[] = [];
 /** The run the backend reports live on thread `a`. */
 let liveOnA: string | null = null;
+/** What the backend answers a read of the thread with, when not its bare prompt. */
+let stored: MessageDTO[] | null = null;
 
 const holds = (path: string): boolean =>
   path.startsWith("/chat") || /\/(compact|cancel)$/.test(path);
@@ -66,7 +69,9 @@ function backend(input: string, init?: RequestInit): Promise<Response> {
   if (thread)
     return Promise.resolve(
       reply({
-        messages: [{ id: `${thread}-1`, role: "user", content: "", tools: [] }],
+        messages: stored ?? [
+          { id: `${thread}-1`, role: "user", content: "", tools: [] },
+        ],
         context: null,
         active_run:
           thread === "a" && liveOnA
@@ -88,6 +93,7 @@ beforeEach(() => {
   read = [];
   opened = [];
   liveOnA = null;
+  stored = null;
   globalThis.fetch = Object.assign(
     (input: string | URL | Request, init?: RequestInit) =>
       backend(String(input), init),
@@ -320,6 +326,123 @@ describe("opening another thread while another op is out", () => {
     await settle();
     expect(opened).toEqual(["run-a", "run-2"]);
     expect(r.stream.sending()).toBe(true);
+    await r.end();
+  });
+
+  test.each(["a", null])(
+    "a stop pressed before the send from %s is answered stops its run",
+    async (from) => {
+      const r = room(from);
+      void r.stream.send("first", []);
+      let done = false;
+      const stopped = r.stream.cancel().then(() => (done = true));
+      flush();
+      expect(r.stream.stopping()).toBe(true);
+      await settle();
+      expect(done).toBe(false);
+      expect(held).toHaveLength(1);
+
+      held[0].accept(onA);
+      await settle();
+      expect(held[1].path).toBe("/runs/run-a/cancel");
+      held[1].accept({});
+      await stopped;
+      flush();
+      expect(r.stream.stopping()).toBe(false);
+      expect(r.stream.sending()).toBe(false);
+
+      // A correction goes to the thread the first message made.
+      void r.stream.send("a correction", []);
+      expect(held[2].body).toMatchObject({ conversation_id: "a" });
+      await r.end();
+    },
+  );
+
+  test("a stop pressed before a refused send has nothing to stop", async () => {
+    const r = room("a");
+    const sent = r.stream.send("first", []);
+    const stopped = r.stream.cancel();
+    held[0].refuse(500);
+    expect(await sent).toBe(false);
+    await stopped;
+    await settle();
+    expect(held).toHaveLength(1);
+    expect(r.stream.stopping()).toBe(false);
+    expect(r.stream.sending()).toBe(false);
+    expect(r.ids()).toEqual(["a-1", "a-2"]);
+    await r.end();
+  });
+
+  test("a stop pressed before the operator leaves still stops the run", async () => {
+    const r = room("a");
+    void r.stream.send("first", []);
+    const stopped = r.stream.cancel();
+    r.open("b");
+    held[0].accept(onA);
+    await settle();
+    expect(held[1].path).toBe("/runs/run-a/cancel");
+    held[1].accept({});
+    await stopped;
+    expect(r.ids()).toEqual(["b-1", "b-2"]);
+    expect(r.stream.stopping()).toBe(false);
+    await r.end();
+  });
+
+  test("a second press joins the first", async () => {
+    const r = room("a");
+    void r.stream.send("first", []);
+    held[0].accept(onA);
+    await settle();
+    const first = r.stream.cancel();
+    expect(r.stream.cancel()).toBe(first);
+    held[1].accept({});
+    await first;
+    expect(held).toHaveLength(2);
+    await r.end();
+  });
+
+  for (const [name, start] of ops.slice(0, 3))
+    test(`a stop pressed before ${name} is answered stops its run`, async () => {
+      const r = room("a");
+      void start(r.stream);
+      await settle();
+      const stopped = r.stream.cancel();
+      held[0].accept(onA);
+      await settle();
+      expect(held[1].path).toBe("/runs/run-a/cancel");
+      held[1].accept({});
+      await stopped;
+      expect(r.stream.sending()).toBe(false);
+      await r.end();
+    });
+
+  test("a stopped regenerate shows the answer it gave back", async () => {
+    const note = "regenerate unanswered: cancelled by the operator";
+    stored = [
+      { id: "a-1", role: "user", content: "asked in a-1", tools: [] },
+      {
+        id: "a-2",
+        role: "assistant",
+        content: "",
+        tools: [],
+        segments: [{ kind: "text", text: "the old answer" }],
+        blocked_reason: note,
+      },
+    ];
+    const r = room("a");
+    void r.stream.regenerate("a-2");
+    await settle();
+    held[0].accept(onA);
+    await settle();
+    expect(r.stream.messages[1].blocks).toEqual([]);
+    const stopped = r.stream.cancel();
+    held[1].accept({});
+    await stopped;
+
+    const [prompt, back] = r.stream.messages;
+    expect(prompt.blocked).toBe(false);
+    expect(back.blocks?.[0]).toMatchObject({ text: "the old answer" });
+    expect(back.blockedDetail).toBe(note);
     await r.end();
   });
 

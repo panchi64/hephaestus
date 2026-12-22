@@ -17,6 +17,7 @@ from pydantic_ai.models import Model
 from pydantic_ai.settings import ModelSettings, ThinkingEffort
 
 from agent import build_chat_orchestrator
+from agent.prelude import keep_if_unstarted, unprepared_setup
 from agent.summarize import AutoCompactPolicy
 from core.config import get_settings
 from core.container import ServiceContainer
@@ -179,6 +180,7 @@ def compose_turn(
     operator_prompt: bool | str = True,
     prompt_part: CapabilityPart | None = None,
     context: Sequence[CapabilityPart] = (),
+    keep_unstarted: bool = False,
 ) -> ChatCreated:
     """Build the chat orchestrator from pre-resolved parts and submit the Run.
 
@@ -188,7 +190,8 @@ def compose_turn(
 
     No failure path follows the caller's conversation mutation. ``prompt is None`` is a
     regenerate. ``ephemeral`` threads (compare panes) show no title, so auto-titling them is
-    invisible work; skip it by passing no title model.
+    invisible work; skip it by passing no title model. ``keep_unstarted`` records a turn
+    cancelled before it got a slot; a caller that holds the message elsewhere leaves it off.
 
     ``kind`` says who asked: the operator (``chat``), the scheduler (``task``) or the agent
     (``linked``). All compose the identical orchestrator; the kind only picks the
@@ -253,4 +256,19 @@ def compose_turn(
     except ConversationBusyError as exc:
         # The registry's atomic check caught a race the caller's earlier guard couldn't.
         raise HTTPException(status_code=409, detail=deps.CONVERSATION_BUSY_DETAIL) from exc
+    if keep_unstarted:
+        # Before any await, so it is armed by the time the run's task first runs.
+        keep_if_unstarted(
+            run,
+            unprepared_setup(
+                prompt=prompt,
+                prompt_part=prompt_part,
+                attachment_ids=attachment_ids,
+                file_refs=file_refs,
+            ),
+            prompt=prompt,
+            command=command,
+            store=store,
+            conversation_id=conversation_id,
+        )
     return ChatCreated(run_id=run.id, conversation_id=conversation_id)

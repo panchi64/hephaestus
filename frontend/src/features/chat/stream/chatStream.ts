@@ -169,6 +169,27 @@ export function createChatStream(
     void catchUp();
   };
 
+  // From the press of Stop until the turn has let go.
+  const [stopping, setStopping] = createSignal(false);
+  let cancelling: { onThread: () => boolean; done: Promise<void> } | null =
+    null;
+  // A turn asked for and not yet answered, whose run Stop has to wait for.
+  let starting: {
+    onThread: () => boolean;
+    run: Promise<string | null>;
+  } | null = null;
+  /** Announce a turn before asking the backend for it. The returned call reports its run, or
+   *  null when there is none; only the first report counts. */
+  const announceStart = (): ((runId: string | null) => void) => {
+    const { promise, resolve } = Promise.withResolvers<string | null>();
+    const mine = { onThread: holdThread(), run: promise };
+    starting = mine;
+    return (runId) => {
+      if (starting === mine) starting = null;
+      resolve(runId);
+    };
+  };
+
   const store: TranscriptStore = { setMessages, setUsage, setSnapshots };
   const reseat = (detail: ConversationDetailDTO) =>
     reseatFromDetail(store, detail);
@@ -282,6 +303,7 @@ export function createChatStream(
       setTitlePending(false);
       setRunClock(null);
       setRunQueue(null);
+      setStopping(false);
     },
     supersede: drive.supersede,
     setSending,
@@ -390,6 +412,7 @@ export function createChatStream(
           : undefined,
     };
     const onThread = holdThread();
+    const started = live ? undefined : announceStart();
     try {
       // A private thread asks for the PIN if the area has locked since it was opened.
       created = await withPrivateAccess(() =>
@@ -399,11 +422,13 @@ export function createChatStream(
       // A queued send drew nothing, and the live run is not ours to end. Nor is anything on
       // screen once the operator has moved to another thread.
       if (!live && onThread()) hideTurn();
+      started?.(null);
       toast.error(
         (err as { detail?: string })?.detail ?? "Unable to reach Talos.",
       );
       return false;
     }
+    started?.(created.run_id ?? null);
     if (!onThread()) {
       leftBehind(created.conversation_id);
       return true;
@@ -477,13 +502,34 @@ export function createChatStream(
     options.onTurnComplete?.();
   }
 
-  /** Cancels server-side first, since a run survives a dropped SSE. */
-  async function cancel(): Promise<void> {
-    const runId = foldState.activeRunId;
-    // `detached` (transport gave up) counts as in-flight too.
-    const stopping = messages.find((x) => x.streaming || x.detached)?.id;
-    let stopped = false;
+  /** Stop the turn, resolving once another can start. A second press joins the first. */
+  function cancel(): Promise<void> {
+    if (cancelling?.onThread()) return cancelling.done;
     const onThread = holdThread();
+    setStopping(true);
+    const mine = {
+      onThread,
+      done: stopTurn(onThread).finally(() => {
+        if (cancelling !== mine) return;
+        cancelling = null;
+        setStopping(false);
+      }),
+    };
+    cancelling = mine;
+    return mine.done;
+  }
+
+  /** Cancels server-side first, since a run survives a dropped SSE. */
+  async function stopTurn(onThread: () => boolean): Promise<void> {
+    let runId = foldState.activeRunId;
+    if (runId === null && starting?.onThread()) {
+      runId = await starting.run;
+      // Refused, so whatever asked for it has already put the room back.
+      if (runId === null) return;
+    }
+    // `detached` (transport gave up) counts as in-flight too.
+    const target = messages.find((x) => x.streaming || x.detached)?.id;
+    let stopped = false;
     if (runId) {
       try {
         // Stop holds the inbox until the next send or an explicit resume.
@@ -501,15 +547,17 @@ export function createChatStream(
     foldState.activeRunId = null;
     // `stop`, not `supersede`: the drive must still run its teardown and reconcile.
     const ended = drive.stop();
+    let settled = true;
     setMessages((m) => {
-      const target = m.find((x) => x.streaming || x.detached);
-      if (target) {
-        target.streaming = false;
-        target.queued = false;
-        target.detached = false;
+      const row = m.find((x) => x.streaming || x.detached);
+      const id = row?.id ?? target;
+      if (row) {
+        row.streaming = false;
+        row.queued = false;
+        row.detached = false;
       }
       // Marked now rather than when the thread is re-read, so the marker doesn't pop in.
-      if (stopped && stopping !== undefined) markStopped(m, stopping);
+      if (stopped && id !== undefined) settled = markStopped(m, id);
     });
     setSending(false);
     // The drive's teardown also reads the inbox, but a detached drive skips it.
@@ -518,6 +566,8 @@ export function createChatStream(
     approvals.clearParkDraft();
     // A caller may send next, and the stopped turn's teardown would end that turn too.
     await ended;
+    // Read before a caller sends: its rows would keep the answer given back off the screen.
+    if (!settled && onThread()) await resume.reseatAfterRun();
   }
 
   const branching = createBranchingOps({
@@ -528,6 +578,7 @@ export function createChatStream(
     conversationId: () => activeConversationId,
     holdThread,
     leftBehind,
+    announceStart,
     sending,
     setSending,
     patchById,
@@ -564,6 +615,8 @@ export function createChatStream(
     snapshots,
     toggleSnapshotKeeper: branching.toggleSnapshotKeeper,
     sending,
+    /** Stop was pressed and the turn has not let go yet. */
+    stopping,
     resumed,
     errored,
     /** Reconnects ran out; the run may still be alive and awaiting re-attach. */

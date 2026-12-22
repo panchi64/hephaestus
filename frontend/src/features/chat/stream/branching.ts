@@ -61,6 +61,9 @@ export interface BranchingContext extends TranscriptStore {
   holdThread: () => () => boolean;
   /** The backend accepted work for a thread the operator has left since. */
   leftBehind: (conversationId: string) => void;
+  /** Called before a request that starts a run, so Stop can wait for it; the returned call
+   *  reports the run, or null when there is none. */
+  announceStart: () => (runId: string | null) => void;
   sending: () => boolean;
   setSending: (value: boolean) => void;
   patchById: (id: string, fn: (m: ChatMessage) => void) => void;
@@ -124,7 +127,8 @@ export function createBranchingOps(ctx: BranchingContext) {
     post: (restore?: RestoreFiles) => Promise<ChatCreatedDTO>,
   ): Promise<ChatCreatedDTO | null> {
     offering = true;
-    let claimed = false;
+    let started: ((runId: string | null) => void) | undefined;
+    let runId: string | null = null;
     try {
       const outcome = await sendWithRestore({
         fetchPreview: () => fetchRewindPreview(conversationId, messageId),
@@ -132,7 +136,7 @@ export function createBranchingOps(ctx: BranchingContext) {
         send: (restore) => {
           if (onThread()) {
             ctx.setSending(true);
-            claimed = true;
+            started ??= ctx.announceStart();
           }
           return post(restore);
         },
@@ -144,12 +148,16 @@ export function createBranchingOps(ctx: BranchingContext) {
             confirmLabel: "Continue without restoring",
           }),
       });
-      if (outcome.sent) return outcome.value;
+      if (outcome.sent) {
+        runId = outcome.value.run_id;
+        return outcome.value;
+      }
       // A post refused as stale set `sending` before the operator was asked again.
-      if (claimed && onThread()) ctx.setSending(false);
+      if (started && onThread()) ctx.setSending(false);
       return null;
     } finally {
       offering = false;
+      started?.(runId);
     }
   }
 
@@ -325,17 +333,20 @@ export function createBranchingOps(ctx: BranchingContext) {
     // `run` resolves; callers treat a fold as fire-and-forget.
     await compacting.run(conversationId, async () => {
       const onThread = ctx.holdThread();
+      const started = ctx.announceStart();
       try {
         // A send during the fold queues instead of starting a turn.
         ctx.setSending(true);
-        const started = await api.post<ChatCreatedDTO>(
+        const fold = await api.post<ChatCreatedDTO>(
           `/conversations/${conversationId}/compact`,
           focus ? { focus } : {},
         );
+        started(fold.run_id);
         if (!onThread()) return ctx.leftBehind(conversationId);
         // No anchor message: the compaction frames seat their own turn.
-        await ctx.driveRun(started.run_id, "");
+        await ctx.driveRun(fold.run_id, "");
       } catch (err) {
+        started(null);
         if (onThread()) ctx.setSending(false);
         toastError(err, "Unable to compact this conversation.");
       }

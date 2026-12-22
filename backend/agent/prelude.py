@@ -37,6 +37,7 @@ from core.config import Settings
 from core.container import ServiceContainer
 from runs import Run
 from runs.lanes import is_attended
+from runs.stop import cancelled_phrase
 from services.chassis_tail import prompt_index
 from services.commands.spec import Invocation
 from services.conversation_view import estimate_tokens
@@ -158,6 +159,55 @@ def record_prompt(
     )
     setup.turn_start.prompt_message_id = message_id
     run.prompt_message_id = message_id
+
+
+def unprepared_setup(
+    *,
+    prompt: str | None,
+    prompt_part: CapabilityPart | None,
+    attachment_ids: Sequence[str] | None,
+    file_refs: Sequence[str] | None,
+) -> TurnSetup:
+    """What a turn is known to carry before its prelude resolves any of it, so a stop that
+    early keeps the prompt's files. A regenerate stamps no request."""
+    fresh = prompt is not None
+    return TurnSetup(
+        prompt_part=prompt_part,
+        stamp_ids=list(attachment_ids or ()) if fresh else [],
+        file_refs=list(file_refs or ()) if fresh else [],
+    )
+
+
+def keep_if_unstarted(
+    run: Run,
+    setup: TurnSetup,
+    *,
+    prompt: str | None,
+    command: Invocation | None,
+    store: ConversationStore,
+    conversation_id: str,
+) -> None:
+    """Record a turn cancelled while its run still waits for a slot. The orchestrator arms
+    its own hook over this one once it starts."""
+
+    def record() -> None:
+        record_prompt(
+            setup,
+            run,
+            prompt=prompt,
+            command=command if prompt is not None else None,
+            store=store,
+            conversation_id=conversation_id,
+        )
+        asked = run.prompt_message_id or store.cached_leaf_id(conversation_id)
+        _ = store.record(
+            conversation_id,
+            [],
+            prompt_id=asked,
+            blocked_reason=cancelled_phrase(run.stop_cause),
+        )
+
+    run.on_cancel = record
 
 
 def opening_request(setup: TurnSetup, prompt: str) -> ModelRequest:

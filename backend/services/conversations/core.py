@@ -23,6 +23,7 @@ from services.embeddings import Embedder
 from services.permissions import DEFAULT_PERMISSION, permission_level
 from services.sealing import open_sealed
 
+from .paths import active_path_model
 from .projection import MESSAGE
 from .records import ConversationBinding, ConversationSummaryView, ModelChoice
 from .rows import HydratedRow, PersistJob, defer_fk
@@ -414,6 +415,20 @@ class StoreCore:
         then the cached tree is the only place the turn's structure exists."""
         self._pending[job.conversation_id] += 1
         self._worker.submit(job)
+
+    def _move_leaf(self, conversation_id: str, leaf_id: str | None) -> None:
+        """Queue an active-leaf move; the denormalized model rides along because the new
+        path may have run on a different one."""
+        tree = self._cache.get(conversation_id)
+        model = active_path_model(tree.active_path()) if tree is not None else None
+        self._submit(
+            PersistJob(
+                kind="active_leaf",
+                conversation_id=conversation_id,
+                active_leaf_id=leaf_id,
+                model=model,
+            )
+        )
 
     def _release(self, job: PersistJob) -> None:
         """Drop this job's pin once it has reached a terminal disposition."""

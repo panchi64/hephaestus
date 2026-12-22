@@ -1,8 +1,6 @@
 import type { ChatMessage } from "../model";
+import { isLiveId } from "./patch";
 import { keepsAnswer } from "./stopped";
-
-/** The infix `nextId` gives every message and block minted on the client. */
-const LIVE = "-live-";
 
 /**
  * Carry a just-finished turn's identity across the reseat that follows it, so the store
@@ -26,7 +24,7 @@ export function adoptLiveIdentity(
   const unrecorded =
     live.length === next.length + 1 &&
     tail?.role === "assistant" &&
-    tail.id.includes(LIVE) &&
+    isLiveId(tail.id) &&
     !keepsAnswer(tail);
   if (live.length !== next.length && !unrecorded) return [];
   const renames: [number, string][] = [];
@@ -34,7 +32,7 @@ export function adoptLiveIdentity(
     const current = live[i];
     const settled = next[i];
     if (current.id === settled.id) continue;
-    if (!current.id.includes(LIVE) || current.role !== settled.role) return [];
+    if (!isLiveId(current.id) || current.role !== settled.role) return [];
     renames.push([i, settled.id]);
   }
   for (const [i] of renames) keepBlockIds(live[i], next[i]);

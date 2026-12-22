@@ -74,6 +74,7 @@ export const reconcileTranscript =
 /** A client-minted id for something the stream produced but the backend hasn't named
  *  yet — a live block, or an assistant bubble a `message.injected` boundary opened. */
 export const nextId = (prefix: string) => `${prefix}-live-${++counter}`;
+export const isLiveId = (id: string): boolean => id.includes("-live-");
 
 /** Append a streamed delta onto the trailing block of `kind`, starting a new
  *  block whenever the kind changes. This is what turns the flat delta stream

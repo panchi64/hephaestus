@@ -31,6 +31,14 @@ test.each(["user", "assistant", "subagent", "notice"] as const)(
   },
 );
 
+test("an answer a stopped regenerate gave back has a note and no Continue", () => {
+  const html = rendered(
+    stopped("assistant", "regenerate unanswered: cancelled by the operator"),
+  );
+  expect(html).toContain("Regenerate stopped by you");
+  expect(html).not.toContain("Continue");
+});
+
 test("a failure keeps its warning and its reason", () => {
   const html = rendered(stopped("assistant", "no activity for 2 minutes"));
   expect(html).toContain("Stopped: no activity for 2 minutes");

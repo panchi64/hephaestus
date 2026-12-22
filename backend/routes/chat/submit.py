@@ -203,6 +203,7 @@ async def submit_turn(
         prompt_part=parts.plugin_post(plugin, prompt) if plugin and prompt else None,
         # An address in a plugin's post was never seen by the operator.
         operator_prompt=plugin is None,
+        keep_unstarted=True,
     )
 
 

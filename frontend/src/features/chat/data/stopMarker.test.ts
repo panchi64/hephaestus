@@ -8,7 +8,28 @@ test("the operator's own stop reads as theirs, not as a failure", () => {
   expect(stopMarker(OPERATOR_STOP_DETAIL)).toEqual({
     text: "Stopped by you",
     byOperator: true,
+    resumable: true,
   });
+});
+
+test.each([
+  [
+    "regenerate unanswered: cancelled by the operator",
+    "Regenerate stopped by you. This is the previous answer.",
+    true,
+  ],
+  [
+    "regenerate unanswered: an unexpected error stopped this turn",
+    "Regenerate stopped: something went wrong. This is the previous answer.",
+    false,
+  ],
+  [
+    "edit unanswered: cancelled by the operator",
+    "Edit stopped by you. The new text is kept as another version.",
+    true,
+  ],
+])("%s is a note, not a turn to continue", (detail, text, byOperator) => {
+  expect(stopMarker(detail)).toEqual({ text, byOperator, resumable: false });
 });
 
 test.each([
@@ -27,5 +48,9 @@ test.each([
   [CONTEXT_OVERFLOW_DETAIL, "Stopped: this thread is too long for the model"],
   [undefined, "Stopped: a run limit was reached"],
 ])("%s reads as %s", (detail, text) => {
-  expect(stopMarker(detail)).toEqual({ text, byOperator: false });
+  expect(stopMarker(detail)).toEqual({
+    text,
+    byOperator: false,
+    resumable: true,
+  });
 });

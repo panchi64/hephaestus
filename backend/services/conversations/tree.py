@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from pydantic_ai import ModelMessage
+from pydantic_ai import ModelMessage, ModelResponse
 
 from models._fields import new_id
 
@@ -41,11 +41,25 @@ class Node:
     compacted_through: str | None = None
 
 
+@dataclass
+class Redo:
+    """A regenerate or an edit that has recorded no answer yet, and where the thread stood
+    before it. Held only in memory: every way a turn ends settles it."""
+
+    #: The turn being redone: the answer regenerated, or the prompt edited.
+    turn_id: str
+    leaf_id: str | None
+    #: The edited prompt once it is written down, None until then. Unused by a regenerate.
+    prompt_id: str | None = None
+    edit: bool = False
+
+
 class Tree:
     """A conversation's message tree, held in memory while warm. Children lists are
     kept in ``seq`` (creation) order, which is the version order siblings render in."""
 
     def __init__(self) -> None:
+        self.redo: Redo | None = None
         self.nodes: dict[str, Node] = {}
         # parent_id -> child ids, seq-ascending. Roots sit under the None key.
         self.children: dict[str | None, list[str]] = {}
@@ -80,6 +94,19 @@ class Tree:
             cur = node.parent_id
         path.reverse()
         return path
+
+    def answered_before_redo(self) -> bool:
+        """Whether the turn being redone had an answer where the thread stood."""
+        if self.redo is None:
+            return False
+        cur = self.redo.leaf_id
+        while cur is not None and (node := self.nodes.get(cur)) is not None:
+            if isinstance(node.message, ModelResponse):
+                return True
+            if cur == self.redo.turn_id:
+                return False
+            cur = node.parent_id
+        return False
 
     def append_chain(self, messages: list[ModelMessage]) -> list[Node]:
         """Add ``messages`` as a chain hanging off the current active leaf, and

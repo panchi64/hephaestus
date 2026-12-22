@@ -1,6 +1,6 @@
 import { OPERATOR_STOP_DETAIL } from "../data/stopMarker";
 import type { AssistantBlock, ChatMessage } from "../model";
-import { dropPreparing } from "./patch";
+import { dropPreparing, isLiveId } from "./patch";
 
 /** Whether the backend records an answer for a turn stopped here. It keeps text and calls;
  *  reasoning alone, and a call whose arguments were still arriving, leave nothing. */
@@ -23,25 +23,33 @@ function keepsBlock(block: AssistantBlock): boolean {
 }
 
 /** Settle the turn streaming into `id`, stopped by the operator, marking the row the backend
- *  marks: the run's first answer, or the prompt when nothing was written. */
-export function markStopped(messages: ChatMessage[], id: string): void {
+ *  marks: the run's first answer, or the prompt when nothing was written. False when only the
+ *  backend can say how the thread reads now: a regenerate or an edit that wrote nothing goes
+ *  back to the answer it had, which is no longer here. */
+export function markStopped(messages: ChatMessage[], id: string): boolean {
   const at = messages.findIndex((m) => m.id === id);
-  if (at < 0) return;
+  if (at < 0) return true;
   const target = messages[at];
   dropPreparing(target);
-  if (target.role !== "assistant") return;
+  if (target.role !== "assistant") return true;
   // A message sent mid-run splits its answer into several rows sharing one run id.
   const first = target.runId
     ? messages.findIndex(
         (m) => m.role === "assistant" && m.runId === target.runId,
       )
     : at;
-  const marked =
-    messages
-      .slice(first, at + 1)
-      .find((m) => m.role === "assistant" && keepsAnswer(m)) ??
-    messages.slice(0, first).findLast((m) => m.role !== "compaction");
-  if (!marked) return;
-  marked.blocked = true;
-  marked.blockedDetail = OPERATOR_STOP_DETAIL;
+  const answer = messages
+    .slice(first, at + 1)
+    .find((m) => m.role === "assistant" && keepsAnswer(m));
+  const prompt = messages
+    .slice(0, first)
+    .findLast((m) => m.role !== "compaction");
+  // A plain send's prompt still has the id this client gave it.
+  if (!answer && prompt && !isLiveId(prompt.id)) return false;
+  const marked = answer ?? prompt;
+  if (marked) {
+    marked.blocked = true;
+    marked.blockedDetail = OPERATOR_STOP_DETAIL;
+  }
+  return true;
 }

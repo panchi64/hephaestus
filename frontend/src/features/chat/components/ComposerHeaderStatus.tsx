@@ -11,6 +11,8 @@ export interface ComposerHeaderStatusProps {
   title: () => string | null;
   /** The room's stream is driving a run — a turn, or a hand-started fold. */
   streaming: () => boolean;
+  /** Stop was pressed and the run has not let go yet. */
+  stopping: () => boolean;
   /** That run is a fold rather than a turn. */
   compacting: () => boolean;
   /** The live run's transport gave up reconnecting. */
@@ -49,6 +51,7 @@ const STATUS_CLASS: Record<Status, string> = {
  * exists — so the unit says which conversation the next message goes into.
  *
  * **Precedence, highest first**, and each rung says why it outranks the next:
+ * - `Stopping` — it answers the operator's own press, which the backend can take a while to.
  * - `Disconnected` — a run whose transport gave up is still guarded as in flight, so the
  *   plate would otherwise go on claiming a run nothing is listening to.
  * - A run waiting in line for its model endpoint: `waiting for <endpoint> · #<place>`,
@@ -88,6 +91,7 @@ export function ComposerHeaderStatus(
 
   return (
     <Switch fallback={<Named name={name()}>ready</Named>}>
+      <Match when={props.stopping()}>Stopping</Match>
       <Match when={props.detached()}>
         <span class="text-alert">Disconnected</span>
       </Match>
