@@ -1,5 +1,5 @@
 import { createEffect, createMemo, useContext } from "solid-js";
-import { useBeforeLeave } from "@solidjs/router";
+import { useBeforeLeave, useLocation, useNavigate } from "@solidjs/router";
 import { askDiscard, discardThen } from "./discard";
 import { InDialog } from "./useOverlay";
 
@@ -10,8 +10,8 @@ const parse = (path: string): URL => new URL(path, "http://app");
 
 /**
  * Whether a navigation takes a view away. `?settings=` opens, switches and closes the
- * settings dialog on the current route, so to the page beneath it is not leaving, and to a
- * pane inside the dialog it is.
+ * settings dialog over any route: to the page beneath, that is not leaving, and to a pane
+ * inside the dialog it is, while a new path under the same query is not.
  */
 export function leavesView(
   from: string,
@@ -20,7 +20,8 @@ export function leavesView(
 ): boolean {
   const a = parse(from);
   const b = new URL(to, a);
-  if (a.pathname !== b.pathname) return true;
+  const inSettings = inDialog && a.searchParams.has(SETTINGS_PARAM);
+  if (a.pathname !== b.pathname && !inSettings) return true;
   if (a.search === b.search) return false;
   if (inDialog) return true;
   return !(
@@ -45,6 +46,16 @@ export function useUnsavedGuard(
   // Set while an action the operator already agreed to runs, so its navigation isn't asked
   // about a second time.
   let agreed = false;
+  const leave = (action: () => void): void => {
+    agreed = true;
+    try {
+      action();
+    } finally {
+      agreed = false;
+    }
+  };
+  const location = useLocation();
+  const navigate = useNavigate();
 
   useBeforeLeave((e) => {
     if (agreed || e.defaultPrevented || !unsaved()) return;
@@ -53,10 +64,18 @@ export function useUnsavedGuard(
       typeof e.to === "number"
         ? window.location.pathname + window.location.search
         : e.to;
-    if (!leavesView(e.from.pathname + e.from.search, to, inDialog)) return;
+    const from = e.from.pathname;
+    if (!leavesView(from + e.from.search, to, inDialog)) return;
     e.preventDefault();
     void askDiscard().then((discard) => {
-      if (discard) e.retry(true);
+      if (!discard) return;
+      const target = parse(to);
+      // The page took a new URL while the question was up (a new thread got its id), and
+      // the operator meant to change only the query of the page they are on.
+      const moved = target.pathname === from && location.pathname !== from;
+      if (moved && typeof e.to === "string")
+        leave(() => navigate(location.pathname + target.search, e.options));
+      else e.retry(true);
     });
   });
 
@@ -70,13 +89,5 @@ export function useUnsavedGuard(
     },
   );
 
-  return (action) =>
-    discardThen(unsaved(), () => {
-      agreed = true;
-      try {
-        action();
-      } finally {
-        agreed = false;
-      }
-    });
+  return (action) => discardThen(unsaved(), () => leave(action));
 }

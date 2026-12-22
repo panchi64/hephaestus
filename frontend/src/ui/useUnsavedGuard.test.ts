@@ -31,4 +31,18 @@ describe("a pane in the settings dialog", () => {
     expect(pane("/a?settings=models", "/a")).toBe(true);
     expect(pane("/a?settings=models", "/a?settings=models")).toBe(false);
   });
+
+  test("stays when only the page beneath changes, and goes when that closes the dialog", () => {
+    expect(
+      pane("/chat/new?settings=workflows", "/chat/t1?settings=workflows"),
+    ).toBe(false);
+    expect(pane("/chat/new?settings=workflows", "/chat/t1")).toBe(true);
+    expect(
+      pane("/chat/new?settings=workflows", "/chat/t1?settings=agents"),
+    ).toBe(true);
+  });
+
+  test("a dialog of the page's own goes with its page", () => {
+    expect(pane("/calendar", "/chat/t1")).toBe(true);
+  });
 });

@@ -5,6 +5,7 @@ import {
   type Setter,
 } from "solid-js";
 import { attachmentGate } from "~/lib/stores/sendGate";
+import { focusUncovered } from "../../overlayStack";
 import type { ComposerAttachment } from "../AttachmentChip";
 import { loadDraft, saveDraft } from "./composerDraft";
 import type { ComposerProps } from "./types";
@@ -99,7 +100,7 @@ export function createComposerSend(deps: {
     if (key === props.storageKey) {
       setText(join);
       if (saved.length && !items().length) props.attachments?.restore(saved);
-      field()?.focus();
+      focusUncovered(field);
     } else if (key) saveDraft(key, join(loadDraft(key)));
     announce("Message not sent — restored");
   };
@@ -121,7 +122,9 @@ export function createComposerSend(deps: {
     const key = props.storageKey;
     const saved = props.attachments?.snapshot() ?? [];
     const result = props.onSend(draft.trim(), readyIds());
-    setText(""); // clears the persisted draft via the draft effect
+    setText("");
+    // Sending can unmount the composer before the draft effect has saved the empty field.
+    if (key) saveDraft(key, "");
     props.attachments?.clear();
     field()?.focus();
     if (result instanceof Promise)

@@ -19,6 +19,8 @@ export interface OverlayStack {
   push: (entry: OverlayEntry) => () => void;
   isTop: (entry: OverlayEntry) => boolean;
   top: () => OverlayEntry | undefined;
+  /** Whether a dialog is open that `el` is not part of. */
+  covers: (el: Element) => boolean;
   onKeyDown: (e: KeyboardEvent) => void;
 }
 
@@ -89,6 +91,10 @@ export function createOverlayStack(): OverlayStack {
     },
     isTop: (entry) => top() === entry,
     top,
+    covers: (el) => {
+      const dialog = entries.findLast((entry) => entry.dialog);
+      return dialog !== undefined && !dialog.root()?.contains(el);
+    },
     onKeyDown(e) {
       const entry = top();
       if (!entry || e.defaultPrevented || composing(e)) return;
@@ -107,6 +113,18 @@ export const overlays = createOverlayStack();
 /** Whether a dialog, drawer, menu, popover or lightbox is open. A page-level key handler
  *  that would act behind one checks this, or `defaultPrevented`, and stands down. */
 export const isOverlayOpen = (): boolean => overlays.top() !== undefined;
+
+/** Focuses an element for the page rather than for a press of the operator's (a thread
+ *  loading, a run ending). It never takes focus out of a dialog open over the element. */
+export function focusUncovered(
+  element: () => HTMLElement | null | undefined,
+): void {
+  // After this flush, so a dialog closing in it no longer counts.
+  queueMicrotask(() => {
+    const el = element();
+    if (el && !overlays.covers(el)) el.focus();
+  });
+}
 
 // Bound at import, ahead of `lib/keymap`'s listener on the same node, so a key an overlay
 // takes reaches the app's bindings already prevented.

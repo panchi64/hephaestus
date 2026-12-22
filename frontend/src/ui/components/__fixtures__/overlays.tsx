@@ -37,6 +37,8 @@ declare global {
       paneDirty: (on: boolean) => void;
       modal: (open: boolean, dirty?: boolean, dismissible?: boolean) => void;
       go: (to: string) => void;
+      /** Asks a destructive question over whatever is open. */
+      ask: () => void;
     };
   }
 }
@@ -161,6 +163,13 @@ function Page(): JSX.Element {
       flush();
     },
     go: (to) => navigate(to),
+    ask: () => {
+      void confirm({
+        title: "Sure?",
+        confirmLabel: "Yes",
+        tone: "alert",
+      }).then((yes) => log(`asked:${yes}`));
+    },
   };
   useKeymap(() => [{ combo: "escape", run: () => log("page-escape") }]);
   const closeModal = () => {

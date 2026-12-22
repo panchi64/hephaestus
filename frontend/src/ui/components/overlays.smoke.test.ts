@@ -78,6 +78,12 @@ const dialogs = (): Promise<string[]> =>
   js(
     `[...document.querySelectorAll('[role="dialog"]')].map((d) => d.querySelector('header')?.textContent ?? 'settings')`,
   );
+/** WebKit applies `autofocus` a frame after the field is inserted, over any focus a script
+ *  set meanwhile, so a test that then moves focus waits for that too. */
+async function formFocused(): Promise<void> {
+  await until("focus", "document.activeElement.id === 'modal-name'");
+  await Bun.sleep(150);
+}
 /** Presses a button by its words, inside the topmost dialog. */
 const pressButton = (label: string): Promise<unknown> =>
   js(
@@ -167,7 +173,7 @@ test("a dirty dialog asks before Escape, the backdrop or the X closes it", async
   ];
   for (const close of ways) {
     await js("window.probe.modal(true, true)");
-    await until("focus", "document.activeElement.id === 'modal-name'");
+    await formFocused();
     await close();
     await until("the question", ASKING);
     await pressButton("Keep editing");
@@ -184,14 +190,84 @@ test("a dirty dialog asks before Escape, the backdrop or the X closes it", async
   }
 
   await js("window.probe.modal(true, false)");
-  await until("focus", "document.activeElement.id === 'modal-name'");
+  await formFocused();
   await view.press("Escape");
   await until("the form to close", "window.probeLog.length === 1");
 }, 60_000);
 
+test("a drag that starts inside a dialog and ends on the backdrop leaves it open", async () => {
+  await js("window.probe.modal(true)");
+  await formFocused();
+  // What a browser sends for such a drag: the click goes to the common ancestor.
+  const drag = (from: string) =>
+    js(`(() => {
+      const backdrop = document.querySelector('[role="dialog"]').parentElement;
+      ${from}.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      backdrop.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    })()`);
+  await drag("document.getElementById('modal-name')");
+  expect(await log()).toEqual([]);
+  await drag("backdrop");
+  expect(await log()).toEqual(["modal-closed"]);
+}, 30_000);
+
+test("a click on the backdrop of a dialog under another does nothing", async () => {
+  await js("window.probe.modal(true)");
+  await formFocused();
+  await js(
+    `void (window.lower = document.querySelector('[role="dialog"]').parentElement)`,
+  );
+  await js("window.probe.ask()");
+  await until(
+    "the question",
+    "document.activeElement.textContent === 'Cancel'",
+  );
+  await js("window.lower.click()");
+  expect(await log()).toEqual([]);
+  await view.press("Escape");
+  await until("the answer", "window.probeLog.length === 1");
+  expect(await log()).toEqual(["asked:false"]);
+  await js("window.lower.click()");
+  expect(await log()).toEqual(["asked:false", "modal-closed"]);
+}, 30_000);
+
+test("unsaved edits hold the tab open, and saving them lets it go", async () => {
+  const unload = () =>
+    js<boolean>(
+      "!window.dispatchEvent(new Event('beforeunload', { cancelable: true }))",
+    );
+  expect(await unload()).toBe(false);
+  await js("window.probe.pageDirty(true)");
+  expect(await unload()).toBe(true);
+  await js("window.probe.pageDirty(false)");
+  expect(await unload()).toBe(false);
+}, 30_000);
+
+test("Back asks a dirty page by where it leads: settings no, another page yes", async () => {
+  await js("window.probe.go('/elsewhere')");
+  await until("the other page", "!!document.getElementById('elsewhere')");
+  await js("window.probe.go('/')");
+  await until("the page", "!!document.getElementById('open-settings')");
+  await js("window.probe.pageDirty(true)");
+  await openSettings();
+  await js("history.back()");
+  await until("settings to close", "location.search === ''");
+  await Bun.sleep(200);
+  expect(await js(ASKING)).toBe(false);
+
+  await js("history.back()");
+  await until("the question", ASKING);
+  await pressButton("Keep editing");
+  await until("the page again", "location.pathname === '/'");
+  await js("history.back()");
+  await until("the question", ASKING);
+  await pressButton("Discard");
+  await until("the other page", "!!document.getElementById('elsewhere')");
+}, 30_000);
+
 test("a dialog that isn't dismissible ignores Escape and the backdrop", async () => {
   await js("window.probe.modal(true, false, false)");
-  await until("focus", "document.activeElement.id === 'modal-name'");
+  await formFocused();
   await view.press("Escape");
   await view.click(20, 880);
   expect(await dialogs()).toEqual(["A form"]);
@@ -203,7 +279,7 @@ test("a dialog that isn't dismissible ignores Escape and the backdrop", async ()
 
 test("Enter submits from a field but not a textarea, and the chord from both", async () => {
   await js("window.probe.modal(true)");
-  await until("focus", "document.activeElement.id === 'modal-name'");
+  await formFocused();
   await keydown("Enter");
   expect(await log()).toEqual(["submit"]);
   await js("document.getElementById('modal-notes').focus()");
@@ -221,7 +297,7 @@ test("Tab stays in the dialog, and focus returns past the menu that opened it", 
   await js(
     `(() => { const i = document.querySelector('[role="menuitem"]'); i.focus(); i.click(); })()`,
   );
-  await until("focus", "document.activeElement.id === 'modal-name'");
+  await formFocused();
   await js("document.getElementById('modal-done').focus()");
   await keydown("Tab");
   expect(await js(`document.activeElement.getAttribute('aria-label')`)).toBe(
