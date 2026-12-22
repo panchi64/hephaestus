@@ -12,12 +12,11 @@ from datetime import UTC, date, datetime, timedelta
 from icalendar.prop import vRecur, vText
 
 from core.serde import as_utc
-from services.calendar.ics import changes_later_dates, is_cancelled, moment_of
+from services.calendar.ics import changes_later_dates, is_cancelled
 from services.calendar.ics_document import Document, EventLines, SeriesMismatch
 from services.calendar.ics_lines import (
     IN_UTC,
     Form,
-    exdates_of,
     form_of,
     instant_of,
     parsed,
@@ -27,14 +26,17 @@ from services.calendar.ics_lines import (
     stamp,
     text_of,
 )
+from services.calendar.ics_moments import OriginalStarts, moment_of
 from services.calendar.overrides import plain
-from services.calendar.recurrence import cancelled_instants, parse_rule
+from services.calendar.recurrence import cancelled_instants
+from services.calendar.rules import parse_rule
 from services.calendar.schedule import times_of
 from services.calendar.views import Override
 
 _DAY = timedelta(days=1)
 # What says how a series repeats, which one date of it doesn't.
 _REPETITION = {"RRULE", "RDATE", "EXDATE", "EXRULE"}
+UNCLEAR_CANCELLATIONS = "it can't be told which dates are deleted from the series on the server"
 
 
 def without_occurrence(document: str, uid: str, start: datetime) -> str | None:
@@ -56,7 +58,7 @@ def without_occurrence(document: str, uid: str, start: datetime) -> str | None:
     master, overrides = doc.series(uid)
     form = form_of(master, "DTSTART")
     wall, replaced = _find(master, overrides, form, as_utc(start))
-    already = as_utc(start) in cancelled_instants(exdates_of(master, form))
+    already = as_utc(start) in cancelled_instants(parsed(master).exdates)
     if already and not replaced:
         return None
     for override in replaced:
@@ -68,21 +70,36 @@ def without_occurrence(document: str, uid: str, start: datetime) -> str | None:
 
 def with_date(document: str, uid: str, before: Override, after: Override) -> str | None:
     """The document with the difference between two states of one date applied to its override,
-    which is made first when the date has none.
+    which is made first when the date has none. The date may also be all that the document holds
+    of its series.
 
     Returns:
         The changed document, or ``None`` when it already says all of it.
 
     Raises:
-        SeriesMismatch: The document has no such series or date.
+        SeriesMismatch: The document has no such series or date, or it can't be told whether the
+            date is cancelled in it.
     """
     doc = Document(document)
+    only = doc.only_date(uid)
+    if only is not None:
+        if not _is_for(only, after.original_start, OriginalStarts(None)):
+            raise SeriesMismatch("the server's copy holds another date of the series")
+        _apply(doc, only, before, after)
+        if not doc.changed:
+            return None
+        stamp([only])
+        return doc.render()
+
     master, overrides = doc.series(uid)
     form = form_of(master, "DTSTART")
     wall, found = _find(master, overrides, form, after.original_start)
-    exdates = cancelled_instants(exdates_of(master, form))
-    if after.original_start in exdates or any(is_cancelled(each.component) for each in found):
+    series = parsed(master)
+    cancelled = after.original_start in cancelled_instants(series.exdates)
+    if cancelled or any(is_cancelled(each.component) for each in found):
         raise SeriesMismatch("that date was deleted from the series on the server")
+    if series.unread_exdates:
+        raise SeriesMismatch(UNCLEAR_CANCELLATIONS)
     added = not found
     if added:
         doc.add_event(_copy_for(master, form, wall))
@@ -136,15 +153,16 @@ def _find(
 ) -> tuple[datetime, list[EventLines]]:
     """The occurrence at ``start`` on the series' own clock, and the overrides it has. An
     override can also be of a date that isn't one of the rule's."""
+    starts = OriginalStarts(parsed(master), master.component)
     try:
         wall = _occurrence(master, form, start)
     except SeriesMismatch:
         wall = start.astimezone(form.zone)
-        found = [override for override in overrides if _is_for(override, wall)]
+        found = [override for override in overrides if _is_for(override, wall, starts)]
         if not found:
             raise
         return wall, found
-    return wall, [override for override in overrides if _is_for(override, wall)]
+    return wall, [override for override in overrides if _is_for(override, wall, starts)]
 
 
 def _occurrence(master: EventLines, form: Form, start: datetime) -> datetime:
@@ -156,24 +174,31 @@ def _occurrence(master: EventLines, form: Form, start: datetime) -> datetime:
     dtstart = instant_of(master, "DTSTART").astimezone(form.zone)
     try:
         rule = parse_rule(rrule.to_ical().decode(), dtstart, all_day=form.kind == "date")
+        near = rule.between(start - _DAY, start + _DAY)
     except ValueError as exc:
         raise SeriesMismatch("the server's copy repeats by a rule that can't be read") from exc
-    for wall in rule.between(start - _DAY, start + _DAY, inc=True):
+    for wall in near:
         if wall.astimezone(UTC) == start:
             return wall
     raise SeriesMismatch("the series on the server has no occurrence at that time")
 
 
-def _is_for(override: EventLines, wall: datetime) -> bool:
-    """Whether an override is the one for the occurrence at ``wall``."""
+def _is_for(override: EventLines, wall: datetime, starts: OriginalStarts) -> bool:
+    """Whether an override is the one for the occurrence at ``wall``. Raises `SeriesMismatch` for
+    one that may be for this date or another."""
     refuse_range(override)
+    named = override.component.get("recurrence-id")
     try:
-        moment: date | datetime = moment_of(override.component.get("recurrence-id"))
-    except TypeError:
+        moment: date | datetime = moment_of(named)
+    except ValueError:
         return False
-    if isinstance(moment, datetime):
-        return as_utc(moment) == wall.astimezone(UTC)
-    return moment == wall.date()
+    try:
+        original = starts.named_by(named)
+    except ValueError as exc:
+        raise SeriesMismatch(str(exc)) from exc
+    if not isinstance(moment, datetime):
+        return moment == wall.date()
+    return original == wall.astimezone(UTC)
 
 
 def refuse_range(override: EventLines) -> None:

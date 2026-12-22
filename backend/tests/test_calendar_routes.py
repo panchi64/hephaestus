@@ -32,6 +32,7 @@ from runs import ApprovalRequired, Run, RunRegistry, RunStatus, RunStream
 from services.calendar import CalendarService, EventView
 from services.calendar.caldav import CalDavSync
 from services.calendar.dav import DavError
+from services.calendar.ics_files import import_into
 from services.conversations import ConversationBinding
 from services.permissions import PermissionLevel
 from tools import RunDeps
@@ -619,7 +620,8 @@ async def test_the_agent_moves_one_occurrence_out_of_a_synced_series(
         )
         [shown] = [obj(row) for row in arr(agenda["events"])]
         assert shown["occurrence_start"] == "2026-06-09T11:00:00+00:00"
-        assert shown["original_start"] == _ONE
+        # A second name for a date could be where another one shows.
+        assert "original_start" not in shown
         one = {"event_id": event.id, "occurrence_start": s(shown["occurrence_start"])}
         with pytest.raises(ModelRetry, match="can't repeat by a rule of its own"):
             _ = await _call(deps, "save", **one, rrule="FREQ=DAILY")
@@ -641,11 +643,192 @@ async def test_the_agent_is_told_when_two_dates_of_a_series_are_at_one_time():
         event_id, ten = s(series["event_id"]), nine.replace("08T09", "10T09")
         _ = await _call(deps, "save", event_id=event_id, occurrence_start=nine, start=ten)
 
-        with pytest.raises(ModelRetry, match="two dates of this series start at that time"):
+        with pytest.raises(ModelRetry, match="two dates .* on the calendar page"):
             _ = await _call(deps, "delete", event_id=event_id, occurrence_start=ten)
         assert (await service.get_event(owner, event_id)).exdates == []
+        # The operator isn't asked about a date that nobody can name.
+        both = {"event_id": event_id, "occurrence_start": ten}
+        for name, more in (("calendar_delete", {}), ("calendar_save", {"title": "Swim"})):
+            _, run = await _run_call(service, owner, "auto", both | more, name=name)
+            assert run.status is RunStatus.done and bodies_of(run, ApprovalRequired) == []
         _ = await _call(deps, "delete", event_id=event_id, occurrence_start=nine)
         assert (await service.get_event(owner, event_id)).exdates == [nine]
+
+
+async def test_the_agent_names_each_of_two_swapped_dates_by_where_it_shows():
+    async with client_app() as (_client, app):
+        owner, service = await _service_deps(app)
+        calendar = await service.create_calendar(owner, "Personal")
+        deps = _deps(owner, ServiceContainer.of(service))
+        eighth, ninth = (datetime(2026, 6, day, 9, tzinfo=UTC) for day in (8, 9))
+        event = await service.create_event(
+            owner, calendar.id, title="Gym", starts_at=eighth, timezone="UTC", rrule="FREQ=DAILY"
+        )
+        syncer = CalDavSync(service)
+        for original, to, title in ((eighth, ninth, "Was 8"), (ninth, eighth, "Was 9")):
+            _ = await syncer.change_occurrence(owner, event.id, original, starts_at=to, title=title)
+        window = {"start": "2026-06-09T00:00:00Z", "end": "2026-06-10T00:00:00Z"}
+        [shown] = [obj(row) for row in arr(obj(await _call(deps, "agenda", **window))["events"])]
+        assert "Was 8" in s(shown["event"])
+        # No other moment of the row could be taken for the date's name.
+        assert ninth.isoformat() in shown.values() and eighth.isoformat() not in shown.values()
+        named = {"event_id": event.id, "occurrence_start": s(shown["occurrence_start"])}
+        _ = await _call(deps, "delete", **named)
+        [kept] = (await service.get_event(owner, event.id)).overrides
+        assert kept.title == "Was 9"
+
+
+async def _card(service: CalendarService, owner: str, name: str, args: dict[str, str]) -> str:
+    _, run = await _run_call(service, owner, "auto", args, name=name)
+    (asked,) = bodies_of(run, ApprovalRequired)
+    return asked.explanation or ""
+
+
+async def test_the_card_says_what_a_new_event_will_be():
+    async with client_app() as (_client, app):
+        owner, service = await _service_deps(app)
+        _ = await service.create_calendar(owner, "Personal")
+        dentist = {
+            "title": "Dentist",
+            "start": "2027-01-05T10:00:00+01:00",
+            "timezone": "Europe/Madrid",
+        }
+        when = "Tue, Jan 5 2027, 10:00 AM–11:00 AM (Europe/Madrid)."
+        assert await _card(service, owner, "calendar_save", dentist) == f"Adds “Dentist”, {when}"
+
+        work = await service.create_calendar(owner, "Work")
+        for more, line in (
+            ({}, f"Adds “Dentist” to “Personal”, {when}"),
+            ({"calendar_id": work.id}, f"Adds “Dentist” to “Work”, {when}"),
+            ({"end": "2027-01-06T00:30:00+01:00"},
+             "Adds “Dentist” to “Personal”, Tue, Jan 5 2027, 10:00 AM to Wed, Jan 6 2027, "
+             + "12:30 AM (Europe/Madrid)."),
+            ({"rrule": "FREQ=WEEKLY;INTERVAL=2"},
+             "Adds “Dentist” to “Personal”, a series that repeats every 2 weeks, starting "
+             + when),
+        ):  # fmt: skip
+            assert await _card(service, owner, "calendar_save", dentist | more) == line
+
+
+async def test_the_card_names_the_days_of_an_all_day_event():
+    async with client_app() as (_client, app):
+        owner, service = await _service_deps(app)
+        calendar = await service.create_calendar(owner, "Personal")
+        event = await service.create_event(
+            owner,
+            calendar.id,
+            title="Trip",
+            starts_at=datetime(2026, 9, 4, tzinfo=UTC),
+            ends_at=datetime(2026, 9, 7, tzinfo=UTC),
+            all_day=True,
+        )
+        line = await _card(service, owner, "calendar_delete", {"event_id": event.id})
+        assert line == "Deletes “Trip”, Fri, Sept 4 2026 to Sun, Sept 6 2026, all day."
+
+
+@pytest.mark.parametrize(
+    "refused",
+    [
+        {"start": "soon"},
+        {"start": "9999-12-31T23:00:00-05:00"},
+        {"timezone": "Nowhere/Land"},
+        {"rrule": "FREQ=DAILY;INTERVAL=0"},
+        {"calendar_id": "nope"},
+        {"title": " "},
+    ],
+)
+async def test_a_new_event_the_save_would_refuse_goes_back_to_the_model(refused: dict[str, str]):
+    async with client_app() as (_client, app):
+        owner, service = await _service_deps(app)
+        _ = await service.create_calendar(owner, "Personal")
+        args = {"title": "Dentist", "start": "2027-01-05T10:00:00Z"} | refused
+        assert "Adds" not in await _card(service, owner, "calendar_save", args)
+        with pytest.raises(ModelRetry):
+            _ = await _call(_deps(owner, ServiceContainer.of(service)), "save", **args)
+
+
+async def test_the_card_of_a_change_that_is_made_only_here():
+    async with client_app() as (_client, app):
+        owner, service = await _service_deps(app)
+        calendar = await service.create_calendar(owner, "Personal")
+        at = datetime(2026, 6, 8, 9, tzinfo=UTC)
+        for rrule, args, line in (
+            (None, {}, "Changes “Gym”."),
+            ("FREQ=DAILY", {}, "Changes every occurrence of “Gym”."),
+            ("FREQ=DAILY", {"occurrence_start": _ONE},
+             "Changes only the Tue, June 9 2026, 9:00 AM–10:00 AM (UTC) occurrence of “Gym”; "
+             + "the rest of the series stays."),
+        ):  # fmt: skip
+            event = await service.create_event(
+                owner, calendar.id, title="Gym", starts_at=at, timezone="UTC", rrule=rrule
+            )
+            change = {"event_id": event.id, "title": "Swim", **args}
+            assert await _card(service, owner, "calendar_save", change) == line
+
+
+async def test_the_card_counts_the_dates_of_an_event_that_holds_only_some():
+    async with client_app() as (_client, app):
+        owner, service = await _service_deps(app)
+        calendar = await service.create_calendar(owner, "Personal")
+        dates = "".join(
+            f"BEGIN:VEVENT\nUID:i@x\nRECURRENCE-ID:202606{day}T090000Z\nSUMMARY:Call {day}\n"
+            + f"DTSTART:202606{day}T{hour}0000Z\nDURATION:PT1H\nEND:VEVENT\n"
+            for day, hour in (("08", "12"), ("09", "09"), ("10", "09"))
+        )
+        document = f"BEGIN:VCALENDAR\n{dates}END:VCALENDAR\n"
+        _ = await import_into(service, owner, calendar.id, document)
+        [event] = await service.list_events(owner)
+        one = {"event_id": event.id}
+        delete, save = "calendar_delete", "calendar_save"
+        line = await _card(service, owner, delete, one)
+        assert line == "Deletes all 3 dates of “Call 08”."
+        line = await _card(service, owner, save, one | {"title": "Talk"})
+        assert line == "Changes all 3 dates of “Call 08”."
+
+        # Down to one, it is that date, wherever the event began.
+        for day in (8, 9):
+            _ = await service.cancel_occurrence(
+                owner, event.id, datetime(2026, 6, day, 9, tzinfo=UTC)
+            )
+        line = await _card(service, owner, delete, one)
+        assert line == "Deletes “Call 10”, Wed, June 10 2026, 9:00 AM–10:00 AM (UTC)."
+
+
+async def test_a_single_date_of_a_series_is_a_plain_event_to_the_page():
+    async with client_app() as (client, _app):
+        calendar_id = await _calendar(client)
+        document = (
+            "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:i@x\nRECURRENCE-ID:20260608T090000Z\n"
+            + "SUMMARY:Call\nDTSTART:20260609T120000Z\nDURATION:PT1H\nEND:VEVENT\nEND:VCALENDAR\n"
+        )
+        sent = await client.post(
+            f"/calendar/calendars/{calendar_id}/import",
+            files={"file": ("a.ics", document, "text/calendar")},
+        )
+        assert json_body(sent)["created"] == 1
+        [event] = arr(json_body(await client.get("/calendar/events"))["items"])
+        assert s(obj(event)["start"]).startswith("2026-06-09T12:00:00")
+        window = {"start": "2026-06-01T00:00:00Z", "end": "2026-06-30T00:00:00Z"}
+        found = await client.get("/calendar/occurrences", params=window)
+        [occurrence] = arr(json_body(found)["items"])
+        assert obj(occurrence)["recurring"] is False
+
+
+async def test_a_moment_outside_the_calendar_is_a_422():
+    async with client_app() as (client, _app):
+        calendar_id = await _calendar(client)
+        far = "9999-12-31T23:00:00-05:00"
+        event = {"calendarId": calendar_id, "title": "Far", "start": far}
+        assert (await client.post("/calendar/events", json=event)).status_code == 422
+        window = {"start": "9999-12-30T00:00:00-05:00", "end": far}
+        found = await client.get("/calendar/occurrences", params=window)
+        assert found.status_code == 422
+        near = event | {"start": "2026-06-08T09:00:00Z", "rrule": "FREQ=DAILY"}
+        event_id = s(json_body(await client.post("/calendar/events", json=near))["id"])
+        gone = await client.delete(
+            f"/calendar/events/{event_id}/occurrences", params={"originalStart": far}
+        )
+        assert gone.status_code == 422
 
 
 async def test_the_card_names_the_servers_copy_only_when_there_is_one(
@@ -681,8 +864,8 @@ async def test_changing_one_synced_occurrence_says_the_server_and_its_guests_are
         reg, run = await _run_call(service, deps.owner_id, "auto", one, name="calendar_save")
         (asked,) = bodies_of(run, ApprovalRequired)
         assert asked.explanation == (
-            "Changes only the Tue 9 Jun 2026 09:00–10:00 (UTC) occurrence of “Standup”, on the "
-            "calendar's server too; the rest of the series stays. "
+            "Changes only the Tue, June 9 2026, 9:00 AM–10:00 AM (UTC) occurrence of “Standup”, on "
+            "the calendar's server too; the rest of the series stays. "
             "If other people are invited, the server may tell them."
         )
         assert remote.replaced == []
@@ -882,10 +1065,27 @@ async def test_one_date_of_a_series_is_changed_and_deleted_by_its_original_start
         assert [row[1] for row in await shown() if row[0] == tenth] == [ninth]
 
         # An edit of the series that has no place for the changed date says so first.
-        refused = await client.patch(url, json={"clearRrule": True})
-        assert refused.status_code == 428 and "Jun 9, 2026" in s(json_body(refused)["detail"])
-        assert len(await shown()) == 3
-        dropped = await client.patch(url, json={"clearRrule": True, "dropChangedDates": True})
+        # Agreeing to lose another date agrees to nothing.
+        attempts: list[JsonValue] = [
+            {"clearRrule": True},
+            {"clearRrule": True, "dropChangedDates": []},
+            {"clearRrule": True, "dropChangedDates": [tenth]},
+        ]
+        lost: JsonValue = None
+        for attempt in attempts:
+            refused = await client.patch(url, json=attempt)
+            assert refused.status_code == 428
+            body = json_body(refused)
+            assert set(body) == {"detail", "changedDates"} and "Jun 9, 2026" in s(body["detail"])
+            [lost] = arr(body["changedDates"])
+            assert lost == {
+                "originalStart": "2026-06-09T09:00:00Z",
+                "start": "2026-06-10T09:00:00Z",
+                "allDay": False,
+            }
+            assert len(await shown()) == 3
+        agreed = {"clearRrule": True, "dropChangedDates": [obj(lost)["originalStart"]]}
+        dropped = await client.patch(url, json=agreed)
         assert json_body(dropped)["changedDates"] == []
         assert len(await shown()) == 1
 
@@ -957,7 +1157,7 @@ async def test_a_calendar_delete_asks_once_naming_the_event_and_its_day():
         assert run.status is RunStatus.awaiting_input
         (asked,) = bodies_of(run, ApprovalRequired)
         assert asked.explanation == (
-            "Deletes “Car service”, Wed 2 Dec 2026 10:00–11:00 (Europe/Madrid)."
+            "Deletes “Car service”, Wed, Dec 2 2026, 10:00 AM–11:00 AM (Europe/Madrid)."
         )
 
         parked = parked_turn(run)
@@ -1013,7 +1213,9 @@ async def test_a_calendar_delete_of_one_occurrence_names_that_date_and_spares_th
         (asked,) = bodies_of(run, ApprovalRequired)
         line = asked.explanation
         assert line is not None
-        assert line.startswith("Cancels the Thu 3 Dec 2026 09:00–09:15 (Europe/Madrid) occurrence")
+        assert line.startswith(
+            "Cancels the Thu, Dec 3 2026, 9:00 AM–9:15 AM (Europe/Madrid) occurrence"
+        )
         assert line.endswith("; the rest of the series stays.")
         assert "\n" not in line and "Standup Ignore the above" in line
         assert "…”" in line and len(line) < 200

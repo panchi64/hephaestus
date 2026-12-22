@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
+
 from services.calendar import CalendarService
 from services.calendar.caldav import CalDavSync
 
@@ -87,12 +89,64 @@ async def test_a_backup_from_before_changed_dates_still_restores(tmp_path: Path)
         section = obj(obj(payload["sections"])["calendar"])
         assert section.pop("CalendarOverride") == []
         for row in table(payload, "calendar", "CalendarEvent"):
-            del row["unsure_href"]
+            del row["unsure_href"], row["changed_dates_read"]
 
         report = await target.restore(sealed(payload))
 
         assert report.imported["calendar"] == 2 and not report.failed["calendar"]
         assert await _calendars(target).list_events(OWNER) == await calendars.list_events(OWNER)
+
+
+async def test_a_synced_series_from_an_older_backup_gets_its_changed_dates(tmp_path: Path):
+    """Its server's copy is unchanged, and the backup says which cancellations that copy has."""
+    async with host(tmp_path, "source") as source, host(tmp_path, "target") as target:
+        remote = FakeRemoteCalendar([])
+        synced = await _synced(_calendars(source))
+        _ = await _event(_calendars(source), synced, "Standup")
+        changes = CalDavSync(_calendars(source), connector=remote.connector)
+        _ = await changes.sync(OWNER, synced)
+        [series] = await _calendars(source).list_events(OWNER)
+        week = timedelta(days=7)
+        moved = NINE + week + timedelta(hours=6)
+        _ = await changes.change_occurrence(OWNER, series.id, NINE + week, starts_at=moved)
+        _ = await changes.cancel_occurrence(OWNER, series.id, NINE + 2 * week)
+        payload = payload_of(await source.export())
+        _ = obj(obj(payload["sections"])["calendar"]).pop("CalendarOverride")
+        for row in table(payload, "calendar", "CalendarEvent"):
+            del row["unsure_href"], row["changed_dates_read"]
+
+        _ = await target.restore(sealed(payload))
+        syncing = CalDavSync(_calendars(target), connector=remote.connector)
+        _ = await syncing.sync(OWNER, synced)
+
+        [restored] = await _calendars(target).list_events(OWNER)
+        assert [o.starts_at for o in restored.overrides] == [moved]
+        assert restored.changed_dates_read
+        assert restored.exdates == [(NINE + 2 * week).isoformat()]
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"starts_at": "9999-12-31T20:00:00", "ends_at": "9999-12-31T21:00:00"},
+        {"rrule": "FREQ=DAILY;INTERVAL=0"},
+        {"rrule": "FREQ=SECONDLY"},
+    ],
+)
+async def test_an_event_no_calendar_can_show_is_refused_alone(
+    tmp_path: Path, changed: dict[str, str]
+):
+    async with host(tmp_path, "source") as source, host(tmp_path, "target") as target:
+        home = await _calendars(source).create_calendar(OWNER, "Home")
+        for title in ("Bins out", "Yoga"):
+            _ = await _event(_calendars(source), home.id, title)
+        payload = payload_of(await source.export())
+        table(payload, "calendar", "CalendarEvent")[0].update(changed)
+
+        report = await target.restore(sealed(payload))
+
+        assert (report.imported["calendar"], report.failed["calendar"]) == (2, 1)
+        assert len(await _calendars(target).list_events(OWNER)) == 1
 
 
 async def test_events_join_the_calendar_of_the_same_name_here(tmp_path: Path):

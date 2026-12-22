@@ -21,6 +21,7 @@ from icalendar.timezone.windows_to_olson import WINDOWS_TO_OLSON
 from icalendar.timezone.zoneinfo import ZONEINFO
 
 from services.calendar.recurrence import parse_zone
+from services.calendar.rules import require_zone_rules
 
 _MAX_DEFINITIONS = 64
 
@@ -34,11 +35,20 @@ class _Definitions(ZONEINFO):
         self._built: dict[bytes, tzinfo] = {}
 
     @override
+    def timezone(self, name: str) -> tzinfo | None:
+        try:
+            return parse_zone(name) if name else None
+        except ValueError:
+            return None
+
+    @override
     def create_timezone(self, tz: Timezone) -> tzinfo:
-        definition = sha256(tz.to_ical()).digest()
+        text = tz.to_ical()
+        definition = sha256(text).digest()
         if definition not in self._built:
             if len(self._built) >= _MAX_DEFINITIONS:
                 self._built.clear()
+            require_zone_rules(text.decode("utf-8", "replace"))
             self._built[definition] = super().create_timezone(tz)
         return self._built[definition]
 

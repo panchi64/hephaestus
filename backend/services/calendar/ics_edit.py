@@ -11,15 +11,20 @@ changed by `ics_dates.py`.
 from __future__ import annotations
 
 import re
-from datetime import UTC
+from collections.abc import Collection
+from datetime import UTC, datetime
 
 from services.calendar.cancellations import Series, carry_cancellations, counterparts
 from services.calendar.ics import ParsedEvent, is_cancelled, read_override
-from services.calendar.ics_dates import refuse_range
-from services.calendar.ics_document import Document, EventLines, SeriesMismatch
+from services.calendar.ics_dates import UNCLEAR_CANCELLATIONS, refuse_range, with_date
+from services.calendar.ics_document import (
+    Document,
+    EventLines,
+    SeriesMismatch,
+    param_names,
+)
 from services.calendar.ics_lines import (
     Form,
-    exdates_of,
     form_of,
     parsed,
     raise_sequence,
@@ -28,14 +33,22 @@ from services.calendar.ics_lines import (
     stamp,
     text_of,
 )
+from services.calendar.ics_moments import OriginalStarts
+from services.calendar.occurrences import lone_date
 from services.calendar.overrides import follow_schedule, plain, refuse_loss
-from services.calendar.recurrence import cancelled_instants, normalize_rrule, parse_zone
+from services.calendar.recurrence import cancelled_instants, parse_zone
+from services.calendar.rules import normalize_rrule
 from services.calendar.schedule import schedule_of, series_of, times_of
 from services.calendar.views import EventView, Override
 
 
 def with_edits(
-    document: str, uid: str, before: EventView, after: EventView, *, drop_dates: bool = False
+    document: str,
+    uid: str,
+    before: EventView,
+    after: EventView,
+    *,
+    drop_dates: Collection[datetime] = (),
 ) -> str | None:
     """The document with the difference between two states of the stored event applied.
 
@@ -47,20 +60,30 @@ def with_edits(
         uid: The event's ``UID``.
         before: The stored event before the edit.
         after: The stored event after it.
-        drop_dates: Whether overrides that the new schedule has no place for may go.
+        drop_dates: The original starts of the overrides that a new schedule may lose.
 
     Returns:
         The changed document, or ``None`` when it already says all of it.
 
     Raises:
         SeriesMismatch: The document has no such event, or can't take the change safely.
+        ChangedDatesLost: The new schedule has no place for other overrides in the document.
     """
     doc = Document(document)
-    master, overrides = doc.series(uid)
+    only, was = doc.only_date(uid), lone_date(before)
+    if only is not None and was is not None:
+        date = lone_date(after)
+        if date is not None:
+            return with_date(document, uid, was, date)
+        # It gets a rule of its own, which a date of another series can't have.
+        only.write("RECURRENCE-ID")
+        master, overrides = only, list[EventLines]()
+    else:
+        master, overrides = doc.series(uid)
     texts = (
-        ("SUMMARY", before.title, after.title),
-        ("DESCRIPTION", before.description, after.description),
-        ("LOCATION", before.location, after.location),
+        ("SUMMARY", (was or before).title, after.title),
+        ("DESCRIPTION", (was or before).description, after.description),
+        ("LOCATION", (was or before).location, after.location),
     )
     for name, old, new in texts:
         if plain(old) != plain(new):
@@ -95,7 +118,7 @@ def _reschedule(
     overrides: list[EventLines],
     after: EventView,
     *,
-    drop_dates: bool,
+    drop_dates: Collection[datetime],
 ) -> None:
     present = parsed(master)
     if schedule_of(present) == schedule_of(after):
@@ -113,9 +136,9 @@ def _reschedule(
                 "the new start isn't one of the dates the series repeats on, so change how it "
                 + "repeats too"
             )
-    cancelled = exdates_of(master, old_form)
+    cancelled = present.exdates
     if overrides:
-        _move_overrides(overrides, cancelled, present, after, form, drop=drop_dates)
+        _move_overrides(overrides, cancelled, present, after, form, old_form, drop=drop_dates)
     if old is not None and old != new:
         carried = carry_cancellations(cancelled, old, new) if new else []
         if form is not None or cancelled_instants(carried) != cancelled_instants(cancelled):
@@ -142,9 +165,8 @@ def _refuse_unsafe(
         return
     if form.kind == "wall" and not form.is_named(present.timezone):
         raise SeriesMismatch("the series is in a time zone Hephaestus can't read")
-    written = sum(line.parts[2].count(",") + 1 for line in master.named("EXDATE"))
-    if written != len(exdates_of(master, form)):
-        raise SeriesMismatch("the series cancels dates in a form Hephaestus can't carry over")
+    if present.unread_exdates:
+        raise SeriesMismatch(UNCLEAR_CANCELLATIONS)
     for override in overrides:
         refuse_range(override)
 
@@ -162,12 +184,15 @@ def _move_overrides(
     present: ParsedEvent,
     after: EventView,
     form: Form | None,
+    old_form: Form,
     *,
-    drop: bool,
+    drop: Collection[datetime],
 ) -> None:
     """Point each override at the occurrence that stands for its own, and move along those
-    that were never moved. ``form`` is how moments are written now, if that changes."""
-    dates = [_override_in(event, present) for event in overrides]
+    that were never moved. ``form`` is how moments are written now, if that changes, and
+    ``old_form`` how the series wrote its start until now."""
+    starts = OriginalStarts(present)
+    dates = [_override_in(event, present, starts) for event in overrides]
     cancelled = cancelled_instants(exdates) | {
         date.original_start
         for event, date in zip(overrides, dates, strict=True)
@@ -175,25 +200,28 @@ def _move_overrides(
     }
     try:
         followed = follow_schedule(dates, cancelled, present, after)
-        if not drop:
-            refuse_loss(dates, followed, cancelled, present)
     except ValueError as exc:
         raise SeriesMismatch(str(exc)) from exc
+    refuse_loss(dates, followed, cancelled, present, drop)
     for event, date, now in zip(overrides, dates, followed, strict=True):
         if now is None:
             event.remove()
             continue
         at = form or form_of(event, "RECURRENCE-ID")
-        event.write("RECURRENCE-ID", (at.params, at.value(now.start)))
+        params = at.params
+        if at.kind == "wall" and "TZID" not in param_names(params):
+            # Without a zone it doesn't say on which clock it is.
+            at, params = old_form, old_form.shared_params
+        event.write("RECURRENCE-ID", (params, at.value(now.start)))
         if times_of(date) != times_of(now.override):
             starts_at = now.start if now.moved_along else now.override.starts_at
             set_times(event, starts_at, now.override.ends_at, form if now.moved_along else None)
 
 
-def _override_in(event: EventLines, series: ParsedEvent) -> Override:
+def _override_in(event: EventLines, series: ParsedEvent, starts: OriginalStarts) -> Override:
     try:
-        return read_override(event.component, series)
-    except (ValueError, TypeError, AttributeError) as exc:
+        return read_override(event.component, series, starts)
+    except ValueError as exc:
         raise SeriesMismatch("the server's copy can't be read") from exc
 
 

@@ -68,6 +68,8 @@ class EventView:
     unsure_href: str | None = None
     # By original start. One whose date is also in `exdates` is cancelled and doesn't show.
     overrides: tuple[Override, ...] = ()
+    # Whether `overrides` ever took in what the server's copy says of them.
+    changed_dates_read: bool = False
 
     @property
     def may_be_on_server(self) -> bool:
@@ -105,13 +107,13 @@ class DateEdit(TypedDict, total=False):
 class EventEdit(DateEdit, total=False):
     """A partial edit of an event, the whole series when it recurs.
 
-    ``clear_rrule`` clears the rule. ``drop_changed_dates`` lets a new schedule lose the dates
-    changed on their own that it has no place for; without it such an edit is refused.
+    ``clear_rrule`` clears the rule. ``drop_changed_dates`` are the original starts of the dates
+    changed on their own that a new schedule may lose; one that would lose another is refused.
     """
 
     rrule: str | None
     clear_rrule: bool
-    drop_changed_dates: bool
+    drop_changed_dates: Sequence[datetime]
 
 
 @dataclass(frozen=True)

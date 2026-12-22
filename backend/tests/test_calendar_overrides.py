@@ -6,6 +6,7 @@ What they do on a calendar's server is in `test_caldav_changes.py`.
 from __future__ import annotations
 
 import tempfile
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -255,12 +256,116 @@ async def test_dates_of_a_series_that_is_nowhere_make_one_event():
     with pytest.raises(ValueError, match="last date"):
         _ = await kept.changes.cancel_occurrence(OWNER, found.id, MONDAY + 14 * DAY)
 
-    # A single one is an event like any other.
-    alone = read_ics(_file("one@x", dates[0])).events[0]
-    assert alone.overrides == () and alone.starts_at.hour == 12
+
+CALLS = [
+    f"{SECOND}\nSUMMARY:Call\nDTSTART:20260608T120000Z\nDURATION:PT1H",
+    "RECURRENCE-ID:20260615T090000Z\nSUMMARY:Call\nDTSTART:20260615T110000Z\nDURATION:PT1H",
+]
+
+
+async def test_dates_of_one_series_from_two_files_join():
+    kept = await _series()
+    for number, date in enumerate([*CALLS, CALLS[0].replace("T12", "T13")]):
+        result = await kept.read(_file("invited@x", date))
+        assert (result.created, result.updated, result.skipped) == (not number, bool(number), 0)
+    window = (MONDAY + DAY, MONDAY + 20 * DAY)
+    calls = [o for o in await kept.service.occurrences(OWNER, *window) if o.title == "Call"]
+    assert [(o.starts_at.day, o.starts_at.hour) for o in calls] == [(8, 13), (15, 11)]
+    assert all(o.recurring for o in calls)
+
+
+async def test_a_date_stored_as_a_plain_event_is_joined_by_the_next():
+    """As one from before a single date was kept as a changed one."""
+    kept = await _series()
+    _ = await kept.read(_file("invited@x", CALLS[0].split("\n", 1)[1]))
+    _ = await kept.read(_file("invited@x", CALLS[1]))
+    found = await kept.service.find_by_uid(OWNER, kept.calendar_id, "invited@x")
+    assert found is not None
+    calls = await kept.service.occurrences(OWNER, MONDAY + DAY, MONDAY + 20 * DAY)
+    assert [o.starts_at.day for o in calls if o.event_id == found.id] == [8, 15]
+    # The same date again is that event, not another.
+    other = await _series()
+    _ = await other.read(_file("invited@x", CALLS[0].split("\n", 1)[1]))
+    _ = await other.read(_file("invited@x", CALLS[0]))
+    calls = await other.service.occurrences(OWNER, MONDAY + DAY, MONDAY + 20 * DAY)
+    assert [o.starts_at.hour for o in calls if o.title == "Call"] == [12]
+
+
+async def test_a_single_date_of_a_series_is_edited_like_any_event():
+    kept = await _series()
+    _ = await kept.read(_file("invited@x", CALLS[0]))
+    found = await kept.service.find_by_uid(OWNER, kept.calendar_id, "invited@x")
+    assert found is not None
+    noon = MONDAY + 7 * DAY + 3 * HOUR
+    window = (MONDAY + DAY, MONDAY + 13 * DAY)
+    [_, call] = await kept.service.occurrences(OWNER, *window)
+    assert (call.starts_at, call.recurring) == (noon, False)
+
+    _ = await kept.changes.update_event(OWNER, found.id, title="Talk", starts_at=noon + HOUR)
+    [_, call] = await kept.service.occurrences(OWNER, *window)
+    assert (call.title, call.starts_at, call.ends_at) == ("Talk", noon + HOUR, noon + 2 * HOUR)
+
+    # Made to repeat, it is a series of its own, from where the date is.
+    repeated = await kept.changes.update_event(OWNER, found.id, rrule="FREQ=DAILY")
+    assert (repeated.starts_at, repeated.title, repeated.overrides) == (noon + HOUR, "Talk", ())
+    assert await kept.shown(noon, noon + 2 * DAY) == [noon + HOUR, noon + HOUR + DAY]
+
+
+async def test_a_single_date_that_is_cancelled_does_not_show():
+    kept = await _series()
+    _ = await kept.read(_file("invited@x", f"{CALLS[0]}\nSTATUS:CANCELLED"))
+    assert await kept.shown(MONDAY + DAY, MONDAY + 13 * DAY) == [MONDAY + 7 * DAY]
 
 
 SERIES = "SUMMARY:Yoga\nDTSTART;TZID=Europe/Madrid:20260601T090000\nRRULE:FREQ=DAILY"
+JUNE_8 = datetime(2026, 6, 8, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("series", "named", "original"),
+    [
+        # Without a zone, on the series' own clock.
+        (SERIES, ":20260608T090000", JUNE_8 + 7 * HOUR),
+        # Midnight of the day it is on.
+        (SERIES, ";TZID=Europe/Madrid:20260608T000000", JUNE_8 + 7 * HOUR),
+        # Midnight in Madrid, written in UTC.
+        ("DTSTART;VALUE=DATE:20260601\nRRULE:FREQ=WEEKLY", ":20260607T220000Z", JUNE_8),
+        ("DTSTART;VALUE=DATE:20260601\nRRULE:FREQ=WEEKLY", ":20260608T090000Z", JUNE_8),
+        # A date and the next both are the series', and so are both clocks' readings.
+        ("DTSTART;VALUE=DATE:20260601\nRRULE:FREQ=DAILY", ":20260607T220000Z", None),
+        ("DTSTART;TZID=Europe/Madrid:20260601T090000\nRRULE:FREQ=HOURLY", ":20260608T090000", None),
+        (SERIES, ":20260608T100000", None),
+        # A day, on which the series has one date or several.
+        (SERIES, ";VALUE=DATE:20260608", JUNE_8 + 7 * HOUR),
+        ("DTSTART:20260601T090000Z\nRRULE:FREQ=DAILY;BYHOUR=9,15", ";VALUE=DATE:20260608", None),
+        # An extra date, exactly.
+        (f"{SERIES}\nRDATE;TZID=Europe/Madrid:20260608T000000",
+         ";TZID=Europe/Madrid:20260608T000000", JUNE_8 - 2 * HOUR),
+    ],
+)  # fmt: skip
+def test_a_date_named_in_another_form_is_read_only_where_one_fits(
+    series: str, named: str, original: datetime | None
+):
+    date = f"RECURRENCE-ID{named}\nSUMMARY:Moved\nDTSTART:20260608T150000Z\nDURATION:PT1H"
+    read = read_ics(_file("s@x", series, date))
+    [event] = read.events
+    assert [o.original_start for o in event.overrides] == ([original] if original else [])
+    assert read.unread == ([] if original else ["s@x"])
+    # A cancelled date is told by the same reading.
+    read = read_ics(_file("s@x", f"{series}\nEXDATE{named}"))
+    assert read.events[0].exdates == ([original.isoformat()] if original else [])
+    assert read.unread == ([] if original else ["s@x"])
+
+
+def test_naming_dates_in_another_form_walks_the_series_once():
+    dates = [
+        f"RECURRENCE-ID:{MONDAY + n * DAY:%Y%m%dT%H%M%S}\nDTSTART:20260608T150000Z"
+        for n in range(3000)
+    ]
+    began = time.perf_counter()
+    [event] = read_ics(_file("s@x", SERIES, *dates)).events
+    assert len(event.overrides) == 3000
+    assert time.perf_counter() - began < 10
 
 
 @pytest.mark.parametrize(

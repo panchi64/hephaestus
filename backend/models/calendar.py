@@ -166,6 +166,9 @@ class CalendarEvent(Table, table=True):
     # The `exdates` the server's copy had at the last sync, in the same form. What
     # `exdates` holds beyond them was cancelled only here. Null ⇒ not recorded.
     remote_exdates: list[str] | None = Field(default=None, sa_column=Column(JSON, nullable=True))
+    # Whether the changed dates of the server's copy were ever read. False is what an event from
+    # a backup without this column gets, and makes the next sync read them from an unchanged copy.
+    changed_dates_read: bool = Field(default=False)
     # Where a copy may be though `remote_href` is null: a write to the server ended without an
     # answer. The next change to the event finds out before it is made.
     unsure_href: str | None = Field(default=None)

@@ -2,7 +2,7 @@
 
 A recurring event is a single row carrying an RFC 5545 ``RRULE`` (`models/calendar.py`).
 Nothing is ever materialized: a caller asks "what falls inside this window" and this module
-runs ``dateutil.rrule`` over the rule, filters the operator's ``EXDATE`` cancellations, and
+walks the rule (`rules.py`), filters the operator's ``EXDATE`` cancellations, and
 returns UTC instants. That keeps an open-ended rule finite (the window bounds it), keeps an
 edit to a series a single-row update, and keeps the DB free of thousands of rows nobody asked
 for.
@@ -28,23 +28,19 @@ operator imported, so they are rewritten into the UTC form the parser accepts.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable, Sequence
-from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from dateutil.rrule import rrule, rruleset, rrulestr
-from icalendar.prop import vRecur
-
 from core.serde import as_utc
+from services.calendar.limits import reading
+from services.calendar.rules import parse_rule
 
-# The ceiling on how many occurrences one expansion may return. A window is the real
-# bound; this is the backstop against a pathological rule (``FREQ=SECONDLY``) or an
-# absurd window turning a read into an unbounded loop.
+# The ceiling on how many occurrences one expansion may return, for an absurd window.
 MAX_OCCURRENCES = 1000
 
-_WEEKDAYS = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
-_UNTIL_RE = re.compile(r"(?i)(?<![A-Z])UNTIL=([0-9TZ]+)")
+# Twice the longest IANA name. `ZoneInfo` takes a name for a path, and fails on a long one.
+_MAX_ZONE_CHARS = 64
 
 
 def parse_zone(name: str | None) -> ZoneInfo:
@@ -53,84 +49,15 @@ def parse_zone(name: str | None) -> ZoneInfo:
     wrong time, which is worse than a rejected write."""
     if not name:
         return ZoneInfo("UTC")
+    if len(name) > _MAX_ZONE_CHARS:
+        raise ValueError(f"unknown time zone {name[:_MAX_ZONE_CHARS]!r}…")
     try:
         return ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError) as exc:
+    except (ZoneInfoNotFoundError, ValueError, OSError) as exc:
         raise ValueError(f"unknown time zone {name!r}") from exc
 
 
-def canonical_rrule(rule: str) -> str:
-    """The rule in RFC 5545's own canonical part order, via the same serializer the ICS
-    layer writes with. Stored rules are canonicalized on write so an export→import
-    round-trip comes back **byte-identical** — otherwise ``FREQ=WEEKLY;BYDAY=MO;COUNT=6``
-    returns as ``FREQ=WEEKLY;COUNT=6;BYDAY=MO``, semantically the same rule but a
-    gratuitous difference in every comparison and diff."""
-    text = rule.strip()
-    if text.upper().startswith("RRULE:"):
-        text = text[len("RRULE:") :]
-    try:
-        return vRecur(vRecur.from_ical(text)).to_ical().decode()
-    except ValueError, TypeError:
-        # Canonicalization is cosmetic; a rule this serializer won't take is left as
-        # written and rejected (or accepted) by the parse check that follows.
-        return text
-
-
-def normalize_rrule(rule: str, zone: tzinfo, *, all_day: bool) -> str:
-    """Rewrite an ``UNTIL`` into the UTC form ``dateutil`` accepts alongside an aware
-    ``dtstart``. A floating ``UNTIL=20260630T235900`` is read in the expansion zone. So is a
-    date-only one, which counts that whole day in on a timed series, as other calendar apps
-    do. An already-UTC value is left alone."""
-    text = rule.strip()
-    if text.upper().startswith("RRULE:"):
-        text = text[len("RRULE:") :]
-
-    def replace(match: re.Match[str]) -> str:
-        raw = match.group(1)
-        if raw.endswith(("Z", "z")):
-            return match.group(0)
-        base = ZoneInfo("UTC") if all_day else zone
-        if len(raw) == 8:
-            moment = datetime.strptime(raw, "%Y%m%d").replace(tzinfo=base)
-            if not all_day:
-                moment = moment.replace(hour=23, minute=59, second=59)
-        else:
-            moment = datetime.strptime(raw, "%Y%m%dT%H%M%S").replace(tzinfo=base)
-        return f"UNTIL={moment.astimezone(UTC):%Y%m%dT%H%M%SZ}"
-
-    return _UNTIL_RE.sub(replace, text)
-
-
-def parse_rule(rule: str, dtstart: datetime, *, all_day: bool) -> rrule | rruleset:
-    """The series of ``rule`` from ``dtstart``, whose wall clock and zone each occurrence keeps.
-    ``dtstart`` must be aware. Raises :class:`ValueError` for a rule that can't be read."""
-    zone = dtstart.tzinfo or UTC
-    try:
-        return rrulestr(normalize_rrule(rule, zone, all_day=all_day), dtstart=dtstart)
-    except (ValueError, TypeError) as exc:
-        raise ValueError(f"invalid recurrence rule {rule!r}: {exc}") from exc
-
-
-def following_start(rule: str, old: datetime, new: datetime) -> str:
-    """The rule of a series whose start moved from ``old`` to ``new``, both on its own clock.
-
-    A rule that only names the day it starts on (`FREQ=WEEKLY;BYDAY=MO` from a Monday) names
-    the new day instead; otherwise the series would never fall on its own start.
-    """
-    pairs = (part.partition("=") for part in rule.upper().split(";"))
-    parts = {name: value for name, _, value in pairs}
-    named = {
-        "WEEKLY": ("BYDAY", _WEEKDAYS[old.weekday()], _WEEKDAYS[new.weekday()]),
-        "MONTHLY": ("BYMONTHDAY", str(old.day), str(new.day)),
-    }.get(parts.get("FREQ", ""))
-    if named is None or {part for part in parts if part.startswith("BY")} != {named[0]}:
-        return rule
-    name, was, now = named
-    if parts[name] != was:
-        return rule
-    return canonical_rrule(";".join(f"{k}={now if k == name else v}" for k, v in parts.items()))
-
-
+@reading("an event's dates")
 def expand(
     *,
     starts_at: datetime,
@@ -148,7 +75,8 @@ def expand(
 
     Overlap, not containment: an event that began before the window but is still running
     inside it belongs on the window's view of the calendar. ``exdates`` are the RFC 5545
-    cancellations, matched against the occurrence's UTC start.
+    cancellations, matched against the occurrence's UTC start. Raises :class:`ValueError` for an
+    event whose dates can't be worked out.
     """
     start = as_utc(starts_at)
     end = as_utc(ends_at)
@@ -170,7 +98,8 @@ def expand(
     # `between` is start-keyed, so widen the left edge by the duration — an occurrence that
     # started before the window can still be running inside it.
     occurrences: list[tuple[datetime, datetime]] = []
-    for moment in rule.between(lo - duration, hi, inc=True):
+    since = lo - duration if lo - start > duration else start
+    for moment in rule.between(since, hi):
         occ_start = moment.astimezone(UTC)
         if occ_start in cancelled:
             continue
@@ -218,6 +147,6 @@ def cancelled_instants(exdates: Iterable[str]) -> set[datetime]:
     for raw in exdates:
         try:
             cancelled.add(as_utc(datetime.fromisoformat(raw)))
-        except TypeError, ValueError:
+        except TypeError, ValueError, OverflowError:
             continue
     return cancelled

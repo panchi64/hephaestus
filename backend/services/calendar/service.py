@@ -27,9 +27,11 @@ the route maps both to HTTP.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import logging
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from typing import TYPE_CHECKING, Unpack
 
 from sqlalchemy import ColumnElement, Engine, and_, or_
@@ -50,15 +52,15 @@ from models.calendar import (
 from services.calendar.cancellations import (
     Series,
     carry_cancellations,
-    carry_until,
     merge_server_cancellations,
 )
+from services.calendar.edits import edited, previewed
 from services.calendar.exclusive import ExclusiveWrites
-from services.calendar.occurrences import next_of, occurrences_of
+from services.calendar.limits import calendar_instant
+from services.calendar.occurrences import next_of, occurrences_of, require_another_date
 from services.calendar.override_rows import OverrideRows
-from services.calendar.overrides import carry_overrides, in_order
-from services.calendar.recurrence import cancelled_instants, following_start, parse_zone
-from services.calendar.schedule import normalize_span, series_of, validated_rrule
+from services.calendar.overrides import in_order
+from services.calendar.schedule import new_schedule, series_of
 from services.calendar.views import (
     CalendarView,
     EventEdit,
@@ -73,6 +75,8 @@ if TYPE_CHECKING:
     # parser for its callers (see `CalendarService.nl`), so importing it lazily keeps the
     # store's import free of the model layer.
     from services.calendar.nl import CalendarNaturalLanguage
+
+logger = logging.getLogger(__name__)
 
 # How far a "what's next" lookahead searches before giving up (see `upcoming`).
 _UPCOMING_HORIZON_DAYS = 366
@@ -275,8 +279,7 @@ class CalendarService:
         """Store a new event. One with a ``remote_href`` came from the calendar's server, and so
         did its ``exdates``."""
         _ = await self._require_calendar(owner_id, calendar_id)
-        start, end, zone_name = normalize_span(starts_at, ends_at, timezone, all_day)
-        rule = validated_rrule(rrule, start, end, zone_name, all_day)
+        start, end, zone_name, rule = new_schedule(starts_at, ends_at, timezone, all_day, rrule)
         if not title.strip():
             raise ValueError("event title must not be empty")
         cancelled = list(dict.fromkeys(exdates)) if rule or overrides else []
@@ -297,6 +300,7 @@ class CalendarService:
             remote_href=remote_href,
             remote_etag=remote_etag,
             remote_exdates=cancelled if remote_href else None,
+            changed_dates_read=remote_href is not None,
         )
 
         def work(session: Session) -> EventView:
@@ -313,10 +317,7 @@ class CalendarService:
         """The event as an edit would leave it, its cancellations aside, storing nothing.
         Raises :class:`ValueError` for an edit that can't be stored, and
         `overrides.ChangedDatesLost` for one that would lose dates changed on their own."""
-        event = await self.get_event(owner_id, event_id)
-        after = _edited(event, edit)
-        drop = edit.get("drop_changed_dates", False)
-        return replace(after, overrides=carry_overrides(event, after, drop=drop))
+        return previewed(await self.get_event(owner_id, event_id), edit)
 
     async def update_event(
         self,
@@ -337,11 +338,11 @@ class CalendarService:
         series (`cancellations.py`, `overrides.py`). An event put on another calendar has no
         copy on a server unless ``server`` says so.
         """
+        before = await self.get_event(owner_id, event_id)
         if overrides is None:
-            after = await self.preview_event(owner_id, event_id, **edit)
+            after = previewed(before, edit)
         else:
-            after = _edited(await self.get_event(owner_id, event_id), edit)
-            after = replace(after, overrides=in_order(overrides))
+            after = replace(edited(before, edit), overrides=in_order(overrides))
         if calendar_id is not None:
             _ = await self._require_calendar(owner_id, calendar_id)
 
@@ -353,11 +354,11 @@ class CalendarService:
                 event.unsure_href = None
                 if server is None or server.href is None:
                     event.remote_href = event.remote_etag = event.remote_exdates = None
-            if edit.get("title") is not None:
+            if after.title != before.title:
                 event.title_enc = self._vault.encrypt_str(after.title)
-            if edit.get("description") is not None:
+            if after.description != before.description:
                 event.description_enc = self._seal(after.description)
-            if edit.get("location") is not None:
+            if after.location != before.location:
                 event.location_enc = self._seal(after.location)
             if server is not None:
                 event.remote_href = server.href
@@ -365,6 +366,8 @@ class CalendarService:
                 event.unsure_href = None
                 if server.href is None:
                     event.remote_exdates = None
+                if server.exdates is not None:
+                    event.changed_dates_read = True
             _update_cancellations(
                 event,
                 series_of(after),
@@ -433,14 +436,13 @@ class CalendarService:
 
         ``server`` is the server's copy once it has the cancellation too.
         """
-        moment = as_utc(occurrence_start)
+        moment = calendar_instant(occurrence_start)
         stamp = moment.isoformat()
 
         def work(session: Session) -> EventView:
             row = _owned(session, owner_id, event_id)
             overrides = self._overrides.of(session, event_id)
-            if not row.rrule:
-                _require_another_date(row, overrides, moment)
+            require_another_date(self._event_view(row, overrides), moment)
             if stamp not in row.exdates:
                 # Reassigned, not appended in place — SQLAlchemy only tracks a JSON
                 # column's mutation when the attribute itself is set.
@@ -509,10 +511,13 @@ class CalendarService:
         overlap the window outright, while a **recurring** one only has to have *started*
         before the window ends — its own end is the first occurrence's, which says nothing
         about where the series reaches. A date moved on its own can be anywhere, so one in the
-        window brings its event in too. Those survivors are then expanded in Python.
+        window brings its event in too. Those survivors are then expanded in Python, and one
+        whose dates can't be worked out is left out with a log line.
+
+        Raises :class:`ValueError` for a window outside the calendar.
         """
-        lo = as_utc(window_start)
-        hi = as_utc(window_end)
+        lo = calendar_instant(window_start)
+        hi = calendar_instant(window_end)
         moved_in = select(CalendarOverride.event_id).where(
             col(CalendarOverride.starts_at) <= hi, col(CalendarOverride.ends_at) >= lo
         )
@@ -535,7 +540,7 @@ class CalendarService:
         found = [
             occurrence
             for event in await self._events(*wanted)
-            for occurrence in occurrences_of(event, lo, hi)
+            for occurrence in _worked_out(event, partial(occurrences_of, event, lo, hi)) or ()
         ]
         found.sort(key=lambda occurrence: (occurrence.starts_at, occurrence.occurrence_id))
         return found
@@ -547,11 +552,12 @@ class CalendarService:
         "what's on today" and the agent's agenda tool. Each event contributes only its own
         next occurrence before the merge, so one dense daily series can't crowd out
         everything else."""
-        moment = as_utc(after) if after is not None else datetime.now(UTC)
+        moment = calendar_instant(after) if after is not None else datetime.now(UTC)
+        following = partial(next_of, after=moment, horizon_days=_UPCOMING_HORIZON_DAYS)
         candidates = [
             found
             for event in await self.list_events(owner_id)
-            if (found := next_of(event, moment, horizon_days=_UPCOMING_HORIZON_DAYS)) is not None
+            if (found := _worked_out(event, partial(following, event))) is not None
         ]
         candidates.sort(key=lambda occurrence: (occurrence.starts_at, occurrence.occurrence_id))
         return candidates[:limit]
@@ -618,7 +624,18 @@ class CalendarService:
             remote_exdates=None if row.remote_exdates is None else list(row.remote_exdates),
             unsure_href=row.unsure_href,
             overrides=overrides,
+            changed_dates_read=row.changed_dates_read,
         )
+
+
+def _worked_out[T](event: EventView, read: Callable[[], T]) -> T | None:
+    """What ``read`` finds of an event's dates, or ``None`` with a log line when it can't, so that
+    one event doesn't hide the rest of the calendar."""
+    try:
+        return read()
+    except ValueError:
+        logger.warning("calendar: the dates of event %s can't be worked out", event.id)
+        return None
 
 
 def _owned(session: Session, owner_id: str, event_id: str) -> CalendarEvent:
@@ -626,60 +643,6 @@ def _owned(session: Session, owner_id: str, event_id: str) -> CalendarEvent:
     if row is None or row.owner_id != owner_id:
         raise NotFoundError(f"event {event_id!r} not found")
     return row
-
-
-def _edited(event: EventView, edit: EventEdit) -> EventView:
-    """The event with an edit applied to its own fields.
-
-    Timing fields are re-normalized **together** — moving an event's start without its
-    end, or flipping ``all_day``, changes what the other fields mean, so the effective
-    span is recomputed from the merged values rather than patched field by field.
-    """
-    title = edit.get("title")
-    if title is not None and not title.strip():
-        raise ValueError("event title must not be empty")
-    switched = edit.get("all_day")
-    all_day = event.all_day if switched is None else switched
-    start, end, zone = normalize_span(
-        edit.get("starts_at") or event.starts_at,
-        edit.get("ends_at") or event.ends_at,
-        edit.get("timezone") or event.timezone,
-        all_day,
-    )
-    rrule = None if edit.get("clear_rrule") else edit.get("rrule")
-    if rrule is None and event.rrule and not edit.get("clear_rrule"):
-        followed = following_start(
-            event.rrule,
-            event.starts_at.astimezone(parse_zone(event.timezone)),
-            start.astimezone(parse_zone(zone)),
-        )
-        rrule = carry_until(
-            Series(event.starts_at, event.timezone, event.all_day, event.rrule),
-            Series(start, zone, all_day, followed),
-        )
-    description, location = edit.get("description"), edit.get("location")
-    return replace(
-        event,
-        title=event.title if title is None else title.strip(),
-        description=event.description if description is None else description or None,
-        location=event.location if location is None else location or None,
-        starts_at=start,
-        ends_at=end,
-        timezone=zone,
-        all_day=all_day,
-        rrule=validated_rrule(rrule, start, end, zone, all_day),
-    )
-
-
-def _require_another_date(
-    event: CalendarEvent, overrides: tuple[Override, ...], gone: datetime
-) -> None:
-    """Raise :class:`ValueError` unless an event without a rule shows a date besides ``gone``."""
-    if not overrides:
-        raise ValueError("event does not recur; delete it instead")
-    dates = {as_utc(event.starts_at), *(each.original_start for each in overrides)}
-    if dates <= {gone, *cancelled_instants(event.exdates)}:
-        raise ValueError("that is the event's last date, so delete the event instead")
 
 
 def _forget_server(session: Session, calendar_id: str) -> None:

@@ -43,17 +43,21 @@ def upgrade() -> None:
             batch_op.create_index(batch_op.f('ix_calendar_overrides_starts_at'), ['starts_at'], unique=False)
             batch_op.create_index(batch_op.f('ix_calendar_overrides_ends_at'), ['ends_at'], unique=False)
 
-    if 'unsure_href' not in {c['name'] for c in found.get_columns('calendar_events')}:
+    columns = {c['name'] for c in found.get_columns('calendar_events')}
+    if 'unsure_href' not in columns:
         with op.batch_alter_table('calendar_events', schema=None) as batch_op:
             batch_op.add_column(sa.Column('unsure_href', sqlmodel.sql.sqltypes.AutoString(), nullable=True))
-
-    # Makes the next sync read what a series' unchanged copy holds, its changed dates included.
-    op.execute('UPDATE calendar_events SET remote_exdates = NULL')
+    # False makes the next sync read the changed dates of a series from its unchanged copy.
+    if 'changed_dates_read' not in columns:
+        with op.batch_alter_table('calendar_events', schema=None) as batch_op:
+            batch_op.add_column(sa.Column('changed_dates_read', sa.Boolean(), server_default='0', nullable=False))
 
 
 def downgrade() -> None:
-    """Downgrade schema."""
+    """Downgrade schema. This deletes every changed date, and those of a calendar without a server
+    have no other copy: they show again as their series has them."""
     with op.batch_alter_table('calendar_events', schema=None) as batch_op:
+        batch_op.drop_column('changed_dates_read')
         batch_op.drop_column('unsure_href')
 
     with op.batch_alter_table('calendar_overrides', schema=None) as batch_op:

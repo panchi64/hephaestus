@@ -8,7 +8,8 @@ from dataclasses import dataclass
 from models.calendar import UTC_TIMEZONE
 from services.calendar.ics import ParsedEvent, export_ics, read_ics
 from services.calendar.overrides import in_order
-from services.calendar.recurrence import cancelled_instants, canonical_rrule
+from services.calendar.recurrence import cancelled_instants
+from services.calendar.rules import canonical_rrule
 from services.calendar.service import CalendarService
 from services.calendar.views import EventView, ServerCopy
 
@@ -80,16 +81,24 @@ async def complete_from(
 ) -> EventView:
     """Store what was never recorded of the server's unchanged copy: which dates it cancels or
     changes, and its zone if that was stored as UTC for want of a known name. An event
-    rescheduled here since has dates that can't be compared with the server's."""
+    rescheduled here since has dates that can't be compared with the server's.
+
+    Of a document that holds only some dates, just one may be stored, at the time it shows."""
     rule = canonical_rrule(entry.rrule) if entry.rrule else None
-    if (event.starts_at, event.all_day, event.rrule) != (entry.starts_at, entry.all_day, rule):
-        return event
-    misread = event.timezone == UTC_TIMEZONE != entry.timezone
-    if not misread and (event.remote_exdates is not None or event.timezone != entry.timezone):
-        return event
+    one_of_them = _is_plain_date_of(event, entry)
+    if not one_of_them:
+        if (event.starts_at, event.all_day, event.rrule) != (entry.starts_at, entry.all_day, rule):
+            return event
+        misread = event.timezone == UTC_TIMEZONE != entry.timezone
+        read = event.changed_dates_read and event.remote_exdates is not None
+        if not misread and (read or event.timezone != entry.timezone):
+            return event
     return await service.update_event(
         owner_id,
         event.id,
+        starts_at=entry.starts_at if one_of_them else None,
+        ends_at=entry.ends_at if one_of_them else None,
+        all_day=entry.all_day if one_of_them else None,
         timezone=entry.timezone,
         rrule=entry.rrule,
         overrides=entry.overrides,
@@ -119,7 +128,8 @@ async def import_into(
             existing = (
                 await service.find_by_uid(owner_id, calendar_id, entry.uid) if entry.uid else None
             )
-            if existing is not None and entry.loose_dates and _has_dates(existing):
+            joins = entry.loose_dates and existing and not _is_plain_date_of(existing, entry)
+            if existing is not None and joins:
                 await _add_dates(service, owner_id, existing, entry)
             else:
                 _ = await store_entry(service, owner_id, calendar_id, entry, existing)
@@ -138,17 +148,25 @@ async def export_calendar(service: CalendarService, owner_id: str, calendar_id: 
     the whole point of shipping a standard file rather than a list of dates)."""
     calendar = await service.get_calendar(owner_id, calendar_id)
     events = await service.list_events(owner_id, calendar_id)
-    return export_ics(events, calendar_name=calendar.name)
+    return export_ics(events, calendar_name=calendar.name, skip_unwritable=True)
 
 
-def _has_dates(event: EventView) -> bool:
-    return event.rrule is not None or bool(event.overrides)
+def _is_plain_date_of(event: EventView, entry: ParsedEvent) -> bool:
+    """Whether a stored event is one of the dates of a document that holds only some of a series,
+    kept as an event of its own rather than as a changed date."""
+    if event.rrule is not None or event.overrides:
+        return False
+    return any(
+        event.all_day == date.all_day and event.starts_at in (date.starts_at, date.original_start)
+        for date in entry.loose_dates
+    )
 
 
 async def _add_dates(
     service: CalendarService, owner_id: str, series: EventView, entry: ParsedEvent
 ) -> None:
-    """Apply a file that holds only some dates of a series stored here to those dates."""
+    """Apply a file that holds only some dates of a series to the event stored for it here, whose
+    other dates stay."""
     changed = {each.original_start: each for each in entry.loose_dates}
     overrides = {each.original_start: each for each in series.overrides} | changed
     others = [s for s in series.exdates if not cancelled_instants([s]) & changed.keys()]

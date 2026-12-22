@@ -123,6 +123,10 @@ class Remotes:
             changed = change(document)
         except SeriesMismatch as exc:
             raise DavRefused(CHANGED if stale else str(exc)) from exc
+        except ValueError as exc:
+            if stale:
+                raise DavRefused(CHANGED) from exc
+            raise
         if changed is None:
             return document, None if stale else known
         if stale:

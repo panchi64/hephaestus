@@ -16,10 +16,12 @@ import httpx2
 import pytest
 from fastapi import FastAPI
 from sqlalchemy import Engine
+from sqlmodel import Session, select
 
 from core.db import init_db, make_engine
 from core.exceptions import SSRFError
 from core.vault import Vault, VaultLocked
+from models.calendar import CalendarEvent, CalendarOverride
 from routes.deps import app_state
 from services.calendar import CalendarService, CalendarView, EventView, OccurrenceView
 from services.calendar.caldav import CalDavSync
@@ -27,7 +29,7 @@ from services.calendar.dav import DavCollection, DavError, DavRefused, OutcomeUn
 from services.calendar.exclusive import CalendarBusy
 from services.calendar.ics_files import export_calendar, import_into
 from services.calendar.overrides import ChangedDatesLost
-from services.calendar.views import DateEdit
+from services.calendar.views import DateEdit, Override
 
 from ._calendar_oracle import Shown, shown_in
 from ._helpers import client_app
@@ -652,9 +654,99 @@ async def test_a_schedule_without_a_place_for_a_changed_date_is_refused_until_to
             _ = await desk.sync.update_event(OWNER, event.id, clear_rrule=True)
         assert await desk.event() == before and desk.servers.objects == texts
     single = await desk.sync.update_event(
-        OWNER, event.id, clear_rrule=True, drop_changed_dates=True
+        OWNER, event.id, clear_rrule=True, drop_changed_dates=[EIGHTH]
     )
     assert (single.rrule, single.overrides) == (None, ())
+
+
+async def test_a_changed_date_only_the_server_knows_is_not_lost_unsaid():
+    """As in the time between an upgrade and the first sync."""
+    desk = await _desk(_with_dates(MOVED))
+    event = await desk.event()
+    _before_changed_dates(desk, event)
+    before, text = await desk.event(), desk.servers.text(f"{WORK}a.ics")
+    with pytest.raises(ChangedDatesLost) as refused:
+        _ = await desk.sync.update_event(OWNER, event.id, clear_rrule=True)
+    assert [(d.original_start, d.starts_at.hour) for d in refused.value.dates] == [(EIGHTH, 15)]
+    assert await desk.event() == before and desk.servers.text(f"{WORK}a.ics") == text
+    _ = await desk.sync.update_event(OWNER, event.id, clear_rrule=True, drop_changed_dates=[EIGHTH])
+    assert "RECURRENCE-ID" not in desk.servers.text(f"{WORK}a.ics")
+
+
+async def test_a_single_date_from_a_file_is_edited_and_deleted_on_the_server():
+    desk = await _desk(_event())
+    _ = await desk.sync.delete_event(OWNER, (await desk.event()).id)
+    _ = await import_into(desk.service, OWNER, desk.work.id, _only_dates(MOVED))
+    await desk.sync_all()
+    [url] = desk.servers.objects
+    assert "RECURRENCE-ID:20260608T090000Z" in desk.servers.text(url)
+    event_id = (await desk.event()).id
+
+    sixteen = EIGHTH.replace(hour=16)
+    _ = await desk.sync.update_event(OWNER, event_id, title="Talk", starts_at=sixteen)
+    text = desk.servers.text(url)
+    assert "SUMMARY:Talk" in text and "20260608T160000" in text
+    assert text.count("BEGIN:VEVENT") == text.count("RECURRENCE-ID:20260608T090000Z") == 1
+    [shown] = await desk.service.occurrences(OWNER, NINE, NINE + timedelta(days=30))
+    assert (shown.title, shown.starts_at, shown.recurring) == ("Talk", sixteen, False)
+    await _unchanged_by_sync(desk)
+
+    # Named as a date, as Talos may, it is the same event.
+    _ = await desk.sync.change_occurrence(OWNER, event_id, sixteen, shown=True, title="Chat")
+    assert "SUMMARY:Chat" in desk.servers.text(url)
+    await _unchanged_by_sync(desk)
+
+    # With a rule of its own it is a date of no other series.
+    repeated = await desk.sync.update_event(OWNER, event_id, rrule="FREQ=DAILY")
+    assert (repeated.starts_at, repeated.title) == (sixteen, "Chat")
+    text = desk.servers.text(url)
+    assert "RRULE:FREQ=DAILY" in text and "RECURRENCE-ID" not in text
+    await _unchanged_by_sync(desk)
+    await desk.sync.delete_event(OWNER, event_id)
+    assert desk.servers.objects == {}
+
+
+async def test_a_single_date_that_someone_else_organizes_is_not_changed():
+    desk = await _desk(_only_dates(MOVED + INVITED))
+    event = await desk.event()
+    with pytest.raises(DavRefused, match="only the event's organizer"):
+        _ = await desk.sync.update_event(OWNER, event.id, title="Mine")
+    assert await desk.event() == event
+    await desk.sync.delete_event(OWNER, event.id)
+    assert desk.servers.objects == {}
+
+
+async def test_a_date_cancelled_in_another_form_is_read_and_kept_so():
+    paris = _event("EXDATE;VALUE=DATE:20260608\r\nEXDATE:20260610T090000\r\n").replace(
+        "DTSTART:20260601T090000Z", "DTSTART;TZID=Europe/Paris:20260601T090000"
+    )
+    desk = await _desk(paris)
+    event = await desk.event()
+    assert await _shown(desk) == []
+    with pytest.raises(ValueError, match="was deleted"):
+        _ = await desk.sync.change_occurrence(OWNER, event.id, EIGHTH.replace(hour=7), title="X")
+    # Moved with the series, each is written in the series' own form.
+    _ = await desk.sync.update_event(OWNER, event.id, starts_at=NINE)
+    text = desk.servers.text(f"{WORK}a.ics")
+    for day in ("08", "10"):
+        assert f"EXDATE;TZID=Europe/Paris:202606{day}T110000\r\n" in text
+    await _unchanged_by_sync(desk)
+
+
+async def test_a_series_with_a_cancellation_that_cannot_be_told_says_so():
+    desk = await _desk(_event())
+    unclear = _event("EXDATE;VALUE=DATE:20260608\r\n", rule="RRULE:FREQ=DAILY;BYHOUR=9,15\r\n")
+    desk.servers.put(f"{WORK}a.ics", unclear)
+    result = await desk.sync.sync(OWNER, desk.work.id)
+    assert (result.pulled_updated, result.skipped) == (1, 1)
+    event = await desk.event()
+    for change in (
+        desk.sync.change_occurrence(OWNER, event.id, EIGHTH, title="Mine"),
+        desk.sync.update_event(OWNER, event.id, starts_at=NINE, timezone="Europe/Paris"),
+    ):
+        with pytest.raises(DavRefused, match="can't be told which dates are deleted"):
+            _ = await change
+    assert desk.servers.text(f"{WORK}a.ics") == unclear
 
 
 async def test_changing_a_date_to_what_it_is_asks_nobody():
@@ -1536,6 +1628,131 @@ async def test_a_series_stored_without_its_changed_dates_learns_them_from_an_unc
     assert await _shown(desk) == [15] and desk.servers.objects == {}
 
 
+def _before_changed_dates(desk: Desk, event: EventView, at: Override | None = None) -> None:
+    """Store an event as it was before changed dates were: without them, and where only dates of
+    a series are held, as the plain event ``at`` the time one of them shows."""
+    with Session(desk.service.engine) as session:
+        for override in session.exec(select(CalendarOverride)).all():
+            session.delete(override)
+        row = session.get_one(CalendarEvent, event.id)
+        row.changed_dates_read = False
+        if at is not None:
+            row.starts_at, row.ends_at, row.exdates = at.starts_at, at.ends_at, []
+        session.add(row)
+        session.commit()
+
+
+def _only_dates(*dates: str) -> str:
+    """A document with dates of a series and without the series."""
+    whole = _with_dates(*dates)
+    end = "END:VEVENT\r\n"
+    series = whole[whole.index("BEGIN:VEVENT") : whole.index(end) + len(end)]
+    return whole.replace(series, "", 1)
+
+
+@pytest.mark.parametrize("stored", [0, 1])
+@pytest.mark.parametrize("backwards", [False, True])
+async def test_an_invitation_to_some_dates_stored_as_one_gets_the_others(
+    stored: int, backwards: bool
+):
+    later = MOVED.replace("0608T09", "0610T09").replace("0608T15", "0610T09")
+    dates = [MOVED, later]
+    desk = await _desk(_only_dates(*(reversed(dates) if backwards else dates)))
+    event = await desk.event()
+    _before_changed_dates(desk, event, event.overrides[stored])
+    window = (NINE, NINE + timedelta(days=30))
+    assert len(await desk.service.occurrences(OWNER, *window)) == 1
+
+    await desk.sync_all()
+    found = await desk.service.occurrences(OWNER, *window)
+    assert [(o.starts_at.day, o.starts_at.hour) for o in found] == [(8, 15), (10, 9)]
+    assert (await desk.event()).overrides == event.overrides
+    await _unchanged_by_sync(desk)
+
+
+async def test_a_cancelled_date_that_comes_back_after_the_upgrade_shows():
+    desk = await _desk(_event("EXDATE:20260608T090000Z\r\n"))
+    _before_changed_dates(desk, await desk.event())
+    assert await _shown(desk) == []
+    desk.servers.put(f"{WORK}a.ics", _event())
+    await desk.sync_all()
+    assert await _shown(desk) == [9]
+
+
+async def test_an_unreadable_event_does_not_stop_the_others_from_syncing():
+    desk = await _desk(_event())
+    extreme = MOVED.replace("DTSTART:20260608T150000Z", "DTSTART;TZID=Asia/Tokyo:00010101T000000")
+    desk.servers.put(f"{WORK}a.ics", _with_dates(extreme))
+    for name, line in (("b", "DURATION:P999999999D"), ("c", "DURATION:PT2H")):
+        event = _event().replace("a@remote", f"{name}@remote").replace("DURATION:PT1H", line)
+        desk.servers.put(f"{WORK}{name}.ics", event)
+    result = await desk.sync.sync(OWNER, desk.work.id)
+    assert (result.pulled_created, result.skipped, result.removed_locally) == (1, 2, 0)
+    assert len(await desk.service.list_events(OWNER)) == 2
+
+
+async def test_a_change_that_would_make_the_copy_too_large_to_read_is_refused():
+    attached = f"ATTACH;ENCODING=BASE64;VALUE=BINARY:{'QUJD' * 750_000}\r\n"
+    desk = await _desk(_event(attached))
+    event_id = (await desk.event()).id
+    _ = await _later(desk, event_id)
+    event, text = await desk.event(), desk.servers.text(f"{WORK}a.ics")
+    with pytest.raises(DavRefused, match="more than 8 MB"):
+        _ = await desk.sync.change_occurrence(OWNER, event_id, NINE, title="Second")
+    assert await desk.event() == event and desk.servers.text(f"{WORK}a.ics") == text
+    await desk.sync.delete_event(OWNER, event_id)
+    assert desk.servers.objects == {}
+
+
+async def test_the_last_date_here_is_not_cancelled_on_the_server_first():
+    """The server's copy has extra dates that aren't known here."""
+    extra = MOVED.replace("RECURRENCE-ID:20260608T09", "RECURRENCE-ID:20260608T20")
+    lines = "RDATE:20260608T200000Z,20260609T200000Z\r\nEXDATE:20260601T090000Z\r\n"
+    desk = await _desk(_with_dates(extra).replace("RRULE:FREQ=DAILY\r\n", lines))
+    event = await desk.event()
+    assert [date.title for date in event.overrides] == ["Moved"]
+    with pytest.raises(ValueError, match="last date"):
+        _ = await desk.sync.cancel_occurrence(OWNER, event.id, EIGHTH.replace(hour=20))
+    assert "PUT" not in {method for method, _ in desk.servers.seen}
+
+
+async def test_a_date_named_without_a_zone_keeps_one_override():
+    paris = _with_dates(MOVED.replace("T090000Z", "T090000")).replace(
+        "DTSTART:20260601T090000Z", "DTSTART;TZID=Europe/Paris:20260601T090000"
+    )
+    desk = await _desk(paris)
+    event = await desk.event()
+    seven = EIGHTH.replace(hour=7)
+    assert await _shown(desk) == [15]
+    _ = await desk.sync.change_occurrence(OWNER, event.id, seven, title="Again")
+    assert desk.servers.text(f"{WORK}a.ics").count("RECURRENCE-ID") == 1
+    await _unchanged_by_sync(desk)
+    # Moved with its series, it says which clock it means.
+    _ = await desk.sync.update_event(OWNER, event.id, starts_at=NINE)
+    text = desk.servers.text(f"{WORK}a.ics")
+    assert "RECURRENCE-ID;TZID=Europe/Paris:20260608T110000" in text
+    await _unchanged_by_sync(desk)
+    _ = await desk.sync.cancel_occurrence(OWNER, event.id, EIGHTH)
+    assert "RECURRENCE-ID" not in desk.servers.text(f"{WORK}a.ics")
+    assert await _shown(desk) == []
+
+
+async def test_dates_of_a_series_with_one_that_cannot_be_told_are_left_to_the_server():
+    unclear = MOVED.replace("T090000Z", "T100000")
+    paris = _with_dates(unclear).replace("DTSTART:20260601T090000Z",
+                                         "DTSTART;TZID=Europe/Paris:20260601T090000")  # fmt: skip
+    desk = await _desk(_event())
+    desk.servers.put(f"{WORK}a.ics", paris)
+    result = await desk.sync.sync(OWNER, desk.work.id)
+    assert result.skipped == 1 and await _shown(desk) == [7]
+    text = desk.servers.text(f"{WORK}a.ics")
+    with pytest.raises(DavRefused, match="can't be told which date"):
+        _ = await desk.sync.cancel_occurrence(
+            OWNER, (await desk.event()).id, EIGHTH.replace(hour=7)
+        )
+    assert desk.servers.text(f"{WORK}a.ics") == text
+
+
 @pytest.mark.parametrize(
     "document",
     [
@@ -1581,9 +1798,7 @@ async def test_every_date_of_an_invitation_to_only_some_shows():
         f"RECURRENCE-ID:202606{day}T090000Z\r\nDTSTART:202606{day}T{hour}0000Z\r\n{INVITED}"
         for day, hour in (("08", "09"), ("09", "11"))
     ]
-    whole = _with_dates(*dates)
-    series = whole[whole.index("BEGIN:VEVENT") : whole.index("END:VEVENT") + len("END:VEVENT\r\n")]
-    desk = await _desk(whole.replace(series, ""))
+    desk = await _desk(_only_dates(*dates))
     event = await desk.event()
     found = await desk.service.occurrences(OWNER, NINE, NINE + timedelta(days=30))
     assert [(o.starts_at.day, o.starts_at.hour) for o in found] == [(8, 9), (9, 11)]
@@ -1667,8 +1882,9 @@ async def _random_change(
     what = rng.random()
     if what < 0.15:
         begins, ends = event.starts_at + shift, event.ends_at + shift
+        may_go = [each.original_start for each in event.overrides]
         return lambda event_id: desk.sync.update_event(
-            OWNER, event_id, starts_at=begins, ends_at=ends, drop_changed_dates=True
+            OWNER, event_id, starts_at=begins, ends_at=ends, drop_changed_dates=may_go
         )
     if what < 0.25:
         title = rng.choice(["Standup", "Daily; all", "Review"])

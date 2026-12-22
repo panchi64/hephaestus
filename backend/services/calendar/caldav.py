@@ -107,16 +107,16 @@ class CalDavSync(EventChanges):
                     skipped += 1
                     continue
                 seen_uids.add(entry.uid)
-                existing = await self._calendars.find_by_uid(owner_id, calendar_id, entry.uid)
-                if (
-                    existing is not None
-                    and etag is not None
-                    and (existing.remote_etag, existing.remote_href) == (etag, href)
-                ):
-                    _ = await complete_from(self._calendars, owner_id, existing, entry)
-                    continue
                 copy = ServerCopy(href, etag, entry.exdates)
                 try:
+                    existing = await self._calendars.find_by_uid(owner_id, calendar_id, entry.uid)
+                    if (
+                        existing is not None
+                        and etag is not None
+                        and (existing.remote_etag, existing.remote_href) == (etag, href)
+                    ):
+                        _ = await complete_from(self._calendars, owner_id, existing, entry)
+                        continue
                     _ = await store_entry(
                         self._calendars, owner_id, calendar_id, entry, existing, server=copy
                     )
@@ -187,6 +187,9 @@ class CalDavSync(EventChanges):
                 _ = await self._uploads.push(owner_id, remote, event)
             except DavRefused, DavFailed:
                 logger.warning("calendar: remote refused an event during push", exc_info=True)
+                continue
+            except ValueError:
+                logger.warning("calendar: event %s can't be written, so it stays here", event.id)
                 continue
             pushed += 1
         return replace(result, pushed=pushed)

@@ -18,7 +18,8 @@ from core.db import init_db, make_engine
 from core.exceptions import NotFoundError
 from core.vault import Vault
 from services.calendar import CalendarService
-from services.calendar.recurrence import expand, next_occurrence, normalize_rrule
+from services.calendar.recurrence import expand, next_occurrence
+from services.calendar.rules import normalize_rrule
 
 OWNER = "operator"
 MADRID = ZoneInfo("Europe/Madrid")
@@ -225,7 +226,7 @@ def test_expansion_is_capped():
         ends_at=start + timedelta(minutes=1),
         timezone="UTC",
         all_day=False,
-        rrule="FREQ=MINUTELY",
+        rrule="FREQ=MINUTELY;COUNT=1000",
         window_start=start,
         window_end=start + timedelta(days=30),
         limit=25,

@@ -8,11 +8,12 @@ document (`ics_edit.py`), so the two stay equal.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence, Set
+from collections.abc import Collection, Iterable, Sequence, Set
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 from services.calendar.cancellations import counterparts
+from services.calendar.limits import reading
 from services.calendar.recurrence import cancelled_instants, parse_zone
 from services.calendar.schedule import Scheduled, schedule_of, series_of, times_of
 from services.calendar.views import EventView, Override
@@ -21,7 +22,12 @@ _NAMED_DATES = 5
 
 
 class ChangedDatesLost(ValueError):
-    """An edit has no place for some of the dates that were changed on their own."""
+    """An edit has no place for some of the dates that were changed on their own: ``dates``, all
+    of them, in order, as they are now."""
+
+    def __init__(self, message: str, dates: tuple[Override, ...]) -> None:
+        super().__init__(message)
+        self.dates: tuple[Override, ...] = dates
 
 
 @dataclass(frozen=True)
@@ -34,11 +40,14 @@ class Followed:
     moved_along: bool
 
 
-def carry_overrides(before: EventView, after: EventView, *, drop: bool) -> tuple[Override, ...]:
-    """The changed dates of ``before`` as those of ``after``, the edited event.
+def carry_overrides(
+    before: EventView, after: EventView, *, drop: Collection[datetime] = ()
+) -> tuple[Override, ...]:
+    """The changed dates of ``before`` as those of ``after``, the edited event. ``drop`` are the
+    original starts of those that may be lost.
 
     Raises:
-        ChangedDatesLost: ``after`` has no place for some of them, and ``drop`` is false.
+        ChangedDatesLost: ``after`` has no place for some of the others.
         ValueError: They can't follow the new schedule.
     """
     overrides = [_with_texts(each, before, after) for each in before.overrides]
@@ -46,11 +55,11 @@ def carry_overrides(before: EventView, after: EventView, *, drop: bool) -> tuple
         return tuple(overrides)
     cancelled = cancelled_instants(before.exdates)
     followed = follow_schedule(overrides, cancelled, before, after)
-    if not drop:
-        refuse_loss(overrides, followed, cancelled, before)
+    refuse_loss(overrides, followed, cancelled, before, drop)
     return in_order(each.override for each in followed if each is not None)
 
 
+@reading("a changed date")
 def follow_schedule(
     overrides: Sequence[Override], cancelled: Set[datetime], old: Scheduled, new: Scheduled
 ) -> list[Followed | None]:
@@ -95,23 +104,26 @@ def refuse_loss(
     followed: Sequence[Followed | None],
     cancelled: Set[datetime],
     series: Scheduled,
+    agreed: Collection[datetime],
 ) -> None:
-    """Raise :class:`ChangedDatesLost` if a date that shows is among those left behind."""
-    lost = [
-        each.original_start
+    """Raise :class:`ChangedDatesLost` if a date that shows is among those left behind, unless
+    each such date is ``agreed`` to go, by its original start."""
+    lost = in_order(
+        each
         for each, kept in zip(overrides, followed, strict=True)
         if kept is None and each.original_start not in cancelled
-    ]
-    if not lost:
+    )
+    if {each.original_start for each in lost} <= set(agreed):
         return
     zone = UTC if series.all_day else parse_zone(series.timezone)
-    local = [at.astimezone(zone) for at in sorted(lost)]
+    local = [each.original_start.astimezone(zone) for each in lost]
     days = [f"{day:%b} {day.day}, {day.year}" for day in local]
     more = [f"{len(days) - _NAMED_DATES} more"] if len(days) > _NAMED_DATES else []
     raise ChangedDatesLost(
         "the new schedule has no place for dates that were changed on their own ("
         + "; ".join([*days[:_NAMED_DATES], *more])
-        + "), so delete those dates first"
+        + "), so delete those dates first",
+        lost,
     )
 
 

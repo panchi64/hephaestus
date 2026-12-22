@@ -15,8 +15,9 @@ from services.calendar.ics import parse_ics
 from services.calendar.ics_document import Document, SeriesMismatch
 from services.calendar.ics_edit import with_edits
 from services.calendar.ics_guests import has_guests, only_a_server_holds, organized_by
-from services.calendar.overrides import carry_overrides, plain
-from services.calendar.recurrence import cancelled_instants, canonical_rrule, following_start
+from services.calendar.overrides import ChangedDatesLost, carry_overrides, plain
+from services.calendar.recurrence import cancelled_instants
+from services.calendar.rules import canonical_rrule, following_start
 from services.calendar.views import EventView, Override
 
 UID = "s@remote"
@@ -199,9 +200,10 @@ def test_an_override_whose_occurrence_is_gone_goes_too():
     later = replace(before, starts_at=_madrid(10), ends_at=_madrid(10, 9, 15))
     single = replace(before, rrule=None)
     for after in (later, single):
-        with pytest.raises(SeriesMismatch, match="no place for .*Jun 3, 2026"):
-            _ = with_edits(document, UID, before, after)
-        changed = with_edits(document, UID, before, after, drop_dates=True)
+        with pytest.raises(ChangedDatesLost, match="no place for .*Jun 3, 2026") as refused:
+            _ = with_edits(document, UID, before, after, drop_dates=[_madrid(4)])
+        assert [date.original_start for date in refused.value.dates] == [_madrid(3)]
+        changed = with_edits(document, UID, before, after, drop_dates=[_madrid(3)])
         assert changed is not None and "RECURRENCE-ID" not in changed
         assert ("RRULE" in changed) is (after is later)
 
@@ -411,7 +413,8 @@ def test_an_edit_changes_what_it_means_to_and_nothing_else(seed: int):
             before.timezone,
             before.rrule,
         )
-        changed = with_edits(document, UID, before, after, drop_dates=True)
+        may_go = [each.original_start for each in before.overrides]
+        changed = with_edits(document, UID, before, after, drop_dates=may_go)
         if changed is None:
             assert (after.title, after.description, after.location) == (
                 before.title,
@@ -424,10 +427,10 @@ def test_an_edit_changes_what_it_means_to_and_nothing_else(seed: int):
         # The document says what the edit asked for, and a second try has nothing to add.
         now = _stored(changed)
         assert replace(now, exdates=[], overrides=()) == replace(after, exdates=[], overrides=())
-        assert with_edits(changed, UID, before, after, drop_dates=True) is None
+        assert with_edits(changed, UID, before, after, drop_dates=may_go) is None
 
         # Carried here by the store, the changed dates are the ones the document now has.
-        carried = carry_overrides(before, after, drop=True)
+        carried = carry_overrides(before, after, drop=may_go)
         assert [_as_written(each) for each in carried] == [
             _as_written(each) for each in now.overrides
         ]

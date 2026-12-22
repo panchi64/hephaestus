@@ -172,7 +172,8 @@ def test_events_from_before_changed_dates_are_kept_and_read_again(restamped: boo
         connection = session.connection()
         if not restamped:
             _ = connection.exec_driver_sql("DROP TABLE calendar_overrides")
-            _ = connection.exec_driver_sql("ALTER TABLE calendar_events DROP COLUMN unsure_href")
+            for added in ("unsure_href", "changed_dates_read"):
+                _ = connection.exec_driver_sql(f"ALTER TABLE calendar_events DROP COLUMN {added}")
         _ = connection.exec_driver_sql("UPDATE alembic_version SET version_num = 'c4e1a97d3b52'")
         session.commit()
 
@@ -181,8 +182,8 @@ def test_events_from_before_changed_dates_are_kept_and_read_again(restamped: boo
     with Session(engine) as session:
         event = session.get_one(CalendarEvent, "e")
         assert (event.title_enc, event.exdates) == ("sealed", ["2026-06-02T09:00:00+00:00"])
-        assert (event.remote_href, event.remote_exdates) == ("https://dav/e.ics", None)
-        assert event.unsure_href is None
+        assert (event.remote_href, event.remote_exdates) == ("https://dav/e.ics", event.exdates)
+        assert (event.unsure_href, event.changed_dates_read) == (None, False)
         assert session.exec(select(CalendarOverride)).all() == []
 
 

@@ -27,20 +27,23 @@ from functools import partial
 from typing import Unpack
 
 from core.exceptions import SSRFError
-from core.serde import as_utc
 from services.calendar.caldav_move import EventMove
 from services.calendar.dav import DavCollection, DavError, DavGone, DavRefused, OutcomeUnknown
+from services.calendar.edits import edit_to
 from services.calendar.exclusive import CalendarBusy
 from services.calendar.ics import ParsedEvent, parse_ics
 from services.calendar.ics_dates import with_date, without_occurrence
 from services.calendar.ics_document import SeriesMismatch
 from services.calendar.ics_edit import schedule_in, with_edits
 from services.calendar.ics_guests import only_some_dates, organized_by
+from services.calendar.limits import calendar_instant
 from services.calendar.occurrences import (
     date_of,
     edited_date,
+    lone_date,
     occurrence_at,
     original_start_of,
+    require_another_date,
 )
 from services.calendar.overrides import in_order
 from services.calendar.remote import Connector, RemoteCalendar, Remotes, failure_reason
@@ -87,7 +90,8 @@ class EventChanges:
         """
 
         async def work(event: EventView) -> EventView:
-            original = original_start_of(event, start) if shown else as_utc(start)
+            original = original_start_of(event, start) if shown else calendar_instant(start)
+            require_another_date(event, original)
             event = await self._uploads.settled(owner_id, event, upload=True)
             copy = await self._cancel_on_server(owner_id, event, original)
             return await self._calendars.cancel_occurrence(
@@ -135,7 +139,7 @@ class EventChanges:
         changed before is changed further. ``start`` is as for `cancel_occurrence`."""
 
         async def work(event: EventView) -> OccurrenceView:
-            original = original_start_of(event, start) if shown else as_utc(start)
+            original = original_start_of(event, start) if shown else calendar_instant(start)
             before = date_of(event, original)
             after = edited_date(before, edit)
             if after == before:
@@ -198,9 +202,7 @@ class EventChanges:
     ) -> ServerCopy | None:
         """Cancel the date in the server's copy and return that, or ``None`` when there is no
         copy. A guest may do so too, which declines the date."""
-        # The store refuses an event with only one date.
-        several = event.rrule is not None or bool(event.overrides)
-        href = await self._remotes.href_of(owner_id, event) if several else None
+        href = await self._remotes.href_of(owner_id, event)
         if href is None:
             return None
 
@@ -234,7 +236,7 @@ class EventChanges:
         href = await self._remotes.href_of(owner_id, event)
         if href is None:
             return await self._calendars.update_event(owner_id, event.id, **edit)
-        drop = edit.get("drop_changed_dates", False)
+        drop = edit.get("drop_changed_dates", ())
 
         def change(document: str) -> str | None:
             return with_edits(document, event.uid, event, after, drop_dates=drop)
@@ -243,6 +245,9 @@ class EventChanges:
         entry = _entry_in(document, event)
         rescheduled = schedule_of(event) != schedule_of(after)
         copy = ServerCopy(href, etag, entry.exdates if entry and rescheduled else None)
+        if lone_date(event) is not None:
+            # The edit's times are that date's, not those of the event it is held in.
+            edit = edit_to(after)
         return await self._calendars.update_event(
             owner_id,
             event.id,

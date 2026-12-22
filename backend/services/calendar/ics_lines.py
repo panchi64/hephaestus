@@ -12,13 +12,14 @@ from typing import Literal
 from icalendar.prop import vDDDTypes, vText
 
 from core.serde import as_utc
-from services.calendar.ics import ParsedEvent, exdate_stamps, moment_of, parse_event
+from services.calendar.ics import ParsedEvent, parse_event, sequence_in
 from services.calendar.ics_document import (
     EventLines,
     SeriesMismatch,
     param_names,
     without_param,
 )
+from services.calendar.ics_moments import moment_of
 from services.calendar.overrides import plain
 from services.calendar.recurrence import parse_zone
 from services.calendar.schedule import Timed
@@ -103,12 +104,8 @@ def instant_of(event: EventLines, name: str) -> datetime:
 def parsed(event: EventLines) -> ParsedEvent:
     try:
         return parse_event(event.component)
-    except (ValueError, TypeError, AttributeError) as exc:
+    except ValueError as exc:
         raise SeriesMismatch("the server's copy can't be read") from exc
-
-
-def exdates_of(master: EventLines, form: Form) -> list[str]:
-    return exdate_stamps(master.component, form.kind == "date")
 
 
 def text_of(event: EventLines, name: str) -> str:
@@ -155,8 +152,11 @@ def _write_end(event: EventLines, end: datetime, form: Form) -> None:
 def raise_sequence(event: EventLines) -> None:
     """Mark a new time as a new revision (RFC 5546 §2.1.4), so that guests' apps take it."""
     present = event.named("SEQUENCE")
-    value = present[0].parts[2].strip() if present else "0"
-    event.write("SEQUENCE", ("", str(int(value) + 1 if value.isdecimal() else 1)))
+    try:
+        revision = sequence_in(present[0].parts[2].strip()) if present else 0
+        event.write("SEQUENCE", ("", str(revision + 1)))
+    except ValueError as exc:
+        raise SeriesMismatch("the server's copy has no readable SEQUENCE") from exc
 
 
 def stamp(events: Iterable[EventLines]) -> None:
@@ -171,7 +171,7 @@ def stamp(events: Iterable[EventLines]) -> None:
 def _moment(event: EventLines, name: str) -> date | datetime:
     try:
         return moment_of(event.component.get(name))
-    except TypeError as exc:
+    except ValueError as exc:
         raise SeriesMismatch(f"the server's copy has no readable {name}") from exc
 
 

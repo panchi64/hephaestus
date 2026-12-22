@@ -141,6 +141,13 @@ class Document:
             raise SeriesMismatch("the server's copy has no such event")
         return masters[0], [event for event in same if event is not masters[0]]
 
+    def only_date(self, uid: str) -> EventLines | None:
+        """The one date the document holds of the series with this ``UID``, or ``None`` when it
+        holds the series itself or several dates."""
+        same = [event for event in self.events if str(event.component.get("uid")) == uid]
+        alone = len(same) == 1 and same[0].component.get("recurrence-id") is not None
+        return same[0] if alone and same[0].named("DTSTART") else None
+
     def add_event(self, event: EventLines) -> None:
         """Put one more event behind the last."""
         last = self.events[-1]
