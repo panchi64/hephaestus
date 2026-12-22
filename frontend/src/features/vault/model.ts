@@ -15,6 +15,17 @@ export interface VaultState {
   locked: boolean;
 }
 
+/** The header badge; a vault that doesn't exist yet is neither locked nor a fault. */
+export function vaultBadge(state: VaultState): {
+  status: "idle" | "alert" | "nominal";
+  label: string;
+} {
+  if (!state.configured) return { status: "idle", label: "Not set up" };
+  return state.locked
+    ? { status: "alert", label: "Locked" }
+    : { status: "nominal", label: "Unlocked" };
+}
+
 /** What the operator types when adding a credential. */
 export interface VaultEntryInput {
   name: string;

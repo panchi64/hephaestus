@@ -96,7 +96,7 @@ export function agentLabel(name: string): string {
 }
 
 const AGENT_LABELS: Record<string, string> = {
-  main: "chat",
+  main: "Talos",
   subagent: "sub-agent",
   title: "titler",
   work_summary: "work summary",

@@ -1,6 +1,6 @@
 import { query, revalidate } from "@solidjs/router";
 import { createMemo, type Accessor } from "solid-js";
-import { api, isApiError } from "~/lib/api";
+import { api } from "~/lib/api";
 import type {
   Integration,
   IntegrationAction,
@@ -127,6 +127,11 @@ export function useIntegrationPresets(): Accessor<IntegrationPreset[]> {
   return createMemo(() => getIntegrationPresets());
 }
 
+/** Ask again after a failed read of the catalog. */
+export function refreshIntegrationPresets(): void {
+  revalidate(getIntegrationPresets.key);
+}
+
 /* ── Mutations ────────────────────────────────────────────────────────────── */
 
 /** Configure a connector from a preset. The preset fixes the request shape and the
@@ -194,15 +199,4 @@ export async function setIntegrationActionPolicy(
   );
   refreshIntegrations();
   return toAction(dto);
-}
-
-/* ── Errors ───────────────────────────────────────────────────────────────── */
-
-/** The backend's message for a failure, verbatim — it decides what's wrong and how
- *  to say it. `fallback` covers a transport failure, which produced no message. */
-export function integrationErrorMessage(
-  err: unknown,
-  fallback: string,
-): string {
-  return isApiError(err) ? err.detail : fallback;
 }

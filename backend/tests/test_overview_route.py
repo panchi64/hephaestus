@@ -39,7 +39,7 @@ async def test_overview_empty_workspace():
     caps = _capabilities(body)
     assert caps["chat_model"]["status"] == "alert"
     assert caps["chat_model"]["critical"] is True
-    assert caps["chat_model"]["detail"] == "no provider configured"
+    assert caps["chat_model"]["detail"] == "no endpoint configured"
     assert caps["chat_model"]["remediation_section"] == "models"
     assert caps["embeddings"]["status"] == "warn"
     assert "decision_model" not in caps
@@ -253,25 +253,31 @@ async def test_overview_body_is_pinned():
         "memory_count": 0,
         "active_run_count": 0,
         "capabilities": [
-            _cap("chat_model", "CHAT MODEL", "nominal", "1 endpoint", critical=True),
-            _cap("embeddings", "EMBEDDINGS", "warn", "keyword-only recall", section="models"),
-            _cap("sandbox", "CODE SANDBOX", "warn", "disabled"),
+            _cap("chat_model", "Chat model", "nominal", "1 endpoint", critical=True),
+            _cap(
+                "embeddings",
+                "Search & memory model",
+                "warn",
+                "keyword-only recall",
+                section="models",
+            ),
+            _cap("sandbox", "Code sandbox", "warn", "disabled"),
             _cap(
                 "web_search",
-                "WEB SEARCH",
+                "Web search",
                 "warn",
                 "VM not ready — disabled",
                 section="platform-vm",
             ),
             _cap(
                 "web_fetch",
-                "WEB FETCH",
+                "Web fetch",
                 "warn",
                 "VM not ready — unavailable",
                 section="platform-vm",
             ),
-            _cap("push", "PUSH ALERTS", "off", "no endpoint — in-app only"),
-            _cap("messaging", "MESSAGING CHANNELS", "off", "no linked chats", section="discord"),
-            _cap("email", "EMAIL ALERTS", "off", "no mail account — in-app only"),
+            _cap("push", "Push alerts", "off", "no endpoint — in-app only"),
+            _cap("messaging", "Messaging channels", "off", "none linked", section="discord"),
+            _cap("email", "Email alerts", "off", "no mail account — in-app only"),
         ],
     }

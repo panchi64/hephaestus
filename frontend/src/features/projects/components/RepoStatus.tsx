@@ -3,13 +3,8 @@ import type { JSX } from "@solidjs/web";
 import { Row, Text, Tooltip } from "~/ui";
 import type { ProjectRepo } from "../model";
 
-/** A project's git state in one line.
- *
- *  The uncommitted count is the important half and the reason this component exists
- *  rather than a bare "git ✓". A worktree branches from the project's base ref, so
- *  **uncommitted work in the operator's own checkout is invisible to the agent there**.
- *  That is the price of never touching their tree, and it should be readable before
- *  they start a session rather than discovered halfway through one. */
+/** A project's git state in one line. A worktree branches from the base ref, so Talos
+ *  can't see uncommitted work there; the count makes that readable up front. */
 export function RepoStatus(props: { repo: ProjectRepo }): JSX.Element {
   return (
     <Row gap={3} class="items-center">
@@ -24,8 +19,8 @@ export function RepoStatus(props: { repo: ProjectRepo }): JSX.Element {
         <Show
           when={props.repo.isGitRepo}
           fallback={
-            <Tooltip label="A worktree needs a repository — it will offer to create one">
-              <Text variant="micro" tone="warn">
+            <Tooltip label="A worktree needs a repository. Talos offers to create one.">
+              <Text variant="micro" tone="dim">
                 Not a repo
               </Text>
             </Tooltip>
@@ -46,9 +41,9 @@ export function RepoStatus(props: { repo: ProjectRepo }): JSX.Element {
               </Text>
             }
           >
-            <Tooltip label="Uncommitted changes are not visible to the agent — its worktree branches from the base ref">
+            <Tooltip label="Talos doesn't see uncommitted changes: its worktree branches from the base ref.">
               <Text variant="micro" tone="warn">
-                {props.repo.uncommittedChanges} UNCOMMITTED
+                {props.repo.uncommittedChanges} uncommitted
               </Text>
             </Tooltip>
           </Show>

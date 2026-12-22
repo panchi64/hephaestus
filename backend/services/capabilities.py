@@ -104,7 +104,7 @@ async def build_capabilities(request: Request) -> list[Capability]:
         capabilities.append(
             Capability(
                 key="chat_model",
-                label="CHAT MODEL",
+                label="Chat model",
                 status="nominal",
                 detail=f"{len(usable_chat_endpoints)} endpoint"
                 + ("s" if len(usable_chat_endpoints) != 1 else ""),
@@ -113,7 +113,7 @@ async def build_capabilities(request: Request) -> list[Capability]:
         )
     else:
         if not endpoints:
-            chat_detail = "no provider configured"
+            chat_detail = "no endpoint configured"
         elif any(e.native_tools for e in endpoints):
             # Re-enabling a tool-calling endpoint fixes chat, even when a non-tool
             # endpoint happens to be enabled.
@@ -123,7 +123,7 @@ async def build_capabilities(request: Request) -> list[Capability]:
         capabilities.append(
             Capability(
                 key="chat_model",
-                label="CHAT MODEL",
+                label="Chat model",
                 status="alert",
                 detail=chat_detail,
                 critical=True,
@@ -141,7 +141,7 @@ async def build_capabilities(request: Request) -> list[Capability]:
     capabilities.append(
         Capability(
             key="embeddings",
-            label="EMBEDDINGS",
+            label="Search & memory model",
             status="nominal" if embedding_configured else "warn",
             detail=embedding_detail,
             remediation_section=None if embedding_configured else SettingsSection.MODELS,
@@ -152,7 +152,7 @@ async def build_capabilities(request: Request) -> list[Capability]:
     if platform is None:
         sandbox_detail = "disabled"
     elif platform.available:
-        sandbox_detail = "a VM per conversation"
+        sandbox_detail = "a VM per thread"
     elif platform.failure is not None:
         sandbox_detail = "VM unavailable"
     elif platform.image.building:
@@ -162,7 +162,7 @@ async def build_capabilities(request: Request) -> list[Capability]:
     capabilities.append(
         Capability(
             key="sandbox",
-            label="CODE SANDBOX",
+            label="Code sandbox",
             status="nominal" if platform is not None and platform.available else "warn",
             detail=sandbox_detail,
             remediation_section=SettingsSection.PLATFORM_VM
@@ -182,7 +182,7 @@ async def build_capabilities(request: Request) -> list[Capability]:
     capabilities.append(
         Capability(
             key="web_search",
-            label="WEB SEARCH",
+            label="Web search",
             status="warn" if offline_active or not web_search_configured else "nominal",
             detail=search_detail(
                 offline=offline_active,
@@ -212,7 +212,7 @@ async def build_capabilities(request: Request) -> list[Capability]:
     capabilities.append(
         Capability(
             key="web_fetch",
-            label="WEB FETCH",
+            label="Web fetch",
             status="nominal" if fetch_available and not offline_active else "warn",
             detail=fetch_detail,
             remediation_section=fetch_section,

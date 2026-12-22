@@ -1,6 +1,7 @@
 import { createMemo, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { duration, longTimestamp, usd } from "~/lib/format";
+import { runStateSpec } from "~/lib/runState";
 import { cx, Text } from "~/ui";
 import type { TurnTarget } from "../dialogState";
 import { turnAt, type TurnSummary } from "../model";
@@ -37,7 +38,7 @@ export function TurnsTab(props: {
       rows.push({
         runId: live,
         label: "This turn",
-        meta: "running",
+        meta: runStateSpec("running").word,
         live: true,
       });
     }
@@ -61,8 +62,11 @@ export function TurnsTab(props: {
         </Text>
       }
     >
-      <div class="flex min-h-0 gap-4">
-        <ul class="flex w-48 shrink-0 flex-col" aria-label="Turns">
+      <div class="flex min-h-0 flex-col gap-4 sm:flex-row">
+        <ul
+          class="scrollbar-thin flex max-h-40 shrink-0 flex-col overflow-y-auto sm:max-h-none sm:w-48"
+          aria-label="Turns"
+        >
           <For each={entries()}>
             {(entry) => (
               <li>

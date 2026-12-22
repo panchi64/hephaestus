@@ -1,6 +1,6 @@
 import { query, revalidate } from "@solidjs/router";
 import { createMemo, type Accessor } from "solid-js";
-import { api, isApiError } from "~/lib/api";
+import { api } from "~/lib/api";
 import type {
   McpAuthCredentials,
   McpServer,
@@ -173,12 +173,4 @@ export async function setMcpToolPolicy(
   );
   refreshMcpServers();
   return toTool(dto);
-}
-
-/* ── Errors ───────────────────────────────────────────────────────────────── */
-
-/** The backend's message for a failure, verbatim — it decides what's wrong and how
- *  to say it. `fallback` covers a transport failure, which produced no message. */
-export function mcpErrorMessage(err: unknown, fallback: string): string {
-  return isApiError(err) ? err.detail : fallback;
 }

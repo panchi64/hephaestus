@@ -2,12 +2,14 @@ import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   Combobox,
+  confirm,
   EmptyState,
   Modal,
   StatusFlag,
   Text,
-  confirmThen,
+  toast,
 } from "~/ui";
+import { runStateSpec } from "~/lib/runState";
 import {
   MessageItem,
   ParkDock,
@@ -21,27 +23,16 @@ import {
 } from "~/lib/stores/models";
 import type { ComparePane } from "./data";
 
-/** One column of the side-by-side compare: a per-pane model picker and the live
- *  transcript for that model. The transcript reuses the chat turn renderer
- *  (`MessageItem`) wired to this pane's stream, so reasoning, tools, host
- *  commands, approvals, artifacts, and previews all render at full fidelity —
- *  and per-turn actions (regenerate / edit / version / pin / delete / rewind)
- *  operate on this pane's own conversation.
- *
- *  A pane is half a screen wide, so its View can't sit *beside* the transcript the way
- *  chat's does; it opens as an overlay off the same inline chips instead. Same
- *  `ViewportPanel`, same versions/PREVIEW/CODE — it's fully controlled, so the pane just
- *  owns the little state it needs (`CMP-2`). */
+/** One column of the compare: a model picker and that model's transcript, rendered with
+ *  the chat turn renderer. A pane is too narrow for a View beside it, so View is an
+ *  overlay. */
 export function ComparePaneView(props: {
   pane: ComparePane;
   label: string;
 }): JSX.Element {
   const stream = () => props.pane.stream;
 
-  // Follow the stream: keep the transcript pinned to the bottom as the in-flight
-  // turn grows, but yield the moment the operator scrolls up to read back — only
-  // re-pin when they return near the bottom. Without this guard every streamed
-  // token would yank a reader who scrolled up straight back down.
+  // Follows the stream only while the operator is at the bottom, so reading back holds.
   let scrollEl: HTMLDivElement | undefined;
   let pinned = true;
   const onScroll = () => {
@@ -85,9 +76,6 @@ export function ComparePaneView(props: {
     return sel ? encodeModelValue(sel) : "";
   };
 
-  // This pane's View: the same ordered version list the chat viewport builds, from this
-  // pane's own conversation. Opening is chip-driven — there is no persistent panel to
-  // auto-open into, and no per-thread persistence, because a compare thread is scratch.
   const viewItems = createMemo(() =>
     collectViewItems(stream().messages, stream().snapshots()),
   );
@@ -95,20 +83,19 @@ export function ComparePaneView(props: {
   const [tab, setTab] = createSignal<"preview" | "code">("preview");
   const [fontStep, setFontStep] = createSignal(0);
   const [softWrap, setSoftWrap] = createSignal(false);
-  // The overlay's own "fullscreen" is simply a wider dialog — the panel already owns the
-  // control, so it drives the width rather than rendering a dead button.
+  // The panel's "fullscreen" control widens the dialog.
   const [wide, setWide] = createSignal(false);
 
   const deleteMessage = async (id: string): Promise<void> => {
-    await confirmThen({
+    const agreed = await confirm({
       title: "Delete this message?",
       detail: "This removes it and everything after it.",
       confirmLabel: "Delete",
       tone: "alert",
-      run: () => stream().removeMessage(id),
-      success: "Message deleted",
-      failure: "Could not delete the message.",
     });
+    // `removeMessage` reports its own failure and resolves false.
+    if (agreed && (await stream().removeMessage(id)))
+      toast.success("Message deleted");
   };
 
   return (
@@ -125,7 +112,7 @@ export function ComparePaneView(props: {
             leading="cpu"
             placeholder="No model"
             searchPlaceholder="Search models…"
-            emptyHint="No models — add an endpoint in settings"
+            emptyHint="No models. Add an endpoint in Settings → Models."
             aria-label={`Model for ${props.label}`}
           />
         </div>
@@ -134,7 +121,7 @@ export function ComparePaneView(props: {
           dot={stream().sending()}
           pulse={stream().sending()}
         >
-          {stream().sending() ? "Streaming" : "Idle"}
+          {stream().sending() ? runStateSpec("running").word : "Idle"}
         </StatusFlag>
       </header>
 
@@ -178,11 +165,7 @@ export function ComparePaneView(props: {
         </Show>
       </div>
 
-      {/* A pane runs real turns against real tools, so it can park on an approval or a
-          question like any other run — and parks are answered in the dock, never on the
-          transcript rail. Without this the pane would render nothing at all for one and
-          wait forever. Per pane, not per screen: the two panes park independently, and
-          each resumes its own run. */}
+      {/* A park is answered only in a dock, so each pane needs its own or it waits forever. */}
       <Show when={stream().park()}>
         {(park) => (
           <div class="shrink-0 px-2 pb-2">
@@ -202,7 +185,8 @@ export function ComparePaneView(props: {
       <Modal
         open={openKey() !== null}
         onClose={() => setOpenKey(null)}
-        title={`${props.label} — VIEW`}
+        dirty={false}
+        title={`${props.label} view`}
         class={wide() ? "max-w-[95vw]" : "max-w-4xl"}
       >
         <div class="h-[70vh] min-h-0">

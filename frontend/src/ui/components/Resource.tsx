@@ -33,6 +33,9 @@ export interface ResourceProps<T> {
  *     {(things) => <List items={things()} />}
  *   </Resource>` */
 export function Resource<T>(props: ResourceProps<T>): JSX.Element {
+  // Takes the value even without an `isEmpty`, so a read the children never use still waits
+  // and fails here.
+  const filled = (value: T): boolean => !props.isEmpty?.(value);
   return (
     <Errored
       fallback={(err, reset) => (
@@ -50,7 +53,7 @@ export function Resource<T>(props: ResourceProps<T>): JSX.Element {
         fallback={props.loading ?? <LoadingText label={props.loadingLabel} />}
       >
         <Show
-          when={!props.isEmpty?.(props.data())}
+          when={filled(props.data())}
           fallback={
             props.empty ?? (
               <EmptyState message={props.emptyMessage} hint={props.emptyHint} />

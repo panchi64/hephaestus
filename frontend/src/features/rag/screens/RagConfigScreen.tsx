@@ -2,30 +2,23 @@ import { createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   Button,
+  confirmThen,
   EmptyState,
-  ErrorState,
+  errorText,
   InstrumentBand,
   Input,
-  ListRow,
-  Icon,
-  LoadingText,
-  Menu,
   PageHeader,
   Panel,
+  Resource,
   Row,
   Stack,
   ASSET_IDS,
   StatusFlag,
   Text,
-  Tooltip,
-  confirmThen,
   toast,
-  type MenuItem,
+  useUnsavedGuard,
 } from "~/ui";
-import { useSettingsRoute } from "~/app/settings-dialog/useSettingsRoute";
-import { openableSection } from "~/features/health/remediation";
-import { isApiError } from "~/lib/api";
-import { dateTime, plural, relativeTime } from "~/lib/format";
+import { dateTime, plural } from "~/lib/format";
 import { createInFlight } from "~/lib/inFlight";
 import { createSettled } from "~/lib/settled";
 import { usePoll } from "~/lib/usePoll";
@@ -38,6 +31,7 @@ import {
   reindexSource,
   rebuildAllFolders,
 } from "../data";
+import { SourceRow } from "../components/SourceRow";
 import {
   documentCount,
   INDEX_STATUS,
@@ -46,17 +40,13 @@ import {
   type RagSource,
 } from "../model";
 
-/** `Couldn't …`, with the backend's reason when it gave one. */
-function failureText(what: string, err: unknown): string {
-  return isApiError(err) ? `${what}: ${err.detail}` : what;
-}
-
 export function RagConfigScreen(): JSX.Element {
-  const settings = useSettingsRoute();
-  const sources = createSettled(useRagSources());
+  const read = useRagSources();
+  const sources = createSettled(read);
   const stats = createSettled(useIndexStats());
   const [newPath, setNewPath] = createSignal("");
   const [rebuilding, setRebuilding] = createSignal(false);
+  useUnsavedGuard(() => newPath().trim() !== "");
 
   // The reindex call stays open for the whole re-crawl and re-embed, per source.
   const reindexing = createInFlight();
@@ -64,7 +54,6 @@ export function RagConfigScreen(): JSX.Element {
   const addingSource = createInFlight();
 
   const all = (): RagSource[] => sources.value() ?? [];
-  const surfaces = () => all().filter((s) => s.kind === "surface");
   const folders = () => all().filter((s) => s.kind === "folder");
   const errorSources = () => all().filter((s) => s.status === "error");
   const degradedSources = () =>
@@ -80,8 +69,9 @@ export function RagConfigScreen(): JSX.Element {
       const { rebuilding: started, errors } = await rebuildAllFolders(all());
       if (started > 0) toast.success(rebuildingText(started));
       if (errors.length > 0) {
-        const what = `Couldn't rebuild ${plural(errors.length, "folder")}`;
-        toast.error(failureText(what, errors[0]));
+        toast.error(
+          `Couldn't rebuild ${plural(errors.length, "folder")}: ${errorText(errors[0])}`,
+        );
       }
     } finally {
       setRebuilding(false);
@@ -99,7 +89,7 @@ export function RagConfigScreen(): JSX.Element {
           duration: 5000,
         });
       } catch (err) {
-        toast.error(failureText("Couldn't add the folder", err));
+        toast.error(`Couldn't add the folder: ${errorText(err)}`);
       }
     });
   }
@@ -113,7 +103,7 @@ export function RagConfigScreen(): JSX.Element {
       tone: "alert",
       run: () => removeRagSource(source.id),
       success: "Folder removed",
-      failure: (err) => failureText("Couldn't remove the folder", err),
+      failure: (err) => `Couldn't remove the folder: ${errorText(err)}`,
     });
 
   async function handleReindex(source: RagSource) {
@@ -124,85 +114,19 @@ export function RagConfigScreen(): JSX.Element {
         const done = reindexedText(source, await reindexSource(id));
         if (done) toast.success(done);
       } catch (err) {
-        toast.error(failureText(`Couldn't reindex ${label}`, err));
+        toast.error(`Couldn't reindex ${label}: ${errorText(err)}`);
       }
     });
   }
 
-  const folderMenuItems = (source: RagSource): MenuItem[] => [
-    {
-      label: "Reindex",
-      icon: "refresh",
-      pending: reindexing.has(source.id),
-      hint: "Already reindexing. This can take a few minutes.",
-      onSelect: () => void handleReindex(source),
-    },
-    {
-      label: "Remove",
-      icon: "trash",
-      danger: true,
-      onSelect: () => void handleRemove(source),
-    },
-  ];
-
-  /** The row's controls sit beside it, so a clickable row never nests a button. */
-  function sourceRow(source: RagSource): JSX.Element {
-    const section = source.settingsSection;
-    return (
-      <div class="flex items-center gap-2 pr-3">
-        <ListRow
-          class="min-w-0 flex-1"
-          label={source.label}
-          leading={source.icon}
-          href={source.href ?? undefined}
-          onClick={
-            section ? () => settings.show(openableSection(section)) : undefined
-          }
-          right={
-            <span class="flex items-center gap-3 shrink-0">
-              <Text variant="micro" tone="dim">
-                {plural(source.docCount, "item")}
-              </Text>
-              <Text variant="micro" tone="dim">
-                {source.lastIndexedAt
-                  ? relativeTime(source.lastIndexedAt)
-                  : "—"}
-              </Text>
-              <StatusFlag status={INDEX_STATUS[source.status].flag}>
-                {INDEX_STATUS[source.status].label}
-              </StatusFlag>
-            </span>
-          }
-        />
-        <Show
-          when={source.kind === "folder"}
-          fallback={
-            <Show when={source.reindexable}>
-              <Tooltip label="Reindex" side="top">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  leading="refresh"
-                  aria-label={`Reindex ${source.label}`}
-                  pending={reindexing.has(source.id)}
-                  onClick={() => void handleReindex(source)}
-                />
-              </Tooltip>
-            </Show>
-          }
-        >
-          <Menu
-            trigger={
-              <span class="px-1 text-dim hover:text-bright">
-                <Icon name="more" size={14} />
-              </span>
-            }
-            items={folderMenuItems(source)}
-          />
-        </Show>
-      </div>
-    );
-  }
+  const sourceRow = (source: RagSource): JSX.Element => (
+    <SourceRow
+      source={source}
+      reindexing={reindexing.has(source.id)}
+      onReindex={(s) => void handleReindex(s)}
+      onRemove={(s) => void handleRemove(s)}
+    />
+  );
 
   return (
     <Stack gap={6}>
@@ -219,6 +143,9 @@ export function RagConfigScreen(): JSX.Element {
               variant="primary"
               leading="refresh"
               disabled={folders().length === 0}
+              disabledReason={
+                sources.value() ? "Add a folder first" : undefined
+              }
               onClick={() => void startRebuild()}
               pending={rebuilding()}
             >
@@ -252,52 +179,53 @@ export function RagConfigScreen(): JSX.Element {
         ]}
       />
 
-      <Show
-        when={sources.value()}
-        fallback={
-          <Show when={sources.failed()} fallback={<LoadingText />}>
-            <ErrorState
-              message="Couldn't load the knowledge base."
-              onRetry={refreshCorpus}
-            />
-          </Show>
-        }
+      <Resource
+        data={read}
+        onRetry={refreshCorpus}
+        errorMessage="Couldn't load the knowledge base."
       >
-        <Panel label="Built-in sources" flush>
-          <Show
-            when={surfaces().length > 0}
-            fallback={
-              <EmptyState
-                icon="library"
-                message="No built-in sources"
-                hint="Uploads, memory and threads are indexed automatically."
-              />
-            }
-          >
-            <For each={surfaces()}>{(source) => sourceRow(source)}</For>
-          </Show>
-        </Panel>
+        {(rows) => {
+          const surfaces = () => rows().filter((s) => s.kind === "surface");
+          return (
+            <Stack gap={6}>
+              <Panel label="Built-in sources" flush>
+                <Show
+                  when={surfaces().length > 0}
+                  fallback={
+                    <EmptyState
+                      icon="library"
+                      message="No built-in sources"
+                      hint="Uploads, memory and threads are indexed automatically."
+                    />
+                  }
+                >
+                  <For each={surfaces()}>{sourceRow}</For>
+                </Show>
+              </Panel>
 
-        <Panel label="Folders" flush>
-          <Show
-            when={folders().length > 0}
-            fallback={
-              <EmptyState
-                icon="archive"
-                message="No folders"
-                hint="Enter a folder path below and choose Add."
-              />
-            }
-          >
-            <For each={folders()}>{(source) => sourceRow(source)}</For>
-          </Show>
-        </Panel>
-      </Show>
+              <Panel label="Folders" flush>
+                <Show
+                  when={folders().length > 0}
+                  fallback={
+                    <EmptyState
+                      icon="archive"
+                      message="No folders"
+                      hint="Enter a folder path below and choose Add."
+                    />
+                  }
+                >
+                  <For each={folders()}>{sourceRow}</For>
+                </Show>
+              </Panel>
+            </Stack>
+          );
+        }}
+      </Resource>
 
       <Panel label="Add folder">
         <Stack gap={3}>
           <Row gap={3} align="end">
-            <div class="flex-1">
+            <div class="min-w-0 flex-1">
               <Input
                 label="Folder path"
                 placeholder="/Users/you/Documents"
@@ -335,11 +263,11 @@ export function RagConfigScreen(): JSX.Element {
             </Text>
             <For each={degradedSources()}>
               {(source) => (
-                <Row gap={2} align="center">
+                <Row gap={2} align="center" class="flex-wrap">
                   <StatusFlag status={INDEX_STATUS[source.status].flag}>
                     {INDEX_STATUS[source.status].label}
                   </StatusFlag>
-                  <Text variant="body" class="font-mono">
+                  <Text variant="body" class="min-w-0 break-all font-mono">
                     {source.label}
                   </Text>
                   <Text variant="micro" tone="dim">

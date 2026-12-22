@@ -25,6 +25,7 @@ export function ServiceDrawer(props: {
       open={props.svc !== null}
       onClose={props.onClose}
       title={props.svc?.label ?? ""}
+      dirty={false}
     >
       <Show when={props.svc}>
         {(svc) => (

@@ -3,8 +3,15 @@ import type { JSX } from "@solidjs/web";
 import { Field, Panel, Text } from "~/ui";
 import type { RoleModel, RuntimeInfo } from "../model";
 
+const ROLE_NAMES: Record<string, string> = {
+  main: "Chat model",
+  utility: "Background model",
+  subagent: "Sub-agent model",
+  embedding: "Search & memory model",
+};
+
 function roleValue(r: RoleModel): string {
-  if (!r.endpoint && !r.model) return "Unbound";
+  if (!r.endpoint && !r.model) return "Not set";
   const bound = [r.endpoint, r.model].filter(Boolean).join(" · ");
   return r.implicit ? `${bound} (default)` : bound;
 }
@@ -24,7 +31,7 @@ export function RuntimeCard(props: { runtime: RuntimeInfo }): JSX.Element {
           {(r) => (
             <>
               <Text variant="meta" tone="dim" class="uppercase">
-                {r.role}
+                {ROLE_NAMES[r.role] ?? r.role}
               </Text>
               <Text
                 variant="micro"

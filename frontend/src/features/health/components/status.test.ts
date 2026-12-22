@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ServiceHealth } from "../model";
-import { overallHealth } from "./status";
+import { overallHealth, serviceCount } from "./status";
 
 const row = (over: Partial<ServiceHealth>): ServiceHealth => ({
   key: "chat_model",
@@ -10,6 +10,19 @@ const row = (over: Partial<ServiceHealth>): ServiceHealth => ({
   detail: "",
   critical: true,
   ...over,
+});
+
+describe("the count Home and Health share", () => {
+  test("a service that is off is not counted against the total", () => {
+    expect(
+      serviceCount([
+        { status: "nominal" },
+        { status: "warn" },
+        { status: "alert" },
+        { status: "off" },
+      ]),
+    ).toEqual({ nominal: 1, active: 3, alerts: 1, warnings: 1 });
+  });
 });
 
 describe("the Health page's overall status", () => {

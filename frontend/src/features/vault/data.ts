@@ -66,12 +66,12 @@ export function useVaultEntries(
 }
 
 /** Invalidate the entry list after a mutation. */
-function refreshEntries(): void {
+export function refreshEntries(): void {
   revalidate(getVaultEntries.key);
 }
 
 /** Invalidate the configure/lock state after a lifecycle call. */
-function refreshState(): void {
+export function refreshState(): void {
   revalidate(getVaultState.key);
 }
 
