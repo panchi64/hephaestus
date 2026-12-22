@@ -33,10 +33,20 @@ export interface Subagent {
    *  live, instead of a poll per sub-agent. */
   tasks: TaskItem[];
   status: SubagentStatus;
+  /** Who a `blocked` one waits on; null for every other status. */
+  waitingOn: SubagentWait | null;
   /** Its report once it has one; while it runs, its latest answer. Prose only: the
    *  backend strips any machine-readable block. */
   summary: string | null;
+  /** That block as data, when the agent wrote one. */
+  findings: ReportFindings | null;
+  /** The reports `summary` replaced, newest first. */
+  earlierReports: string[];
   error: string | null;
+  /** The branch of its own worktree, and what the agent that launched it did with it.
+   *  Both null for one that worked in the launcher's files. */
+  branch: string | null;
+  branchState: "open" | "merged" | "discarded" | null;
   contextUsed: number | null;
   contextWindow: number | null;
   /** `<endpoint>/<model>` it runs on, and what chose it; empty on older rows. */
@@ -53,8 +63,40 @@ export interface Subagent {
   opened: boolean;
 }
 
-/** `queued` waits for a free slot, `blocked` for the operator. `stopped` is partial work,
- *  cut off by a time or turn limit or a restart, that its parent may continue. */
+/** On the operator, for an approval or an answer, or on the agent that launched it. */
+export type SubagentWait = "approval" | "question" | "parent";
+
+export interface ReportSource {
+  url?: string | null;
+  ref?: string | null;
+  title?: string | null;
+}
+
+/** A report as data. Any list may be empty. */
+export interface ReportFindings {
+  findings: {
+    statement: string;
+    confidence: "high" | "medium" | "low";
+    sources: ReportSource[];
+    topic?: string | null;
+  }[];
+  conflicts: {
+    question: string;
+    positions: { claim: string; sources: ReportSource[] }[];
+    assessment?: string | null;
+  }[];
+  coverage: {
+    topic: string;
+    depth: "none" | "thin" | "adequate" | "deep";
+    source_count: number;
+    gaps: string[];
+  }[];
+  unresolved: string[];
+}
+
+/** `queued` waits for a free slot, `blocked` for an answer (`waitingOn`). `stopped` is
+ *  partial work, cut off by a time or turn limit or a restart, that its parent may
+ *  continue. */
 export type SubagentStatus =
   | "running"
   | "queued"
@@ -86,14 +128,18 @@ export function modelText(who: {
     : who.model;
 }
 
-/** `BRAX · Tripodes` as plain text, or "" when it has no callsign. */
-export function designationText(who: {
+/** `BRAX · auth-helper-finder`: what every surface calls a sub-agent. The job name alone
+ *  for a row written before callsigns. */
+export const subagentName = (who: {
   callsign?: string;
-  agentClass?: string;
-}): string {
-  if (!who.callsign) return "";
-  return who.agentClass ? `${who.callsign} · ${who.agentClass}` : who.callsign;
-}
+  handle: string;
+}): string => (who.callsign ? `${who.callsign} · ${who.handle}` : who.handle);
+
+/** The short form, where the full name was just said: its callsign, or its job name. */
+export const subagentShortName = (who: {
+  callsign?: string;
+  handle: string;
+}): string => who.callsign || who.handle;
 
 /** Still expected to report. */
 export function isLive(subagent: Subagent): boolean {
@@ -115,12 +161,17 @@ interface SubagentDTO {
   task: string;
   tasks: TaskItem[];
   status: SubagentStatus;
+  waiting_on?: SubagentWait | null;
   summary: string | null;
+  findings?: ReportFindings | null;
+  earlier_reports?: string[];
   error: string | null;
   context_used: number | null;
   context_window: number | null;
   model?: string;
   model_source?: SubagentModelSource | "";
+  branch?: string | null;
+  branch_state?: Subagent["branchState"];
   started_at: string;
   ended_at: string | null;
   parent_conversation_id: string;
@@ -141,8 +192,13 @@ function toSubagent(dto: SubagentDTO): Subagent {
     task: dto.task,
     tasks: dto.tasks ?? [],
     status: dto.status,
+    waitingOn: dto.waiting_on ?? null,
     summary: dto.summary,
+    findings: dto.findings ?? null,
+    earlierReports: dto.earlier_reports ?? [],
     error: dto.error,
+    branch: dto.branch ?? null,
+    branchState: dto.branch_state ?? null,
     contextUsed: dto.context_used,
     contextWindow: dto.context_window,
     model: dto.model ?? "",
@@ -158,6 +214,9 @@ function toSubagent(dto: SubagentDTO): Subagent {
 /** `ok` is false when the list could not be read, which differs from an empty list. */
 export interface SubagentsRead {
   subagents: Subagent[];
+  /** The run on the viewed thread itself: a report wakes it with no event a room that
+   *  isn't already streaming would hear. */
+  activeRunId: string | null;
   ok: boolean;
 }
 
@@ -166,13 +225,18 @@ export async function fetchSubagents(
   conversationId: string,
 ): Promise<SubagentsRead> {
   try {
-    const res = await api.get<{ subagents: SubagentDTO[] }>(
-      `/conversations/${conversationId}/subagents`,
-    );
-    return { subagents: res.subagents.map(toSubagent), ok: true };
+    const res = await api.get<{
+      subagents: SubagentDTO[];
+      active_run_id?: string | null;
+    }>(`/conversations/${conversationId}/subagents`);
+    return {
+      subagents: res.subagents.map(toSubagent),
+      activeRunId: res.active_run_id ?? null,
+      ok: true,
+    };
   } catch (err) {
     console.warn("sub-agents unavailable", err);
-    return { subagents: [], ok: false };
+    return { subagents: [], activeRunId: null, ok: false };
   }
 }
 

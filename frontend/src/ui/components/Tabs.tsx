@@ -4,99 +4,110 @@ import { cx } from "../cx";
 
 export interface TabItem {
   value: string;
-  /** Usually a plain string; accepts JSX for a tab that carries a glyph/dot
-   *  alongside its label (e.g. a live-status indicator). */
+  /** Usually a plain string; JSX for a tab that carries a glyph or a figure. */
   label: string | JSX.Element;
+  /** The accessible name, where the label's own text doesn't say it in full. */
+  name?: string;
+  /** The element the tab shows. Its own id is this plus `-tab`, for `aria-labelledby`. */
+  panelId?: string;
 }
 
 export interface TabsProps {
   items: TabItem[];
   value: string;
   onChange: (value: string) => void;
-  /** Tabs share the width equally and the strip becomes a band of its own.
-   *
-   *  For a strip that *is* the boundary between a region's header and its
-   *  content rather than a control sitting inside the header — the viewport's
-   *  PREVIEW/CODE. A full-width set of two reads as a division; the same two
-   *  tabs sized to their labels read as a pair of buttons that happen to be
-   *  there. */
+  onContextMenu?: (value: string, e: MouseEvent) => void;
+  "aria-label"?: string;
+  /** Tabs share the width equally and the strip becomes a ruled band: for a strip that
+   *  is the boundary between a region's header and its content. */
   fill?: boolean;
-  /** Controls parked at the end of the strip — a close for the pane the tabs
-   *  name, a count. For a strip that *is* a region's header: the actions belong
-   *  on the same rule as the tabs, and a row of their own under it would be a
-   *  second band of chrome for one button. */
+  /** Tighter tabs, for a strip that holds many. */
+  dense?: boolean;
+  /** Controls parked at the end of the strip, outside the tablist. */
   trailing?: JSX.Element;
-  /** A filling strip's side inset. `md` matches a region whose other rows sit at
-   *  12px — a strip standing in for a pane header should start where the header
-   *  would. A prop rather than a `class`, since `cx` does not resolve two paddings. */
+  /** A filling strip's side inset; `md` matches a region whose rows sit at 12px. */
   gutter?: "sm" | "md";
   class?: string;
 }
 
-/** Horizontal tab strip. The selected tab lifts to `surface-raised` and is the
- *  only one at medium weight. */
+/** Horizontal tab strip. The selected tab lifts to `surface-raised` and is the only one
+ *  at medium weight. One tab stop: the arrows, Home and End move the selection. */
 export function Tabs(props: TabsProps): JSX.Element {
   const trailing = children(() => props.trailing);
+  let list: HTMLDivElement | undefined;
+
+  const onKeyDown = (e: KeyboardEvent): void => {
+    const { items } = props;
+    const at = items.findIndex((item) => item.value === props.value);
+    const to =
+      e.key === "ArrowRight"
+        ? (at + 1) % items.length
+        : e.key === "ArrowLeft"
+          ? (at - 1 + items.length) % items.length
+          : e.key === "Home"
+            ? 0
+            : e.key === "End"
+              ? items.length - 1
+              : -1;
+    if (to < 0 || !items[to]) return;
+    e.preventDefault();
+    props.onChange(items[to].value);
+    list?.querySelectorAll<HTMLElement>('[role="tab"]')[to]?.focus();
+  };
+
   return (
-    // The strip, which is the tablist *and* whatever is parked at its end. Those are
-    // two elements rather than one because `role="tablist"` may hold tabs and nothing
-    // else — a close button inside it is announced as part of the tab set and counted
-    // in "tab N of M". Without a `trailing` the extra box changes nothing: the rule and
-    // the padding stay out here, the scrolling and the gap stay on the tabs.
+    // `role="tablist"` may hold tabs and nothing else, so the trailing controls sit
+    // beside it rather than in it.
     <div
       class={cx(
         "flex items-stretch",
-        // A filling strip draws the one rule §7 sanctions: it is not decoration
-        // between two regions that space already separates, it is the edge of
-        // the header itself, and the content below starts against it.
         props.fill && "border-b border-line py-1.5",
         props.fill && (props.gutter === "md" ? "px-3" : "px-2"),
         props.class,
       )}
     >
-      {/* Scrolls rather than wrapping or clipping when the labels outgrow the
-          container — a tab strip that silently hides its last tab is worse than one
-          with a scrollbar.
-          No rule under the strip (§7): the selected tab's own fill marks the set, and
-          the old border-b drew a line across every screen that had tabs whether or not
-          anything needed dividing there. */}
       <div
+        ref={list}
         class="scrollbar-thin flex min-w-0 flex-1 items-stretch gap-1 overflow-x-auto"
         role="tablist"
+        aria-label={props["aria-label"]}
+        onKeyDown={onKeyDown}
       >
-        <For each={props.items}>
+        {/* Keyed by value, so a list rebuilt with fresh figures keeps its buttons, and
+            the focus on them. */}
+        <For each={props.items} keyed={(tab) => tab.value}>
           {(tab) => {
-            const active = () => tab.value === props.value;
+            const active = () => tab().value === props.value;
             return (
               <button
                 type="button"
                 role="tab"
+                id={tab().panelId ? `${tab().panelId}-tab` : undefined}
+                aria-controls={tab().panelId}
+                aria-label={tab().name}
                 aria-selected={active() ? "true" : "false"}
-                onClick={() => props.onChange(tab.value)}
+                tabindex={active() ? 0 : -1}
+                onClick={() => props.onChange(tab().value)}
+                onContextMenu={(e) =>
+                  props.onContextMenu?.(tab().value, e as MouseEvent)
+                }
                 class={cx(
-                  "px-3 py-1.5 text-body font-sans whitespace-nowrap transition-colors",
+                  "py-1.5 text-body font-sans whitespace-nowrap transition-colors",
                   "outline-none focus-visible:shadow-focus",
+                  props.dense ? "px-2" : "px-3",
                   props.fill && "min-w-0 flex-1",
-                  // Selected is the console's selection: raised fill, a 2px bright
-                  // inset edge under the tab, and the only medium weight in the
-                  // strip. No shadow — a tab is a cell, not a layer.
                   active()
                     ? "heph-selected-edge-b bg-raised text-bright font-medium"
                     : "font-normal text-dim hover:bg-raised hover:text-text",
                 )}
               >
-                {tab.label}
+                {tab().label}
               </button>
             );
           }}
         </For>
       </div>
-      {/* `items-center` because the strip itself stretches its tabs, and `shrink-0`
-          so the controls hold their size while the tablist beside them scrolls.
-
-          Resolved through `children()` rather than read twice: a slot prop is a
-          getter, and asking for it in the guard *and* in the body builds the
-          elements twice — once only to be thrown away. */}
+      {/* Resolved through `children()`: reading a slot prop twice builds it twice. */}
       <Show when={trailing()}>
         <div class="flex shrink-0 items-center gap-2 pl-2">{trailing()}</div>
       </Show>

@@ -1,39 +1,70 @@
 import { describe, expect, test } from "bun:test";
-import type { Subagent } from "./data";
+import { agent } from "./__fixtures__/subagent";
 import { isLive } from "./data/subagents";
 import {
+  activityLabel,
   arrange,
+  asksOperator,
   byUrgency,
   countLabel,
   fullness,
   gaugeTone,
   latestLine,
   rosterCounts,
+  stateSpec,
 } from "./subagentRoster";
 
-const agent = (id: string, over: Partial<Subagent> = {}): Subagent => ({
-  id,
-  conversationId: `c-${id}`,
-  runId: `r-${id}`,
-  handle: id,
-  callsign: "",
-  agentClass: "",
-  name: "explorer",
-  task: "",
-  tasks: [],
-  status: "running",
-  summary: null,
-  error: null,
-  contextUsed: null,
-  contextWindow: null,
-  model: "",
-  modelSource: "",
-  startedAt: "2026-10-16T10:00:00Z",
-  endedAt: null,
-  parentConversationId: "root",
-  depth: 1,
-  opened: false,
-  ...over,
+describe("who a blocked sub-agent waits on", () => {
+  const approval = agent("a", { status: "blocked", waitingOn: "approval" });
+  const question = agent("q", { status: "blocked", waitingOn: "question" });
+  const parent = agent("p", { status: "blocked", waitingOn: "parent" });
+
+  test("only an approval or a question is the operator's", () => {
+    expect([approval, question, parent].map(asksOperator)).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    // An older backend doesn't say, and then the operator is the one to look.
+    expect(asksOperator(agent("old", { status: "blocked" }))).toBe(true);
+  });
+
+  test("each reads in its own words, naming the agent it waits for", () => {
+    expect(stateSpec(approval).word).toBe("Needs your approval");
+    expect(stateSpec(question).word).toBe("Has a question for you");
+    expect(stateSpec(parent, "Talos").word).toBe("Waiting for Talos");
+  });
+
+  test("what the operator can unblock comes first", () => {
+    const sorted = [agent("r"), parent, approval].sort(byUrgency);
+    expect(sorted.map((s) => s.id)).toEqual(["a", "p", "r"]);
+  });
+});
+
+describe("the thread's status line", () => {
+  const label = (...agents: Parameters<typeof rosterCounts>[0]) =>
+    activityLabel(rosterCounts(agents));
+  const asking = { status: "blocked", waitingOn: "approval" } as const;
+
+  test("counts who is still at it, then who needs the operator", () => {
+    expect(label(agent("a"))).toBe("1 agent working");
+    expect(
+      label(
+        agent("a"),
+        agent("b", { status: "queued" }),
+        agent("c", { status: "blocked", waitingOn: "parent" }),
+        agent("d", asking),
+      ),
+    ).toBe("3 agents working · 1 needs you");
+    expect(label(agent("d", asking))).toBe("1 agent needs you");
+    expect(label(agent("d", asking), agent("e", asking))).toBe(
+      "2 agents need you",
+    );
+  });
+
+  test("says nothing once they have all finished", () => {
+    expect(label(agent("d", { status: "done" }))).toBe("");
+  });
 });
 
 describe("arrange", () => {
@@ -138,7 +169,8 @@ describe("latestLine", () => {
 describe("countLabel", () => {
   test("lists the non-zero states that need a look", () => {
     const counts = rosterCounts([
-      agent("w", { status: "blocked" }),
+      agent("o", { status: "blocked", waitingOn: "approval" }),
+      agent("w", { status: "blocked", waitingOn: "parent" }),
       agent("r1"),
       agent("r2"),
       agent("q1", { status: "queued" }),
@@ -147,7 +179,7 @@ describe("countLabel", () => {
       agent("d", { status: "done" }),
     ]);
     expect(countLabel(counts)).toBe(
-      "1 waiting · 2 working · 2 queued · 1 failed",
+      "1 needs you · 1 waiting · 2 working · 2 queued · 1 failed",
     );
   });
 
@@ -169,6 +201,7 @@ describe("a stopped sub-agent", () => {
     const stopped = agent("s", { status: "stopped" });
     expect(isLive(stopped)).toBe(false);
     expect(rosterCounts([stopped])).toEqual({
+      asking: 0,
       waiting: 0,
       working: 0,
       queued: 0,

@@ -10,7 +10,7 @@ import { detectContentKind, type ViewItem } from "../viewport/viewItems";
 const ICON_WORD: Partial<Record<IconName, string>> = {
   play: "Live",
   image: "Image",
-  eye: "Snapshot",
+  artifact: "Snapshot",
   file: "File",
 };
 
@@ -25,7 +25,7 @@ export function classifyViewItem(item: ViewItem): {
   if (item.live) return { icon: "play", word: "Live" };
   const kind = detectContentKind(null, item.snapshot?.preview?.kind ?? null);
   if (kind === "image") return { icon: "image", word: "Image" };
-  return { icon: "eye", word: "Snapshot" };
+  return { icon: "artifact", word: "Snapshot" };
 }
 
 /** The `V{n}` version label baked into `item.label` by `collectViewItems`

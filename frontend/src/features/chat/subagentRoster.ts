@@ -1,19 +1,69 @@
 import type { TextTone } from "~/ui";
 import type { Subagent } from "./data";
 
+/** A sub-agent's status as the operator needs it told: a blocked one says who it waits
+ *  on, since only the first two of these are theirs to act on. */
+export type AgentState =
+  "approval" | "question" | "parent" | Exclude<Subagent["status"], "blocked">;
+
+/** An older backend names no one, and then the operator is the one to look. */
+export const agentState = (
+  who: Pick<Subagent, "status" | "waitingOn">,
+): AgentState =>
+  who.status === "blocked" ? (who.waitingOn ?? "approval") : who.status;
+
+/** Whether it can't go on until the operator answers. */
+export const asksOperator = (
+  who: Pick<Subagent, "status" | "waitingOn">,
+): boolean => {
+  const state = agentState(who);
+  return state === "approval" || state === "question";
+};
+
+/** How each state reads. No state is told by hue alone: each has its word beside it. */
+const STATE: Record<
+  AgentState,
+  { word: string; glyph: string; tone: TextTone }
+> = {
+  approval: { word: "Needs your approval", glyph: "bg-warn", tone: "warn" },
+  question: { word: "Has a question for you", glyph: "bg-info", tone: "info" },
+  parent: { word: "Waiting", glyph: "border border-warn", tone: "dim" },
+  running: { word: "Working", glyph: "bg-nominal heph-caret", tone: "default" },
+  queued: { word: "Queued", glyph: "border border-text", tone: "dim" },
+  done: { word: "Reported", glyph: "bg-text", tone: "dim" },
+  failed: { word: "Failed", glyph: "bg-alert", tone: "alert" },
+  cancelled: { word: "Stopped", glyph: "bg-mark", tone: "dim" },
+  stopped: { word: "Stopped early", glyph: "bg-mark", tone: "dim" },
+};
+
+/** The word, the state square's classes and the text tone for a sub-agent. `parent` is
+ *  what the agent that launched it is called. */
+export function stateSpec(
+  who: Pick<Subagent, "status" | "waitingOn">,
+  parent?: string,
+): { word: string; glyph: string; tone: TextTone } {
+  const state = agentState(who);
+  return state === "parent" && parent
+    ? { ...STATE.parent, word: `Waiting for ${parent}` }
+    : STATE[state];
+}
+
 /** Waiting on the operator first, then working, then whatever went wrong. Not
  *  chronological: ordering by start time puts the one blocked row wherever it falls. */
-const RANK: Record<string, number> = {
-  blocked: 0,
-  running: 1,
-  queued: 2,
-  failed: 3,
-  stopped: 4,
-  cancelled: 5,
+const RANK: Record<AgentState, number> = {
+  approval: 0,
+  question: 0,
+  parent: 1,
+  running: 2,
+  queued: 3,
+  failed: 4,
+  stopped: 5,
+  cancelled: 6,
+  done: 7,
 };
 
 export function byUrgency(a: Subagent, b: Subagent): number {
-  const rank = (RANK[a.status] ?? 9) - (RANK[b.status] ?? 9);
+  const rank = RANK[agentState(a)] - RANK[agentState(b)];
   return rank !== 0 ? rank : b.startedAt.localeCompare(a.startedAt);
 }
 
@@ -83,6 +133,9 @@ export function latestLine(
 }
 
 export interface RosterCounts {
+  /** Waiting on the operator. */
+  asking: number;
+  /** Waiting on the agent that launched them. */
   waiting: number;
   working: number;
   queued: number;
@@ -92,6 +145,7 @@ export interface RosterCounts {
 
 export function rosterCounts(subagents: Subagent[]): RosterCounts {
   const counts: RosterCounts = {
+    asking: 0,
     waiting: 0,
     working: 0,
     queued: 0,
@@ -99,7 +153,8 @@ export function rosterCounts(subagents: Subagent[]): RosterCounts {
     done: 0,
   };
   for (const s of subagents) {
-    if (s.status === "blocked") counts.waiting++;
+    if (asksOperator(s)) counts.asking++;
+    else if (s.status === "blocked") counts.waiting++;
     else if (s.status === "running") counts.working++;
     else if (s.status === "queued") counts.queued++;
     else if (s.status === "failed") counts.failed++;
@@ -108,10 +163,31 @@ export function rosterCounts(subagents: Subagent[]): RosterCounts {
   return counts;
 }
 
-/** `1 waiting · 2 working · 1 queued · 1 failed`, zero terms dropped. With nothing live or
- *  failed it is the total that finished; with no sub-agents at all, empty. */
+/** `1 needs you`, `2 need you`. */
+export const askingLabel = (asking: number): string =>
+  `${asking} ${asking === 1 ? "needs" : "need"} you`;
+
+/** `3 agents working · 1 needs you` for the thread's status line, or "" with none live.
+ *  Queued agents and ones waiting on another agent count as working here: what matters at
+ *  this distance is whether the thread is finished and whether the operator is needed. */
+export function activityLabel(counts: RosterCounts): string {
+  const busy = counts.working + counts.queued + counts.waiting;
+  return [
+    busy > 0 && `${busy} ${busy === 1 ? "agent" : "agents"} working`,
+    counts.asking > 0 &&
+      (busy > 0
+        ? askingLabel(counts.asking)
+        : `${counts.asking} ${counts.asking === 1 ? "agent needs" : "agents need"} you`),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** `1 needs you · 1 waiting · 2 working · 1 queued · 1 failed`, zero terms dropped. With
+ *  nothing live or failed it is the total that finished; with no sub-agents, empty. */
 export function countLabel(counts: RosterCounts): string {
   const terms = [
+    counts.asking > 0 && askingLabel(counts.asking),
     counts.waiting > 0 && `${counts.waiting} waiting`,
     counts.working > 0 && `${counts.working} working`,
     counts.queued > 0 && `${counts.queued} queued`,

@@ -1,22 +1,13 @@
 /**
  * The chat room's keyboard bindings.
  *
- * Almost all of them are the viewport's, and they are panel-scoped: the single-letter
- * combos fire only while focus is inside the panel, so the transcript and the composer
- * keep every unmodified key for typing. The two jump targets — the panel and the
- * transcript's scroll container — are what `mod+shift+u` swings between.
+ * The single-letter ones fire only while focus is inside the side panel, so the transcript
+ * and the composer keep every unmodified key for typing. `mod+shift+u` swings between the
+ * panel and the transcript. Paging versions and flipping preview/code also need the View
+ * to be the focused one of two views on screen.
  *
- * **Some are the panel's and some are one surface's.** Paging versions and flipping
- * PREVIEW/CODE belong to the View, and they gate on the View being the *focused*
- * surface rather than merely on the panel having focus — with two panes open, `[`
- * pressed while working in a diff should not page the versions of a view the operator
- * is not looking at. Closing a pane, full screen and the digits are the panel's own and
- * gate on panel focus alone.
- *
- * **Esc is shared, so it is yielded rather than claimed.** Any *other* portal-rendered
- * dialog (the rename modal, an attachment lightbox) already handles it, and two handlers
- * on one key means an Esc that closes two things at once. The sheet marks itself
- * `data-view-sheet` so it is not counted as one of those others.
+ * Esc is yielded to any other open dialog, which handles it itself. The panel's own sheet
+ * marks itself `data-view-sheet` so it isn't counted as one.
  */
 
 import { useKeymap, type KeyBinding } from "~/lib/keymap";
@@ -45,16 +36,14 @@ export function registerChatRoomKeymap(deps: ChatRoomKeymapDeps): void {
   const inView = () =>
     viewport.hasFocus() && viewport.focusedSurface() === "view";
 
-  /** `1`…`n` toggle the nth surface *that has anything to show*, in registry order —
-   *  so the digits track what the header row offers rather than the full registry,
-   *  and `2` never lands on a surface with nothing behind it. */
+  /** `1`…`9` select the nth tab on screen. */
   const digitBindings = (): KeyBinding[] =>
     SURFACE_IDS.slice(0, 9).map((_, i) => ({
       combo: String(i + 1),
       when: inPanel,
       run: () => {
-        const id = SURFACE_IDS.filter(viewport.available)[i];
-        if (id) viewport.toggleSurface(id);
+        const id = viewport.tabs()[i];
+        if (id) viewport.showSurface(id);
       },
     }));
 
@@ -91,8 +80,14 @@ export function registerChatRoomKeymap(deps: ChatRoomKeymapDeps): void {
       combo: "shift+w",
       when: inPanel,
       run: () => {
-        const id = viewport.focusedSurface();
-        if (id) viewport.closeSurface(id);
+        if (viewport.visible()?.below) {
+          viewport.closeBelow();
+          viewport.focusPanel();
+        } else if (viewport.sheetOpen()) viewport.closeSheet();
+        else {
+          viewport.close();
+          viewport.focusTrigger();
+        }
       },
     },
     { combo: "d", when: inPanel, run: triggerDownload },

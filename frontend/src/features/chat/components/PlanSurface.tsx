@@ -25,30 +25,8 @@ const STATUS: Record<
 export const planStatusOf = (status: PlanStatus): (typeof STATUS)[PlanStatus] =>
   STATUS[status] ?? { label: String(status).toUpperCase(), tone: "idle" };
 
-/**
- * **The plan the agent wants to carry out** — the document, read at a panel's width.
- *
- * This is what the whole of plan mode exists to produce, and the operator decides on the
- * strength of it alone, so it gets the room to be read in rather than a card's worth of
- * summary.
- *
- * **The decision is not here.** It used to be: this panel rendered its own
- * `ApprovalPanel`, on the reasoning that a document should be answered where it is read.
- * What that actually bought was one approval answered in a place no other approval lives,
- * a host with no panel (a compare pane) unable to answer at all, and a park split across
- * two surfaces that has to resume on one body. The answer moved back to `ParkDock` with
- * every other approval, and the dock carries a button that opens this panel — so the
- * reading and the deciding are one gesture apart instead of one of them being homeless.
- *
- * What this owes the operator instead is **saying where the plan is up to**. The status
- * flag rides the pane header (`SURFACE_META`); `revising` is a wait on a whole model
- * turn, so it is also written out here, where a dimmed flag alone left it looking like
- * the interface had lost the buttons.
- *
- * **Dense prose, on a measure.** The pane is a column beside the transcript, so the
- * headings step down one rung (a 28px h1 was as loud as the pane's own title at 320px)
- * and the text holds a readable measure when the pane is dragged wide.
- */
+/** The plan the agent wants to carry out, to be read before it is answered. The answer is
+ *  given in `ParkDock` with every other approval; its status is on the pane's bar. */
 export function PlanSurface(props: {
   plan: () => PlanDocument | null;
   speaker: string;
@@ -60,7 +38,7 @@ export function PlanSurface(props: {
         keyed
         fallback={
           <EmptyState
-            icon="note"
+            icon="route"
             message="No plan yet"
             hint={`In plan mode, the plan ${props.speaker} proposes lands here for you to read before approving.`}
           />

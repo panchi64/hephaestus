@@ -20,6 +20,8 @@ export interface ResizeHandleProps {
   /** Fired once when a drag/nudge settles — the moment to persist the new size,
    *  so the live drag doesn't write on every move. */
   onResizeEnd?: () => void;
+  /** Put the size back to its default, on a double-click. */
+  onReset?: () => void;
   /** Defaults to `vertical` — the side-by-side case, which is every caller the
    *  splitter had before panes could stack. */
   orientation?: ResizeOrientation;
@@ -93,6 +95,7 @@ export function ResizeHandle(props: ResizeHandleProps): JSX.Element {
       aria-label={props["aria-label"] ?? "Resize panel"}
       tabindex={0}
       onPointerDown={onPointerDown}
+      onDblClick={() => props.onReset?.()}
       onKeyDown={onKeyDown}
       class={cx(
         "group relative shrink-0 touch-none select-none",

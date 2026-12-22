@@ -61,9 +61,9 @@ export interface ToolEntry extends ToolPresentation {
  *  the generic plug. */
 const CATEGORY_ICONS: Record<string, IconName> = {
   ...PLUGIN_CATEGORY_ICONS,
-  agents: "users",
+  agents: "agents",
   attachments: "attach",
-  browse: "eye",
+  browse: "browser",
   builtin: "clock",
   calendar: "calendar",
   code: "code",
@@ -72,14 +72,14 @@ const CATEGORY_ICONS: Record<string, IconName> = {
   external: "plug",
   files: "file",
   memory: "database",
-  plan: "note",
+  plan: "route",
   project: "layers",
   repo: "branch",
   shell: "terminal",
   skills: "library",
-  tasks: "note",
+  tasks: "tasks",
   vault: "lock",
-  view: "panel-right",
+  view: "artifact",
   web: "search",
 };
 
@@ -119,25 +119,23 @@ const HOST_COMMAND_ENTRY: ToolEntry = {
 };
 
 export const TOOLS: Record<string, ToolEntry> = {
-  // Both keys, in this order: which agent is most of what the row says, and the task is
-  // the part worth reading. The card is the *spawn* — an agent's own work is its card in
-  // the Agents panel, not a line under the call that started it.
+  // Until the call returns: from then on it is an `AgentLaunchRow`, which follows the agent.
   agents_spawn: {
-    icon: "users",
+    icon: "agents",
     label: "Sub-agent",
     keys: ["agent_name", "task"],
     frame: "out",
     preparing: "Briefing a sub-agent",
   },
   agents_message: {
-    icon: "users",
+    icon: "chat",
     label: "Message agent",
     keys: ["to", "text"],
     frame: "out",
     preparing: "Writing to a sub-agent",
   },
   agents_list: {
-    icon: "users",
+    icon: "agents",
     label: "List agents",
     preparing: "Listing the sub-agents",
   },
@@ -159,15 +157,22 @@ export const TOOLS: Record<string, ToolEntry> = {
     keys: ["name"],
     preparing: "Discarding a sub-agent's work",
   },
+  subagent_report: {
+    icon: "inject",
+    label: "Report back",
+    keys: ["status"],
+    frame: "out",
+    preparing: "Writing its report",
+  },
 
   browse_navigate: {
-    icon: "link",
+    icon: "browser",
     label: "Navigate",
     keys: ["url"],
     preparing: "Choosing a page to open",
   },
   browse_snapshot: {
-    icon: "eye",
+    icon: "browser",
     label: "Snapshot",
     preparing: "Reading the page structure",
   },
@@ -207,12 +212,12 @@ export const TOOLS: Record<string, ToolEntry> = {
     preparing: "Framing a screenshot",
   },
   browse_get_text: {
-    icon: "eye",
+    icon: "browser",
     label: "Page text",
     preparing: "Choosing text to read",
   },
   browse_scroll: {
-    icon: "eye",
+    icon: "browser",
     label: "Scroll",
     preparing: "Planning a scroll",
   },
@@ -370,17 +375,17 @@ export const TOOLS: Record<string, ToolEntry> = {
   },
 
   tasks_write: {
-    icon: "note",
+    icon: "tasks",
     label: "Write tasks",
     preparing: "Writing the task list",
   },
   plan_enter: {
-    icon: "note",
+    icon: "route",
     label: "Enter plan mode",
     preparing: "Entering plan mode",
   },
   plan_submit: {
-    icon: "note",
+    icon: "route",
     label: "Submit plan",
     preparing: "Writing up the plan",
   },
@@ -470,7 +475,7 @@ export const TOOLS: Record<string, ToolEntry> = {
   // later, not a command whose output the operator watches arrive. Its result is that
   // handle, and a terminal showing one would be a terminal that never prints anything.
   shell_request_egress: {
-    icon: "link",
+    icon: "globe",
     label: "Ask for network",
     keys: ["domains"],
     preparing: "Naming the hosts to reach",
@@ -523,14 +528,14 @@ export const TOOLS: Record<string, ToolEntry> = {
   },
 
   view_show: {
-    icon: "panel-right",
+    icon: "artifact",
     label: "Show view",
     keys: ["title", "file", "path"],
     preparing: "Setting up a view",
   },
 
   web_fetch: {
-    icon: "link",
+    icon: "globe",
     label: "Fetch",
     keys: ["url"],
     preparing: "Choosing a page to fetch",

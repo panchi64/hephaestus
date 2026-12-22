@@ -125,7 +125,7 @@ export const snapshotKey = (snapshotId: string): string =>
 export function versionIcon(
   kind: ViewPreviewRef["kind"] | null | undefined,
 ): IconName {
-  return kind === "image" ? "image" : kind === "html" ? "eye" : "file";
+  return kind === "image" ? "image" : kind === "html" ? "artifact" : "file";
 }
 
 /** True for an HTML file path (`.html` / `.htm`). */

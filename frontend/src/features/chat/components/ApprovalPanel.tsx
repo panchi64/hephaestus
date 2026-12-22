@@ -193,7 +193,7 @@ export function ApprovalPanel(props: {
                     <Button
                       variant="ghost"
                       size="sm"
-                      leading="note"
+                      leading="route"
                       onClick={() => props.onReadPlan?.()}
                     >
                       Read the plan

@@ -113,7 +113,7 @@ export function ViewportPanel(props: {
         when={props.items.length > 0}
         fallback={
           <EmptyState
-            icon="eye"
+            icon="artifact"
             message="Nothing to show yet"
             hint="Pages, charts, files, and live servers from this conversation appear here."
           />

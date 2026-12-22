@@ -27,21 +27,16 @@ describe("grouping the task lists", () => {
     expect(groups[0].items.map((i) => i.content)).toEqual(["read it"]);
   });
 
-  test("a heading leads with the callsign and class, and keeps the handle", () => {
+  test("a heading leads with the callsign and keeps the handle", () => {
     const groups = groupTasks(
       [],
       [
-        {
-          handle: "migrate-schema",
-          callsign: "BRAX",
-          agentClass: "Tripodes",
-          tasks: [task("a")],
-        },
-        { handle: "old-row", callsign: "", agentClass: "", tasks: [task("b")] },
+        { handle: "migrate-schema", callsign: "BRAX", tasks: [task("a")] },
+        { handle: "old-row", callsign: "", tasks: [task("b")] },
       ],
     );
     expect(groups.map((g) => g.label)).toEqual([
-      "BRAX · Tripodes · migrate-schema",
+      "BRAX · migrate-schema",
       "old-row",
     ]);
   });

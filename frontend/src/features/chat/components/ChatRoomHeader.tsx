@@ -56,24 +56,9 @@ export interface ChatRoomHeaderProps {
 }
 
 /**
- * The thread's identity: what it is called — and nothing else on that side.
- *
- * An eyebrow above the name used to carry the model, the thread's age and its run state.
- * Each found a better home: the model is picked in the composer's status bar, where it is
- * a control rather than a second read-only copy of one, and the run state rides the
- * composer's header line beside the run clock, where the operator is looking while it
- * matters. The thread's age answered a question nobody was asking. What is left is a
- * title that floats over the transcript scrolling beneath it.
- *
- * **The other end of the row is what the thread can show you**, and that is a different
- * kind of thing from a name: the branch chip reads out what this thread has changed and
- * opens the patch, and beside it there is a button per surface the panel has something
- * to put in. Identity on the left, ways in on the right — so the row reads as one
- * question answered and one set of doors, rather than six controls in a line.
- *
- * **It carries no fill.** The room lays it over the top of the transcript, which
- * fades out beneath it through its own mask — so the header is a line of type over the
- * conversation rather than a band taking its own height above it.
+ * The thread's name on the left; on the right, what it changed and the way into the side
+ * panel. No fill: the room lays it over the top of the transcript, which fades out beneath
+ * it through its own mask.
  */
 export function ChatRoomHeader(props: ChatRoomHeaderProps): JSX.Element {
   return (
@@ -147,9 +132,6 @@ export function ChatRoomHeader(props: ChatRoomHeaderProps): JSX.Element {
             </Button>
           )}
         </Show>
-        {/* One button per surface that has anything to show — the eye toggle
-            grown up. It could only ever say "the panel", which was enough while
-            the panel held one thing and a guess once it holds several. */}
         <ViewportSurfaceBar viewport={props.viewport} />
         <Menu
           trigger={
@@ -202,7 +184,7 @@ export function ChatRoomHeader(props: ChatRoomHeaderProps): JSX.Element {
                 label: props.viewport.browser.active()
                   ? "Show browser"
                   : "Open browser",
-                icon: "link",
+                icon: "browser",
                 // The browser session belongs to the thread, so there is nothing to
                 // open until there is a thread to open it for.
                 disabled: !props.conversationId(),

@@ -1,20 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { designationText, modelText } from "./subagents";
+import { modelText, subagentName, subagentShortName } from "./subagents";
 
-describe("a sub-agent's designation", () => {
-  test("reads callsign then class", () => {
-    expect(designationText({ callsign: "BRAX", agentClass: "Tripodes" })).toBe(
-      "BRAX · Tripodes",
-    );
+describe("what a sub-agent is called", () => {
+  const brax = { callsign: "BRAX", handle: "auth-helper-finder" };
+
+  test("callsign, then the job it was named for", () => {
+    expect(subagentName(brax)).toBe("BRAX · auth-helper-finder");
+    expect(subagentShortName(brax)).toBe("BRAX");
   });
 
-  test("is the callsign alone when the class is unknown", () => {
-    expect(designationText({ callsign: "KYRĒ", agentClass: "" })).toBe("KYRĒ");
-  });
-
-  test("is empty without a callsign, so callers fall back to the handle", () => {
-    expect(designationText({ callsign: "", agentClass: "Tripodes" })).toBe("");
-    expect(designationText({})).toBe("");
+  test("the job alone on a row written before callsigns", () => {
+    const old = { callsign: "", handle: "auth-helper-finder" };
+    expect(subagentName(old)).toBe("auth-helper-finder");
+    expect(subagentShortName(old)).toBe("auth-helper-finder");
   });
 });
 
