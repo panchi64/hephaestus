@@ -1,9 +1,5 @@
 /**
- * The thread list's vocabulary, and the composer's readout.
- *
- * Pure DTO→seam translations for the things that describe a *conversation* rather than
- * anything inside one: its active run, its metrics, its row in the rail. Nothing here
- * touches a store, a resource or the network.
+ * Pure DTO-to-seam mappers for a conversation's run, metrics and rail row.
  */
 
 import type { ActiveRun, ChatSummary, ConversationStats } from "../model";
@@ -27,18 +23,8 @@ export function toActiveRun(
     : null;
 }
 
-/** The composer's readout, from the backend's metrics payload.
- *
- *  One mapper for both sources on purpose: the live `run.metrics` frame and the
- *  conversation load's `stats` are the *same* shape server-side, so mapping them in
- *  one place is what guarantees a reload can't quietly report something different
- *  from what the stream reported a moment earlier.
- *
- *  A pure rename — no arithmetic. The averages, the rate and the ratio all arrive
- *  derived, because deriving them here would mean two implementations of the same
- *  formula and a second answer to a question the backend already answered. Nulls
- *  pass through untouched: they mean unmeasured, and coercing one to 0 would turn
- *  "nobody reported this" into a measurement. */
+/** Maps both the live `run.metrics` frame and the load's `stats`, so a reload agrees.
+ *  A pure rename: the backend derives every figure, and null (unmeasured) passes through. */
 export function toStats(dto: RunMetricsDTO): ConversationStats {
   return {
     turns: dto.turns,
@@ -68,7 +54,6 @@ export function toStats(dto: RunMetricsDTO): ConversationStats {
   };
 }
 
-/** A readable one-line title for a thread that the operator hasn't named. */
 export function deriveTitle(dto: ConversationSummaryDTO): string {
   if (dto.title) return dto.title;
   if (dto.preview) return dto.preview.slice(0, 60);

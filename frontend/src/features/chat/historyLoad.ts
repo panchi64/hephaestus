@@ -1,11 +1,6 @@
 /**
- * Reading the open thread's history, and noticing when it has gone stale.
- *
- * Split from `mainChat.ts` because it answers a different question from the rest of the
- * controller: not "what is the room bound to" but "what does the backend say this thread
- * holds, and is that still true". `createHistoryLoad` is the read and what is withheld
- * from the stream while it is not the open thread's own; `watchLateRuns` is the pair of
- * effects that re-read it when a run starts somewhere this room cannot hear.
+ * Reading the open thread's history, and re-reading it when a run starts somewhere this
+ * room cannot hear.
  */
 
 import {
@@ -24,23 +19,19 @@ import type { ChatSession } from "./model";
 const IDLE_LIST_POLL_MS = 20_000;
 
 export interface HistoryLoad {
-  /** The loaded history, but only when it is the open thread's own. The read keeps the
-   *  previous thread's value across a source change, and feeding it to the stream would
-   *  seed the wrong thread. So this is the one place the stream's inputs are withheld. */
+  /** Only the open thread's history: the read keeps the previous thread's value across a
+   *  source change, which would seed the stream with the wrong thread. */
   loaded: () => ChatSession | undefined;
   /** A `loaded` field, withheld in lockstep with it. */
   fromLoaded: <T>(pick: (s: ChatSession) => T) => () => T | undefined;
-  /** Whether the open thread's history is loading, failed, or here. */
   history: Accessor<HistoryStatus>;
-  /** Read the open thread's history again. */
   reloadHistory: () => void;
 }
 
 export function createHistoryLoad(
   currentId: Accessor<string | null>,
 ): HistoryLoad {
-  // Bumped to re-read the open thread's history: the same source, so it takes a
-  // revision to make the read ask again.
+  // A revision bump makes the read ask again for the same source.
   const [reloads, setReloads] = createSignal(0);
   const session = useChatSessionSettled(currentId, reloads);
   const loaded = (): ChatSession | undefined => {
@@ -56,8 +47,7 @@ export function createHistoryLoad(
   // `failed` stays set until a later read succeeds, so it counts only for the thread
   // and attempt it landed on; a switch or a retry reads as loading.
   const [failedFor, setFailedFor] = createSignal<string | null>(null);
-  // A same-thread reload keeps the status "ready", so this is what stops a second read
-  // starting while one is in flight.
+  // A same-thread reload stays "ready", so this blocks a second concurrent read.
   let reloading = false;
   createEffect(
     () => ({
@@ -87,10 +77,8 @@ export function createHistoryLoad(
   return { loaded, fromLoaded, history, reloadHistory };
 }
 
-/** Catch up when a sub-agent's report has woken the thread: the turn it opens has no event
- *  this room would hear, and a short one ends between two reads of the roster. Goes by the
- *  thread's newest run, skipping the ones this room drove itself. Call inside a reactive
- *  root. */
+/** Catch up on turns a sub-agent report opens, which this room hears no event for. Keys on
+ *  the newest run, skipping runs this room drove. Call inside a reactive root. */
 export function watchWokenRuns(w: {
   currentId: Accessor<string | null>;
   latestRunId: Accessor<string | null>;
@@ -132,14 +120,8 @@ export interface LateRunWatch {
 
 /** Find a run that started out of sight. Call inside a reactive root. */
 export function watchLateRuns(w: LateRunWatch): void {
-  // A run started somewhere this room is not watching — another tab, a scheduled
-  // task — has no stream here to hear it on, and the history read
-  // at open said the thread was idle. The rail already knows: each row's activity
-  // edge is server-derived. So when a poll reports the open thread as busy while this
-  // room is attached to nothing, read the thread again; its `active_run` is what the
-  // stream's cold-read reattach keys on. It acts only on a new list, so one poll costs
-  // at most one read — acting on a history status change too would make each read
-  // trigger the next.
+  // A run started elsewhere shows in the list's server-derived activity; a re-read gives the
+  // reattach its `active_run`. Acts only on a new list, or each read would trigger the next.
   const sessions = useChatSessions();
   createEffect(
     () => ({
@@ -155,10 +137,7 @@ export function watchLateRuns(w: LateRunWatch): void {
       w.reloadHistory();
     },
   );
-  // The rail only polls while it already shows something running, so a run that
-  // starts out of sight would never light its row for the poll above to act on. While
-  // a thread is open and idle, look at the list now and then — slowly, and only while
-  // the tab is on screen.
+  // The rail polls only while something shows running, so poll slowly here to notice.
   usePoll(refreshSessions, IDLE_LIST_POLL_MS, {
     while: () => !!w.currentId() && w.history() === "ready" && !w.sending(),
     visibleOnly: true,

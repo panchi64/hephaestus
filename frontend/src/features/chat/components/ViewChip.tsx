@@ -4,9 +4,7 @@ import { Icon, StatusFlag, Text, cx, type IconName } from "~/ui";
 import { parseInstant } from "~/lib/format";
 import { detectContentKind, type ViewItem } from "../viewport/viewItems";
 
-/** Fallback kind word derived from `icon` alone, for callers that only have a
- *  chip icon (no full `ViewItem`) — e.g. the transcript's inline chips, which
- *  reference a version/document/live block, not the consolidated View list. */
+/** Fallback for callers that have only an icon, not a `ViewItem`. */
 const ICON_WORD: Partial<Record<IconName, string>> = {
   play: "Live",
   image: "Image",
@@ -14,10 +12,7 @@ const ICON_WORD: Partial<Record<IconName, string>> = {
   file: "File",
 };
 
-/** A coarse glyph + short kind word for a View item, so a chip/cell states what
- *  it opens before the click. Live overlays a snapshot's preview but still reads
- *  "Live" (the running server); a document reads "Doc"; a snapshot whose stamped
- *  preview is an image reads "Image"; anything else reads "Snapshot". */
+/** A live overlay reads "Live" even though it sits on a snapshot. */
 export function classifyViewItem(item: ViewItem): {
   icon: IconName;
   word: string;
@@ -28,16 +23,13 @@ export function classifyViewItem(item: ViewItem): {
   return { icon: "artifact", word: "Snapshot" };
 }
 
-/** The `V{n}` version label baked into `item.label` by `collectViewItems`
- *  (every entry gets one, regardless of kind) — reused here rather than
- *  re-deriving the item's position. */
+/** Parses the `V{n}` that `collectViewItems` puts at the head of `item.label`. */
 export function viewItemVersionLabel(item: ViewItem): string | undefined {
   const m = /^V(\d+)/.exec(item.label);
   return m ? `V${m[1]}` : undefined;
 }
 
-/** `HH:MM` (operator-local) the item was minted, when its snapshot carries a
- *  `createdAt` — absent for a standalone live head. */
+/** Operator-local `HH:MM`; absent for a standalone live head. */
 export function viewItemTimeLabel(item: ViewItem): string | undefined {
   const iso = item.snapshot?.createdAt;
   if (!iso) return undefined;
@@ -47,27 +39,17 @@ export function viewItemTimeLabel(item: ViewItem): string | undefined {
   return `${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-/**
- * A compact, clickable marker in the transcript for something the agent put in the
- * conversation's View — a snapshot version, a document version, or the live head.
- * Clicking opens it in the viewport, so the transcript stays a readable narrative
- * while the heavy render lives beside it (and older versions stay reachable from
- * where they happened). States what it opens before the click: a kind glyph + a
- * short kind word, the title, and a trailing version/time.
- */
+/** A transcript marker that opens a View item in the viewport. */
 export function ViewChip(props: {
   icon: IconName;
   label: string;
   live?: boolean;
   onOpen: () => void;
-  /** Short kind word before the title (SNAPSHOT / DOC / LIVE / IMAGE / …). Falls
-   *  back to a word derived from `icon` when the caller has no richer `ViewItem`
-   *  to classify. */
+  /** Defaults to a word derived from `icon`. */
   kindWord?: string;
-  /** Trailing meta — a version label ("V3") or an HH:MM time. */
+  /** A version label or an HH:MM time. */
   meta?: string;
-  /** Dims + tags the chip NEW — an unseen item (index >= the operator's seen
-   *  count). Monochrome brightness only, never a color. */
+  /** An unseen item. Shown by brightness and a tag, never a color. */
   isNew?: boolean;
 }): JSX.Element {
   const kindWord = () => props.kindWord ?? ICON_WORD[props.icon] ?? "View";
@@ -76,14 +58,9 @@ export function ViewChip(props: {
       type="button"
       onClick={() => props.onOpen()}
       class={cx(
-        // A bare row in the tool rows' own anatomy — glyph, mono kind, detail,
-        // chevron — with no fill, radius or shadow at rest (design §6: nothing in
-        // the flow floats). The hover fill is what says it opens something; a
-        // lifted chip was a second container vocabulary in a turn of unboxed rows.
+        // No fill or shadow at rest (design §6: nothing in the flow floats).
         "group/chip flex w-full items-center gap-2",
-        // `py-1` + 12px glyphs: a 24px row, the height of the process rows it
-        // sits among. At `py-2` with 14px glyphs it was the tallest row in a
-        // turn that wasn't prose, for a handle whose job is to be clicked.
+        // A 24px row, matching the process rows around it.
         "px-2 py-1 text-left transition-colors hover:bg-raised",
         props.isNew && "opacity-80",
       )}

@@ -1,17 +1,8 @@
 /**
- * The thread controller: one conversation's live signals and the ops that start and stop
- * a turn, wiring together driving a run's transport (`drive.ts`), folding frames
- * (`fold.ts`), the queued-message inbox (`steering.ts`), parked-call decisions
- * (`approvals.ts`), reconciling with persisted rows (`resume.ts`), edits to recorded
- * turns (`branching.ts`) and thread switching (`binding.ts`).
- *
- * The store is authoritative for the live thread, the backend for what a turn was. The
- * prompt is persisted when a turn begins but the answer only when it finishes, so a
- * mid-stream refetch lacks the reply: `binding.ts` refuses to re-seed a live thread, and
- * `resume.ts` reseats from the backend's rows once the run ends.
- *
- * Teardown reconciles the thread and reconciling can start a drive, so two wirings reach
- * the drive at call time rather than holding its handle.
+ * The thread controller: one conversation's live signals and the ops that start and stop turns.
+ * The store is authoritative for the live thread, the backend for what a turn was; a mid-stream
+ * refetch lacks the reply, so `binding.ts` never re-seeds a live thread.
+ * Teardown and reconcile can call each other, so two wirings reach the drive at call time.
  */
 
 import { createEffect, createSignal, onFlush, untrack } from "solid-js";
@@ -70,7 +61,7 @@ import { deliveryDue } from "../inbox";
 export interface ChatStreamOptions {
   /** Fired once when a brand-new conversation receives its backend id. */
   onConversationStarted?: (id: string) => void;
-  /** Fired when a turn finishes (done or errored) — refresh the session list. */
+  /** Fired when a turn finishes, done or errored. */
   onTurnComplete?: () => void;
   /** Per-instance model override instead of the global picker (compare panes). */
   selection?: () => ModelSelection | null;
@@ -78,38 +69,27 @@ export interface ChatStreamOptions {
   ephemeral?: boolean;
   /** Project for the next new conversation; read only on the send that creates it. */
   projectId?: () => string | undefined;
-  /** Whether the next new conversation is filed in the Private area; read only on the
-   *  send that creates it. */
+  /** Files the new conversation in the Private area; read only on the creating send. */
   private?: () => boolean;
-  /** Sent on every send, unlike the project: the level is a live control the backend
-   *  persists from whichever send named it last. */
+  /** Sent on every send: the backend persists the latest level named. */
   permission?: () => PermissionLevel;
-  /** The thread effort to name in this send ("" clears it to the endpoint's).
-   *  Undefined leaves the thread's as it is. */
+  /** "" clears the thread's effort to the endpoint's; undefined leaves it. */
   effort?: () => string | undefined;
-  /** The custom agent to name in this send; asked with whether the send creates the
-   *  thread. Omitted leaves the thread's agent as it is. */
+  /** The custom agent to name; undefined leaves the thread's as it is. */
   agent?: (isNewThread: boolean) => string | undefined;
   /** Fired once a send that named an agent was accepted. */
   onAgentSent?: (name: string) => void;
-  /** Fired when the run moved the level (`plan_enter` narrowing, an approved plan
-   *  raising). Required: the level is sent on every message, so a caller that missed
-   *  this would overwrite the change on the next send. */
+  /** Fired when the run moved the level. A caller that sends a level must handle it or the
+   *  next send overwrites the change. */
   onPermissionChanged?: (level: PermissionLevel) => void;
-  /** Fired when the run reports the agent attaching a browser to the thread. */
   onBrowserOpened?: () => void;
-  /** Fired when the run reports the agent opening a plugin window. */
   onPluginWindowOpened?: (window: PluginWindowOpened) => void;
-  /** Context-window state seeded with history so the meter shows before the next turn. */
   initialContext?: () => ContextUsage | null | undefined;
-  /** Cumulative readout seeded the same way; rebuilt by the backend from stored messages. */
   initialStats?: () => ConversationStats | null | undefined;
-  /** The in-flight run of a loaded conversation; seeds a reattach on a cold read. */
   activeRun?: () => ActiveRun | null | undefined;
-  /** Whether the loaded conversation has no stored title yet: a reattached run on it
-   *  may be the first turn, whose auto-title can land after the run ends. */
+  /** A reattached run on an untitled thread may be the first turn, whose auto-title can
+   *  land after the run ends. */
   untitled?: () => boolean | undefined;
-  /** Workspace snapshots seeded with the messages. */
   initialSnapshots?: () => ViewSnapshotRef[] | undefined;
 }
 
@@ -119,36 +99,27 @@ export function createChatStream(
   options: ChatStreamOptions = {},
 ) {
   const { messages, setMessages, setMessagesUnflushed } = createTranscript();
-  // Conversation-scoped, so they sit beside the messages rather than on message blocks.
   const [snapshots, setSnapshots] = createSignal<ViewSnapshotRef[]>([]);
   const [sending, setSendingSignal] = createSignal(false);
-  // Whether the turn in flight was picked up (a thread opened mid-run, a reload) rather
-  // than sent. Written with `sending` in one frame, so a reader of the edge sees both.
+  // Picked up rather than sent. Written in the same frame as `sending`, so an edge reader
+  // sees both.
   const [resumed, setResumed] = createSignal(false);
   const setSending = (value: boolean, resumedRun = false): void => {
     setResumed(value && resumedRun);
     setSendingSignal(value);
   };
-  // True when the last run ended in `run.error`; the main room mirrors it to the global
-  // `runErrored` echo for the favicon, compare panes keep it local.
+  // The last run ended in `run.error`.
   const [errored, setErrored] = createSignal(false);
-  // Drives the title throbber from a new thread's first turn until `conversation.titled`
-  // lands, or until `awaitLateTitle` in the drive reports naming finished.
+  // Drives the title throbber until `conversation.titled` or `awaitLateTitle` settles.
   const [titlePending, setTitlePending] = createSignal(false);
-  // Null until a run reports it against a known window (loaded history carries none).
   const [usage, setUsage] = createSignal<ContextUsage | null>(null);
-  // One signal: the live `run.metrics` frame and the conversation load's `stats` are the
-  // same payload, so a reload continues the same numbers.
   const [stats, setStats] = createSignal<ConversationStats | null>(null);
-  // Conversation-level, not a message block: one list is rewritten in place, and
-  // `tasks.updated` carries the whole list, so applying it is a replace, never a merge.
+  // `tasks.updated` carries the whole list: replace, never merge.
   const [tasks, setTasks] = createSignal<TaskItem[]>([]);
-  // One plan per thread, replaced on every revision.
   const [plan, setPlan] = createSignal<PlanDocument | null>(null);
   const [runClock, setRunClock] = createSignal<RunClock | null>(null);
   const [runQueue, setRunQueue] = createSignal<RunQueue | null>(null);
-  // Run-scoped bookkeeping the fold advances and the drive resets, shared by reference
-  // with the folder.
+  // Shared by reference: the fold advances it and the drive resets it.
   const foldState: FoldState = {
     maxFoldedSeq: 0,
     foldTarget: null,
@@ -161,11 +132,8 @@ export function createChatStream(
   };
   // Makes the cold-read reattach effect fire at most once per run.
   let reattachedRunId: string | null = null;
-  // The bound conversation, held twice and written together: a plain `let` for
-  // synchronous reads mid-callback (a signal read would subscribe the running effect),
-  // and a signal so the screen can render against a new thread's id as soon as
-  // `POST /chat` answers, before `key()` catches up. Both stay null until the binding's
-  // first pass seats `key()`.
+  // Held twice: a `let` for reads mid-callback (a signal read would subscribe the effect), and
+  // a signal so a new thread's id renders before `key()` catches up.
   let activeConversationId: string | null = null;
   const [boundConversationId, setBoundConversationId] = createSignal<
     string | null
@@ -179,8 +147,7 @@ export function createChatStream(
   const store: TranscriptStore = { setMessages, setUsage, setSnapshots };
   const reseat = (detail: ConversationDetailDTO) =>
     reseatFromDetail(store, detail);
-  // The finished turn takes the backend's ids in place first, so reconciling updates
-  // it rather than remounting it.
+  // Adopting the backend's ids first makes reconcile update the turn, not remount it.
   const reseatMessages = (detail: ConversationDetailDTO) => {
     const next = detail.messages.map(toMessage);
     const renames = adoptLiveIdentity(messages, next);
@@ -196,7 +163,7 @@ export function createChatStream(
   // Declared before the fold, which keeps the inbox current from `message.*` events.
   const steering = createSteeringOps({
     conversationId: () => activeConversationId,
-    // Reached at call time, like the resume ops it goes through.
+    // Reached at call time: declared below.
     afterRelease: (due) => void followQueued(due),
   });
 
@@ -225,8 +192,7 @@ export function createChatStream(
     onPluginWindowOpened: options.onPluginWindowOpened,
   });
 
-  // The inbox belongs to the thread, not a run: messages queued while no run is live
-  // emit no events, so read it on every thread change.
+  // Messages queued with no live run emit no events, so read on every thread change.
   createEffect(boundConversationId, (id) => {
     steering.reset();
     if (id !== null) void steering.refresh();
@@ -272,7 +238,7 @@ export function createChatStream(
     reconcileStaleDecision: () => resume.reconcileStaleDecision(),
   });
 
-  // Re-seed when the conversation changes, and never over a live one.
+  // Never re-seeds over a live conversation.
   createThreadBinding({
     key,
     initial,
@@ -304,30 +270,26 @@ export function createChatStream(
     initialSnapshots: options.initialSnapshots,
   });
 
-  /** Start a turn, or queue one into the live run. Resolves false as soon as the send is
-   *  known not to have been taken (refused here or by the backend) so the composer can
-   *  restore the text; true once an accepted turn's run has been driven to its end. */
+  /** Start a turn, or queue into the live run. Resolves false once known refused, so the
+   *  composer restores the text; true once an accepted turn's run has ended. */
   async function send(
     text: string,
     attachmentIds: string[] = [],
     extras: {
-      /** Set by `continueTurn`: the stopped turn's branch node id, whose stop marker the
-       *  backend retires. */
+      /** The stopped turn's branch node id, whose stop marker the backend retires. */
       continuesMessageId?: string;
-      /** The slash command `text` started from; the backend resolves and expands it. */
+      /** The slash command `text` started from; the backend expands it. */
       command?: { name: string; argument: string } | null;
-      /** Workspace-relative paths named with `@`; references only, the model reads them. */
+      /** Workspace-relative paths named with `@`, sent as references only. */
       fileRefs?: string[];
     } = {},
   ): Promise<boolean> {
     const { continuesMessageId, command, fileRefs } = extras;
     if (!text.trim() && attachmentIds.length === 0) return false;
-    // The backend queues a send made during a turn; no optimistic row is drawn, the
-    // inbox shows it once the backend has it.
+    // A send during a turn is queued and shows in the inbox, with no optimistic row.
     const live = sending();
     if (live && activeConversationId === null) {
-      // The first turn's POST hasn't resolved, so there is no conversation to queue
-      // against. Hand the text back to the composer, which already cleared itself.
+      // No conversation to queue against yet; hand the text back to the cleared composer.
       steering.stash(text);
       return true;
     }
@@ -382,12 +344,9 @@ export function createChatStream(
       endpoint_id: override?.endpointId,
       model: override?.model,
       attachment_ids: attachmentIds,
-      // Only meaningful on the send that creates the conversation.
       ephemeral: wasNew && options.ephemeral ? true : undefined,
-      // Set once at creation; the backend re-reads it off the conversation after.
       project_id: wasNew ? options.projectId?.() : undefined,
       private: wasNew && options.private?.() ? true : undefined,
-      // Sent every time; the composer's control takes effect by being read here.
       permission_level: options.permission?.(),
       effort: options.effort?.(),
       agent,
@@ -395,8 +354,7 @@ export function createChatStream(
       // Never an expansion: the backend decides what a command means.
       command: command ?? undefined,
       file_refs: fileRefs?.length ? fileRefs : undefined,
-      // Injection rows ride only the live stream, so a view holding none (a fresh
-      // load) asks for the thread's standing blocks again.
+      // Injection rows ride only the live stream, so a view with none asks again.
       reshow_context:
         !wasNew &&
         !messages.some((m) => m.blocks?.some((b) => b.kind === "context"))
@@ -422,22 +380,19 @@ export function createChatStream(
       // The conversation was busy, so the backend queued this send.
       if (!live) hideTurn();
       await steering.refresh();
-      // Attach to a live run this client is not driving (another tab, or one started
-      // between the room's last read and the send).
+      // Attach to a live run this client is not driving.
       if (created.run_id && created.run_id !== foldState.activeRunId)
         void resume.reattachToLiveRun(created.conversation_id);
       return true;
     }
-    // The run `live` saw ended before the POST landed, so the backend started a fresh
-    // turn for this send.
+    // The live run ended before the POST landed, so this send got a fresh turn.
     if (live) {
       showTurn();
       setSending(true);
     }
-    // The list read fired when `sending` flipped predates the new thread's id; re-read
-    // so its row appears for the length of the first turn.
+    // The list read fired when `sending` flipped predates the new thread.
     if (wasNew && !options.ephemeral) refreshSessions();
-    // The backend has retired the stop marker; echo that now rather than at run end.
+    // Echo the retired stop marker now rather than at run end.
     if (continuesMessageId !== undefined)
       patchById(continuesMessageId, (m) => {
         m.blocked = false;
@@ -447,23 +402,15 @@ export function createChatStream(
     return true;
   }
 
-  /** Resume a stopped turn (timeout or cancel) by sending a fresh "Continue." turn.
-   *  `messageId` is the stopped turn's branch node id, whose stop marker the backend
-   *  retires on accept. */
+  /** Resume a stopped turn; `messageId` is its branch node id. */
   async function continueTurn(messageId?: string): Promise<void> {
     // No-op while a run is in flight, so "Continue." is not injected as steering.
     if (activeConversationId === null || sending()) return;
     await send(CONTINUE_PROMPT, [], { continuesMessageId: messageId });
   }
 
-  /** Fold earlier turns, then resume the turn the context window stopped. Offered only
-   *  on a context-overflow block, where a plain Continue would resend the same too-large
-   *  request; the chassis tries this pair itself, and this is the manual fallback.
-   *
-   *  Unconditional on purpose: `compactNow` reports its own failure, and the send
-   *  re-blocks if nothing was freed. The thread is checked after the fold because
-   *  `continueTurn` re-reads the bound id and would otherwise send into a thread the
-   *  operator moved to, with the old thread's `continuesMessageId`. */
+  /** Manual fallback for a context-overflow block. The thread is rechecked after the fold, or
+   *  `continueTurn` could send into a thread the operator moved to. */
   async function compactAndContinue(messageId?: string): Promise<void> {
     const conversationId = activeConversationId;
     if (conversationId === null) return;
@@ -472,11 +419,8 @@ export function createChatStream(
     await continueTurn(messageId);
   }
 
-  /** Queued messages go out on a turn the backend starts, which this client never
-   *  submitted and so has no stream for. The settle read answers once that turn has
-   *  started, naming its run: reseat and attach to it. With no run, reseat only when
-   *  something was due (that turn may already have run to its end) and the operator's
-   *  Stop is not what kept it from starting. */
+  /** Attach to the turn the backend starts for queued messages. With no run, reseat only if
+   *  something was due (it may have finished) and Stop isn't holding it. */
   async function followQueued(due: boolean): Promise<void> {
     if (sending()) return;
     const read = await steering.settle();
@@ -488,16 +432,14 @@ export function createChatStream(
     options.onTurnComplete?.();
   }
 
-  /** Take in a turn that ran on this thread without this client hearing of it: seat what
-   *  it left, and attach to it if it is still going. */
+  /** Seat a turn this client never heard of, attaching if it is still running. */
   async function catchUp(): Promise<void> {
     if (untrack(sending)) return;
     await resume.reconcileStaleDecision();
     options.onTurnComplete?.();
   }
 
-  /** Tell the backend to stop the run (it survives a dropped SSE), then abort the local
-   *  stream and clear streaming state. Safe with no active run. */
+  /** Cancels server-side first, since a run survives a dropped SSE. */
   async function cancel(): Promise<void> {
     const runId = foldState.activeRunId;
     if (runId) {
@@ -546,13 +488,8 @@ export function createChatStream(
     onTurnComplete: () => options.onTurnComplete?.(),
   });
 
-  // Cold-read reattach: a thread loaded mid-stream replays its in-flight run onto a
-  // seeded assistant turn. `activeRun` is undefined while history loads, so it never
-  // fires on an empty seed. It also picks up runs started out of sight (another tab, a
-  // scheduled task). A run with a settled turn here was driven to its end by this
-  // stream, and replaying its buffer would double every delta.
-  // The check and the reattach run after the flush: they read the transcript the
-  // binding may have just seeded, and the drive writes it, neither allowed in here.
+  // Cold-read reattach. A run with a settled turn here is skipped, as replaying it would
+  // double every delta. Deferred past the flush: reading and writing the seed is barred here.
   createEffect(
     () => options.activeRun?.(),
     (ar) => {
@@ -573,19 +510,14 @@ export function createChatStream(
     /** The thread being written into: the new id from the moment `POST /chat` answers,
      *  before `key()` catches up. Anything naming the thread on screen must read this. */
     conversationId: boundConversationId,
-    /** The conversation's workspace snapshots (git-style history), newest last. */
+    /** Newest last. */
     snapshots,
     toggleSnapshotKeeper: branching.toggleSnapshotKeeper,
     sending,
-    /** Whether the turn in flight was picked up rather than sent from this room. */
     resumed,
     errored,
-    /** True while the live run's transport is detached (reconnect budget
-     *  exhausted) — the run may still be alive server-side, awaiting a
-     *  manual/automatic re-attach rather than being over. */
+    /** Reconnects ran out; the run may still be alive and awaiting re-attach. */
     detached: drive.detached,
-    /** True while the run is parked on a decision or question. The main room mirrors it
-     *  to the global `awaitingKind` echo (nav rail, favicon tint). */
     awaitingKind: approvals.awaitingKind,
     /** What the live turn is parked on, or null; rendered by the dock. */
     park: approvals.park,
@@ -593,34 +525,25 @@ export function createChatStream(
     reattaching: drive.reattaching,
     usage,
     stats,
-    /** The agent's running checklist for this thread. */
     tasks,
-    /** The written plan the operator approves, distinct from the task list. */
     plan,
-    /** Run start and current step, or null between runs. */
     runClock,
-    /** Where the run waits for its model endpoint, or null when it is not waiting. */
     runQueue,
     /** The run currently streaming into this store, or null. Not reactive. */
     activeRunId: () => foldState.activeRunId,
     /** The same run, read reactively off the transcript (see `liveRunIdOf`). */
     liveRunId: () => liveRunIdOf(messages, foldState.activeRunId),
-    /** Highest event seq folded so far — the resume point for a reattach. */
+    /** The resume point for a reattach. */
     lastSeq: () => foldState.maxFoldedSeq,
     send,
-    /** Resume a turn a bound stopped by sending a fresh "Continue." turn. */
     continueTurn,
-    /** Fold the thread, then resume the turn the context window stopped. */
     compactAndContinue,
     cancel,
-    /** What is queued behind the running turn, and whether Stop is holding it. */
     inbox: steering.inbox,
-    /** Withdraw an operator message that has not yet reached the model. */
     withdrawQueued: (id: string) => steering.withdraw(id),
-    /** Rewrite an operator message that has not yet reached the model. */
     editQueued: (id: string, text: string) => steering.edit(id, text),
     holdQueued: (id: string, held: boolean) => steering.hold(id, held),
-    /** Release a Stop's hold so the waiting messages are delivered. */
+    /** Releases a Stop's hold. */
     resumeInbox: steering.resume,
     /** Text handed back to the composer; the screen prefills it, then clears it. */
     undeliveredDraft: steering.undeliveredDraft,
@@ -639,8 +562,7 @@ export function createChatStream(
     switchVersion: branching.switchVersion,
     rewind: branching.rewind,
     compactNow: branching.compactNow,
-    /** True while a hand-started fold runs on the shown thread. Composed here because it
-     *  needs the reactive bound id; the branching ops read the plain `let`. */
+    /** Composed here because it needs the reactive bound id. */
     compacting: (): boolean => {
       const id = boundConversationId();
       return id !== null && branching.isCompacting(id);

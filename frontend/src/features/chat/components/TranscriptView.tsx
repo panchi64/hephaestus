@@ -28,39 +28,27 @@ export interface TranscriptViewProps {
   actions: ConversationActions;
   scroll: TranscriptFollow;
   conversationId: () => string | null;
-  /** Whether the open thread's history is loading or failed — an empty transcript means
-   *  "nothing said yet" only when it is neither. */
   history: () => HistoryStatus;
-  /** Ask for the history again, from the error state's retry. */
   onRetryHistory: () => void;
-  /** The reading measure, shared with the composer dock so the two agree. */
+  /** Shared with the composer dock so the two agree. */
   measure: string;
-  /** Height of what the room lays over the top of this scroll region (the title
-   *  block), in px — the first turn starts beneath it and its fade. */
+  /** Px height of the title block laid over the top of this scroll region. */
   insetTop: () => number;
-  /** What a thread with nothing said yet shows, in place of the generic empty state. */
   empty?: JSX.Element;
 }
 
-/**
- * The scrolling conversation. Per-turn controls and the queued inbox rows are wired here:
- * to the stream for anything about a run, to the thread actions for anything about the
- * conversation.
- */
-/** Turns at the tail that play their arrival when a thread opens: a thread opens at its
- *  end, so the turns above are off screen and animating them only costs frames. */
+/** Only tail turns animate on open: the rest are off screen and would cost frames. */
 const ARRIVING_TAIL = 8;
 
 export function TranscriptView(props: TranscriptViewProps): JSX.Element {
   const screenshots = createMemo(() => screenshotIndex(props.stream.messages));
 
-  // A minute is fine enough for "today" to roll over on a thread left open overnight.
+  // Ticks so "today" rolls over on a thread left open overnight.
   const now = useNow(60_000);
   const breaks = createMemo(() => dayBreaks(props.stream.messages, now()));
 
-  // Turns before the newest compaction turn are dimmed (still shown, no longer replayed).
-  // A fold still in flight is skipped: the live turn sits at the tail, so counting it
-  // would dim the whole thread, including turns the fold keeps verbatim.
+  // Turns before the newest fold are dimmed. An in-flight fold is skipped: it sits at the
+  // tail and would dim turns it keeps verbatim.
   const foldedThrough = createMemo(() => {
     let last = -1;
     props.stream.messages.forEach((m, i) => {
@@ -69,9 +57,8 @@ export function TranscriptView(props: TranscriptViewProps): JSX.Element {
     return last;
   });
 
-  // Scrolls to a fold that just settled; it is seated at the fold boundary, off screen on
-  // a long thread (see `foldAnchor.ts`). Goes through the follow, since a pinned follow
-  // would return to the bottom on the next growth. The flash marks which turn was the point.
+  // Scrolls to a settled fold (see `foldAnchor.ts`) through the follow, or a pinned follow
+  // would jump back to the bottom.
   createEffect(pendingFoldAnchor, (id) => {
     if (id === null) return;
     consumeFoldAnchor();
@@ -94,16 +81,8 @@ export function TranscriptView(props: TranscriptViewProps): JSX.Element {
           ref={props.scroll.ref}
           tabindex={-1}
           onScroll={() => props.scroll.onScroll()}
-          /* Both ends dissolve through a mask rather than an overlay, so the text fades
-           over the ambient field without blurring or tinting it. The vertical insets are
-           exactly the mask's: the title block's measured height plus one fade band at the
-           top, one band at the bottom. A larger pad would leave bare page above the
-           composer. Scroll padding matches the top so a scrolled-to turn lands below the
-           title. The mask makes this a backdrop root: glass inside frosts only the
-           transcript.
-
-           Native scroll anchoring is off: `transcriptScroll.ts` keeps its own anchor and
-           two would double the correction. */
+          /* The vertical padding must match the mask's insets. The mask makes this a backdrop
+             root. Native anchoring is off: `transcriptScroll.ts` keeps its own. */
           class="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-4 outline-none transition-colors [overflow-anchor:none]"
           style={{
             "padding-top": `calc(${props.insetTop()}px + var(--scroll-fade-band))`,
@@ -112,8 +91,7 @@ export function TranscriptView(props: TranscriptViewProps): JSX.Element {
             "mask-image": `linear-gradient(to bottom, transparent ${props.insetTop()}px, black calc(${props.insetTop()}px + var(--scroll-fade-band)), black calc(100% - var(--scroll-fade-band)), transparent)`,
           }}
         >
-          {/* The measure goes on the content so the scrollbar stays at the pane edge. The
-            room a send reserves sits on this wrapper, not on the observed content. */}
+          {/* A send's reserved room goes on this wrapper, not on the observed content. */}
           <div
             class={props.measure}
             style={{
@@ -124,8 +102,7 @@ export function TranscriptView(props: TranscriptViewProps): JSX.Element {
             }}
           >
             <div ref={props.scroll.contentRef}>
-              {/* Scopes a throw in the message tree to this region so the composer and
-              typed text survive. Switching threads resets it. */}
+              {/* Keeps the composer and typed text alive if the message tree throws. */}
               <ErrorBoundary
                 message="This conversation failed to render"
                 resetKey={props.conversationId}
@@ -165,9 +142,7 @@ export function TranscriptView(props: TranscriptViewProps): JSX.Element {
                         {/* A sibling of the turn, never a wrapper around it: the scroll
                           code reads turns as direct children of the content node. */}
                         <Show when={breaks().has(message.id)}>
-                          {/* The plate pads itself 12px; the wrapper brings it to the
-                              turns' 16px text edge and clears the control row that
-                              hangs 12px under the answer above. */}
+                          {/* Aligns to the turns' text edge and clears the control row above. */}
                           <div class="px-1 pt-3">
                             <ListGroupHeader
                               variant="plate"

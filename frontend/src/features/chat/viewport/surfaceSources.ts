@@ -1,10 +1,6 @@
 /**
- * What each view of the side panel has: whether it is offered at all, whether it may open
- * a shut panel by itself, and whether it is waiting on the operator.
- *
- * A source reads accessors the room already holds and never fetches: availability is
- * evaluated for views nobody has opened, so a source that polled would make a shut panel
- * cost network.
+ * Per-view availability, self-opening and waiting state. A source never fetches: it is
+ * evaluated for unopened views, so polling would make a shut panel cost network.
  */
 
 import type { TaskItem } from "~/lib/stream/events";
@@ -16,15 +12,12 @@ import { SURFACE_IDS, type SurfaceId } from "./surfaces";
 import type { ViewItem } from "./viewItems";
 
 export interface SurfaceSource {
-  /** Whether the view has content. One that does not has no tab. */
+  /** A view without content has no tab. */
   available: () => boolean;
-  /** Whether it may put itself on screen right now. */
   opensItself: () => boolean;
-  /** What makes this arrival distinct from the last. Each key is claimed once per
-   *  conversation, so a view can't reopen itself after a manual close, while a new
-   *  arrival earns a fresh claim. A constant key means once per thread. */
+  /** Claimed once per conversation, so only a new key can reopen a closed view. */
   claimKey: () => string;
-  /** Whether something in it can't go on without the operator. */
+  /** Something in it can't go on without the operator. */
   needsOperator: () => boolean;
 }
 
@@ -45,7 +38,7 @@ export interface SurfaceDeps {
 
 const never = (): boolean => false;
 
-/** A view that is there when the operator wants it and never interrupts. */
+/** A view that never opens itself. */
 const quiet = (
   available: () => boolean,
   needsOperator: () => boolean = never,
@@ -67,7 +60,7 @@ export function createSurfaceSources(
         deps.tasks().length > 0 ||
         deps.subagents().some((s) => s.tasks.length > 0),
     ),
-    // Keyed by revision, so a plan resubmitted after feedback is a new arrival.
+    // Keyed by revision: a resubmitted plan is a new arrival.
     plan: {
       available: () => deps.plan() !== null,
       opensItself: planPending,
@@ -100,8 +93,7 @@ export function createSurfaceSources(
   };
 }
 
-/** The views that may open themselves right now, most pressing first: tab order is by how
- *  much each can be waiting on the operator. `claim` answers true once per key. */
+/** Views that may open now, in tab order (most pressing first). `claim` is true once per key. */
 export function arrivalClaims(
   sources: Record<SurfaceId, SurfaceSource>,
   claim: (key: string) => boolean,

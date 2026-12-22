@@ -1,11 +1,6 @@
 /**
- * The side panel beside the conversation, as one thing: which view is selected, what is
- * pinned below it, how wide it is, what arrived unseen, and where focus goes when it
- * closes. The rules about the arrangement are in `viewport/panel.ts`; this binds them to
- * the open thread's data and its persisted state.
- *
- * The width is shared by every thread. Everything else is per conversation, so closing the
- * panel on one thread isn't undone by another's.
+ * Binds the side panel's rules (`viewport/panel.ts`) to the open thread's data and
+ * persisted state. The width is shared by every thread; all other state is per conversation.
  */
 
 import {
@@ -57,10 +52,8 @@ import {
   observeAvailableWidth,
 } from "./viewport/viewportWidth";
 
-/** What the panel needs from the room's stream. */
 export interface ViewportSource {
   messages: ChatMessage[];
-  /** Whether a run is streaming into the thread. */
   sending: Accessor<boolean>;
   snapshots: Accessor<ViewSnapshotRef[]>;
   tasks: Accessor<TaskItem[]>;
@@ -79,7 +72,6 @@ export interface ViewportSource {
   speaker: Accessor<string>;
 }
 
-/** The thread's data, for the views that draw it. */
 interface ViewportData extends Pick<
   ViewportSource,
   | "sending"
@@ -95,20 +87,16 @@ interface ViewportData extends Pick<
 > {
   conversationId: () => string | null;
   items: Accessor<ViewItem[]>;
-  /** Every command the thread has run, read off the transcript. */
   commands: Accessor<HostCommand[]>;
-  /** Every source the thread has read, read off the transcript. */
   sources: Accessor<SourceInventory>;
 }
 
-/** The View's own controls. */
 interface ViewControls {
   viewState: () => ViewSurfaceState;
   /** View items minted since the operator last saw the View. */
   unseenCount: () => number;
   /** Pin a version; picking the newest goes back to following it. */
   selectView: (key: string) => void;
-  /** Open the View on a version. */
   openViewTo: (key: string) => void;
   requestTab: (tab: "preview" | "code") => void;
   pinPrev: () => void;
@@ -122,14 +110,13 @@ export interface ChatViewport extends ViewportData, ViewControls {
   /** The views that have something to show, in tab order. */
   tabs: Accessor<SurfaceId[]>;
   available: (id: SurfaceId) => boolean;
-  /** What is on screen, or null when the panel is shut. */
+  /** Null when the panel is shut. */
   visible: Accessor<VisiblePanel | null>;
   isOpen: (id: SurfaceId) => boolean;
-  /** Whether a view is waiting on the operator. */
   needsOperator: (id: SurfaceId) => boolean;
   /** Whether a view got something new while another was on screen. */
   arrived: (id: SurfaceId) => boolean;
-  /** Put a view on screen, opening the panel if it is shut. */
+  /** Opens the panel if it is shut. */
   showSurface: (id: SurfaceId) => void;
   /** The same, but closes the panel when that view is already on screen. */
   toggleSurface: (id: SurfaceId) => void;
@@ -139,15 +126,13 @@ export interface ChatViewport extends ViewportData, ViewControls {
   /** The view the operator is working in; view-scoped key bindings gate on it. */
   focusedSurface: Accessor<SurfaceId | null>;
   setFocusedSurface: (id: SurfaceId) => void;
-  /** The sub-agent whose view the Agents tab shows, by id; null for the roster. */
+  /** Null shows the roster. */
   selectedAgent: Accessor<string | null>;
   selectAgent: (id: string | null) => void;
-  /** Put a sub-agent's view on screen. */
   openAgent: (id: string) => void;
   toggle: () => void;
   close: () => void;
   shown: () => boolean;
-  /** Beside the conversation. */
   asideOpen: () => boolean;
   /** Covering the screen: below `lg`, or in full screen at any width. */
   sheetOpen: () => boolean;
@@ -157,14 +142,13 @@ export interface ChatViewport extends ViewportData, ViewControls {
   liveWidth: () => number;
   onResize: (dx: number) => void;
   onResizeEnd: () => void;
-  /** Whether focus is inside the panel, the gate on its key bindings. */
+  /** Gates the panel's key bindings. */
   hasFocus: () => boolean;
   focusPanel: () => void;
   focusTrigger: () => void;
   panelRef: (el: HTMLDivElement) => void;
   /** The row the conversation and the panel share their width in. */
   rowRef: (el: HTMLDivElement) => void;
-  /** The header button that opens the panel. */
   triggerRef: (el: HTMLButtonElement) => void;
 }
 
@@ -221,8 +205,6 @@ export function useChatViewport(
     return focused !== null && isOpen(focused) ? focused : now.tab;
   };
 
-  // ── Arrivals ───────────────────────────────────────────────────────────────
-
   /** Views that opened themselves into a panel already showing another, by thread. */
   const [marks, setMarks] = createSignal<ReadonlySet<string>>(new Set());
   const markKey = (id: SurfaceId): string => `${currentId()}:${id}`;
@@ -261,8 +243,6 @@ export function useChatViewport(
     },
   );
 
-  // ── The View ───────────────────────────────────────────────────────────────
-
   const viewState = (): ViewSurfaceState =>
     state().surfaces.view ?? DEFAULT_VIEW_SURFACE;
   const patchView = (next: Partial<ViewSurfaceState>): void =>
@@ -299,11 +279,7 @@ export function useChatViewport(
     },
   );
 
-  // ── Sub-agents ─────────────────────────────────────────────────────────────
-
   const [selectedAgent, selectAgent] = createSignal<string | null>(null);
-
-  // ── Presentation and focus ─────────────────────────────────────────────────
 
   const resize = createPanelResize();
   let rowEl: HTMLDivElement | undefined;
@@ -333,9 +309,8 @@ export function useChatViewport(
   const hasFocus = (): boolean =>
     panelEl()?.contains(document.activeElement) ?? false;
 
-  /** Flipping re-attaches the panel to the layout tree, and a browser drops focus when
-   *  that happens to the focused element's ancestor. The loss lands after this call on
-   *  the way in and a frame later on the way out, so it is put back twice. */
+  /** Flipping re-attaches the panel, which drops focus: immediately on the way in and a
+   *  frame later on the way out, so restore it twice. */
   const toggleFullscreen = (): void => {
     const held = hasFocus() ? (document.activeElement as HTMLElement) : null;
     patch({ fullscreen: !state().fullscreen });

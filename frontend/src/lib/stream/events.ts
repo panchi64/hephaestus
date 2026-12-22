@@ -11,7 +11,6 @@ interface Base {
   ts: string;
 }
 
-// --- Run lifecycle ---------------------------------------------------------
 /** The run is waiting for its model endpoint to have room; re-sent whenever its place
  *  in line moves. `position` counts from 1. `run.started` ends the wait. */
 export interface RunQueued extends Base {
@@ -25,25 +24,20 @@ export interface RunStarted extends Base {
   kind: string;
   protocol_version: number;
 }
-/** What the occupied part of the window is holding, three ways. The backend scales them
- *  to sum to `ContextWindow.used`. Every figure is an estimate: no provider reports a
- *  breakdown, so the split is measured backend-side and scaled to the provider's total.
- *  Render them with a `~`. */
+/** The occupied window, split three ways and scaled to sum to `ContextWindow.used`.
+ *  No provider reports a breakdown, so these are estimates; render them with a `~`. */
 export interface ContextComposition {
   /** The standing brief: instructions + system prompt. */
   system: number;
   /** Every tool name, description and JSON schema handed to the model. */
   tools: number;
-  /** The conversation itself. */
   messages: number;
-  /** The same tokens itemised. Each segment belongs to one group and a group's segments
-   *  sum to its total above. Empty when the backend measured the totals but not the
-   *  detail. */
+  /** The totals itemised; a group's segments sum to its total. Empty when only the totals
+   *  were measured. */
   segments: ContextSegment[];
 }
 
-/** One line item inside a group. The backend emits no zero rows and no fixed roster, so
- *  render whatever arrives and never expect a particular id. */
+/** The backend emits no zero rows and no fixed roster; never expect a particular id. */
 export interface ContextSegment {
   /** A backend slug: a tool category, an instruction provider, or a message class. The
    *  wording is the client's. */
@@ -55,42 +49,31 @@ export interface ContextSegment {
   count: number | null;
 }
 
-/** How full a model's context window is after a turn. The backend owns the derivation
- *  (used tokens, fraction, severity); clients only render it. Null on a metrics frame
- *  when unmeasurable (no window or no token usage). */
+/** Derived by the backend and only rendered here. Null on a metrics frame when unmeasurable
+ *  (no window or no token usage). */
 export interface ContextWindow {
-  /** Tokens occupying the window (prompt + generation). */
+  /** Prompt + generation tokens. */
   used: number;
-  /** The model's context window. */
   window: number;
-  /** How full the window is, 0–1. */
+  /** 0–1. */
   fraction: number;
-  /** Window severity per the backend's thresholds. */
   level: "nominal" | "warn" | "alert";
-  /** What `used` is made of. Null when unmeasurable (all turns predate the measurement,
-   *  or no turn has run since the process started). Never zeroed: a split claiming no
-   *  tools and no brief would be false. */
+  /** Null when unmeasured (no turn measured since the process started), never zeroed. */
   parts: ContextComposition | null;
-  /** Where compaction will fold this thread, and whether it is armed. Per-thread: the
-   *  operator's threshold with the conversation's own override applied, so a client must
-   *  not substitute the settings page's value. Null means no policy was reported, not
-   *  that folding is off (that is `active: false`, so the mark dims instead of vanishing).
-   *  Separate from `level`: an alert is a notification, a fold acts on the thread. */
+  /** This thread's fold point, override applied; never substitute the settings value.
+   *  Null means no policy reported; folding switched off is `active: false`. */
   fold?: FoldPoint | null;
 }
 
-/** See `ContextWindow.fold`. Mirrors `FoldPoint` in `backend/runs/events/`. */
+/** Mirrors `FoldPoint` in `backend/runs/events/`. */
 export interface FoldPoint {
   /** The share of the window at which the fold fires, 0–1. */
   fraction: number;
-  /** Whether folding is switched on for this thread. */
   active: boolean;
 }
 
-/** What the thread's most recent model request cost, on its own; everything else on
- *  `RunMetrics` is cumulative. Answers which endpoint served it (a fallback chain's
- *  second model vanishes into a sum) and how much of its prompt was cached. Null fields
- *  mean the provider reported nothing, never zero. */
+/** The latest model request alone; the rest of `RunMetrics` is cumulative.
+ *  A null field means the provider reported nothing, never zero. */
 export interface LastRequestUsage {
   /** The model that actually answered, prefixed by its provider when one is reported
    *  (`openai:qwen3-32b`). Not necessarily the model the thread is bound to. */
@@ -101,15 +84,13 @@ export interface LastRequestUsage {
   cache_write_tokens: number | null;
   /** Null when the model has no published price. */
   cost_usd: number | null;
-  /** Anthropic's cache diagnostics: where this prompt first diverged from the previous
-   *  request's, and roughly how many tokens that cost the cache. */
+  /** Anthropic cache diagnostics: where the prompt diverged from the previous request's. */
   cache_miss_reason: string | null;
   cache_missed_tokens: number | null;
 }
 
-/** What the thread has cost so far, cumulative over the conversation rather than the
- *  run. Every derived figure is computed server-side. Null means unmeasured and is never
- *  interchangeable with 0 (see `RunMetrics` in `backend/runs/events/`). */
+/** Cumulative over the conversation, not the run, and derived server-side.
+ *  Null means unmeasured, never 0 (see `RunMetrics` in `backend/runs/events/`). */
 export interface RunMetrics extends Base {
   type: "run.metrics";
   steps: number;
@@ -124,8 +105,7 @@ export interface RunMetrics extends Base {
   /** Dollars over the priced responses, and what caching saved; null when unpriced. */
   cost_usd: number | null;
   saved_usd: number | null;
-  /** Wall-clock measured by the backend around its own streaming. `llm_ms` is the full
-   *  round-trip, connect and queue included. */
+  /** Backend wall-clock; `llm_ms` includes connect and queue time. */
   llm_ms: number | null;
   tool_ms: number | null;
   ttft_ms_total: number | null;
@@ -137,10 +117,9 @@ export interface RunMetrics extends Base {
   output_tokens_per_second: number | null;
   /** Mirrors the backend; the gauge renders the derived `context` field instead. */
   context_window: number | null;
-  /** The footprint after this turn (last response's prompt + generation). Mirrors the
-   *  backend; the gauge renders `context`. */
+  /** Last response's prompt + generation; the gauge renders `context` instead. */
   context_used: number | null;
-  /** Context-window fullness after this turn, or null when unmeasurable. */
+  /** Null when unmeasurable. */
   context: ContextWindow | null;
   /** Null on a thread that has never produced a response. */
   last_request?: LastRequestUsage | null;
@@ -167,7 +146,6 @@ export interface RunError extends Base {
   kind: string | null;
 }
 
-// --- Step boundaries -------------------------------------------------------
 export interface StepStarted extends Base {
   type: "step.started";
   index: number;
@@ -178,7 +156,6 @@ export interface StepCompleted extends Base {
   index: number;
 }
 
-// --- Content (reasoning / answer split) ------------------------------------
 export interface ThinkingDelta extends Base {
   type: "thinking.delta";
   text: string;
@@ -195,7 +172,6 @@ export interface AnswerRetracted extends Base {
   thinking_chars: number;
 }
 
-// --- Tools -----------------------------------------------------------------
 /** On a call made from inside a `run_code` script: that call's `tool_call_id`. Absent or
  *  null for a call the model made directly. */
 interface Nestable {
@@ -217,9 +193,8 @@ export interface ToolPreparing extends Base {
   /** The id the call was announced under before the stream changed it. */
   replaces?: string | null;
 }
-/** One typed slice of a wrapped payload. `untrusted` was fenced for the model and
- *  `source` is the fence's attribute; `context_file` is a project instruction file at
- *  `path`. The cold DTOs carry the same shape. */
+/** `source` is the untrusted fence's attribute, `path` a context file's location.
+ *  The cold DTOs carry the same shape. */
 export interface ContentPartWire {
   kind: "text" | "untrusted" | "context_file";
   text: string;
@@ -234,8 +209,7 @@ export interface ToolCompleted extends Base, Nestable {
   /** The result split into typed parts; `result` stays the raw payload. */
   result_parts?: ContentPartWire[] | null;
   diff?: string | null;
-  /** Images the call handed back for the model to look at — a screenshot. Base64,
-   *  media type alongside; the renderer adds the data-URI scheme. */
+  /** Base64 without the data-URI scheme. */
   images?: ToolImage[];
   /** The handle of the sub-agent a delegation call was about. */
   agent?: string | null;
@@ -258,12 +232,10 @@ export interface ToolFailed extends Base, Nestable {
   revised?: boolean;
 }
 
-// --- Traces ----------------------------------------------------------------
 export type SpanKind = "run" | "model" | "tool";
 
-/** One finished agent run, model request or tool call, with its timing, tokens and
- *  cost; never its content. Also the row shape of `GET /runs/{id}/trace`. Null token
- *  and cost fields mean unreported or unpriced, never zero. */
+/** One finished run, model request or tool call, never its content; also the row shape of
+ *  `GET /runs/{id}/trace`. Null tokens and cost mean unreported or unpriced, never zero. */
 export interface SpanFields {
   span_id: string;
   trace_id: string;
@@ -286,13 +258,11 @@ export interface SpanCompleted extends Base, SpanFields {
   type: "span.completed";
 }
 
-// --- Browser ---------------------------------------------------------------
 /** A tool attached a browser to the conversation; not sent when a call reuses one. */
 export interface BrowserOpened extends Base {
   type: "browser.opened";
 }
 
-// --- Plugin windows --------------------------------------------------------
 /** The agent asked for a plugin's window to open over the app. */
 export interface PluginWindowOpened extends Base {
   type: "plugin.window_open";
@@ -308,9 +278,7 @@ export interface PluginWindowOpened extends Base {
   resizable: boolean;
 }
 
-// --- View (the conversation's one versioned output surface) ----------------
-// The View's live head — a running server reverse-proxied at `url`. `url` already
-// carries the entry path when one was given, so it renders the page, not a listing.
+// The View's live head, proxied at `url`, which already carries any entry path.
 export interface ViewLive extends Base {
   type: "view.live";
   conversation_id: string;
@@ -323,10 +291,8 @@ export interface ViewLiveStopped extends Base {
   type: "view.live.stopped";
   conversation_id: string;
 }
-// A new View version, minted by a `show`; its code is browsed via
-// `/views/snapshots/{id}/…`. `preview_artifact_id` + `preview_kind` point at the captured
-// bytes of a `show(file=…)` (`/views/{preview_artifact_id}/content`), or are both null
-// for a live/auto preview.
+// A `show` mints a version. `preview_artifact_id` + `preview_kind` point at the captured
+// bytes of `show(file=…)`, or are both null for a live/auto preview.
 export type ViewPreviewKind = "html" | "image" | "text" | "markdown" | "other";
 export interface ViewSnapshot extends Base {
   type: "view.snapshot";
@@ -340,42 +306,31 @@ export interface ViewSnapshot extends Base {
   preview_artifact_id: string | null;
 }
 
-// --- Conversation ----------------------------------------------------------
 export interface ConversationTitled extends Base {
   type: "conversation.titled";
   conversation_id: string;
   title: string;
 }
 
-/** Why a fold happened. `threshold`: the projected footprint reached the operator's
- *  percentage before the turn. `overflow`: the provider refused the request as too large,
- *  so the chassis folded and retried in the same turn. `manual`: COMPACT NOW. Mirrors
- *  backend/runs/events/. */
+/** `threshold`: the footprint reached the operator's percentage. `overflow`: the provider
+ *  refused the request, so the turn folded and retried. Mirrors backend/runs/events/. */
 export type CompactionReason = "threshold" | "overflow" | "manual";
 
-/** One section of a compaction summary, parsed by the backend, not here: the section
- *  roster is a security boundary (a heading copied out of a fetched page must not open a
- *  section and carry what follows out of the untrusted fence), so the one parser lives in
- *  `backend/core/compaction_sections.py` and is not mirrored. Mirrors `SummarySection`
- *  there.
- *
- *  `key` is the heading verbatim, or empty for the single section a checkpoint that
- *  parses into nothing degrades to; render that one without a heading. `body` never
- *  carries a fence marker or the model-facing preamble. */
+/** Mirrors `SummarySection` in `backend/core/compaction_sections.py`. Never parse sections here:
+ *  the roster is a security boundary against headings copied from untrusted text.
+ *  `key` is the heading verbatim, or empty when nothing parsed; render that without a heading. */
 export interface SummarySection {
   key: string;
   body: string;
-  /** Repeats what a tool, file or web page returned, so it is shown attributed. Set by
-   *  section identity, not by finding a fence: checkpoints written before fencing still
-   *  quote pages. */
+  /** Shown attributed. Set by section identity, not by finding a fence: some stored
+   *  checkpoints quote pages unfenced. */
   untrusted: boolean;
   /** `"machine"` is Anchors (exact paths, ids and numbers); everything else is prose. */
   voice: "prose" | "machine";
 }
 
-/** A fold is starting. Emitted before the summarizer call, which can take tens of seconds,
- *  so the turn does not stall silently. `messages` and `tokens_estimate` are what is about
- *  to be folded; the settled figures ride on `conversation.compacted`. */
+/** Emitted before the slow summarizer call. The figures are what is about to be folded;
+ *  settled ones ride on `conversation.compacted`. */
 export interface CompactionStarted extends Base {
   type: "compaction.started";
   conversation_id: string;
@@ -384,11 +339,8 @@ export interface CompactionStarted extends Base {
   tokens_estimate: number;
 }
 
-/** A piece of the summary as the summarizer writes it, between `compaction.started` and
- *  `conversation.compacted`. This is the model's working, not the checkpoint: the text is
- *  raw (a leaked `<think>` block is not stripped, anchors are not merged, the tool-facts
- *  section is not fenced). Render it live and replace it wholesale when
- *  `conversation.compacted` lands; never store one. */
+/** Raw summarizer output, not the checkpoint (unstripped `<think>`, unfenced tool facts).
+ *  Replace it wholesale when `conversation.compacted` lands; never store one. */
 export interface CompactionDelta extends Base {
   type: "compaction.delta";
   conversation_id: string;
@@ -397,60 +349,41 @@ export interface CompactionDelta extends Base {
   restart?: boolean;
 }
 
-/** A fold that started and did not land (the summarizer failed or wrote nothing usable);
- *  the thread is unchanged. It closes the pair `compaction.started` opened, so the live
- *  fold turn that event seated must be removed. `reason` repeats the opening frame's. */
+/** The fold did not land and the thread is unchanged, so remove the live fold turn that
+ *  `compaction.started` seated. */
 export interface CompactionFailed extends Base {
   type: "compaction.failed";
   reason: CompactionReason;
   message: string;
 }
 
-/** Earlier turns were folded into a summary before this turn ran. The transcript keeps
- *  every turn; this marks where the model's replayed view narrows to `summary` plus the
- *  turns after it. Emitted mid-run before the answer streams, and persisted as its own
- *  message so a reload renders the same divider. */
+/** Marks where the model's replayed view narrows to `summary` plus later turns; the
+ *  transcript keeps every turn. Persisted as its own message so a reload matches. */
 export interface ConversationCompacted extends Base {
   type: "conversation.compacted";
   conversation_id: string;
-  /** The checkpoint message the summary is stored on; the divider's key, and what a cold
-   *  read returns. */
+  /** The checkpoint message; the divider's key, matching a cold read. */
   message_id: string;
   summary: string;
-  /** How many messages the summary stands in for: `ModelMessage`s, not exchanges (a plain
-   *  exchange is two), so never render it as a turn count. */
+  /** Counts `ModelMessage`s, not exchanges, so never render it as a turn count. */
   messages_compacted: number;
-  /** Coarse char-based estimates of what the fold replaced (over the folded messages) and
-   *  what replaced it (over the stored summary alone, not the next turn's footprint).
-   *  Always sent, 0 when nothing to report. */
+  /** Char-based estimates of the folded messages and of the summary alone (not the next
+   *  turn's footprint); 0 when nothing to report. */
   tokens_before?: number | null;
   tokens_after?: number | null;
-  /** The rendered turn the divider follows. The backend resolves the position because a
-   *  tree node is not a rendered message. Null appends. */
+  /** The rendered turn the divider follows (a tree node is not one). Null appends. */
   after_message_id: string | null;
-  /** What triggered the fold; pairs with the opening `compaction.started`. Optional for
-   *  older backends, which only meant the ordinary case. */
+  /** Absent from older backends, which only meant `threshold`. */
   reason?: CompactionReason;
-  /** `summary` split into divider sections, by the same function the cold read uses so
-   *  live and reload agree. The divider falls back to `summary` when absent. */
+  /** Split by the same function as the cold read. The divider falls back to `summary`. */
   sections?: SummarySection[];
-  /** What the fold re-read after the briefing: home paths, and `plan` when the plan came
-   *  back. Optional for older backends. */
+  /** Re-read after the briefing: home paths, plus `plan`. Absent from older backends. */
   restored?: string[];
 }
 
-// --- Context ---------------------------------------------------------------
-/** Something the chassis put in front of the model that nobody in the conversation wrote
- *  (a project's instruction files, the skill catalog, the plan reminder, the date). The
- *  gauge says what it costs; this says what it said. Emitted as the turn is assembled, and
- *  must never render as a tool call: the chassis is reaching in, not the model out.
- *
- *  `contributor` is the `ContextSegment.id` slug for the standing brief's rows.
- *  `placement`: `instructions` at the head (re-sent every turn; churn invalidates the
- *  prompt-prefix cache), `prompt` at the tail of the turn's message (volatile content
- *  kept out of that prefix), or `summary` on a compaction checkpoint after the briefing.
- *  `tokens` is a coarse estimate over the whole block; `text` is capped for the wire,
- *  flagged by `truncated`. */
+/** Context the chassis added that nobody wrote; never render it as a tool call.
+ *  `contributor` matches `ContextSegment.id`. `placement`: `instructions` is the cached head,
+ *  `prompt` the volatile tail, `summary` a compaction checkpoint. `text` is capped for the wire. */
 export interface ContextInjected extends Base {
   type: "context.injected";
   contributor: string;
@@ -460,19 +393,9 @@ export interface ContextInjected extends Base {
   truncated: boolean;
 }
 
-// --- Notices ---------------------------------------------------------------
-/** A source the turn met, and how far it got with it.
- *
- *  `key` identifies the source (a URL for a page, `source:ref` for a corpus passage) and
- *  is what repeat sightings fold by; web and corpus citations fold by different fields.
- *
- *  `engagement` is the rung this sighting reached: `listed` < `read` (its text reached the
- *  model) < `cited` (something asserted rests on it). One source may arrive on several
- *  frames; the consumer keeps the highest.
- *
- *  `url` is null for a corpus passage (locator is `source_id` + `ref`), so read `kind`
- *  before rendering a link. `published` is the provider's date string, unparsed.
- *  `snippet` is already unfenced and capped. */
+/** Repeat sightings fold by `key` and keep the highest `engagement`:
+ *  `listed` < `read` (reached the model) < `cited`.
+ *  `url` is null for a corpus passage (`source_id` + `ref`); `snippet` is unfenced and capped. */
 export interface CitationAdded extends Base {
   type: "citation.added";
   url: string | null;
@@ -493,14 +416,12 @@ export interface ApprovalRequired extends Base {
   args: Record<string, unknown>;
   summary: string;
   explanation: string | null;
-  /** Why this call always asks. Set, it is once-only: no standing approval is offered.
-   *  Absent from an older backend. */
+  /** Why this call always asks; when set, no standing approval is offered. */
   guard?: string | null;
   /** Why the level asked, as a clause ("it changes your calendar"). */
   auto_reason?: string | null;
 }
-/** The operator settled a parked approval. A replay carries the card's `approval.required`
- *  but not the click, so this is what retires the card when the call is still running. */
+/** A replay lacks the operator's click, so this retires the card of a still-running call. */
 export interface ApprovalDecided extends Base {
   type: "approval.decided";
   tool_call_id: string;
@@ -511,8 +432,7 @@ export interface QuestionOption {
   label: string;
   description: string | null;
 }
-/** `multi_select` says whether several `options` may be chosen together; writing an
- *  answer instead is always allowed. */
+/** Writing an answer instead of picking `options` is always allowed. */
 export interface QuestionSpec {
   /** Short label naming the question; empty on a question asked before it had one. */
   header?: string;
@@ -520,42 +440,28 @@ export interface QuestionSpec {
   options: QuestionOption[];
   multi_select: boolean;
 }
-/** The turn is parked on the operator answering, not permitting. Separate from
- *  `approval.required` because the reply is a value that becomes the tool's result, not a
- *  yes or no. One event per call, holding every question. */
+/** Parked on an answer that becomes the tool's result, not a yes or no. One per call. */
 export interface QuestionAsked extends Base {
   type: "question.asked";
   tool_call_id: string;
   questions: QuestionSpec[];
 }
-/** The operator's answer to one question of a parked `ask_user` call. The question rides
- *  along because the backend pairs it from the parked call's arguments, never from what
- *  the client posted. */
+/** The backend takes `question` from the parked call's arguments, never from the client. */
 export interface AnsweredQuestion {
   question: string;
   selections: string[];
   text?: string | null;
 }
-/** The park was answered. The model already gets the answer as the deferred call's
- *  result; this exists so the transcript can show it without the client parsing backend
- *  prose (the same pairing feeds a cold load, so live and reloaded renders agree). */
+/** Shows the answer without parsing the tool result; a cold load uses the same pairing. */
 export interface QuestionAnswered extends Base {
   type: "question.answered";
   tool_call_id: string;
   answers: AnsweredQuestion[];
 }
-/** Who a queued message is from. `operator` is someone typing during a run; `subagent` is
- *  a report from an agent the thread launched; `agent` is one agent in the tree messaging
- *  another, named by `sender` on the queue frame. All are handed to the next, not-yet-sent
- *  request, so none interrupts a model mid-stream, but they must not read the same: a
- *  report shown as the operator's words misstates who said what.
- *
- *  `subagent` and `agent` render as an incoming `subagent` row. `system` is a chassis
- *  reminder (see `notice` on the queue frame) and renders as a `notice` row. */
+/** `subagent` is a report from a launched agent; `agent` is one tree agent messaging another.
+ *  Never show either as the operator's words. `system` is a chassis reminder (`notice` row). */
 export type MessageSource = "operator" | "subagent" | "agent" | "system";
-/** A message arrived mid-run and is queued for injection at the next model-request
- *  boundary. `text` rides inline so a reattaching client rebuilds the bubble from
- *  replay. */
+/** Queued for the next model-request boundary; `text` is inline so replay can rebuild it. */
 export interface MessageQueued extends Base {
   type: "message.queued";
   message_id: string;
@@ -569,9 +475,7 @@ export interface MessageQueued extends Base {
   /** The notice's kind (`open-tasks`), when `source` is `system`. */
   notice?: string | null;
 }
-/** The operator rewrote a queued message's text before the run consumed it.
- *  `text` is the full replacement (not a delta), inline so a reattaching client
- *  rebuilds the pending bubble purely from replay. */
+/** `text` is the full replacement, not a delta. */
 export interface MessageEdited extends Base {
   type: "message.edited";
   message_id: string;
@@ -582,10 +486,7 @@ export interface MessageWithdrawn extends Base {
   type: "message.withdrawn";
   message_id: string;
 }
-/** The run was asked to hold a queued message back, or to stop holding it. Separate from
- *  `message.edited` because a hold is a state, not new text. The hold must be the run's:
- *  the drain is server-side, so a client merely declining to show the message as sendable
- *  would still watch it go. */
+/** The hold is the run's: the drain is server-side, so the client cannot hold on its own. */
 export interface MessageHeld extends Base {
   type: "message.held";
   message_id: string;
@@ -596,8 +497,7 @@ export interface MessageHeld extends Base {
 export interface MessageInjected extends Base {
   type: "message.injected";
   message_id: string;
-  /** This and the fields below repeat the queue frame's, which this client may never have
-   *  had: a message queued while no run was live emitted none. */
+  /** These repeat the queue frame's: a message queued with no live run emitted none. */
   source?: MessageSource;
   text?: string;
   sender?: string | null;
@@ -626,9 +526,8 @@ export interface TasksUpdated extends Base {
   type: "tasks.updated";
   items: TaskItem[];
 }
-/** The written plan a plan-mode turn produced, or its status changing. Unlike the task
- *  checklist, this is the document the operator approves. `revision` counts up on each
- *  resubmission so the panel treats a revised plan as a new arrival. */
+/** The plan the operator approves. `revision` rises on each resubmission so the panel
+ *  treats it as a new arrival. */
 export interface PlanUpdated extends Base {
   type: "plan.updated";
   title: string;
@@ -638,9 +537,8 @@ export interface PlanUpdated extends Base {
   revision: number;
 }
 export type PlanStatus = "pending" | "approved" | "revising" | "denied";
-/** The thread's permission level changed from inside the run (`plan_enter` narrowing it,
- *  or an approved plan raising it). Load-bearing: the client sends its level back on every
- *  message and would otherwise overwrite the one the agent just set. */
+/** The run changed the permission level. The client sends its level on every message, so it
+ *  must adopt this or overwrite it. */
 export interface PermissionChanged extends Base {
   type: "permission.changed";
   level: string;
@@ -649,9 +547,7 @@ export interface PermissionChanged extends Base {
 }
 export interface LimitNotice extends Base {
   type: "limit.notice";
-  /** "context": the context window was exceeded and the run stops. "search" is no longer
-   *  emitted but stays handled because the wire never narrows. Mirrors
-   *  backend/runs/events/. */
+  /** Mirrors backend/runs/events/. "search" is never emitted but the wire never narrows. */
   limit:
     | "steps"
     | "tool_calls"
@@ -670,22 +566,17 @@ export interface LimitNotice extends Base {
     /** Not a stop: the turn carried on past a bound by itself (auto-continue). */
     | "continue";
   message: string;
-  /** The stop marker, when the bound also blocked the turn; the string persisted as
-   *  `blocked_reason`. Two context stops share one `limit` but not one remedy, so the
-   *  toast keys the remedy off this. */
+  /** The persisted `blocked_reason` when the bound blocked the turn. The toast picks its
+   *  remedy from this, since two context stops share one `limit`. */
   detail?: string | null;
 }
 
-/** The `run.ended` detail (and persisted `blocked_reason`) when the provider refused the
- *  request as too large and the chassis could not fold its way out. Mirrored verbatim from
- *  `agent/model_errors.py`: the blocked turn's "Compact and retry" control keys on this
- *  string, live and on reload. Any other stop offers Continue alone. */
+/** Mirrored verbatim from `agent/model_errors.py`; the "Compact and retry" control keys on
+ *  this `blocked_reason`, live and on reload. */
 export const CONTEXT_OVERFLOW_DETAIL = "context window exceeded";
 
-/** The same ceiling reached after the turn already folded and retried. Mirrored from
- *  `agent/model_errors.py`; "Compact and retry" must not be offered here since it would
- *  re-send the same oversized request. Reads as a plain stop, and the context toast drops
- *  its remedy sentence. */
+/** Mirrored from `agent/model_errors.py`: overflow after a fold, so never offer "Compact and
+ *  retry" (it would resend the same oversized request). */
 export const CONTEXT_OVERFLOW_AFTER_FOLD_DETAIL =
   "context window exceeded after compaction";
 
@@ -732,7 +623,7 @@ export type RunEvent =
   | PermissionChanged
   | LimitNotice;
 
-/** A run is over after one of these — the stream reader stops. */
+/** The stream reader stops on these. */
 export function isTerminal(event: RunEvent): boolean {
   return event.type === "run.ended" || event.type === "run.error";
 }

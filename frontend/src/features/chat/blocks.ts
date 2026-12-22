@@ -1,6 +1,4 @@
-/** Pure shaping of an assistant turn's ordered `blocks` for rendering and copy.
- *  No Solid/DOM here — just data → data, so the rules (grouping, compaction,
- *  transcript assembly) stay testable and live in one place. */
+/** Pure shaping of an assistant turn's `blocks` for rendering and copy; no Solid or DOM. */
 
 import { isAnswered, isLiveStatus } from "./model";
 import type {
@@ -10,26 +8,11 @@ import type {
   ToolInvocation,
 } from "./model";
 
-/** A run of consecutive collapsible work folds into a WORK LOG accordion once it
- *  reaches this many groups.
- *
- *  It is **one**: everything `isCollapsible` admits is settled process that has
- *  already had its chance to pin itself inline — a call in flight, a failure, a
- *  picture and a refusal all stay out of a fold by their own rule, not by being
- *  in too short a run. A floor of three left the remainder of every run on the
- *  rail, which read as work leaking out of the log rather than as work kept
- *  deliberately visible.
- *
- *  Kept as a constant rather than inlined: this is the knob the rule has been
- *  retuned on twice, and the shape of `flush` is what makes retuning it a
- *  one-line change. */
+/** Groups needed to fold into a work log. One, because what must stay visible is pinned by
+ *  its own rule; a higher floor leaves stray work on the rail. */
 export const WORK_LOG_MIN_RUN = 1;
 
-/** The answer the operator reads — every `text` block in order.
- *
- *  Blank passages are dropped rather than joined: a model routinely emits a bare
- *  newline between tool batches, and pasting an answer should not carry the gaps
- *  between the parts of it that were never written. */
+/** The answer text. Blank passages, which models emit between tool batches, are dropped. */
 export function answerText(blocks: AssistantBlock[] | undefined): string {
   return (blocks ?? [])
     .filter((b): b is TextBlock => b.kind === "text")
@@ -38,7 +21,7 @@ export function answerText(blocks: AssistantBlock[] | undefined): string {
     .join("\n\n");
 }
 
-/** Every reasoning passage in order (for COPY REASONING). */
+/** For COPY REASONING. */
 export function reasoningText(blocks: AssistantBlock[] | undefined): string {
   return (blocks ?? [])
     .filter((b) => b.kind === "thinking")
@@ -50,13 +33,8 @@ export function hasReasoning(blocks: AssistantBlock[] | undefined): boolean {
   return (blocks ?? []).some((b) => b.kind === "thinking");
 }
 
-/** The kinds that are *process* — the turn's account of what it did on the way to an
- *  answer, as opposed to the answer itself or a control the operator acts on.
- *
- *  This is what the work log is a log *of*, and drawing the line by kind rather than by
- *  whether a particular row happens to be foldable is what keeps one turn to one log.
- *  A running call is still work; it is work that has to stay visible, which is a
- *  different question (`pinsRunInline`). */
+/** The kinds the work log holds. Membership is by kind so a turn keeps one log; visibility
+ *  is separate (`pinsRunInline`). */
 const WORK: ReadonlySet<BlockKind> = new Set([
   "thinking",
   "tool",
@@ -74,9 +52,7 @@ function callOutcome(t: ToolInvocation): string {
   return t.error ? `error: ${t.error}` : (t.result ?? "");
 }
 
-/** Flatten a turn to one plain-text block for COPY MESSAGE — reasoning, each
- *  tool/host call as `name(args) -> outcome`, decisions, then the answer, all in
- *  the order they happened. */
+/** A turn as plain text for COPY MESSAGE, in the order things happened. */
 export function assembleTranscript(
   blocks: AssistantBlock[] | undefined,
 ): string {
@@ -91,14 +67,9 @@ export function assembleTranscript(
         break;
       case "tool": {
         const t = b.tool;
-        // The narration leads, and it is carried separately because `args` no longer
-        // holds it: `formatArgs` strips it so the open card does not print the row's
-        // own headline twice. Without this line the export would be the one place the
-        // agent's reason for a call is missing — and "why did it do that" is most of
-        // what a pasted turn is pasted to answer.
+        // `formatArgs` strips the narration from `args`, so add it back.
         const why = t.narration ? `# ${t.narration}\n` : "";
-        // A script is kept out of `args` for the card's sake, and its calls live on
-        // its card rather than the rail — both would otherwise go missing here.
+        // A script and its calls are outside `args` and the block list.
         const script = t.script ? `\n${t.script}` : "";
         const calls = (t.children ?? [])
           .map((c) => `\n  ${c.name}(${c.args}) -> ${callOutcome(c)}`)
@@ -109,8 +80,7 @@ export function assembleTranscript(
         break;
       }
       case "context":
-        // Named as an injection rather than transcribed as a message, so a pasted
-        // transcript can't read as something the operator or the model said.
+        // Labelled so it can't read as something the operator or model said.
         parts.push(
           `CONTEXT INJECTED (${b.injection.contributor})\n${b.injection.text}`,
         );
@@ -127,9 +97,6 @@ export function assembleTranscript(
         );
         break;
       case "question":
-        // Both halves once there are two. The answers are on the block itself now, so
-        // the export no longer has to send a reader to the tool call above to find out
-        // what was said — and a question still waiting exports as the question alone.
         parts.push(
           (
             b.question.answers ??
@@ -161,44 +128,20 @@ export function assembleTranscript(
   return parts.join("\n\n");
 }
 
-/* ── Grouping ─────────────────────────────────────────────────────────────────
-   Host commands batch into one card (the parked run resumes only on a decision
-   covering every pending call), so consecutive blocks of that kind merge into a
-   single group. Every other block stands alone.
-
-   This assumes a park's pending calls arrive contiguously in the stream (true
-   for a single park — the events for one step's gated calls are emitted back to
-   back). If a future backend ever interleaves a non-gated block *between* two
-   simultaneously-pending commands, they'd split across cards and each would
-   submit a partial decision — unify the cards then. */
-
 export interface BlockGroup {
   id: string;
   kind: BlockKind;
   blocks: AssistantBlock[];
 }
 
+// A park resumes on one body covering every pending call, so its commands share a card.
+// Assumes a park's calls arrive contiguously in the stream.
 const AGGREGATED: ReadonlySet<BlockKind> = new Set(["host_command"]);
 
-/** Blocks the transcript does not render *while they are waiting*: the two the operator
- *  answers in the dock that takes over the composer (`ParkDock`).
- *
- *  Dropped here rather than never folded, because the block is still how the dock
- *  learns what is pending — and how it learns again after a reconnect replays the
- *  stream. Rendering them in both places would put the same decision on screen twice,
- *  with two submit buttons for one run that resumes once.
- *
- *  **Docking is a phase, not a kind, and a question leaves it.** Once answered it is no
- *  longer anything the dock collects, and it becomes the one thing the transcript most
- *  owes the operator: what they were asked and what they said. That used to be reachable
- *  only as the `ask_user` call's own result — prose, inside a collapsed work log, behind
- *  a disclosure — which is a record rather than a reading of it. An approval has no such
- *  second life: its outcome is the call that ran, and the review row beside it already
- *  says on what grounds. */
+/** Answered in `ParkDock`, so not rendered while waiting. Filtered here rather than never
+ *  folded: the dock reads pending blocks. An answered question returns to the transcript. */
 const DOCKED: ReadonlySet<BlockKind> = new Set(["approval", "question"]);
 
-/** Whether this block is still waiting in the dock, as opposed to merely being of a
- *  kind that docks. */
 const isDocked = (b: AssistantBlock): boolean =>
   DOCKED.has(b.kind) && !(b.kind === "question" && isAnswered(b.question));
 
@@ -218,9 +161,6 @@ export function groupBlocks(
   return groups;
 }
 
-/** A host-command group the operator still needs eyes on — awaiting a decision
- *  (pending) or actively running on the host (live output). See `pinsRunInline`
- *  for the rest of what must not fold; this one is specifically about *live*. */
 function hasLiveHost(group: BlockGroup): boolean {
   return group.blocks.some(
     (b) =>
@@ -229,50 +169,29 @@ function hasLiveHost(group: BlockGroup): boolean {
   );
 }
 
-/** A tool call still running. Each tool block is its own group, so a parallel batch is
- *  a *run* of them — and a run is exactly what folds away, which would hide the
- *  spinners of every call still in flight. Same rule as `hasLiveHost`. */
 function hasLiveTool(group: BlockGroup): boolean {
   return group.blocks.some(
     (b) => b.kind === "tool" && isLiveStatus(b.tool.status),
   );
 }
 
-/** A call that failed through the platform's own fault. An ordinary failure — a
- *  missing file, a bad selector, a non-zero exit — is routine work the model recovers
- *  from, and pinning every one stacks up red cards that misrepresent the turn. */
+/** Only platform faults pin: ordinary failures are routine work the model recovers from. */
 function hasPlatformFailure(group: BlockGroup): boolean {
   return group.blocks.some(
     (b) => b.kind === "tool" && b.tool.status === "error" && !!b.tool.platform,
   );
 }
 
-/** A call that came back with a picture — a browser screenshot. */
 function hasImages(group: BlockGroup): boolean {
   return group.blocks.some((b) => b.kind === "tool" && b.tool.images?.length);
 }
 
-/** The call that launched a sub-agent, whose row goes on following the agent after the
- *  call itself has returned. */
+/** Its row keeps following the sub-agent after the call returns. */
 export const isLaunch = (tool: ToolInvocation): boolean =>
   tool.name === "agents_spawn" && tool.agent !== undefined;
 
-/** Work that must stay on screen whatever else folds: still in flight, waiting on
- *  a decision, failed through the platform's fault, carrying something to look at, or
- *  following a sub-agent.
- *
- *  Platform failure is here and deliberately NOT in `hasLiveTool`, because the two
- *  mean different things and only one of them lights the rail. `liveToolGroupIds`
- *  drives the trunk's `info` mark, whose whole claim is "this is running *now*" —
- *  marking it for a call that failed a minute ago would be a lie in the one place
- *  the interface speaks in a stroke rather than words.
- *
- *  Images are here for the same reason and it bites hardest in the case that
- *  produced them: an agent that screenshots repeatedly makes a run of settled
- *  calls, which is exactly what folds — so without this the pictures would be
- *  hidden precisely when there are the most of them to see. A fold exists to hide
- *  undifferentiated process, and a picture of the page is not that. It costs the
- *  turn a strip of height per screenshot, knowingly. */
+/** Work that stays on screen whatever folds. Platform failures and images are pinned but are
+ *  not live: `liveToolGroupIds` marks only what is running now. */
 function pinsRunInline(group: BlockGroup): boolean {
   return (
     hasLiveTool(group) ||
@@ -283,60 +202,27 @@ function pinsRunInline(group: BlockGroup): boolean {
   );
 }
 
-/** Collapsible = process the operator doesn't have to read or act on inline:
- *  reasoning, settled tool calls including ordinary failures, and settled host
- *  terminals.
- *
- *  Three things break a work log run: answer `text` (the model writing *to the
- *  operator* — the one thing that should segment the log), a View chip, and
- *  anything `pinsRunInline` claims — a call in flight, a host command awaiting a
- *  decision, or a platform failure. The operator is watching it happen, or needs to
- *  know the platform broke. Everything else folds into one continuously growing log.
- *
- *  **The View chips used to fold and no longer do.** They are the only kind here
- *  that renders full-width rather than on the rail, because they are a result and
- *  not process — and a chip is the transcript's one handle into the viewport.
- *  That was survivable while a run had to reach three groups to fold; at a floor
- *  of one, a lone chip would become `Work log · View · 1 step` and the handle
- *  would be behind a disclosure.
- *
- *  An *unanswered* park is absent from this reckoning because it is absent from the
- *  transcript — it is answered in the dock, and `groupBlocks` emits no group for it. An
- *  **answered question does reach here, and must not fold**: it falls through to the
- *  `false` below for the same reason the View chip does. It is a result rather than
- *  process, it renders full-width rather than on the rail, and an exchange the operator
- *  has to expand a work log to find is one they will not read. */
+/** Process the operator needn't read inline. Answer text, View chips and answered questions
+ *  are results, so they never fold. */
 function isCollapsible(group: BlockGroup): boolean {
   if (group.kind === "thinking") return true;
-  // Injected context is the frame around the work, never the work — it has no state to
-  // watch, nothing to act on, and it arrives in a clump at the head of every turn. If
-  // anything in a turn should fold, it is this.
   if (group.kind === "context") return true;
   if (group.kind === "tool" || group.kind === "host_command")
     return !pinsRunInline(group);
   return false;
 }
 
-/** A text group with nothing in it — a whitespace-only passage, which a model
- *  routinely emits between two batches of tool calls.
- *
- *  It renders nothing, so it must not *segment* anything either. Left as an
- *  ordinary run-breaker it was the single largest source of work leaking out of a
- *  fold: one work log became two with no visible cause between them, and the
- *  remainder of the second run showed up as loose rows on the rail. Text is the
- *  one thing that legitimately breaks a log, and a blank passage is not text. */
+/** Whitespace-only text between tool batches renders nothing, so it must not split a log. */
 function isBlankText(group: BlockGroup): boolean {
   return group.kind === "text" && !(group.blocks[0] as TextBlock).text.trim();
 }
 
-/** Every group with a call in flight. The trailing group is live by *position*; these
- *  are live by *state*, and with parallel calls the two are no longer the same set. */
+/** Live by state, not position: parallel calls make several groups live. */
 export function liveToolGroupIds(groups: BlockGroup[]): Set<string> {
   return new Set(groups.filter(hasLiveTool).map((g) => g.id));
 }
 
-/** Every tool call in flight across a turn, in order — read across the whole turn
- *  because a parallel batch has no single trailing member that speaks for the rest. */
+/** Every tool call in flight across a turn, in order. */
 export function runningTools(
   blocks: AssistantBlock[] | undefined,
 ): ToolInvocation[] {
@@ -345,25 +231,10 @@ export function runningTools(
   );
 }
 
-/* ── Compaction layout ────────────────────────────────────────────────────────
-   Every maximal run of consecutive *work* becomes one WORK LOG accordion, and
-   everything else — the answer, View chips, outputs — stays visible between the
-   logs, in order, so the turn's true think → tool → text → … narrative survives.
-
-   **What breaks a log is the answer, not a state.** Membership is decided by kind
-   (`WORK`) and visibility separately (`pinsRunInline` via `isCollapsible`), which
-   are two questions. A platform failure, a live call, a screenshot or a refusal sits
-   inside the log, pinned open: the log may not hide it, and the turn still has one
-   account of itself rather than log · row · log.
-
-   A blank passage is neither answer nor work, and is skipped outright rather than
-   counted as an answer — see `isBlankText`. */
-
-/** A row inside a work log, and whether the fold is allowed to hide it. */
+/** A work log row, and whether the fold may hide it. */
 export interface WorkLogEntry {
   group: BlockGroup;
-  /** Shown whether the log is open or shut — a call in flight, a platform failure, a
-   *  picture, a refusal, or the live tail. See `pinsRunInline`. */
+  /** Shown even when the log is shut: `pinsRunInline` or the live tail. */
   pinned: boolean;
 }
 
@@ -372,31 +243,14 @@ export type LayoutItem =
   /** `ordinal` is the log's position among the turn's work logs. */
   | { type: "worklog"; entries: WorkLogEntry[]; ordinal: number };
 
-/**
- * A stable identity for a layout item, across every recompute of the plan.
- *
- * `planTurnLayout` mints fresh objects each call, so a reference-keyed `<For>`
- * treats the whole turn as new every time the plan is rebuilt — on each new
- * block, and again when `streaming` flips at the end of a run. That tears down
- * and re-renders every row in the turn, which is a visible redraw at exactly the
- * moment the operator starts reading. Keying on this instead means a row is
- * created once and only genuinely new or regrouped rows move.
- *
- * A group is named by its first block's id, which it keeps as it grows. A work log
- * is named by its position among the turn's logs, not by its first block: the
- * reseat after a run drops the live-only context rows a log usually starts with,
- * and the log has to survive that without remounting.
- */
+/** A stable `<For>` key: the plan mints fresh objects each call. A work log is keyed by
+ *  position because the reseat drops the live-only context rows it usually starts with. */
 export function layoutItemKey(item: LayoutItem): string {
   return item.type === "worklog" ? `w:${item.ordinal}` : `g:${item.group.id}`;
 }
 
-/**
- * Which log the operator opened or closed, by its first row that a reload keeps.
- * Distinct from the layout key: a log made only of live-only context drops out at the
- * reseat, every later log's position shifts down one, and open state keyed by position
- * would land on the wrong log.
- */
+/** Keys open state by the first row a reload keeps: a context-only log drops out at the
+ *  reseat, which would shift position-based keys onto the wrong log. */
 export function workLogStateKey(
   item: Extract<LayoutItem, { type: "worklog" }>,
 ): string {
@@ -424,23 +278,15 @@ export function planTurnLayout(
   };
   groups.forEach((group, i) => {
     const active = i === activeIndex;
-    // Transparent, not collapsible: a blank passage joins no run and emits no row,
-    // so the work either side of it stays one run. The live tail is the exception —
-    // a streaming text block is blank for its first delta and carries the caret,
-    // and dropping it would blink the caret out at the start of every answer.
+    // The live tail is exempt: a streaming block starts blank but carries the caret.
     if (!active && isBlankText(group)) return;
     if (!WORK.has(group.kind)) {
       flush();
       items.push({ type: "group", group });
       return;
     }
-    // Every work group joins the log, including the ones the log may not hide: those
-    // stay visible in place rather than cutting the turn's account into two logs.
     run.push({ group, pinned: active || !isCollapsible(group) });
   });
   flush();
   return items;
 }
-
-/* The collapsed work log's own summary lives in `workShape.ts` — what the run
-   was made of, by tool, rather than the latest call or a bare step count. */

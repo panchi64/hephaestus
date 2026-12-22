@@ -1,10 +1,4 @@
-/**
- * The inbox family: messages waiting in the conversation's inbox, and the moment one
- * reaches the model.
- *
- * Everything but the last is inbox bookkeeping and touches no transcript row. Only
- * `message.injected` does, because from there the message is part of the turn.
- */
+/** Inbox events. Only `message.injected` touches the transcript. */
 
 import type { RunEvent } from "~/lib/stream";
 import type { MessageInjected } from "~/lib/stream/events";
@@ -13,8 +7,7 @@ import type { ChatMessage } from "../../model";
 import { nextId } from "../patch";
 import type { FoldContext } from "./types";
 
-/** What the row is made of: the queued item, or the same fields off the event for a
- *  message this client never saw queued. */
+/** From the queued item, or from the event for a message never seen queued. */
 type Injected = Pick<InboxItem, "text" | "source" | "sender" | "notice">;
 
 function injectedItem(
@@ -34,7 +27,6 @@ function injectedItem(
     : null;
 }
 
-/** The row an injected message becomes; a system one becomes a notice row. */
 function injectedRow(item: Injected, ts: string): ChatMessage {
   if (item.source === "system")
     return {
@@ -56,7 +48,7 @@ function injectedRow(item: Injected, ts: string): ChatMessage {
   };
 }
 
-/** Fold one inbox event; false when the event is not in this family. */
+/** False when the event is not an inbox event. */
 export function foldMessages(ev: RunEvent, c: FoldContext): boolean {
   const { deps, assistantId } = c;
   const { state, setMessages, inbox } = deps;
@@ -76,9 +68,7 @@ export function foldMessages(ev: RunEvent, c: FoldContext): boolean {
       if (inbox) inbox.set(foldInboxEvent(inbox.get(), ev));
       if (!item) return true;
       const bubble = injectedRow(item, ev.ts);
-      // Split the assistant flow around the message, mirroring how the backend
-      // persists the steered turn (…assistant segment, user message, next assistant
-      // segment…) so the live transcript and a reload agree.
+      // Split the assistant turn around the message, as the backend persists it.
       setMessages((list) => {
         const target = list.find((m) => m.id === assistantId);
         const targetIsFresh =

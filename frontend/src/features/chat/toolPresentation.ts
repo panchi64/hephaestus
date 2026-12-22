@@ -1,22 +1,6 @@
-/** How a tool call reads in the transcript.
- *
- *  The agent's tools are namespaced `category_tool` (`backend/tools/catalog.py`),
- *  which is the name the model is offered and the name the operator's tool
- *  toggles match on — but it is a *registry* name, and a transcript row is not a
- *  registry. Reading `files_read_file, path=backend/app.py` costs a beat that
- *  "Read · backend/app.py" does not, and a turn is a dozen of those rows.
- *
- *  So each tool gets these things here: the glyph for its family and the outline
- *  the work log frames it in (so a column of rows is scannable by shape before any
- *  word is read), a short label in the interface's own voice, and — where the
- *  generic fallbacks would guess wrong — which argument actually says what the
- *  call is about and what its results are counted in.
- *
- *  **The table is a display convenience, never a gate.** A tool missing from it
- *  still renders: it falls back to its category's glyph and a humanized form of
- *  its own name. That is what keeps `external_*` connector tools — which are
- *  discovered per operator and cannot be enumerated here — from needing an entry,
- *  and what keeps a newly landed backend tool from rendering as a blank row. */
+/** How a `category_tool` call (`backend/tools/catalog.py`) reads in the transcript.
+ *  The table is display only, never a gate: an unlisted tool, such as an `external_*`
+ *  connector, falls back to its category's glyph and a humanized name. */
 
 import { sentenceCase } from "~/lib/format";
 import {
@@ -34,31 +18,22 @@ export interface ToolPresentation {
 }
 
 export interface ToolEntry extends ToolPresentation {
-  /** Argument keys in preference order; the first one present becomes the row's
-   *  detail. Omitted where the generic order already picks the right one. */
+  /** Argument keys in preference order for the row's detail, overriding the generic order. */
   keys?: readonly string[];
-  /** `[singular, plural]` for a counted result — "12 entries", "1 match". */
+  /** `[singular, plural]` for a counted result. */
   noun?: readonly [string, string];
-  /** Present when the call renders as a **terminal**: the command line, its approval and
-   *  its output as one readout, not an approval card and a separate result. Declared on
-   *  this table so the fold never tests a tool name. */
+  /** Renders as a terminal; declared here so the fold never tests a tool name. */
   terminal?: true;
-  /** The argument that holds a program the call runs. The open card shows it as code
-   *  and leaves it out of the argument dump, which would otherwise print the whole
-   *  script as one `code=…` line. */
+  /** The argument holding a program, shown as code and left out of the argument dump. */
   script?: string;
-  /** What the row says while the model is still writing the call's arguments. */
+  /** Shown while the model is still writing the call's arguments. */
   preparing?: string;
-  /** The work-log outline, by what the call does rather than its family: a read that
-   *  brings context into the model is a `diamond` and traffic to a sub-agent is `out`,
-   *  so `memory_recall` and `memory_remember` differ. Omitted means `square`. */
+  /** Work-log outline by what the call does: `diamond` reads context into the model, `out`
+   *  is sub-agent traffic, default `square`. */
   frame?: Frame;
 }
 
-/** The glyph for a category, for any tool without its own row below. Every
- *  registered category is listed (a built-in plugin's through its UI entry), so a new
- *  tool lands in the right family on the day it lands rather than falling through to
- *  the generic plug. */
+/** Fallback glyph by category. List every registered category (plugins add theirs). */
 const CATEGORY_ICONS: Record<string, IconName> = {
   ...PLUGIN_CATEGORY_ICONS,
   agents: "agents",
@@ -83,7 +58,6 @@ const CATEGORY_ICONS: Record<string, IconName> = {
   web: "search",
 };
 
-/** The preparing phrase for any tool without its own row, by category. */
 const CATEGORY_PREPARING: Record<string, string> = {
   ...PLUGIN_CATEGORY_PREPARING,
   agents: "Briefing a sub-agent",
@@ -258,8 +232,6 @@ export const TOOLS: Record<string, ToolEntry> = {
     preparing: "Asking for network requests",
   },
 
-  // The transcript's record of a question: the call is what remains once the dock has
-  // been answered and dismissed, carrying both what was asked and what was said.
   ask_user_question: {
     icon: "chat",
     label: "Asked you",
@@ -422,10 +394,7 @@ export const TOOLS: Record<string, ToolEntry> = {
     preparing: "Asking for repo context",
   },
 
-  // A harness tool, like `search_tools` below, so it declares no category: a Python
-  // script whose own tool calls are rows of their own, nested on this one's card. No
-  // detail key — a script has no one argument that says what it is about, so the
-  // narration leads and the open card shows the code.
+  // A harness tool with no category. No detail key, so the narration leads.
   run_code: {
     icon: "code",
     label: "Script",
@@ -434,11 +403,8 @@ export const TOOLS: Record<string, ToolEntry> = {
     preparing: "Writing a script",
   },
 
-  // The one row here the agent does not own: the harness offers this so a model
-  // that has been handed only an index of the tool groups it is *not* carrying can
-  // ask for one. It declares no category — `search` is not a namespace — so it gets
-  // a glyph no family uses, which is also what it is: a row about the tool list
-  // rather than about the work.
+  // A harness tool for loading deferred tool groups; `search` is not a category, so it
+  // gets a glyph no family uses.
   search_tools: {
     icon: "grid",
     label: "Loading tools",
@@ -471,15 +437,13 @@ export const TOOLS: Record<string, ToolEntry> = {
     terminal: true,
     preparing: "Composing a shell command",
   },
-  // Deliberately not a terminal: a background process is a handle the agent checks on
-  // later, not a command whose output the operator watches arrive. Its result is that
-  // handle, and a terminal showing one would be a terminal that never prints anything.
   shell_request_egress: {
     icon: "globe",
     label: "Ask for network",
     keys: ["domains"],
     preparing: "Naming the hosts to reach",
   },
+  // Not a terminal: its result is only a process handle, so there is no output to show.
   shell_start_command: {
     icon: "terminal",
     label: "Start process",
@@ -550,37 +514,25 @@ export const TOOLS: Record<string, ToolEntry> = {
   ...PLUGIN_TOOLS,
 };
 
-/** The namespace a name declares, or `""` for a name that declares none. The
- *  guard is the point: `slice(0, indexOf(…))` on a name with no underscore takes
- *  `slice(0, -1)`, which hands back the name minus its last character — and
- *  `"views"` would then read as the `view` category, taking that glyph and
- *  losing its own label to the prefix strip below. */
+/** The name's category, or `""`. Guarded because `slice(0, -1)` would read `views` as
+ *  the `view` category. */
 function categoryOf(name: string): string {
   const cut = name.indexOf("_");
   return cut === -1 ? "" : name.slice(0, cut);
 }
 
-/** `files_read_file` → `Read file`; `external_linear_create_issue` → `Linear
- *  create issue`. Drops a *known* category prefix only — an unrecognized name is
- *  humanized whole rather than losing its first word to a bad guess.
- *
- *  The sentence-casing itself is `lib/format`'s, shared with the context breakdown's
- *  row label: both are "a backend slug nobody wrote a label for", and the only thing
- *  this adds is the prefix strip. */
+/** `files_read_file` → `Read file`. Drops only a known category prefix. */
 function humanize(name: string): string {
   const category = categoryOf(name);
   const bare = Object.hasOwn(CATEGORY_ICONS, category)
     ? name.slice(category.length + 1)
     : name;
-  // The full registry name is the fallback, not the stripped remainder: `files_` has
-  // nothing left after the prefix, and a blank row says less than the raw name does.
+  // Fall back to the full name: `files_` has nothing left after the prefix.
   return sentenceCase(bare, name);
 }
 
-/** The full row for a tool — presentation plus the summarizer's hints.
- *
- *  Own keys only: the name is whatever the model called, and a plain index would
- *  hand `constructor` or `toString_x` an `Object.prototype` member as its entry. */
+/** Own keys only: the model picks the name, and `constructor` or `toString_x` must not
+ *  resolve to an `Object.prototype` member. */
 export function toolEntry(name: string): ToolEntry {
   if (Object.hasOwn(TOOLS, name)) return TOOLS[name];
   const category = categoryOf(name);
@@ -592,8 +544,7 @@ export function toolEntry(name: string): ToolEntry {
   };
 }
 
-/** What the row says while the call's arguments are still being written: the tool's
- *  own phrase, else its category's, else its label. */
+/** The tool's own phrase, else its category's, else its label. */
 export function preparingPhrase(name: string): string {
   const own = toolEntry(name).preparing;
   if (own) return own;
@@ -603,21 +554,17 @@ export function preparingPhrase(name: string): string {
   return `Preparing ${toolEntry(name).label.toLowerCase()}`;
 }
 
-/** Whether this tool renders as a terminal. The single question the live fold and the
- *  cold mapper both ask, so the two cannot disagree about whether a reload turns a
- *  terminal back into a tool card. */
+/** Asked by both the live fold and the cold mapper, so a reload renders the same card. */
 export function isTerminalTool(name: string): boolean {
   return toolEntry(name).terminal === true;
 }
 
-/** The glyph and label a transcript row leads with. */
 export function toolPresentation(name: string): ToolPresentation {
   const { icon, label } = toolEntry(name);
   return { icon, label };
 }
 
-/** A call as one line of text — "Read · backend/app.py". What the tool card's own
- *  header says, for the places that have room for a line but not a card. */
+/** A call as one line, e.g. "Read · backend/app.py". */
 export function toolRowLabel(tool: ToolInvocation): string {
   const { label } = toolEntry(tool.name);
   const detail = tool.detail ?? tool.args;

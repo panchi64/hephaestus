@@ -1,15 +1,13 @@
 /**
- * What state a thread's run is in, and how the interface says it, once for the rail, the
- * composer's line and the recap. The inputs are the backend's; this only orders them and
- * chooses words and a tone.
+ * A thread's run state and its wording, shared by the rail, the composer's line and the
+ * recap.
  */
 
 import { ACTION_TONES, type ActionTone, type Status } from "~/ui";
 import type { ChatActivity, ChatOutcome, ChatSummary } from "./model";
 
-/** What the rail marks a thread with: its own run, or its sub-agents, which go on after
- *  that run has ended. One that needs the operator outranks everything but an ask of the
- *  thread's own. */
+/** The rail's mark from the run or its sub-agents, which outlive it. A sub-agent needing the
+ *  operator outranks all but the thread's own ask. */
 export function railActivity(
   s: Pick<
     ChatSummary,
@@ -24,31 +22,18 @@ export function railActivity(
   };
 }
 
-/** Either half of the pair, resolved to the one state a surface renders. */
 export type RunState = ChatActivity | ChatOutcome;
 
 export interface RunStateSpec {
-  /** The machine voice (§2) — what a mono readout prints. Uppercase by construction:
-   *  `meta`/`plate` uppercase anyway, and writing it out keeps the two in agreement. */
+  /** The mono readout (design §2). */
   readout: string;
-  /** The same fact as a screen reader should hear it, in the interface's own voice.
-   *  State carried by a coloured edge alone is state an operator can't read (§12), so
-   *  every surface that lights something also says this. */
+  /** For screen readers: colour alone must not carry state (design §12). */
   spoken: string;
-  /** The accent the state is reported in — `StatusDot`/`StatusFlag`'s vocabulary, and
-   *  the colour of the rail row's edge when the state is `loud`. */
   status: Status;
-  /** Work is still in flight — the clock should tick and the dot should pulse. */
+  /** Still in flight: the clock ticks and the dot pulses. */
   live: boolean;
-  /**
-   * Worth marking a whole row's edge from across the room.
-   *
-   * **This is the accent budget, written down.** §5 rule 1 says a screen at rest is
-   * grayscale, and a rail that marks green on every thread that ever finished reports
-   * nothing at all — the eye stops finding the marked one, which is the entire mechanism
-   * (§10.15). So the edge is coloured for live work and for the two endings that mean
-   * the operator is needed; a plain `done` and a `cancelled` get only the dot.
-   */
+  /** Colours the rail row's edge: only live work and endings that need the operator, so the
+   *  marked rows stay findable (design §5, §10.15). */
   loud: boolean;
 }
 
@@ -82,8 +67,6 @@ const SPECS = {
     loud: false,
   },
   error: {
-    // FAILED, not ERROR: the operator asks "did it work", and the answer to that is a
-    // verb. `error` is the backend's word for the record it kept.
     readout: "FAILED",
     spoken: "ended in an error",
     status: "alert",
@@ -98,8 +81,6 @@ const SPECS = {
     loud: true,
   },
   cancelled: {
-    // An idle dot, because nothing went wrong and nobody needs to act: the operator
-    // stopped it, and they already know.
     readout: "CANCELLED",
     spoken: "cancelled",
     status: "idle",
@@ -108,9 +89,7 @@ const SPECS = {
   },
 } satisfies Record<RunState, RunStateSpec>;
 
-/** Total over the union by construction — there is no unknown arm to hide a missing
- *  row behind, because a value that isn't one of the seven never had this type.
- *  A run parked on the operator reports in its ask's tone; no kind reads as an approval. */
+/** A run parked on the operator reports in its ask's tone; no kind reads as an approval. */
 export function runStateSpec(
   state: RunState,
   awaiting?: ActionTone,
@@ -126,18 +105,8 @@ export function runStateSpec(
   };
 }
 
-/**
- * The one state to render, out of the two fields the backend sends.
- *
- * **`activity` wins, and the contract says both can be set at once** — a thread that
- * finished a minute ago and has since been sent to again carries a terminal outcome
- * *and* a running run. Reporting the outcome there would tell the operator their thread
- * is finished while it is visibly working.
- *
- * Returns `undefined` for a thread the backend can say nothing about, which is the
- * ordinary case and not an absence to paper over: the run registry is bounded, so a
- * restart leaves every thread here.
- */
+/** `activity` wins: a thread sent to again carries both. `undefined` is ordinary, since the
+ *  run registry is bounded. */
 export function resolveRunState(
   activity: ChatActivity | undefined,
   lastOutcome: ChatOutcome | undefined,

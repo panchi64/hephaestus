@@ -37,10 +37,7 @@ import {
 type Resolve = (decisions: ApprovalDecision[]) => void | Promise<void>;
 const noop: Resolve = () => {};
 
-/** A chip's matching `ViewItem` (when the transcript's own View list carries
- *  one) plus its position in that chronologically-ordered list — the position
- *  is what `isNew` compares against the "seen through" pointer, rather than a
- *  fabricated per-render index. */
+/** `index` is the item's position in the View list, compared against the seen pointer. */
 export interface ChipLookupEntry {
   item: ViewItem;
   index: number;
@@ -48,50 +45,28 @@ export interface ChipLookupEntry {
 
 export interface RowHandlers {
   onResolveHostCommands?: Resolve;
-  /** Open a View item (a version or the live head) in the side viewport, by key. */
   onOpenInView?: (key: string) => void;
-  /** Keyed lookup of the conversation's View list — lets an inline chip show the
-   *  same version/time metadata `ViewTimelineRail` shows for the same item. */
   chipLookup?: Map<string, ChipLookupEntry>;
-  /** The matched item's index must exceed this to render its chip's NEW marker. */
+  /** A chip whose item index exceeds this renders NEW. */
   seenIndex?: number;
 }
 
-/** How a full-width row spaces itself from the one above: "none" for the first,
- *  flush to the top, "gap" for everything after it.
- *
- *  Process rows take no part in this. Every one of them lives inside a work log
- *  (`WORK_LOG_MIN_RUN` is 1), hung off its trunk by a `Branch`, and the trunk is
- *  what joins them — there is no longer a rail between loose rows to keep
- *  continuous across a gap. */
+/** "none" for the first full-width row, "gap" after it. */
 export type TopSpacing = "none" | "gap";
 
-/** A process row's place on its log's trunk, for a row that is not told one — no
- *  row above it and none below. */
 const LONE: BranchEdge = { first: true, last: true };
 
-/** The one vertical rhythm inside an assistant turn, in grid steps: between its
- *  blocks (an answer passage, a work log, a View chip) and between the turn's own
- *  parts around them (the progress line, sources, a stop footer). Both used to say
- *  12px separately; they are one spacing, so a density change moves both.
- *
- *  8px rather than 12: the rows between these gaps are 24px now, and a gap half a
- *  row tall read as a paragraph break between things that are one turn. */
+/** The vertical rhythm inside an assistant turn, in grid steps. */
 export const TURN_GAP = 2;
 
-/** `TURN_GAP` as a margin. Tailwind needs the literal class, and keying the map by
- *  the constant's type makes changing one without the other a type error. */
+/** Tailwind needs literal classes; the key type ties this to `TURN_GAP`. */
 const TURN_GAP_MARGIN: Record<typeof TURN_GAP, string> = { 2: "mt-2" };
 
-/** Margin for a full-width row, or a work log — spacing always lives outside. */
 export function fullWidthTop(top?: TopSpacing): string | undefined {
   return top && top !== "none" ? TURN_GAP_MARGIN[TURN_GAP] : undefined;
 }
 
-/** A chip's kindWord/meta/isNew, derived from its matching `ViewItem` (when the
- *  turn's own View list carries one) via the same helpers `ViewTimelineRail`
- *  uses for the identical data. No match (e.g. cold history whose item fell out
- *  of the list) falls back to `ViewChip`'s own icon-derived defaults. */
+/** With no matching item, `ViewChip` falls back to icon-derived defaults. */
 function chipMeta(
   lookup: Map<string, ChipLookupEntry> | undefined,
   seenIndex: number | undefined,
@@ -106,25 +81,18 @@ function chipMeta(
   };
 }
 
-/** Render one block group by kind. Host commands arrive as a group (consecutive blocks
- *  batched) so their cards keep one shared decision.
- *
- *  Approvals have no case here, and neither does a question still *waiting*: a parked run
- *  is answered in the dock that takes over the composer, not on the trunk (`ParkDock`, and
- *  `groupBlocks`'s `DOCKED`). An **answered** question does reach here — it is a result
- *  rather than something to act on, so it renders full-width like a View chip rather than
- *  on the trunk with the process. */
+/** Parked approvals and waiting questions are absent: `ParkDock` renders them. An answered
+ *  question is a result, so it renders full-width. */
 export function BlockRow(
   props: {
     group: BlockGroup;
-    /** This group is the turn's live, trailing block. */
+    /** The turn's live, trailing block. */
     active?: boolean;
     streaming?: boolean;
     forceOpen?: boolean;
     top?: TopSpacing;
-    /** Where a process row sits on its work log's trunk. */
     edge?: BranchEdge;
-    /** The row is arriving, so its branch traces in (`Branch trace`). */
+    /** The row is arriving, so its branch traces in. */
     trace?: boolean;
   } & RowHandlers,
 ): JSX.Element {
@@ -184,9 +152,7 @@ export function BlockRow(
           );
         })()}
       </Match>
-      {/* Only an *answered* one reaches here (`groupBlocks`), and only ever with
-          something in it — but the card is guarded rather than trusting that, since an
-          empty one would render a heading over nothing. */}
+      {/* Guarded: an empty card would render a heading over nothing. */}
       <Match
         when={
           g().kind === "question" &&
@@ -238,10 +204,7 @@ export function BlockRow(
         </Branch>
       </Match>
       <Match when={g().kind === "context"}>
-        {/* On the trunk, because it happened in the turn's sequence — but never `active`:
-            the trunk's light means "this is running now", and an injection is a settled
-            fact the moment it exists. Lighting it would spend the one signal the
-            interface delivers in light on something with no duration. */}
+        {/* Never lit: the trunk's light means running now, and an injection is instant. */}
         <Branch edge={props.edge ?? LONE} trace={props.trace} chassis>
           <ContextInjectionCard
             injection={(g().blocks[0] as ContextBlock).injection}
