@@ -134,7 +134,7 @@ LEFT_OUT = (
         ),
     ),
     LeftOut(
-        "linked Discord chats",
+        "linked Discord channels",
         "the bot that answers them stays on this host",
         ("channel_links",),
     ),

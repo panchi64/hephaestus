@@ -126,7 +126,7 @@ _WORKER_BRIEF = (
 BUILTIN: tuple[AgentDefinition, ...] = (
     AgentDefinition(
         name=DEFAULT_AGENT,
-        description="the general-purpose agent every chat starts with",
+        description="the general-purpose agent every thread starts with",
         agent_class="talos",
         can_delegate=True,
         delegable=False,

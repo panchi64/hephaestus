@@ -39,7 +39,7 @@ def parse_custom_id(raw: str) -> ButtonPress | None:
 def approval_text(request: ApprovalRequest) -> str:
     """Each call whole, as many as fit in one message; the rest are counted, never cut
     mid-fence."""
-    head = "**The agent is waiting for approval:**"
+    head = "**Waiting for your approval:**"
     tail = (
         ["It also asked a question, which has to be answered in the app."]
         if request.questions

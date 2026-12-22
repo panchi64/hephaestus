@@ -283,7 +283,7 @@ class RoutineStore:
         schedule = _schedule(changes) if "schedule" in changes else None
         if rotate_webhook_token and (schedule or current.schedule).type != ScheduleType.WEBHOOK:
             raise RoutineValidationError(
-                "schedule", "rotateWebhookToken only applies to a webhook-type task"
+                "schedule", "rotateWebhookToken only applies to a routine a webhook starts"
             )
 
         def work(session: Session) -> ScheduledTask:

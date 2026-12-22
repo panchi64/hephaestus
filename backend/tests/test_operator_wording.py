@@ -46,24 +46,48 @@ def _called(node: ast.Call) -> str:
     return func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
 
 
-def _text(node: ast.AST) -> str:
+def _text(node: ast.AST, constants: dict[str, ast.expr]) -> str:
     """The literal prose of an argument, without what an f-string interpolates."""
-    if isinstance(node, ast.Constant):
-        return node.value if isinstance(node.value, str) else ""
-    if isinstance(node, ast.JoinedStr):
-        return "".join(_text(part) for part in node.values)
-    if isinstance(node, ast.BinOp):
-        return _text(node.left) + _text(node.right)
-    return ""
+    match node:
+        case ast.Constant(value=str(value)):
+            return value
+        case ast.Name(id=name) if name in constants:
+            return _text(constants[name], {})
+        case ast.JoinedStr(values=parts):
+            return "".join(_text(part, constants) for part in parts)
+        case ast.BinOp(left=left, right=right):
+            return _text(left, constants) + _text(right, constants)
+        case _:
+            return ""
+
+
+def _constants(module: ast.Module) -> dict[str, ast.expr]:
+    return {
+        target.id: node.value
+        for node in module.body
+        if isinstance(node, ast.Assign)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+
+
+def _worded(module: ast.Module) -> Iterator[str]:
+    constants = _constants(module)
+    for node in ast.walk(module):
+        if isinstance(node, ast.Call) and _called(node) in _RAISED:
+            detail = [k.value for k in node.keywords if k.arg == "detail"]
+            yield from (_text(arg, constants) for arg in (*node.args, *detail))
 
 
 def _messages() -> Iterator[str]:
     for package in _PACKAGES:
         for path in (_BACKEND / package).rglob("*.py"):
-            for node in ast.walk(ast.parse(path.read_text())):
-                if isinstance(node, ast.Call) and _called(node) in _RAISED:
-                    detail = [k.value for k in node.keywords if k.arg == "detail"]
-                    yield from (_text(arg) for arg in (*node.args, *detail))
+            yield from _worded(ast.parse(path.read_text()))
+
+
+def test_a_message_held_in_a_constant_is_read() -> None:
+    module = ast.parse('_NONE = "This chat is gone."\nraise HTTPException(404, detail=_NONE)')
+    assert "This chat is gone." in set(_worded(module))
 
 
 def test_error_messages_use_the_apps_words() -> None:

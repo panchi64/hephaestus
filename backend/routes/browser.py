@@ -27,7 +27,7 @@ router = APIRouter(prefix="/browser", tags=["browser"], dependencies=[Depends(de
 
 #: Shown verbatim in a toast.
 _UNAVAILABLE = "The browser is not available: the services VM or web fetch is not running."
-_NO_SESSION = "This conversation has no open browser."
+_NO_SESSION = "This thread has no open browser."
 
 
 class BrowserSessionInfo(BaseModel):
