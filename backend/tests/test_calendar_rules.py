@@ -34,9 +34,10 @@ NINE = datetime(2026, 6, 1, 9, tzinfo=MADRID)
 
 @contextmanager
 def _soon(seconds: float = 5) -> Generator[None]:
-    began = time.perf_counter()
+    # Processor time, which a busy machine doesn't stretch.
+    began = time.process_time()
     yield
-    assert time.perf_counter() - began < seconds
+    assert time.process_time() - began < seconds
 
 
 @pytest.mark.parametrize(
@@ -124,6 +125,14 @@ def test_the_dates_are_those_dateutil_gives(seed: int):
         "FREQ=WEEKLY;BYMONTH=2;BYMONTHDAY=30",
         "FREQ=MONTHLY;BYMONTH=2;BYMONTHDAY=30;UNTIL=20270101",
         "FREQ=MONTHLY;BYDAY=MO;BYSETPOS=32",
+        "FREQ=WEEKLY;BYDAY=MO;BYSETPOS=2",
+        "FREQ=WEEKLY;BYDAY=MO;BYSETPOS=" + ",".join(["2"] * 1900),
+        "FREQ=WEEKLY;BYDAY=MO;BYSETPOS=" + ",".join(map(str, range(2, 367))),
+        "FREQ=YEARLY;BYDAY=MO;BYSETPOS=" + ",".join(["366"] * 900),
+        "FREQ=MONTHLY;BYMONTH=2;BYMONTHDAY=30;BYDAY={nth}",
+        "FREQ=MONTHLY;BYDAY=6MO",
+        # dateutil fails while it walks this one.
+        "FREQ=YEARLY;BYMONTH=12;BYDAY=53MO",
         # A daily rule, or a yearly one, that repeats every second.
         "FREQ=DAILY;BYHOUR={h};BYMINUTE={m};BYSECOND={m}",
         "FREQ=YEARLY;BYDAY=MO,TU,WE;BYHOUR={h};BYMINUTE={m};BYSECOND={m}",
@@ -132,7 +141,8 @@ def test_the_dates_are_those_dateutil_gives(seed: int):
 )
 def test_a_rule_that_is_not_plain_or_too_much_to_walk_is_refused_soon(rule: str):
     hours, minutes = (",".join(map(str, range(top))) for top in (24, 60))
-    text = rule.replace("{h}", hours).replace("{m}", minutes)
+    weekdays = ",".join(f"{n}{day}" for n in range(1, 6) for day in ("MO", "TU", "WE", "TH", "FR"))
+    text = rule.replace("{h}", hours).replace("{m}", minutes).replace("{nth}", weekdays)
     with _soon(), pytest.raises(ValueError):
         accept_rule(text, NINE, all_day=False)
     with _soon(), pytest.raises(ValueError):
@@ -173,6 +183,10 @@ YEARLY = "RRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10"
         ("RRULE:FREQ=YEARLY;BYDAY=MO,TU,WE,TH,FR,SA,SU",),
         ("RRULE:FREQ=MONTHLY;BYHOUR=1,2,3;BYMINUTE=1,2,3",),
         ("RRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30",),
+        # Ended, counted or thinned so as to look harmless from another start.
+        ("RRULE:FREQ=YEARLY;BYDAY=MO,TU,WE,TH,FR,SA,SU;UNTIL=15000101T000000Z",),
+        ("RRULE:FREQ=YEARLY;BYDAY=MO,TU,WE,TH,FR,SA,SU;COUNT=9",),
+        ("RRULE:FREQ=YEARLY;INTERVAL=300;BYDAY=MO,TU,WE,TH,FR,SA,SU",),
         (YEARLY, "COMMENT:x\u2028RRULE:FREQ=SECONDLY"),
     ],
 )

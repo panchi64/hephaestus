@@ -5,10 +5,12 @@ ever without yielding a date. So nothing else in the calendar uses `dateutil.rru
 reads the text by a strict grammar, builds what is walked from the parts it read and never from
 the text, checks how much there is to walk, and returns a `Rule`, which stops after `MAX_STEPS`.
 
-Counting what dateutil yields bounds the work only if it yields at every step. It does for a
-rule that repeats by the day or more often once the parts that leave dates out are taken away,
-so `Rule` applies those itself. A rule by the week, month or year reaches the last year there is
-in fewer steps than the bound.
+Counting what dateutil yields bounds the work only if it yields at every step, and it looks at a
+rule's end only when it yields. It does so for a rule that repeats by the week or more often once
+the parts that leave dates out are taken away, so `Rule` applies those itself and gives every
+walk an end, `_HORIZON_YEARS` from now. A rule by the month or year that yields nothing goes on to
+the year 9999, which is few steps; what each costs is bounded by dropping repeated values and
+refusing positions no period has.
 """
 
 from __future__ import annotations
@@ -29,6 +31,10 @@ from services.calendar.limits import LAST_YEAR, reading
 MAX_STEPS = 500_000
 _LOOKAHEAD = timedelta(days=366)
 _MAX_CHARS = 4000
+_HORIZON_YEARS = 100
+_MAX_POSITIONS = 12
+# The highest number a weekday can have in a period (`5MO` of a month).
+_NTH_WEEKDAYS = {"MONTHLY": 5, "YEARLY": 53}
 
 _WEEKDAYS = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
 _DAY_NAME = f"(?:{'|'.join(_WEEKDAYS)})"
@@ -67,10 +73,20 @@ _PERIODS = {
 # By frequency, the parts that only leave out dates it would have without them.
 _DAY_FILTERS = ("BYMONTH", "BYMONTHDAY", "BYDAY")
 _FILTERS = {
+    "WEEKLY": ("BYMONTH",),
     "DAILY": _DAY_FILTERS,
     "HOURLY": (*_DAY_FILTERS, "BYHOUR"),
     "MINUTELY": (*_DAY_FILTERS, "BYHOUR", "BYMINUTE"),
     "SECONDLY": (*_DAY_FILTERS, "BYHOUR", "BYMINUTE", "BYSECOND"),
+}
+
+
+# By frequency, the parts RFC 5545 forbids or that would let a dense rule walk for nothing.
+_UNUSUAL = {
+    "WEEKLY": {"BYMONTHDAY", "BYYEARDAY", "BYWEEKNO"},
+    **dict.fromkeys(
+        ("DAILY", "HOURLY", "MINUTELY", "SECONDLY"), {"BYSETPOS", "BYYEARDAY", "BYWEEKNO"}
+    ),
 }
 
 
@@ -81,14 +97,17 @@ class Rule:
         self._parts: dict[str, str] = parts
         self._dtstart: datetime = dtstart
         filters = [name for name in _FILTERS.get(parts["FREQ"], ()) if name in parts]
-        #: The rule's own count, where dateutil can't keep it because it sees every step.
-        self._count: int | None = int(parts["COUNT"]) if filters and "COUNT" in parts else None
+        #: Kept here since dateutil sees every step, and takes no count beside an end.
+        self._count: int | None = int(parts["COUNT"]) if "COUNT" in parts else None
         self._kept: list[Callable[[datetime], bool]] = [
             _filter(name, parts[name]) for name in filters
         ]
-        own = {*filters, *(["COUNT"] if filters else [])}
-        text = _joined({name: value for name, value in parts.items() if name not in own})
-        steps = rrulestr(text, dtstart=dtstart)
+        own = {*filters, "COUNT"}
+        walked = {name: value for name, value in parts.items() if name not in own}
+        last_year = min(max(datetime.now(UTC).year, dtstart.year) + _HORIZON_YEARS, 9999)
+        if int(walked.get("UNTIL", "9999")[:4]) > last_year or "UNTIL" not in walked:
+            walked["UNTIL"] = f"{last_year}1231T235959Z"
+        steps = rrulestr(_joined(walked), dtstart=dtstart)
         if not isinstance(steps, rrule):
             raise ValueError("a recurrence rule is a single one")
         self._steps: rrule = steps
@@ -96,7 +115,7 @@ class Rule:
     def starts(self, until: datetime | None = None) -> Iterator[datetime]:
         """Every date, or those up to ``until``. Raises :class:`ValueError` after `MAX_STEPS`."""
         left = self._count
-        for taken, start in enumerate(self._steps):
+        for taken, start in enumerate(_walked(self._steps)):
             if taken >= MAX_STEPS:
                 raise ValueError(_TOO_OFTEN)
             if left == 0 or (until is not None and start > until):
@@ -136,6 +155,14 @@ class Rule:
 _TOO_OFTEN = "the event repeats too often, over too long a time, to be shown"
 
 
+def _walked(steps: rrule) -> Iterator[datetime]:
+    """dateutil's dates. It fails with an ``IndexError`` on some rules it has accepted."""
+    try:
+        yield from steps
+    except (LookupError, ArithmeticError) as exc:
+        raise ValueError("a recurrence rule's dates can't be worked out") from exc
+
+
 def rule_parts(rule: str) -> dict[str, str]:
     """A rule's parts by name, in capitals. Raises :class:`ValueError` for any text that RFC 5545
     doesn't allow, save a leading ``RRULE:`` and a trailing semicolon, which some apps write."""
@@ -149,13 +176,32 @@ def rule_parts(rule: str) -> dict[str, str]:
             raise ValueError(f"a recurrence rule can't have {clip(part, 60)!r}")
         if name in parts:
             raise ValueError(f"a recurrence rule has one {name}")
-        parts[name] = value
+        parts[name] = ",".join(dict.fromkeys(value.split(",")))
     if "FREQ" not in parts:
         raise ValueError("a recurrence rule needs a FREQ")
-    unusual = {"BYSETPOS", "BYYEARDAY", "BYWEEKNO"} & parts.keys()
-    if unusual and parts["FREQ"] in _FILTERS:
+    # In a yearly rule that names months, a weekday is counted within the month.
+    counted = "MONTHLY" if "BYMONTH" in parts else "YEARLY"
+    most = _NTH_WEEKDAYS.get(counted if parts["FREQ"] == "YEARLY" else parts["FREQ"], 99)
+    weekdays = parts.get("BYDAY", "").split(",")
+    if any(int(value[:-2].lstrip("+-") or 0) > most for value in weekdays):
+        raise ValueError(f"a {parts['FREQ']} recurrence rule has no such weekday")
+    unusual = _UNUSUAL.get(parts["FREQ"], set()) & parts.keys()
+    if unusual:
         raise ValueError(f"a {parts['FREQ']} recurrence rule can't have {min(unusual)}")
+    _require_positions(parts)
     return parts
+
+
+def _require_positions(parts: dict[str, str]) -> None:
+    """Raise :class:`ValueError` for a ``BYSETPOS`` that a period can't meet, or that names more
+    positions than any app writes."""
+    positions = [abs(int(value)) for value in parts.get("BYSETPOS", "").split(",") if value]
+    if len(positions) > _MAX_POSITIONS:
+        raise ValueError("a recurrence rule can't have that many positions")
+    if positions and max(positions) > _dates_in_a_period(parts):
+        raise ValueError("a recurrence rule names a position that never comes")
+    if positions and parts["FREQ"] == "WEEKLY" and "BYMONTH" in parts:
+        raise ValueError("a WEEKLY recurrence rule can't have BYSETPOS and BYMONTH")
 
 
 def canonical_rrule(rule: str) -> str:
@@ -238,9 +284,14 @@ def require_zone_rules(definition: str) -> None:
             raise ValueError("a time zone's clock doesn't change by an EXRULE")
         if name != "RRULE":
             continue
-        if rule_parts(value)["FREQ"] not in ("YEARLY", "MONTHLY"):
+        parts = rule_parts(value)
+        if parts["FREQ"] not in ("YEARLY", "MONTHLY"):
             raise ValueError("a time zone's clock changes by the year or month")
-        rule = parse_rule(value, _BEFORE_ZONES, all_day=False)
+        # dateutil walks this from the zone's own start, where the parts that thin or end a rule
+        # can fall otherwise than from here. So it is judged without them.
+        thinned = {"INTERVAL", "COUNT", "UNTIL"}
+        densest = {name: value for name, value in parts.items() if name not in thinned}
+        rule = parse_rule(_joined(densest), _BEFORE_ZONES, all_day=False)
         rule.require_dates()
         some = list(islice(rule.starts(), 14))
         if len(some) == 14 and some[-1] - some[0] < timedelta(days=365):
@@ -309,7 +360,9 @@ def _dates_in_a_period(parts: dict[str, str]) -> int:
         len(set(parts[name].split(","))) for name in finer if name not in _FILTERS.get(freq, ())
     )
     by_day = {"BYDAY", "BYMONTHDAY", "BYYEARDAY", "BYWEEKNO"} & parts.keys()
-    days = {"WEEKLY": 7, "MONTHLY": 31, "YEARLY": 366}.get(freq, 1) if by_day else 1
+    days = {"MONTHLY": 31, "YEARLY": 366}.get(freq, 1) if by_day else 1
+    if freq == "WEEKLY" and by_day:
+        days = len({value[-2:] for value in parts["BYDAY"].split(",")})
     if freq == "YEARLY" and not by_day and "BYMONTH" in parts:
         days = len(set(parts["BYMONTH"].split(",")))
     return times * days
