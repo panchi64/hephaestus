@@ -79,6 +79,15 @@ def export_ics(events: Sequence[EventView], *, calendar_name: str | None = None)
     return document.to_ical()
 
 
+def read_components(data: bytes | str) -> list[IEvent]:
+    """Every ``VEVENT`` in document order. Raises :class:`ValueError` when it isn't ICS."""
+    try:
+        document = ICalendar.from_ical(data)
+    except ValueError as exc:
+        raise ValueError(f"not a readable calendar file: {exc}") from exc
+    return [event for event in document.walk("VEVENT") if isinstance(event, IEvent)]
+
+
 def parse_ics(data: bytes | str) -> list[ParsedEvent]:
     """Every ``VEVENT`` in an ICS document, normalized.
 
@@ -86,14 +95,12 @@ def parse_ics(data: bytes | str) -> list[ParsedEvent]:
     with a log line** rather than failing the import — one malformed entry in a
     thousand-event file the operator didn't write shouldn't cost them the other 999.
     """
-    try:
-        document = ICalendar.from_ical(data)
-    except ValueError as exc:
-        raise ValueError(f"not a readable calendar file: {exc}") from exc
-
+    components = read_components(data)
+    series = {str(c.get("uid")) for c in components if c.get("recurrence-id") is None}
     parsed: list[ParsedEvent] = []
-    for component in document.walk("VEVENT"):
-        if not isinstance(component, IEvent):
+    for component in components:
+        # An override shares its series' UID, so an importer would store it over the series.
+        if component.get("recurrence-id") is not None and str(component.get("uid")) in series:
             continue
         try:
             parsed.append(_from_component(component))
@@ -216,7 +223,7 @@ def _to_component(event: EventView) -> IEvent:
 # --- import ---------------------------------------------------------------
 
 
-def _moment(prop: object) -> date | datetime:
+def moment_of(prop: object) -> date | datetime:
     """The date or date-time a ``DTSTART``/``DTEND``/``EXDATE`` value carries."""
     if not isinstance(prop, vDDDTypes) or not isinstance(prop.dt, date):
         raise TypeError("expected a date or date-time property")
@@ -227,7 +234,7 @@ def _from_component(component: IEvent) -> ParsedEvent:
     start_prop = component.get("dtstart")
     if start_prop is None:
         raise ValueError("VEVENT has no DTSTART")
-    raw_start = _moment(start_prop)
+    raw_start = moment_of(start_prop)
     all_day = not isinstance(raw_start, datetime)
 
     zone_name = _zone_name(start_prop, raw_start, all_day)
@@ -247,7 +254,7 @@ def _from_component(component: IEvent) -> ParsedEvent:
         description=_text(component.get("description")),
         location=_text(component.get("location")),
         rrule=rrule.to_ical().decode() if rrule is not None else None,
-        exdates=_exdates(component, all_day),
+        exdates=exdate_stamps(component, all_day),
     )
 
 
@@ -257,19 +264,21 @@ def _zone_name(start_prop: object, raw_start: date | datetime, all_day: bool) ->
     has to be expanded in. All-day events are date-based and are always stored in UTC."""
     if all_day:
         return UTC_TIMEZONE
-    tzid = start_prop.params.get("TZID") if isinstance(start_prop, vDDDTypes) else None
-    if tzid:
-        try:
-            _ = parse_zone(str(tzid))
-        except ValueError:
-            # An unknown/proprietary TZID (some exporters emit their own names) is not
-            # worth losing the event over — keep the instant, fall back to UTC.
-            logger.warning("calendar: unknown TZID %r on import; falling back to UTC", tzid)
-            return UTC_TIMEZONE
-        return str(tzid)
     tzinfo = raw_start.tzinfo if isinstance(raw_start, datetime) else None
     key: object = getattr(tzinfo, "key", None)
-    return str(key) if key else UTC_TIMEZONE
+    tzid = start_prop.params.get("TZID") if isinstance(start_prop, vDDDTypes) else None
+    if not tzid:
+        return str(key) if key else UTC_TIMEZONE
+    try:
+        _ = parse_zone(str(tzid))
+    except ValueError:
+        # The parser knows the Windows names Outlook writes. For any other name the instant
+        # is kept and the event falls back to UTC, rather than being lost.
+        if key:
+            return str(key)
+        logger.warning("calendar: unknown TZID %r on import; falling back to UTC", tzid)
+        return UTC_TIMEZONE
+    return str(tzid)
 
 
 def _instant(value: date | datetime, all_day: bool) -> datetime:
@@ -288,14 +297,14 @@ def _end_instant(component: IEvent, start: datetime, all_day: bool) -> datetime:
     then widens to an hour)."""
     end_prop = component.get("dtend")
     if end_prop is not None:
-        return _instant(_moment(end_prop), all_day)
+        return _instant(moment_of(end_prop), all_day)
     duration = component.get("duration")
     if isinstance(duration, vDDDTypes) and isinstance(duration.dt, timedelta):
         return start + duration.dt
     return start + timedelta(days=1) if all_day else start
 
 
-def _exdates(component: IEvent, all_day: bool) -> list[str]:
+def exdate_stamps(component: IEvent, all_day: bool) -> list[str]:
     """The ``EXDATE`` set as ISO UTC strings. The property may appear more than once and
     each occurrence may carry a list, so both shapes are flattened."""
     raw = component.get("exdate")

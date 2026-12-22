@@ -29,8 +29,12 @@ test("a series names both the occurrence and the date it began", () => {
 });
 
 test("the server's copy is mentioned only for a linked calendar", () => {
-  expect(deletionDetail(occurrence, series, linked)).toContain("server");
-  expect(deletionDetail(occurrence, undefined, linked)).toContain("server");
+  expect(deletionDetail(occurrence, series, linked)).toContain(
+    "Whichever you choose is deleted from the calendar's server too. If other people are invited, the server may tell them.",
+  );
+  expect(deletionDetail(occurrence, undefined, linked)).toBe(
+    "It is deleted from the calendar's server too. If other people are invited, the server may tell them. This can't be undone.",
+  );
   expect(
     deletionDetail(occurrence, undefined, { ...linked, synced: false }),
   ).toBe("This can't be undone.");

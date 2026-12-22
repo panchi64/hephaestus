@@ -155,6 +155,9 @@ class CalendarEvent(Table, table=True):
     # it. Both null for a purely local event.
     remote_href: str | None = Field(default=None)
     remote_etag: str | None = Field(default=None)
+    # The `exdates` the server's copy had at the last sync, in the same form. What
+    # `exdates` holds beyond them was cancelled only here. Null ⇒ not recorded.
+    remote_exdates: list[str] | None = Field(default=None, sa_column=Column(JSON, nullable=True))
 
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)

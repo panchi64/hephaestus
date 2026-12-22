@@ -14,8 +14,8 @@ Two shapes are worth knowing before reading the handlers:
   ``DELETE /calendar/events/{id}/occurrences?start=…`` cancels one instance and leaves the
   rule intact.
 
-The domain layer raises ``NotFoundError`` and plain ``ValueError`` for malformed input;
-both are mapped here (404 / 422) rather than anywhere below.
+The domain layer raises ``ValueError`` for malformed input and `DavError` or `SSRFError` for a
+calendar's server; both are mapped here (422 / 502) rather than anywhere below.
 """
 
 from __future__ import annotations
@@ -290,7 +290,7 @@ async def sync_calendar(calendar_id: str, request: Request) -> SyncOut:
     """
     service = deps.calendar(request)
     if not (await service.get_calendar(OPERATOR_ID, calendar_id)).synced:
-        raise HTTPException(status_code=422, detail="this calendar isn't linked to a server")
+        raise HTTPException(status_code=422, detail="This calendar isn't linked to a server.")
     result = await _sync(CalDavSync(service), calendar_id)
     if isinstance(result, str):
         raise HTTPException(status_code=502, detail=result)
@@ -354,7 +354,7 @@ async def export_ics_file(calendar_id: str, request: Request) -> Response:
 async def import_ics_file(calendar_id: str, request: Request, file: UploadFile) -> ImportOut:
     raw = await file.read()
     if len(raw) > _MAX_ICS_BYTES:
-        raise HTTPException(status_code=413, detail="calendar file is too large")
+        raise HTTPException(status_code=413, detail="That calendar file is too large.")
     service = deps.calendar(request)
     with _mapped():
         result = await import_into(service, OPERATOR_ID, calendar_id, raw)
@@ -390,10 +390,10 @@ async def list_occurrences(
     window_start = start or (now - _DEFAULT_WINDOW)
     window_end = end or (now + _DEFAULT_WINDOW)
     if window_end < window_start:
-        raise HTTPException(status_code=422, detail="end must not precede start")
+        raise HTTPException(status_code=422, detail="The end can't be before the start.")
     if window_end - window_start > _MAX_WINDOW:
         raise HTTPException(
-            status_code=422, detail=f"window must not exceed {_MAX_WINDOW.days} days"
+            status_code=422, detail=f"Pick a range of {_MAX_WINDOW.days} days or fewer."
         )
 
     service = deps.calendar(request)
@@ -458,12 +458,8 @@ async def update_event(event_id: str, body: EventUpdate, request: Request) -> Ev
 async def delete_event(event_id: str, request: Request) -> Response:
     """Delete the event, the whole series when it recurs, here and on its calendar's server.
     A server that can't do it is a 502, and the event stays."""
-    syncer = CalDavSync(deps.calendar(request))
-    try:
-        with _mapped():
-            await syncer.delete_event(OPERATOR_ID, event_id)
-    except (DavError, SSRFError) as exc:
-        raise HTTPException(status_code=502, detail=failure_reason(exc)) from exc
+    with _mapped():
+        await CalDavSync(deps.calendar(request)).delete_event(OPERATOR_ID, event_id)
     return Response(status_code=204)
 
 
@@ -471,10 +467,11 @@ async def delete_event(event_id: str, request: Request) -> Response:
 async def cancel_occurrence(
     event_id: str, request: Request, start: Annotated[datetime, Query()]
 ) -> EventOut:
-    """Cancel one instance of a series, leaving the rule intact."""
-    service = deps.calendar(request)
+    """Cancel one instance of a series, here and on its calendar's server, leaving the rule
+    intact. A server that can't do it is a 502, and the occurrence stays."""
+    syncer = CalDavSync(deps.calendar(request))
     with _mapped():
-        return _event_out(await service.cancel_occurrence(OPERATOR_ID, event_id, start))
+        return _event_out(await syncer.cancel_occurrence(OPERATOR_ID, event_id, start))
 
 
 # --- natural language (`CAL-3`) -------------------------------------------
@@ -500,12 +497,13 @@ async def parse_phrase(body: ParseIn, request: Request) -> DraftOut:
 
 @contextmanager
 def _mapped() -> Generator[None]:
-    """Map the two domain errors this surface can raise onto HTTP in one place, rather
-    than repeating the same pair of ``except`` clauses on a dozen handlers — an unknown id
-    is a 404 and malformed input (a bad zone, an unparseable rule, an empty title) is a
-    422, on every route here."""
+    """Map malformed input (a bad zone, an unparseable rule, an empty title) to a 422, and a
+    calendar server that failed or refused to a 502. An unknown id is a 404 already
+    (`core/http_errors.py`)."""
     try:
         yield
+    except (DavError, SSRFError) as exc:
+        raise HTTPException(status_code=502, detail=failure_reason(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

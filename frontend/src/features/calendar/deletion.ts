@@ -7,6 +7,8 @@ const dayOf = (evt: CalendarEvent): string => {
   return days ? shortDate(days.first) : "an unknown date";
 };
 
+const GUESTS_TOLD = "If other people are invited, the server may tell them.";
+
 /**
  * What the delete dialog says before anything goes.
  *
@@ -21,9 +23,9 @@ export function deletionDetail(
 ): string {
   const server = calendar?.synced === true;
   if (!series)
-    return `${server ? "It is deleted from the calendar's server too. " : ""}This can't be undone.`;
+    return `${server ? `It is deleted from the calendar's server too. ${GUESTS_TOLD} ` : ""}This can't be undone.`;
   const copy = server
-    ? " The series is deleted from the calendar's server too; a single occurrence is only deleted here."
+    ? ` Whichever you choose is deleted from the calendar's server too. ${GUESTS_TOLD}`
     : "";
   return `Delete only the occurrence on ${dayOf(evt)}, or the whole series that began on ${dayOf(series)}?${copy} This can't be undone.`;
 }

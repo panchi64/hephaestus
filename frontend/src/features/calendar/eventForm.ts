@@ -24,6 +24,8 @@ export interface EventForm {
 }
 
 const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+const MIDNIGHT = "00:00";
 const DEFAULT_START = "09:00";
 const LAST_HOUR = 23;
 
@@ -89,23 +91,38 @@ export function formFromEvent(evt: CalendarEvent): EventForm {
   };
 }
 
-/** Changes the start and moves the end with it, so the event keeps its length. */
+/** Changes the start and moves the end with it, so the event keeps its length. An all-day
+ *  event moves by its days alone; its hidden times stay as they are. */
 export function moveStart(
   form: EventForm,
   change: Partial<Pick<EventForm, "startDay" | "startTime">>,
 ): EventForm {
   const next = { ...form, ...change };
-  const to = wall(next.startDay, next.startTime);
+  const at = (day: string, time: string) =>
+    wall(day, form.allDay ? MIDNIGHT : time);
+  const to = at(next.startDay, next.startTime);
   // A date being typed is blank for a moment; the end waits until it reads again.
   if (Number.isNaN(to)) return next;
   const length =
-    wall(form.endDay, form.endTime) - wall(form.startDay, form.startTime);
-  const end = wall(next.endDay, next.endTime);
+    at(form.endDay, form.endTime) - at(form.startDay, form.startTime);
+  const end = at(next.endDay, next.endTime);
   let moved = end;
   if (length >= 0) moved = to + length;
-  else if (!(end >= to)) moved = to + HOUR_MS;
+  else if (!(end >= to)) moved = to + (form.allDay ? 0 : HOUR_MS);
   const { day, time } = wallFields(moved);
-  return { ...next, endDay: day, endTime: time };
+  return { ...next, endDay: day, endTime: form.allDay ? next.endTime : time };
+}
+
+/** Turns "All day" on or off. An event that ends at midnight doesn't reach into the day that
+ *  begins then, so that day isn't its last one. */
+export function setAllDay(form: EventForm, allDay: boolean): EventForm {
+  const next = { ...form, allDay };
+  const midnight = wall(form.endDay, form.endTime);
+  if (allDay === form.allDay || form.endTime !== MIDNIGHT) return next;
+  if (Number.isNaN(midnight)) return next;
+  if (!allDay) return { ...next, endDay: wallFields(midnight + DAY_MS).day };
+  const lastDay = wallFields(midnight - DAY_MS).day;
+  return { ...next, endDay: lastDay < form.startDay ? form.endDay : lastDay };
 }
 
 const instant = (day: string, time: string): number =>
@@ -115,7 +132,7 @@ const instant = (day: string, time: string): number =>
 export function formProblem(form: EventForm): string | null {
   if (!form.title.trim()) return "Give the event a title";
   if (!form.calendarId) return "Choose a calendar";
-  const time = (value: string) => (form.allDay ? "00:00" : value);
+  const time = (value: string) => (form.allDay ? MIDNIGHT : value);
   const start = instant(form.startDay, time(form.startTime));
   const end = instant(form.endDay, time(form.endTime));
   if (Number.isNaN(start)) return "Set when the event starts";
@@ -126,7 +143,7 @@ export function formProblem(form: EventForm): string | null {
 
 /** All-day dates travel as UTC midnights whatever the operator's zone. */
 const wireDay = (day: string, plus = 0): string => {
-  const at = new Date(wall(day, "00:00"));
+  const at = new Date(wall(day, MIDNIGHT));
   at.setUTCDate(at.getUTCDate() + plus);
   return at.toISOString();
 };

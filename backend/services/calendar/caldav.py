@@ -11,10 +11,15 @@ are never logged, returned or written back.
 **Scope.** Sync is pull-authoritative with a first-time push: remote changes win on
 conflict, local events that were never pushed are uploaded, and an event the server no
 longer has is removed locally, but only when the listing came back whole
-(`MAX_REMOTE_OBJECTS`). A sync never deletes from the server: telling a deleted row from one
-never created needs a tombstone the schema doesn't carry, and guessing would delete the
-operator's data off a server shared with other clients. `CalDavSync.delete_event` does, for
-the one event the operator named.
+(`MAX_REMOTE_OBJECTS`). A series' cancelled dates are the exception to "remote wins": the
+server decides the dates it has carried, and one cancelled only here stays cancelled
+(`cancellations.merge_server_cancellations`).
+
+A sync never deletes from the server: telling a deleted row from one never created needs a
+tombstone the schema doesn't carry, and guessing would delete the operator's data off a server
+shared with other clients. `CalDavSync.delete_event` and `cancel_occurrence` do, for what the
+operator named. Where the event has guests, a scheduling server (RFC 6638) then tells them:
+the guests that it is cancelled, or the organizer that the operator declined.
 """
 
 from __future__ import annotations
@@ -24,13 +29,16 @@ import re
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import Protocol
 
 from core.exceptions import SSRFError
 from core.ssrf import bare_url
-from services.calendar.dav import DavCollection, DavError, DavRefused, RemoteListing
-from services.calendar.ics import export_ics, parse_ics
-from services.calendar.service import CalendarService
+from services.calendar.dav import CHANGED, DavCollection, DavError, DavRefused, RemoteListing
+from services.calendar.ics import ParsedEvent, export_ics, parse_ics
+from services.calendar.ics_edit import SeriesMismatch, without_occurrence
+from services.calendar.recurrence import canonical_rrule
+from services.calendar.service import CalendarService, EventView
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +52,8 @@ class RemoteCalendar(Protocol):
 
     async def objects(self, limit: int) -> RemoteListing: ...
     async def put(self, uid: str, ics: str) -> tuple[str, str | None]: ...
+    async def fetch(self, href: str) -> tuple[str, str | None]: ...
+    async def replace(self, href: str, ics: str, etag: str | None) -> str | None: ...
     async def delete(self, href: str, etag: str | None) -> None: ...
 
 
@@ -76,8 +86,13 @@ def failure_reason(exc: Exception) -> str:
     return "something unexpected went wrong, and the backend log has the details"
 
 
+def _strong(etag: str) -> str:
+    """The etag without its weak mark, which a proxy may add to one of two equal copies."""
+    return etag.removeprefix("W/")
+
+
 class CalDavSync:
-    """Reconciles one calendar against its remote collection."""
+    """Reconciles one calendar against its remote collection, and deletes from both."""
 
     def __init__(self, calendars: CalendarService, *, connector: Connector = DavCollection) -> None:
         self._calendars: CalendarService = calendars
@@ -89,8 +104,7 @@ class CalDavSync:
         bound to a server and :class:`core.exceptions.SSRFError` when its URL resolves
         somewhere the system refuses to reach."""
         calendar = await self._calendars.get_calendar(owner_id, calendar_id)
-        url, username, password = await self._calendars.caldav_credentials(owner_id, calendar_id)
-        async with self._connector(url, username, password) as remote:
+        async with await self._opened(owner_id, calendar_id) as remote:
             listing = await remote.objects(MAX_REMOTE_OBJECTS)
             result = await self._apply_remote(owner_id, calendar_id, listing)
             if not calendar.read_only:
@@ -108,16 +122,73 @@ class CalDavSync:
         when the server fails.
         """
         event = await self._calendars.get_event(owner_id, event_id)
-        calendar = await self._calendars.get_calendar(owner_id, event.calendar_id)
-        if calendar.synced and event.remote_href:
-            if calendar.read_only:
-                raise ValueError("this calendar is read-only, so the event would come back")
-            url, username, password = await self._calendars.caldav_credentials(
-                owner_id, calendar.id
-            )
-            async with self._connector(url, username, password) as remote:
+        if event.remote_href and await self._is_linked(owner_id, event):
+            async with await self._opened(owner_id, event.calendar_id) as remote:
                 await remote.delete(event.remote_href, event.remote_etag)
         await self._calendars.delete_event(owner_id, event_id)
+
+    async def cancel_occurrence(
+        self, owner_id: str, event_id: str, occurrence_start: datetime
+    ) -> EventView:
+        """Delete one occurrence of a series from its server and then here, leaving the rest.
+
+        Fails as `delete_event` does, with nothing changed in either place, and also when the
+        series on the server has changed or has no such occurrence.
+        """
+        event = await self._calendars.get_event(owner_id, event_id)
+        # The store refuses an event that doesn't recur.
+        if not event.rrule or not await self._is_linked(owner_id, event):
+            return await self._calendars.cancel_occurrence(owner_id, event_id, occurrence_start)
+        async with await self._opened(owner_id, event.calendar_id) as remote:
+            etag = await self._rewrite(
+                remote,
+                event,
+                lambda document: without_occurrence(document, event.uid, occurrence_start),
+            )
+        return await self._calendars.cancel_occurrence(
+            owner_id, event_id, occurrence_start, on_server=True, remote_etag=etag
+        )
+
+    async def _is_linked(self, owner_id: str, event: EventView) -> bool:
+        """Whether the event has a copy on its calendar's server. Raises :class:`ValueError`
+        when it does and the calendar is read-only."""
+        calendar = await self._calendars.get_calendar(owner_id, event.calendar_id)
+        if not calendar.synced or not event.remote_href:
+            return False
+        if calendar.read_only:
+            raise ValueError("this calendar is read-only, so the event would come back")
+        return True
+
+    async def _opened(
+        self, owner_id: str, calendar_id: str
+    ) -> AbstractAsyncContextManager[RemoteCalendar]:
+        return self._connector(*await self._calendars.caldav_credentials(owner_id, calendar_id))
+
+    async def _rewrite(
+        self, remote: RemoteCalendar, event: EventView, change: Callable[[str], str | None]
+    ) -> str | None:
+        """Change the server's own copy of an event, and return the etag to store for it.
+
+        ``change`` gets the server's document, and returns it changed, or ``None`` to leave it.
+        The etag is ``None`` when the server's copy may hold something the stored one lacks,
+        so that the next sync reads it. Raises `DavRefused` when the server declines, or its
+        copy isn't the one last synced.
+        """
+        assert event.remote_href is not None
+        document, etag = await remote.fetch(event.remote_href)
+        known = event.remote_etag
+        if known is not None and etag is not None and _strong(etag) != _strong(known):
+            raise DavRefused(CHANGED)
+        try:
+            changed = change(document)
+        except SeriesMismatch as exc:
+            raise DavRefused(
+                f"{exc}; sync, and if it is still here, delete it where the calendar is kept"
+            ) from exc
+        if changed is None:
+            return known
+        written = await remote.replace(event.remote_href, changed, etag or known)
+        return written if known is not None else None
 
     async def _apply_remote(
         self,
@@ -146,7 +217,12 @@ class CalDavSync:
                     continue
                 seen_uids.add(entry.uid)
                 existing = await self._calendars.find_by_uid(owner_id, calendar_id, entry.uid)
-                if existing is not None and etag is not None and existing.remote_etag == etag:
+                if (
+                    existing is not None
+                    and etag is not None
+                    and (existing.remote_etag, existing.remote_href) == (etag, href)
+                ):
+                    await self._record_cancellations(owner_id, existing, entry)
                     continue
                 try:
                     if existing is None:
@@ -180,7 +256,7 @@ class CalDavSync:
                             location=entry.location or "",
                             rrule=entry.rrule,
                             clear_rrule=entry.rrule is None,
-                            exdates=entry.exdates,
+                            server_exdates=entry.exdates,
                             remote_href=href,
                             remote_etag=etag,
                         )
@@ -205,6 +281,22 @@ class CalDavSync:
             removed_locally=removed,
             skipped=skipped,
         )
+
+    async def _record_cancellations(
+        self, owner_id: str, event: EventView, entry: ParsedEvent
+    ) -> None:
+        """Note which cancellations the server's unchanged copy holds, for an event stored
+        without that. One moved here since has dates the server's can't be compared with."""
+        if event.remote_exdates is not None or event.rrule is None or entry.rrule is None:
+            return
+        same = (event.starts_at, event.timezone, event.all_day, event.rrule) == (
+            entry.starts_at,
+            entry.timezone,
+            entry.all_day,
+            canonical_rrule(entry.rrule),
+        )
+        if same:
+            _ = await self._calendars.update_event(owner_id, event.id, server_exdates=entry.exdates)
 
     async def _remove_vanished(self, owner_id: str, calendar_id: str, seen_uids: set[str]) -> int:
         """Delete local events that came from this server and are no longer on it. An event
@@ -236,7 +328,11 @@ class CalDavSync:
                 logger.warning("calendar: remote refused an event during push", exc_info=True)
                 continue
             _ = await self._calendars.update_event(
-                owner_id, event.id, remote_href=href, remote_etag=etag
+                owner_id,
+                event.id,
+                server_exdates=event.exdates,
+                remote_href=href,
+                remote_etag=etag,
             )
             pushed += 1
         return replace(result, pushed=pushed)

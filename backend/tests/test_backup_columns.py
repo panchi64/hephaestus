@@ -59,6 +59,7 @@ SET: dict[str, dict[str, object]] = {
         "timezone": "Europe/Madrid",
         "rrule": "FREQ=DAILY",
         "exdates": ["2026-06-15T09:00:00"],
+        "remote_exdates": ["2026-06-15T09:00:00"],
     },
     "Conversation": {
         "id": THREAD,

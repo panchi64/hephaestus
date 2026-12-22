@@ -1,4 +1,4 @@
-"""A minimal async CalDAV client: list a collection's events, upload and delete them (RFC 4791).
+"""A minimal async CalDAV client: list, read, write and delete a collection's events (RFC 4791).
 
 The collection URL is operator-supplied, so every request re-runs the SSRF guard and no
 redirect is followed: a public host that answers with a 3xx to a LAN address would
@@ -20,17 +20,19 @@ from urllib.parse import unquote, urljoin
 import httpx2
 
 from core.net import ResponseTooLarge, header, iter_capped
-from core.ssrf import assert_public_url
+from core.ssrf import assert_public_url, bare_url
 
 # Read up to the object limit, so this only bounds a pathological listing.
 MAX_LISTING_BYTES = 64 * 1024 * 1024
+MAX_OBJECT_BYTES = 8 * 1024 * 1024
+CHANGED = "the event changed on the server; sync, then delete it again"
 
 _TIMEOUT_S = 30.0
 _NS = {"d": "DAV:", "c": "urn:ietf:params:xml:ns:caldav"}
 _RESPONSE = "{DAV:}response"
-_CALENDAR_QUERY = b"""<?xml version="1.0" encoding="utf-8"?>
+_CALENDAR_QUERY = """<?xml version="1.0" encoding="utf-8"?>
 <c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
-  <d:prop><d:getetag/><c:calendar-data/></d:prop>
+  <d:prop>{props}</d:prop>
   <c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"/></c:comp-filter>
   </c:filter>
 </c:calendar-query>"""
@@ -100,42 +102,51 @@ class DavCollection:
     async def objects(self, limit: int) -> RemoteListing:
         """Every event object in the collection, up to ``limit``.
 
-        Parsed as it streams, so reading stops at the limit and no single parse holds the
-        event loop for the whole listing.
+        Reading stops at the limit.
         """
-        headers = {"Depth": "1", "Content-Type": "application/xml; charset=utf-8"}
         objects: list[tuple[str, str, str | None]] = []
-        async with self._open("REPORT", self._url, headers, _CALENDAR_QUERY) as response:
-            if response.status_code != 207:
-                raise DavError(f"listing the calendar failed: HTTP {response.status_code}")
-            # The body is untrusted. Expat resolves no external entity and caps entity
-            # amplification, so XXE and billion-laughs both surface as ParseError.
-            parser: ElementTree.XMLPullParser[ElementTree.Element] = ElementTree.XMLPullParser(
-                events=("end",)
-            )
-            try:
-                async with aclosing(iter_capped(response, MAX_LISTING_BYTES)) as chunks:
-                    async for chunk in chunks:
-                        parser.feed(chunk)
-                        for event in parser.read_events():
-                            element = event[-1]
-                            if not isinstance(element, ElementTree.Element):
-                                continue
-                            if element.tag != _RESPONSE:
-                                continue
-                            entry = self._entry(element)
-                            element.clear()
-                            if entry is None:
-                                continue
-                            if len(objects) >= limit:
-                                return RemoteListing(objects, truncated=True)
-                            objects.append(entry)
-                parser.close()
-            except ElementTree.ParseError as exc:
-                raise DavError(f"the server's listing is not valid XML: {exc}") from exc
-            except ResponseTooLarge as exc:
-                raise DavError(f"the server's listing is too large: {exc}") from exc
+        async with aclosing(self._listing("<c:calendar-data/>")) as responses:
+            async for response in responses:
+                href = self._listed_address(response)
+                data, etag = _ok_props(response)
+                if href is None or not data:
+                    continue
+                if len(objects) >= limit:
+                    return RemoteListing(objects, truncated=True)
+                objects.append((data, href, etag))
         return RemoteListing(objects)
+
+    async def fetch(self, href: str) -> tuple[str, str | None]:
+        """One object as ``(ics, etag)``. Raises :class:`DavRefused` when it is gone or the
+        server won't give it."""
+        address = await self._address(href)
+        # Some servers mark the etag of a compressed answer, which then matches no other.
+        headers = {"Accept": "text/calendar", "Accept-Encoding": "identity"}
+        async with self._open("GET", address, headers, b"") as response:
+            if response.status_code in (404, 410):
+                raise DavRefused("the event is no longer on the server; sync to remove it here")
+            if response.status_code != 200:
+                raise DavRefused(f"the server refused to show the event: {_status(response)}")
+            try:
+                async with aclosing(iter_capped(response, MAX_OBJECT_BYTES)) as chunks:
+                    body = b"".join([chunk async for chunk in chunks])
+                return body.decode(), header(response.headers, "etag")
+            except ResponseTooLarge as exc:
+                raise DavError(f"the server's copy of the event is too large: {exc}") from exc
+            except UnicodeDecodeError as exc:
+                raise DavError("the server's copy of the event can't be read") from exc
+
+    async def replace(self, href: str, ics: str, etag: str | None) -> str | None:
+        """Overwrite one object, unless it changed since ``etag``, and return its new etag.
+        Raises :class:`DavRefused` when the server declines."""
+        address = await self._address(href)
+        headers = {"Content-Type": "text/calendar; charset=utf-8", **_unchanged_since(etag)}
+        async with self._open("PUT", address, headers, ics.encode()) as response:
+            if response.status_code == 412:
+                raise DavRefused(CHANGED)
+            if response.status_code not in (200, 201, 204):
+                raise DavRefused(f"the server refused the change: {_status(response)}")
+            return header(response.headers, "etag")
 
     async def put(self, uid: str, ics: str) -> tuple[str, str | None]:
         """Create the event in the collection and return its href and etag.
@@ -152,30 +163,87 @@ class DavCollection:
 
     async def delete(self, href: str, etag: str | None) -> None:
         """Delete one object, unless it changed since ``etag``. One already gone is fine.
-
-        An ``href`` outside the collection is left alone: it belongs to a server the
-        calendar was linked to before, and this one's credentials must not go there.
-        Raises :class:`DavRefused` when the server declines.
-        """
-        if not _is_inside(self._url, href):
-            return
-        # `If-Match` never matches a weak etag, so sending one would block every delete.
-        guarded = etag is not None and not etag.startswith("W/")
-        headers = {"If-Match": etag} if etag is not None and guarded else {}
-        async with self._open("DELETE", href, headers, b"") as response:
+        Raises :class:`DavRefused` when the server declines."""
+        address = await self._address(href)
+        async with self._open("DELETE", address, _unchanged_since(etag), b"") as response:
             if response.status_code == 412:
-                raise DavRefused("the event changed on the server; sync, then delete it again")
+                raise DavRefused(CHANGED)
             if response.status_code in (404, 410):
                 return
-            if not 200 <= response.status_code < 300:
-                raise DavRefused(f"the server refused the deletion: HTTP {response.status_code}")
+            # A 207 reports what could not be deleted.
+            if response.status_code not in (200, 202, 204):
+                raise DavRefused(f"the server refused the deletion: {_status(response)}")
 
-    def _entry(self, response: ElementTree.Element) -> tuple[str, str, str | None] | None:
+    async def _address(self, href: str) -> str:
+        """Where to reach an object by the ``href`` a listing gave.
+
+        One outside the collection's URL is used only if the collection lists it now: the URL
+        may be an alias, or the ``href`` may be left from another calendar on this server.
+        Raises :class:`DavRefused` otherwise, and for another origin, where this collection's
+        credentials must not go.
+        """
+        # Before any parsing: the parser's error quotes a password saved in the URL.
+        await assert_public_url(self._url)
+        address = _on_origin(self._url, href)
+        if address is None:
+            raise DavRefused(
+                "the event is at another address than its calendar, where this calendar's "
+                + "sign-in must not go"
+            )
+        if _is_inside(self._url, address):
+            return address
+        # A listing may name the collection itself, which must never be written or deleted.
+        if not address.endswith("/") and address != self._url.rstrip("/"):
+            async with aclosing(self._listing()) as responses:
+                async for response in responses:
+                    if self._listed_address(response) == address:
+                        return address
+        raise DavRefused("the event is not in the linked calendar on the server; sync, then retry")
+
+    async def _listing(self, extra: str = "") -> AsyncGenerator[ElementTree.Element]:
+        """The collection's answer for each event object: its etag and the ``extra`` props.
+
+        Parsed as it streams, so no single parse holds the event loop for the whole listing.
+        An element is emptied once the caller asks for the next.
+        """
+        headers = {"Depth": "1", "Content-Type": "application/xml; charset=utf-8"}
+        query = _CALENDAR_QUERY.format(props=f"<d:getetag/>{extra}").encode()
+        async with self._open("REPORT", self._url, headers, query) as response:
+            if response.status_code != 207:
+                raise DavError(f"listing the calendar failed: {_status(response)}")
+            # The body is untrusted. Expat resolves no external entity and caps entity
+            # amplification, so XXE and billion-laughs both surface as ParseError.
+            parser: ElementTree.XMLPullParser[ElementTree.Element] = ElementTree.XMLPullParser(
+                events=("end",)
+            )
+            try:
+                async with aclosing(iter_capped(response, MAX_LISTING_BYTES)) as chunks:
+                    async for chunk in chunks:
+                        parser.feed(chunk)
+                        for event in parser.read_events():
+                            element = event[-1]
+                            if not isinstance(element, ElementTree.Element):
+                                continue
+                            if element.tag != _RESPONSE:
+                                continue
+                            yield element
+                            element.clear()
+                parser.close()
+            except ElementTree.ParseError as exc:
+                raise DavError(f"the server's listing is not valid XML: {exc}") from exc
+            except ResponseTooLarge as exc:
+                raise DavError(f"the server's listing is too large: {exc}") from exc
+
+    def _listed_address(self, response: ElementTree.Element) -> str | None:
+        """Where a listed object is, on the collection's own origin when it can be."""
         href = response.findtext("d:href", namespaces=_NS)
-        data, etag = _ok_props(response)
-        if not href or not data:
+        if not href:
             return None
-        return data, urljoin(self._url, href.strip()), etag
+        try:
+            listed = urljoin(self._url, href.strip())
+        except ValueError:
+            raise DavError("the server listed an event at an address that can't be read") from None
+        return _on_origin(self._url, listed) or listed
 
     @asynccontextmanager
     async def _open(
@@ -196,13 +264,18 @@ class DavCollection:
                     self._auth = self._basic
                     response = await self._send(method, url, headers, content)
                 if 300 <= response.status_code < 400:
-                    target = header(response.headers, "location") or "elsewhere"
-                    raise DavError(f"the server redirected to {target}; save that URL instead")
+                    raise DavError(
+                        f"the server redirected to {_target(url, response)} instead; "
+                        + "link the calendar to that address"
+                    )
                 yield response
             finally:
                 await response.aclose()
         except httpx2.HTTPError as exc:
             raise DavError(f"could not reach the CalDAV server: {exc}") from exc
+        except httpx2.InvalidURL:
+            # Not chained: the parser's error quotes the part it couldn't read.
+            raise DavError("the event's address on the server can't be read") from None
 
     async def _send(
         self, method: str, url: str, headers: dict[str, str], content: bytes
@@ -211,17 +284,50 @@ class DavCollection:
         return await self._client.send(request, auth=self._auth, stream=True)
 
 
-def _is_inside(collection: str, href: str) -> bool:
-    """Whether ``href`` names an object under ``collection``, on the same origin."""
-    base, target = httpx2.URL(collection), httpx2.URL(href)
-    root = unquote(base.path)
-    path = unquote(target.path)
-    return (
-        (base.scheme, base.host, base.port) == (target.scheme, target.host, target.port)
-        and path.startswith(root)
-        and path != root
-        and ".." not in path.split("/")
-    )
+def _on_origin(collection: str, href: str) -> str | None:
+    """``href`` as an address on the collection's own origin, or ``None`` when it is on another.
+
+    A server behind a TLS proxy may name its objects by `http://`; those are reached by the
+    collection's `https://`.
+    """
+    try:
+        base, target = httpx2.URL(collection), httpx2.URL(href)
+    except httpx2.InvalidURL:
+        return None
+    if target.host != base.host:
+        return None
+    if (target.scheme, target.port) == (base.scheme, base.port):
+        return href
+    if (base.scheme, target.scheme) == ("https", "http") and target.port in (None, base.port):
+        return str(target.copy_with(scheme="https", port=base.port))
+    return None
+
+
+def _is_inside(collection: str, address: str) -> bool:
+    """Whether ``address``, on the collection's origin, names an object under it."""
+    root, path = (unquote(httpx2.URL(url).path) for url in (collection, address))
+    return path.startswith(root) and path != root and ".." not in path.split("/")
+
+
+def _unchanged_since(etag: str | None) -> dict[str, str]:
+    """The header that makes a write fail if the object changed. `If-Match` never matches a
+    weak etag, so with one it is left out."""
+    return {} if etag is None or etag.startswith("W/") else {"If-Match": etag}
+
+
+def _target(url: str, response: httpx2.Response) -> str:
+    """Where a redirect points, safe to quote."""
+    location = header(response.headers, "location")
+    if location is None:
+        return "another address"
+    try:
+        return bare_url(urljoin(url, location))
+    except ValueError:
+        return "an unreadable address"
+
+
+def _status(response: httpx2.Response) -> str:
+    return f"HTTP {response.status_code}"
 
 
 def _resource_name(uid: str) -> str:

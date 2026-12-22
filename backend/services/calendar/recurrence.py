@@ -30,11 +30,10 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from dateutil.rrule import rrulestr
+from dateutil.rrule import rrule, rruleset, rrulestr
 from icalendar.prop import vRecur
 
 from core.serde import as_utc
@@ -76,7 +75,7 @@ def canonical_rrule(rule: str) -> str:
         return text
 
 
-def normalize_rrule(rule: str, zone: ZoneInfo, *, all_day: bool) -> str:
+def normalize_rrule(rule: str, zone: tzinfo, *, all_day: bool) -> str:
     """Rewrite an ``UNTIL`` into the UTC form ``dateutil`` accepts alongside an aware
     ``dtstart``. A date-only ``UNTIL=20260630`` is read as midnight in the expansion zone;
     a floating ``UNTIL=20260630T235900`` likewise. An already-UTC value is left alone."""
@@ -96,6 +95,16 @@ def normalize_rrule(rule: str, zone: ZoneInfo, *, all_day: bool) -> str:
         return f"UNTIL={moment.astimezone(UTC):%Y%m%dT%H%M%SZ}"
 
     return _UNTIL_RE.sub(replace, text)
+
+
+def parse_rule(rule: str, dtstart: datetime, *, all_day: bool) -> rrule | rruleset:
+    """The series of ``rule`` from ``dtstart``, whose wall clock and zone each occurrence keeps.
+    ``dtstart`` must be aware. Raises :class:`ValueError` for a rule that can't be read."""
+    zone = dtstart.tzinfo or UTC
+    try:
+        return rrulestr(normalize_rrule(rule, zone, all_day=all_day), dtstart=dtstart)
+    except (ValueError, TypeError) as exc:
+        raise ValueError(f"invalid recurrence rule {rule!r}: {exc}") from exc
 
 
 def expand(
@@ -131,13 +140,8 @@ def expand(
     # All-day series live on the calendar grid, so they are expanded in UTC and never
     # localized; a timed series is expanded on its own wall clock (see the module docstring).
     zone = ZoneInfo("UTC") if all_day else parse_zone(timezone)
-    dtstart = start.astimezone(zone)
-    try:
-        rule = rrulestr(normalize_rrule(rrule, zone, all_day=all_day), dtstart=dtstart)
-    except (ValueError, TypeError) as exc:
-        raise ValueError(f"invalid recurrence rule {rrule!r}: {exc}") from exc
-
-    cancelled = _cancelled_instants(exdates)
+    rule = parse_rule(rrule, start.astimezone(zone), all_day=all_day)
+    cancelled = cancelled_instants(exdates)
     # `between` is start-keyed, so widen the left edge by the duration — an occurrence that
     # started before the window can still be running inside it.
     occurrences: list[tuple[datetime, datetime]] = []
@@ -181,73 +185,7 @@ def next_occurrence(
     return next(((s, e) for s, e in found if s >= moment), None)
 
 
-@dataclass(frozen=True)
-class SeriesStart:
-    """Where a series begins and the clock it repeats on."""
-
-    at: datetime
-    timezone: str
-    all_day: bool
-
-    @property
-    def zone(self) -> ZoneInfo:
-        """The zone the series is expanded in: UTC for all-day dates."""
-        return ZoneInfo("UTC") if self.all_day else parse_zone(self.timezone)
-
-    @property
-    def wall(self) -> datetime:
-        return as_utc(self.at).astimezone(self.zone).replace(tzinfo=None)
-
-
-def move_exdates(
-    exdates: Iterable[str], rrule: str, old: SeriesStart, new: SeriesStart
-) -> list[str]:
-    """The cancellations of a series whose start moved from ``old`` to ``new``.
-
-    Each moves by the change on the wall clock, so a clock change between the start and the
-    cancelled date can't bend it. When the start moved by a day or more, a date the series
-    still falls on stays cancelled: starting a weekday series on Wednesday instead of Monday
-    leaves its other dates where they were.
-    """
-    if (old.wall, old.zone.key) == (new.wall, new.zone.key):
-        return list(exdates)
-    shift = new.wall - old.wall
-    moved: dict[str, None] = {}
-    for moment in sorted(_cancelled_instants(exdates)):
-        wall = moment.astimezone(old.zone).replace(tzinfo=None)
-        # An occurrence in a skipped hour reads back an hour late; its date still says when
-        # it was meant to be.
-        nominal = datetime.combine(wall.date(), old.wall.time())
-        if nominal.replace(tzinfo=old.zone).astimezone(UTC) == moment:
-            wall = nominal
-        target = _instant(wall + shift, new.zone)
-        if abs(shift) >= timedelta(days=1):
-            same_day = _instant(datetime.combine(wall.date(), new.wall.time()), new.zone)
-            if _falls_on(same_day, rrule, new):
-                target = same_day
-        moved[target.isoformat()] = None
-    return list(moved)
-
-
-def _instant(wall: datetime, zone: ZoneInfo) -> datetime:
-    return wall.replace(tzinfo=zone).astimezone(UTC)
-
-
-def _falls_on(moment: datetime, rrule: str, series: SeriesStart) -> bool:
-    """Whether the series has an occurrence starting exactly at ``moment``."""
-    found = expand(
-        starts_at=series.at,
-        ends_at=series.at,
-        timezone=series.timezone,
-        all_day=series.all_day,
-        rrule=rrule,
-        window_start=moment,
-        window_end=moment + timedelta(seconds=1),
-    )
-    return any(start == moment for start, _ in found)
-
-
-def _cancelled_instants(exdates: Iterable[str]) -> set[datetime]:
+def cancelled_instants(exdates: Iterable[str]) -> set[datetime]:
     """The ``EXDATE`` set as UTC instants. An unparseable entry is skipped rather than
     failing the read — a corrupt cancellation should cost the operator one stray
     occurrence, not their whole calendar."""

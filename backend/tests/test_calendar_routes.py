@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
 import httpx2
@@ -27,7 +28,9 @@ from agent import build_chat_orchestrator, build_resume_orchestrator
 from core.container import ServiceContainer
 from routes.deps import OPERATOR_ID, app_state
 from runs import ApprovalRequired, Run, RunRegistry, RunStatus, RunStream
-from services.calendar import CalendarService
+from services.calendar import CalendarService, EventView
+from services.calendar.caldav import CalDavSync
+from services.calendar.dav import DavError
 from services.conversations import ConversationBinding
 from services.permissions import PermissionLevel
 from tools import RunDeps
@@ -35,6 +38,7 @@ from tools.calendar import calendar_toolset
 
 from ._helpers import bodies_of, client_app, parked_turn, register_stub_provider, stub_resolution
 from ._json import JSON, arr, json_body, obj, s
+from .test_caldav_sync import REMOTE_URL, FakeRemoteCalendar
 
 
 async def _calendar(client: httpx2.AsyncClient, name: str = "Personal", **extra: str) -> str:
@@ -166,10 +170,15 @@ async def test_an_event_its_server_would_not_delete_stays():
             calendar_id,
             title="Standup",
             starts_at=datetime(2026, 6, 1, 9, tzinfo=UTC),
+            rrule="FREQ=DAILY",
             remote_href="http://127.0.0.1:8080/dav/a.ics",
         )
-        assert (await client.delete(f"/calendar/events/{event.id}")).status_code == 502
-        assert (await client.get(f"/calendar/events/{event.id}")).status_code == 200
+        url = f"/calendar/events/{event.id}"
+        one = await client.delete(f"{url}/occurrences", params={"start": "2026-06-02T09:00:00Z"})
+        assert one.status_code == 502
+        assert "not one Hephaestus is allowed to reach" in s(json_body(one)["detail"])
+        assert (await client.delete(url)).status_code == 502
+        assert json_body(await client.get(url))["exdates"] == []
 
 
 async def test_deleting_a_series_takes_every_occurrence():
@@ -527,6 +536,139 @@ async def test_the_agent_moves_one_occurrence_of_a_series():
         ]
 
 
+@asynccontextmanager
+async def _synced_series(
+    monkeypatch: pytest.MonkeyPatch,
+) -> AsyncGenerator[tuple[RunDeps, CalendarService, FakeRemoteCalendar, EventView]]:
+    """The agent's calendar with a daily series that is also on a fake server."""
+    async with client_app() as (_client, app):
+        owner, service = await _service_deps(app)
+        remote = FakeRemoteCalendar([])
+
+        def syncer(calendars: CalendarService) -> CalDavSync:
+            return CalDavSync(calendars, connector=remote.connector)
+
+        monkeypatch.setattr("tools.calendar.CalDavSync", syncer)
+        calendar = await service.create_calendar(owner, "Work", caldav_url=REMOTE_URL)
+        event = await service.create_event(
+            owner,
+            calendar.id,
+            title="Standup",
+            starts_at=datetime(2026, 6, 8, 9, tzinfo=UTC),
+            timezone="UTC",
+            rrule="FREQ=DAILY",
+        )
+        _ = await syncer(service).sync(owner, calendar.id)
+        yield _deps(owner, ServiceContainer.of(service)), service, remote, event
+
+
+_ONE = "2026-06-09T09:00:00+00:00"
+
+
+async def test_the_agents_deletions_reach_the_calendars_server(monkeypatch: pytest.MonkeyPatch):
+    async with _synced_series(monkeypatch) as (deps, service, remote, event):
+        _ = await _call(deps, "delete", event_id=event.id, occurrence_start=_ONE)
+        assert "EXDATE:20260609T090000Z" in remote.stored[0].data
+
+        _ = await _call(deps, "delete", event_id=event.id)
+        assert remote.stored == []
+        assert await service.list_events(deps.owner_id) == []
+
+
+async def test_a_server_failure_fails_the_agents_deletion_and_change(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    async with _synced_series(monkeypatch) as (deps, service, remote, event):
+        remote.failure = DavError("could not reach https://op:hunter2@dav.example.com/")
+        stored = await service.list_events(deps.owner_id)
+
+        for name, args in (
+            ("delete", {}),
+            ("delete", {"occurrence_start": _ONE}),
+            ("save", {"occurrence_start": _ONE, "title": "Later"}),
+        ):
+            with pytest.raises(ToolFailed, match="could not reach https://dav.example.com") as told:
+                _ = await _call(deps, name, event_id=event.id, **args)
+            assert "hunter2" not in str(told.value)
+
+        assert await service.list_events(deps.owner_id) == stored
+
+
+async def test_the_agent_moves_one_occurrence_out_of_a_synced_series(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    async with _synced_series(monkeypatch) as (deps, service, remote, event):
+        moved = obj(
+            await _call(
+                deps,
+                "save",
+                event_id=event.id,
+                occurrence_start=_ONE,
+                start="2026-06-09T11:00:00Z",
+            )
+        )
+        assert "EXDATE:20260609T090000Z" in remote.stored[0].data
+        # Uploaded by the next sync, as any event made here.
+        assert (await service.get_event(deps.owner_id, s(moved["event_id"]))).remote_href is None
+
+
+async def test_the_card_names_the_servers_copy_only_when_there_is_one(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    async with _synced_series(monkeypatch) as (deps, service, _remote, event):
+        never_pushed = await service.create_event(
+            deps.owner_id,
+            event.calendar_id,
+            title="New",
+            starts_at=datetime(2026, 6, 8, 9, tzinfo=UTC),
+        )
+        for args, named in (
+            ({"event_id": event.id}, True),
+            ({"event_id": event.id, "occurrence_start": _ONE}, True),
+            ({"event_id": never_pushed.id}, False),
+        ):
+            _, run = await _run_delete(service, deps.owner_id, "auto", args)
+            (asked,) = bodies_of(run, ApprovalRequired)
+            assert asked.explanation is not None
+            told = asked.explanation.endswith(
+                "The copy on the calendar's server goes too. "
+                + "If other people are invited, the server may tell them."
+            )
+            assert told is named
+
+
+async def test_changing_one_synced_occurrence_says_the_server_and_its_guests_are_reached(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    async with _synced_series(monkeypatch) as (deps, service, remote, event):
+        one = {"event_id": event.id, "occurrence_start": _ONE, "title": "Later"}
+        reg, run = await _run_call(service, deps.owner_id, "auto", one, name="calendar_save")
+        (asked,) = bodies_of(run, ApprovalRequired)
+        assert asked.explanation == (
+            "Takes the Tue 9 Jun 2026 09:00–10:00 (UTC) occurrence of “Standup” out of its "
+            "series, on the calendar's server too, and saves the changed one as its own event. "
+            "If other people are invited, the server may tell them."
+        )
+        assert remote.replaced == []
+
+        resumed = await reg.resume(
+            run.id,
+            build_resume_orchestrator(
+                parked_turn(run),
+                {"call": ToolApproved()},
+                capabilities=ServiceContainer.of(service),
+            ),
+        )
+        assert resumed is not None
+        await resumed.wait()
+        assert len(remote.replaced) == 1
+
+        whole = {"event_id": event.id, "title": "Later"}
+        _, run = await _run_call(service, deps.owner_id, "auto", whole, name="calendar_save")
+        (asked,) = bodies_of(run, ApprovalRequired)
+        assert "invited" not in (asked.explanation or "")
+
+
 async def test_the_agent_falls_back_to_the_first_writable_calendar():
     async with client_app() as (_client, app):
         owner, service = await _service_deps(app)
@@ -635,8 +777,8 @@ async def test_editing_an_event_moves_it_and_keeps_its_zone():
         assert body["title"] == "Review"  # an omitted field is left alone
 
 
-def _deleting(args: dict[str, str]) -> FunctionModel:
-    """A model that asks for one `calendar_delete` and answers once anything comes back."""
+def _calling(name: str, args: dict[str, str]) -> FunctionModel:
+    """A model that makes one call and answers once anything comes back."""
 
     async def stream_fn(
         messages: list[ModelMessage], _info: AgentInfo
@@ -644,9 +786,7 @@ def _deleting(args: dict[str, str]) -> FunctionModel:
         if any(isinstance(part, ToolReturnPart) for message in messages for part in message.parts):
             yield "done"
             return
-        yield {
-            0: DeltaToolCall(name="calendar_delete", json_args=json.dumps(args), tool_call_id="del")
-        }
+        yield {0: DeltaToolCall(name=name, json_args=json.dumps(args), tool_call_id="call")}
 
     return FunctionModel(stream_function=stream_fn)
 
@@ -654,13 +794,24 @@ def _deleting(args: dict[str, str]) -> FunctionModel:
 async def _run_delete(
     service: CalendarService, owner: str, permission: PermissionLevel, args: dict[str, str]
 ) -> tuple[RunRegistry, Run]:
+    return await _run_call(service, owner, permission, args, name="calendar_delete")
+
+
+async def _run_call(
+    service: CalendarService,
+    owner: str,
+    permission: PermissionLevel,
+    args: dict[str, str],
+    *,
+    name: str,
+) -> tuple[RunRegistry, Run]:
     reg = RunRegistry()
     run = reg.submit(
         kind="chat",
         owner_id=owner,
         orchestrator=build_chat_orchestrator(
-            "delete it",
-            model=_deleting(args),
+            "do it",
+            model=_calling(name, args),
             categories={"calendar": calendar_toolset()},
             capabilities=ServiceContainer.of(service),
             binding=ConversationBinding(permission=permission),
@@ -695,7 +846,7 @@ async def test_a_calendar_delete_asks_once_naming_the_event_and_its_day():
         resumed = await reg.resume(
             run.id,
             build_resume_orchestrator(
-                parked, {"del": ToolApproved()}, capabilities=ServiceContainer.of(service)
+                parked, {"call": ToolApproved()}, capabilities=ServiceContainer.of(service)
             ),
         )
         assert resumed is not None

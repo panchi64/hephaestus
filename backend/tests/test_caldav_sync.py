@@ -12,13 +12,15 @@ from types import TracebackType
 from typing import Self, override
 
 import pytest
+from sqlmodel import Session
 
 from core.db import init_db, make_engine
 from core.exceptions import SSRFError
 from core.vault import Vault
-from services.calendar import CalendarService
+from models.calendar import CalendarEvent
+from services.calendar import CalendarService, EventView
 from services.calendar.caldav import CalDavSync, RemoteCalendar, failure_reason
-from services.calendar.dav import DavError, DavRefused, RemoteListing
+from services.calendar.dav import CHANGED, DavError, DavRefused, RemoteListing
 from services.calendar.ics import export_ics
 
 OWNER = "operator"
@@ -45,6 +47,11 @@ class FakeRemoteCalendar(RemoteCalendar):
 
     def __init__(self, objects: list[FakeRemoteObject]) -> None:
         self.stored: list[FakeRemoteObject] = objects
+        self.replaced: list[str] = []
+        #: What a fetch or a deletion raises.
+        self.failure: Exception | None = None
+        #: Whether a replacement answers with the new etag, as some servers don't.
+        self.tells_etags: bool = True
         self.opened_with: list[tuple[str, str | None, str | None]] = []
 
     def connector(self, url: str, username: str | None, password: str | None) -> Self:
@@ -74,7 +81,26 @@ class FakeRemoteCalendar(RemoteCalendar):
         return saved.url, saved.etag
 
     @override
+    async def fetch(self, href: str) -> tuple[str, str | None]:
+        if self.failure is not None:
+            raise self.failure
+        [obj] = [obj for obj in self.stored if obj.url == href]
+        return obj.data, obj.etag
+
+    @override
+    async def replace(self, href: str, ics: str, etag: str | None) -> str | None:
+        [obj] = [obj for obj in self.stored if obj.url == href]
+        if etag != obj.etag:
+            raise DavRefused(CHANGED)
+        obj.data = ics
+        obj.etag = f"{obj.etag}+" if obj.etag else None
+        self.replaced.append(ics)
+        return obj.etag if self.tells_etags else None
+
+    @override
     async def delete(self, href: str, etag: str | None) -> None:
+        if self.failure is not None:
+            raise self.failure
         self.stored = [obj for obj in self.stored if obj.url != href]
 
 
@@ -384,18 +410,201 @@ async def test_a_deleted_event_goes_from_the_server_and_stays_gone():
 
 
 async def test_an_event_from_a_read_only_calendar_cannot_be_deleted():
-    service = await _service()
-    calendar = await _bound_calendar(service, read_only=True)
-    remote = FakeRemoteCalendar(
-        [FakeRemoteObject(_series("20260601T090000"), f"{REMOTE_URL}s.ics")]
-    )
-    sync = CalDavSync(service, connector=remote.connector)
-    _ = await sync.sync(OWNER, calendar.id)
-    event = (await service.list_events(OWNER, calendar.id))[0]
+    service, remote, sync, event = await _synced_series(read_only=True)
 
     with pytest.raises(ValueError, match="read-only"):
         await sync.delete_event(OWNER, event.id)
-    assert len(remote.stored) == 1
+    with pytest.raises(ValueError, match="read-only"):
+        _ = await sync.cancel_occurrence(OWNER, event.id, _nine(2))
+    assert len(remote.stored) == 1 and remote.replaced == []
+    assert (await service.get_event(OWNER, event.id)).exdates == []
+
+
+def _nine(day: int) -> datetime:
+    """09:00 in Madrid on a day of June 2026."""
+    return datetime(2026, 6, day, 7, tzinfo=UTC)
+
+
+async def _synced_series(
+    *exdates: str, etag: str | None = "etag-1", read_only: bool = False
+) -> tuple[CalendarService, FakeRemoteCalendar, CalDavSync, EventView]:
+    """A daily series on a server, pulled in once."""
+    service = await _service()
+    calendar = await _bound_calendar(service, read_only=read_only)
+    remote = FakeRemoteCalendar(
+        [FakeRemoteObject(_series("20260601T090000", *exdates), f"{REMOTE_URL}s.ics", etag)]
+    )
+    sync = CalDavSync(service, connector=remote.connector)
+    _ = await sync.sync(OWNER, calendar.id)
+    [event] = await service.list_events(OWNER, calendar.id)
+    return service, remote, sync, event
+
+
+@pytest.mark.parametrize("etag", ["etag-1", None])
+@pytest.mark.parametrize("tells_etags", [True, False])
+async def test_cancelled_occurrences_reach_the_server_and_survive_a_sync(
+    etag: str | None, tells_etags: bool
+):
+    service, remote, sync, event = await _synced_series(etag=etag)
+    remote.tells_etags = tells_etags
+
+    for day in (2, 4):
+        _ = await sync.cancel_occurrence(OWNER, event.id, _nine(day))
+
+    expected = _series("20260601T090000", "20260602T090000", "20260604T090000")
+    assert remote.stored[0].data == expected
+    for _ in range(2):
+        _ = await sync.sync(OWNER, event.calendar_id)
+        stored = await service.get_event(OWNER, event.id)
+        assert stored.exdates == [_nine(2).isoformat(), _nine(4).isoformat()]
+        assert stored.remote_exdates == stored.exdates
+
+
+@pytest.mark.parametrize(
+    "failure", [DavError("could not reach the CalDAV server"), SSRFError("did not resolve")]
+)
+async def test_a_failed_deletion_changes_nothing_here(failure: Exception):
+    service, remote, sync, event = await _synced_series()
+    remote.failure = failure
+
+    with pytest.raises(type(failure)):
+        _ = await sync.cancel_occurrence(OWNER, event.id, _nine(2))
+    with pytest.raises(type(failure)):
+        await sync.delete_event(OWNER, event.id)
+
+    assert await service.get_event(OWNER, event.id) == event
+
+
+async def test_an_occurrence_of_a_series_changed_on_the_server_is_not_cancelled():
+    service, remote, sync, event = await _synced_series()
+    remote.stored[0].etag = "etag-2"
+
+    with pytest.raises(DavRefused, match="changed on the server; sync, then delete it again"):
+        _ = await sync.cancel_occurrence(OWNER, event.id, _nine(2))
+    assert remote.replaced == []
+    assert (await service.get_event(OWNER, event.id)).exdates == []
+
+
+async def test_a_weak_mark_on_an_equal_etag_is_not_a_change():
+    service, remote, sync, event = await _synced_series()
+    remote.stored[0].etag = "W/etag-1"
+
+    _ = await sync.cancel_occurrence(OWNER, event.id, _nine(2))
+    assert len(remote.replaced) == 1
+    assert (await service.get_event(OWNER, event.id)).remote_etag == "W/etag-1+"
+
+
+async def test_an_occurrence_the_server_does_not_have_is_not_cancelled_here():
+    """The series was moved here, and an edit doesn't reach the server."""
+    service, remote, sync, event = await _synced_series()
+    at = datetime(2026, 6, 1, 12, tzinfo=UTC)
+    _ = await service.update_event(OWNER, event.id, starts_at=at, ends_at=at)
+
+    with pytest.raises(DavRefused, match="no occurrence at that time"):
+        _ = await sync.cancel_occurrence(OWNER, event.id, at.replace(day=2))
+    assert remote.replaced == []
+    assert (await service.get_event(OWNER, event.id)).exdates == []
+
+
+async def test_an_occurrence_the_server_already_cancelled_is_not_written_again():
+    service, remote, sync, event = await _synced_series("20260602T090000")
+    _ = await service.update_event(OWNER, event.id, exdates=[])
+
+    _ = await sync.cancel_occurrence(OWNER, event.id, _nine(2))
+    assert remote.replaced == []
+    stored = await service.get_event(OWNER, event.id)
+    assert (stored.exdates, stored.remote_etag) == ([_nine(2).isoformat()], "etag-1")
+
+
+async def test_an_occurrence_of_a_series_never_pushed_is_cancelled_without_the_server():
+    service = await _service()
+    calendar = await _bound_calendar(service)
+    remote = FakeRemoteCalendar([])
+    sync = CalDavSync(service, connector=remote.connector)
+    event = await service.create_event(
+        OWNER, calendar.id, title="Mine", starts_at=_nine(1), rrule="FREQ=DAILY"
+    )
+
+    _ = await sync.cancel_occurrence(OWNER, event.id, _nine(2))
+    assert remote.opened_with == []
+
+    _ = await sync.sync(OWNER, calendar.id)
+    stored = await service.get_event(OWNER, event.id)
+    assert stored.remote_exdates == stored.exdates == [_nine(2).isoformat()]
+
+
+@pytest.mark.parametrize("etag", ["etag-1", None])
+async def test_a_sync_keeps_what_was_cancelled_only_here_and_honours_the_server(etag: str | None):
+    service, remote, sync, event = await _synced_series("20260603T090000", etag=etag)
+    # As a cancellation made before they reached the server.
+    _ = await service.cancel_occurrence(OWNER, event.id, _nine(2))
+
+    # The server brings the 3rd back, cancels the 5th, and moves the series an hour later.
+    remote.stored[0].data = _series("20260601T100000", "20260605T100000")
+    remote.stored[0].etag = etag and "etag-2"
+    _ = await sync.sync(OWNER, event.calendar_id)
+
+    stored = await service.get_event(OWNER, event.id)
+    assert stored.exdates == ["2026-06-05T08:00:00+00:00", "2026-06-02T08:00:00+00:00"]
+    assert stored.remote_exdates == ["2026-06-05T08:00:00+00:00"]
+
+
+async def test_a_series_stored_without_the_servers_dates_learns_them_from_an_unchanged_copy():
+    service, remote, sync, event = await _synced_series("20260603T090000")
+    _ = await service.cancel_occurrence(OWNER, event.id, _nine(2))
+    with Session(service.engine) as session:
+        row = session.get_one(CalendarEvent, event.id)
+        row.remote_exdates = None
+        session.add(row)
+        session.commit()
+
+    result = await sync.sync(OWNER, event.calendar_id)
+    assert result.pulled_updated == 0
+    remote.stored[0].data = _series("20260601T090000")
+    remote.stored[0].etag = "etag-2"
+    _ = await sync.sync(OWNER, event.calendar_id)
+
+    assert (await service.get_event(OWNER, event.id)).exdates == [_nine(2).isoformat()]
+
+
+async def test_an_override_never_replaces_its_series():
+    """Its own `VEVENT` carries the series' UID."""
+    override = """BEGIN:VEVENT
+UID:s@remote
+RECURRENCE-ID;TZID=Europe/Madrid:20260603T090000
+SUMMARY:Moved
+DTSTART;TZID=Europe/Madrid:20260603T110000
+END:VEVENT
+"""
+    series = _series("20260601T090000")
+    for document in (
+        series.replace("BEGIN:VEVENT\n", f"{override}BEGIN:VEVENT\n"),
+        series.replace("END:VCALENDAR", f"{override}END:VCALENDAR"),
+    ):
+        service = await _service()
+        calendar = await _bound_calendar(service)
+        remote = FakeRemoteCalendar([FakeRemoteObject(document, f"{REMOTE_URL}s.ics", None)])
+        sync = CalDavSync(service, connector=remote.connector)
+        _ = await sync.sync(OWNER, calendar.id)
+        _ = await sync.sync(OWNER, calendar.id)
+        [event] = await service.list_events(OWNER, calendar.id)
+        assert (event.title, event.rrule) == ("Standup", "FREQ=DAILY")
+
+
+async def test_a_calendar_linked_elsewhere_forgets_where_its_events_were():
+    service, _, sync, event = await _synced_series()
+    calendar_id = event.calendar_id
+
+    _ = await service.update_calendar(OWNER, calendar_id, caldav_url=REMOTE_URL.rstrip("/"))
+    assert (await service.get_event(OWNER, event.id)).remote_href is not None
+
+    _ = await service.update_calendar(OWNER, calendar_id, caldav_url="https://new.example/cal/")
+    moved = await service.get_event(OWNER, event.id)
+    assert (moved.remote_href, moved.remote_etag, moved.remote_exdates) == (None, None, None)
+
+    _ = await sync.sync(OWNER, calendar_id)
+    linked = await service.get_event(OWNER, event.id)
+    assert (linked.remote_href, linked.remote_etag) == (f"{REMOTE_URL}s.ics", "etag-1")
 
 
 async def test_a_never_pushed_event_is_deleted_without_the_server():

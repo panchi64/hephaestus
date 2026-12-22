@@ -117,7 +117,7 @@ class CalendarNaturalLanguage:
             model, settings = await self._resolve_model()
         except Exception as exc:  # an unbound/degraded role is not our error
             raise DegradedCapabilityError(
-                "natural-language event entry needs a utility model to be configured"
+                "Adding an event in words needs a Background model. Pick one in Settings → Models."
             ) from exc
 
         agent = Agent(
@@ -134,7 +134,7 @@ class CalendarNaturalLanguage:
             )
         except Exception as exc:  # timeout/model error ⇒ degrade, never guess
             logger.warning("calendar: natural-language parse failed: %s", exc)
-            raise DegradedCapabilityError(f"could not parse {text!r} into an event") from exc
+            raise DegradedCapabilityError(f"Couldn't turn {text!r} into an event.") from exc
 
         return _to_draft(result.output, timezone=timezone, zone_hint=zone)
 

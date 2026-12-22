@@ -12,20 +12,22 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta, tzinfo
 
-from pydantic_ai import FunctionToolset, ModelRetry, RunContext
+from pydantic_ai import FunctionToolset, ModelRetry, RunContext, ToolFailed
 from pydantic_ai.exceptions import ApprovalRequired
 
 from core.diagnostics import render_tool_error
-from core.exceptions import NotFoundError
+from core.exceptions import NotFoundError, SSRFError
 from core.text import clip
 from core.untrusted import new_nonce, untrusted_fence, untrusted_preamble, wrap_untrusted
 from models.calendar import DEFAULT_TIMEZONE
 from services.calendar import CalendarService, EventView, OccurrenceView
+from services.calendar.caldav import CalDavSync, failure_reason
+from services.calendar.dav import DavError
 from services.calendar.recurrence import parse_zone
 from services.permissions import asks
 
 from .deps import RunDeps
-from .failures import unavailable
+from .failures import failed, unavailable
 
 _UNAVAILABLE = "the calendar is unavailable in this run"
 # How far ahead `agenda` looks when the caller names no end — a fortnight answers "what's
@@ -33,6 +35,7 @@ _UNAVAILABLE = "the calendar is unavailable in this run"
 _DEFAULT_AGENDA_DAYS = 14
 _MAX_AGENDA_DAYS = 366
 _TITLE_CHARS = 80
+_GUESTS_TOLD = "If other people are invited, the server may tell them."
 
 
 def calendar_toolset() -> FunctionToolset[RunDeps]:
@@ -86,7 +89,7 @@ def calendar_toolset() -> FunctionToolset[RunDeps]:
             ],
         }
 
-    @toolset.tool
+    @toolset.tool(args_validator=_name_the_split)
     async def save(
         ctx: RunContext[RunDeps],
         title: str | None = None,
@@ -221,15 +224,18 @@ def calendar_toolset() -> FunctionToolset[RunDeps]:
         service = ctx.deps.caps.get_optional(CalendarService)
         if service is None:
             raise unavailable(_UNAVAILABLE)
+        syncer = CalDavSync(service)
         try:
             if occurrence_start:
-                _ = await service.cancel_occurrence(
+                _ = await syncer.cancel_occurrence(
                     ctx.deps.owner_id, event_id, _moment(occurrence_start)
                 )
                 return "Cancelled that occurrence; the rest of the series is unchanged."
-            await service.delete_event(ctx.deps.owner_id, event_id)
+            await syncer.delete_event(ctx.deps.owner_id, event_id)
         except NotFoundError as exc:
             raise _no_such_event(exc) from exc
+        except (DavError, SSRFError) as exc:
+            raise _server_failed("the deletion did not go through", exc) from exc
         except ValueError as exc:
             raise ModelRetry(
                 render_tool_error("the deletion could not be applied", cause=str(exc))
@@ -285,15 +291,15 @@ async def _move_occurrence(
     location: str | None,
     description: str | None,
 ) -> dict[str, object]:
-    """One occurrence of a series changed: cancelled in the series and created again as a
-    one-off with the changes, keeping the series' length where no new end is given."""
+    """One occurrence of a series changed: cancelled in the series, on its server too, and
+    created again as a one-off with the changes, keeping the series' length where no new end
+    is given. The one-off reaches the server with the next sync, as any new event does."""
     owner_id = ctx.deps.owner_id
     try:
         series = await service.get_event(owner_id, event_id)
         was = _moment(occurrence_start)
         starts_at = _moment(start) if start else was
         ends_at = _moment(end) if end else starts_at + (series.ends_at - series.starts_at)
-        _ = await service.cancel_occurrence(owner_id, event_id, was)
         created = await service.create_event(
             owner_id,
             series.calendar_id,
@@ -306,13 +312,25 @@ async def _move_occurrence(
             description=description if description is not None else series.description,
             rrule=None,
         )
+        # Last, because the server's cancellation can't be taken back and the one-off can.
+        try:
+            _ = await CalDavSync(service).cancel_occurrence(owner_id, event_id, was)
+        except Exception:
+            await service.delete_event(owner_id, created.id)
+            raise
     except NotFoundError as exc:
         raise _no_such_event(exc) from exc
+    except (DavError, SSRFError) as exc:
+        raise _server_failed("the occurrence was not changed", exc) from exc
     except ValueError as exc:
         raise ModelRetry(
             render_tool_error("the occurrence could not be changed", cause=str(exc))
         ) from exc
     return _event(created)
+
+
+def _server_failed(what: str, exc: DavError | SSRFError) -> ToolFailed:
+    return failed(f"{what}: the calendar's server did not make it", cause=failure_reason(exc))
 
 
 def _no_such_event(exc: NotFoundError) -> ModelRetry:
@@ -339,16 +357,64 @@ async def _name_the_deletion(
         raise unavailable(_UNAVAILABLE)
     try:
         event = await service.get_event(ctx.deps.owner_id, event_id)
+        calendar = await service.get_calendar(ctx.deps.owner_id, event.calendar_id)
     except NotFoundError as exc:
         raise _no_such_event(exc) from exc
     occurrence = _moment(occurrence_start) if occurrence_start else None
-    raise ApprovalRequired(metadata={"explanation": _deletion_line(event, occurrence)})
+    line = _deletion_line(event, occurrence)
+    if calendar.synced and event.remote_href:
+        line += f" The copy on the calendar's server goes too. {_GUESTS_TOLD}"
+    raise ApprovalRequired(metadata={"explanation": line})
+
+
+async def _name_the_split(
+    ctx: RunContext[RunDeps],
+    title: str | None = None,
+    start: str | None = None,
+    end: str | None = None,
+    event_id: str | None = None,
+    occurrence_start: str | None = None,
+    calendar_id: str | None = None,
+    timezone: str | None = None,
+    all_day: bool = False,
+    location: str | None = None,
+    description: str | None = None,
+    rrule: str | None = None,
+) -> None:
+    """At a level that asks, say on the operator's card that changing one occurrence of a synced
+    series changes its server's copy. Any other save asks with the level's own words."""
+    _ = title, start, end, calendar_id, timezone, all_day, location, description, rrule
+    if ctx.tool_call_approved or not asks(ctx.deps.permission, ctx.tool_name or ""):
+        return
+    service = ctx.deps.caps.get_optional(CalendarService)
+    if service is None or event_id is None or occurrence_start is None:
+        return
+    try:
+        event = await service.get_event(ctx.deps.owner_id, event_id)
+        calendar = await service.get_calendar(ctx.deps.owner_id, event.calendar_id)
+    except NotFoundError as exc:
+        raise _no_such_event(exc) from exc
+    if not calendar.synced or not event.remote_href:
+        return
+    was = _moment(occurrence_start)
+    when = _when(event, was, was + (event.ends_at - event.starts_at))
+    raise ApprovalRequired(
+        metadata={
+            "explanation": f"Takes the {when} occurrence of {_quoted_title(event)} out of its "
+            + "series, on the calendar's server too, and saves the changed one as its own "
+            + f"event. {_GUESTS_TOLD}"
+        }
+    )
+
+
+def _quoted_title(event: EventView) -> str:
+    """The title on one line in quotes, so it reads as the event's words, not the card's."""
+    return f"“{clip(' '.join(event.title.split()), _TITLE_CHARS)}”"
 
 
 def _deletion_line(event: EventView, occurrence: datetime | None) -> str:
-    """One line naming the event a delete removes; the title is quoted on one line so it
-    reads as the event's words, not the card's."""
-    title = f"“{clip(' '.join(event.title.split()), _TITLE_CHARS)}”"
+    """One sentence naming the event a delete removes."""
+    title = _quoted_title(event)
     if occurrence is not None:
         when = _when(event, occurrence, occurrence + (event.ends_at - event.starts_at))
         return f"Cancels the {when} occurrence of {title}; the rest of the series stays."

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import traceback
 from collections.abc import Callable
 
 import httpx2
@@ -10,6 +11,7 @@ import pytest
 
 from core import ssrf
 from core.exceptions import SSRFError
+from services.calendar.caldav import failure_reason
 from services.calendar.dav import DavCollection, DavError, DavRefused
 
 COLLECTION = "https://dav.example.com/calendars/operator/personal/"
@@ -217,17 +219,147 @@ async def test_a_refused_delete_raises(status: int, reason: str):
         COLLECTION,
     ],
 )
-async def test_nothing_outside_the_collection_is_deleted(href: str):
+async def test_a_delete_outside_the_collection_is_refused_not_skipped(href: str):
     requests: list[httpx2.Request] = []
 
     def handler(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
+        # The listing names the collection itself, as some servers' do.
+        return httpx2.Response(207, content=_multistatus(_object(COLLECTION, None)))
+
+    async with _collection(handler) as dav:
+        with pytest.raises(DavRefused):
+            await dav.delete(href, None)
+
+    assert {(r.method, r.url.host) for r in requests} <= {("REPORT", "dav.example.com")}
+
+
+async def test_an_object_an_alias_lists_elsewhere_is_deleted_there():
+    listed = "/calendars/users/42/a.ics"
+    requests: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        if request.method == "REPORT":
+            return httpx2.Response(207, content=_multistatus(_object(listed, "DATA")))
         return httpx2.Response(204)
 
     async with _collection(handler) as dav:
-        await dav.delete(href, None)
+        [(_, href, etag)] = (await dav.objects(10)).objects
+        await dav.delete(href, etag)
 
-    assert requests == []
+    assert (requests[-1].method, requests[-1].url.path) == ("DELETE", listed)
+
+
+async def test_a_plain_http_href_is_reached_over_the_collections_https():
+    """A server behind a TLS proxy doesn't know it is reached by https."""
+    requests: list[httpx2.Request] = []
+    plain = f"{COLLECTION.replace('https', 'http')}a.ics"
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        if request.method == "REPORT":
+            return httpx2.Response(207, content=_multistatus(_object(plain, "DATA")))
+        return httpx2.Response(204)
+
+    async with _collection(handler) as dav:
+        [(_, href, _)] = (await dav.objects(10)).objects
+        await dav.delete(href, None)
+        await dav.delete(plain, None)
+
+    assert href == f"{COLLECTION}a.ics"
+    assert {request.url.scheme for request in requests} == {"https"}
+
+
+async def test_a_deletion_the_server_only_partly_made_is_refused():
+    async with _collection(lambda _request: httpx2.Response(207)) as dav:
+        with pytest.raises(DavRefused, match="HTTP 207"):
+            await dav.delete(f"{COLLECTION}a.ics", None)
+
+
+async def test_an_object_is_fetched_and_replaced_at_its_version():
+    requests: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        if request.method == "GET":
+            return httpx2.Response(
+                200, content="SUMMARY:Café\r\n".encode(), headers={"ETag": '"1"'}
+            )
+        return httpx2.Response(204, headers={"ETag": '"2"'})
+
+    async with _collection(handler) as dav:
+        document, etag = await dav.fetch(f"{COLLECTION}a.ics")
+        written = await dav.replace(f"{COLLECTION}a.ics", document, etag)
+
+    assert (document, etag, written) == ("SUMMARY:Café\r\n", '"1"', '"2"')
+    get, put = requests
+    assert get.headers["accept-encoding"] == "identity"
+    assert put.headers["if-match"] == '"1"'
+    assert "if-none-match" not in put.headers
+    assert put.content == "SUMMARY:Café\r\n".encode()
+
+
+@pytest.mark.parametrize(
+    ("status", "reason"), [(404, "no longer on the server"), (403, "HTTP 403")]
+)
+async def test_an_object_that_cannot_be_fetched_raises(status: int, reason: str):
+    async with _collection(lambda _request: httpx2.Response(status)) as dav:
+        with pytest.raises(DavRefused, match=reason):
+            _ = await dav.fetch(f"{COLLECTION}a.ics")
+
+
+@pytest.mark.parametrize(("status", "reason"), [(412, "changed on the server"), (403, "HTTP 403")])
+async def test_a_refused_replacement_raises(status: int, reason: str):
+    async with _collection(lambda _request: httpx2.Response(status)) as dav:
+        with pytest.raises(DavRefused, match=reason):
+            _ = await dav.replace(f"{COLLECTION}a.ics", "DATA", '"e1"')
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "/login?token=hunter2",
+        "//op:hunter2@dav.example.net/",
+        "//op:2024/hunter2@dav.example.net/",
+        "https://op:hunter/2@dav.example.net/",
+        "//[hunter2/",
+        "https://op:hunter2 x@dav.example.net/",
+    ],
+)
+async def test_a_redirect_never_quotes_a_secret(location: str):
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(302, headers={"Location": location})
+
+    async with _collection(handler) as dav:
+        with pytest.raises(DavError, match="redirected") as refusal:
+            _ = await dav.objects(10)
+
+    assert "hunter" not in str(refusal.value)
+    assert "hunter" not in failure_reason(refusal.value)
+
+
+async def test_a_redirect_says_where_to_link_the_calendar():
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(302, headers={"Location": "https://dav.example.net:8443"})
+
+    async with _collection(handler) as dav:
+        with pytest.raises(DavError) as refusal:
+            _ = await dav.objects(10)
+
+    assert "redirected to https://dav.example.net:8443 instead" in failure_reason(refusal.value)
+
+
+async def test_a_password_in_the_saved_url_never_reaches_a_delete_failure(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr("services.calendar.dav.assert_public_url", ssrf.assert_public_url)
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(lambda _: httpx2.Response(204)))
+    async with DavCollection("https://op:hunter2/x@h.invalid/cal/", None, None, client=client) as d:
+        with pytest.raises(SSRFError) as refusal:
+            await d.delete("https://h.invalid/cal/a.ics", None)
+
+    assert "hunter" not in "".join(traceback.format_exception(refusal.value))
 
 
 def _challenging(*challenges: str, accepts: str) -> tuple[Handler, list[str]]:

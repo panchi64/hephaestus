@@ -38,14 +38,12 @@ from core.exceptions import NotFoundError
 from core.serde import as_utc
 from core.vault import Vault
 from models.calendar import DEFAULT_TIMEZONE, UTC_TIMEZONE, Calendar, CalendarEvent, new_uid
-from services.calendar.recurrence import (
-    SeriesStart,
-    canonical_rrule,
-    expand,
-    move_exdates,
-    next_occurrence,
-    parse_zone,
+from services.calendar.cancellations import (
+    Series,
+    carry_cancellations,
+    merge_server_cancellations,
 )
+from services.calendar.recurrence import canonical_rrule, expand, next_occurrence, parse_zone
 
 if TYPE_CHECKING:
     # Only ever an annotation here — the store never parses anything, it just carries the
@@ -95,6 +93,8 @@ class EventView:
     # reads them to tell "never pushed" from "already there, unchanged".
     remote_href: str | None = None
     remote_etag: str | None = None
+    # The cancellations the server had at the last sync, or null when not recorded.
+    remote_exdates: list[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -215,7 +215,11 @@ class CalendarService:
     ) -> CalendarView:
         """Apply a partial update. A ``caldav_*`` value of ``""`` clears that field —
         the only way to unbind a calendar from its server through a partial patch, where
-        ``None`` already means "leave alone"."""
+        ``None`` already means "leave alone".
+
+        At another ``caldav_url``, the calendar's events forget where they were on the old
+        server: the next sync matches them by ``UID`` or uploads them.
+        """
         _ = await self._require_calendar(owner_id, calendar_id)
 
         def work(session: Session) -> CalendarView:
@@ -228,6 +232,8 @@ class CalendarService:
             if tone is not None:
                 calendar.tone = tone
             if caldav_url is not None:
+                if caldav_url.rstrip("/") != (calendar.caldav_url or "").rstrip("/"):
+                    _forget_server(session, calendar_id)
                 calendar.caldav_url = caldav_url or None
             if caldav_username is not None:
                 calendar.caldav_username_enc = self._seal(caldav_username or None)
@@ -304,11 +310,14 @@ class CalendarService:
         remote_href: str | None = None,
         remote_etag: str | None = None,
     ) -> EventView:
+        """Store a new event. One with a ``remote_href`` came from the calendar's server, and so
+        did its ``exdates``."""
         _ = await self._require_calendar(owner_id, calendar_id)
         start, end, zone_name = _normalize_span(starts_at, ends_at, timezone, all_day)
         rule = _validated_rrule(rrule, start, end, zone_name, all_day)
         if not title.strip():
             raise ValueError("event title must not be empty")
+        cancelled = list(dict.fromkeys(exdates)) if rule else []
 
         event = CalendarEvent(
             owner_id=owner_id,
@@ -322,9 +331,10 @@ class CalendarService:
             timezone=zone_name,
             all_day=all_day,
             rrule=rule,
-            exdates=list(dict.fromkeys(exdates)) if rule else [],
+            exdates=cancelled,
             remote_href=remote_href,
             remote_etag=remote_etag,
+            remote_exdates=cancelled if remote_href else None,
         )
 
         def work(session: Session) -> EventView:
@@ -350,6 +360,7 @@ class CalendarService:
         rrule: str | None = None,
         clear_rrule: bool = False,
         exdates: Sequence[str] | None = None,
+        server_exdates: Sequence[str] | None = None,
         remote_href: str | None = None,
         remote_etag: str | None = None,
     ) -> EventView:
@@ -360,7 +371,8 @@ class CalendarService:
         span is recomputed from the merged values rather than patched field by field.
 
         ``exdates`` replaces the cancellations outright, for an importer whose file is the
-        authority. Left out, they move with the series, or go when its rule changes.
+        authority. ``server_exdates`` are the ones the server's copy holds, merged with those
+        made only here. With neither, they follow the series (`cancellations.py`).
         """
         existing = await self._require_event(owner_id, event_id)
         if calendar_id is not None:
@@ -393,18 +405,12 @@ class CalendarService:
                 event.remote_href = remote_href
             if remote_etag is not None:
                 event.remote_etag = remote_etag
-            # Kept past a rule change, a cancellation would suppress an unrelated date later.
-            if rule is None or (exdates is None and rule != event.rrule):
-                event.exdates = []
-            elif exdates is not None:
-                event.exdates = list(dict.fromkeys(exdates))
-            else:
-                event.exdates = move_exdates(
-                    event.exdates,
-                    rule,
-                    SeriesStart(event.starts_at, event.timezone, event.all_day),
-                    SeriesStart(start, zone_name, merged_all_day),
-                )
+            _update_cancellations(
+                event,
+                Series(start, zone_name, merged_all_day, rule) if rule else None,
+                replacement=exdates,
+                server=server_exdates,
+            )
             event.starts_at = start
             event.ends_at = end
             event.timezone = zone_name
@@ -418,8 +424,8 @@ class CalendarService:
         return await in_session(self._engine, work)
 
     async def delete_event(self, owner_id: str, event_id: str) -> None:
-        """Delete the stored event, the whole series when it recurs. A synced event also on
-        its server returns with the next sync, so `CalDavSync.delete_event` removes both."""
+        """Delete the stored event, the whole series when it recurs. A synced event would
+        return with the next sync, so callers go through `CalDavSync.delete_event`."""
         _ = await self._require_event(owner_id, event_id)
 
         def work(session: Session) -> None:
@@ -430,10 +436,21 @@ class CalendarService:
         await in_session(self._engine, work)
 
     async def cancel_occurrence(
-        self, owner_id: str, event_id: str, occurrence_start: datetime
+        self,
+        owner_id: str,
+        event_id: str,
+        occurrence_start: datetime,
+        *,
+        on_server: bool = False,
+        remote_etag: str | None = None,
     ) -> EventView:
-        """Cancel one instance of a series (RFC 5545 ``EXDATE``) — the rule stays intact,
-        so "delete this one" never quietly ends the series."""
+        """Cancel one instance of the stored series (RFC 5545 ``EXDATE``); the rule stays
+        intact. A synced series also needs it on its server, so callers go through
+        `CalDavSync.cancel_occurrence`.
+
+        ``on_server`` records that the server's copy has the cancellation too, at the version
+        ``remote_etag``, or at one the next sync must read when that is ``None``.
+        """
         event = await self._require_event(owner_id, event_id)
         if not event.rrule:
             raise ValueError("event does not recur; delete it instead")
@@ -446,6 +463,11 @@ class CalendarService:
                 # Reassigned, not appended in place — SQLAlchemy only tracks a JSON
                 # column's mutation when the attribute itself is set.
                 row.exdates = [*row.exdates, stamp]
+            if on_server:
+                known = row.remote_exdates
+                if known is not None and stamp not in known:
+                    row.remote_exdates = [*known, stamp]
+                row.remote_etag = remote_etag
             row.updated_at = datetime.now(UTC)
             session.add(row)
             session.flush()
@@ -622,7 +644,47 @@ class CalendarService:
             updated_at=row.updated_at,
             remote_href=row.remote_href,
             remote_etag=row.remote_etag,
+            remote_exdates=None if row.remote_exdates is None else list(row.remote_exdates),
         )
+
+
+def _forget_server(session: Session, calendar_id: str) -> None:
+    for event in session.exec(
+        select(CalendarEvent).where(CalendarEvent.calendar_id == calendar_id)
+    ).all():
+        event.remote_href = event.remote_etag = event.remote_exdates = None
+        session.add(event)
+
+
+def _update_cancellations(
+    event: CalendarEvent,
+    new: Series | None,
+    *,
+    replacement: Sequence[str] | None,
+    server: Sequence[str] | None,
+) -> None:
+    """Set the event's cancellations for the series it is about to become. Call it before the
+    event's own timing changes."""
+    known = event.remote_exdates
+    if new is None:
+        event.exdates = []
+        event.remote_exdates = None if known is None and server is None else []
+        return
+    old = (
+        Series(as_utc(event.starts_at), event.timezone, event.all_day, event.rrule)
+        if event.rrule
+        else None
+    )
+    if server is not None:
+        event.exdates = merge_server_cancellations(event.exdates, known, server, old, new)
+        event.remote_exdates = list(server)
+        return
+    if replacement is not None:
+        event.exdates = list(dict.fromkeys(replacement))
+    else:
+        event.exdates = carry_cancellations(event.exdates, old, new) if old else []
+    if known is not None:
+        event.remote_exdates = carry_cancellations(known, old, new) if old else []
 
 
 # --- normalization (pure, shared by create/update and the importers) ---------

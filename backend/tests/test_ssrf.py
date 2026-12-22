@@ -8,7 +8,7 @@ from typing import NoReturn
 import pytest
 
 from core.exceptions import SSRFError
-from core.ssrf import assert_public_url
+from core.ssrf import assert_public_url, bare_url
 
 
 def _resolves_to(monkeypatch: pytest.MonkeyPatch, ip: str) -> None:
@@ -67,5 +67,77 @@ async def test_blocks_unresolvable_host(monkeypatch: pytest.MonkeyPatch):
         raise socket.gaierror("name resolution failed")
 
     monkeypatch.setattr(socket, "getaddrinfo", boom)
-    with pytest.raises(SSRFError):
+    with pytest.raises(SSRFError, match="https://does-not-resolve.example/.*did not resolve"):
         await assert_public_url("https://does-not-resolve.example/")
+
+
+#: Addresses holding "s3cret" or "hunter", whole or cut in two, where the parser may put a
+#: piece of it in any part.
+NASTY = [
+    "https://bob:s3cret@host.example/",
+    "https://s3cret@host.example/",
+    "https://bob:s3cret/hunter@host.example/",
+    "https://bob:2024/s3cret@host.example/",
+    "https://bob:2024/s3cret@host.example:8443/cal/",
+    "https://s3cret/hunter@host.example/",
+    "https://s3cret.example/hunter@host.example/",
+    "https://s3cret?hunter@host.example/",
+    "https://s3cret#hunter@host.example/",
+    "https://bob:2024?s3cret@host.example/",
+    "https://bob:2024#s3cret@host.example/",
+    "https://bob:12@s3cret/hunter@host.example/",
+    "https://me@mail.example:12/s3cret@host.example/",
+    "https://me@mail.example:s3cret/hunter@host.example/",
+    "https://bob:s3cret hunter@host.example/",
+    "https://bob:20\n24/s3cret@host.example/",
+    "https://bob:20\\24/s3cret@host.example/",
+    "https://bob:[s3cret@host.example/",
+    "https://bob:99999/s3cret@host.example/",
+    "https:/bob:s3cret@host.example/",
+    "https:bob:s3cret@host.example/",
+    "https:///bob:s3cret@host.example/",
+    "https:\\\\bob:s3cret@host.example/",
+    "//bob:s3cret@host.example/",
+    "bob:s3cret@host.example/",
+    "s3cret:@host.example/",
+    "s3cret:hunter",
+    "https://host.example/login?token=s3cret",
+    "https://host.example/#s3cret",
+    "https://host.example/login;jsessionid=s3cret/next;v=hunter",
+    f"https://{'s3cret' * 20}/hunter@host.example/",
+]
+
+
+@pytest.mark.parametrize("url", NASTY)
+async def test_no_message_quotes_a_secret_from_an_address(url: str):
+    assert "s3cret" not in bare_url(url) and "hunter" not in bare_url(url)
+
+
+@pytest.mark.parametrize("url", [u for u in NASTY if "://host.example" not in u])
+async def test_no_refusal_quotes_a_secret_from_an_address(
+    monkeypatch: pytest.MonkeyPatch, url: str
+):
+    def unresolvable(host: str, *_args: object, **_kwargs: object) -> NoReturn:
+        _ = host.encode("idna")
+        raise socket.gaierror("name resolution failed")
+
+    monkeypatch.setattr(socket, "getaddrinfo", unresolvable)
+    with pytest.raises(SSRFError) as refusal:
+        await assert_public_url(url)
+    told = f"{refusal.value}{refusal.value.__cause__}"
+    assert "s3cret" not in told and "hunter" not in told
+
+
+@pytest.mark.parametrize(
+    ("url", "quoted"),
+    [
+        ("https://host.example:8443/cal/me/?a=1#b", "https://host.example:8443/cal/me/"),
+        ("https://bob:pw@host.example/cal/", "https://host.example/cal/"),
+        ("https://host.example/a;v=1/b", "https://host.example/a/b"),
+        ("https://[2001:db8::1]:8443/", "https://[2001:db8::1]:8443/"),
+        ("//host.example/cal", "//host.example/cal"),
+        ("https://host.example/users/me@mail.example/", "an address with an @ after its host"),
+    ],
+)
+def test_a_quoted_address_keeps_what_is_safe(url: str, quoted: str):
+    assert bare_url(url) == quoted

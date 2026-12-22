@@ -187,7 +187,7 @@ export async function deleteEvent(eventId: string): Promise<void> {
   refreshCalendarEvents();
 }
 
-/** Deletes one occurrence and leaves the rest of its series. */
+/** Deletes one occurrence, from its server too, and leaves the rest of its series. */
 export async function deleteOccurrence(event: CalendarEvent): Promise<void> {
   await api.del(
     `/calendar/events/${event.eventId}/occurrences?start=${encodeURIComponent(event.start)}`,

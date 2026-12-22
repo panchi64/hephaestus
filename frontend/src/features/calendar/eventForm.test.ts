@@ -5,6 +5,7 @@ import {
   formProblem,
   moveStart,
   newEventForm,
+  setAllDay,
   toNewEvent,
   toPatch,
 } from "./eventForm";
@@ -160,6 +161,42 @@ describe("moveStart", () => {
       endDay: "2026-12-30",
       endTime: "10:00",
     });
+  });
+});
+
+describe("setAllDay", () => {
+  const late = new Date(2026, 11, 22, 22, 30);
+  const form = newEventForm(late, late, "c");
+
+  test("an event ending at midnight is on one day, and comes back as it was", () => {
+    const allDay = setAllDay(form, true);
+    expect([allDay.startDay, allDay.endDay]).toEqual([
+      "2026-12-22",
+      "2026-12-22",
+    ]);
+    expect(toNewEvent(allDay, "UTC").end).toBe("2026-12-23T00:00:00.000Z");
+    expect(setAllDay(allDay, false)).toEqual(form);
+  });
+
+  test("a new first day keeps it one day long", () => {
+    const moved = moveStart(setAllDay(form, true), { startDay: "2026-12-25" });
+    expect(moved.endDay).toBe("2026-12-25");
+    expect(setAllDay(moved, false)).toMatchObject({
+      startTime: "23:00",
+      endDay: "2026-12-26",
+      endTime: "00:00",
+    });
+  });
+
+  test("the last day is never before the first", () => {
+    const empty = { ...form, startTime: "00:00", endDay: form.startDay };
+    expect(setAllDay(empty, true).endDay).toBe(form.startDay);
+  });
+
+  test("an event ending during a day keeps that day", () => {
+    const overnight = { ...form, endTime: "01:00" };
+    expect(setAllDay(overnight, true).endDay).toBe("2026-12-23");
+    expect(setAllDay(setAllDay(overnight, true), false)).toEqual(overnight);
   });
 });
 

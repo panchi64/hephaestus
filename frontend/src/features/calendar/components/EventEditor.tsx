@@ -19,6 +19,7 @@ import {
   formChanged,
   formProblem,
   moveStart,
+  setAllDay,
   toNewEvent,
   toPatch,
   type EventForm,
@@ -125,7 +126,7 @@ export function EventEditor(props: {
         <Checkbox
           label="All day"
           checked={form().allDay}
-          onChange={(allDay) => set({ allDay })}
+          onChange={(allDay) => setForm((f) => setAllDay(f, allDay))}
         />
         <Row gap={2} align="end">
           <Input
