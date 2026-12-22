@@ -1,5 +1,6 @@
 import { pluginEnabled } from "~/lib/stores/builtinPlugins";
 import { PLUGIN_SETTINGS } from "~/plugins/registry";
+import type { PluginSectionId } from "~/plugins/types";
 import type { IconName } from "~/ui";
 
 /**
@@ -12,8 +13,8 @@ import type { IconName } from "~/ui";
  * `label` and `description` are also the pane's title and subtitle: every pane
  * opens with `SettingsPageHeader`, which reads them from here.
  */
-export interface SettingsSection {
-  id: string;
+export interface SettingsSection<Id extends string = SectionId> {
+  id: Id;
   /** Left-column row label. */
   label: string;
   icon: IconName;
@@ -24,17 +25,22 @@ export interface SettingsSection {
    *  that appear in neither its label nor its description ("api key", "endpoint",
    *  "theme"). Searching is how a sixteen-row column stays findable, so a section
    *  that owns a concept it doesn't name has to say so here. */
-  keywords?: string[];
+  keywords?: readonly string[];
 }
 
 /** A heading in the left column with its sections beneath it. Groups are
  *  collapsible, never a destination: they carry no pane of their own, because a
  *  category that is also a page is a second place the same settings live. */
-export interface SettingsGroup {
+export interface SettingsGroup<Id extends string = SectionId> {
   id: string;
   label: string;
-  sections: SettingsSection[];
+  sections: readonly SettingsSection<Id>[];
 }
+
+/** Keeps the ids as literals, so they can be the type a link is checked against. */
+const groups = <const Id extends string>(
+  list: readonly SettingsGroup<Id>[],
+): readonly SettingsGroup<Id>[] => list;
 
 /**
  * Every configuration surface, grouped. This file is **data** — the same
@@ -49,7 +55,7 @@ export interface SettingsGroup {
  * what an operator opens the dialog for most often, SYSTEM last because it is
  * where you go when something is already wrong.
  */
-export const SETTINGS_GROUPS: SettingsGroup[] = [
+export const SETTINGS_GROUPS = groups([
   {
     id: "general",
     label: "GENERAL",
@@ -269,14 +275,20 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       },
     ],
   },
-];
+]);
+
+/** A section the app always has. */
+export type FixedSectionId =
+  (typeof SETTINGS_GROUPS)[number]["sections"][number]["id"];
+
+export type SectionId = FixedSectionId | PluginSectionId;
 
 const PLUGIN_GROUP = "connections";
 
 /** The groups as the column shows them: the fixed ones, plus a section for each
  *  built-in plugin that is switched on, appended to CONNECTIONS. Reactive, since
  *  switching a plugin changes the list. */
-export function settingsGroups(): SettingsGroup[] {
+export function settingsGroups(): readonly SettingsGroup[] {
   const extra = PLUGIN_SETTINGS.filter((e) => pluginEnabled(e.plugin)).map(
     (e) => e.section,
   );
@@ -291,9 +303,13 @@ export function allSections(): SettingsSection[] {
   return settingsGroups().flatMap((g) => g.sections);
 }
 
-/** Every section id — what the renderer map is checked against. */
-export function allSectionIds(): string[] {
+export function allSectionIds(): SectionId[] {
   return allSections().map((s) => s.id);
+}
+
+/** Whether an id from outside the client names a section that is there now. */
+export function isSectionId(id: string): id is SectionId {
+  return allSections().some((s) => s.id === id);
 }
 
 /** The section a `?settings=` value names. An unknown slug lands on the first

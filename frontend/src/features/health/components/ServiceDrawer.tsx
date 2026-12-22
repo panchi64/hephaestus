@@ -2,7 +2,7 @@ import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Button, Drawer, Field, Stack, StatusFlag, Text } from "~/ui";
 import { dateTime } from "~/lib/format";
-import { sectionHeading } from "~/app/settings-dialog/sections";
+import { sectionHeading, type SectionId } from "~/app/settings-dialog/sections";
 import { useSettingsRoute } from "~/app/settings-dialog/useSettingsRoute";
 import type { ServiceHealth } from "../model";
 import { openableSection } from "../remediation";
@@ -14,7 +14,7 @@ export function ServiceDrawer(props: {
   onClose: () => void;
 }): JSX.Element {
   const settings = useSettingsRoute();
-  const fix = (section: string) => {
+  const fix = (section: SectionId) => {
     props.onClose();
     if (settings.open()) settings.select(section);
     else settings.show(section);

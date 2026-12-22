@@ -2,6 +2,7 @@ import { For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import type { SortDef, SortDir } from "~/lib/list";
 import { useTabParam } from "~/lib/useTabParam";
+import type { SectionId } from "~/app/settings-dialog/sections";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
 import {
   Button,
@@ -33,7 +34,7 @@ import {
 
 export interface LibraryDirectoryProps<T extends LibraryEntry> {
   /** The settings section this directory is the pane of; it titles the header. */
-  section: string;
+  section: SectionId;
   /** Singular and plural nouns for the empty states and the New button. */
   noun: string;
   nouns: string;

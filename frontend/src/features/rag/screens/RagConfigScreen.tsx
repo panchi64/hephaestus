@@ -23,6 +23,7 @@ import {
   type MenuItem,
 } from "~/ui";
 import { useSettingsRoute } from "~/app/settings-dialog/useSettingsRoute";
+import { openableSection } from "~/features/health/remediation";
 import { isApiError } from "~/lib/api";
 import { dateTime, plural, relativeTime } from "~/lib/format";
 import { createInFlight } from "~/lib/inFlight";
@@ -154,7 +155,9 @@ export function RagConfigScreen(): JSX.Element {
           label={source.label}
           leading={source.icon}
           href={source.href ?? undefined}
-          onClick={section ? () => settings.show(section) : undefined}
+          onClick={
+            section ? () => settings.show(openableSection(section)) : undefined
+          }
           right={
             <span class="flex items-center gap-3 shrink-0">
               <Text variant="micro" tone="dim">

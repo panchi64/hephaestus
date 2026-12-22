@@ -1,6 +1,6 @@
 import type { Accessor } from "solid-js";
 import { useSearchParam } from "~/lib/useSearchParam";
-import { sectionById, type SettingsSection } from "./sections";
+import { sectionById, type SectionId, type SettingsSection } from "./sections";
 
 /** The query key the dialog's state rides on. */
 export const SETTINGS_PARAM = "settings";
@@ -12,8 +12,8 @@ export interface SettingsRoute {
    *  so a hand-typed slug opens the dialog rather than an empty pane. */
   section: Accessor<SettingsSection>;
   /** Open the dialog, optionally on a named section. */
-  show: (id?: string) => void;
-  select: (id: string) => void;
+  show: (id?: SectionId) => void;
+  select: (id: SectionId) => void;
   close: () => void;
 }
 

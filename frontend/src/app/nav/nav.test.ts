@@ -20,15 +20,16 @@ import {
   isFlushRoute,
   itemForPath,
 } from "./index";
-import type { NavArea } from "./types";
+import type { NavArea, NavItem } from "./types";
 
+/** A page of the fixture's, which the app doesn't have. */
 const item = (
   label: string,
   href: string,
   opts: { connected?: boolean } = {},
-) => ({
+): NavItem => ({
   label,
-  href,
+  href: href as NavItem["href"],
   icon: "file" as const,
   description: `${label} description`,
   ...(opts.connected === undefined ? {} : { connected: opts.connected }),
@@ -70,18 +71,18 @@ const FIXTURE: NavArea[] = [
 ];
 
 describe("areaForPath", () => {
+  const labelAt = (path: string) => itemForPath(path, FIXTURE)?.label;
+
   test("longest match wins, so a nested page keeps its own area", () => {
     expect(areaForPath("/docs", FIXTURE)?.id).toBe("alpha");
-    expect(itemForPath("/docs/drafts", FIXTURE)?.href).toBe("/docs/drafts");
+    expect(labelAt("/docs/drafts")).toBe("Drafts");
     // Without longest-match this lands on /docs, and the deeper page can never
     // be the active item.
-    expect(itemForPath("/docs/drafts/2024", FIXTURE)?.href).toBe(
-      "/docs/drafts",
-    );
+    expect(labelAt("/docs/drafts/2024")).toBe("Drafts");
   });
 
   test("a detail route resolves to its parent page", () => {
-    expect(itemForPath("/docs/abc123", FIXTURE)?.href).toBe("/docs");
+    expect(labelAt("/docs/abc123")).toBe("Docs");
   });
 
   test("matching is segment-bounded, not a bare prefix", () => {
@@ -173,8 +174,6 @@ describe("isConnectedRoute", () => {
   test("a surface that became a settings section is not a route", () => {
     // These have no nav item and no route: configuration is reached through the
     // dialog, so `/settings` and `/vault` are dead paths that read as dead.
-    expect(AREAS.flatMap((a) => a.items).some((i) => i.href === "/settings")) //
-      .toBe(false);
     expect(isConnectedRoute("/settings")).toBe(false);
     expect(isConnectedRoute("/vault")).toBe(false);
   });
@@ -199,7 +198,6 @@ describe("the real nav data", () => {
     for (const area of AREAS) {
       expect(area.items.length).toBeGreaterThan(0);
       for (const navItem of area.items) {
-        expect(navItem.href.startsWith("/")).toBe(true);
         expect(navItem.label.length).toBeGreaterThan(0);
         expect(navItem.description.length).toBeGreaterThan(0);
       }

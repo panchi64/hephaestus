@@ -10,7 +10,11 @@ import {
   cx,
 } from "~/ui";
 import { readLS, writeLS } from "~/lib/storage";
-import { settingsGroups, type SettingsSection } from "./sections";
+import {
+  settingsGroups,
+  type SectionId,
+  type SettingsSection,
+} from "./sections";
 import { searchSettingsSections } from "./sections-search";
 
 /** Which groups the operator has folded away, at module scope so the column
@@ -87,7 +91,7 @@ function unfoldGroup(id: string): void {
  */
 export function SectionList(props: {
   active: SettingsSection;
-  onSelect: (id: string) => void;
+  onSelect: (id: SectionId) => void;
 }): JSX.Element {
   const [query, setQuery] = createSignal("");
   const hits = () => searchSettingsSections(query());

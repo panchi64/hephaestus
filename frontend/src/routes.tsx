@@ -46,3 +46,10 @@ export const Router = createRouter({
     { path: "*404", component: lazy(() => import("./routes/[...404]")) },
   ],
 });
+
+type AppRoute = (typeof Router.routes)[0]["children"][number]["path"];
+type WithoutParams<Path extends string> =
+  Path extends `${infer Page}/:${string}` ? Page : Path;
+
+/** The pages in the shell. A link inside the app names one, so it can't lead nowhere. */
+export type PagePath = WithoutParams<AppRoute>;
