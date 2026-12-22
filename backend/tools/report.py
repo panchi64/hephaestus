@@ -17,7 +17,7 @@ from pydantic_ai.messages import ModelResponse, ToolCallPart
 
 from core.diagnostics import render_tool_error
 from runs.lanes import is_attended
-from services.subagents import FiledReport, SubagentUnavailableError
+from services.subagents import FiledReport, SubagentLauncher, SubagentUnavailableError
 
 from .deps import RunDeps
 from .failures import refused
@@ -32,6 +32,19 @@ def report_filed() -> ToolFailed:
     return refused(
         "it did not run: a report ends the turn, and this call came with or after yours",
         hints=["call what the work still needs before the report"],
+    )
+
+
+def _still_working(handles: list[str]) -> ModelRetry:
+    named = ", ".join(f"`{handle}`" for handle in handles)
+    return ModelRetry(
+        render_tool_error(
+            f"the task is not done: agents you spawned are still working ({named})",
+            hints=[
+                "to wait for them, end your turn without a report; their reports wake you",
+                "or stop what you no longer need with `agents_stop`, then report",
+            ],
+        )
     )
 
 
@@ -81,10 +94,15 @@ def report_toolset() -> AbstractToolset[RunDeps]:
         # Claimed before the await, so parallel calls in one response cannot both file.
         ctx.deps.reported = True
         parent: str | None = None
+        conversation_id = ctx.deps.conversation_id or ""
         try:
+            if status == "done":
+                working = await launcher.working_children(ctx.deps.owner_id, conversation_id)
+                if working:
+                    raise _still_working([view.handle for view in working])
             parent = await launcher.file_report(
                 ctx.deps.owner_id,
-                ctx.deps.conversation_id or "",
+                conversation_id,
                 ctx.deps.run.id,
                 FiledReport(status=status, text=text),
             )
@@ -104,8 +122,9 @@ async def require_report[OutputT](ctx: RunContext[RunDeps], output: OutputT) -> 
     """Send a spawned agent's final answer back, once a turn, when it has not reported.
 
     Only an unattended turn is held to it: when the operator is typing in the agent's
-    thread, they are the one reading its answers. A second answer without a report stands,
-    and the parent is told the agent ended without reporting.
+    thread, they are the one reading its answers. So is no turn that changes nothing its
+    parent was told (`SubagentLauncher.may_end_unreported`). A second answer without a report
+    stands, and the parent is told the agent ended without reporting.
     """
     deps = ctx.deps
     if (
@@ -114,6 +133,11 @@ async def require_report[OutputT](ctx: RunContext[RunDeps], output: OutputT) -> 
         or deps.reported
         or deps.report_reminded
         or is_attended(deps.run.kind)
+    ):
+        return output
+    launcher = deps.caps.get_optional(SubagentLauncher)
+    if launcher is not None and await launcher.may_end_unreported(
+        deps.owner_id, deps.conversation_id or "", deps.run.id
     ):
         return output
     deps.report_reminded = True

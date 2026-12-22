@@ -21,8 +21,7 @@ import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import override
-
-from pydantic_ai import RunContext
+from uuid import uuid4
 
 from agent.recompose import ParkedFacts, Recomposed, register_recompose
 from core.exceptions import InvalidInputError, NotFoundError
@@ -42,7 +41,13 @@ from services.agents import (
     normalize_agent_name,
 )
 from services.agents.definition import WorkspacePolicy
-from services.agents.thread import as_thread, may_delegate, resolve_thread_agent, thread_choice
+from services.agents.thread import (
+    as_thread,
+    may_delegate,
+    resolve_thread_agent,
+    spawned_brief,
+    thread_choice,
+)
 from services.conversations import ConversationBinding, ConversationStore, ModelChoice
 from services.permissions import DEFAULT_PERMISSION, permission_level, stricter_permission
 from services.projects import ProjectStore, WorktreeManager
@@ -54,7 +59,6 @@ from services.settings_store import (
     get_subagent_limit,
 )
 from services.subagent_store import LIVE_STATUSES, SubagentStore
-from services.subagents.briefing import brief_for
 from services.subagents.callsigns import (
     allocate,
     fold,
@@ -76,8 +80,8 @@ from services.subagents.launcher import (
     SubagentView,
 )
 from services.subagents.models import spawn_model
+from services.subagents.stopper import Stopped
 from services.workspace import DELEGATION_SEP, split_workspace_key
-from tools import InstructionProvider, RunDeps
 
 from ._subagent_stop import SubagentStopper
 from ._subagent_wake import OPERATOR_STOPPED, RESPAWN_HINT, SubagentWake
@@ -298,31 +302,16 @@ class ConversationSubagents(SubagentLauncher):
         root = position.root or thread
         self._wake.remember_root(conversation_id, root)
 
-        created = await self._turns.submit(
-            prompt=task,
-            conversation_id=conversation_id,
-            models=models,
-            instruction_providers=(
-                *self._ctx.instruction_providers,
-                _briefing(brief_for(agent.instructions, policy, agent.agent_class)),
-            ),
-            disabled_tools=disabled,
-            binding=binding,
-            owner_id=owner_id,
-            kind=SUBAGENT_KIND,
-            ephemeral=True,
-            max_requests=agent.max_requests,
-            ledger_prompt_message_id=parent.ledger_prompt_message_id,
-        )
-
+        run_id = uuid4().hex
+        # Before the run exists: one that ends at once is reported through its row.
         await self._records.record(
-            subagent_id=created.run_id,
+            subagent_id=run_id,
             owner_id=owner_id,
             parent_conversation_id=thread,
             root_conversation_id=root,
             depth=depth,
             child_conversation_id=conversation_id,
-            run_id=created.run_id,
+            run_id=run_id,
             parent_run_id=parent.run_id,
             spec_name=agent.name,
             handle=handle,
@@ -338,16 +327,37 @@ class ConversationSubagents(SubagentLauncher):
             model_label=models.label,
             model_source=chosen.source,
         )
+        try:
+            _ = await self._turns.submit(
+                run_id=run_id,
+                prompt=task,
+                conversation_id=conversation_id,
+                models=models,
+                instruction_providers=(
+                    *self._ctx.instruction_providers,
+                    spawned_brief(agent, policy),
+                ),
+                disabled_tools=disabled,
+                binding=binding,
+                owner_id=owner_id,
+                kind=SUBAGENT_KIND,
+                ephemeral=True,
+                max_requests=agent.max_requests,
+                ledger_prompt_message_id=parent.ledger_prompt_message_id,
+            )
+        except BaseException:
+            await self._records.forget([run_id])
+            raise
         stopped_by = self._stopper.stopped_since(thread, began) if thread else None
         if stopped_by is not None:
             # Its parent was stopped while this was being composed; the sweep missed it.
             row = await self._records.by_child(conversation_id)
             if row is not None:
-                _ = await self._stopper.stop_rows(owner_id, [row], stopped_by)
+                _ = await self._stopper.stop_rows(owner_id, [row], stopped_by, caller=thread)
         return LaunchedSubagent(
-            subagent_id=created.run_id,
+            subagent_id=run_id,
             conversation_id=conversation_id,
-            run_id=created.run_id,
+            run_id=run_id,
             name=agent.name,
             handle=handle,
             callsign=callsign,
@@ -616,15 +626,19 @@ class ConversationSubagents(SubagentLauncher):
         return parent.handle if parent is not None else ROOT_HANDLE
 
     @override
+    async def may_end_unreported(self, owner_id: str, conversation_id: str, run_id: str) -> bool:
+        return await self._wake.may_end_unreported(owner_id, conversation_id, run_id)
+
+    @override
     async def read(self, owner_id: str, conversation_id: str, handle: str) -> SubagentView:
         position = await self._position(owner_id, conversation_id)
         view = self._live_view(await self._resolve(owner_id, position.root, handle))
-        if view.summary is None and view.status in {"running", "blocked"}:
+        if view.summary is None and view.status in {"queued", "running", "blocked"}:
             view = replace(view, latest_answer=await self._latest_answer(view.conversation_id))
         return view
 
     @override
-    async def stop(self, owner_id: str, conversation_id: str, handle: str) -> list[str]:
+    async def stop(self, owner_id: str, conversation_id: str, handle: str) -> Stopped:
         position = await self._position(owner_id, conversation_id)
         row = await self._resolve(owner_id, position.root, handle)
         if not await self._is_below(row, conversation_id):
@@ -635,7 +649,9 @@ class ConversationSubagents(SubagentLauncher):
                 hints=["message it, or its parent, instead"],
             )
         rows = [row, *await self._records.descendants(row.child_conversation_id, owner_id)]
-        return await self._stopper.stop_rows(owner_id, rows, StopCause.parent)
+        return await self._stopper.stop_rows(
+            owner_id, rows, StopCause.parent, caller=conversation_id
+        )
 
     @override
     async def tree(self, owner_id: str, conversation_id: str) -> list[SubagentView]:
@@ -654,15 +670,8 @@ class ConversationSubagents(SubagentLauncher):
 
     @override
     async def working_children(self, owner_id: str, conversation_id: str) -> list[SubagentView]:
-        # Live runs, not stored status: a `blocked` row waits on this thread, a failed
-        # settle leaves `running` until a restart, and a run that has ended but not yet
-        # settled is about to deliver its report.
-        rows = await self._records.children(conversation_id, owner_id)
-        return [
-            self._live_view(row)
-            for row in reversed(rows)
-            if self._runs.active_run_for(row.child_conversation_id, owner_id) is not None
-        ]
+        rows = await self._wake.working_children(owner_id, conversation_id)
+        return [self._live_view(row) for row in rows]
 
     @override
     async def worktrees(self, owner_id: str, conversation_id: str) -> list[ChildWorktree]:
@@ -756,9 +765,16 @@ class ConversationSubagents(SubagentLauncher):
         if run is None or run.is_terminal:
             return self._records.view(row)
         metrics = run.metrics
+        match run.status:
+            case RunStatus.awaiting_input:
+                status = "blocked"
+            case RunStatus.queued:
+                status = "queued"
+            case _:
+                status = "running"
         return self._records.view(
             row,
-            status="blocked" if run.status is RunStatus.awaiting_input else "running",
+            status=status,
             context_used=getattr(metrics, "context_used", None) if metrics else None,
             context_window=run.context_window,
         )
@@ -792,16 +808,6 @@ def _workspace_key(base: str, policy: WorkspacePolicy, delegation_id: str) -> st
     if policy == "shared":
         return base
     return f"{split_workspace_key(base)[0]}{DELEGATION_SEP}{delegation_id}"
-
-
-def _briefing(text: str) -> InstructionProvider:
-    """The agent's brief as a dynamic instruction, rebuilt every turn, so nothing it later
-    reads can rewrite the terms it works under."""
-
-    async def provider(_ctx: RunContext[RunDeps]) -> str:
-        return text
-
-    return provider
 
 
 def _title_for(callsign: str, handle: str, task: str) -> str:

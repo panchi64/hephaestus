@@ -148,6 +148,55 @@ async def test_a_blocked_child_with_nothing_due_doesnt_hold_the_wait(tmp_path: P
     assert found.problem is None
 
 
+async def test_the_delivery_wait_holds_while_a_child_waits_for_a_slot(tmp_path: Path) -> None:
+    reads = 0
+
+    def handle(request: httpx2.Request) -> httpx2.Response:
+        nonlocal reads
+        match request.url.path:
+            case "/conversations/c1/subagents":
+                reads += 1
+                status = "queued" if reads < 5 else "done"
+                card = {"handle": "w", "task": "t", "status": status}
+                return httpx2.Response(200, json={"subagents": [card]})
+            case "/conversations/c1/inbox":
+                return httpx2.Response(200, json={"messages": [], "agents_paused": False})
+            case "/runs":
+                return httpx2.Response(200, json=[])
+            case _:
+                return httpx2.Response(404)
+
+    client = DevClient("http://dev", transport=httpx2.MockTransport(handle))
+    driver = Instance(client, DevInstance(name="t", slot=1, root=tmp_path, password=""))
+    found = await driver.wait_deliveries("c1", Policy(), timeout_s=10)
+    await client.aclose()
+    assert [a.status for a in found.subagents] == ["done"]
+
+
+async def test_the_watcher_looks_for_runs_while_a_child_is_queued(tmp_path: Path) -> None:
+    run_reads = 0
+
+    def handle(request: httpx2.Request) -> httpx2.Response:
+        nonlocal run_reads
+        match request.url.path:
+            case "/conversations/c1/subagents":
+                card = {"handle": "w", "task": "t", "status": "queued", "conversation_id": "k"}
+                return httpx2.Response(200, json={"subagents": [card]})
+            case "/runs":
+                run_reads += 1
+                return httpx2.Response(200, json=[])
+            case _:
+                return httpx2.Response(404)
+
+    client = DevClient("http://dev", transport=httpx2.MockTransport(handle))
+    driver = Instance(client, DevInstance(name="t", slot=1, root=tmp_path, password=""))
+    watcher = Watcher(driver, Policy(), timeout_s=10, roots={"c1"})
+    await watcher.scan()
+    await watcher.scan()
+    await client.aclose()
+    assert run_reads == 2
+
+
 async def test_the_delivery_wait_holds_while_the_inbox_has_a_report(tmp_path: Path) -> None:
     inbox_reads = 0
     wake_listed = False

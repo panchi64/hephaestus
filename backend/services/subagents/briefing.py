@@ -38,14 +38,24 @@ The operator can see what you do and is asked to approve anything that reaches p
 you were allowed. An act that needs their permission is attempted, so that they can decide \
 on it; one they refuse stays refused.
 
-End your work by calling `subagent_report`, every time, as your last action:
+Your task ends in a report, because the agent that spawned you is waiting to hear how it went: \
+once the task is settled, call `subagent_report` as your last action:
 - `done` when the task is finished.
 - `blocked` when you need an answer or a decision that is not yours to make. Say exactly \
 what; the agent that spawned you answers, and its reply wakes you where you stopped.
 - `failed` when you tried the safe routes and the task cannot be done as briefed. Say what \
 broke and what you tried; forcing it with something rash trades the task for damage.
 Your report is the only thing that survives you: nothing else from this thread reaches the \
-agent reading it, and once it is filed your turn is over."""
+agent reading it, and once it is filed your turn is over.
+
+A report speaks for the task, so another one is due when the task is finished, blocked or \
+failed anew, or what you last reported has changed. A message that arrives after you reported \
+and changes none of that is dealt with and ends the turn there. When the operator writes in \
+this thread they are reading it, so answer them directly in your reply."""
+
+_DELEGATES = """\
+Agents you spawn report to you. To wait for them, end your turn without filing a report: \
+their reports wake you, and you file yours once you have what you need from them."""
 
 _SHARED = """\
 You work in the same workspace as the agent that spawned you. What you change is simply \
@@ -69,24 +79,44 @@ You have a session folder of your own, which starts empty and belongs to nobody 
 projects are the ones the agent that spawned you works in, and you may write what it may. \
 Anything you want it to know about your session folder has to be in your report."""
 
+_SHARED_READ_ONLY = """\
+You read the live files of the agent that spawned you. It may be working in them while you \
+read, so a file can be mid-change: read again what looks half-done before you report it."""
+
+_ISOLATED_READ_ONLY = """\
+You have a branch and worktree of your own under `~/worktrees`, cut from where the agent \
+that spawned you works; your file tools start there, and you read it as it is. What you find \
+reaches that agent through your report."""
+
+_OWN_READ_ONLY = """\
+The projects you read are the ones the agent that spawned you works in. What you find reaches \
+it through your report."""
+
 _NOTES: dict[WorkspacePolicy, str] = {
     "shared": _SHARED,
     "isolated": _ISOLATED,
     "own": _OWN,
 }
 
+_READ_ONLY_NOTES: dict[WorkspacePolicy, str] = {
+    "shared": _SHARED_READ_ONLY,
+    "isolated": _ISOLATED_READ_ONLY,
+    "own": _OWN_READ_ONLY,
+}
 
-def workspace_note(policy: WorkspacePolicy) -> str:
+
+def workspace_note(policy: WorkspacePolicy, *, read_only: bool = False) -> str:
     """What this sub-agent is told about the files it is working on."""
-    return _NOTES[policy]
+    return (_READ_ONLY_NOTES if read_only else _NOTES)[policy]
 
 
-def policy_of(workspace_key: str) -> WorkspacePolicy:
-    """Which workspace a spawned thread's stored key names: the empty key is its own, a
-    delegated key is a worktree of its own, and any other key is its parent's."""
+def policy_of(workspace_key: str, *, shared: bool) -> WorkspacePolicy:
+    """Which workspace a spawned thread's stored key names: the empty key is its own, one
+    ``shared`` with its parent is the parent's, and any other delegated key is a worktree of
+    its own."""
     if not workspace_key:
         return "own"
-    return "isolated" if DELEGATION_SEP in workspace_key else "shared"
+    return "isolated" if DELEGATION_SEP in workspace_key and not shared else "shared"
 
 
 def standing(agent_class: str) -> str:
@@ -97,7 +127,19 @@ def standing(agent_class: str) -> str:
     return join(spec.lore, _CONTRACT, REPORT_SHAPE)
 
 
-def brief_for(spec_brief: str, policy: WorkspacePolicy, agent_class: str) -> str:
+def brief_for(
+    spec_brief: str,
+    policy: WorkspacePolicy,
+    agent_class: str,
+    *,
+    read_only: bool,
+    delegates: bool,
+) -> str:
     """One sub-agent's whole standing brief, in the order it should be read: what it is,
     what it is *for*, and where it is working."""
-    return join(standing(agent_class), spec_brief, workspace_note(policy))
+    return join(
+        standing(agent_class),
+        _DELEGATES if delegates else "",
+        spec_brief,
+        workspace_note(policy, read_only=read_only),
+    )

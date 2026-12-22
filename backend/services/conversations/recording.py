@@ -7,7 +7,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 from pydantic_ai import ModelMessage, ModelRequest, ModelResponse, UserPromptPart
-from pydantic_ai.messages import CapabilityPart
+from pydantic_ai.messages import CapabilityPart, StatePart
 
 from core.parts import OPENING_CONTEXT, REREAD_CONTEXT
 from runs.timings import ResponseTiming
@@ -216,6 +216,8 @@ class RecordingMixin(StoreCore):
                 # The library's own prompt carries no tail record; only a swapped one does.
                 held[at] = replace(old, content=prompt.content)
                 tails[at] = chassis_tails(sent).get(0, 0)
+        # State the sent prompt no longer carries was dropped for a regenerate.
+        held = [p for p in held if not isinstance(p, StatePart) or p in later]
         reread = [p for p in later if isinstance(p, REREAD_CONTEXT)]
         if reread != [p for p in held[at + 1 :] if isinstance(p, REREAD_CONTEXT)]:
             # A regenerate sent fresh context in place of the stored one: the stored

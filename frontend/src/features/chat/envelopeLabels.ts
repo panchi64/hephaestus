@@ -45,5 +45,17 @@ export function noticeLabel(
     return { label: "Files changed", detail: "since the agent read them" };
   if (kind === "reply-check")
     return { label: "Reply check", detail: "sent back to be completed" };
+  if (kind === "report-due")
+    return { label: "Report due", detail: "its parent still waits on it" };
+  if (kind === "turn-interrupted")
+    return { label: "Turn interrupted", detail: "by a restart" };
+  if (kind === "command-finished") {
+    // The body quotes the command, which may say "exit code" itself: the last one is real.
+    const code = [...body.matchAll(/\bexit code (-?\d+)/g)].at(-1)?.[1];
+    return {
+      label: "Command finished",
+      detail: code === undefined ? undefined : `exit ${code}`,
+    };
+  }
   return { label: "Notice", detail: kind };
 }

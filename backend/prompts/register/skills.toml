@@ -253,7 +253,7 @@ why = "Research procedure."
 
 [[boundary]]
 id = "B-337"
-text = "If any researcher is still working, end your turn with nothing written, since its report will wake you when it lands."
+text = "If it names a researcher, end your turn with nothing written, since its report will wake you when it lands."
 source = "skill.research/SKILL.md"
 kind = "fact"
 

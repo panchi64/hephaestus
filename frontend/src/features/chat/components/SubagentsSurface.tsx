@@ -51,7 +51,7 @@ export function SubagentsSurface(props: {
     props.subagents().filter((s) => s.status === "done");
 
   const stop = async (subagent: Subagent): Promise<void> => {
-    if (!(await stopSubagent(subagent.runId)))
+    if (!(await stopSubagent(subagent.conversationId)))
       toast.error("That agent could not be stopped.");
     props.onSettled?.();
   };

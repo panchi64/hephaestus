@@ -773,6 +773,35 @@ class TestTheCap:
         assert pool.running("old") and pool.running("third")
         assert fake.machines[1].deleted
 
+    async def test_a_kept_machine_is_still_evicted_by_when_it_was_last_used(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        pool, _ = await _pool(tmp_path, monkeypatch, max_machines=2)
+        await _touch_use(pool, "watched")
+        await _touch_use(pool, "newer")
+        pool.keep("watched", 60.0)
+
+        await _touch_use(pool, "third")
+
+        assert not pool.running("watched")
+        assert pool.running("newer")
+
+    async def test_the_reaper_leaves_a_kept_machine_until_the_hold_lapses(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        now = [1000.0]
+        monkeypatch.setattr("services.vm.machines.time.monotonic", lambda: now[0])
+        pool, _ = await _pool(tmp_path, monkeypatch, idle_ttl_s=0.0)
+        await _touch_use(pool, "watched")
+        pool.keep("watched", 30.0)
+
+        await pool.sweep()
+        assert pool.running("watched")
+
+        now[0] += 30.0
+        await pool.sweep()
+        assert not pool.running("watched")
+
     async def test_when_every_machine_is_busy_a_new_conversation_is_refused(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):

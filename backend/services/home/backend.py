@@ -238,9 +238,11 @@ class HomeBackend:
     async def realpath(self, path: str) -> str:
         """The virtual path, normalised. No link is resolved: every operation refuses one,
         so the path names what it acts on. Raises ``PermissionError`` for a path outside
-        the home, per the protocol."""
+        the home, per the protocol. A folder above the home names itself, so the library can
+        refuse to move or copy it."""
         normal = self.spell(path)
-        if self._virtual_children(normal) is not None:
+        above = HOME.startswith(f"{normal.rstrip('/')}/")
+        if above or self._virtual_children(normal) is not None:
             return normal
         try:
             _, target = self._host(path)

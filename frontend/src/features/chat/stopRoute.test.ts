@@ -18,6 +18,9 @@ describe("what Stop does", () => {
     expect(stopRoute({ sending: false, subagents: [agent("blocked")] })).toBe(
       "agents",
     );
+    expect(stopRoute({ sending: false, subagents: [agent("queued")] })).toBe(
+      "agents",
+    );
   });
 
   test("an idle thread whose agents have all finished has nothing to stop", () => {

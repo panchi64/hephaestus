@@ -42,6 +42,7 @@ script's arguments would fix it and a retry spends a budget whose end is the tur
 from __future__ import annotations
 
 import warnings
+from collections.abc import Container
 from dataclasses import dataclass, field, replace
 from typing import cast, override
 
@@ -279,6 +280,7 @@ class _NarratedCodeModeToolset(CodeModeToolset[RunDeps]):
     @override
     def _build_description(
         callable_defs: dict[str, ToolDefinition],
+        inline_names: Container[str],
         *,
         has_os: bool,
         has_mount: bool,
@@ -305,6 +307,7 @@ class _NarratedCodeModeToolset(CodeModeToolset[RunDeps]):
         }
         base = CodeModeToolset._build_description(
             compact,
+            inline_names,
             has_os=has_os,
             has_mount=has_mount,
             has_clock=has_clock,
@@ -417,7 +420,7 @@ class CodeModeCapability(CodeMode[RunDeps]):
         # and a dynamic catalog adds an instruction part that moves with it.
         return _NarratedCodeModeToolset(
             wrapped=toolset,
-            tool_selector=self.tools,
+            tools=self.tools,
             max_retries=self.max_retries,
             max_tool_calls=self.max_tool_calls,
             resource_limits=self.resource_limits,

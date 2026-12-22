@@ -372,7 +372,7 @@ class Instance:
                     on_turn(turn)
             # A blocked child waits on its parent, which only answers from a turn; with no
             # turn running or due on the thread, nothing will answer it.
-            running = [a for a in out.subagents if a.status == "running"]
+            running = [a for a in out.subagents if a.status in ("queued", "running")]
             waiting = inbox.run_id is not None or any(not m.held for m in inbox.messages)
             if running or wakes or waiting:
                 quiet = 0

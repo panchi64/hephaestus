@@ -14,6 +14,7 @@ import {
   readDiagramTheme,
   reserveSecondLine,
   showsLiteralBreak,
+  styleDiagram,
   themeSignature,
   type DiagramTheme,
 } from "./mermaidTheme";
@@ -44,7 +45,7 @@ import {
  * is. Arrival goes through `Reveal`, opening large through `Lightbox`.
  *
  * **The SVG is sanitized before it is adopted.** Mermaid renders under
- * `securityLevel: "strict"` with `htmlLabels: false`, which is the first fence;
+ * `securityLevel: "strict"` with labels as SVG text, which is the first fence;
  * the walk in `sanitize` is the second. Model-authored source reaching a layout
  * engine that emits markup is exactly the shape that wants two.
  */
@@ -173,9 +174,7 @@ function makeResponsive(svg: SVGSVGElement): void {
  *  in the header band's readout, which is what a console group's right-hand slot
  *  is for — the frame says what this is, the readout says how big it got. */
 function countNodes(svg: SVGSVGElement): number {
-  return svg.querySelectorAll(
-    "g.node, rect.actor-top, g.statediagram-state, g.classGroup, .er.entityBox",
-  ).length;
+  return svg.querySelectorAll("g.node, g.actor-top").length;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -210,13 +209,11 @@ async function drawOnce(
   theme: DiagramTheme,
 ): Promise<SVGSVGElement | null> {
   const { default: mermaid } = await import("mermaid");
-  mermaid.initialize({
-    ...diagramMermaidConfig(theme),
-    themeCSS: diagramThemeCss(
-      theme,
-      budgetedEmphases(emphasesInSource(source)),
-    ),
-  });
+  mermaid.initialize(diagramMermaidConfig(theme));
+  const css = diagramThemeCss(
+    theme,
+    budgetedEmphases(emphasesInSource(source)),
+  );
 
   const attempts = [reserveSecondLine(source), source];
   for (const [index, text] of attempts.entries()) {
@@ -229,6 +226,7 @@ async function drawOnce(
       // wrong: a diagram that rendered with the markup on screen is discarded
       // and redrawn from the source the model actually wrote.
       if (index === 0 && showsLiteralBreak(element)) continue;
+      styleDiagram(element, css);
       return element;
     } catch {
       // Falls through to the untransformed source, and past it to the caller's
@@ -300,6 +298,10 @@ function readout(state: DiagramState): JSX.Element {
   return Text({ variant: "meta", tone: "dim", children: label });
 }
 
+/** How far a small drawing is enlarged to fill the column: its 10px labels then sit at
+ *  the prose's own size. */
+const MAX_ENLARGEMENT = 1.5;
+
 /** The body of the frame. A drawn diagram is wrapped in a button rather than
  *  given a separate "open" control: the drawing *is* the affordance, it gets
  *  keyboard focus and Enter for free by being the element it actually is, and
@@ -312,7 +314,10 @@ function body(
   if (state.kind === "drawn") {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = "block w-full cursor-zoom-in bg-transparent p-2";
+    button.className = "mx-auto block w-full cursor-zoom-in bg-transparent p-2";
+    // On the button, not the SVG: the lightbox shows the same markup full size.
+    const drawn = state.svg.viewBox.baseVal.width;
+    if (drawn > 0) button.style.maxWidth = `${drawn * MAX_ENLARGEMENT}px`;
     button.setAttribute("aria-label", `View ${legend} full screen`);
     button.addEventListener("click", open);
     button.appendChild(state.svg);
@@ -343,9 +348,13 @@ function mount(diagram: Diagram): () => void {
   const [lightboxOpen, setLightboxOpen] = createSignal(false);
   const [objectUrl, setObjectUrl] = createSignal<string | undefined>();
 
-  const release = (): void => {
+  const revoke = (): void => {
     const url = objectUrl();
     if (url) URL.revokeObjectURL(url);
+  };
+
+  const release = (): void => {
+    revoke();
     setObjectUrl(undefined);
   };
 
@@ -403,7 +412,8 @@ function mount(diagram: Diagram): () => void {
   );
 
   return () => {
-    release();
+    // Runs in a component's cleanup, where writing a signal throws in dev.
+    revoke();
     dispose();
   };
 }

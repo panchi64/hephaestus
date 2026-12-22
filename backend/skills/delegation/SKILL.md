@@ -39,11 +39,11 @@ Issue every spawn together in one step, then carry on or end your turn.
 - When what you need from an agent changes, `agents_message` it with the amended brief rather than spawning a second one.
 - Agents in one tree can message each other: tell an agent the handle of a sibling whose result it needs. Any agent, read-only ones included, can message `parent` or `main` at any time to pass something on early. A question an agent needs answered goes in its `blocked` report instead.
 - Spawning and messaging never ask the operator. An agent you spawn may do what you may, at your permission level.
-- Stop an agent with `agents_stop` once its work is moot. It reports what it got through.
+- Stop an agent with `agents_stop` once its work is moot. Its parent hears of the stop, with any report it had already filed.
 
 ## 5. Check before you relay
 
-Before concluding, call `agents_list` and treat anything still working as unread.
+Each report ends with a line naming your agents still working. Before concluding, read it on the newest report and treat their work as unread.
 
 Read each report as a claim, not a fact. Check what you can cheaply check: open the file it says it changed, run the test it says passes, follow the link it cites. Where two reports disagree, resolve it or say so. A report you pass on unread is the agent's claim in your voice, so say which parts you verified.
 

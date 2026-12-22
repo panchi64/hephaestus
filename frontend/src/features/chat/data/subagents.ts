@@ -53,10 +53,16 @@ export interface Subagent {
   opened: boolean;
 }
 
-/** `blocked` is waiting on the operator. `stopped` is an agent a time or turn limit
- *  ended, with partial work its parent may continue. */
+/** `queued` waits for a free slot, `blocked` for the operator. `stopped` is partial work,
+ *  cut off by a time or turn limit or a restart, that its parent may continue. */
 export type SubagentStatus =
-  "running" | "blocked" | "done" | "failed" | "cancelled" | "stopped";
+  | "running"
+  | "queued"
+  | "blocked"
+  | "done"
+  | "failed"
+  | "cancelled"
+  | "stopped";
 
 /** `pin` is the operator's model on the agent; `spawn`, one the launching agent picked
  *  from the operator's list; `role`, the sub-agent model; `parent`, the launcher's own. */
@@ -91,7 +97,11 @@ export function designationText(who: {
 
 /** Still expected to report. */
 export function isLive(subagent: Subagent): boolean {
-  return subagent.status === "running" || subagent.status === "blocked";
+  return (
+    subagent.status === "running" ||
+    subagent.status === "queued" ||
+    subagent.status === "blocked"
+  );
 }
 
 interface SubagentDTO {
@@ -190,10 +200,11 @@ export async function stopThreadAgents(
   return res.stopped;
 }
 
-/** Cancel one agent's run. Resolves false when the backend refused it. */
-export async function stopSubagent(runId: string): Promise<boolean> {
+/** Stop one agent and everything below it, by its own thread: one waiting on its agents
+ *  has no run to cancel. Resolves false when the backend refused it. */
+export async function stopSubagent(conversationId: string): Promise<boolean> {
   try {
-    await api.post(`/runs/${runId}/cancel`, {});
+    await api.post(`/conversations/${conversationId}/agent/stop`, {});
     return true;
   } catch (err) {
     console.warn("sub-agent could not be stopped", err);

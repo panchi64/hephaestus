@@ -346,10 +346,8 @@ async def test_sizes_read_at_a_glance(tmp_path: Path, size: int, rendered: str):
 
 # --- through a real turn -----------------------------------------------------
 async def test_a_live_turn_carries_the_block_at_the_tail(tmp_path: Path):
-    """The wiring, end to end: the prelude builds the request off the thread's binding
-    and workspace key, this provider reads the directory, and the block lands at the
-    tail of the turn the model is actually handed — announced, like every other
-    injection, before the answer it shaped."""
+    """The turn's workspace key picks the directory, and the block is announced, like every
+    other injection, before the answer it shaped."""
     caps, manager = await _caps(tmp_path)
     _ = _populate(manager, "conv-a", {"analysis.py": "print('done')"})
 
@@ -358,7 +356,6 @@ async def test_a_live_turn_carries_the_block_at_the_tail(tmp_path: Path):
         model=TestModel(custom_output_text="ok", call_tools=[]),
         categories={},
         capabilities=caps,
-        prompt_context_providers=[workspace_context],
         binding=ConversationBinding(),
         workspace_key="conv-a",
         context_window=100_000,

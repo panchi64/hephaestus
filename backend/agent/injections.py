@@ -18,7 +18,7 @@ and for the same reason: that is where the brief exists as *parts* with the name
 contributed under. A ``PromptContextProvider`` resolves in the engine before the agent
 starts, so the engine announces it directly. Both land in one event type, distinguished by
 ``placement``, because the operator's question is "what was I not shown", not "which of
-our two registration seams delivered it".
+our two registration seams delivered it". ``agent/state.py`` announces what it states.
 
 **Announced once per turn, per distinct text.** The instruction hook fires on every model
 request, so a five-step turn resolves the same brief five times; repeating it would bury

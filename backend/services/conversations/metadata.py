@@ -43,6 +43,15 @@ def _lease_root(session: Session, conversation: Conversation) -> str | None:
     return parent_key.partition(DELEGATION_SEP)[0] or conversation.parent_id
 
 
+def _shares_workspace(session: Session, conversation: Conversation) -> bool:
+    """Whether a spawned thread's workspace key is the one its parent works under."""
+    if conversation.parent_id is None or not conversation.workspace_key:
+        return False
+    parent = session.get(Conversation, conversation.parent_id)
+    parent_key = parent.workspace_key if parent is not None else None
+    return conversation.workspace_key == (parent_key or conversation.parent_id)
+
+
 class MetadataMixin(StoreCore):
     async def set_title(self, conversation_id: str, title: str | None) -> None:
         """Rename a conversation (and bump its updated_at)."""
@@ -153,6 +162,7 @@ class MetadataMixin(StoreCore):
                 effort=parse_effort(conversation.effort),
                 workspace_key=conversation.workspace_key or "",
                 spawned=conversation.parent_id is not None,
+                shares_workspace=_shares_workspace(session, conversation),
                 model_choice=(
                     None
                     if conversation.model_role is None

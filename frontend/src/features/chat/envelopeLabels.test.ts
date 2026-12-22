@@ -56,6 +56,27 @@ describe("noticeLabel", () => {
     expect(noticeLabel("reply-check", "x").label).toBe("Reply check");
   });
 
+  test("what sets an agent going again is named", () => {
+    expect(noticeLabel("report-due", "x").label).toBe("Report due");
+    expect(noticeLabel("turn-interrupted", "x").label).toBe("Turn interrupted");
+  });
+
+  test("a finished command reads with its exit code", () => {
+    expect(
+      noticeLabel("command-finished", "`make` ended with exit code 0."),
+    ).toEqual({ label: "Command finished", detail: "exit 0" });
+    expect(
+      noticeLabel(
+        "command-finished",
+        "`echo exit code 7; false` ended with exit code 2.",
+      ).detail,
+    ).toBe("exit 2");
+    expect(noticeLabel("command-finished", "The VM ended first.")).toEqual({
+      label: "Command finished",
+      detail: undefined,
+    });
+  });
+
   test("any other kind is a generic notice", () => {
     expect(noticeLabel("something-else", "x")).toEqual({
       label: "Notice",

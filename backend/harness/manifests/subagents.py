@@ -10,10 +10,13 @@ operator's message, so this manifest adds no engine:
 - the **wake** (``_subagent_wake.py``), which carries reports and messages between the
   agents of a tree;
 - the **register** (``services/subagent_store.py``), which keeps the tree's links once the
-  runs are gone. Its startup pass closes out rows a previous process left live.
+  runs are gone. At startup the wake reports the agents whose work ended with an earlier
+  process.
 """
 
 from __future__ import annotations
+
+from datetime import UTC, datetime
 
 from harness.manifest import (
     FeatureManifest,
@@ -33,15 +36,21 @@ from tools.report import report_toolset
 
 async def _build(ctx: HarnessContext) -> FeatureRuntime:
     records = SubagentStore(ctx.engine, ctx.vault)
-    wake = SubagentWake(ctx, records, ctx.services.get(InboxDispatcher))
-    stopper = SubagentStopper(records, wake, ctx.services.get(RunRegistry))
+    dispatcher = ctx.services.get(InboxDispatcher)
+    wake = SubagentWake(ctx, records, dispatcher)
+    runs = ctx.services.get(RunRegistry)
+    stopper = SubagentStopper(records, wake, runs)
     launcher = ConversationSubagents(ctx, records, wake, stopper)
-    # Waits for the key, like every startup pass touching sealed rows.
+    opened = datetime.now(UTC)
 
-    async def reconcile() -> None:
-        _ = await records.reconcile_stranded()
+    async def report_restart() -> None:
+        # A parked agent resumes when the operator answers, and one with a report waiting is
+        # woken by it, so both have to be back first.
+        _ = await runs.parks_restored.wait()
+        _ = await dispatcher.restored.wait()
+        await wake.restarted(opened)
 
-    _ = ctx.lifecycle.track("subagent-reconcile", reconcile())
+    _ = ctx.lifecycle.track("subagent-restart", report_restart())
     return FeatureRuntime(
         services=(records, launcher),
         # On the app too: the panel's routes read the register from `app.state`, not the
@@ -56,6 +65,7 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
             (records, SubagentStore),
         ),
         # Carries a finished report back to the launching thread.
+        run_terminal_sync=(wake.observed,),
         run_terminal=(wake.settled,),
     )
 

@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 import secrets
 
+from core.text import truncate_middle
+
 #: One line, since it is re-sent with every fenced block and the rule is already in the
 #: agent's instructions; this only points at which text it applies to.
 _INSTRUCTION = (
@@ -42,6 +44,50 @@ def untrusted_preamble(nonce: str) -> str:
     """The standing "data, not instructions" line tagged with ``nonce``. Emit once ahead of
     one or more fences sharing the nonce."""
     return _INSTRUCTION.format(nonce=nonce)
+
+
+#: A fence tag's nonce, also where the text has been JSON-encoded and its quotes escaped.
+_TAG_NONCE = re.compile(r'(</?untrusted id=\\*")[0-9a-f]{16}(?=\\*")')
+
+
+def without_nonces(text: str) -> str:
+    """``text`` with every fence's random id removed, so equal content compares equal."""
+    return _TAG_NONCE.sub(r"\1", text)
+
+
+_FENCE_TAG = re.compile(r'<(?P<close>/?)untrusted id="(?P<nonce>[0-9a-f]+)"[^>\n]*>')
+
+
+def _open_fence(text: str, at: int) -> re.Match[str] | None:
+    """The tag of the fence ``text`` is inside of at ``at``, if any."""
+    opened: re.Match[str] | None = None
+    for tag in _FENCE_TAG.finditer(text, 0, at):
+        if opened is None and not tag["close"]:
+            opened = tag
+        elif opened is not None and tag["close"] and tag["nonce"] == opened["nonce"]:
+            opened = None
+    return opened
+
+
+def elide_middle_fenced(text: str, max_chars: int) -> str:
+    """``elide_middle`` for text that quotes fences: a cut inside one closes it before the
+    omission and opens it again after, so what is quoted stays marked."""
+    head, tail, elided = truncate_middle(text, max_chars)
+    if not elided:
+        return text
+    head_end, tail_start = len(head), len(text) - len(tail)
+    for tag in _FENCE_TAG.finditer(text):
+        if tag.start() < head_end < tag.end():
+            head_end = tag.start()
+        if tag.start() < tail_start < tag.end():
+            tail_start = tag.end()
+    before, after = _open_fence(text, head_end), _open_fence(text, tail_start)
+    closing = f'\n{_CLOSE_PREFIX}{before["nonce"]}">' if before is not None else ""
+    opening = f"{after.group()}\n" if after is not None else ""
+    return (
+        f"{text[:head_end]}{closing}\n[… {tail_start - head_end:,} characters omitted …]\n"
+        + f"{opening}{text[tail_start:]}"
+    )
 
 
 def neutralize_tags(content: str, names: tuple[str, ...] = ("untrusted",)) -> str:

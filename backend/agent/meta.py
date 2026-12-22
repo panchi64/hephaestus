@@ -24,8 +24,12 @@ from pydantic_ai.models import Model
 from pydantic_ai.output import OutputSpec
 from pydantic_ai.settings import ModelSettings
 
-from core.untrusted import wrap_untrusted
+from core.untrusted import without_nonces, wrap_untrusted
 from prompts.utility import JUDGE_INSTRUCTIONS
+
+#: Tools that watch something move, so the same answer twice is waiting rather than a loop.
+_WATCHING_TOOLS = frozenset({"shell_check_command", "agents_list"})
+WATCHING_REPEAT_THRESHOLD = 10
 
 
 @overload
@@ -58,39 +62,12 @@ class LoopDetected(Exception):
         self.tool_name: str = tool_name
 
 
-class FirstTokenTimeout(Exception):
-    """Raised when a model request streams nothing within its first-token bound."""
-
-    def __init__(self, waited_s: float) -> None:
-        super().__init__(
-            f"the model sent nothing for {waited_s:.0f}s after the request; the server may "
-            + "be stalled, or still reading a very long prompt"
-        )
-        self.waited_s: float = waited_s
-
-
 class LoopBreaker:
     """Counts a turn's identical tool calls **that came back identical**, and trips at a
     repeat threshold.
 
-    **The answer is half the signature, and leaving it out was a real bug rather than a
-    simplification.** Identical arguments do not mean identical work: a tool whose result
-    depends on state this process does not own returns something new every time it is
-    called with the same arguments, and a guard reading arguments alone counts that as
-    going nowhere. The browser is the clearest case — `snapshot()` takes no arguments at
-    all, so reading the page after the first click, the second and the third is three
-    identical calls and the third one killed the turn, in the middle of exactly the
-    step-by-step work those tools exist for. It is not only the browser: polling a
-    background command with `shell_check_command`, re-reading a file a build is writing,
-    and re-listing a directory after creating something in it are the same shape.
-
-    So a call is recorded when it is made and settled when its result arrives, and the
-    count advances only while a signature keeps producing the *same* answer. A genuine
-    loop still trips on exactly the call it used to: three identical questions with three
-    identical answers is a model going in circles, whatever the tool.
-
-    A tool that never returns — a call abandoned by a failed turn — simply leaves its
-    pending entry behind; both maps live and die with the turn.
+    The answer is half the signature: identical arguments are not identical work when the
+    result depends on state the agent does not own, such as a browser ``snapshot()``.
     """
 
     def __init__(self, *, repeat_threshold: int = 3) -> None:
@@ -103,28 +80,19 @@ class LoopBreaker:
         self._threshold: int = repeat_threshold
 
     def check(self, name: str, args: Mapping[str, object], tool_call_id: str = "") -> None:
-        """Record a tool call about to run; raise :class:`LoopDetected` if it is the one
-        that would repeat a settled, unchanging answer once too often.
-
-        Raised *before* the call runs, as it always was: by this point the same question
-        has already been asked and answered identically ``threshold - 1`` times, so there
-        is nothing left to learn from asking it again.
-        """
+        """Record a tool call about to run; raise :class:`LoopDetected`, before it runs, if
+        it would repeat a settled, unchanging answer once too often."""
         signature = (name, json.dumps(args, sort_keys=True, default=str))
-        if self._counts.get(signature, 0) >= self._threshold - 1:
+        threshold = self._threshold
+        if name in _WATCHING_TOOLS:
+            threshold = max(threshold, WATCHING_REPEAT_THRESHOLD)
+        if self._counts.get(signature, 0) >= threshold - 1:
             raise LoopDetected(name)
         self._pending[tool_call_id] = signature
 
     def observe(self, tool_call_id: str, answer: object) -> None:
-        """Settle the call ``tool_call_id`` with what it returned.
-
-        An answer that differs from the last one this signature produced resets its count:
-        the model asked the same question and the world had moved, which is the definition
-        of progress this guard is for. A tool result that is not comparable (an image, an
-        object with no stable text) hashes by its repr and is treated like any other — at
-        worst that reads as progress on something genuinely unchanging, which errs toward
-        letting a turn continue rather than killing one that was working.
-        """
+        """Settle the call ``tool_call_id`` with what it returned; an answer that differs
+        from this signature's last one resets its count."""
         signature = self._pending.pop(tool_call_id, None)
         if signature is None:
             return
@@ -137,17 +105,13 @@ class LoopBreaker:
 
 
 def _fingerprint(answer: object) -> str:
-    """A stable, bounded stand-in for one tool result.
-
-    Hashed rather than kept, because these are page snapshots and file contents: holding
-    them would make the guard a second copy of the turn's whole tool output, in memory,
-    for the length of the turn.
-    """
+    """A stable stand-in for one tool result, hashed so a turn's output isn't held twice."""
     try:
         rendered = json.dumps(answer, sort_keys=True, default=repr)
     except TypeError, ValueError:  # pragma: no cover — `default=repr` handles the rest
         rendered = repr(answer)
-    return hashlib.sha256(rendered.encode("utf-8", "replace")).hexdigest()
+    stable = without_nonces(rendered)
+    return hashlib.sha256(stable.encode("utf-8", "replace")).hexdigest()
 
 
 class Verdict(BaseModel):

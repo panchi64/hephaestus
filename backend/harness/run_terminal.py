@@ -71,9 +71,10 @@ class RunTerminalDispatcher:
             logger.exception("run-terminal: hook failed for run %s", run.id)
 
     async def drain(self) -> None:
-        """Cancel and await every in-flight terminal task — a run finishing right at
-        shutdown must not leave a task reading a closed store, and must not warn as
-        destroyed-while-pending."""
+        """Let every in-flight terminal task finish, then cancel what is left: a sub-agent's
+        report must reach its parent's inbox, and nothing may read a closed store."""
+        if self.tasks:
+            _ = await asyncio.wait(self.tasks, timeout=STOP_TIMEOUT_S)
         pending = list(self.tasks)
         for task in pending:
             _ = task.cancel()

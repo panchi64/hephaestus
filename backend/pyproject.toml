@@ -55,6 +55,9 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    # Types only: pydantic-ai's `ModelSettings.timeout` names `httpx.Timeout`, which it no
+    # longer installs.
+    "httpx>=0.28",
     # `tests/mcp_sample_server.py` imports the SDK directly.
     "mcp>=2.1",
     "pytest>=8.3",

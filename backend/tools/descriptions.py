@@ -38,7 +38,7 @@ A file read or written here is invisible to the file tools: `files_edit_file` ta
 read through `files_read_file`, and the operator sees a diff for the file tools' edits.
 
 - Chain dependent steps with `&&`. Independent commands can go out as parallel calls.
-- A command is stopped after `timeout_seconds` (default {SHELL_TIMEOUT_S:.0f}). For \
+- A command is stopped after `timeout` seconds (default {SHELL_TIMEOUT_S:.0f}). For \
 anything that keeps running (a dev server, a watcher, a long build), use \
 `shell_start_command`.
 - Output past {SHELL_MAX_OUTPUT_CHARS:,} characters keeps its tail. A long result is saved \
@@ -54,12 +54,18 @@ Starts a command in the background and returns its id at once.
 Use it for dev servers, watchers, long builds and test suites you want to keep working \
 beside. Read its output with `shell_check_command` and end it with `shell_stop_command`, \
 which also removes its logs. A server you start can be shown to the operator with \
-`view_show`. Background commands end when the VM is reclaimed after a long idle stretch.""",
+`view_show`. Background commands end when the VM is reclaimed after a long idle stretch.
+
+Its finish is announced to you on its own, with the exit code, so carry on with other \
+work. In the operator's thread you can end your turn and be woken; a sub-agent hears of \
+it while its turn lasts. For its first two hours a command keeps its VM from idling out, \
+and if the VM ends in that time you are told, and woken too.""",
     "shell_check_command": f"""\
 Returns a background command's status, its exit code once it has one, and the last \
 {SHELL_MAX_OUTPUT_CHARS:,} characters of its output.
 
-A wait for a specific line is one `until` loop in `shell_run_command`.""",
+A finish is announced on its own, so check when you want the output. A wait for a \
+specific line is one `until` loop in `shell_run_command`.""",
     "shell_stop_command": """\
 Stops a background command started with `shell_start_command`, and everything it \
 spawned, and returns its final output.""",
@@ -131,7 +137,7 @@ TOOL_LEAD: Mapping[str, str] = {
 ARG_TEXT: Mapping[str, Mapping[str, str]] = {
     "shell_run_command": {
         "command": "The command, as you would type it in a terminal.",
-        "timeout_seconds": f"Seconds before the command is stopped. Default {SHELL_TIMEOUT_S:.0f}.",
+        "timeout": f"Seconds before the command is stopped. Default {SHELL_TIMEOUT_S:.0f}.",
     },
     **{
         f"files_{tool}": {"path": f"Paths: {_PATHS}"}

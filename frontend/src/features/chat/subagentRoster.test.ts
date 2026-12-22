@@ -64,9 +64,10 @@ describe("arrange", () => {
   });
 });
 
-test("byUrgency: blocked, running, failed, cancelled, newest first within a state", () => {
+test("byUrgency: blocked, running, queued, failed, cancelled, newest first within a state", () => {
   const sorted = [
     agent("cancelled", { status: "cancelled" }),
+    agent("queued", { status: "queued" }),
     agent("old", { startedAt: "2026-10-16T09:00:00Z" }),
     agent("failed", { status: "failed" }),
     agent("new", { startedAt: "2026-10-16T11:00:00Z" }),
@@ -76,6 +77,7 @@ test("byUrgency: blocked, running, failed, cancelled, newest first within a stat
     "blocked",
     "new",
     "old",
+    "queued",
     "failed",
     "cancelled",
   ]);
@@ -122,6 +124,15 @@ describe("latestLine", () => {
       "reported nothing",
     );
   });
+
+  test("a queued agent with no summary is waiting for a slot", () => {
+    expect(latestLine({ status: "queued", summary: null, error: null })).toBe(
+      "waiting for a slot",
+    );
+    expect(
+      latestLine({ status: "queued", summary: "found 3", error: null }),
+    ).toBe("found 3");
+  });
 });
 
 describe("countLabel", () => {
@@ -130,10 +141,14 @@ describe("countLabel", () => {
       agent("w", { status: "blocked" }),
       agent("r1"),
       agent("r2"),
+      agent("q1", { status: "queued" }),
+      agent("q2", { status: "queued" }),
       agent("f", { status: "failed" }),
       agent("d", { status: "done" }),
     ]);
-    expect(countLabel(counts)).toBe("1 waiting · 2 working · 1 failed");
+    expect(countLabel(counts)).toBe(
+      "1 waiting · 2 working · 2 queued · 1 failed",
+    );
   });
 
   test("falls back to the finished total, and to nothing for no sub-agents", () => {
@@ -149,13 +164,14 @@ describe("countLabel", () => {
   });
 });
 
-describe("a sub-agent a limit stopped", () => {
+describe("a stopped sub-agent", () => {
   test("is finished, not waiting on the operator, and sorts after the failures", () => {
     const stopped = agent("s", { status: "stopped" });
     expect(isLive(stopped)).toBe(false);
     expect(rosterCounts([stopped])).toEqual({
       waiting: 0,
       working: 0,
+      queued: 0,
       failed: 0,
       done: 1,
     });

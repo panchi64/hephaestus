@@ -49,6 +49,12 @@ class _Launcher:
     def __init__(self) -> None:
         self.filed: list[FiledReport] = []
 
+    async def working_children(self, _owner_id: str, _conversation_id: str) -> list[str]:
+        return []
+
+    async def may_end_unreported(self, _owner: str, _conversation_id: str, _run_id: str) -> bool:
+        return False
+
     async def file_report(
         self, _owner_id: str, _conversation_id: str, _run_id: str, report: FiledReport
     ) -> str:

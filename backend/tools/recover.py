@@ -107,10 +107,15 @@ def describe_failure(name: str, error: Exception) -> str:
 _OWN_TIMEOUT_MARGIN_S = 60.0
 
 
-def _call_limit(default: float | None, tool_args: dict[str, JsonValue]) -> float | None:
+def _call_limit(
+    default: float | None, name: str, tool_args: dict[str, JsonValue]
+) -> float | None:
     """The bound on one call: the default, or longer when the call asked for a longer
-    ``timeout_seconds`` of its own, so the tool ends its work before this cancels it."""
+    timeout of its own, so the tool ends its work before this cancels it."""
     own = tool_args.get("timeout_seconds")
+    # Only the shell's bare `timeout` is known to be seconds; an external tool's may not be.
+    if own is None and name == "shell_run_command":
+        own = tool_args.get("timeout")
     if default is None or isinstance(own, bool) or not isinstance(own, int | float):
         return default
     return max(default, float(own) + _OWN_TIMEOUT_MARGIN_S)
@@ -129,7 +134,7 @@ class RecoveringToolset(WrapperToolset[RunDeps]):
         ctx: RunContext[RunDeps],
         tool: ToolsetTool[RunDeps],
     ) -> object:
-        limit = _call_limit(self.call_timeout_s, tool_args)
+        limit = _call_limit(self.call_timeout_s, name, tool_args)
         deadline = asyncio.timeout(limit)
         try:
             async with ctx.deps.run.keepalive(), deadline:

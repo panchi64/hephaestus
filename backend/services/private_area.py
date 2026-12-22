@@ -69,9 +69,14 @@ class PrivateArea:
         self._locking_out: bool = False
         #: Guesses being checked right now.
         self._checking: int = 0
+        self._open_hooks: list[Callable[[], None]] = []
 
     def is_unlocked(self) -> bool:
         return self._unlocked_until is not None and self._clock() < self._unlocked_until
+
+    def on_open(self, hook: Callable[[], None]) -> None:
+        """Call ``hook`` each time the area opens, once its container is mounted."""
+        self._open_hooks.append(hook)
 
     async def status(self, owner_id: str) -> PrivateStatus:
         unlocked = self.is_unlocked()
@@ -167,6 +172,8 @@ class PrivateArea:
             await self._container.open()
         self._window = timedelta(minutes=await self.relock_minutes(owner_id))
         self._unlocked_until = self._clock() + self._window
+        for hook in self._open_hooks:
+            hook()
 
     def lock(self) -> None:
         """Close the area; its container unmounts at :meth:`relock` or the next sweep."""

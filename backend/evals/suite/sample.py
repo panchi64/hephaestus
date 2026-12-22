@@ -33,7 +33,7 @@ from .setup import (
 from .spec import FIXTURES_DIR, PROJECT_TOKEN, Scenario, fill
 
 _WATCH_POLL_S = 2.0
-_LIVE = frozenset({"running", "blocked"})
+_LIVE = frozenset({"queued", "running", "blocked"})
 _TITLE_WAIT_S = 30.0
 _ATTACHMENTS = FIXTURES_DIR / "attachments"
 
@@ -332,7 +332,7 @@ async def listed_threads(http: httpx2.AsyncClient, scenario: Scenario) -> set[st
         if scenario.private:
             await open_private(http)
         return await conversation_ids(http)
-    except (httpx2.HTTPError, RuntimeError, ValidationError):
+    except httpx2.HTTPError, RuntimeError, ValidationError:
         return None
 
 

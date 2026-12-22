@@ -371,6 +371,9 @@ async def wire_workspace(
             run_terminal.add(hook)
     ctx.built.set()
 
+    # Right after the runs stop: what a run's end sets off writes through the same stores,
+    # the inbox journal among them.
+    lifecycle.on_stop("run-terminal", run_terminal.drain)
     # Registered last so it stops first: live runs write through the stores and sandbox, so
     # they must be cancelled (and flushed) while those still run. Otherwise a turn in flight
     # submits onto a stopped write-behind drainer, which discards it silently.

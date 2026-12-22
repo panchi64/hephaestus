@@ -272,7 +272,7 @@ class TestStopping:
 
             stopped = await launcher_of(app).stop("operator", root, "planner")
 
-            assert set(stopped) <= {"planner", "reader"}
+            assert set(stopped.handles) <= {"planner", "reader"}
             await settle_run(app, child.run_id)
             await settle_run(app, lead.run_id)
             for started in (lead, child):

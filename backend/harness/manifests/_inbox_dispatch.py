@@ -9,11 +9,13 @@ exactly as if they had just sent it (``routes/chat/queued.py``). Anything else o
 unattended turn, the same kind a sub-agent wake opens. Everything else deliverable rides
 into that turn's first request, in delivery order.
 
-**Three things keep a thread idle with messages waiting.** The operator's Stop holds it
-until they act again. A delegation tree that has taken :data:`WAKE_CHAIN_LIMIT` turns
-without the operator stops driving itself. And a thread no turn can be opened on (its
-endpoint or agent is gone) stops trying. In the last two, deliveries wait in their inboxes
-and go out with the operator's next turn in the tree. None of them drops anything.
+**Four things keep a thread idle with messages waiting.** The operator's Stop holds it
+until they act again. A private thread waits while the Private area is locked, since its
+files are unmounted, and goes on when the area opens. A delegation tree that has taken
+:data:`WAKE_CHAIN_LIMIT` turns without the operator stops driving itself. And a thread no
+turn can be opened on (its endpoint or agent is gone) stops trying. In the last two,
+deliveries wait in their inboxes and go out with the operator's next turn in the tree. None
+of them drops anything.
 """
 
 from __future__ import annotations
@@ -23,23 +25,29 @@ import logging
 from collections import OrderedDict
 from contextlib import suppress
 from dataclasses import replace
+from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException
 from pydantic_ai.messages import CapabilityPart
 
 from agent.injected import injected_part
 from agent.recompose import ParkedFacts, Recomposed, register_recompose
+from core.parts import COMMAND_FINISHED_TOPIC
 from core.tasks import wait_all
 from harness.manifest import HarnessContext
+from harness.manifests._subagent_tree import Settling
 from harness.turns import UnattendedTurns
 from models.subagent import SubagentRecord
 from routes.chat import ConversationBusyError, submit_queued
 from routes.chat.thread_composer import ThreadComposer
 from runs import QueuedMessage, Run, RunRegistry
+from runs.stop import StopCause
 from services.agents.definition import ToolAccess
 from services.conversations import ConversationStore
 from services.notifications import NotificationService
-from services.subagent_store import SubagentStore
+from services.private_area import PrivateArea
+from services.subagent_store import REPORTED_STATUSES, SubagentStore
+from services.subagents import ROOT_HANDLE
 from services.workspace import split_workspace_key
 
 logger = logging.getLogger(__name__)
@@ -55,6 +63,12 @@ WAKE_CHAIN_LIMIT = 25
 #: Model requests in the turn a stalled or capped agent gets to file its report: the
 #: report call, then the reply that ends the turn.
 GRACE_REQUESTS = 2
+
+#: What wakes a thread whose unattended turn a clean shutdown cut off.
+INTERRUPTED = (
+    "The platform restarted during the turn you were taking on your own. Carry on from where "
+    + "it stopped, starting with what had just arrived."
+)
 
 _REPORT_ONLY = ToolAccess(allow=frozenset())
 
@@ -86,11 +100,23 @@ class InboxDispatcher:
         self._message_ledger: OrderedDict[str, tuple[str, str]] = OrderedDict()
         # Threads of each tree left waiting at the ceiling, by root.
         self._stalled: dict[str, set[tuple[str, str]]] = {}
+        self._private: PrivateArea | None = ctx.services.get_optional(PrivateArea)
+        if self._private is not None:
+            self._private.on_open(self._private_opened)
+        # Private threads whose next turn waits for the area to open.
+        self._locked_away: set[tuple[str, str]] = set()
         self._kicks: set[asyncio.Task[None]] = set()
         # What may still start a turn on each thread: its scheduled dispatches, and each
         # ended run whose dispatch hook hasn't finished (keyed by run id in `_ending`).
         self._work: dict[str, set[asyncio.Future[None]]] = {}
         self._ending: dict[str, asyncio.Future[None]] = {}
+        #: The status each agent had ended with, by the run that woke it since on a message
+        #: its parent did not send. Such a turn owes no report: the one it filed stands.
+        self.standing: dict[str, str] = {}
+        #: Marked by whoever reports an agent's turn (``_subagent_wake.py``).
+        self.settling: Settling = Settling()
+        #: Set once the inboxes an earlier process journalled are back, stops included.
+        self.restored: asyncio.Event = asyncio.Event()
         self._turns: UnattendedTurns = UnattendedTurns(ctx)
         self._composer: ThreadComposer = self._turns.composer
         register_recompose(self._runs, WAKE_KIND, self._recompose)
@@ -204,6 +230,17 @@ class InboxDispatcher:
         if run.kind == "chat" and run.conversation_id:
             root = self._roots.get(run.conversation_id, run.conversation_id)
             _ = self._chain.pop(root, None)
+        if (
+            run.kind == WAKE_KIND
+            and run.stop_cause is StopCause.shutdown
+            and run.conversation_id
+            and self._roots.get(run.conversation_id) == run.conversation_id
+        ):
+            # Nobody is there to send it on, and what woke it has left the inbox. A spawned
+            # agent is told on its own (``SubagentWake.restarted``).
+            _ = self._runs.inbox(run.conversation_id, run.owner_id).enqueue(
+                INTERRUPTED, source="system", notice="turn-interrupted"
+            )
         if run.conversation_id:
             # Here rather than in `settled`: that runs as a task, which may not have
             # started by the time a client that saw the run end asks to settle.
@@ -243,35 +280,76 @@ class InboxDispatcher:
 
     async def dispatch(self, owner_id: str, conversation_id: str) -> None:
         """Start the turn that takes this thread's inbox, if nothing is running on it and
-        nothing holds it."""
+        nothing holds it. Waits for the report of a turn that just ended on it, which decides
+        what the next one owes."""
+        while not await self._dispatched(owner_id, conversation_id):
+            pass
+
+    async def _dispatched(self, owner_id: str, conversation_id: str) -> bool:
+        """One try at :meth:`dispatch`; False when a turn ended while it waited for the lock."""
+        # Outside the lock: a report may need it to open the agent's report turn.
+        await self.settling.wait(conversation_id)
         async with self._lock_for(conversation_id):
-            while not self._runs.closing:
-                if self._runs.active_run_for(conversation_id, owner_id) is not None:
+            if conversation_id in self.settling:
+                return False
+            await self._dispatch_locked(owner_id, conversation_id)
+            return True
+
+    async def _dispatch_locked(self, owner_id: str, conversation_id: str) -> None:
+        while not self._runs.closing:
+            if self._runs.active_run_for(conversation_id, owner_id) is not None:
+                return
+            inbox = self._runs.inbox(conversation_id, owner_id)
+            if inbox.waiting_for_operator:
+                return
+            lead = inbox.lead()
+            if lead is None or (lead.source != "operator" and self.stalled(conversation_id)):
+                return
+            if lead.notice == COMMAND_FINISHED_TOPIC and await self._has_ended(conversation_id):
+                _ = inbox.withdraw(lead.id)
+                continue
+            if await self._waits_for_unlock(owner_id, conversation_id):
+                return
+            try:
+                if lead.source == "operator":
+                    _ = await submit_queued(self._app, conversation_id, lead)
+                else:
+                    await self._wake(owner_id, conversation_id, lead)
+                return
+            except ConversationBusyError:
+                return
+            except HTTPException as exc:
+                if exc.status_code == 409:
                     return
-                inbox = self._runs.inbox(conversation_id, owner_id)
-                if inbox.waiting_for_operator:
-                    return
-                lead = inbox.lead()
-                if lead is None or (lead.source != "operator" and self.stalled(conversation_id)):
-                    return
-                try:
-                    if lead.source == "operator":
-                        _ = await submit_queued(self._app, conversation_id, lead)
-                    else:
-                        await self._wake(owner_id, conversation_id, lead)
-                    return
-                except ConversationBusyError:
-                    return
-                except HTTPException as exc:
-                    if exc.status_code == 409:
-                        return
-                    reason = str(exc.detail)
-                except Exception as exc:
-                    logger.exception("inbox: could not start %s on %s", lead.id, conversation_id)
-                    reason = type(exc).__name__
-                if lead.source != "operator":
-                    return
-                await self._hold_failed(owner_id, conversation_id, lead, reason)
+                reason = str(exc.detail)
+            except Exception as exc:
+                logger.exception("inbox: could not start %s on %s", lead.id, conversation_id)
+                reason = type(exc).__name__
+            if lead.source != "operator":
+                return
+            await self._hold_failed(owner_id, conversation_id, lead, reason)
+
+    async def _has_ended(self, conversation_id: str) -> bool:
+        """Whether this is a spawned agent's thread and its work is over, so a command it left
+        running is no reason for another turn."""
+        records = self._ctx.services.get_optional(SubagentStore)
+        row = await records.by_child(conversation_id) if records is not None else None
+        return row is not None and (row.standing_status or row.status) != "running"
+
+    async def _waits_for_unlock(self, owner_id: str, conversation_id: str) -> bool:
+        """Whether this is a private thread whose area is locked, noted to go on once it opens."""
+        area = self._private
+        if area is None or area.is_unlocked() or not await area.is_private(conversation_id):
+            return False
+        if area.is_unlocked():
+            return False  # opened during the lookup, after `_private_opened` ran
+        self._locked_away.add((owner_id, conversation_id))
+        return True
+
+    def _private_opened(self) -> None:
+        waiting, self._locked_away = self._locked_away, set()
+        for owner_id, conversation_id in waiting:
+            self.kick(owner_id, conversation_id)
 
     async def _hold_failed(
         self, owner_id: str, conversation_id: str, lead: QueuedMessage, reason: str
@@ -311,9 +389,11 @@ class InboxDispatcher:
     ) -> bool:
         """Open the one short turn a limit-stopped agent gets to file its report, on ``note``
         rather than the inbox's lead: capped at :data:`GRACE_REQUESTS` requests, outside the
-        tree's budget, and taking no message. False when it could not open, or the agent
-        was stopped."""
+        tree's budget, and taking no message. False when it could not open, the agent was
+        stopped, or its private thread is locked."""
         async with self._lock_for(conversation_id):
+            if await self._waits_for_unlock(owner_id, conversation_id):
+                return False
             if self._runs.closing or self._runs.active_run_for(conversation_id, owner_id):
                 return False
             try:
@@ -344,8 +424,10 @@ class InboxDispatcher:
             return False
         records = self._ctx.services.get_optional(SubagentStore)
         row = await records.by_child(conversation_id) if records is not None else None
-        if report_only and (row is None or row.status == "cancelled"):
-            return False
+        if (report_only and row is None) or (row is not None and row.status == "cancelled"):
+            return False  # only the operator takes a stopped agent up again
+        # A turn that owed no report and died with an earlier process left the row open.
+        ended = (row.standing_status or row.status) if row is not None else ""
         try:
             thread = await self._composer.resolve(owner_id, conversation_id)
             applied, models = thread.applied, thread.models
@@ -368,42 +450,74 @@ class InboxDispatcher:
             applied=applied,
             depth=row.depth if row is not None else 0,
         )
-        opening = injected_part(lead)
-        created = await self._turns.submit(
-            # The part a delivery injected into a running turn arrives as, so the model
-            # cannot tell which road it took, nor read it as the operator.
-            prompt=lead.text,
-            prompt_part=opening if isinstance(opening, CapabilityPart) else None,
-            # A report or a notice: an address in it was never seen by the operator.
-            operator_prompt=False,
-            conversation_id=conversation_id,
-            models=models,
-            instruction_providers=thread.instruction_providers,
-            disabled_tools=disabled,
-            # A report turn offers no tool but `subagent_report`, which no setting withholds.
-            binding=replace(applied.binding, tools=_REPORT_ONLY)
-            if report_only
-            else applied.binding,
-            owner_id=owner_id,
-            kind=WAKE_KIND,
-            ephemeral=row is not None,
-            max_requests=GRACE_REQUESTS if report_only else applied.agent.max_requests,
-            # Edits belong to the turn that sent the message when it files in the same
-            # thread's ledger as this agent, else to the one that launched the agent. A wake
-            # that took several messages files under its lead message's prompt.
-            ledger_prompt_message_id=(self._wake_prompt(lead.id, row) if row is not None else None),
-            takes_messages=not report_only,
-        )
-        self._runs.inbox(conversation_id, owner_id).take(lead)
+        run_id = uuid4().hex
+        parent = await self.parent_handle(row) if row is not None else ""
+        if (
+            not report_only
+            and ended in REPORTED_STATUSES
+            and not (lead.source == "agent" and lead.sender == parent)
+        ):
+            self.standing[run_id] = ended
         if row is not None and records is not None:
-            await records.reopen(row.id, created.run_id or "")
+            # Before the run exists: one that ends at once settles the row, and a later write
+            # would leave the agent working forever.
+            await records.reopen(row.id, run_id, standing=self.standing.get(run_id))
+        opening = injected_part(lead)
+        try:
+            _ = await self._turns.submit(
+                run_id=run_id,
+                # The part a delivery injected into a running turn arrives as, so the model
+                # cannot tell which road it took, nor read it as the operator.
+                prompt=lead.text,
+                prompt_part=opening if isinstance(opening, CapabilityPart) else None,
+                # A report or a notice: an address in it was never seen by the operator.
+                operator_prompt=False,
+                conversation_id=conversation_id,
+                models=models,
+                instruction_providers=thread.instruction_providers,
+                disabled_tools=disabled,
+                # A report turn offers no tool but `subagent_report`, which no setting withholds.
+                binding=replace(applied.binding, tools=_REPORT_ONLY)
+                if report_only
+                else applied.binding,
+                owner_id=owner_id,
+                kind=WAKE_KIND,
+                ephemeral=row is not None,
+                max_requests=GRACE_REQUESTS if report_only else applied.agent.max_requests,
+                # Edits belong to the turn that sent the message when it files in the same
+                # thread's ledger as this agent, else to the one that launched the agent. A
+                # wake that took several messages files under its lead message's prompt.
+                ledger_prompt_message_id=(
+                    self._wake_prompt(lead.id, row) if row is not None else None
+                ),
+                takes_messages=not report_only,
+            )
+        except BaseException:
+            _ = self.standing.pop(run_id, None)
+            if row is not None and records is not None:
+                await records.restore(row.id, ended)
+            raise
+        inbox = self._runs.inbox(conversation_id, owner_id)
+        # No await since the run was registered, so it has taken nothing yet: what waits here
+        # is what its first request takes, and `deliver` sees to anything later.
+        instructed = any(m.source == "agent" and m.sender == parent for m in inbox.deliverable())
+        now_owes = instructed and self.standing.pop(run_id, None) is not None
+        inbox.take(lead)
         if report_only:
             return True
         self._chain[root] = spent + 1
         self._chain.move_to_end(root)
         while len(self._chain) > 64:
             _ = self._chain.popitem(last=False)
+        if now_owes and row is not None and records is not None:
+            await records.owe_report(row.id)
         return True
+
+    async def parent_handle(self, row: SubagentRecord) -> str:
+        """The name an agent's parent sends messages under, unique in their tree."""
+        records = self._ctx.services.get(SubagentStore)
+        parent = await records.by_child(row.parent_conversation_id)
+        return parent.handle if parent is not None else ROOT_HANDLE
 
     async def _stall(
         self, root: str, owner_id: str, conversation_id: str, *, reason: str | None = None

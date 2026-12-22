@@ -21,7 +21,7 @@ from services.subagents.launcher import (
     SubagentUnavailableError,
     SubagentView,
 )
-from services.subagents.stopper import SubtreeStopper
+from services.subagents.stopper import Stopped, SubtreeStopper
 
 __all__ = [
     "PARENT_ADDRESS",
@@ -31,6 +31,7 @@ __all__ = [
     "LaunchedSubagent",
     "Recipient",
     "ReportStatus",
+    "Stopped",
     "SubagentLauncher",
     "SubagentParent",
     "SubagentUnavailableError",

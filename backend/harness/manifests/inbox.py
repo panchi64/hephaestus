@@ -38,6 +38,8 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
         except Exception:
             logger.exception("inbox: could not restore the stored inboxes")
             return
+        finally:
+            dispatcher.restored.set()
         for each in loaded:
             await dispatcher.dispatch(each.owner_id, each.conversation_id)
 

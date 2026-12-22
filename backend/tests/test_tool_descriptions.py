@@ -394,7 +394,7 @@ async def test_each_core_tool_opens_with_its_own_how_to():
 
 async def test_the_shell_timeout_is_described_with_its_real_default():
     run = _schema((await _offered())["shell_run_command"])
-    assert "Default 300." in s(_at(run, "properties", "timeout_seconds", "description"))
+    assert "Default 300." in s(_at(run, "properties", "timeout", "description"))
 
 
 def test_describe_text_matches_what_describe_puts_on_the_definition():

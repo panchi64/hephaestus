@@ -6,9 +6,10 @@ import type { Subagent } from "./data";
 const RANK: Record<string, number> = {
   blocked: 0,
   running: 1,
-  failed: 2,
-  stopped: 3,
-  cancelled: 4,
+  queued: 2,
+  failed: 3,
+  stopped: 4,
+  cancelled: 5,
 };
 
 export function byUrgency(a: Subagent, b: Subagent): number {
@@ -75,6 +76,7 @@ export function latestLine(
 ): string {
   if (subagent.status === "failed") return subagent.error ?? "failed";
   if (subagent.summary) return subagent.summary;
+  if (subagent.status === "queued") return "waiting for a slot";
   return subagent.status === "running" || subagent.status === "blocked"
     ? "working…"
     : "reported nothing";
@@ -83,27 +85,36 @@ export function latestLine(
 export interface RosterCounts {
   waiting: number;
   working: number;
+  queued: number;
   failed: number;
   done: number;
 }
 
 export function rosterCounts(subagents: Subagent[]): RosterCounts {
-  const counts: RosterCounts = { waiting: 0, working: 0, failed: 0, done: 0 };
+  const counts: RosterCounts = {
+    waiting: 0,
+    working: 0,
+    queued: 0,
+    failed: 0,
+    done: 0,
+  };
   for (const s of subagents) {
     if (s.status === "blocked") counts.waiting++;
     else if (s.status === "running") counts.working++;
+    else if (s.status === "queued") counts.queued++;
     else if (s.status === "failed") counts.failed++;
     else counts.done++;
   }
   return counts;
 }
 
-/** `1 waiting · 2 working · 1 failed`, zero terms dropped. With nothing live or
+/** `1 waiting · 2 working · 1 queued · 1 failed`, zero terms dropped. With nothing live or
  *  failed it is the total that finished; with no sub-agents at all, empty. */
 export function countLabel(counts: RosterCounts): string {
   const terms = [
     counts.waiting > 0 && `${counts.waiting} waiting`,
     counts.working > 0 && `${counts.working} working`,
+    counts.queued > 0 && `${counts.queued} queued`,
     counts.failed > 0 && `${counts.failed} failed`,
   ].filter(Boolean);
   if (terms.length > 0) return terms.join(" · ");

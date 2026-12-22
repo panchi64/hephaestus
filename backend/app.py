@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -65,8 +66,6 @@ from tools import (
     core_categories,
 )
 from tools.describe import category_names
-from tools.tasks import tasks_context
-from tools.workspace_context import workspace_context
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +99,8 @@ async def _wire(app: FastAPI, settings: Settings, lifecycle: LifecycleRegistry) 
     """Build the process-scoped units and the closed workspace, opening it when a boot
     passphrase is configured."""
     state = app_state(app)
+    # Pydantic AI otherwise asks info.pydantic.dev for newer releases once a day.
+    _ = os.environ.setdefault("PYDANTIC_AI_NO_VERSION_CHECK", "1")
     # Before anything can start an agent, so no run goes untraced. The trace store attaches
     # to the sink when the workspace opens.
     state.span_sink = SpanSink(asyncio.get_running_loop())
@@ -223,8 +224,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # every category it registers, since availability belongs to the service.
     availability_claims: list[tuple[str, AvailabilityCheck]] = []
     instruction_providers: list[InstructionProvider] = []
-    # The `tasks` and `files` categories are core, so their tail context is seeded here.
-    prompt_context_providers: list[PromptContextProvider] = [tasks_context, workspace_context]
+    prompt_context_providers: list[PromptContextProvider] = []
     for manifest in enabled_manifests:
         # A built-in plugin's tools and prompt blocks go quiet while it is switched off.
         plugin = manifest.name if manifest.plugin is not None else None
