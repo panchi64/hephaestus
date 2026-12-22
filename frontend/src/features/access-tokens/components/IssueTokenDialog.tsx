@@ -14,6 +14,7 @@ import {
   toast,
   useUnsavedGuard,
 } from "~/ui";
+import { createFormSave } from "~/lib/createFormSave";
 import { issueAccessToken, refreshTokenScopes, useTokenScopes } from "../data";
 import type { IssuedAccessToken } from "../model";
 
@@ -25,7 +26,7 @@ export function IssueTokenDialog(props: {
   const scopes = useTokenScopes();
   const [label, setLabel] = createSignal("");
   const [chosen, setChosen] = createSignal<string[]>([]);
-  const [saving, setSaving] = createSignal(false);
+  const saves = createFormSave(() => props.open);
   const dirty = (): boolean =>
     props.open && (label().trim() !== "" || chosen().length > 0);
   useUnsavedGuard(dirty);
@@ -45,17 +46,21 @@ export function IssueTokenDialog(props: {
     );
 
   const savable = (): boolean =>
-    label().trim() !== "" && chosen().length > 0 && !saving();
+    label().trim() !== "" && chosen().length > 0 && !saves.saving();
 
   const submit = async (): Promise<void> => {
     if (!savable()) return;
-    setSaving(true);
+    const sent = saves.start();
+    if (!sent) return;
     try {
-      props.onIssued(await issueAccessToken(label().trim(), chosen()));
+      const token = await issueAccessToken(label().trim(), chosen());
+      if (sent.here()) props.onClose();
+      // Even for a form since cancelled: this is the only time the token can be read.
+      props.onIssued(token);
     } catch (err) {
       toast.error(`Couldn't issue the token. ${errorText(err)}`);
     } finally {
-      setSaving(false);
+      sent.done();
     }
   };
 
@@ -69,7 +74,7 @@ export function IssueTokenDialog(props: {
       class="max-w-lg"
     >
       <Stack gap={3}>
-        <SavingFields saving={saving()}>
+        <SavingFields saving={saves.saving()}>
           <Input
             label="Label"
             value={label()}
@@ -118,7 +123,7 @@ export function IssueTokenDialog(props: {
             Cancel
           </Button>
           <Button variant="primary" disabled={!savable()} onClick={submit}>
-            {saving() ? "Issuing…" : "Issue"}
+            {saves.saving() ? "Issuing…" : "Issue"}
           </Button>
         </div>
       </Stack>

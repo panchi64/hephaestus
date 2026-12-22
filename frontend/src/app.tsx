@@ -9,6 +9,8 @@ import {
   ambientLoad,
   ambientStrikes,
 } from "~/lib/stores/ambient";
+import { useSession } from "~/lib/stores/session";
+import { useToastLock } from "~/features/private";
 import "./app.css";
 
 /**
@@ -26,6 +28,7 @@ export default function App() {
       {(props) => {
         usePageTitle();
         useFavicon();
+        useToastLock(() => useSession().isAuthenticated);
         return (
           <ThemeProvider>
             <DitherField

@@ -12,7 +12,7 @@ import type { PrivateStatusDTO } from "./api";
 /** `unlock` opens the area, `set` chooses the first PIN, `change` replaces it. */
 export type PinMode = "unlock" | "set" | "change";
 
-interface PinRequest {
+export interface PinRequest {
   mode: PinMode;
   resolve: (opened: boolean) => void;
 }
@@ -55,8 +55,9 @@ export function requestPin(mode: PinMode): Promise<boolean> {
   return new Promise((resolve) => setPinRequest({ mode, resolve }));
 }
 
-export function settlePin(opened: boolean): void {
-  const request = pinRequest();
+/** Answer the open prompt, or only `from` when that is the one still open. */
+export function settlePin(opened: boolean, from = pinRequest()): void {
+  if (from === null || from !== pinRequest()) return;
   setPinRequest(null);
-  request?.resolve(opened);
+  from.resolve(opened);
 }

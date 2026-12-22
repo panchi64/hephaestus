@@ -11,6 +11,7 @@ import {
   Text,
   toast,
 } from "~/ui";
+import { createFormSave } from "~/lib/createFormSave";
 import { createVaultEntry } from "../data";
 
 const EMPTY_DRAFT = { name: "", username: "", url: "", password: "" };
@@ -21,10 +22,10 @@ export function AddCredentialDialog(props: {
 }): JSX.Element {
   const [draft, setDraft] = createSignal({ ...EMPTY_DRAFT });
   const [error, setError] = createSignal<string | null>(null);
-  const [busy, setBusy] = createSignal(false);
+  const saves = createFormSave();
 
   const dirty = () => Object.values(draft()).some((value) => value !== "");
-  const canSave = () => draft().name.trim() !== "" && !busy();
+  const canSave = () => draft().name.trim() !== "" && !saves.saving();
   const set = (field: keyof typeof EMPTY_DRAFT, value: string) => {
     setDraft((d) => ({ ...d, [field]: value }));
     setError(null);
@@ -33,15 +34,18 @@ export function AddCredentialDialog(props: {
   const save = async () => {
     if (!canSave()) return;
     const input = { ...draft(), name: draft().name.trim() };
-    setBusy(true);
+    const sent = saves.start();
+    if (!sent) return;
     try {
       await createVaultEntry(input);
       toast.success(`Saved "${input.name}"`);
-      props.onClose();
+      if (sent.here()) props.onClose();
     } catch (err) {
-      setError(`Couldn't save the credential: ${errorText(err)}`);
+      const reason = `Couldn't save the credential: ${errorText(err)}`;
+      if (sent.here()) setError(reason);
+      else toast.error(reason);
     } finally {
-      setBusy(false);
+      sent.done();
     }
   };
 
@@ -71,7 +75,7 @@ export function AddCredentialDialog(props: {
       }
     >
       <Stack gap={3}>
-        <SavingFields saving={busy()}>
+        <SavingFields saving={saves.saving()}>
           <Input
             label="Name"
             value={draft().name}

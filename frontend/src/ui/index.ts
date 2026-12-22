@@ -87,6 +87,7 @@ export { Panel, type PanelProps, type PanelState } from "./components/Panel";
 export { Field, type FieldProps } from "./components/Field";
 export { Readout, type ReadoutProps } from "./components/Readout";
 export {
+  countStatus,
   StatusFlag,
   type StatusFlagProps,
   type Status,

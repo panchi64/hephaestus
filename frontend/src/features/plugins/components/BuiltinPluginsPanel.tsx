@@ -8,12 +8,10 @@ import {
   useBuiltinPlugins,
   type BuiltinPluginOut,
 } from "../builtin";
+import { contributionCounts } from "../model";
 
-function contributionSummary(plugin: BuiltinPluginOut): string {
-  return Object.entries(plugin.contributions)
-    .map(([kind, items]) => `${items.length} ${kind.replaceAll("_", " ")}`)
-    .join(" · ");
-}
+const contributionSummary = (plugin: BuiltinPluginOut): string =>
+  contributionCounts(plugin.contributions).join(" · ");
 
 /** The plugins that ship with the platform, each with its switch. Switching one off
  *  takes its pages, tools and background work away until it is switched back on. */

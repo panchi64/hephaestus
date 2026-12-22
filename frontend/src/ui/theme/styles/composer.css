@@ -186,10 +186,11 @@
     min-width: 0;
   }
 }
-/* The flexible cell gives up its width first, down to a few letters. */
+/* The flexible cell gives up its width first: down to a few letters on a wide strip, where
+   the cells after it shorten next, and to nothing on the narrowest. */
 .heph-status-start > :has(.heph-status-flexible) {
   flex-shrink: 999;
-  min-width: calc(var(--space-1) * 18);
+  min-width: clamp(0px, 22cqw - 72px, calc(var(--space-1) * 18));
 }
 
 /* `StatusBar variant="recede"`, shared with the rail: dim until hovered or focused, so the

@@ -24,6 +24,7 @@ const listing = () => ({
 });
 let unlocked = false;
 let refuse = false;
+let refuseClear = false;
 /** A backend that answers a cleared selection without clearing it. */
 let stuck = false;
 let asked: { path: string; scope: string | null }[] = [];
@@ -75,7 +76,7 @@ beforeAll(async () => {
           }),
         );
       return Promise.resolve(
-        refuse
+        refuse || (refuseClear && path === "/projects/deactivate")
           ? Response.json({ detail: "The database is busy" }, { status: 500 })
           : Response.json(projects(path, init)),
       );
@@ -191,6 +192,21 @@ test("a backend that keeps such a selection is asked to clear it once", async ()
   ).toHaveLength(1);
   expect(store.activeProjectId()).toBeNull();
   stuck = false;
+  held.archived.set("p2", false);
+});
+
+test("a clearing that failed is asked again at the next read", async () => {
+  await store.setActiveProject("p2");
+  await settle();
+  refuseClear = true;
+  await store.archiveProject("p2");
+  await settle();
+  expect(scopes()).toEqual([null, null, "p2"]);
+
+  refuseClear = false;
+  store.refreshProjects();
+  await settle();
+  expect(scopes()).toEqual([null, null, null]);
   held.archived.set("p2", false);
 });
 

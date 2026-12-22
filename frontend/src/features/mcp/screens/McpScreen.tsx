@@ -2,6 +2,7 @@ import { createMemo, createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   Button,
+  countStatus,
   DirectoryScreen,
   errorText,
   StatusFlag,
@@ -94,7 +95,7 @@ export function McpScreen(): JSX.Element {
             <Show when={!settledServers.failed() && settledServers.value()}>
               {(list) => (
                 <StatusFlag
-                  status="nominal"
+                  status={countStatus(connectedCount(list()))}
                   dot
                 >{`${connectedCount(list())} connected`}</StatusFlag>
               )}

@@ -15,7 +15,7 @@ import {
   isPrivateLocked,
   withPrivateAccess,
 } from "~/features/private";
-import { api } from "~/lib/api";
+import { api, isApiError } from "~/lib/api";
 import type { TaskItem } from "~/lib/stream";
 import {
   permissionLevel,
@@ -24,6 +24,7 @@ import {
   type CompactionState,
   type PlanDocument,
 } from "../model";
+import { dropDrafts, threadsWithDrafts } from "../threadDrafts";
 import { toMessage } from "./messages";
 import { deriveTitle, toActiveRun, toStats } from "./summaries";
 import { toViewSnapshotRef } from "./viewSnapshots";
@@ -121,7 +122,29 @@ export async function setConversationPrivate(
 
 export async function deleteConversation(id: string): Promise<void> {
   await api.del(`/conversations/${id}`);
+  dropDrafts(id);
   refreshSessions();
+}
+
+/** Drop the drafts of threads deleted some other way: with their parent, all at once, or
+ *  from another window. Each is asked about, since a thread can be missing from the list
+ *  because of its project or the lock. No answer keeps its text.
+ *
+ *  @param listed Threads known to be there. */
+export async function dropGoneDrafts(
+  listed: ReadonlySet<string> = new Set(),
+): Promise<void> {
+  await Promise.all(
+    threadsWithDrafts()
+      .filter((id) => !listed.has(id))
+      .map(async (id) => {
+        try {
+          await fetchTasks(id);
+        } catch (err) {
+          if (isApiError(err) && err.status === 404) dropDrafts(id);
+        }
+      }),
+  );
 }
 
 /** Copy a thread's history up to `messageId` into a new conversation and return

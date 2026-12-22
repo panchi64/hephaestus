@@ -162,7 +162,11 @@ export function createConversationActions(
         toast.success("Forked into a new thread");
       } else
         toast.success("Forked into a new thread", {
-          action: { label: "Open", onClick: () => deps.openThread(forked) },
+          action: {
+            label: "Open",
+            onClick: () => deps.openThread(forked),
+            outlivesLock: false,
+          },
         });
     } catch (err) {
       threadToast(id).error(couldnt("fork this thread", err));

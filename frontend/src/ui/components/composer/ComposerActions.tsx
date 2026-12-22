@@ -126,7 +126,14 @@ export function ComposerActions(props: ComposerActionsProps): JSX.Element {
             <span class="@max-composer-narrow/composer:sr-only">Stop</span>
           }
         >
-          {props.hasDraft ? "Stop & correct" : "Stop"}
+          <Show when={props.hasDraft} fallback="Stop">
+            <span class="@max-composer-narrow/composer:hidden">
+              Stop & correct
+            </span>
+            <span class="hidden @max-composer-narrow/composer:inline">
+              Correct
+            </span>
+          </Show>
           <KeyHint>esc</KeyHint>
         </Show>
       </button>

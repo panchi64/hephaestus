@@ -52,7 +52,8 @@ async function archive(
       setStagedProjectId(project.id);
   };
   toast.success(`Archived ${project.name}`, {
-    action: { label: "Undo", onClick: () => void undo() },
+    // It names the project, and a private thread it reopens asks for the PIN.
+    action: { label: "Undo", onClick: () => void undo(), outlivesLock: true },
   });
 }
 

@@ -771,15 +771,7 @@ function ChatRoom(): JSX.Element {
                       : null
                   }
                   controls={
-                    // Clipped as one, so the narrowest strip shortens them rather than
-                    // drawing them under the next cell. The floor grows with the strip, so
-                    // on a wide one the cells after them shorten first.
-                    <div
-                      class="flex items-stretch overflow-hidden"
-                      style={{
-                        "min-width": "clamp(36px, 22cqw - 40px, 160px)",
-                      }}
-                    >
+                    <>
                       <Show
                         when={reads.model() === undefined}
                         fallback={
@@ -790,7 +782,7 @@ function ChatRoom(): JSX.Element {
                           />
                         }
                       >
-                        <ModelPicker class="min-w-18 shrink-[999]" />
+                        <ModelPicker />
                       </Show>
                       <PermissionControl
                         level={permission()}
@@ -799,7 +791,7 @@ function ChatRoom(): JSX.Element {
                         // strictest as a placeholder; the control reports that.
                         pending={permissionPending()}
                       />
-                    </div>
+                    </>
                   }
                   overflow={() => (
                     <>

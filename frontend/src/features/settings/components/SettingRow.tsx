@@ -1,7 +1,8 @@
 import type { JSX } from "@solidjs/web";
 import { Row, Stack, Text } from "~/ui";
 
-/** One setting: its name and a line about it on the left, its control on the right. */
+/** One setting: its name and a line about it on the left, its control on the right. The
+ *  text gives way, never the control. */
 export function SettingRow(props: {
   label: string;
   description: JSX.Element;
@@ -9,8 +10,8 @@ export function SettingRow(props: {
   children: JSX.Element;
 }): JSX.Element {
   return (
-    <Row align="center" justify="between" class={props.class}>
-      <Stack gap={1}>
+    <Row gap={4} align="center" justify="between" class={props.class}>
+      <Stack gap={1} class="min-w-0 flex-1 basis-60">
         <Text variant="label" tone="default">
           {props.label}
         </Text>
@@ -18,7 +19,7 @@ export function SettingRow(props: {
           {props.description}
         </Text>
       </Stack>
-      {props.children}
+      <div class="max-w-full shrink-0">{props.children}</div>
     </Row>
   );
 }

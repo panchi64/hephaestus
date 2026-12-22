@@ -48,6 +48,17 @@ describe("the PIN prompt", () => {
     settlePin(false);
     expect(await second).toBe(false);
   });
+
+  test("an answer to a dismissed request leaves the one asked since open", async () => {
+    void requestPin("set");
+    const dismissed = pinRequest();
+    settlePin(false);
+    const later = requestPin("change");
+    settlePin(true, dismissed);
+    expect(pinRequest()?.mode).toBe("change");
+    settlePin(false);
+    expect(await later).toBe(false);
+  });
 });
 
 describe("the lock", () => {

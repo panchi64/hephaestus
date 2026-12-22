@@ -19,6 +19,7 @@ import {
   useUnsavedGuard,
 } from "~/ui";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
+import { createFormSave } from "~/lib/createFormSave";
 import {
   clearCredential,
   refreshCredentials,
@@ -34,7 +35,7 @@ export function ApiTokensScreen(): JSX.Element {
 
   const [editing, setEditing] = createSignal<ServiceCredential | null>(null);
   const [apiKey, setApiKey] = createSignal("");
-  const [saving, setSaving] = createSignal(false);
+  const saves = createFormSave(editing);
   const dirty = (): boolean => editing() !== null && apiKey().trim() !== "";
   useUnsavedGuard(dirty);
 
@@ -45,20 +46,21 @@ export function ApiTokensScreen(): JSX.Element {
   const close = () => {
     setEditing(null);
     setApiKey("");
-    setSaving(false);
   };
 
   const save = async () => {
     const target = editing();
-    if (!target || !apiKey().trim() || saving()) return;
-    setSaving(true);
+    if (!target || !apiKey().trim()) return;
+    const sent = saves.start();
+    if (!sent) return;
     try {
       await setCredential(target.service, apiKey().trim());
       toast.success(`${target.label} key saved`);
-      close();
+      if (sent.here()) close();
     } catch (err) {
       toast.error(`Couldn't save the ${target.label} key. ${errorText(err)}`);
-      setSaving(false);
+    } finally {
+      sent.done();
     }
   };
 
@@ -163,7 +165,7 @@ export function ApiTokensScreen(): JSX.Element {
           <Text variant="micro" tone="dim">
             {editing()?.purpose}
           </Text>
-          <SavingFields saving={saving()}>
+          <SavingFields saving={saves.saving()}>
             <Input
               label={
                 editing()?.hasKey
@@ -186,10 +188,10 @@ export function ApiTokensScreen(): JSX.Element {
             </Button>
             <Button
               variant="primary"
-              disabled={!apiKey().trim() || saving()}
+              disabled={!apiKey().trim() || saves.saving()}
               onClick={save}
             >
-              {saving() ? "Saving…" : "Save"}
+              {saves.saving() ? "Saving…" : "Save"}
             </Button>
           </div>
         </Stack>

@@ -12,6 +12,9 @@ export type ToastTone = "nominal" | "alert" | "warn" | "info";
 export interface ToastAction {
   label: string;
   onClick: () => void;
+  /** The toast stays when the Private area locks. True only if neither its message nor what
+   *  the action opens can be a private thread's. Required, so that is always decided. */
+  outlivesLock: boolean;
 }
 
 export interface ToastOptions {
@@ -48,7 +51,7 @@ function push(message: string, opts: ToastOptions = {}): number {
 }
 
 /** Call from anywhere: `toast.success("Saved")`, `toast.error("Send failed")`,
- *  `toast.success("Deleted", { action: { label: "Undo", onClick } })`.
+ *  `toast.success("Removed", { action: { label: "Undo", onClick, outlivesLock: true } })`.
  *  Render <Toaster/> once at the app root. */
 export const toast = {
   show: push,
@@ -61,7 +64,14 @@ export const toast = {
   clear: (): void => {
     setItems([]);
   },
+  /** Takes away every toast that could name something a lock hides. */
+  clearForLock: (): void => {
+    setItems((list) => list.filter((t) => t.action?.outlivesLock));
+  },
 };
+
+/** The messages on screen, oldest first. */
+export const toastMessages = (): string[] => items().map((t) => t.message);
 
 const toneText: Record<ToastTone, string> = {
   nominal: "text-nominal",

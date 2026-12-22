@@ -35,7 +35,11 @@ import {
 import { markLocked, pinRequest } from "~/features/private/store";
 import { stagedProjectId } from "~/lib/stores/stagedProject";
 import { couldnt } from "./couldnt";
-import { fetchIsPrivate, isRefusedByLock } from "./data/conversations";
+import {
+  dropGoneDrafts,
+  fetchIsPrivate,
+  isRefusedByLock,
+} from "./data/conversations";
 import {
   refreshSessions,
   useChatSessions,
@@ -429,6 +433,9 @@ export function mainChat(): MainChat {
       filings.file(list);
       const open = new Set(prev?.filter((s) => !s.private).map((s) => s.id));
       if (list.some((s) => s.private && open.has(s.id))) forgetStoredScroll();
+      const listed = new Set(list.map((s) => s.id));
+      if (!prev || prev.some((s) => !listed.has(s.id)))
+        void dropGoneDrafts(listed);
     });
     // A backgrounded tab throttles the SSE reader until it stalls, so replay from the last
     // folded event on return. No-op when nothing is in flight.

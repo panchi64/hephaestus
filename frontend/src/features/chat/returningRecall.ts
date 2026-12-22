@@ -9,6 +9,7 @@ import {
   createComposerRecall,
   type ComposerRecallDeps,
 } from "./composerRecall";
+import { handToWithdrawal } from "./queuedWithdrawals";
 import { returnDraft } from "./returnedDrafts";
 
 export interface ReturningRecall {
@@ -25,13 +26,18 @@ export function createReturningRecall(
 ): ReturningRecall {
   // Plain, since the message, the inbox and the open thread can all be gone by the time
   // the text has to go back.
-  let edit: { key: string; from: string; typed: string } | null = null;
+  let edit: {
+    messageId: string | undefined;
+    key: string;
+    from: string;
+    typed: string;
+  } | null = null;
   const giveBack = (): void => {
     const left = edit;
     edit = null;
     const typed = left?.typed.trim();
-    if (left && typed && typed !== left.from.trim())
-      returnDraft(left.key, typed);
+    if (!left || !typed || typed === left.from.trim()) return;
+    if (!handToWithdrawal(left.messageId, typed)) returnDraft(left.key, typed);
   };
 
   const recall = createComposerRecall({ ...deps, stash: giveBack });
@@ -49,6 +55,7 @@ export function createReturningRecall(
       },
       write: (text) => {
         edit ??= {
+          messageId: recall.target() ?? undefined,
           key: deps.draftKey(),
           from: recall.draft() ?? "",
           typed: "",

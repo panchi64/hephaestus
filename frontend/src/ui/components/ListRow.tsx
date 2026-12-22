@@ -89,6 +89,7 @@ export function ListRow(props: ListRowProps): JSX.Element {
       aria-pressed={
         props.selectable ? (props.selected ? "true" : "false") : undefined
       }
+      aria-current={props.selected && !props.selectable ? "true" : undefined}
       tabindex={props.selectable && !props.locked ? 0 : undefined}
       onKeyDown={(e: KeyboardEvent & { currentTarget: HTMLElement }) => {
         if (!props.selectable || props.locked) return;

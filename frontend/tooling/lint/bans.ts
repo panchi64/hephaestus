@@ -88,6 +88,12 @@ export const BANS: Ban[] = [
       "`finally` also runs after a failure. Put the success toast after the `await` in `try`, or use `confirmThen`.",
   },
   {
+    selector:
+      "BlockStatement > :has(AwaitExpression) ~ ExpressionStatement > CallExpression[callee.object.name='props'][callee.property.name='onClose']",
+    message:
+      "The form open by the time this answers can be another one. Begin the save with `createFormSave` from `~/lib/createFormSave`, and close only `if (sent.here())`.",
+  },
+  {
     word: /\bconversations?\b/i,
     message: 'Say "thread", not "conversation".',
   },

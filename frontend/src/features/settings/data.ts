@@ -49,6 +49,7 @@ import {
 } from "./clearData";
 import {
   closeThread,
+  dropGoneDrafts,
   openThreadId,
   refreshSessions,
 } from "~/features/chat/data";
@@ -518,7 +519,10 @@ export async function clearData(kind: DataKind): Promise<ClearResult> {
     }
     return result;
   } finally {
-    if (kind === "chats") refreshSessions();
+    if (kind === "chats") {
+      refreshSessions();
+      void dropGoneDrafts();
+    }
     if (kind === "chats" || kind === "uploads") refreshUploads();
   }
 }

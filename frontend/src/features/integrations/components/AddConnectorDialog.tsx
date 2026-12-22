@@ -14,6 +14,7 @@ import {
   Text,
   toast,
 } from "~/ui";
+import { createFormSave } from "~/lib/createFormSave";
 import { plural } from "~/lib/format";
 import { createSettled } from "~/lib/settled";
 import {
@@ -32,7 +33,7 @@ export function AddConnectorDialog(props: {
   const [name, setName] = createSignal("");
   const [url, setUrl] = createSignal("");
   const [key, setKey] = createSignal("");
-  const [saving, setSaving] = createSignal(false);
+  const saves = createFormSave();
   const settled = createSettled(presets);
 
   const dirty = () => [name(), url(), key()].some((v) => v !== "");
@@ -41,8 +42,8 @@ export function AddConnectorDialog(props: {
 
   const save = async () => {
     const preset = choose(settled.value());
-    if (!preset || saving()) return;
-    setSaving(true);
+    const sent = preset ? saves.start() : null;
+    if (!preset || !sent) return;
     try {
       const created = await configureIntegration({
         preset: preset.id,
@@ -51,11 +52,11 @@ export function AddConnectorDialog(props: {
         credentials: key().trim() ? { token: key().trim() } : undefined,
       });
       toast.success(`Added "${created.name}". Use Test to check it.`);
-      props.onClose();
+      if (sent.here()) props.onClose();
     } catch (err) {
       toast.error(`Couldn't add the connector: ${errorText(err)}`);
     } finally {
-      setSaving(false);
+      sent.done();
     }
   };
 
@@ -132,14 +133,14 @@ export function AddConnectorDialog(props: {
           <Button
             variant="primary"
             onClick={() => void save()}
-            disabled={!choose(settled.value()) || saving()}
+            disabled={!choose(settled.value()) || saves.saving()}
           >
-            {saving() ? "Adding…" : "Add"}
+            {saves.saving() ? "Adding…" : "Add"}
           </Button>
         </Row>
       }
     >
-      <SavingFields saving={saving()}>
+      <SavingFields saving={saves.saving()}>
         <Resource data={presets} onRetry={refreshIntegrationPresets}>
           {form}
         </Resource>

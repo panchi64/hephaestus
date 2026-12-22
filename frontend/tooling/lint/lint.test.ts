@@ -69,6 +69,11 @@ const CASES: [bad: string, good: string, says: string][] = [
     "finally",
   ],
   [
+    `async function f() { try { await add(); toast.success("Added"); props.onClose(); } catch { fail(); } }`,
+    `async function f() { try { await add(); if (sent.here()) props.onClose(); } finally { sent.done(); } }`,
+    "createFormSave",
+  ],
+  [
     `x = <p>Start a conversation</p>;`,
     `x = <p class="conversation">{conversation.title}</p>;`,
     "thread",

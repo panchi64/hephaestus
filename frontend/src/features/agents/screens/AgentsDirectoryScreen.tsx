@@ -52,7 +52,11 @@ export function AgentsDirectoryScreen(props: {
     try {
       const agent = await importAgent(file);
       toast.success(`Imported "${agent.name}" as a draft`, {
-        action: { label: "Open", onClick: () => props.onOpen(agent.id) },
+        action: {
+          label: "Open",
+          onClick: () => props.onOpen(agent.id),
+          outlivesLock: true,
+        },
       });
     } catch (err) {
       toast.error(failureText("Couldn't import the agent file", err));

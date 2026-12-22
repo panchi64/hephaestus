@@ -139,10 +139,7 @@ export function AccessTokensScreen(): JSX.Element {
       <IssueTokenDialog
         open={issuing()}
         onClose={() => setIssuing(false)}
-        onIssued={(token) => {
-          setIssuing(false);
-          setRevealed(token);
-        }}
+        onIssued={setRevealed}
       />
       <NewTokenDialog token={revealed()} onDone={() => setRevealed(null)} />
     </Stack>

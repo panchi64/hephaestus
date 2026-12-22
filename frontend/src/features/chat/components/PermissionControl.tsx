@@ -17,25 +17,13 @@ const SWATCH: Record<PermissionLevel, string> = {
   full: "bg-alert",
 };
 
-/** **How far the model may go** in this thread — the composer's other axis.
- *
- *  The level is the operator's live control over a thread already in flight, so it
- *  is offered at every moment of a thread's life. Drop to Plan before something
- *  delicate, raise to Full once nothing needs asking, accept a plan and carry on in
- *  place.
- *
- *  Presentation only, and — unusually for a control that changes behaviour — it
- *  writes nothing on its own. The chosen level rides the *next send*, which is
- *  what makes switching mid-thread a plain message rather than a second round
- *  trip that could half-apply. The backend persists what that send names and
- *  re-checks what the level permits; nothing here decides anything. */
+/** How far the model may go in this thread. It writes nothing itself: the level goes with
+ *  the next send, and the backend stores it and decides what it permits. */
 export function PermissionControl(props: {
   level: PermissionLevel;
   onLevelChange: (level: PermissionLevel) => void;
-  /** The thread's stored level has not arrived yet, so the level in hand is a placeholder
-   *  (`permissionSeat.ts`). The control says so instead of naming it: the placeholder is
-   *  the strictest level, and rendering it would claim on every thread open that the
-   *  thread is at Plan — indistinguishable, for the second it lasts, from one that is. */
+  /** The thread's stored level hasn't arrived, so `level` is the strictest as a stand-in
+   *  (`permissionSeat.ts`). Naming it would claim the thread is at Plan. */
   pending?: boolean;
 }): JSX.Element {
   const description = createMemo(() =>
@@ -46,23 +34,27 @@ export function PermissionControl(props: {
   );
 
   return (
-    <Tooltip delay={600} side="top" label={description()}>
-      <Select
-        // A cell of the composer's status bar; the bar lowercases the label.
-        cell
-        // No value matches while pending, so the placeholder is what shows.
-        value={props.pending ? "" : props.level}
-        placeholder="LEVEL…"
-        disabled={props.pending}
-        onChange={(v) => props.onLevelChange(permissionLevel(v))}
-        options={PERMISSION_LEVELS.map((spec) => ({
-          value: spec.id,
-          label: spec.label,
-          description: spec.description,
-          swatch: SWATCH[spec.id],
-        }))}
-        aria-label="Permission level"
-      />
-    </Tooltip>
+    // A safety setting, so it never shrinks: every other start cell gives way first.
+    <div class="flex shrink-0 items-stretch">
+      <Tooltip delay={600} side="top" label={description()}>
+        <Select
+          // A cell of the composer's status bar; the bar lowercases the label.
+          cell
+          // No value matches while pending, so the placeholder is what shows.
+          value={props.pending ? "" : props.level}
+          placeholder="LEVEL…"
+          disabled={props.pending}
+          onChange={(v) => props.onLevelChange(permissionLevel(v))}
+          options={PERMISSION_LEVELS.map((spec) => ({
+            value: spec.id,
+            label: spec.label,
+            short: spec.short,
+            description: spec.description,
+            swatch: SWATCH[spec.id],
+          }))}
+          aria-label="Permission level"
+        />
+      </Tooltip>
+    </div>
   );
 }

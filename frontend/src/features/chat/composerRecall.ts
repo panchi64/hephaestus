@@ -25,9 +25,12 @@ export interface ComposerRecallDeps {
 const operatorIds = (items: readonly InboxItem[]): string[] =>
   items.filter(isOperatorItem).map((i) => i.id);
 
-export function createComposerRecall(
-  deps: ComposerRecallDeps,
-): ComposerRecallApi {
+export interface ComposerRecall extends ComposerRecallApi {
+  /** The message open in the field. */
+  target: () => string | null;
+}
+
+export function createComposerRecall(deps: ComposerRecallDeps): ComposerRecall {
   const [target, setTarget] = createSignal<string | null>(null);
   // The text the open edit started from, kept because the item itself can be gone by the
   // time the arrows are asked what changed.
@@ -102,6 +105,7 @@ export function createComposerRecall(
   // closing an edit on no message, and the hold would outlive the room.
 
   return {
+    target,
     draft: () => (edit.editing() ? edit.draft() : null),
     label: "Editing queued message",
     step,

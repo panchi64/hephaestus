@@ -1,4 +1,4 @@
-import { createEffect, createSignal } from "solid-js";
+import { createEffect } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   Button,
@@ -8,6 +8,7 @@ import {
   Stack,
   useUnsavedGuard,
 } from "~/ui";
+import { createFormSave } from "~/lib/createFormSave";
 import type { ModelEndpoint } from "~/lib/stores/models";
 import { useEndpointEditor } from "../useEndpointEditor";
 import { EndpointForm } from "./EndpointForm";
@@ -32,18 +33,19 @@ export function EndpointFormDialog(props: {
     },
   );
 
-  const [saving, setSaving] = createSignal(false);
+  const saves = createFormSave(() => props.open);
   // A new endpoint can be saved as seeded; an existing one only once changed.
   const savable = (): boolean =>
-    editor.valid() && !saving() && (!props.endpoint || editor.dirty());
+    editor.valid() && !saves.saving() && (!props.endpoint || editor.dirty());
   const save = async () => {
     if (!savable()) return;
-    setSaving(true);
+    const sent = saves.start();
+    if (!sent) return;
     try {
       const id = await saveEndpointWithToast(editor.target(), editor.values());
-      if (id !== null) props.onClose();
+      if (id !== null && sent.here()) props.onClose();
     } finally {
-      setSaving(false);
+      sent.done();
     }
   };
 
@@ -57,7 +59,7 @@ export function EndpointFormDialog(props: {
       class="max-w-lg"
     >
       <Stack gap={3}>
-        <SavingFields saving={saving()}>
+        <SavingFields saving={saves.saving()}>
           <EndpointForm
             editing={!!props.endpoint}
             values={editor.values()}
@@ -76,7 +78,7 @@ export function EndpointFormDialog(props: {
             Cancel
           </Button>
           <Button variant="primary" disabled={!savable()} onClick={save}>
-            {saving() ? "Saving…" : "Save"}
+            {saves.saving() ? "Saving…" : "Save"}
           </Button>
         </div>
       </Stack>

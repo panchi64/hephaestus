@@ -23,6 +23,7 @@ import {
   toast,
 } from "~/ui";
 import { pickableAgents, useAgentsSettled } from "~/features/agents";
+import { createFormSave } from "~/lib/createFormSave";
 import {
   createTask,
   refreshApprovalScopes,
@@ -64,8 +65,7 @@ export function TaskFormModal(props: {
     });
   };
   const [opened, setOpened] = createSignal("");
-  // A save that answers after the form was reopened leaves the new one alone.
-  let opening = 0;
+  const saves = createFormSave(() => props.open);
   const scopes = useApprovalScopes();
   const agents = useAgentsSettled();
   const agentChoices = createMemo(() =>
@@ -81,7 +81,6 @@ export function TaskFormModal(props: {
     () => ({ open: props.open, task: props.task, template: props.template }),
     ({ open, task, template }) => {
       if (!open) return;
-      opening += 1;
       const next = task
         ? formFromTask(task)
         : template
@@ -105,20 +104,20 @@ export function TaskFormModal(props: {
   }
 
   async function save() {
-    if (form.saving || unchanged()) return;
+    if (saves.saving() || unchanged()) return;
     const errors = formErrors(form);
     patch(errors);
     if (errors.titleError || errors.scheduleError) return;
     const editing = props.task;
     const input = toTaskInput(form);
-    const sentFrom = opening;
-    patch({ saving: true });
+    const sent = saves.start();
+    if (!sent) return;
     try {
       const saved = editing
         ? await updateTask(editing.id, input)
         : await createTask(input);
       toast.success(`"${saved.title}" ${editing ? "saved" : "created"}.`);
-      if (opening === sentFrom) props.onClose();
+      if (sent.here()) props.onClose();
     } catch (err) {
       toast.error(
         taskErrorMessage(
@@ -127,7 +126,7 @@ export function TaskFormModal(props: {
         ),
       );
     } finally {
-      if (opening === sentFrom) patch({ saving: false });
+      sent.done();
     }
   }
 
@@ -152,7 +151,7 @@ export function TaskFormModal(props: {
             leading="check"
             disabled={unchanged()}
             disabledReason="Nothing has changed."
-            pending={form.saving}
+            pending={saves.saving()}
             onClick={() => void save()}
           >
             Save
@@ -160,7 +159,7 @@ export function TaskFormModal(props: {
         </Row>
       }
     >
-      <SavingFields saving={form.saving}>
+      <SavingFields saving={saves.saving()}>
         <Stack gap={4}>
           <Select
             label="Kind"

@@ -504,6 +504,8 @@ export interface PermissionLevelSpec {
   id: PermissionLevel;
   /** Plain words; the id is backend vocabulary. */
   label: string;
+  /** Its first word, for a composer too narrow for the label. */
+  short: string;
   description: string;
 }
 
@@ -512,11 +514,13 @@ export const PERMISSION_LEVELS: readonly PermissionLevelSpec[] = [
   {
     id: "plan",
     label: "Plan only",
+    short: "Plan",
     description: "Read only. Ends in a plan for you to approve.",
   },
   {
     id: "auto",
     label: "Auto",
+    short: "Auto",
     description:
       "Works on its own inside its computer; asks before anything that leaves it.",
   },
@@ -524,6 +528,7 @@ export const PERMISSION_LEVELS: readonly PermissionLevelSpec[] = [
   {
     id: "full",
     label: "Full access",
+    short: "Full",
     description:
       "Nothing stops for you: mail, uploads, credentials and signed-in pages run unasked.",
   },

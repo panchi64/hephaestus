@@ -46,7 +46,11 @@ export function AppearanceSection(): JSX.Element {
   const resetAll = () => {
     const previous = resetAllAccents();
     toast.success("Accent colors reset", {
-      action: { label: "Undo", onClick: () => restoreAccents(previous) },
+      action: {
+        label: "Undo",
+        onClick: () => restoreAccents(previous),
+        outlivesLock: true,
+      },
     });
   };
 
@@ -57,7 +61,7 @@ export function AppearanceSection(): JSX.Element {
         <SettingRow
           label="Theme"
           description="Phosphor is dark, Paper is light. Stored locally on this device."
-          class="flex-wrap gap-3"
+          class="flex-wrap"
         >
           <Segmented
             aria-label="Theme"
@@ -71,8 +75,8 @@ export function AppearanceSection(): JSX.Element {
 
       <Panel label="Accent colors">
         <Stack gap={3}>
-          <Row align="center" justify="between">
-            <Stack gap={1}>
+          <Row gap={4} align="center" justify="between">
+            <Stack gap={1} class="min-w-0">
               <Text variant="caption" tone="dim">
                 Editing the {MODE_LABEL[mode()]} palette. Each mode keeps its
                 own colors; switch the theme above to edit the other. Stored
@@ -82,7 +86,12 @@ export function AppearanceSection(): JSX.Element {
             {/* `accentOverrides()` is the reactive read; `hasAccentOverrides` alone
                 wouldn't re-run. */}
             <Show when={accentOverrides() && hasAccentOverrides()}>
-              <Button variant="ghost" size="sm" onClick={resetAll}>
+              <Button
+                variant="ghost"
+                size="sm"
+                class="shrink-0"
+                onClick={resetAll}
+              >
                 Reset all
               </Button>
             </Show>

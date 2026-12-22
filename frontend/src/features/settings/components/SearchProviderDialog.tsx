@@ -15,6 +15,7 @@ import {
   toast,
   useUnsavedGuard,
 } from "~/ui";
+import { createFormSave } from "~/lib/createFormSave";
 import { createSearchProvider, updateSearchProvider } from "../data";
 import type { SearchProvider } from "../model";
 import {
@@ -33,7 +34,7 @@ export function SearchProviderDialog(props: {
 }): JSX.Element {
   const [seeded, setSeeded] = createSignal<ProviderForm>(BLANK_PROVIDER);
   const [form, setForm] = createSignal<ProviderForm>(BLANK_PROVIDER);
-  const [saving, setSaving] = createSignal(false);
+  const saves = createFormSave(() => props.open);
 
   createEffect(
     () => (props.open ? props.provider : undefined),
@@ -61,7 +62,7 @@ export function SearchProviderDialog(props: {
   const savable = (): boolean =>
     form().name.trim() !== "" &&
     form().baseUrl.trim() !== "" &&
-    !saving() &&
+    !saves.saving() &&
     (!props.provider || changed());
 
   const save = async (): Promise<void> => {
@@ -73,19 +74,20 @@ export function SearchProviderDialog(props: {
       );
       return;
     }
-    setSaving(true);
+    const target = props.provider;
+    const sent = saves.start();
+    if (!sent) return;
     try {
-      const target = props.provider;
       if (target) await updateSearchProvider(target.id, input);
       else await createSearchProvider(input);
       toast.success(
         target ? "Search provider updated" : "Search provider added",
       );
-      props.onClose();
+      if (sent.here()) props.onClose();
     } catch (err) {
       toast.error(`Couldn't save the search provider. ${errorText(err)}`);
     } finally {
-      setSaving(false);
+      sent.done();
     }
   };
 
@@ -99,7 +101,7 @@ export function SearchProviderDialog(props: {
       class="max-w-lg"
     >
       <Stack gap={3}>
-        <SavingFields saving={saving()}>
+        <SavingFields saving={saves.saving()}>
           <Input
             label="Name"
             value={form().name}
@@ -155,7 +157,7 @@ export function SearchProviderDialog(props: {
             Cancel
           </Button>
           <Button variant="primary" disabled={!savable()} onClick={save}>
-            {saving() ? "Saving…" : "Save"}
+            {saves.saving() ? "Saving…" : "Save"}
           </Button>
         </div>
       </Stack>

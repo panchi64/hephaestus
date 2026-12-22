@@ -4,6 +4,7 @@ import {
   Button,
   discardThen,
   Drawer,
+  errorText,
   Input,
   Row,
   Select,
@@ -12,8 +13,8 @@ import {
   Text,
   toast,
 } from "~/ui";
+import { createFormSave } from "~/lib/createFormSave";
 import { setMcpCredentials } from "../data";
-import { saveThenClose } from "../save";
 import type { McpAuthCredentials, McpServer } from "../model";
 
 /** The credentials an auth-required server is dialled with. They are write-only, so the
@@ -27,7 +28,7 @@ export function McpAuthDrawer(props: {
   const [token, setToken] = createSignal("");
   const [username, setUsername] = createSignal("");
   const [password, setPassword] = createSignal("");
-  const [saving, setSaving] = createSignal(false);
+  const saves = createFormSave();
   const [error, setError] = createSignal<string | null>(null);
 
   const basic = () => method() === "basic";
@@ -38,7 +39,7 @@ export function McpAuthDrawer(props: {
       : token().trim() !== "";
 
   const save = async () => {
-    if (!complete() || saving()) return;
+    if (!complete()) return;
     const creds: McpAuthCredentials = basic()
       ? {
           method: method(),
@@ -47,18 +48,20 @@ export function McpAuthDrawer(props: {
         }
       : { method: method(), token: token().trim() };
     const { id, name } = props.server;
-    const close = props.onClose;
-    setSaving(true);
+    const sent = saves.start();
+    if (!sent) return;
     setError(null);
-    const reason = await saveThenClose(
-      () => setMcpCredentials(id, creds),
-      () => {
-        toast.success(`Saved the credentials for "${name}".`);
-        close();
-      },
-    );
-    setSaving(false);
-    if (reason !== null) setError(`Couldn't save the credentials: ${reason}`);
+    try {
+      await setMcpCredentials(id, creds);
+      toast.success(`Saved the credentials for "${name}".`);
+      if (sent.here()) props.onClose();
+    } catch (err) {
+      const reason = `Couldn't save the credentials for "${name}": ${errorText(err)}`;
+      if (sent.here()) setError(reason);
+      else toast.error(reason);
+    } finally {
+      sent.done();
+    }
   };
 
   return (
@@ -78,10 +81,10 @@ export function McpAuthDrawer(props: {
           </Button>
           <Button
             variant="primary"
-            disabled={!complete() || saving()}
+            disabled={!complete() || saves.saving()}
             onClick={() => void save()}
           >
-            {saving() ? "Saving…" : "Save credentials"}
+            {saves.saving() ? "Saving…" : "Save credentials"}
           </Button>
         </Row>
       }
@@ -93,7 +96,7 @@ export function McpAuthDrawer(props: {
           <span class="text-bright">{props.server.name}</span>
         </Text>
 
-        <SavingFields saving={saving()}>
+        <SavingFields saving={saves.saving()}>
           <Select
             label="Auth method"
             value={method()}

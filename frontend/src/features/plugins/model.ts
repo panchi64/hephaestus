@@ -113,20 +113,38 @@ export function toolCount(plugin: Plugin): number {
   return currentManifest(plugin)?.tools.length ?? 0;
 }
 
-/** What the plugin contributes, as short labels: "2 tools", "1 agent". Zero
- *  counts are left out unless nothing is contributed. */
+/**
+ * How much there is of each kind, as short labels: "2 tools", "1 alert channel". Kinds with
+ * nothing in them are left out.
+ *
+ * @param contributions Items by the backend's key for their kind, a plural such as
+ *   `alert_channels`, or `background`.
+ */
+export function contributionCounts(
+  contributions: Record<string, readonly unknown[]>,
+): string[] {
+  return Object.entries(contributions)
+    .filter(([, items]) => items.length > 0)
+    .map(([kind, items]) =>
+      plural(
+        items.length,
+        kind === "background"
+          ? "background job"
+          : kind.replaceAll("_", " ").replace(/s$/, ""),
+      ),
+    );
+}
+
+/** What the plugin contributes, or "0 tools" when that is nothing. */
 export function contributionParts(plugin: Plugin): string[] {
   const m = currentManifest(plugin);
-  const counts: [number, string, string][] = [
-    [m?.tools.length ?? 0, "tool", "tools"],
-    [m?.agents.length ?? 0, "agent", "agents"],
-    [m?.skills.length ?? 0, "skill", "skills"],
-    [m?.routines.length ?? 0, "routine", "routines"],
-    [m?.windows.length ?? 0, "window", "windows"],
-  ];
-  const parts = counts
-    .filter(([n]) => n > 0)
-    .map(([n, one, many]) => plural(n, one, many));
+  const parts = contributionCounts({
+    tools: m?.tools ?? [],
+    agents: m?.agents ?? [],
+    skills: m?.skills ?? [],
+    routines: m?.routines ?? [],
+    windows: m?.windows ?? [],
+  });
   return parts.length ? parts : ["0 tools"];
 }
 

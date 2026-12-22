@@ -2,6 +2,7 @@ import { createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   Button,
+  countStatus,
   confirmThen,
   EmptyState,
   errorText,
@@ -93,7 +94,9 @@ export function IntegrationsScreen(): JSX.Element {
         status={
           <Show when={!settled.failed() && settled.value()}>
             {(rows) => (
-              <StatusFlag status="nominal">{`${configuredCount(rows())} configured`}</StatusFlag>
+              <StatusFlag
+                status={countStatus(configuredCount(rows()))}
+              >{`${configuredCount(rows())} configured`}</StatusFlag>
             )}
           </Show>
         }

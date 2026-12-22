@@ -8,7 +8,9 @@ import {
   Textarea,
   discardThen,
   errorText,
+  toast,
 } from "~/ui";
+import { createFormSave } from "~/lib/createFormSave";
 import { failureText } from "~/features/library/model";
 import { createWorkflow, workflowErrorField } from "../data";
 import { charCount, WORKFLOW_BODY_MAX } from "../model";
@@ -31,7 +33,7 @@ export function NewWorkflowDialog(props: {
   const [body, setBody] = createSignal("");
   const [errors, setErrors] = createSignal<WorkflowFieldErrors>({});
   const [formError, setFormError] = createSignal("");
-  const [busy, setBusy] = createSignal(false);
+  const saves = createFormSave(() => props.open);
 
   // Reset each time the dialog opens, so a previous rejection doesn't linger.
   createEffect(
@@ -46,28 +48,33 @@ export function NewWorkflowDialog(props: {
   );
 
   const canSubmit = () =>
-    name().trim() !== "" && body().trim() !== "" && !busy();
+    name().trim() !== "" && body().trim() !== "" && !saves.saving();
 
   const dirty = () => name() !== "" || body() !== "";
   const cancel = () => void discardThen(dirty(), props.onClose);
 
   async function submit(): Promise<void> {
     if (!canSubmit()) return;
-    setBusy(true);
     setErrors({});
     setFormError("");
+    const label = name().trim();
+    const sent = saves.start();
+    if (!sent) return;
     try {
-      const workflow = await createWorkflow(name().trim(), body().trim());
-      props.onCreated(workflow.id);
+      const workflow = await createWorkflow(label, body().trim());
+      if (sent.here()) props.onCreated(workflow.id);
+      else toast.success(`Created "/${label}"`);
     } catch (err) {
+      const reason = failureText("Couldn't create the workflow", err);
       const field = workflowErrorField(err);
-      if (field === "name" || field === "body") {
+      if (!sent.here()) toast.error(reason);
+      else if (field === "name" || field === "body") {
         setErrors({ [field]: errorText(err) });
       } else {
-        setFormError(failureText("Couldn't create the workflow", err));
+        setFormError(reason);
       }
     } finally {
-      setBusy(false);
+      sent.done();
     }
   }
 
@@ -110,13 +117,13 @@ export function NewWorkflowDialog(props: {
           onDescriptionInput={() => {}}
           onArgumentHintInput={() => {}}
           errors={errors()}
-          disabled={busy()}
+          disabled={saves.saving()}
           autofocus
         />
         <Textarea
           label="Template"
           value={body()}
-          disabled={busy()}
+          disabled={saves.saving()}
           invalid={Boolean(errors().body) || body().length > WORKFLOW_BODY_MAX}
           hint={errors().body ?? charCount(body(), WORKFLOW_BODY_MAX)}
           placeholder="Summarise what changed since yesterday, grouped by area."

@@ -44,7 +44,7 @@ function SetForm(props: {
   row: SecretRow;
   draft: SecretDraft;
   onDraft: (draft: SecretDraft | null) => void;
-  onSaved: () => void;
+  onSaved: (sent: SecretDraft) => void;
 }): JSX.Element {
   const [busy, setBusy] = createSignal(false);
   const value = () => props.draft.value;
@@ -55,6 +55,7 @@ function SetForm(props: {
 
   async function save(): Promise<void> {
     if (!value() || busy()) return;
+    const sent = props.draft;
     setBusy(true);
     try {
       await setPluginSecret(
@@ -64,7 +65,7 @@ function SetForm(props: {
         host().trim() || undefined,
       );
       toast.success(`${props.row.name} saved`);
-      props.onSaved();
+      props.onSaved(sent);
     } catch (err) {
       toast.error(failureText(`Couldn't save ${props.row.name}`, err));
     } finally {
@@ -133,9 +134,9 @@ export function PluginSecrets(props: {
   function setForm(name: string): void {
     props.onDraft({ name, value: "", host: "" });
   }
-  // A save that answers after another secret's form opened leaves that one alone.
-  function closeForm(name: string): void {
-    if (props.draft?.name === name) props.onDraft(null);
+  // The draft outlives its form, so the one sent is told from a later one by identity.
+  function closeForm(sent: SecretDraft): void {
+    if (props.draft === sent) props.onDraft(null);
   }
   const open = (name: string): void => {
     void discardThen(hasSecretInput(props.draft), setForm.bind(null, name));
@@ -231,7 +232,7 @@ export function PluginSecrets(props: {
                         row={row()}
                         draft={draft()}
                         onDraft={props.onDraft}
-                        onSaved={() => closeForm(row().name)}
+                        onSaved={closeForm}
                       />
                     )}
                   </Show>

@@ -1,7 +1,9 @@
 /** Taking a queued message back: what was typed returns to the composer, with its files. */
 
+import { flush } from "solid-js";
 import { confirm, toast, type ComposerAttachment } from "~/ui";
 import type { InboxItem } from "./inbox";
+import { collectTyped } from "./queuedWithdrawals";
 
 interface SentWith {
   files: ComposerAttachment[];
@@ -42,10 +44,20 @@ export async function withdrawQueued(
     });
     if (!ok) return;
   }
-  if (!(await deps.withdraw(messageId))) return;
+  const { withdrawn, typed } = await collectTyped(messageId, async () => {
+    const gone = await deps.withdraw(messageId);
+    // Its row goes with it, and with the row any editor open on it.
+    flush();
+    return gone;
+  });
+  if (!withdrawn) {
+    if (typed !== null) deps.giveBack(typed, []);
+    return;
+  }
   sentWith.delete(messageId);
-  // A plugin posted it, so the text isn't the operator's.
-  if (item.sender !== null) return void toast.info("Message withdrawn");
-  deps.giveBack(item.text, deps.takesFiles ? (sent?.files ?? []) : []);
+  // A plugin posted it, so its own text isn't the operator's.
+  if (item.sender !== null && typed === null)
+    return void toast.info("Message withdrawn");
+  deps.giveBack(typed ?? item.text, deps.takesFiles ? (sent?.files ?? []) : []);
   toast.info("Message withdrawn. It is back in the composer");
 }

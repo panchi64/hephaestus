@@ -12,6 +12,7 @@ import {
   Textarea,
   toast,
 } from "~/ui";
+import { createFormSave } from "~/lib/createFormSave";
 import { addMemory, updateMemory } from "../data";
 import type { Memory } from "../model";
 
@@ -25,32 +26,33 @@ export function MemoryFormDialog(props: {
     () => props.memory?.description ?? "",
   );
   const [pinned, setPinned] = createSignal(() => props.memory?.pinned ?? false);
-  const [saving, setSaving] = createSignal(false);
+  const saves = createFormSave();
 
   const dirty = () =>
     content() !== (props.memory?.content ?? "") ||
     description() !== (props.memory?.description ?? "") ||
     pinned() !== (props.memory?.pinned ?? false);
-  const canSave = () => content().trim() !== "" && dirty() && !saving();
+  const canSave = () => content().trim() !== "" && dirty() && !saves.saving();
 
   const save = async () => {
     if (!canSave()) return;
-    setSaving(true);
     const fields = {
       content: content().trim(),
       description: description().trim(),
       pinned: pinned(),
     };
     const target = props.memory;
+    const sent = saves.start();
+    if (!sent) return;
     try {
       if (target) await updateMemory(target.id, fields);
       else await addMemory(fields);
       toast.success(target ? "Memory updated" : "Memory added");
-      props.onClose();
+      if (sent.here()) props.onClose();
     } catch (err) {
       toast.error(`Couldn't save the memory: ${errorText(err)}`);
     } finally {
-      setSaving(false);
+      sent.done();
     }
   };
 
@@ -63,7 +65,7 @@ export function MemoryFormDialog(props: {
       title={props.memory ? "Edit memory" : "Add memory"}
     >
       <Stack gap={3}>
-        <SavingFields saving={saving()}>
+        <SavingFields saving={saves.saving()}>
           <Input
             label="Description"
             value={description()}
@@ -95,7 +97,7 @@ export function MemoryFormDialog(props: {
             disabled={!canSave()}
             onClick={() => void save()}
           >
-            {saving() ? "Saving…" : "Save"}
+            {saves.saving() ? "Saving…" : "Save"}
           </Button>
         </div>
       </Stack>

@@ -102,6 +102,7 @@ function ChoosableList(props: { entries: ChoosableModel[] }): JSX.Element {
       action: {
         label: "Undo",
         onClick: () => void save((list) => withRestored(list, target, at)),
+        outlivesLock: true,
       },
     });
   };
