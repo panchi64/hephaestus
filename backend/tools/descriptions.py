@@ -54,12 +54,17 @@ Starts a command in the background and returns its id at once.
 Use it for dev servers, watchers, long builds and test suites you want to keep working \
 beside. Read its output with `shell_check_command` and end it with `shell_stop_command`, \
 which also removes its logs. A server you start can be shown to the operator with \
-`view_show`. Background commands end when the VM is reclaimed after a long idle stretch.""",
+`view_show`. Background commands end when the VM is reclaimed after a long idle stretch.
+
+Its finish is announced to you on its own, with the exit code, so carry on with other \
+work. In the operator's thread you can end your turn and be woken; a sub-agent hears of \
+it while its turn lasts.""",
     "shell_check_command": f"""\
 Returns a background command's status, its exit code once it has one, and the last \
 {SHELL_MAX_OUTPUT_CHARS:,} characters of its output.
 
-A wait for a specific line is one `until` loop in `shell_run_command`.""",
+A finish is announced on its own, so check when you want the output. A wait for a \
+specific line is one `until` loop in `shell_run_command`.""",
     "shell_stop_command": """\
 Stops a background command started with `shell_start_command`, and everything it \
 spawned, and returns its final output.""",

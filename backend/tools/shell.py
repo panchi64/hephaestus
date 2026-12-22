@@ -15,9 +15,12 @@ data to one, leaves the box. A grant applies to the running VM.
 
 from __future__ import annotations
 
+import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
-from typing import cast, override
+from typing import override
 
 from pydantic_ai import (
     AbstractToolset,
@@ -49,6 +52,7 @@ from services.home.paths import SESSION
 from services.home.reads import FileReads, content_hash
 from services.home.workspace import HomeWorkspace
 from services.projects.worktree import WorktreeBusyError
+from services.vm.command_watch import CommandWatch
 from services.vm.egress import EgressGate, UploadGrants
 from services.vm.guest_writes import GuestWrites
 
@@ -65,7 +69,12 @@ _MAX_LOG_BYTES = 100_000_000
 
 #: Where the shell keeps a run's working directory and background jobs. The harness's own
 #: folder name, which the file tools hide and checkpoints skip.
-SHELL_STATE = f"{SESSION.path}/.pydantic-ai-harness/shell"
+_STATE_FOLDER = ".pydantic-ai-harness/shell"
+SHELL_STATE = f"{SESSION.path}/{_STATE_FOLDER}"
+
+#: The harness's last line of a started command, and of a check that saw it end.
+_STARTED_ID = re.compile(r"\nID: ([0-9a-f]{32})\Z")
+_FINISHED = re.compile(r"\n\[status: finished\](?:\n\[exit code: -?\d+\])?\Z")
 
 #: The tools that start something new, so a checkpoint is taken first.
 _STARTING_TOOLS = frozenset({"run_command", "start_command"})
@@ -140,7 +149,8 @@ class ShellCategory(ShellToolset[RunDeps]):
                 raise not_in_vm()
             await _checkpoint_home(ctx.deps)
         watch = await _watch(ctx.deps, name) if in_vm(ctx) else None
-        result = cast(object, await super().call_tool(name, tool_args, ctx, tool))
+        call = partial(super().call_tool, name, tool_args, ctx, tool)
+        result = await _watched(ctx, name, tool_args, call)
         if isinstance(result, str) and result.startswith(UNKNOWN_COMMAND):
             raise ModelRetry(
                 render_tool_error(
@@ -208,6 +218,69 @@ async def request_egress(
     if uploads and grants is not None:
         grants.grant(ctx.deps.scratch_key, (normalise_domain(d) for d in domains))
     return {"allowed": sorted(allowed), "uploads": uploads}
+
+
+async def _watched(
+    ctx: RunContext[RunDeps],
+    name: str,
+    tool_args: dict[str, object],
+    call: Callable[[], Awaitable[object]],
+) -> object:
+    """``call``'s result, telling the command watch what it started, saw end or stopped."""
+    deps = ctx.deps
+    watch = deps.caps.get_optional(CommandWatch)
+    if watch is None:
+        return await call()
+    command_id = str(tool_args.get("command_id"))
+    # Held across the call, so an end the agent is about to read isn't also announced.
+    held = (
+        watch.hold(deps.workspace_key, command_id)
+        if name in ("check_command", "stop_command")
+        else None
+    )
+    seen = False
+    try:
+        result = await call()
+        if isinstance(result, str):
+            if name == "start_command":
+                await _watch_started(ctx, watch, str(tool_args.get("command")), result)
+            seen = name == "stop_command" or (
+                name == "check_command" and _FINISHED.search(result) is not None
+            )
+    finally:
+        if held is not None:
+            watch.release(held)
+    if seen:
+        watch.forget(deps.workspace_key, command_id)
+    return result
+
+
+async def _watch_started(
+    ctx: RunContext[RunDeps], watch: CommandWatch, command: str, result: str
+) -> None:
+    """Watch the command ``result`` names, when its job folder is in the session folder."""
+    deps = ctx.deps
+    found = _STARTED_ID.search(result)
+    if found is None or not deps.conversation_id:
+        return
+    if not isinstance(ctx.workspace.backend, HomeWorkspace):
+        return
+    try:
+        home = await resolve_run_home(deps)
+    except WorktreeBusyError:
+        return
+    session = home.mount(SESSION) if home is not None else None
+    if session is None:
+        return
+    watch.watch(
+        owner_id=deps.owner_id,
+        conversation_id=deps.conversation_id,
+        key=deps.workspace_key,
+        root=session.root,
+        folder=f"{_STATE_FOLDER}/{found.group(1)}",
+        command_id=found.group(1),
+        command=command,
+    )
 
 
 @dataclass(frozen=True, slots=True)

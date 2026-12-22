@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .command_watch import CommandWatch
 from .errors import ImageBuildError, MachineUnavailableError, VMError
 from .guest_writes import GuestWrites
 from .host import ServiceHost
@@ -13,6 +14,7 @@ from .previews import Previews
 from .services import ServicesMachine
 
 __all__ = [
+    "CommandWatch",
     "ConversationMachines",
     "GuestImage",
     "GuestWrites",
