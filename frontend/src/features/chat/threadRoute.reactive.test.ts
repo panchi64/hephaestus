@@ -2,14 +2,19 @@ import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { createRoot, createSignal, flush } from "solid-js";
 import { loadDraft, saveDraft } from "~/ui/components/composer/composerDraft";
 import { stagedPrivate } from "~/features/private";
-import { applyStatus, pinRequest, settlePin } from "~/features/private/store";
+import {
+  applyStatus,
+  markLocked,
+  pinRequest,
+  settlePin,
+} from "~/features/private/store";
 import {
   setStagedProjectId,
   stagedProjectId,
 } from "~/lib/stores/stagedProject";
 import { pluginWindows } from "~/lib/stores/pluginWindows";
 import { threadTitle } from "~/lib/stores/threadTitle";
-import { refreshSessions } from "./data/sessions";
+import { refreshSessions, useChatSessions } from "./data/sessions";
 import { mainChat } from "./mainChat";
 import {
   closeThread,
@@ -53,6 +58,7 @@ let unlocked = true;
 let sent: Record<string, unknown>[] = [];
 let detailReads: string[] = [];
 let listFails = false;
+let detailFails = false;
 let runs: Map<string, Run>;
 /** Held `POST /chat` answers, when a test wants the operator to act first. */
 let holdSend: Promise<void> | null = null;
@@ -68,6 +74,9 @@ function holdAnswers(): () => void {
   };
 }
 let created = 0;
+/** On the window or the document. */
+let listeners: { type: string; heard: () => void }[] = [];
+let filingChecks: string[] = [];
 const stored = new Map<string, string>();
 
 const json = (body: unknown, status = 200): Response =>
@@ -148,16 +157,31 @@ async function backend(url: string, init?: RequestInit): Promise<Response> {
   if (detail) {
     const id = detail[1]!;
     detailReads.push(id);
+    if (detailFails) return json({ detail: "boom" }, 500);
     const thread = threads.find((t) => t.id === id);
     if (!thread) return json({ detail: "conversation not found" }, 404);
     if (thread.private && !unlocked)
       return json({ detail: "private_locked" }, 403);
     return json({
       ...row(thread),
-      messages: [],
+      messages: [
+        {
+          id: `m-${id}`,
+          role: "user",
+          content: `Words of ${id}`,
+          created_at: "2026-12-22T10:00:00Z",
+        },
+      ],
       context: null,
       permission_level: "auto",
     });
+  }
+  const tasksOf = /^\/conversations\/([^/]+)\/tasks$/.exec(path)?.[1];
+  if (tasksOf) {
+    filingChecks.push(tasksOf);
+    if (detailFails) return json({ detail: "boom" }, 500);
+    if (!unlocked && threads.find((t) => t.id === tasksOf)?.private)
+      return json({ detail: "private_locked" }, 403);
   }
   return json(path.endsWith("/title") ? { title: null } : []);
 }
@@ -235,7 +259,13 @@ function setArea(
 
 beforeEach(async () => {
   stored.clear();
-  const target = { addEventListener() {}, removeEventListener() {} };
+  const target = {
+    addEventListener: (type: string, heard: () => void) =>
+      listeners.push({ type, heard }),
+    removeEventListener: (type: string, heard: () => void) => {
+      listeners = listeners.filter((l) => l.type !== type || l.heard !== heard);
+    },
+  };
   Object.assign(globalThis, {
     fetch: (url: string, init?: RequestInit) => backend(String(url), init),
     document: { ...target, visibilityState: "visible" },
@@ -254,6 +284,7 @@ beforeEach(async () => {
   sent = [];
   runs = new Map();
   listFails = false;
+  detailFails = false;
   holdSend = null;
   refuseSend = false;
   applyStatus({
@@ -471,7 +502,22 @@ test("a private thread left for Home before its answer is still known as private
   answer();
   await settle();
   expect(mainChat().currentId()).not.toBeNull();
-  expect(mainChat().privateId()).toBe(mainChat().currentId());
+  expect(mainChat().filing()).toBe("private");
+});
+
+test("a private thread created while the list can't be read is still filed and hidden", async () => {
+  await visit("/chat/a");
+  newThread({ private: true });
+  await settle();
+  listFails = true;
+  void mainChat().stream.send("secret");
+  await settle();
+  expect(mainChat().summary()).toBeUndefined();
+  expect(mainChat().filing()).toBe("private");
+  setArea(false, { byOperator: true });
+  await settle();
+  expect(mainChat().currentId()).toBeNull();
+  expect(mainChat().stream.messages).toHaveLength(0);
 });
 
 test("opening settings over a private new thread keeps it private", async () => {
@@ -538,6 +584,27 @@ test("New while the first message is still out opens a second thread, which the 
   expect(page.path()).toBe(`/chat/${threads[0]!.id}`);
 });
 
+test("a correction sent with a Stop pressed before the id arrives stays on the one thread", async () => {
+  const page = await visit("/chat/new");
+  const chat = mainChat();
+  const answer = holdAnswers();
+  void chat.stream.send("first");
+  await settle();
+  const onThread = chat.holdSeat();
+  void chat.stream.cancel().then(() => chat.stream.send("correction"));
+  await settle();
+  expect(sent).toHaveLength(1);
+  answer();
+  await settle();
+  expect(onThread()).toBe(true);
+  const id = threads[0]!.id;
+  expect(threads).toHaveLength(3);
+  expect(sent[1]?.conversation_id).toBe(id);
+  expect(page.path()).toBe(`/chat/${id}`);
+  expect(chat.currentId()).toBe(id);
+  expect(chat.stream.conversationId()).toBe(id);
+});
+
 test("a queued edit refused after leaving its thread waits in that thread's draft", async () => {
   await visit("/chat/a");
   const answer = holdAnswers();
@@ -552,26 +619,62 @@ test("a queued edit refused after leaving its thread waits in that thread's draf
   expect(mainChat().stream.undeliveredDraft()).toBeNull();
 });
 
-test("a refused message handed over from Home returns to its own thread, files and all", async () => {
-  const page = await visit("/");
-  const answer = holdAnswers();
+const FILE = {
+  id: "u1",
+  name: "a.txt",
+  status: "ready",
+  kbExcluded: false,
+} as const;
+
+/** Sends "from home" with a file, to be refused. Resolves the key it was sent from. */
+async function refusedFromHome(filedPrivate = false): Promise<string> {
   refuseSend = true;
-  const file = {
-    id: "u1",
-    name: "a.txt",
-    status: "ready",
-    kbExcluded: false,
-  } as const;
   newThread({
+    private: filedPrivate,
     message: {
       text: "from home",
       model: null,
       attachmentIds: ["u1"],
-      attachments: [file],
+      attachments: [FILE],
     },
   });
   await settle();
-  const from = mainChat().draftKey();
+  return mainChat().draftKey();
+}
+
+test("a message from Home refused on its own thread stays there, and Back finds it again", async () => {
+  const page = await visit("/");
+  const from = await refusedFromHome();
+  expect(from).not.toBe("chat:new");
+  expect(loadDraft(from)).toBe("from home");
+  openThread("b");
+  await settle();
+  expect(loadDraft(from)).toBe("");
+  expect(loadDraft("chat:new")).toBe("from home");
+  page.back();
+  await settle();
+  expect(mainChat().draftKey()).toBe(from);
+  expect(loadDraft(from)).toBe("from home");
+  expect(loadDraft("chat:new")).toBe("");
+  expect(takeReturnedFiles(from)).toEqual([FILE]);
+});
+
+test("a message from Home refused and left is in the next new thread, files and all", async () => {
+  const page = await visit("/");
+  await refusedFromHome();
+  page.go("/calendar");
+  await settle();
+  newThread();
+  await settle();
+  expect(mainChat().draftKey()).toBe("chat:new");
+  expect(loadDraft("chat:new")).toBe("from home");
+  expect(takeReturnedFiles("chat:new")).toEqual([FILE]);
+});
+
+test("a message from Home refused after another new thread was opened comes to that one", async () => {
+  await visit("/");
+  const answer = holdAnswers();
+  await refusedFromHome();
   newThread();
   await settle();
   const received: string[] = [];
@@ -581,14 +684,92 @@ test("a refused message handed over from Home returns to its own thread, files a
   });
   answer();
   await settle();
-  expect(received).toEqual([]);
-  expect(loadDraft(mainChat().draftKey())).toBe("");
-  expect(loadDraft(from)).toBe("from home");
+  release();
+  expect(received).toEqual(["from home"]);
+});
+
+test("a refused message left for a new thread with text in it is kept above that text", async () => {
+  const page = await visit("/");
+  saveDraft("chat:new", "half written");
+  const from = await refusedFromHome();
+  openThread("b");
+  await settle();
+  expect(loadDraft("chat:new")).toBe("from home\nhalf written");
   page.back();
   await settle();
-  expect(mainChat().draftKey()).toBe(from);
-  expect(takeReturnedFiles(from)).toEqual([file]);
-  release();
+  expect(loadDraft(from)).toBe("");
+  expect(loadDraft("chat:new")).toBe("from home\nhalf written");
+});
+
+test("Back leaves a refused message where it went once it has been edited there", async () => {
+  const page = await visit("/");
+  const from = await refusedFromHome();
+  openThread("b");
+  await settle();
+  saveDraft("chat:new", "from home, reworded");
+  page.back();
+  await settle();
+  expect(loadDraft(from)).toBe("");
+  expect(loadDraft("chat:new")).toBe("from home, reworded");
+});
+
+test("text typed after a message whose thread was left is kept once that message is accepted", async () => {
+  await visit("/");
+  const answer = holdAnswers();
+  newThread({ message: { text: "from home", model: null } });
+  await settle();
+  saveDraft(mainChat().draftKey(), "and the gutters");
+  openThread("b");
+  await settle();
+  answer();
+  await settle();
+  expect(mainChat().currentId()).toBe("b");
+  expect(loadDraft("chat:new")).toBe("and the gutters");
+});
+
+test("a left thread's text stays out of the one still waiting on the shared draft", async () => {
+  const page = await visit("/chat/a");
+  newThread();
+  await settle();
+  const answer = holdAnswers();
+  void mainChat().stream.send("first");
+  await settle();
+  newThread();
+  await settle();
+  saveDraft(mainChat().draftKey(), "for the second");
+  page.back();
+  await settle();
+  expect(mainChat().draftKey()).toBe("chat:new");
+  expect(loadDraft("chat:new")).toBe("");
+  answer();
+  await settle();
+  expect(loadDraft("chat:new")).toBe("for the second");
+});
+
+test("a refused private message that is left stays off disk and out of ordinary threads", async () => {
+  await visit("/");
+  await refusedFromHome(true);
+  openThread("b");
+  await settle();
+  expect(loadDraft("chat:new:private")).toBe("from home");
+  expect(loadDraft("chat:new")).toBe("");
+  expect(onDisk()).not.toContain("from home");
+  saveDraft("chat:new:private", "");
+});
+
+test("text typed after a message from Home follows its thread, even accepted from another page", async () => {
+  const page = await visit("/");
+  const answer = holdAnswers();
+  newThread({ message: { text: "from home", model: null } });
+  await settle();
+  saveDraft(mainChat().draftKey(), "and the gutters");
+  page.go("/calendar");
+  await settle();
+  expect(loadDraft("chat:new")).toBe("");
+  answer();
+  await settle();
+  expect(loadDraft(`chat:${mainChat().currentId()}`)).toBe("and the gutters");
+  expect(loadDraft("chat:new")).toBe("");
 });
 
 test("an unknown id is missing, and picking a real thread recovers", async () => {
@@ -828,6 +1009,199 @@ test("an unlisted thread is filed by its own read", async () => {
   await settle();
   expect(mainChat().currentId()).toBeNull();
   expect(threadTitle()).toBe("Private thread");
+});
+
+/** The relock timer shutting the area with no backend to ask. */
+function lockUnreachable(): void {
+  detailFails = true;
+  listFails = true;
+  markLocked();
+}
+
+test("a private thread no list names is cleared when the area locks with the backend gone", async () => {
+  threads = [
+    { id: "q", title: "Hidden diary", private: true, unlisted: true },
+    ...threads,
+  ];
+  const page = await visit("/chat/q");
+  expect(mainChat().stream.messages).toHaveLength(1);
+  lockUnreachable();
+  await settle();
+  expect(page.path()).toBe("/chat/q");
+  expect(mainChat().currentId()).toBeNull();
+  expect(mainChat().stream.messages).toHaveLength(0);
+  expect(threadTitle()).toBe("Private thread");
+  expect(pinRequest()?.mode).toBe("unlock");
+});
+
+test("a thread moved to Private after it was read is still cleared by the lock", async () => {
+  await visit("/chat/a");
+  threads = threads.map((t) => (t.id === "a" ? { ...t, private: true } : t));
+  refreshSessions();
+  await settle();
+  lockUnreachable();
+  await settle();
+  expect(mainChat().currentId()).toBeNull();
+  expect(mainChat().stream.messages).toHaveLength(0);
+  expect(threadTitle()).toBe("Private thread");
+});
+
+test("a thread nothing has filed when the area locks is hidden, and shown once it is known", async () => {
+  threads = [{ id: "v", title: "Vague", unlisted: true }, ...threads];
+  detailFails = true;
+  await visit("/chat/v");
+  expect(mainChat().filing()).toBe("unknown");
+  lockUnreachable();
+  await settle();
+  expect(mainChat().currentId()).toBeNull();
+  expect(threadTitle()).toBe("Private thread");
+  expect(pinRequest()?.mode).toBe("unlock");
+
+  // The backend is back, and the list says the thread was ordinary all along.
+  detailFails = false;
+  listFails = false;
+  threads = threads.map((t) => ({ ...t, unlisted: false }));
+  refreshSessions();
+  await settle();
+  expect(mainChat().currentId()).toBe("v");
+  expect(threadTitle()).toBe("Vague");
+});
+
+test("a thread hidden only by the lock's timing opens when it is picked again", async () => {
+  threads = [{ id: "w", title: "Wander", unlisted: true }, ...threads];
+  detailFails = true;
+  await visit("/chat/w");
+  lockUnreachable();
+  await settle();
+  settlePin(false);
+  expect(mainChat().isShut("w")).toBe(true);
+  detailFails = false;
+  openThread("a");
+  await settle();
+  openThread("w");
+  await settle();
+  expect(mainChat().currentId()).toBe("w");
+  expect(threadTitle()).toBe("Wander");
+});
+
+test("a thread the list still calls ordinary is hidden for good once the backend refuses it", async () => {
+  await visit("/calendar");
+  threads = threads.map((t) => (t.id === "a" ? { ...t, private: true } : t));
+  listFails = true;
+  unlocked = false;
+  markLocked();
+  openThread("a");
+  await settle();
+  settlePin(false);
+  await settle();
+  expect(mainChat().isShut("a")).toBe(true);
+  expect(mainChat().currentId()).toBeNull();
+  expect(threadTitle()).toBe("Private thread");
+  expect(pinRequest()).toBeNull();
+  expect(detailReads).toEqual(["a"]);
+});
+
+const focusWindow = (): void => {
+  for (const { type, heard } of listeners) if (type === "focus") heard();
+};
+
+/** Another window moves thread `a` to Private, which this one's list hasn't heard. */
+function moveUnheard(): void {
+  listFails = true;
+  threads = threads.map((t) => (t.id === "a" ? { ...t, private: true } : t));
+}
+
+test("a thread another window moved to Private is hidden once the area locks", async () => {
+  await visit("/chat/a");
+  rememberScroll("s1:s1::diary/may.md", 10, true);
+  moveUnheard();
+  expect(mainChat().filing()).toBe("ordinary");
+  setArea(false, { byOperator: true });
+  await settle();
+  expect(mainChat().currentId()).toBeNull();
+  expect(mainChat().stream.messages).toHaveLength(0);
+  expect(threadTitle()).toBe("Private thread");
+  expect(pinRequest()).toBeNull();
+  expect(onDisk()).not.toContain("diary");
+});
+
+test("a thread moved to Private while the area is locked is hidden when the window is back", async () => {
+  await visit("/chat/a");
+  setArea(false, { byOperator: true });
+  await settle();
+  expect(mainChat().currentId()).toBe("a");
+  moveUnheard();
+  focusWindow();
+  await settle();
+  expect(mainChat().currentId()).toBeNull();
+  expect(threadTitle()).toBe("Private thread");
+});
+
+test("the lock and a focus only ask about an ordinary thread, and leave its run alone", async () => {
+  await visit("/chat/a");
+  rememberScroll("a:transcript", 10, true);
+  const chat = mainChat();
+  void chat.stream.send("go");
+  await settle();
+  const messages = chat.stream.messages.map((m) => m.id);
+  const onThread = chat.holdSeat();
+  const scrolls = onDisk();
+  detailReads = [];
+  filingChecks = [];
+  focusWindow();
+  await settle();
+  expect(filingChecks).toEqual([]);
+  setArea(false, { byOperator: true });
+  await settle();
+  expect(filingChecks).toEqual(["a"]);
+  focusWindow();
+  await settle();
+  expect(filingChecks).toEqual(["a", "a"]);
+  expect(detailReads).toEqual([]);
+  expect(onThread()).toBe(true);
+  expect(chat.history()).toBe("ready");
+  expect(chat.stream.sending()).toBe(true);
+  expect(chat.stream.messages.map((m) => m.id)).toEqual(messages);
+  expect(onDisk()).toBe(scrolls);
+  expect(threadTitle()).toBe("Alpha");
+});
+
+test("a history read before a thread was moved to Private doesn't file it again", async () => {
+  const page = await visit("/chat/a");
+  threads = threads.map((t) => (t.id === "a" ? { ...t, private: true } : t));
+  refreshSessions();
+  await settle();
+  // A failed read leaves the last one held.
+  detailFails = true;
+  openThread("b");
+  await settle();
+  page.back();
+  await settle();
+  expect(mainChat().currentId()).toBe("a");
+  expect(mainChat().filing()).toBe("private");
+});
+
+test("a lock leaves an ordinary thread open", async () => {
+  await visit("/chat/a");
+  lockUnreachable();
+  await settle();
+  expect(mainChat().currentId()).toBe("a");
+  expect(threadTitle()).toBe("Alpha");
+  expect(pinRequest()).toBeNull();
+});
+
+test("the shared list drops private rows with the lock, and has them back after it", async () => {
+  threads = [{ id: "p", title: "Diary", private: true }, ...threads];
+  refreshSessions();
+  await visit("/");
+  const ids = () => useChatSessions()()?.map((s) => s.id);
+  expect(ids()).toEqual(["p", "a", "b"]);
+  lockUnreachable();
+  await settle();
+  expect(ids()).toEqual(["a", "b"]);
+  setArea(true);
+  await settle();
+  expect(ids()).toEqual(["p", "a", "b"]);
 });
 
 test("a plugin window a private thread's run opens is marked untold, an ordinary one isn't", async () => {

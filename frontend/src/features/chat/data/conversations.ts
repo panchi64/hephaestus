@@ -10,7 +10,11 @@
  */
 
 import { createMemo, createSignal, type Accessor } from "solid-js";
-import { ensureUnlocked, withPrivateAccess } from "~/features/private";
+import {
+  ensureUnlocked,
+  isPrivateLocked,
+  withPrivateAccess,
+} from "~/features/private";
 import { api } from "~/lib/api";
 import { createSettled, type Settled } from "~/lib/settled";
 import type { TaskItem } from "~/lib/stream";
@@ -173,6 +177,20 @@ export async function fetchGrants(
  */
 export async function fetchTasks(conversationId: string): Promise<TaskItem[]> {
   return api.get<TaskItem[]>(`/conversations/${conversationId}/tasks`);
+}
+
+/** Whether the backend refuses a thread because the Private area is locked, without asking
+ *  for the PIN. False when there is no answer. It reads the task list, which is small and
+ *  refused like everything else a private thread has. */
+export async function isRefusedByLock(
+  conversationId: string,
+): Promise<boolean> {
+  try {
+    await fetchTasks(conversationId);
+    return false;
+  } catch (err) {
+    return isPrivateLocked(err);
+  }
 }
 
 /** The written plan a thread is working to, or null where it has none.

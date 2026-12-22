@@ -10,6 +10,7 @@ import { api } from "~/lib/api";
 import { createSettled, type Settled } from "~/lib/settled";
 import { readLS, writeLS } from "~/lib/storage";
 import type { ChatSummary } from "../model";
+import { areaShut } from "../privateArea";
 import { toSummary } from "./summaries";
 import type { ConversationSummaryDTO } from "./wire";
 
@@ -45,23 +46,42 @@ export function orderSessions(list: ChatSummary[]): ChatSummary[] {
 }
 
 const [sessionsRevision, setSessionsRevision] = createSignal(0);
-let sessionsRead: Settled<ChatSummary[]> | undefined;
+interface SessionsRead extends Settled<ChatSummary[]> {
+  /** `value` before the lock is applied to it. */
+  unfiltered: Accessor<ChatSummary[] | undefined>;
+}
+
+let sessionsRead: SessionsRead | undefined;
 
 async function fetchSessions(): Promise<ChatSummary[]> {
   const rows = await api.get<ConversationSummaryDTO[]>("/conversations");
   return rows.map(toSummary);
 }
 
-function readSessions(): Settled<ChatSummary[]> {
-  return (sessionsRead ??= createAppRoot(() =>
-    createSettled(
+function readSessions(): SessionsRead {
+  return (sessionsRead ??= createAppRoot(() => {
+    const read = createSettled(
       createMemo(async () => {
         sessionsRevision();
         return fetchSessions();
       }),
-    ),
-  ));
+    );
+    // The backend leaves private threads out while the area is shut, but the list held here
+    // can be older than the lock, and stays if the backend can't be reached.
+    const value = createMemo(() => {
+      const list = read.value();
+      return areaShut() && list?.some((s) => s.private)
+        ? list.filter((s) => !s.private)
+        : list;
+    });
+    return { ...read, value, unfiltered: read.value };
+  }));
 }
+
+/** The list with its private rows even while the area is shut. For filing threads only;
+ *  nothing read here may reach the screen. */
+export const useUnfilteredSessions = (): Accessor<ChatSummary[] | undefined> =>
+  readSessions().unfiltered;
 
 /** The app-wide thread list, newest first, shared by the chat room and the nav rail.
  *

@@ -724,6 +724,7 @@ function ChatRoom(): JSX.Element {
                     <ComposerHeaderStatus
                       title={() => currentSummary()?.title ?? null}
                       streaming={stream.sending}
+                      stopping={stream.stopping}
                       compacting={stream.compacting}
                       detached={stream.detached}
                       runClock={stream.runClock}

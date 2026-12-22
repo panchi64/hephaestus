@@ -23,10 +23,14 @@ export const BARE_VISIT: NewThreadVisit = {
 
 let made = 0;
 
-/** New threads share one draft, so text left unsent is there the next time. Private ones
- *  share another. A thread keeps its own while an earlier one still waits for its answer
- *  (`waiting`), or when it opens with a message of its own (`ownDraft`): a refused message
- *  returns to the key it left from, and must not meet a different thread there. */
+/** The draft new threads share, so text left unsent is there the next time. */
+export const sharedDraft = (filedPrivate: boolean): string =>
+  filedPrivate ? NEW_PRIVATE_DRAFT : NEW_DRAFT;
+
+/** A thread takes the shared draft, or keeps its own while an earlier one still waits for
+ *  its answer (`waiting`), or when it opens with a message of its own (`ownDraft`): a
+ *  refused message returns to the key it left from, and must not meet a different thread
+ *  there. What its own holds when it is left moves on (`returnedDrafts.ts`). */
 export function makeVisit(options: {
   projectId?: string;
   private?: boolean;
@@ -35,7 +39,7 @@ export function makeVisit(options: {
 }): NewThreadVisit {
   // Not `randomUUID`, which plain-http origins lack.
   const visit = `${Date.now().toString(36)}-${++made}`;
-  const shared = options.private ? NEW_PRIVATE_DRAFT : NEW_DRAFT;
+  const shared = sharedDraft(options.private ?? false);
   const taken =
     options.ownDraft || options.waiting?.some((w) => w.draft === shared);
   return {

@@ -1,9 +1,11 @@
 /**
  * Where a refused message goes: back to the draft of the thread it was sent from, which may
- * not be the one on screen any more.
+ * not be the one on screen any more. A new thread that has been left can be reached by Back
+ * alone, so what its own draft holds goes on to the one new threads share.
  */
 
 import { loadDraft, saveDraft, type ComposerAttachment } from "~/ui";
+import { sharedDraft, type NewThreadVisit } from "./newThreadVisit";
 
 export interface OpenComposer {
   /** The draft key on screen, or null while the composer is not. */
@@ -15,12 +17,23 @@ let open: OpenComposer | null = null;
 /** Drafts persist text only, so returned files wait here, for this page's life. */
 const files = new Map<string, ComposerAttachment[]>();
 
+/** The shared key for each new thread's own key, once that thread has been left. */
+const left = new Map<string, string>();
+/** What a left thread's own key last gave to the shared draft. */
+const given = new Map<string, { text: string; files: ComposerAttachment[] }>();
+let waiting: () => readonly { draft: string }[] = () => [];
+
 /** Called by the room while it is mounted; returns the release. */
 export function provideComposer(composer: OpenComposer): () => void {
   open = composer;
   return () => {
     if (open === composer) open = null;
   };
+}
+
+/** Called once by the controller, with the new threads whose first message is still out. */
+export function provideWaiting(visits: typeof waiting): void {
+  waiting = visits;
 }
 
 export function returnDraft(
@@ -32,11 +45,47 @@ export function returnDraft(
   const written = loadDraft(key);
   saveDraft(key, written ? `${text}\n${written}` : text);
   if (returned.length) files.set(key, [...(files.get(key) ?? []), ...returned]);
+  if (left.has(key)) gatherLeft();
 }
 
 /** The files waiting for a thread's composer, which has them from here on. */
 export function takeReturnedFiles(key: string): ComposerAttachment[] {
-  const waiting = files.get(key) ?? [];
+  const held = files.get(key) ?? [];
   files.delete(key);
-  return waiting;
+  return held;
+}
+
+/** Move what left threads hold to the shared draft. One that waits for its answer keeps its
+ *  text, which goes with it if the message is accepted, and so does the shared draft. */
+export function gatherLeft(): void {
+  for (const [key, shared] of left) {
+    if (waiting().some((w) => w.draft === key || w.draft === shared)) continue;
+    const text = loadDraft(key);
+    const returned = takeReturnedFiles(key);
+    if (!text.trim() && !returned.length) continue;
+    saveDraft(key, "");
+    given.set(key, { text, files: returned });
+    returnDraft(shared, text, returned);
+  }
+}
+
+/** The operator has left this new thread. */
+export function leaveVisit(visit: NewThreadVisit): void {
+  const shared = sharedDraft(visit.private);
+  if (visit.draft === shared) return;
+  left.set(visit.draft, shared);
+  gatherLeft();
+}
+
+/** The operator is on this new thread, perhaps again. Text it gave up that nobody has
+ *  touched since is still there. */
+export function enterVisit(visit: NewThreadVisit): void {
+  left.delete(visit.draft);
+  const gave = given.get(visit.draft);
+  given.delete(visit.draft);
+  const shared = sharedDraft(visit.private);
+  if (!gave || loadDraft(shared) !== gave.text) return;
+  saveDraft(shared, "");
+  takeReturnedFiles(shared);
+  returnDraft(visit.draft, gave.text, gave.files);
 }

@@ -11,7 +11,6 @@ import {
 import { useLocation, useNavigate } from "@solidjs/router";
 import {
   lockedByOperator,
-  privateStatus,
   privateUnlocked,
   requestPin,
   setStagedPrivate,
@@ -32,7 +31,7 @@ import {
   visitOf,
   type NewThreadVisit,
 } from "./newThreadVisit";
-import { returnDraft } from "./returnedDrafts";
+import { enterVisit, leaveVisit, returnDraft } from "./returnedDrafts";
 import {
   provideThreadNavigator,
   type ThreadNavigator,
@@ -73,9 +72,7 @@ function createSituation(entry: Entry): () => ThreadSituation {
     // Another new thread shares the URL, but not the visit the adopted one was sent from.
     adopted:
       visitAt(entry)?.visit === chat.visit().visit ? chat.adopted() : null,
-    privateId: chat.privateId(),
-    // Unknown until the first status read, and unknown is not shut.
-    privateLocked: privateStatus() !== undefined && !privateUnlocked(),
+    isShut: chat.isShut,
     stagedShut: (visitAt(entry)?.private ?? false) && !privateUnlocked(),
     seat: chat.currentId(),
     history: chat.history(),
@@ -141,6 +138,15 @@ export function followThreadRoute(navigator: ThreadNavigator): void {
     },
   );
 
+  createEffect(visit, (now, before) => {
+    if (now?.draft === before?.draft) return;
+    // After the flush, once the composer on screen is on the draft it now shows.
+    onFlush(() => {
+      if (before) leaveVisit(before);
+      if (now) enterVisit(now);
+    });
+  });
+
   const seat = createMemo(() => seatFor(view(), situation()));
   createEffect(
     () => ({ id: seat(), at: visit() }),
@@ -202,14 +208,23 @@ export function followThreadRoute(navigator: ThreadNavigator): void {
   createEffect(
     () => ({
       unlocked: privateUnlocked(),
-      shut: view().kind === "locked",
       byOperator: lockedByOperator(),
     }),
-    ({ unlocked, shut, byOperator }, prev) => {
-      if (prev?.unlocked && !unlocked && shut && !byOperator)
-        onFlush(() => void requestPin("unlock"));
+    ({ unlocked, byOperator }, prev) => {
+      if (!prev?.unlocked || unlocked) return;
+      // After the flush, since the lock takes a pass more to reach an unfiled thread.
+      onFlush(() => {
+        void chat.checkFiling();
+        if (view().kind === "locked" && !byOperator) void requestPin("unlock");
+      });
     },
   );
+  // A window in the background can have missed both the lock and the move.
+  onSettled(() => {
+    const onFocus = () => void chat.checkFiling();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  });
 
   createEffect(
     () => {

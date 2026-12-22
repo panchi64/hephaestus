@@ -43,10 +43,8 @@ export interface ThreadSituation {
   sessionsFailed: boolean;
   /** The thread a first turn has just created, while the URL still says `/chat/new`. */
   adopted: string | null;
-  /** The thread known to be filed in the Private area. */
-  privateId: string | null;
-  /** The Private area is known to be shut. */
-  privateLocked: boolean;
+  /** Whether the Private area's lock hides a thread. */
+  isShut: (id: string) => boolean;
   /** The new thread `/chat/new` stands for is staged as private, and the area isn't known
    *  to be open. Unknown counts as shut here, since its text would be shown at once. */
   stagedShut: boolean;
@@ -67,8 +65,7 @@ export type ThreadView =
 
 function threadView(id: string, s: ThreadSituation): ThreadView {
   const read = s.seat === id ? s.history : "loading";
-  if (read === "locked" || (s.privateLocked && s.privateId === id))
-    return { kind: "locked", id };
+  if (read === "locked" || s.isShut(id)) return { kind: "locked", id };
   return { kind: read === "missing" ? "missing" : "thread", id };
 }
 
@@ -97,7 +94,7 @@ export const sameView = (a: ThreadView, b: ThreadView): boolean =>
  *  the operator is on another page. A shut private thread is always put down. */
 export function seatFor(
   view: ThreadView,
-  s: Pick<ThreadSituation, "seat" | "privateId" | "privateLocked">,
+  s: Pick<ThreadSituation, "seat" | "isShut">,
 ): string | null | undefined {
   switch (view.kind) {
     case "new":
@@ -107,9 +104,7 @@ export function seatFor(
     case "missing":
       return view.id;
     default:
-      return s.privateLocked && s.seat !== null && s.seat === s.privateId
-        ? null
-        : undefined;
+      return s.seat !== null && s.isShut(s.seat) ? null : undefined;
   }
 }
 

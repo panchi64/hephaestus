@@ -285,6 +285,39 @@ test("a message sent from Home opens its own thread, and a reload doesn't resend
 const typed = (): Promise<string> =>
   js("document.querySelector('main textarea').value");
 
+test("Home's composer is empty after its message is sent", async () => {
+  await visit("/");
+  await until("the composer", "!!document.querySelector('main textarea')");
+  await send("Only once");
+  await at("/chat/made");
+  await js("history.back()");
+  await at("/");
+  await until("the composer", "!!document.querySelector('main textarea')");
+  await Bun.sleep(200);
+  expect(await typed()).toBe("");
+  expect(sent).toHaveLength(1);
+}, 120_000);
+
+test("a message from Home that is refused is in the next new thread", async () => {
+  refusing = true;
+  await visit("/");
+  await until("the composer", "!!document.querySelector('main textarea')");
+  await send("Mend the roof");
+  const refilled = (): Promise<void> =>
+    until(
+      "the message back in the composer",
+      `document.querySelector("main textarea")?.value === "Mend the roof"`,
+    );
+  await at("/chat/new");
+  await refilled();
+  await js("document.querySelector('[data-row-id=\"b\"]').click()");
+  await shows("Words of b");
+  expect(await typed()).toBe("");
+  await press("o", NEW_THREAD);
+  await at("/chat/new");
+  await refilled();
+}, 120_000);
+
 test("a message refused after leaving its thread waits there, file and all", async () => {
   await visit("/chat/a");
   await shows("Words of a");

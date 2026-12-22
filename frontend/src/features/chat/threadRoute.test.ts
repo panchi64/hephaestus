@@ -18,13 +18,14 @@ const at = (
   sessions: [{ id: "newest" }, { id: "older" }],
   sessionsFailed: false,
   adopted: null,
-  privateId: null,
-  privateLocked: false,
+  isShut: () => false,
   stagedShut: false,
   seat: null,
   history: "idle",
   ...rest,
 });
+
+const hidesP = { isShut: (id: string) => id === "p" };
 
 const views = (pathname: string, rest?: Partial<ThreadSituation>): ThreadView =>
   resolveThread(at(pathname, rest));
@@ -88,7 +89,7 @@ describe("/chat/new", () => {
   });
 
   test("is locked when it is staged as private and the area is shut", () => {
-    const s = at("/chat/new", { stagedShut: true, privateLocked: true });
+    const s = at("/chat/new", { stagedShut: true });
     const view = resolveThread(s);
     expect(view).toEqual({ kind: "locked", id: null });
     expect(seatFor(view, s)).toBeNull();
@@ -96,12 +97,7 @@ describe("/chat/new", () => {
   });
 
   test("still gives its URL to a private thread created as the area shut", () => {
-    const s = at("/chat/new", {
-      stagedShut: true,
-      privateLocked: true,
-      adopted: "p",
-      privateId: "p",
-    });
+    const s = at("/chat/new", { stagedShut: true, adopted: "p", ...hidesP });
     const view = resolveThread(s);
     expect(view).toEqual({ kind: "locked", id: "p" });
     expect(redirectFor(s.place, view)).toBe("/chat/p");
@@ -130,12 +126,10 @@ describe("a thread's own URL", () => {
   });
 
   test("is locked while its area is shut, and the room lets go of it", () => {
-    const s = at("/chat/p", { privateId: "p", privateLocked: true, seat: "p" });
+    const s = at("/chat/p", { seat: "p", ...hidesP });
     expect(resolveThread(s)).toEqual({ kind: "locked", id: "p" });
     expect(seatFor(resolveThread(s), s)).toBeNull();
-    expect(views("/chat/p", { privateId: "p" }).kind).toBe("thread");
-    expect(views("/chat/c1", { privateId: "p", privateLocked: true }).kind) //
-      .toBe("thread");
+    expect(views("/chat/c1", hidesP).kind).toBe("thread");
   });
 });
 
@@ -146,11 +140,7 @@ describe("another page", () => {
   });
 
   test("still puts down a private thread when its area shuts", () => {
-    const s = at("/calendar", {
-      seat: "p",
-      privateId: "p",
-      privateLocked: true,
-    });
+    const s = at("/calendar", { seat: "p", ...hidesP });
     expect(seatFor(resolveThread(s), s)).toBeNull();
   });
 });
