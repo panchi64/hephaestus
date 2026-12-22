@@ -62,24 +62,26 @@ export function MemoryFormDialog(props: {
       title={props.memory ? "Edit memory" : "Add memory"}
     >
       <Stack gap={3}>
-        <Input
-          label="Description"
-          value={description()}
-          onInput={(e) => setDescription(e.currentTarget.value)}
-          placeholder="One line saying what this is, e.g. How to address me"
-        />
-        <Textarea
-          label="Content"
-          value={content()}
-          onInput={(e) => setContent(e.currentTarget.value)}
-          placeholder="A fact, preference, or piece of context to remember…"
-          rows={5}
-        />
-        <Checkbox
-          label="Pinned: Talos always sees this"
-          checked={pinned()}
-          onChange={setPinned}
-        />
+        <fieldset class="contents" disabled={saving()}>
+          <Input
+            label="Description"
+            value={description()}
+            onInput={(e) => setDescription(e.currentTarget.value)}
+            placeholder="One line saying what this is, e.g. How to address me"
+          />
+          <Textarea
+            label="Content"
+            value={content()}
+            onInput={(e) => setContent(e.currentTarget.value)}
+            placeholder="A fact, preference, or piece of context to remember…"
+            rows={5}
+          />
+          <Checkbox
+            label="Pinned: Talos always sees this"
+            checked={pinned()}
+            onChange={setPinned}
+          />
+        </fieldset>
         <div class="flex justify-end gap-2">
           <Button
             variant="ghost"

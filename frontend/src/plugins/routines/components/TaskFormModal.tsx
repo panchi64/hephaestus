@@ -63,6 +63,8 @@ export function TaskFormModal(props: {
     });
   };
   const [opened, setOpened] = createSignal("");
+  // A save that answers after the form was reopened leaves the new one alone.
+  let opening = 0;
   const scopes = useApprovalScopes();
   const agents = useAgentsSettled();
   const agentChoices = createMemo(() =>
@@ -78,6 +80,7 @@ export function TaskFormModal(props: {
     () => ({ open: props.open, task: props.task, template: props.template }),
     ({ open, task, template }) => {
       if (!open) return;
+      opening += 1;
       const next = task
         ? formFromTask(task)
         : template
@@ -107,13 +110,14 @@ export function TaskFormModal(props: {
     if (errors.titleError || errors.scheduleError) return;
     const editing = props.task;
     const input = toTaskInput(form);
+    const sentFrom = opening;
     patch({ saving: true });
     try {
       const saved = editing
         ? await updateTask(editing.id, input)
         : await createTask(input);
       toast.success(`"${saved.title}" ${editing ? "saved" : "created"}.`);
-      props.onClose();
+      if (opening === sentFrom) props.onClose();
     } catch (err) {
       toast.error(
         taskErrorMessage(
@@ -122,7 +126,7 @@ export function TaskFormModal(props: {
         ),
       );
     } finally {
-      patch({ saving: false });
+      if (opening === sentFrom) patch({ saving: false });
     }
   }
 
@@ -155,117 +159,119 @@ export function TaskFormModal(props: {
         </Row>
       }
     >
-      <Stack gap={4}>
-        <Select
-          label="Kind"
-          value={form.kind}
-          onChange={(v) => patch({ kind: v as TaskKind })}
-          disabled={isEditing()}
-          hint={
-            isEditing()
-              ? "Set when the routine is created; it can't change."
-              : undefined
-          }
-          options={[
-            { value: "agent", label: "Agent routine" },
-            { value: "reminder", label: "Reminder" },
-          ]}
-        />
-        <Stack gap={1}>
-          <Input
-            label="Title *"
-            value={form.title}
-            invalid={form.titleError !== ""}
-            onInput={(e) => {
-              patch({ title: e.currentTarget.value });
-              if (e.currentTarget.value.trim()) patch({ titleError: "" });
-            }}
-            placeholder="Morning digest"
-          />
-          <Show when={form.titleError}>
-            <Text variant="caption" tone="alert">
-              {form.titleError}
-            </Text>
-          </Show>
-        </Stack>
-        <Textarea
-          label={isAgent() ? "Prompt" : "Reminder text"}
-          rows={4}
-          value={form.prompt}
-          onInput={(e) => patch({ prompt: e.currentTarget.value })}
-          hint={
-            isAgent()
-              ? "Each run gets its own thread, told how the previous run ended."
-              : "Sent as the notification text, exactly as written."
-          }
-        />
-
-        <Show when={isAgent()}>
+      <fieldset class="contents" disabled={form.saving}>
+        <Stack gap={4}>
           <Select
-            label="Agent"
-            value={form.agent}
-            onChange={(v) => patch({ agent: v })}
-            options={agentChoices()}
-            hint={agents.failed() ? "Couldn't load your agents." : undefined}
-          />
-        </Show>
-
-        <ScheduleFields form={form} patch={patch} />
-
-        <Show when={isAgent()}>
-          <Select
-            label="Output channel"
-            value={form.output}
-            onChange={(v) => patch({ output: v as OutputChannel })}
+            label="Kind"
+            value={form.kind}
+            onChange={(v) => patch({ kind: v as TaskKind })}
+            disabled={isEditing()}
+            hint={
+              isEditing()
+                ? "Set when the routine is created; it can't change."
+                : undefined
+            }
             options={[
-              { value: "chat", label: "Thread" },
-              { value: "notification", label: "Notification with a summary" },
+              { value: "agent", label: "Agent routine" },
+              { value: "reminder", label: "Reminder" },
             ]}
           />
-
-          <Stack gap={2}>
-            <Text variant="label" tone="dim">
-              Pre-authorized
-            </Text>
-            <Text variant="caption" tone="dim">
-              The tools you tick run without asking. Anything else still waits
-              for your approval.
-            </Text>
-            <Resource
-              data={scopes}
-              onRetry={refreshApprovalScopes}
-              errorMessage="Couldn't load the tools"
-              isEmpty={(list) => list.length === 0}
-              empty={
-                <Text variant="caption" tone="dim">
-                  No tool asks for approval.
-                </Text>
-              }
-            >
-              {(list) => (
-                <Stack gap={2}>
-                  <For each={list()}>
-                    {(scope) => (
-                      <Stack gap={0}>
-                        <Checkbox
-                          label={scope.name}
-                          checked={form.scopes.has(scope.name)}
-                          onChange={(checked) =>
-                            toggleScope(scope.name, checked)
-                          }
-                        />
-                        <Text variant="caption" tone="dim" class="pl-6">
-                          {scope.description}
-                        </Text>
-                      </Stack>
-                    )}
-                  </For>
-                </Stack>
-              )}
-            </Resource>
+          <Stack gap={1}>
+            <Input
+              label="Title *"
+              value={form.title}
+              invalid={form.titleError !== ""}
+              onInput={(e) => {
+                patch({ title: e.currentTarget.value });
+                if (e.currentTarget.value.trim()) patch({ titleError: "" });
+              }}
+              placeholder="Morning digest"
+            />
+            <Show when={form.titleError}>
+              <Text variant="caption" tone="alert">
+                {form.titleError}
+              </Text>
+            </Show>
           </Stack>
-        </Show>
-      </Stack>
+          <Textarea
+            label={isAgent() ? "Prompt" : "Reminder text"}
+            rows={4}
+            value={form.prompt}
+            onInput={(e) => patch({ prompt: e.currentTarget.value })}
+            hint={
+              isAgent()
+                ? "Each run gets its own thread, told how the previous run ended."
+                : "Sent as the notification text, exactly as written."
+            }
+          />
+
+          <Show when={isAgent()}>
+            <Select
+              label="Agent"
+              value={form.agent}
+              onChange={(v) => patch({ agent: v })}
+              options={agentChoices()}
+              hint={agents.failed() ? "Couldn't load your agents." : undefined}
+            />
+          </Show>
+
+          <ScheduleFields form={form} patch={patch} />
+
+          <Show when={isAgent()}>
+            <Select
+              label="Output channel"
+              value={form.output}
+              onChange={(v) => patch({ output: v as OutputChannel })}
+              options={[
+                { value: "chat", label: "Thread" },
+                { value: "notification", label: "Notification with a summary" },
+              ]}
+            />
+
+            <Stack gap={2}>
+              <Text variant="label" tone="dim">
+                Pre-authorized
+              </Text>
+              <Text variant="caption" tone="dim">
+                The tools you tick run without asking. Anything else still waits
+                for your approval.
+              </Text>
+              <Resource
+                data={scopes}
+                onRetry={refreshApprovalScopes}
+                errorMessage="Couldn't load the tools"
+                isEmpty={(list) => list.length === 0}
+                empty={
+                  <Text variant="caption" tone="dim">
+                    No tool asks for approval.
+                  </Text>
+                }
+              >
+                {(list) => (
+                  <Stack gap={2}>
+                    <For each={list()}>
+                      {(scope) => (
+                        <Stack gap={0}>
+                          <Checkbox
+                            label={scope.name}
+                            checked={form.scopes.has(scope.name)}
+                            onChange={(checked) =>
+                              toggleScope(scope.name, checked)
+                            }
+                          />
+                          <Text variant="caption" tone="dim" class="pl-6">
+                            {scope.description}
+                          </Text>
+                        </Stack>
+                      )}
+                    </For>
+                  </Stack>
+                )}
+              </Resource>
+            </Stack>
+          </Show>
+        </Stack>
+      </fieldset>
     </Modal>
   );
 }

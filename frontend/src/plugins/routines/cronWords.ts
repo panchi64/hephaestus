@@ -14,8 +14,8 @@ const WEEKDAYS = [
 const LONGEST_DAY_IN = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 const PART = /^(\*|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/;
 
-/** The values a field selects, ascending. `null` for names, `?`, `L`, `#`, wrapped ranges
- *  and a step on a single number. */
+/** The values a field selects, ascending. `null` for names, `?`, `L`, `#`, wrapped ranges,
+ *  a step on a single number, and `n-n`, which croniter reads as the whole field. */
 function parseField(
   field: string,
   min: number,
@@ -28,6 +28,7 @@ function parseField(
     if (!match) return null;
     const [, base, from, to, stepText] = match;
     if (stepText !== undefined && base !== "*" && to === undefined) return null;
+    if (to !== undefined && Number(from) === Number(to)) return null;
     const start = base === "*" ? min : Number(from);
     const end = base === "*" ? starMax : Number(to ?? from);
     const step = Number(stepText ?? 1);

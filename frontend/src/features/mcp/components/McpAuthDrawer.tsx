@@ -92,43 +92,45 @@ export function McpAuthDrawer(props: {
           <span class="text-bright">{props.server.name}</span>
         </Text>
 
-        <Select
-          label="Auth method"
-          value={method()}
-          onChange={(v) => setMethod(v as McpAuthCredentials["method"])}
-          options={[
-            { value: "api_key", label: "API key" },
-            { value: "bearer", label: "Bearer token" },
-            { value: "basic", label: "Basic (username and password)" },
-          ]}
-        />
+        <fieldset class="contents" disabled={saving()}>
+          <Select
+            label="Auth method"
+            value={method()}
+            onChange={(v) => setMethod(v as McpAuthCredentials["method"])}
+            options={[
+              { value: "api_key", label: "API key" },
+              { value: "bearer", label: "Bearer token" },
+              { value: "basic", label: "Basic (username and password)" },
+            ]}
+          />
 
-        <Show
-          when={basic()}
-          fallback={
+          <Show
+            when={basic()}
+            fallback={
+              <Input
+                label={method() === "api_key" ? "API key" : "Token"}
+                type="password"
+                value={token()}
+                onInput={(e) => setToken(e.currentTarget.value)}
+                placeholder="Paste your key here"
+              />
+            }
+          >
             <Input
-              label={method() === "api_key" ? "API key" : "Token"}
-              type="password"
-              value={token()}
-              onInput={(e) => setToken(e.currentTarget.value)}
-              placeholder="Paste your key here"
+              label="Username"
+              value={username()}
+              onInput={(e) => setUsername(e.currentTarget.value)}
+              placeholder="e.g. admin"
             />
-          }
-        >
-          <Input
-            label="Username"
-            value={username()}
-            onInput={(e) => setUsername(e.currentTarget.value)}
-            placeholder="e.g. admin"
-          />
-          <Input
-            label="Password"
-            type="password"
-            value={password()}
-            onInput={(e) => setPassword(e.currentTarget.value)}
-            placeholder="••••••••"
-          />
-        </Show>
+            <Input
+              label="Password"
+              type="password"
+              value={password()}
+              onInput={(e) => setPassword(e.currentTarget.value)}
+              placeholder="••••••••"
+            />
+          </Show>
+        </fieldset>
 
         <Show when={error()}>
           <Text variant="caption" tone="alert">

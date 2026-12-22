@@ -1,6 +1,5 @@
 import { For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { createSettled } from "~/lib/settled";
 import { usePoll } from "~/lib/usePoll";
 import {
   Button,
@@ -17,9 +16,9 @@ import {
 } from "~/ui";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
 import {
+  changeDiscordConfig,
   refreshDiscordLinks,
   refreshDiscordStatus,
-  saveDiscordConfig,
   unlinkDiscordChat,
   useDiscordLinks,
   useDiscordStatus,
@@ -49,12 +48,13 @@ function connectionFlag(status: DiscordStatus): JSX.Element {
 export function DiscordSection(props: PluginSettingsProps): JSX.Element {
   const status = useDiscordStatus();
   const links = useDiscordLinks();
-  const latest = createSettled(status);
   usePoll(refreshDiscordStatus, STATUS_POLL_MS);
 
-  const save = async (config: DiscordConfig): Promise<boolean> => {
+  const save = async (
+    edit: (config: DiscordConfig) => DiscordConfig,
+  ): Promise<boolean> => {
     try {
-      await saveDiscordConfig(config);
+      await changeDiscordConfig(edit);
       return true;
     } catch (err) {
       toast.error(`Couldn't save the Discord settings. ${errorText(err)}`);
@@ -62,24 +62,21 @@ export function DiscordSection(props: PluginSettingsProps): JSX.Element {
     }
   };
 
-  const removeId = async (
-    config: DiscordConfig,
-    list: IdList,
-    id: string,
-  ): Promise<void> => {
-    const without = config[list].filter((x) => x !== id);
-    if (!(await save({ ...config, [list]: without }))) return;
+  const addId = (list: IdList, id: string): Promise<boolean> =>
+    save((config) =>
+      config[list].includes(id)
+        ? config
+        : { ...config, [list]: [...config[list], id] },
+    );
+
+  const removeId = async (list: IdList, id: string): Promise<void> => {
+    const removed = await save((config) => ({
+      ...config,
+      [list]: config[list].filter((x) => x !== id),
+    }));
+    if (!removed) return;
     toast.info(`Removed ${id}.`, {
-      action: {
-        label: "Undo",
-        // Read at the click, so other changes made since the removal survive it.
-        onClick: () => {
-          const now = latest.value() ?? config;
-          if (!now[list].includes(id)) {
-            void save({ ...now, [list]: [...now[list], id] });
-          }
-        },
-      },
+      action: { label: "Undo", onClick: () => void addId(list, id) },
     });
   };
 
@@ -140,29 +137,15 @@ export function DiscordSection(props: PluginSettingsProps): JSX.Element {
                   label="Users"
                   hint="Discord user ids allowed to message the bot, and to approve from its buttons. Everyone else is ignored."
                   ids={current().allowedUsers}
-                  onAdd={(id) =>
-                    save({
-                      ...current(),
-                      allowedUsers: [...current().allowedUsers, id],
-                    })
-                  }
-                  onRemove={(id) =>
-                    void removeId(current(), "allowedUsers", id)
-                  }
+                  onAdd={(id) => addId("allowedUsers", id)}
+                  onRemove={(id) => void removeId("allowedUsers", id)}
                 />
                 <IdListField
                   label="Channels"
                   hint="Server channel ids the bot answers in. Direct messages need no entry."
                   ids={current().allowedChannels}
-                  onAdd={(id) =>
-                    save({
-                      ...current(),
-                      allowedChannels: [...current().allowedChannels, id],
-                    })
-                  }
-                  onRemove={(id) =>
-                    void removeId(current(), "allowedChannels", id)
-                  }
+                  onAdd={(id) => addId("allowedChannels", id)}
+                  onRemove={(id) => void removeId("allowedChannels", id)}
                 />
                 <Row align="center" justify="between" gap={3}>
                   <Stack gap={1}>
@@ -179,7 +162,7 @@ export function DiscordSection(props: PluginSettingsProps): JSX.Element {
                     aria-label="Send other approvals to my DMs"
                     checked={current().approvalsToDm}
                     onChange={(approvalsToDm) =>
-                      void save({ ...current(), approvalsToDm })
+                      void save((config) => ({ ...config, approvalsToDm }))
                     }
                   />
                 </Row>

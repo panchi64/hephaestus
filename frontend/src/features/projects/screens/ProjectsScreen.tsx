@@ -38,12 +38,13 @@ export function ProjectsScreen(): JSX.Element {
   useUnsavedGuard(() => name().trim() !== "" || path().trim() !== "");
 
   const add = async (): Promise<void> => {
-    if (!path().trim()) return;
+    const sent = { name: name(), path: path() };
+    if (!sent.path.trim()) return;
     setAdding(true);
     try {
-      const created = await createProject(name().trim(), path().trim());
-      setName("");
-      setPath("");
+      const created = await createProject(sent.name.trim(), sent.path.trim());
+      setName((now) => (now === sent.name ? "" : now));
+      setPath((now) => (now === sent.path ? "" : now));
       toast.success(`Added ${created.name}`);
     } catch (err) {
       toast.error(`Couldn't add the project: ${errorText(err)}`);

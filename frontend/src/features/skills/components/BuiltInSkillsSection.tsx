@@ -63,11 +63,11 @@ function BuiltInPanel(props: { skills: BuiltInSkill[] }): JSX.Element {
         }
         flush
       >
-        <For each={skills()}>
+        <For each={skills()} keyed={(skill) => skill.name}>
           {(skill) => (
             <div class="px-4 py-2">
               <Disclosure
-                label={skill.name}
+                label={skill().name}
                 labelNode={
                   <span class="flex min-w-0 flex-1 flex-col items-start overflow-hidden">
                     <Text
@@ -75,16 +75,16 @@ function BuiltInPanel(props: { skills: BuiltInSkill[] }): JSX.Element {
                       tone="bright"
                       class="block w-full truncate"
                     >
-                      {skill.name}
+                      {skill().name}
                     </Text>
                     <Text
                       variant="label"
                       tone="dim"
                       class="block w-full truncate"
                     >
-                      {skill.description}
+                      {skill().description}
                     </Text>
-                    <Show when={skill.shadowed}>
+                    <Show when={skill().shadowed}>
                       <Text
                         variant="micro"
                         tone="dim"
@@ -96,21 +96,21 @@ function BuiltInPanel(props: { skills: BuiltInSkill[] }): JSX.Element {
                   </span>
                 }
                 trailing={
-                  <Show when={skill.shadowed}>
+                  <Show when={skill().shadowed}>
                     <StatusFlag status="idle">SHADOWED</StatusFlag>
                   </Show>
                 }
                 actions={
                   <Toggle
-                    checked={skill.enabled}
-                    onChange={() => void handleToggle(skill)}
+                    checked={skill().enabled}
+                    onChange={() => void handleToggle(skill())}
                   />
                 }
                 rowClass="gap-3"
                 class="mt-2"
               >
                 <div class="scrollbar-thin max-h-[28rem] overflow-auto">
-                  <Markdown dense>{skill.body}</Markdown>
+                  <Markdown dense>{skill().body}</Markdown>
                 </div>
               </Disclosure>
             </div>

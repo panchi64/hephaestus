@@ -1,4 +1,4 @@
-import { createSignal, Show } from "solid-js";
+import { createMemo, createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   Button,
@@ -31,6 +31,11 @@ const TOOLBAR_THRESHOLD = 5;
 export function McpScreen(): JSX.Element {
   const servers = useMcpServers();
   const settledServers = createSettled(servers);
+  // The directory lists ids, so a refetch keeps each card and what is open in it.
+  const serverIds = createMemo(() => servers().map((s) => s.id));
+  const byId = (id: string): McpServer | undefined =>
+    servers().find((s) => s.id === id);
+  const nameOf = (id: string): string => byId(id)?.name ?? "";
   const [registerOpen, setRegisterOpen] = createSignal(false);
   const connecting = createInFlight();
   const [authTarget, setAuthTarget] = createSignal<McpServer | null>(null);
@@ -86,7 +91,7 @@ export function McpScreen(): JSX.Element {
         <SettingsPageHeader
           section="mcp"
           status={
-            <Show when={settledServers.value()}>
+            <Show when={!settledServers.failed() && settledServers.value()}>
               {(list) => (
                 <StatusFlag
                   status="nominal"
@@ -98,7 +103,7 @@ export function McpScreen(): JSX.Element {
           actions={registerButton("default")}
         />
       }
-      items={servers}
+      items={serverIds}
       onRetry={refreshMcpServers}
       loadingLabel="Loading servers"
       framed={false}
@@ -111,15 +116,16 @@ export function McpScreen(): JSX.Element {
         </Text>
       }
       searchPlaceholder="Search servers…"
-      search={(s) => s.name}
+      search={nameOf}
       sorts={{
         name: {
           label: "Name",
-          compare: (a, b) => a.name.localeCompare(b.name),
+          compare: (a, b) => nameOf(a).localeCompare(nameOf(b)),
         },
         status: {
           label: "Status",
-          compare: (a, b) => a.status.localeCompare(b.status),
+          compare: (a, b) =>
+            (byId(a)?.status ?? "").localeCompare(byId(b)?.status ?? ""),
         },
       }}
       initialSort="name"
@@ -135,17 +141,17 @@ export function McpScreen(): JSX.Element {
         hint: "No servers match your search.",
       }}
       remove={{
-        confirm: (server) => ({
-          title: `Delete server "${server.name}"?`,
+        confirm: (id) => ({
+          title: `Delete server "${nameOf(id)}"?`,
           detail:
             "Talos loses access to its tools, and its stored credentials are deleted. This can't be undone.",
           confirmLabel: "Delete",
           tone: "alert",
         }),
-        run: (server) => deleteMcpServer(server.id),
-        success: (server) => `Deleted "${server.name}"`,
-        failure: (err, server) =>
-          `Couldn't delete "${server.name}": ${errorText(err)}`,
+        run: (id) => deleteMcpServer(id),
+        success: (id) => `Deleted "${nameOf(id)}"`,
+        failure: (err, id) =>
+          `Couldn't delete "${nameOf(id)}": ${errorText(err)}`,
       }}
       dialogs={
         <>
@@ -163,16 +169,20 @@ export function McpScreen(): JSX.Element {
         </>
       }
     >
-      {(srv, actions) => (
-        <McpServerCard
-          server={srv}
-          busy={connecting.has(srv.id)}
-          onSetToolPolicy={setToolPolicy}
-          onRetry={(s) => void retryConnection(s)}
-          onConfigureAuth={(s) => setAuthTarget(s)}
-          onDelete={(s) => actions.remove(s)}
-        />
-      )}
+      {(id, actions) => {
+        // A deleted server's card holds its last reading until the row goes.
+        const server = createMemo<McpServer>((last) => byId(id) ?? last!);
+        return (
+          <McpServerCard
+            server={server()}
+            busy={connecting.has(id)}
+            onSetToolPolicy={setToolPolicy}
+            onRetry={(s) => void retryConnection(s)}
+            onConfigureAuth={(s) => setAuthTarget(s)}
+            onDelete={(s) => actions.remove(s.id)}
+          />
+        );
+      }}
     </DirectoryScreen>
   );
 }

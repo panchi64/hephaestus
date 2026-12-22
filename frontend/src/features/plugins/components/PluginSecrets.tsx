@@ -43,6 +43,7 @@ function SetForm(props: {
   row: SecretRow;
   draft: SecretDraft;
   onDraft: (draft: SecretDraft | null) => void;
+  onSaved: () => void;
 }): JSX.Element {
   const [busy, setBusy] = createSignal(false);
   const value = () => props.draft.value;
@@ -62,7 +63,7 @@ function SetForm(props: {
         host().trim() || undefined,
       );
       toast.success(`${props.row.name} saved`);
-      props.onDraft(null);
+      props.onSaved();
     } catch (err) {
       toast.error(failureText(`Couldn't save ${props.row.name}`, err));
     } finally {
@@ -78,24 +79,26 @@ function SetForm(props: {
         void save();
       }}
     >
-      <Input
-        type="password"
-        autocomplete="off"
-        label="Value"
-        value={value()}
-        onInput={(e) =>
-          props.onDraft({ ...props.draft, value: e.currentTarget.value })
-        }
-      />
-      <Input
-        label="Host override (optional)"
-        placeholder={props.row.declaredHost ?? props.row.host}
-        hint="Defaults to the host the plugin declares."
-        value={host()}
-        onInput={(e) =>
-          props.onDraft({ ...props.draft, host: e.currentTarget.value })
-        }
-      />
+      <fieldset class="contents" disabled={busy()}>
+        <Input
+          type="password"
+          autocomplete="off"
+          label="Value"
+          value={value()}
+          onInput={(e) =>
+            props.onDraft({ ...props.draft, value: e.currentTarget.value })
+          }
+        />
+        <Input
+          label="Host override (optional)"
+          placeholder={props.row.declaredHost ?? props.row.host}
+          hint="Defaults to the host the plugin declares."
+          value={host()}
+          onInput={(e) =>
+            props.onDraft({ ...props.draft, host: e.currentTarget.value })
+          }
+        />
+      </fieldset>
       <Row gap={2}>
         <Button
           type="submit"
@@ -129,6 +132,10 @@ export function PluginSecrets(props: {
   function setForm(name: string): void {
     props.onDraft({ name, value: "", host: "" });
   }
+  // A save that answers after another secret's form opened leaves that one alone.
+  function closeForm(name: string): void {
+    if (props.draft?.name === name) props.onDraft(null);
+  }
   const open = (name: string): void => {
     void discardThen(hasSecretInput(props.draft), setForm.bind(null, name));
   };
@@ -161,49 +168,49 @@ export function PluginSecrets(props: {
       >
         {() => (
           <Stack gap={4}>
-            <For each={rows()}>
+            <For each={rows()} keyed={(row) => row.name}>
               {(row) => (
                 <Stack gap={2}>
                   <div class="flex flex-wrap items-center justify-between gap-2">
                     <Stack gap={1}>
                       <Row gap={2} align="center" wrap>
                         <Text variant="code" tone="bright">
-                          {row.name}
+                          {row().name}
                         </Text>
-                        <StatusFlag status={row.isSet ? "nominal" : "warn"}>
-                          {row.isSet ? "SET" : "NOT SET"}
+                        <StatusFlag status={row().isSet ? "nominal" : "warn"}>
+                          {row().isSet ? "SET" : "NOT SET"}
                         </StatusFlag>
-                        <Show when={row.declaredHost === null}>
+                        <Show when={row().declaredHost === null}>
                           <Text variant="micro" tone="dim">
                             NOT DECLARED
                           </Text>
                         </Show>
-                        <Show when={row.overridden}>
+                        <Show when={row().overridden}>
                           <Text variant="micro" tone="dim">
                             HOST OVERRIDDEN
                           </Text>
                         </Show>
                       </Row>
                       <Text variant="meta" tone="dim">
-                        Sent to {row.host}
+                        Sent to {row().host}
                       </Text>
                     </Stack>
-                    <Show when={props.draft?.name !== row.name}>
+                    <Show when={props.draft?.name !== row().name}>
                       <Row gap={2}>
                         <Button
                           variant="default"
                           size="sm"
                           leading="key"
-                          onClick={() => open(row.name)}
+                          onClick={() => open(row().name)}
                         >
-                          {row.isSet ? "Replace" : "Set"}
+                          {row().isSet ? "Replace" : "Set"}
                         </Button>
-                        <Show when={row.isSet}>
+                        <Show when={row().isSet}>
                           <Button
                             variant="ghost"
                             size="sm"
                             leading="trash"
-                            onClick={() => void remove(row)}
+                            onClick={() => void remove(row())}
                           >
                             Remove
                           </Button>
@@ -212,14 +219,15 @@ export function PluginSecrets(props: {
                     </Show>
                   </div>
                   <Show
-                    when={props.draft?.name === row.name ? props.draft : null}
+                    when={props.draft?.name === row().name ? props.draft : null}
                   >
                     {(draft) => (
                       <SetForm
                         pluginId={props.plugin.id}
-                        row={row}
+                        row={row()}
                         draft={draft()}
                         onDraft={props.onDraft}
+                        onSaved={() => closeForm(row().name)}
                       />
                     )}
                   </Show>

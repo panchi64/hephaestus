@@ -13,7 +13,8 @@ export interface LibraryEditSource {
   onAddFile?: (relpath: string) => Promise<void>;
   /** Unsaved edits made outside the files (the agent's model). */
   extraDirty?: boolean;
-  saveExtra?: () => Promise<void>;
+  /** Resolves false when it was changed again while saving. */
+  saveExtra?: () => Promise<boolean>;
   resetExtra?: () => void;
 }
 
@@ -62,8 +63,9 @@ export function createLibraryEdits(source: LibraryEditSource) {
     setVersion((n) => n + 1);
   }
 
-  async function save(): Promise<void> {
-    if (!dirty() || busy()) return;
+  /** Saves what was there when it started, and resolves true once the editor closed. */
+  async function save(): Promise<boolean> {
+    if (!dirty() || busy()) return false;
     setBusy(true);
     setError(null);
     const main = source.files[0]?.path;
@@ -73,19 +75,34 @@ export function createLibraryEdits(source: LibraryEditSource) {
       ...dirtyPaths().filter((p) => p === main),
       ...dirtyPaths().filter((p) => p !== main),
     ];
+    const sent = new Map(paths.map((path) => [path, drafts[path]]));
+    let extraSettled = true;
     try {
-      for (const path of paths) await source.saveFile?.(path, drafts[path]);
-      await source.saveExtra?.();
+      for (const [path, text] of sent) {
+        await source.saveFile?.(path, text);
+        onLoaded(path, text);
+      }
+      extraSettled = (await source.saveExtra?.()) ?? true;
     } catch (err) {
       setError(saveMessage(err));
       setBusy(false);
-      return;
+      return false;
     }
-    clearDrafts();
+    // Text typed since the save started is still unsaved, so it stays in the editor.
+    const typedSince = Object.keys(drafts).filter(
+      (p) => drafts[p] !== (sent.get(p) ?? saved[p]),
+    );
+    setDrafts((d) => {
+      for (const path of Object.keys(d)) {
+        if (!typedSince.includes(path)) delete d[path];
+      }
+    });
+    const closed = typedSince.length === 0 && extraSettled;
     setVersion((n) => n + 1);
-    setEditing(false);
+    if (closed) setEditing(false);
     setBusy(false);
     toast.success("Saved");
+    return closed;
   }
 
   async function addFile(relpath: string): Promise<boolean> {

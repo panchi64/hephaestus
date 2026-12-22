@@ -1,4 +1,4 @@
-import { createSignal, For, Show } from "solid-js";
+import { createSignal, For, Show, type Accessor } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   Button,
@@ -53,7 +53,10 @@ export function RagConfigScreen(): JSX.Element {
   // Keyed by path, so a second Enter is refused while the first add is open.
   const addingSource = createInFlight();
 
-  const all = (): RagSource[] => sources.value() ?? [];
+  // A failed read counts nothing, so no number outlives the list it came from.
+  const listed = () => (sources.failed() ? undefined : sources.value());
+  const totals = () => (stats.failed() ? undefined : stats.value());
+  const all = (): RagSource[] => listed() ?? [];
   const folders = () => all().filter((s) => s.kind === "folder");
   const errorSources = () => all().filter((s) => s.status === "error");
   const degradedSources = () =>
@@ -84,7 +87,7 @@ export function RagConfigScreen(): JSX.Element {
     await addingSource.run(path, async () => {
       try {
         await addRagSource(path);
-        setNewPath("");
+        setNewPath((now) => (now.trim() === path ? "" : now));
         toast.success("Folder added. Indexing has started.", {
           duration: 5000,
         });
@@ -119,10 +122,10 @@ export function RagConfigScreen(): JSX.Element {
     });
   }
 
-  const sourceRow = (source: RagSource): JSX.Element => (
+  const sourceRow = (source: Accessor<RagSource>): JSX.Element => (
     <SourceRow
-      source={source}
-      reindexing={reindexing.has(source.id)}
+      source={source()}
+      reindexing={reindexing.has(source().id)}
       onReindex={(s) => void handleReindex(s)}
       onRemove={(s) => void handleRemove(s)}
     />
@@ -143,9 +146,7 @@ export function RagConfigScreen(): JSX.Element {
               variant="primary"
               leading="refresh"
               disabled={folders().length === 0}
-              disabledReason={
-                sources.value() ? "Add a folder first" : undefined
-              }
+              disabledReason={listed() ? "Add a folder first" : undefined}
               onClick={() => void startRebuild()}
               pending={rebuilding()}
             >
@@ -159,23 +160,21 @@ export function RagConfigScreen(): JSX.Element {
         items={[
           {
             label: "Items",
-            value: sources.value() ? String(documentCount(all())) : "—",
+            value: listed() ? String(documentCount(all())) : "—",
           },
           {
             label: "Sources",
-            value: String(stats.value()?.totalCollections ?? "—"),
+            value: String(totals()?.totalCollections ?? "—"),
           },
           {
             label: "File chunks",
-            value: String(stats.value()?.totalDocs ?? "—"),
+            value: String(totals()?.totalDocs ?? "—"),
           },
           {
             label: "Search & memory model",
-            value: stats.value()
-              ? (stats.value()!.embeddingModel ?? "Not set")
-              : "—",
+            value: totals() ? (totals()!.embeddingModel ?? "Not set") : "—",
           },
-          { label: "Dimensions", value: String(stats.value()?.dims ?? "—") },
+          { label: "Dimensions", value: String(totals()?.dims ?? "—") },
         ]}
       />
 
@@ -199,7 +198,9 @@ export function RagConfigScreen(): JSX.Element {
                     />
                   }
                 >
-                  <For each={surfaces()}>{sourceRow}</For>
+                  <For each={surfaces()} keyed={(s) => s.id}>
+                    {sourceRow}
+                  </For>
                 </Show>
               </Panel>
 
@@ -214,7 +215,9 @@ export function RagConfigScreen(): JSX.Element {
                     />
                   }
                 >
-                  <For each={folders()}>{sourceRow}</For>
+                  <For each={folders()} keyed={(s) => s.id}>
+                    {sourceRow}
+                  </For>
                 </Show>
               </Panel>
             </Stack>

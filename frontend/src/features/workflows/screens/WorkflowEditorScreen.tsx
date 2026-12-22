@@ -25,6 +25,7 @@ import {
 } from "../data";
 import {
   charCount,
+  draftAfterSave,
   draftOf,
   hasDraftChanges,
   workflowStatusFlag,
@@ -90,17 +91,18 @@ function WorkflowEditor(props: {
     if (!isDirty() || busy()) return;
     setBusy(true);
     setErrors({});
+    const sent: WorkflowDraft = {
+      name: draft.name,
+      title: draft.title,
+      description: draft.description,
+      argumentHint: draft.argumentHint,
+      body: draft.body,
+    };
     try {
-      const saved = await updateWorkflow(props.id, {
-        name: draft.name,
-        title: draft.title,
-        description: draft.description,
-        argumentHint: draft.argumentHint,
-        body: draft.body,
-      });
+      const saved = await updateWorkflow(props.id, sent);
       // From what came back: the backend normalises the name.
       const next = draftOf(saved);
-      setDraft(() => next);
+      setDraft((d) => draftAfterSave(d, sent, next));
       setStored(next);
       setShowSaved(true);
       toast.success("Workflow saved");

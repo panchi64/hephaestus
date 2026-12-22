@@ -105,6 +105,23 @@ export function hasDraftChanges(
   );
 }
 
+/** The draft once a save answers: a field typed in since it was sent keeps the typing. */
+export function draftAfterSave(
+  draft: WorkflowDraft,
+  sent: WorkflowDraft,
+  stored: WorkflowDraft,
+): WorkflowDraft {
+  const field = (key: keyof WorkflowDraft) =>
+    draft[key] === sent[key] ? stored[key] : draft[key];
+  return {
+    name: field("name"),
+    title: field("title"),
+    description: field("description"),
+    argumentHint: field("argumentHint"),
+    body: field("body"),
+  };
+}
+
 /** Not "published" or "draft": hiding a workflow is no trust boundary. */
 export function workflowStatusLabel(enabled: boolean): string {
   return enabled ? "IN MENU" : "HIDDEN";

@@ -134,37 +134,37 @@ export function NewAgentDialog(props: {
           A new agent starts as a draft. Publish it once its instructions and
           limits read right.
         </Text>
-        <IdentityFields
-          name={name()}
-          description={description()}
-          onNameInput={setName}
-          onDescriptionInput={setDescription}
-          namePattern={AGENT_NAME_PATTERN}
-          patternHint="lowercase letters, digits, hyphens and underscores only"
-          descriptionMax={AGENT_DESCRIPTION_MAX}
-          namePlaceholder="code-reviewer"
-          descriptionPlaceholder="What this agent is for and when to hand work to it."
-          errors={errors()}
-          disabled={busy()}
-          autofocus
-        />
-        <Select
-          label="Class"
-          options={classOptions()}
-          value={shownClass()}
-          onChange={setAgentClass}
-          invalid={Boolean(errors().agent_class || classes.failed())}
-          hint={classHint()}
-          disabled={busy()}
-        />
-        <Stack gap={1}>
-          <Text variant="caption">Model</Text>
-          <ModelPicker value={model()} onChange={setModel} />
-          <Text variant="caption" tone="dim">
-            What it runs on wherever it is launched. The default is the
-            sub-agent model, or the launching agent's own.
-          </Text>
-        </Stack>
+        <fieldset class="contents" disabled={busy()}>
+          <IdentityFields
+            name={name()}
+            description={description()}
+            onNameInput={setName}
+            onDescriptionInput={setDescription}
+            namePattern={AGENT_NAME_PATTERN}
+            patternHint="lowercase letters, digits, hyphens and underscores only"
+            descriptionMax={AGENT_DESCRIPTION_MAX}
+            namePlaceholder="code-reviewer"
+            descriptionPlaceholder="What this agent is for and when to hand work to it."
+            errors={errors()}
+            autofocus
+          />
+          <Select
+            label="Class"
+            options={classOptions()}
+            value={shownClass()}
+            onChange={setAgentClass}
+            invalid={Boolean(errors().agent_class || classes.failed())}
+            hint={classHint()}
+          />
+          <Stack gap={1}>
+            <Text variant="caption">Model</Text>
+            <ModelPicker value={model()} onChange={setModel} />
+            <Text variant="caption" tone="dim">
+              What it runs on wherever it is launched. The default is the
+              sub-agent model, or the launching agent's own.
+            </Text>
+          </Stack>
+        </fieldset>
         <Show when={formError()}>
           <Text variant="caption" tone="alert">
             {formError()}

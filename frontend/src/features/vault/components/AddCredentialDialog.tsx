@@ -70,30 +70,32 @@ export function AddCredentialDialog(props: {
       }
     >
       <Stack gap={3}>
-        <Input
-          label="Name"
-          value={draft().name}
-          onInput={(e) => set("name", e.currentTarget.value)}
-          placeholder="Production database"
-        />
-        <Input
-          label="URL"
-          value={draft().url}
-          onInput={(e) => set("url", e.currentTarget.value)}
-          placeholder="https://…"
-        />
-        <Input
-          label="Username"
-          value={draft().username}
-          onInput={(e) => set("username", e.currentTarget.value)}
-        />
-        <Input
-          label="Password"
-          type="password"
-          value={draft().password}
-          onInput={(e) => set("password", e.currentTarget.value)}
-          placeholder="••••••••"
-        />
+        <fieldset class="contents" disabled={busy()}>
+          <Input
+            label="Name"
+            value={draft().name}
+            onInput={(e) => set("name", e.currentTarget.value)}
+            placeholder="Production database"
+          />
+          <Input
+            label="URL"
+            value={draft().url}
+            onInput={(e) => set("url", e.currentTarget.value)}
+            placeholder="https://…"
+          />
+          <Input
+            label="Username"
+            value={draft().username}
+            onInput={(e) => set("username", e.currentTarget.value)}
+          />
+          <Input
+            label="Password"
+            type="password"
+            value={draft().password}
+            onInput={(e) => set("password", e.currentTarget.value)}
+            placeholder="••••••••"
+          />
+        </fieldset>
         <Show when={error()}>
           <Text variant="caption" tone="alert">
             {error()}

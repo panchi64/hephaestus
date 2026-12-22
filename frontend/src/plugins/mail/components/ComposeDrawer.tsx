@@ -110,31 +110,33 @@ export function ComposeDrawer(props: ComposeDrawerProps): JSX.Element {
       }
     >
       <Stack gap={4}>
-        <Input
-          label="To"
-          value={to()}
-          readonly={isReply()}
-          onInput={(e) => {
-            setTo(e.currentTarget.value);
-            setToError("");
-          }}
-          placeholder="recipient@example.com"
-          invalid={toError() !== ""}
-          hint={toError() || undefined}
-        />
-        <Input
-          label="Subject"
-          value={subject()}
-          readonly={isReply()}
-          onInput={(e) => setSubject(e.currentTarget.value)}
-          placeholder="Subject line"
-        />
-        <Textarea
-          label="Body"
-          rows={12}
-          value={body()}
-          onInput={(e) => setBody(e.currentTarget.value)}
-        />
+        <fieldset class="contents" disabled={sending()}>
+          <Input
+            label="To"
+            value={to()}
+            readonly={isReply()}
+            onInput={(e) => {
+              setTo(e.currentTarget.value);
+              setToError("");
+            }}
+            placeholder="recipient@example.com"
+            invalid={toError() !== ""}
+            hint={toError() || undefined}
+          />
+          <Input
+            label="Subject"
+            value={subject()}
+            readonly={isReply()}
+            onInput={(e) => setSubject(e.currentTarget.value)}
+            placeholder="Subject line"
+          />
+          <Textarea
+            label="Body"
+            rows={12}
+            value={body()}
+            onInput={(e) => setBody(e.currentTarget.value)}
+          />
+        </fieldset>
       </Stack>
     </Drawer>
   );

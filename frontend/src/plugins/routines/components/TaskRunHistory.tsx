@@ -57,27 +57,27 @@ export function TaskRunHistory(props: { taskId: string }): JSX.Element {
       >
         {(list) => (
           <Stack gap={0}>
-            <For each={list().slice(0, limit())}>
+            <For each={list().slice(0, limit())} keyed={(run) => run.id}>
               {(run) => (
                 <div class="flex flex-col gap-1 py-2">
                   <Row gap={2} align="center">
                     <Icon
                       name={
-                        run.outcome === null
+                        run().outcome === null
                           ? "activity"
-                          : OUTCOME_ICON[run.outcome]
+                          : OUTCOME_ICON[run().outcome!]
                       }
                       size={12}
                       class="shrink-0 text-dim"
                     />
                     <span class="flex-1" />
-                    <StatusFlag status={spec(run).status}>
-                      {spec(run).word}
+                    <StatusFlag status={spec(run()).status}>
+                      {spec(run()).word}
                     </StatusFlag>
                     <Text variant="micro" tone="dim">
-                      {relativeTime(run.startedAt)}
+                      {relativeTime(run().startedAt)}
                     </Text>
-                    <Show when={run.conversationId}>
+                    <Show when={run().conversationId}>
                       {(id) => (
                         <Button
                           variant="ghost"
@@ -91,7 +91,7 @@ export function TaskRunHistory(props: { taskId: string }): JSX.Element {
                     </Show>
                   </Row>
                   <Show
-                    when={run.summary}
+                    when={run().summary}
                     fallback={
                       <Text variant="micro" tone="dim">
                         No summary
@@ -110,7 +110,7 @@ export function TaskRunHistory(props: { taskId: string }): JSX.Element {
                           <Button
                             variant="ghost"
                             size="sm"
-                            onClick={() => setOutputRun(run)}
+                            onClick={() => setOutputRun(run())}
                             class="self-start"
                           >
                             View output

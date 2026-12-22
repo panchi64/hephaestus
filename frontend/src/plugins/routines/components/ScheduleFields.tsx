@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { For, onCleanup, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Button, Input, Row, Select, Stack, Text } from "~/ui";
 import { dateTime } from "~/lib/format";
@@ -32,6 +32,12 @@ export function ScheduleFields(props: {
   const edit = (changes: Partial<FormState>): void =>
     props.patch({ ...changes, scheduleError: "", upcoming: [] });
 
+  // Closing the form disposes these fields; a reading that lands later belongs to no form.
+  let closed = false;
+  onCleanup(() => {
+    closed = true;
+  });
+
   async function readPhrase() {
     const phrase = props.form.phrase.trim();
     if (!phrase || props.form.parsing) return;
@@ -41,6 +47,7 @@ export function ScheduleFields(props: {
         phrase,
         props.form.timezone,
       );
+      if (closed) return;
       const interval = schedule.everySeconds
         ? secondsToValueUnit(schedule.everySeconds)
         : null;
@@ -55,11 +62,12 @@ export function ScheduleFields(props: {
         upcoming,
       });
     } catch (err) {
+      if (closed) return;
       props.patch({
         parseError: taskErrorMessage(err, "Couldn't read that schedule"),
       });
     } finally {
-      props.patch({ parsing: false });
+      if (!closed) props.patch({ parsing: false });
     }
   }
 

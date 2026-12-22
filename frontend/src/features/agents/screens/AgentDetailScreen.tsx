@@ -145,15 +145,17 @@ export function AgentDetailScreen(props: {
     refreshRevisions();
   }
 
-  async function saveModel(a: Agent): Promise<void> {
-    const d = modelDraft();
-    if (d) {
+  async function saveModel(a: Agent): Promise<boolean> {
+    const sent = modelDraft();
+    if (sent) {
       await updateAgent(a.id, {
-        endpoint_id: d.endpointId,
-        model: d.model,
+        endpoint_id: sent.endpointId,
+        model: sent.model,
       });
     }
+    if (modelDraft() !== sent) return false;
     setModelDraft(null);
+    return true;
   }
 
   const filesOf = (a: Agent): LibraryFileSource[] => [

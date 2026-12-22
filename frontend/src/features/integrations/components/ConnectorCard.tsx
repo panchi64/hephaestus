@@ -165,21 +165,21 @@ export function ConnectorCard(props: {
       </Show>
 
       <Show when={expanded() && actions().length}>
-        <For each={actions()}>
+        <For each={actions()} keyed={(action) => action.name}>
           {(action) => (
             <ToolPolicyRow
-              name={action.name}
+              name={action().name}
               icon="link"
-              method={action.method}
-              description={action.description}
-              enabled={action.enabled}
-              trusted={action.trusted}
+              method={action().method}
+              description={action().description}
+              enabled={action().enabled}
+              trusted={action().trusted}
               trustHint={TRUST_HINT}
               offeredHint="Whether this action is offered to Talos at all."
               onChange={(patch) =>
                 props.onSetActionPolicy(
                   props.integration.id,
-                  action.name,
+                  action().name,
                   patch,
                 )
               }

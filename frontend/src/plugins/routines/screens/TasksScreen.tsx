@@ -171,15 +171,15 @@ export function TasksScreen(): JSX.Element {
       >
         {(list) => (
           <Panel flush class="@container">
-            <For each={list()}>
+            <For each={list()} keyed={(task) => task.id}>
               {(task) => (
                 <RoutineRow
-                  task={task}
-                  expanded={expandedId() === task.id}
+                  task={task()}
+                  expanded={expandedId() === task().id}
                   onToggleExpand={() =>
-                    setExpandedId(expandedId() === task.id ? null : task.id)
+                    setExpandedId(expandedId() === task().id ? null : task().id)
                   }
-                  onEdit={() => openForm(task)}
+                  onEdit={() => openForm(task())}
                 />
               )}
             </For>

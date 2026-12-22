@@ -102,8 +102,7 @@ export function LibraryDetail(props: LibraryDetailProps): JSX.Element {
   }
 
   async function save(): Promise<void> {
-    await edit.save();
-    if (!edit.editing()) setPicked(null);
+    if (await edit.save()) setPicked(null);
   }
 
   const unsaved: UnsavedEdits = {
@@ -226,6 +225,17 @@ export function LibraryDetail(props: LibraryDetailProps): JSX.Element {
         </Row>
       </header>
 
+      {/* Above the tabs: what Save writes is edited on more than one of them. */}
+      <Show when={edit.error()}>
+        {(message) => (
+          <div role="alert" class="bg-surface px-3 py-2">
+            <Text variant="micro" tone="alert">
+              {message()}
+            </Text>
+          </div>
+        )}
+      </Show>
+
       <Tabs
         items={[
           { value: "overview", label: "Overview" },
@@ -288,7 +298,6 @@ export function LibraryDetail(props: LibraryDetailProps): JSX.Element {
           onDraft={edit.onDraft}
           onLoaded={edit.onLoaded}
           version={edit.version()}
-          error={edit.error()}
           onDeleteFile={
             props.onDeleteFile ? (p) => void edit.deleteFile(p) : undefined
           }

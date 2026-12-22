@@ -92,40 +92,42 @@ export function RegisterServerDialog(props: {
       }
     >
       <Stack gap={4}>
-        <Input
-          label="Server name"
-          value={name()}
-          onInput={(e) => setName(e.currentTarget.value)}
-          placeholder="e.g. My Custom MCP"
-        />
-        <Select
-          label="Transport"
-          value={transport()}
-          onChange={(v) => setTransport(v as McpTransport)}
-          options={[
-            { value: "stdio", label: "Stdio (local subprocess)" },
-            { value: "http", label: "HTTP (streamable)" },
-            { value: "sse", label: "SSE" },
-          ]}
-        />
-        <Show
-          when={transport() === "stdio"}
-          fallback={
-            <Input
-              label="URL"
-              value={url()}
-              onInput={(e) => setUrl(e.currentTarget.value)}
-              placeholder="e.g. http://localhost:8080/mcp"
-            />
-          }
-        >
+        <fieldset class="contents" disabled={registering()}>
           <Input
-            label="Command"
-            value={command()}
-            onInput={(e) => setCommand(e.currentTarget.value)}
-            placeholder="e.g. npx -y @modelcontextprotocol/server-name"
+            label="Server name"
+            value={name()}
+            onInput={(e) => setName(e.currentTarget.value)}
+            placeholder="e.g. My Custom MCP"
           />
-        </Show>
+          <Select
+            label="Transport"
+            value={transport()}
+            onChange={(v) => setTransport(v as McpTransport)}
+            options={[
+              { value: "stdio", label: "Stdio (local subprocess)" },
+              { value: "http", label: "HTTP (streamable)" },
+              { value: "sse", label: "SSE" },
+            ]}
+          />
+          <Show
+            when={transport() === "stdio"}
+            fallback={
+              <Input
+                label="URL"
+                value={url()}
+                onInput={(e) => setUrl(e.currentTarget.value)}
+                placeholder="e.g. http://localhost:8080/mcp"
+              />
+            }
+          >
+            <Input
+              label="Command"
+              value={command()}
+              onInput={(e) => setCommand(e.currentTarget.value)}
+              placeholder="e.g. npx -y @modelcontextprotocol/server-name"
+            />
+          </Show>
+        </fieldset>
         <Text variant="caption" tone="dim">
           Registering connects to the server and discovers its tools. Each tool
           arrives switched on but untrusted, so it asks before it runs. For a

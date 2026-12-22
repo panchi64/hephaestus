@@ -55,7 +55,6 @@ export function LibraryFileBrowser(props: {
   onLoaded: (path: string, text: string) => void;
   /** Bumped by the caller to reload from the backend. */
   version: number;
-  error: string | null;
   onDeleteFile?: (path: string) => void;
   /** Resolves false when the file wasn't added. */
   onAddFile?: (relpath: string) => Promise<boolean>;
@@ -117,10 +116,12 @@ export function LibraryFileBrowser(props: {
   }
 
   async function submitNew(): Promise<void> {
-    const relpath = newPath().trim().replace(/^\/+/, "");
+    const typed = newPath();
+    const relpath = typed.trim().replace(/^\/+/, "");
     if (!relpath || !props.onAddFile) return;
     if (!(await props.onAddFile(relpath))) return;
     setPicked(relpath);
+    if (newPath() !== typed) return;
     setNewPath("");
     setAdding(false);
   }
@@ -257,19 +258,6 @@ export function LibraryFileBrowser(props: {
               </div>
             </div>
           </div>
-
-          <Show when={props.error}>
-            {(message) => (
-              <div
-                role="alert"
-                class="border-b border-line bg-surface px-3 py-2"
-              >
-                <Text variant="micro" tone="alert">
-                  {message()}
-                </Text>
-              </div>
-            )}
-          </Show>
 
           <div class="min-h-0 flex-1">
             <Show

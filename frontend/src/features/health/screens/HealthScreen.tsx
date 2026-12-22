@@ -63,7 +63,9 @@ export function HealthScreen(): JSX.Element {
     },
   );
 
-  const rows = () => settledServices.value() ?? [];
+  // After a failed read the earlier rows no longer say how things stand.
+  const rows = () =>
+    settledServices.failed() ? [] : (settledServices.value() ?? []);
   const overall = () => overallHealth(rows());
   const count = () =>
     serviceCount(rows().filter((r) => r.kind === "capability"));

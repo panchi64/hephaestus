@@ -19,7 +19,10 @@ export function IdListField(props: {
 
   const add = async () => {
     if (!valid()) return;
-    if (await props.onAdd(value())) setDraft("");
+    const sent = value();
+    if (await props.onAdd(sent)) {
+      setDraft((now) => (now.trim() === sent ? "" : now));
+    }
   };
 
   return (

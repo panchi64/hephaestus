@@ -91,7 +91,7 @@ export function IntegrationsScreen(): JSX.Element {
       <SettingsPageHeader
         section="integrations"
         status={
-          <Show when={settled.value()}>
+          <Show when={!settled.failed() && settled.value()}>
             {(rows) => (
               <StatusFlag status="nominal">{`${configuredCount(rows())} configured`}</StatusFlag>
             )}
@@ -120,11 +120,11 @@ export function IntegrationsScreen(): JSX.Element {
               Every connector action asks for your approval before it runs until
               you trust it — one action at a time, never a whole connector.
             </Text>
-            <For each={rows()}>
+            <For each={rows()} keyed={(int) => int.id}>
               {(int) => (
                 <ConnectorCard
-                  integration={int}
-                  busy={testing.has(int.id)}
+                  integration={int()}
+                  busy={testing.has(int().id)}
                   onSetActionPolicy={setActionPolicy}
                   onTest={runTest}
                   onConfigure={setEditing}

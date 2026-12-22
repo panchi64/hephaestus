@@ -203,18 +203,18 @@ export function McpServerCard(props: McpServerCardProps): JSX.Element {
       </Show>
 
       <Show when={expanded() && hasTools()}>
-        <For each={props.server.tools}>
+        <For each={props.server.tools} keyed={(tool) => tool.name}>
           {(tool) => (
             <ToolPolicyRow
-              name={tool.name}
+              name={tool().name}
               icon="code"
-              description={tool.description}
-              enabled={tool.enabled}
-              trusted={tool.trusted}
+              description={tool().description}
+              enabled={tool().enabled}
+              trusted={tool().trusted}
               trustHint={TRUST_HINT}
               offeredHint="Whether this tool is offered to Talos at all."
               onChange={(patch) =>
-                props.onSetToolPolicy(props.server.id, tool.name, patch)
+                props.onSetToolPolicy(props.server.id, tool().name, patch)
               }
             />
           )}

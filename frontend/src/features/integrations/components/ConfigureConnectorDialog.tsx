@@ -89,27 +89,29 @@ export function ConfigureConnectorDialog(props: {
           <Field label="ID" value={props.integration.id} />
         </Row>
 
-        <Input
-          label="Base URL"
-          value={url()}
-          onInput={(e) => setUrl(e.currentTarget.value)}
-          placeholder="https://api.example.com"
-        />
-        <Input
-          label={
-            props.integration.credentialRequired
-              ? "API key or credential (required)"
-              : "API key or credential (optional)"
-          }
-          type="password"
-          value={key()}
-          onInput={(e) => setKey(e.currentTarget.value)}
-          placeholder={
-            props.integration.configured
-              ? "Leave blank to keep the stored credential"
-              : "Paste your key here"
-          }
-        />
+        <fieldset class="contents" disabled={saving()}>
+          <Input
+            label="Base URL"
+            value={url()}
+            onInput={(e) => setUrl(e.currentTarget.value)}
+            placeholder="https://api.example.com"
+          />
+          <Input
+            label={
+              props.integration.credentialRequired
+                ? "API key or credential (required)"
+                : "API key or credential (optional)"
+            }
+            type="password"
+            value={key()}
+            onInput={(e) => setKey(e.currentTarget.value)}
+            placeholder={
+              props.integration.configured
+                ? "Leave blank to keep the stored credential"
+                : "Paste your key here"
+            }
+          />
+        </fieldset>
 
         <Show when={props.integration.lastTestedAt}>
           {(at) => <Field label="Last tested" value={dateTime(at())} />}

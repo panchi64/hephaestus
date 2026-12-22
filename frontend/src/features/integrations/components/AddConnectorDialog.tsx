@@ -138,9 +138,11 @@ export function AddConnectorDialog(props: {
         </Row>
       }
     >
-      <Resource data={presets} onRetry={refreshIntegrationPresets}>
-        {form}
-      </Resource>
+      <fieldset class="contents" disabled={saving()}>
+        <Resource data={presets} onRetry={refreshIntegrationPresets}>
+          {form}
+        </Resource>
+      </fieldset>
     </Modal>
   );
 }
