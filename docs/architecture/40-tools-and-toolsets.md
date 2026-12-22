@@ -171,6 +171,10 @@ A call the level asks about is deferred by Pydantic AI before it runs. `agent/ga
 
 A filed `subagent_report` ends the agent's turn: no model request follows it (`agent/turn.py`). Where a request still runs with a report already filed (a verifier re-attempt), it is offered the same tools, so its prefix and capability catalog don't change, and every call in it fails (`agent/code_mode.py`). A stopped agent reaches its parent as a stop, saying who or what stopped it, whether it filed a report first, and where a worktree agent's work was left (`harness/manifests/_subagent_wake.py`). Every report ends by naming the parent's agents still working, and `agents_list` marks a queued, running or blocked agent as one whose report will arrive, so there is nothing to poll.
 
+A delegation call names the agent it reached: `services/subagents/links.py` reads the handle off the call's own result, and `tool.completed` and a reloaded tool call carry it as `agent`. The model sees nothing extra, and transcripts written before the field existed have it too. `GET /conversations/{id}/subagents` says whom a blocked agent waits on (`waiting_on`: the operator's approval, the operator's answer, or its parent) and names the thread's newest run, which is how an open chat finds a turn a report woke. `GET /conversations/{id}/agent/changes` reads a worktree agent's diff, uncommitted work included, without touching its index.
+
+The operator can message a sub-agent from its own view. The agent keeps its model, level and tools, and its parent is told nothing of the exchange, only what the agent then reports.
+
 A turn that changes nothing the parent was told ends without a report:
 
 - The operator talking to the agent in its own thread. If the agent files a report there, the parent gets it. If its task was still open and it files none, a `report-due` notice sets it going again.

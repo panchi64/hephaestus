@@ -130,7 +130,6 @@ function makeTurn(i: number): [ChatMessage, ChatMessage] {
           status: "ok",
           outcome: "212 lines",
           result: "def build_profile(reach: Reach) -> str:\n    ...",
-          elapsedMs: 140,
         },
       },
       {
@@ -145,7 +144,6 @@ function makeTurn(i: number): [ChatMessage, ChatMessage] {
           outcome: "9 hits",
           result:
             "services/tool_sensitivity.py:88\nservices/sandbox/fence.py:41",
-          elapsedMs: 96,
         },
       },
       { kind: "text", id: `a${i}-x`, text: PROSE },

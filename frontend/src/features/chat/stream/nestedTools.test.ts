@@ -127,23 +127,6 @@ describe("a script's calls nest on its card", () => {
     expect(script.status).toBe("running");
   });
 
-  test("progress finds a nested call by id alone", () => {
-    const h = harness();
-    h.fold(started("rc1", "run_code", { code: SCRIPT }));
-    h.fold(started("n1", "files_read_file", { path: "x" }, "rc1"));
-    h.fold({
-      ...base(),
-      type: "tool.progress",
-      tool_call_id: "n1",
-      elapsed_s: 1.5,
-      partial: "reading",
-    });
-    expect(h.rail()[0].children?.[0]).toMatchObject({
-      progress: "reading",
-      elapsedMs: 1500,
-    });
-  });
-
   test("a terminal tool made from a script is a nested row, not a terminal", () => {
     const h = harness();
     h.fold(started("rc1", "run_code", { code: SCRIPT }));

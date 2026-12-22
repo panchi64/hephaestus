@@ -529,6 +529,7 @@ Bouncing, springs, overshoot, staggered cascades, eased *decorative* spinners, p
 - **Every glyph fills ~75% of its box.** That is where the Iconoir set sits; a bespoke glyph drawn edge-to-edge reads a full size step larger than its neighbours even though both render at 16px. Optical size, not nominal size, is what the eye compares.
 - **Colour comes from `currentColor`**, so an icon takes the tone of the text beside it and re-colours with the theme. Never hardcode a fill or stroke colour.
 - **The glyph names the action, not the metaphor everyone else uses.** A paper plane for send and an upload tray for attach are the two most generic marks in messaging UI — the exact look this system is trying not to have, and both were also the busiest shapes in the set at 16px. Send is a **departure arrow** (a diagonal, three straight lines); attaching a document is the **`file` body carrying a `plus`**, because attaching is not uploading — `upload`/`download` keep the arrow-and-tray, and they mean the server.
+- **A thing has one glyph everywhere.** A side panel tab and the tool rows about the same thing share it, so a row and its tab match: `tasks` (two checked rows), `route` (a plan's joined steps), `agents` (one square branching to two), `terminal`, `diff` (a plus line over a minus line), `artifact` (a framed page), `folder`, `globe`, `browser`.
 - **Redraw a pair, or neither.** `upload`/`download` are read as mirrors of each other; changing one alone is how a set starts to drift.
 - No emoji, ever.
 - **Registration marks are retained** — corner `+` crosshairs, reticles — and they are one of the system's signatures. Use them at `text-dim` and at `micro` scale so they frame without competing.
@@ -565,7 +566,19 @@ This is for regions that should read as *behind* the interface rather than as ob
 
 The rule generalizes: **a card is a claim on attention.** Anything ambient — telemetry, recent items, background activity — should be bare, so the operator can look past it to what is live.
 
-**A region whose width the operator controls lays out by container query, not viewport breakpoint.** A resizable pane (the chat viewport's surfaces) can be 320px or 1200px on the same screen, so `sm:`/`md:` answer a question about the window that the content never asked. The pane is the container (`@container`, named where its header needs its own query); what sits in it responds with `@md:`/`@3xl:`. Viewport breakpoints stay for the page shell, whose width *is* the window's.
+**A region whose width the operator controls lays out by container query, not viewport breakpoint.** A resizable pane (the chat's side panel) can be 420px or 1200px on the same screen, so `sm:`/`md:` answer a question about the window that the content never asked. The pane is the container (`@container`, named where its header needs its own query); what sits in it responds with `@md:`/`@3xl:`. Viewport breakpoints stay for the page shell, whose width *is* the window's.
+
+### 10.2a The side panel
+
+**Labelled tabs, one view at a time** (`ViewportTabs`). A tab is glyph, name and figure, always in the same order. Where the names don't fit, the unselected tabs keep glyph and figure and name themselves in a tip; the strip never wraps or drops a tab. A square on a tab means only two things: amber, something in that view needs the operator; red, something failed.
+
+**Only the operator changes the width.** One stored width, 480px to start and 420px at least, changed by dragging the edge and reset by double-clicking it. No view has a width of its own, so nothing moves when a tab is switched.
+
+**A second view only on request.** "Show below" in a tab's menu puts one view under another, with a named header and its own close. The panel never splits itself.
+
+**A view that opens itself takes a closed panel, never an open one.** A plan to approve, the first View and a browser the agent started open the panel when it is shut. When it is open, the tab is marked and the view being read stays.
+
+**The header has one panel button.** Beside it stand signals that open the tab they are about, each present only while it is true: `3 agents`, `1 needs you`, `Plan to review`, `2 new`.
 
 ### 10.3 Instrument band
 
@@ -593,21 +606,31 @@ Single line, square, hairline beneath, sans label left, mono meta right. Hover f
 
 #### Ledger row: the Agents roster
 
-A list row that carries several machine figures per entry: one sub-agent per row, inside one ruled frame. **The task gets the width.** Below the pane's `@2xl`, a row has three columns:
+A list row that carries several machine figures per entry: one sub-agent per row, inside one ruled frame.
 
-- **Agent** (72px): the state square and the callsign in mono `code`, bright. A child of another sub-agent takes a dim `└` and 12px of indent per level, in this column only, so every row's rules still reach both sides of the frame.
-- **Task**: sans `body`, clamped to two lines, with the latest line under it in `micro` dim (`alert` for a failure).
-- **Readout** (56px): context % in `micro`, a 2px gauge filled to that percentage, and the run clock (§10.16), stacked. A blocked row shows the `WAITING` tag here instead.
-
-At `@2xl` the extra width becomes columns, not a longer task line: Agent (callsign plus class), Task (one line), Latest, Ctx and T+, under a `plate` legend row.
+- **Name and state**, on one line: the state square, `BRAX · auth-helper-finder`, and the state as a word at the right. A child of another sub-agent takes a dim `└` and 12px of indent per level, inside the row, so every row's rules still reach both sides of the frame.
+- **Task**: sans `body`, one line, with what the agent is on now under it in `micro` dim (`alert` for a failure).
+- **Readout** (56px): the run clock (§10.16), context % in `micro`, and a 2px gauge filled to that percentage, stacked.
+- **Stop**, always visible on a live row. Its slot is held on a finished one, so the readouts keep one column.
 
 Row states:
 
-- **Running:** the 1px `info` live edge (§10.9).
-- **Blocked:** the action tier's echo (§10.18): a 2px amber inset edge and a 5% amber wash.
-- **Cancelled:** the row dims.
+- **Working:** the 1px `info` live edge (§10.9).
+- **Needs your approval, Has a question for you:** the action tier's echo (§10.18), a 2px inset edge and a 5% wash in the ask's tone.
+- **Waiting for** the agent that launched it: no colour, since it asks nothing of the operator.
+- **Stopped:** the row dims.
 
-Stop and Open thread are icon buttons laid over the readout. They appear only on hover or focus, so a row never spends a line on controls.
+### 10.7a Sub-agents in the chat
+
+**One name on every surface:** callsign, then job name (`subagentName`). The class shows only in the agent's own view.
+
+**The launch row** (`AgentLaunchRow`) goes on following the agent after the call has returned: square, name, state word and clock, then what it is on. It is always two lines, because the roster is re-read every few seconds and a row that grew would push the text being read. It never folds into the work log. Once the agent has reported, the row links to the report, which stays where it arrived.
+
+**The composer's plate** counts them, `3 agents working · 1 needs you`, whether or not the main agent is running, and opens the Agents tab.
+
+**The agent's view** (`SubagentDetail`) takes the roster's place in the tab: a row of callsigns to move between agents, the header, then its transcript, brief, tasks, report and changes, each a tab present only when it has content. The message box stays at the foot whichever is open, and says under it that the parent hears only what the agent reports.
+
+Changes are announced to a screen reader when an agent finishes, fails or needs the operator, never on a re-read (`AgentAnnouncer`).
 
 ### 10.8 Controls (button, input, select, chip, toggle)
 
@@ -769,6 +792,8 @@ A coloured border alone is too quiet for the one moment the run cannot continue 
 - Focus inside the tier is a **2px outline in the tone**, not the halo — a halo is clipped by the neighbouring rows (§6 rule 1).
 
 **The echo.** An ask is visible from anywhere, not only where it was raised: the composer's plate is replaced by a strip ("N waiting · Jump ↑"), the thread's rail row takes an inset bar and a tag, and the launchpad's activity row says what is asked. Every echo takes **the ask's own tone**: amber for an approval, blue for a question, red for a decision (`ACTION_TONES` in `ActionFrame.tsx`; nothing parks on a decision yet, so the backend's `AwaitingKind` holds only the first two). The backend reports the kind (`awaiting_kind` on runs and conversations), so a thread that isn't open echoes the same tone as one that is.
+
+**A sub-agent's ask** (`AgentAskDock`) is the same dock with the agent's name in the band. It sits above the composer rather than in its place, since the main agent isn't the one waiting; it never takes focus; and the thread's own ask comes first. Several are offered one at a time (`Next · 1 of 2`), and the one shown holds its place when another arrives. It has no `Y`/`N` keys, which work from anywhere on the page: asks replace each other unprompted, and a press meant for one would settle the next. While the agent's own view is on screen the ask is drawn there instead.
 
 **The question card** — `ActionFrame tone="question"` around `ChoiceList` (`ui/components/ChoiceList.tsx`), and the shape of **any** multi-choice ask:
 

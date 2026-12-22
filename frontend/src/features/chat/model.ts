@@ -114,9 +114,6 @@ export interface ToolInvocation {
   status: ToolStatus;
   /** Characters of arguments streamed so far while `status='preparing'`. */
   argsChars?: number;
-  /** Latest progress note while `status='running'` (`tool.progress`), e.g. the sandbox
-   *  spinning up. */
-  progress?: string;
   /** What came back in a few characters ("12 entries", "exit 0"); undefined when
    *  the result has no shape worth summarizing. */
   outcome?: string;
@@ -139,9 +136,6 @@ export interface ToolInvocation {
   revised?: boolean;
   /** The handle of the sub-agent a delegation call was about, once it has returned. */
   agent?: string;
-  /** How long the call took: `tool.progress` elapsed seconds while out, then the result's
-   *  own measurement. Never a client stopwatch, which would time the stream. */
-  elapsedMs?: number;
   /** What the call saw (a browser screenshot). The backend routes pixels here rather than
    *  letting the wire's user-role carrier surface as a turn the operator never took. */
   images?: ToolImage[];
@@ -293,12 +287,6 @@ export interface HostCommand extends CommandBoundaryFacts, ApprovalCautions {
   error?: string;
   /** Wall clock around the spawn, from the result's own measurement. */
   elapsedMs?: number;
-  /** Output appended from `tool.progress` deltas while `phase` is `running`.
-   *
-   *  One string where the settled command has two: mid-flight the wire interleaves stdout
-   *  and stderr with no field to tell them apart. The card prefers `stdout`/`stderr` once
-   *  the call completes. */
-  streamed?: string;
 }
 
 /** How a View version previews on stage: a captured static file rendered by kind,

@@ -217,12 +217,6 @@ export interface ToolPreparing extends Base {
   /** The id the call was announced under before the stream changed it. */
   replaces?: string | null;
 }
-export interface ToolProgress extends Base {
-  type: "tool.progress";
-  tool_call_id: string;
-  elapsed_s: number | null;
-  partial: string | null;
-}
 /** One typed slice of a wrapped payload. `untrusted` was fenced for the model and
  *  `source` is the fence's attribute; `context_file` is a project instruction file at
  *  `path`. The cold DTOs carry the same shape. */
@@ -708,7 +702,6 @@ export type RunEvent =
   | AnswerRetracted
   | ToolPreparing
   | ToolStarted
-  | ToolProgress
   | ToolCompleted
   | ToolFailed
   | SpanCompleted

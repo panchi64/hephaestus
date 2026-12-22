@@ -29,6 +29,7 @@ class NotificationKind(StrEnum):
     APPROVAL_NEEDED = "approval_needed"
     RUN_COMPLETED = "run_completed"
     RUN_FAILED = "run_failed"
+    RUN_RESTORE_FAILED = "run_restore_failed"
     SAVE_FAILED = "save_failed"
     # The scheduler's kinds: a reminder fires REMINDER (title = task title, body = the
     # prompt verbatim); a task with output channel "notification" fires TASK_OUTCOME at

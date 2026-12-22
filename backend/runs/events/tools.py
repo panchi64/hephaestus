@@ -37,13 +37,6 @@ class ToolPreparing(Body):
     replaces: str | None = None
 
 
-class ToolProgress(Body):
-    type: Literal["tool.progress"] = "tool.progress"
-    tool_call_id: str
-    elapsed_s: float | None = None
-    partial: str | None = None
-
-
 class ToolImage(BaseModel):
     """An image a tool handed back for the model to look at — a screenshot, today.
 

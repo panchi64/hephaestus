@@ -7,14 +7,11 @@ import { CommandBoundary, FenceNote } from "./CommandBoundary";
 import { createAdoptedOpen } from "./ProcessRow";
 import { SurfaceBody, SurfaceCard } from "./surfaceChrome";
 
-/** One stream of output, whichever it is. Capped so a chatty build's log scrolls inside
- *  its own row rather than pushing every command after it off the pane; wrapped hard
- *  because a long unbroken token (a path, a hash) must not widen the pane. */
+/** One stream of output. Capped, so a long log scrolls inside its own row, and broken
+ *  anywhere, so an unbroken path or hash can't widen the pane. */
 const OUTPUT = "max-h-72 overflow-y-auto whitespace-pre-wrap break-all";
 
-/** The row's state as one word, in the same vocabulary the inline terminal uses — the
- *  panel and the transcript are two views of one command and must not name it
- *  differently. */
+/** The words the transcript's own terminal uses: these are two views of one command. */
 const phaseFlag: Record<HostCommandPhase, { status: Status; label: string }> = {
   pending: { status: "warn", label: "Waiting" },
   running: { status: "info", label: "Running" },
@@ -34,26 +31,12 @@ const iconTone: Record<HostCommandPhase, string> = {
 };
 
 /**
- * Everything a thread has run, as one readout.
+ * Every command a thread has run, in one column: what it did to the machine, and what
+ * failed. Failed commands rest open and the rest shut, since a failure's output is what
+ * the operator came for.
  *
- * The transcript already shows each command where it happened, and that is the right
- * place to *watch* one — but it is the wrong place to answer the question this panel
- * exists for: **what has this thread done to my machine, and did any of it fail?** In
- * the transcript a command is separated from the one before it by a turn of reasoning
- * and half a screen of prose, so a failure eight commands back is found by scrolling
- * and remembering. Here the same commands are one column, and the failures are the rows
- * that are already open.
- *
- * **Failed commands rest open; everything else rests shut.** A successful command's
- * output is a record — kept, and read later if at all — while a failed one's output is
- * the whole reason the operator came to this panel, and putting it one click away is
- * putting it behind a click nobody knows to make. The same rule the inline tool card
- * has always followed, applied to a surface whose whole content is commands.
- *
- * Deliberately **read-only**: there is nothing to press here. Approving a command is
- * answered in the dock that takes the composer's slot, where it cannot scroll out of
- * reach; a panel offering a second APPROVE would be a second place to answer one
- * question, and the two would disagree the moment one of them was stale.
+ * Read-only. A command is approved in the dock over the composer, and a second place to
+ * answer would disagree with it once either went stale.
  */
 export function CommandsSurface(props: {
   commands: () => HostCommand[];
@@ -83,11 +66,8 @@ export function CommandsSurface(props: {
 function CommandRow(props: { command: HostCommand }): JSX.Element {
   const c = () => props.command;
   const failed = () => c().phase === "error" || c().phase === "denied";
-  // **A failure opens the row, whenever it becomes one.** Passing the resting state as
-  // the initial value alone would only cover a command that had already failed when the
-  // panel mounted — a command the operator is watching run would fail in front of them
-  // and stay shut. `undefined` is the adopter's "nobody is driving this", so this reads
-  // as: on failure, open; otherwise leave it to whoever last clicked it.
+  // A getter, so a command that fails while it is being watched opens too. `undefined`
+  // leaves the row to whoever last clicked it.
   const { open, toggle } = createAdoptedOpen({
     get open() {
       return failed() ? true : undefined;
@@ -95,13 +75,9 @@ function CommandRow(props: { command: HostCommand }): JSX.Element {
   });
   const flag = () =>
     phaseFlag[c().phase] ?? { status: "idle" as Status, label: c().phase };
-  // While it runs the two streams arrive concatenated, so the body shows that one
-  // text; once it settles the result has them apart and they render as themselves.
-  const settled = () => c().phase !== "running" && c().phase !== "pending";
   const hasBody = () =>
     Boolean(c().stdout) ||
     Boolean(c().stderr) ||
-    Boolean(c().streamed) ||
     c().error != null ||
     c().fenceNote != null ||
     c().reach != null;
@@ -114,15 +90,12 @@ function CommandRow(props: { command: HostCommand }): JSX.Element {
       iconClass={iconTone[c().phase] ?? "text-dim"}
       label="Command"
       title={c().name}
-      /* The command line IS the row — no label reads it better than itself. */
       detail={c().command}
       gap={1}
       trailing={
         <>
-          {/* An unfenced command is the exception worth seeing without opening the
-              row — the fence is what the declaration is worth, and a thread where it
-              did not apply is a thread the operator should know about at rest. The
-              rest of the boundary reads inside, where there is room for the reason. */}
+          {/* Said on the closed row: a command the fence did not hold is worth knowing
+              about without opening it. */}
           <Show when={c().fenced === false}>
             <StatusFlag status="warn">Unfenced</StatusFlag>
           </Show>
@@ -146,17 +119,15 @@ function CommandRow(props: { command: HostCommand }): JSX.Element {
         }
       >
         <CommandBoundary command={c()} />
-        <Show when={settled()} fallback={<StreamedText command={c()} />}>
-          <Show when={c().stdout}>
-            <Text as="div" variant="micro" tone="default" class={OUTPUT}>
-              {c().stdout}
-            </Text>
-          </Show>
-          <Show when={c().stderr}>
-            <Text as="div" variant="micro" tone="alert" class={OUTPUT}>
-              {c().stderr}
-            </Text>
-          </Show>
+        <Show when={c().stdout}>
+          <Text as="div" variant="micro" tone="default" class={OUTPUT}>
+            {c().stdout}
+          </Text>
+        </Show>
+        <Show when={c().stderr}>
+          <Text as="div" variant="micro" tone="alert" class={OUTPUT}>
+            {c().stderr}
+          </Text>
         </Show>
         <Show when={c().error}>
           <Text variant="micro" tone="warn" class="break-words">
@@ -171,17 +142,5 @@ function CommandRow(props: { command: HostCommand }): JSX.Element {
         </Show>
       </Show>
     </SurfaceCard>
-  );
-}
-
-/** Output arriving while the command still runs — one stream, because that is how many
- *  the wire can tell apart mid-flight. */
-function StreamedText(props: { command: HostCommand }): JSX.Element {
-  return (
-    <Show when={props.command.streamed}>
-      <Text as="div" variant="micro" tone="default" class={OUTPUT}>
-        {props.command.streamed}
-      </Text>
-    </Show>
   );
 }

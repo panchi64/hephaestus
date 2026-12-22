@@ -11,6 +11,7 @@ export type NotificationKind =
   | "approval_needed"
   | "run_completed"
   | "run_failed"
+  | "run_restore_failed"
   | "save_failed"
   | "vm_down"
   | "reminder"
