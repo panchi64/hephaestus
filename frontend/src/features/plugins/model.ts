@@ -171,7 +171,7 @@ export function sensitivityLabel(s: Sensitivity): string {
     case "read":
       return "READ";
     case "workspace_write":
-      return "WORKSPACE WRITE";
+      return "PROJECT WRITE";
     case "external_effect":
       return "EXTERNAL EFFECT";
   }

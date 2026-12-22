@@ -926,18 +926,18 @@ One thing has one name, one format and one way of behaving on every screen. Most
 | Put back | reverting files | re-enabling something |
 | Delete; remove | destroy it; detach it and leave the original | both for one action |
 
-A run is Queued, Running, Waiting, Done, Failed, Stopped or Limit reached, and running is always `info`. *Checks: the word and status rows in `frontend/tooling/lint/bans.ts`; `lib/runState` holds the status words. Task against routine, and delete against remove, by review.*
+A run is Queued, Running, Waiting, Done, Failed, Stopped or Limit reached, and running is always `info`. *Checks: the word and status rows in `frontend/tooling/lint/bans.ts`, over the text `vocabulary.ts` reads; `backend/tests/test_operator_wording.py` for HTTP errors and the backend's own exceptions; `lib/runState` holds the status words. Text returned by an ordinary helper, ternaries of status words, task against routine, and delete against remove, by review.*
 
 ### Behaviour
 
-- **Times and numbers** are local and 12-hour, through `~/lib/format`. *Check: `bans.ts`.*
-- **Saving.** A toggle, select or picker saves at once, stays silent on success, and reverts with a toast on failure. Typed fields have a Save button that is enabled only when something changed, then a toast. Text typed while a save runs is never lost: a field that stays uses `createDraft`, and a form that closes or clears wraps its fields in `SavingFields`. Such a form starts its save with `createFormSave`, so a late answer can't close one opened since. *Check: `bans.ts` for an unconditional `onClose` after an `await`; otherwise by review.*
+- **Times and numbers** are local and 12-hour, through `~/lib/format`. *Check: `bans.ts` for `toLocale*String` and the other `to*String` date methods, `Intl.DateTimeFormat`, and reading hours or minutes. A sliced ISO string, by review.*
+- **Saving.** A toggle, select or picker saves at once, stays silent on success, and reverts with a toast on failure. Typed fields have a Save button that is enabled only when something changed, then a toast. Text typed while a save runs is never lost: a field that stays uses `createDraft`, and a form that closes or clears wraps its fields in `SavingFields`. Such a form starts its save with `createFormSave`, so a late answer can't close one opened since. *Check: `bans.ts` for `props.onClose` after an `await` or in a `.then` without `sent.here()`; otherwise by review.*
 - **Undo** reverses its own change on what is there now, and never restores an earlier copy of the whole. *By review.*
 - **Questions.** What a dialog acts on is fixed when it opens, since the page can move behind it. One that names something a lock can hide passes `during`. *By review.*
 - **Unsaved edits.** Closing or leaving asks "Discard your changes?" only when something was typed. *Check: `dirty` is a required prop of `Modal`, `Drawer` and `FramedOverlay`. A page calls `useUnsavedGuard`, by review.*
 - **Confirming.** Ask first when an action can't be undone or writes outside Hephaestus. If it can be undone, act at once and offer Undo. The confirm button repeats the trigger's verb. *By review.*
-- **Success toasts** appear only after the work succeeded. *Check: `bans.ts` for one in a `finally`; otherwise by review.*
-- **Errors** read "Couldn't …" and give the backend's reason. *Checks: `bans.ts` for `instanceof Error`; the page walk for a failed read's reason.*
+- **Success toasts** appear only after the work succeeded. *Check: `bans.ts` for one in a `finally` block or `.finally()`; otherwise by review.*
+- **Errors** read "Couldn't …" and give the backend's reason. *Checks: `bans.ts` for `instanceof Error`, `(err as Error).message` and `String(err)`; the page walk for a failed read's reason. A reason dropped in a `catch`, by review.*
 - **Loading, empty, failed.** Use `Resource` or `DirectoryScreen`. A failed first read shows an error with Retry, never a spinner, an empty state or a zero. *Check: the page walk (`src/app/boot.smoke.test.ts`).* An empty state offers the control it mentions. *By review.*
 - **Copy** that names a button, page or setting uses its exact label. Settings paths read "Settings → Models". *By review.*
 - **Links and shortcuts.** Page paths and settings sections are types, so a wrong one doesn't compile, and a key bound through `lib/keymap` has to be listed in `lib/shortcuts.ts`. *Checks: the type check; `bans.ts` for a path written as plain text.*

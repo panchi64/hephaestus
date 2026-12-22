@@ -9,7 +9,7 @@ export interface Word {
 /** Props and object keys whose strings reach the screen, in JSX or in the options of a
  *  toast, a confirmation or a data table. */
 const VISIBLE_KEY =
-  /^(aria-(label|description|placeholder|roledescription)|alt|label|title|subtitle|heading|placeholder|description|hint|message|detail|note|caption|summary|noun|word|readout|spoken|action|error|success|failure|\w+(Label|Title|Message|Hint|Text|Detail|Description|Placeholder))$/;
+  /^(aria-(label|description|placeholder|roledescription)|alt|label|title|subtitle|heading|placeholder|description|hint|message|detail|note|caption|summary|noun|word|readout|spoken|action|error|success|failure|body|text|tooltip|reason|\w+(Label|Title|Message|Hint|Text|Detail|Description|Placeholder|Reason))$/;
 
 type Report = (node: TSESTree.Node, text: string) => void;
 
@@ -95,6 +95,14 @@ export const vocabulary: TSESLint.RuleModule<"word", [Word[]]> = {
       ) => readText(node, report),
       "CallExpression[callee.name='plural']": (node: TSESTree.CallExpression) =>
         node.arguments.slice(1).forEach((arg) => readText(arg, report)),
+      "VariableDeclarator[id.name=/(^|_)(HINT|LABEL)$/]": (
+        node: TSESTree.VariableDeclarator,
+      ) => readText(node.init, report),
+      ":matches(FunctionDeclaration[id.name=/(Label|Hint)$/], VariableDeclarator[id.name=/(Label|Hint)$/] > :function) ReturnStatement":
+        (node: TSESTree.ReturnStatement) => readText(node.argument, report),
+      "VariableDeclarator[id.name=/(Label|Hint)$/] > ArrowFunctionExpression": (
+        node: TSESTree.ArrowFunctionExpression,
+      ) => readText(node.body, report),
     };
   },
 };

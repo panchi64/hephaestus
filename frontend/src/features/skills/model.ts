@@ -60,7 +60,7 @@ export function skillStatusFlag(published: boolean): Status {
 
 /** What a pin means, for the toggle's tooltip. */
 export const PIN_HINT =
-  "Pinned skills are named in every conversation; others are found by search.";
+  "Pinned skills are named in every thread; others are found by search.";
 
 /** Why the pin control is off for a draft. */
 export const PIN_DRAFT_HINT =

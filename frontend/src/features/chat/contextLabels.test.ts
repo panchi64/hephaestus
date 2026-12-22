@@ -20,7 +20,7 @@ describe("a slug becomes a label without a registry to maintain", () => {
   test("the thread's two axes read as a pair, and an adjective becomes a thing", () => {
     // "Workspace" and "Level" side by side in the breakdown name a posture and a bare
     // scale; the second one has to say what it is a level of.
-    expect(segmentLabel("workspace_posture")).toBe("Workspace posture");
+    expect(segmentLabel("workspace_posture")).toBe("Project posture");
     expect(segmentLabel("level")).toBe("Permission posture");
     expect(segmentLabel("agent_brief")).toBe("Agent brief");
     // The block is an index of tool groups, not a state — "Dormant" alone labels a

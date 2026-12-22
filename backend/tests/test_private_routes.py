@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import cast
 
+from fastapi import FastAPI, Request, Response
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import iter_route_contexts
 
@@ -325,6 +326,13 @@ _exempt(
     "POST /corpus/sources/{source_id}/rebuild",
 )
 _exempt(
+    "the API's own documentation",
+    "GET,HEAD /openapi.json",
+    "GET,HEAD /docs",
+    "GET,HEAD /docs/oauth2-redirect",
+    "GET,HEAD /redoc",
+)
+_exempt(
     "removes without returning content",
     "POST /data/clear/{kind}",
     "DELETE /channels/links/{link_id}",
@@ -337,18 +345,18 @@ def _calls(dependant: Dependant) -> Iterator[object]:
         yield from _calls(sub)
 
 
-def _routes() -> dict[str, bool]:
+def _routes(app: FastAPI) -> dict[str, bool]:
     """Every route as ``METHODS path``, and whether a dependency gates what it names."""
     found: dict[str, bool] = {}
-    for context in iter_route_contexts(create_app().routes):
+    for context in iter_route_contexts(app.routes):
         dependant: object = getattr(context, "dependant", None)
-        if not isinstance(dependant, Dependant):
-            continue  # the OpenAPI and docs pages
         methods = cast("set[str] | None", getattr(context, "methods", None))
         path: object = getattr(context, "path", None)
         assert isinstance(path, str)
-        verbs = ",".join(sorted(methods)) if methods else "WS"
-        calls = set(_calls(dependant))
+        # A mount or a plain Starlette route has no dependencies, so nothing gates it.
+        gateable = isinstance(dependant, Dependant)
+        verbs = ",".join(sorted(methods)) if methods else "WS" if gateable else "ANY"
+        calls = set(_calls(dependant)) if gateable else set[object]()
         found[f"{verbs} {path}"] = any(
             gate in calls and any(f"{{{name}}}" in path for name in names)
             for gate, names in _GATE_PARAMS.items()
@@ -356,8 +364,18 @@ def _routes() -> dict[str, bool]:
     return found
 
 
+def test_a_route_added_without_dependencies_is_listed():
+    async def handler(_request: Request) -> Response:
+        return Response()
+
+    app = FastAPI(openapi_url=None)
+    app.add_route("/raw/{conversation_id}", handler)
+    app.mount("/files", FastAPI())
+    assert _routes(app) == {"GET,HEAD /raw/{conversation_id}": False, "ANY /files": False}
+
+
 def test_every_route_is_gated_or_says_why_not():
-    routes = _routes()
+    routes = _routes(create_app())
     ungated = [route for route, gated in routes.items() if not gated]
     assert_accounted(ungated, [*_GATED_IN_HANDLER, *_EXEMPT])
 
