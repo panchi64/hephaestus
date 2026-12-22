@@ -32,15 +32,17 @@ from agent.injected import injected_part
 from agent.recompose import ParkedFacts, Recomposed, register_recompose
 from core.tasks import wait_all
 from harness.manifest import HarnessContext
+from harness.manifests._subagent_tree import Settling
 from harness.turns import UnattendedTurns
 from models.subagent import SubagentRecord
 from routes.chat import ConversationBusyError, submit_queued
 from routes.chat.thread_composer import ThreadComposer
 from runs import QueuedMessage, Run, RunRegistry
+from runs.stop import StopCause
 from services.agents.definition import ToolAccess
 from services.conversations import ConversationStore
 from services.notifications import NotificationService
-from services.subagent_store import ENDED_STATUSES, SubagentStore
+from services.subagent_store import REPORTED_STATUSES, SubagentStore
 from services.subagents import ROOT_HANDLE
 from services.workspace import split_workspace_key
 
@@ -57,6 +59,12 @@ WAKE_CHAIN_LIMIT = 25
 #: Model requests in the turn a stalled or capped agent gets to file its report: the
 #: report call, then the reply that ends the turn.
 GRACE_REQUESTS = 2
+
+#: What wakes a thread whose unattended turn a clean shutdown cut off.
+INTERRUPTED = (
+    "The platform restarted during the turn you were taking on your own. Carry on from where "
+    + "it stopped, starting with what had just arrived."
+)
 
 _REPORT_ONLY = ToolAccess(allow=frozenset())
 
@@ -96,6 +104,10 @@ class InboxDispatcher:
         #: The status each agent had ended with, by the run that woke it since on a message
         #: its parent did not send. Such a turn owes no report: the one it filed stands.
         self.standing: dict[str, str] = {}
+        #: Marked by whoever reports an agent's turn (``_subagent_wake.py``).
+        self.settling: Settling = Settling()
+        #: Set once the inboxes an earlier process journalled are back, stops included.
+        self.restored: asyncio.Event = asyncio.Event()
         self._turns: UnattendedTurns = UnattendedTurns(ctx)
         self._composer: ThreadComposer = self._turns.composer
         register_recompose(self._runs, WAKE_KIND, self._recompose)
@@ -209,6 +221,17 @@ class InboxDispatcher:
         if run.kind == "chat" and run.conversation_id:
             root = self._roots.get(run.conversation_id, run.conversation_id)
             _ = self._chain.pop(root, None)
+        if (
+            run.kind == WAKE_KIND
+            and run.stop_cause is StopCause.shutdown
+            and run.conversation_id
+            and self._roots.get(run.conversation_id) == run.conversation_id
+        ):
+            # Nobody is there to send it on, and what woke it has left the inbox. A spawned
+            # agent is told on its own (``SubagentWake.restarted``).
+            _ = self._runs.inbox(run.conversation_id, run.owner_id).enqueue(
+                INTERRUPTED, source="system", notice="turn-interrupted"
+            )
         if run.conversation_id:
             # Here rather than in `settled`: that runs as a task, which may not have
             # started by the time a client that saw the run end asks to settle.
@@ -248,35 +271,49 @@ class InboxDispatcher:
 
     async def dispatch(self, owner_id: str, conversation_id: str) -> None:
         """Start the turn that takes this thread's inbox, if nothing is running on it and
-        nothing holds it."""
+        nothing holds it. Waits for the report of a turn that just ended on it, which decides
+        what the next one owes."""
+        while not await self._dispatched(owner_id, conversation_id):
+            pass
+
+    async def _dispatched(self, owner_id: str, conversation_id: str) -> bool:
+        """One try at :meth:`dispatch`; False when a turn ended while it waited for the lock."""
+        # Outside the lock: a report may need it to open the agent's report turn.
+        await self.settling.wait(conversation_id)
         async with self._lock_for(conversation_id):
-            while not self._runs.closing:
-                if self._runs.active_run_for(conversation_id, owner_id) is not None:
+            if conversation_id in self.settling:
+                return False
+            await self._dispatch_locked(owner_id, conversation_id)
+            return True
+
+    async def _dispatch_locked(self, owner_id: str, conversation_id: str) -> None:
+        while not self._runs.closing:
+            if self._runs.active_run_for(conversation_id, owner_id) is not None:
+                return
+            inbox = self._runs.inbox(conversation_id, owner_id)
+            if inbox.waiting_for_operator:
+                return
+            lead = inbox.lead()
+            if lead is None or (lead.source != "operator" and self.stalled(conversation_id)):
+                return
+            try:
+                if lead.source == "operator":
+                    _ = await submit_queued(self._app, conversation_id, lead)
+                else:
+                    await self._wake(owner_id, conversation_id, lead)
+                return
+            except ConversationBusyError:
+                return
+            except HTTPException as exc:
+                if exc.status_code == 409:
                     return
-                inbox = self._runs.inbox(conversation_id, owner_id)
-                if inbox.waiting_for_operator:
-                    return
-                lead = inbox.lead()
-                if lead is None or (lead.source != "operator" and self.stalled(conversation_id)):
-                    return
-                try:
-                    if lead.source == "operator":
-                        _ = await submit_queued(self._app, conversation_id, lead)
-                    else:
-                        await self._wake(owner_id, conversation_id, lead)
-                    return
-                except ConversationBusyError:
-                    return
-                except HTTPException as exc:
-                    if exc.status_code == 409:
-                        return
-                    reason = str(exc.detail)
-                except Exception as exc:
-                    logger.exception("inbox: could not start %s on %s", lead.id, conversation_id)
-                    reason = type(exc).__name__
-                if lead.source != "operator":
-                    return
-                await self._hold_failed(owner_id, conversation_id, lead, reason)
+                reason = str(exc.detail)
+            except Exception as exc:
+                logger.exception("inbox: could not start %s on %s", lead.id, conversation_id)
+                reason = type(exc).__name__
+            if lead.source != "operator":
+                return
+            await self._hold_failed(owner_id, conversation_id, lead, reason)
 
     async def _hold_failed(
         self, owner_id: str, conversation_id: str, lead: QueuedMessage, reason: str
@@ -373,18 +410,15 @@ class InboxDispatcher:
             applied=applied,
             depth=row.depth if row is not None else 0,
         )
-        stands = (
-            row.status
-            if row is not None
-            and records is not None
-            and not report_only
-            and row.status in ENDED_STATUSES
-            and not await self._parent_wrote(records, row, [lead])
-            else None
-        )
         run_id = uuid4().hex
-        if stands is not None:
-            self.standing[run_id] = stands
+        parent = await self.parent_handle(row) if row is not None else ""
+        if (
+            row is not None
+            and not report_only
+            and row.status in REPORTED_STATUSES
+            and not (lead.source == "agent" and lead.sender == parent)
+        ):
+            self.standing[run_id] = row.status
         if row is not None and records is not None:
             # Before the run exists: one that ends at once settles the row, and a later write
             # would leave the agent working forever.
@@ -424,7 +458,12 @@ class InboxDispatcher:
             if row is not None and records is not None:
                 await records.restore(row.id, row.status)
             raise
-        self._runs.inbox(conversation_id, owner_id).take(lead)
+        inbox = self._runs.inbox(conversation_id, owner_id)
+        # No await since the run was registered, so it has taken nothing yet: what waits here
+        # is what its first request takes, and `deliver` sees to anything later.
+        if any(m.source == "agent" and m.sender == parent for m in inbox.deliverable()):
+            _ = self.standing.pop(run_id, None)
+        inbox.take(lead)
         if report_only:
             return True
         self._chain[root] = spent + 1
@@ -433,22 +472,11 @@ class InboxDispatcher:
             _ = self._chain.popitem(last=False)
         return True
 
-    async def _parent_wrote(
-        self, records: SubagentStore, row: SubagentRecord, opening: list[QueuedMessage]
-    ) -> bool:
-        """Whether the agent's parent sent one of the messages its next turn takes: those in
-        ``opening`` or what waits in its inbox."""
+    async def parent_handle(self, row: SubagentRecord) -> str:
+        """The name an agent's parent sends messages under, unique in their tree."""
+        records = self._ctx.services.get(SubagentStore)
         parent = await records.by_child(row.parent_conversation_id)
-        name = parent.handle if parent is not None else ROOT_HANDLE
-        waiting = self._runs.inbox(row.child_conversation_id, row.owner_id).deliverable()
-        return any(m.source == "agent" and m.sender == name for m in [*opening, *waiting])
-
-    async def owe_if_parent_wrote(
-        self, records: SubagentStore, row: SubagentRecord, run_id: str
-    ) -> None:
-        """Hold the turn ``run_id`` to a report again once the agent's parent has written."""
-        if await self._parent_wrote(records, row, []):
-            _ = self.standing.pop(run_id, None)
+        return parent.handle if parent is not None else ROOT_HANDLE
 
     async def _stall(
         self, root: str, owner_id: str, conversation_id: str, *, reason: str | None = None

@@ -27,8 +27,9 @@ from services.subagents.launcher import SubagentView
 #: ``stopped`` (cut off by a limit or a restart) holds no slot.
 LIVE_STATUSES: frozenset[str] = frozenset({"running", "blocked"})
 
-#: Statuses an agent has handed something back with, and can be woken from.
-ENDED_STATUSES: frozenset[str] = frozenset({"done", "failed", "blocked", "stopped"})
+#: Statuses an agent gave itself in a report, which stands until it files another.
+#: ``stopped`` is not one: its work is partial, so its next turn owes a report.
+REPORTED_STATUSES: frozenset[str] = frozenset({"done", "failed", "blocked"})
 
 #: How many replaced reports a row keeps.
 _EARLIER_KEPT = 5
@@ -184,12 +185,13 @@ class SubagentStore:
 
         await in_session(self._db, work)
 
-    async def restore(self, subagent_id: str, status: str) -> None:
-        """Put back the status an agent had ended with, after a turn that changed nothing."""
+    async def restore(self, subagent_id: str, status: str, *, replacing: str = "running") -> None:
+        """Put an agent that ended without reporting back to ``status``, unless its row has
+        moved on from ``replacing`` meanwhile."""
 
         def work(session: Session) -> None:
             row = session.get(SubagentRecord, subagent_id)
-            if row is None or row.status != "running":
+            if row is None or row.status != replacing:
                 return
             row.status = status
             row.ended_at = datetime.now(UTC)
@@ -300,9 +302,7 @@ class SubagentStore:
                 select(SubagentRecord).where(SubagentRecord.status == "running")
             ).all()
             return [
-                row
-                for row in rows
-                if row.run_id not in parked and as_utc(row.started_at) < before
+                row for row in rows if row.run_id not in parked and as_utc(row.started_at) < before
             ]
 
         return await in_session(self._db, work)

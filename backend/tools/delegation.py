@@ -254,8 +254,9 @@ def add_delegation_tools(toolset: FunctionToolset[RunDeps]) -> None:
     @toolset.tool(name="stop")
     async def stop(ctx: RunContext[RunDeps], name: str) -> dict[str, object]:
         """Stop an agent you spawned, or one below it, and everything it spawned.
-        Each stopped agent's parent hears of the stop, with any report it filed first and
-        where a worktree agent's work was left."""
+        One stopped mid-turn still sends you a report saying so, with any it filed first and
+        where a worktree agent's work was left. For one that was blocked or waiting, this
+        result is the whole story."""
         launcher = require_launcher(ctx)
         try:
             stopped = await launcher.stop(ctx.deps.owner_id, ctx.deps.conversation_id or "", name)

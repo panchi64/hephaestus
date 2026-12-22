@@ -200,7 +200,7 @@ class OpenedThread(BaseModel):
 @router.post("/{conversation_id}/open", response_model=OpenedThread)
 async def open_thread(conversation_id: str, request: Request) -> OpenedThread:
     """List a spawned agent's thread in the sidebar under its spawner so the operator can read
-    and message it directly. Its finished turns still report to its parent."""
+    and message it directly. A turn of theirs reaches its parent only as a report it files."""
     parent_id = await deps.store(request).open_child(conversation_id, OPERATOR_ID)
     return OpenedThread(id=conversation_id, parent_id=parent_id)
 

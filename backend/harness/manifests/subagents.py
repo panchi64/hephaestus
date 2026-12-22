@@ -36,15 +36,18 @@ from tools.report import report_toolset
 
 async def _build(ctx: HarnessContext) -> FeatureRuntime:
     records = SubagentStore(ctx.engine, ctx.vault)
-    wake = SubagentWake(ctx, records, ctx.services.get(InboxDispatcher))
+    dispatcher = ctx.services.get(InboxDispatcher)
+    wake = SubagentWake(ctx, records, dispatcher)
     runs = ctx.services.get(RunRegistry)
     stopper = SubagentStopper(records, wake, runs)
     launcher = ConversationSubagents(ctx, records, wake, stopper)
     opened = datetime.now(UTC)
 
     async def report_restart() -> None:
-        # A parked agent resumes when the operator answers, so its run has to be back first.
+        # A parked agent resumes when the operator answers, and one with a report waiting is
+        # woken by it, so both have to be back first.
         _ = await runs.parks_restored.wait()
+        _ = await dispatcher.restored.wait()
         await wake.restarted(opened)
 
     _ = ctx.lifecycle.track("subagent-restart", report_restart())

@@ -352,7 +352,7 @@ class ConversationSubagents(SubagentLauncher):
             # Its parent was stopped while this was being composed; the sweep missed it.
             row = await self._records.by_child(conversation_id)
             if row is not None:
-                _ = await self._stopper.stop_rows(owner_id, [row], stopped_by)
+                _ = await self._stopper.stop_rows(owner_id, [row], stopped_by, caller=thread)
         return LaunchedSubagent(
             subagent_id=run_id,
             conversation_id=conversation_id,
@@ -648,7 +648,9 @@ class ConversationSubagents(SubagentLauncher):
                 hints=["message it, or its parent, instead"],
             )
         rows = [row, *await self._records.descendants(row.child_conversation_id, owner_id)]
-        return await self._stopper.stop_rows(owner_id, rows, StopCause.parent)
+        return await self._stopper.stop_rows(
+            owner_id, rows, StopCause.parent, caller=conversation_id
+        )
 
     @override
     async def tree(self, owner_id: str, conversation_id: str) -> list[SubagentView]:

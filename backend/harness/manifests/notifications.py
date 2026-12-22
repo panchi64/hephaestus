@@ -16,7 +16,6 @@ from collections.abc import Callable
 from agent.park_notice import ParkNotices
 from core.api_scopes import ScopeClaim
 from harness.manifest import FeatureManifest, FeatureRuntime, HarnessContext
-from harness.run_terminal import RunTerminalDispatcher
 from models.notification import NotificationKind
 from routes import notifications as notifications_routes
 from routes.deps import OPERATOR_ID
@@ -78,9 +77,6 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     )
     await ctx.lifecycle.start("notifications", start=notifications.start, stop=notifications.stop)
     conversations.set_save_failed_listener(save_failure_reporter(notifications))
-    # In-flight run-terminal tasks write here; registered after so they stop first, and a run
-    # finishing at shutdown never notifies through a stopped store.
-    ctx.lifecycle.on_stop("run-terminal-notifies", ctx.services.get(RunTerminalDispatcher).drain)
     park_notices = ParkNotices()
     ctx.lifecycle.on_stop("held-park-notices", park_notices.drain)
 

@@ -50,7 +50,9 @@ class SubagentStopper(SubtreeStopper):
                 inbox = self._runs.inbox(row.child_conversation_id, owner_id)
                 held.append((row.child_conversation_id, inbox.stop()))
         try:
-            stopped = await self.stop_rows(owner_id, rows, StopCause.operator)
+            stopped = await self.stop_rows(
+                owner_id, rows, StopCause.operator, caller=conversation_id
+            )
         except BaseException:
             self._release(owner_id, held)
             raise
@@ -59,13 +61,16 @@ class SubagentStopper(SubtreeStopper):
         return stopped
 
     async def stop_rows(
-        self, owner_id: str, rows: list[SubagentRecord], cause: StopCause
+        self, owner_id: str, rows: list[SubagentRecord], cause: StopCause, *, caller: str
     ) -> list[str]:
         """Cancel each row and the run on its thread, returning the handles stopped.
 
-        A live row with no run left (a blocked agent waiting on an answer) counts as stopped:
-        settling it is what stops it."""
+        A live row with no run left (blocked on an answer, or waiting on agents of its own)
+        counts as stopped: settling it is what stops it. No run ends to tell its parent, so
+        that is done here, unless the parent is ``caller`` or is being stopped too."""
         stopped: set[str] = set()
+        idle: list[SubagentRecord] = []
+        told = {caller, *(each.child_conversation_id for each in rows)}
         # Marked before any cancel so the resulting reports don't wake an agent being stopped.
         for each in rows:
             self._mark(each.child_conversation_id, cause)
@@ -76,9 +81,13 @@ class SubagentStopper(SubtreeStopper):
             if run is None or run.is_terminal:
                 if run is None and each.status in LIVE_STATUSES:
                     stopped.add(each.id)
+                    if each.parent_conversation_id not in told:
+                        idle.append(each)
                 continue
             if await self._runs.cancel(run.id, cause=cause):
                 stopped.add(each.id)
+        for each in idle:
+            await self._wake.stopped_idle(each, cause)
         return [each.handle or each.spec_name for each in rows if each.id in stopped]
 
     def stopped_since(self, conversation_id: str, since: float) -> StopCause | None:

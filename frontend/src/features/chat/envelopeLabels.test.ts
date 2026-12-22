@@ -56,6 +56,11 @@ describe("noticeLabel", () => {
     expect(noticeLabel("reply-check", "x").label).toBe("Reply check");
   });
 
+  test("what sets an agent going again is named", () => {
+    expect(noticeLabel("report-due", "x").label).toBe("Report due");
+    expect(noticeLabel("turn-interrupted", "x").label).toBe("Turn interrupted");
+  });
+
   test("a finished command reads with its exit code", () => {
     expect(
       noticeLabel("command-finished", "`make` ended with exit code 0."),
