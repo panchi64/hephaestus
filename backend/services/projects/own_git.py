@@ -127,6 +127,14 @@ class OwnGits:
         self._save()
         return True
 
+    def unkeep(self, root: Path) -> None:
+        """Put a kept root back to recorded with no `.git`, whatever is there now: reading
+        the folder here would take an agent's `.git` for the root's own."""
+        recorded = self._recorded.get(root.resolve())
+        if self._unreadable is None and recorded is not None and recorded.kind == "kept":
+            self._recorded[root.resolve()] = OwnGit("none")
+            self._save()
+
     def intact(self, root: Path) -> bool:
         """Whether ``root``'s `.git` is the one recorded; True for a root not recorded,
         False for every root while the records are unreadable or were let go of. A kept

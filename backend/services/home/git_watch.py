@@ -26,7 +26,7 @@ from pathlib import Path
 from watchfiles import Change, awatch
 
 from core.tasks import STOP_TIMEOUT_S, cancel_and_wait
-from services.projects.own_git import OWN_GITS, own_git_now
+from services.projects.own_git import OWN_GITS
 from services.vm.machines import ConversationMachines
 from services.vm.spec import MachineSpec
 
@@ -336,7 +336,8 @@ class NestedRepoGuard:
         newly_kept = nested not in kept
         # Before the move, so the watch doesn't take out what is being moved back.
         kept.add(nested)
-        own_kept = is_git_dir_name(nested.name) and OWN_GITS.keep(nested.parent)
+        before = OWN_GITS.recorded(nested.parent) if is_git_dir_name(nested.name) else None
+        own_kept = before is not None and OWN_GITS.keep(nested.parent)
         records = self._moved.get((key, nested), [])
         while records and not records[-1].kept_at.exists():
             _ = records.pop()
@@ -351,8 +352,8 @@ class NestedRepoGuard:
             if isinstance(exc, OSError):
                 if newly_kept:
                     kept.discard(nested)
-                if own_kept and own_git_now(nested.parent).kind == "none":
-                    _ = OWN_GITS.record(nested.parent)
+                if own_kept and before is not None and before.kind == "none":
+                    OWN_GITS.unkeep(nested.parent)
             raise
         return moved
 

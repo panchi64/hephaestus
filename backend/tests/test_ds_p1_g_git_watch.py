@@ -12,6 +12,7 @@ from typing import NoReturn
 import pytest
 
 from services.home.git_watch import NestedRepoGuard, Quarantined
+from services.projects.own_git import OwnGits
 
 
 def _nest(root: Path, marker: str) -> Path:
@@ -34,6 +35,20 @@ def _root(tmp_path: Path) -> Path:
     root = tmp_path / "app"
     root.mkdir()
     return root.resolve()
+
+
+def test_un_keeping_a_root_never_takes_what_is_there_now_for_its_own(tmp_path: Path):
+    root = _root(tmp_path)
+    records = OwnGits()
+    _ = records.record(root)
+    assert records.keep(root)
+    _ = subprocess.run(["git", "init", "-q"], cwd=root, check=True, capture_output=True)
+
+    records.unkeep(root)
+
+    recorded = records.recorded(root)
+    assert recorded is not None and recorded.kind == "none"
+    assert not records.intact(root)
 
 
 async def test_a_failed_move_back_keeps_the_record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
