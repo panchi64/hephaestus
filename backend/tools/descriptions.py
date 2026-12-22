@@ -58,7 +58,8 @@ which also removes its logs. A server you start can be shown to the operator wit
 
 Its finish is announced to you on its own, with the exit code, so carry on with other \
 work. In the operator's thread you can end your turn and be woken; a sub-agent hears of \
-it while its turn lasts.""",
+it while its turn lasts. For its first two hours a command keeps its VM from idling out, \
+and if the VM ends in that time you are told, and woken too.""",
     "shell_check_command": f"""\
 Returns a background command's status, its exit code once it has one, and the last \
 {SHELL_MAX_OUTPUT_CHARS:,} characters of its output.

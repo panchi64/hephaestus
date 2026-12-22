@@ -17,6 +17,7 @@ from pydantic_ai import ModelMessage
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from routes.deps import OPERATOR_ID, app_state
+from services.private_area import PrivateArea
 from services.registry import ModelRegistry
 from services.subagents import SubagentParent
 from services.vm.command_watch import KEEPALIVE_S, MAX_WATCHED, CommandWatch, Machines
@@ -46,12 +47,12 @@ class _Announced:
 
 class _Machines(Machines):
     def __init__(self) -> None:
-        self.touched: list[str] = []
+        self.kept: list[tuple[str, float]] = []
         self.hooks: list[Callable[[str], None]] = []
 
     @override
-    def touch(self, key: str) -> None:
-        self.touched.append(key)
+    def keep(self, key: str, seconds: float) -> None:
+        self.kept.append((key, seconds))
 
     @override
     def on_end(self, hook: Callable[[str], None]) -> None:
@@ -232,10 +233,12 @@ async def test_a_held_command_waits_for_its_release(tmp_path: Path):
     assert len(said.said) == 1
 
 
-async def test_an_ended_vm_leaves_the_result_unknown_and_wakes_nobody(tmp_path: Path):
-    said, machines = _Announced(), _Machines()
-    watch = CommandWatch(said, machines)
+@pytest.mark.parametrize(("age", "wakes"), [(0.0, True), (KEEPALIVE_S, False)])
+async def test_an_ended_vm_leaves_the_result_unknown(tmp_path: Path, age: float, wakes: bool):
+    said, machines, now = _Announced(), _Machines(), [100.0]
+    watch = CommandWatch(said, machines, clock=lambda: now[0])
     _watch_one(watch, tmp_path)
+    now[0] += age
     machines.end("other")
     await watch.sweep()
     assert said.said == []
@@ -245,7 +248,7 @@ async def test_an_ended_vm_leaves_the_result_unknown_and_wakes_nobody(tmp_path: 
     await watch.sweep()
 
     [(_, _, text, wake)] = said.said
-    assert not wake
+    assert wake is wakes
     assert "exit code and result are unknown" in text
 
 
@@ -268,11 +271,125 @@ async def test_a_pending_command_keeps_its_vm_only_up_to_the_cap(tmp_path: Path)
     _watch_one(watch, tmp_path)
 
     await watch.sweep()
-    assert machines.touched == ["k"]
+    [(key, seconds)] = machines.kept
+    assert key == "k" and 2.0 < seconds < 60.0
 
-    now[0] += KEEPALIVE_S
+    now[0] += KEEPALIVE_S - 1.0
     await watch.sweep()
-    assert machines.touched == ["k"]
+    assert machines.kept[-1][1] == 1.0
+
+    now[0] += 1.0
+    await watch.sweep()
+    assert len(machines.kept) == 2
+
+
+async def test_stopping_tells_each_thread_without_waking_it(tmp_path: Path):
+    said, now = _Announced(), [100.0]
+    watch = CommandWatch(said, clock=lambda: now[0])
+    _watch_one(watch, tmp_path, conversation_id="old")
+    now[0] += KEEPALIVE_S
+    for command_id, conversation_id in (("b" * 32, "c1"), ("c" * 32, "c2")):
+        watch.watch(
+            owner_id=OPERATOR_ID,
+            conversation_id=conversation_id,
+            key="k",
+            root=tmp_path,
+            folder=f".pydantic-ai-harness/shell/{command_id}",
+            command_id=command_id,
+            command="make",
+        )
+
+    await watch.stop()
+    await watch.stop()
+
+    assert sorted((c, wake) for _, c, _, wake in said.said) == [("c1", False), ("c2", False)]
+    assert all("ended with its computer" in text for _, _, text, _ in said.said)
+
+
+async def test_stopping_is_not_held_up_by_one_thread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr("services.vm.command_watch.STOP_TIMEOUT_S", 0.1)
+    said: list[str] = []
+
+    async def announce(owner_id: str, conversation_id: str, text: str, *, wake: bool) -> None:
+        del owner_id, text, wake
+        if conversation_id == "stuck":
+            _ = await asyncio.Event().wait()
+        if conversation_id == "broken":
+            raise RuntimeError("no")
+        said.append(conversation_id)
+
+    watch = CommandWatch(announce)
+    for number, conversation_id in enumerate(("stuck", "broken", "fine")):
+        watch.watch(
+            owner_id=OPERATOR_ID,
+            conversation_id=conversation_id,
+            key="k",
+            root=tmp_path,
+            folder=FOLDER,
+            command_id=f"{number:032x}",
+            command="make",
+        )
+
+    async with asyncio.timeout(5):
+        await watch.stop()
+
+    assert said == ["fine"]
+
+
+async def test_a_command_pending_at_shutdown_is_told_at_the_next_boot(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    gate = asyncio.Event()
+    gate.set()
+    seen = _model(monkeypatch, gate)
+    home = tmp_path / "home"
+    home.mkdir()
+    async with client_app(home=home) as (client, app):
+        sent = json_body(await client.post("/chat", json={"prompt": "build it"}))
+        conversation_id = s(sent["conversation_id"])
+        await settle(app)
+        _watch_one(_wired(app), tmp_path, conversation_id=conversation_id)
+    assert _notices(seen) == []
+
+    async with client_app(home=home) as (_client, app):
+        for _ in range(100):
+            if _notices(seen):
+                break
+            await asyncio.sleep(0.02)
+        await settle(app)
+
+    [notice] = _notices(seen)
+    assert "ended with its computer" in notice
+
+
+async def test_an_ended_vm_does_not_wake_a_locked_private_thread(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    gate = asyncio.Event()
+    gate.set()
+    seen = _model(monkeypatch, gate)
+    async with client_app() as (client, app):
+        sent = json_body(await client.post("/chat", json={"prompt": "build it"}))
+        conversation_id = s(sent["conversation_id"])
+        await settle(app)
+
+        async def private(*_args: object) -> bool:
+            return True
+
+        monkeypatch.setattr(PrivateArea, "is_private", private)
+        _watch_one(_wired(app), tmp_path, conversation_id=conversation_id)
+        _ = _publish(tmp_path, '{"pid": 4, "exit_code": 0}')
+        runs = app_state(app).runs
+        before = len(runs.list())
+
+        await _wired(app).sweep()
+        await settle(app)
+
+        assert len(runs.list()) == before
+        assert _notices(seen) == []
+        assert len(runs.inbox(conversation_id, OPERATOR_ID).messages) == 1
 
 
 async def test_the_oldest_is_dropped_past_the_bound(tmp_path: Path):

@@ -53,6 +53,8 @@ class _Slot:
     machine: smol.AsyncMachine
     last_used: float
     busy: int = 0
+    #: The idle reap waits until this, leaving ``last_used`` to order eviction.
+    kept_until: float = 0.0
     idle: asyncio.Event = field(default_factory=asyncio.Event)
     #: One backend per working directory: each opens its own handle to the machine.
     backends: dict[str, SmolSandboxBackend] = field(default_factory=dict)
@@ -117,6 +119,12 @@ class ConversationMachines:
         slot = self._slots.get(key)
         if slot is not None:
             slot.last_used = time.monotonic()
+
+    def keep(self, key: str, seconds: float) -> None:
+        """Hold off the idle reap for ``seconds``; eviction for room is unaffected."""
+        slot = self._slots.get(key)
+        if slot is not None:
+            slot.kept_until = max(slot.kept_until, time.monotonic() + seconds)
 
     def on_end(self, hook: Callable[[str], None]) -> None:
         """Call ``hook`` with the key of every machine that is deleted or restarted."""
@@ -189,7 +197,8 @@ class ConversationMachines:
                 await self._end(key, slot)
 
     def _expired(self, slot: _Slot) -> bool:
-        return time.monotonic() - slot.last_used >= self._idle_ttl_s
+        now = time.monotonic()
+        return now - slot.last_used >= self._idle_ttl_s and now >= slot.kept_until
 
     def _lock(self, key: str) -> asyncio.Lock:
         return self._locks.setdefault(key, asyncio.Lock())

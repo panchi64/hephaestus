@@ -8,6 +8,7 @@ from harness.manifest import FeatureManifest, FeatureRuntime, HarnessContext
 from harness.manifests._inbox_dispatch import InboxDispatcher
 from runs import RunRegistry
 from services.conversations import ConversationStore
+from services.private_area import PrivateArea
 from services.subagent_store import SubagentStore
 from services.vm import CommandWatch, ConversationMachines
 
@@ -17,6 +18,7 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     conversations = ctx.services.get(ConversationStore)
     records = ctx.services.get(SubagentStore)
     dispatcher = ctx.services.get(InboxDispatcher)
+    private = ctx.services.get_optional(PrivateArea)
 
     async def announce(owner_id: str, conversation_id: str, text: str, *, wake: bool) -> None:
         spawned = await records.by_child(conversation_id) is not None
@@ -29,8 +31,16 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
         _ = runs.inbox(conversation_id, owner_id).enqueue(
             text, source="system", notice=COMMAND_FINISHED_TOPIC
         )
-        if wake and not spawned:
-            await dispatcher.dispatch(owner_id, conversation_id)
+        if not wake or spawned:
+            return
+        # No turn starts on a private thread while its area is locked.
+        if (
+            private is not None
+            and not private.is_unlocked()
+            and await private.is_private(conversation_id)
+        ):
+            return
+        await dispatcher.dispatch(owner_id, conversation_id)
 
     watch = CommandWatch(announce, ctx.services.get_optional(ConversationMachines))
     await ctx.lifecycle.start("command-watch", start=watch.start, stop=watch.stop)
