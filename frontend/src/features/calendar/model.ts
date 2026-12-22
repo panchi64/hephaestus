@@ -1,41 +1,66 @@
 /** Calendar feature data contracts. */
 
-/** The repetition choices the picker offers, plus `custom` — the read-only bucket for a
- *  rule the backend holds that the picker can't express (an imported or CalDAV-synced
- *  series). It reads as "repeats", never as "none", so a recurring event is never shown
- *  as one-off. */
+/** The repetitions the picker offers, plus `custom` for a stored rule it can't express,
+ *  such as an imported series. */
 export type RecurrenceRule =
   "none" | "daily" | "weekly" | "monthly" | "weekdays" | "custom";
 
-/** What the picker can actually produce. `custom` is display-only — a rule the backend
- *  holds and the picker can't express — so it is never something the operator can pick. */
 export type RecurrenceChoice = Exclude<RecurrenceRule, "custom">;
 
 export interface Calendar {
   id: string;
   name: string;
-  /** Color expressed as a TextTone accent for status chips. */
+  /** Picks the calendar's mark; never shown as a colour. */
   tone: "nominal" | "info" | "warn" | "alert";
+  /** Linked to a CalDAV server. */
   synced: boolean;
-  syncUrl?: string;
+  /** Its server doesn't take changes, so a sync undoes edits made here. */
+  readOnly: boolean;
+  lastSyncedAt?: string;
 }
 
-export interface CalendarEvent {
+/** A calendar the last sync couldn't do, with the backend's reason. */
+export interface SyncFailure {
   id: string;
+  name: string;
+  reason: string;
+}
+
+/** A stored event, or one dated occurrence of a series. */
+export interface CalendarEvent {
+  /** Names this occurrence. `eventId` names the event it belongs to. */
+  id: string;
+  eventId: string;
   calendarId: string;
   title: string;
-  start: string; // ISO datetime
-  end: string; // ISO datetime
+  /** An instant; for an all-day event, UTC midnight of its first day. */
+  start: string;
+  /** An instant; for an all-day event, UTC midnight of the day after its last. */
+  end: string;
   location?: string;
-  /** How the event repeats, for display in the detail panel. */
-  recurrence?: RecurrenceRule;
-  /** Whether this is one instance of a series — the backend's own answer, which is what
-   *  decides whether removing it cancels an occurrence or deletes the event. Never
-   *  inferred from `recurrence`: only the backend knows what it stored. */
+  recurrence: RecurrenceRule;
+  /** Whether this is one occurrence of a series. */
   recurring: boolean;
-  allDay?: boolean;
+  allDay: boolean;
   description?: string;
 }
+
+/** An event to create, with times as the backend stores them. */
+export interface NewEvent {
+  calendarId: string;
+  title: string;
+  start: string;
+  end: string;
+  allDay: boolean;
+  /** The IANA zone whose clock a repeating event follows. */
+  timezone: string;
+  location?: string;
+  description?: string;
+  rrule?: string;
+}
+
+/** The changed fields of an event. An absent field is left as it is. */
+export type EventPatch = Partial<NewEvent> & { clearRrule?: true };
 
 export type CalendarMarkPattern = "filled" | "hollow" | "hatched" | "crossed";
 

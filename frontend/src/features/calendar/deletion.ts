@@ -1,0 +1,29 @@
+import { shortDate } from "~/lib/format";
+import { eventDays } from "./days";
+import type { Calendar, CalendarEvent } from "./model";
+
+const dayOf = (evt: CalendarEvent): string => {
+  const days = eventDays(evt);
+  return days ? shortDate(days.first) : "an unknown date";
+};
+
+/**
+ * What the delete dialog says before anything goes.
+ *
+ * @param evt The event or occurrence the operator opened.
+ * @param series The stored event behind an occurrence; its date is the first one's.
+ * @param calendar The calendar it is on, whose server may hold a copy.
+ */
+export function deletionDetail(
+  evt: CalendarEvent,
+  series: CalendarEvent | undefined,
+  calendar: Calendar | undefined,
+): string {
+  const server = calendar?.synced === true;
+  if (!series)
+    return `${server ? "It is deleted from the calendar's server too. " : ""}This can't be undone.`;
+  const copy = server
+    ? " The series is deleted from the calendar's server too; a single occurrence is only deleted here."
+    : "";
+  return `Delete only the occurrence on ${dayOf(evt)}, or the whole series that began on ${dayOf(series)}?${copy} This can't be undone.`;
+}
