@@ -104,6 +104,15 @@ class ArtifactStore:
 
         return await in_session(self._engine, work)
 
+    async def conversation_of(self, owner_id: str, artifact_id: str) -> str | None:
+        """The thread an artifact belongs to, or None if it isn't the owner's."""
+
+        def work(session: Session) -> str | None:
+            row = session.get(Artifact, artifact_id)
+            return None if row is None or row.owner_id != owner_id else row.conversation_id
+
+        return await in_session(self._engine, work)
+
     async def content(self, owner_id: str, artifact_id: str) -> ArtifactBlob:
         def work(session: Session) -> ArtifactBlob:
             row = self._require(session, owner_id, artifact_id)

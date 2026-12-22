@@ -210,7 +210,11 @@ def _schedule_out(schedule: Schedule) -> TaskSchedule:
     )
 
 
-def _task_out(routine: Routine) -> TaskOut:
+async def _task_reply(request: Request, routine: Routine) -> TaskOut:
+    return _task_out(routine, await deps.hidden_threads(request))
+
+
+def _task_out(routine: Routine, hidden: frozenset[str]) -> TaskOut:
     is_webhook = routine.schedule.type == ScheduleType.WEBHOOK.value
     return TaskOut(
         id=routine.id,
@@ -223,7 +227,7 @@ def _task_out(routine: Routine) -> TaskOut:
         agent_name=routine.agent_name,
         enabled=routine.enabled,
         approved=routine.approved,
-        conversation_id=routine.conversation_id,
+        conversation_id=None if routine.conversation_id in hidden else routine.conversation_id,
         created_at=routine.created_at,
         updated_at=routine.updated_at,
         last_run_at=routine.last_run_at,
@@ -259,7 +263,8 @@ async def list_tasks(request: Request) -> TaskListOut:
     # what the operator happens to be looking at.
     scope = project_clause(ScheduledTask.project_id, await deps.project_scope(request))
     routines = await deps.service(request, RoutineStore).list(OPERATOR_ID, scope=scope)
-    return TaskListOut(items=[_task_out(r) for r in routines])
+    hidden = await deps.hidden_threads(request)
+    return TaskListOut(items=[_task_out(r, hidden) for r in routines])
 
 
 @router.post("", status_code=201, response_model=TaskOut)
@@ -282,7 +287,7 @@ async def create_task(body: TaskCreate, request: Request) -> TaskOut:
         project_id=await deps.active_project(request),
     )
     deps.service(request, SchedulerService).wake()
-    return _task_out(routine)
+    return await _task_reply(request, routine)
 
 
 @router.patch("/{task_id}", response_model=TaskOut)
@@ -298,7 +303,7 @@ async def update_task(task_id: str, body: TaskPatch, request: Request) -> TaskOu
         OPERATOR_ID, task_id, changes, rotate_webhook_token=body.rotate_webhook_token
     )
     deps.service(request, SchedulerService).wake()
-    return _task_out(routine)
+    return await _task_reply(request, routine)
 
 
 class RoutineDraftOut(CamelModel):
@@ -340,7 +345,7 @@ async def publish_routine_draft_route(name: str, body: PublishDraftIn, request: 
         vet,
     )
     deps.service(request, SchedulerService).wake()
-    return _task_out(routine)
+    return await _task_reply(request, routine)
 
 
 @router.delete("/drafts/{name}", status_code=204)
@@ -358,7 +363,7 @@ async def approve_task(task_id: str, request: Request) -> TaskOut:
     )
     routine = await store.approve(OPERATOR_ID, task_id)
     deps.service(request, SchedulerService).wake()
-    return _task_out(routine)
+    return await _task_reply(request, routine)
 
 
 @router.delete("/{task_id}", status_code=204)
@@ -386,7 +391,10 @@ async def list_task_runs(
     task_id: str, request: Request, limit: Annotated[int, Query(ge=1, le=200)] = 50
 ) -> TaskRunListOut:
     runs = await deps.service(request, RoutineStore).runs(OPERATOR_ID, task_id, limit=limit)
-    return TaskRunListOut(items=[_task_run_out(run) for run in runs])
+    hidden = await deps.hidden_threads(request)
+    return TaskRunListOut(
+        items=[_task_run_out(run) for run in runs if run.conversation_id not in hidden]
+    )
 
 
 @router.get("/templates", response_model=TemplateListOut)

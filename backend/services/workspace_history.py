@@ -162,6 +162,15 @@ class WorkspaceHistoryStore:
 
         return await in_session(self._engine, work)
 
+    async def conversation_of(self, owner_id: str, snapshot_id: str) -> str | None:
+        """The thread a snapshot belongs to, or None if it isn't the owner's."""
+
+        def work(session: Session) -> str | None:
+            row = session.get(WorkspaceSnapshot, snapshot_id)
+            return None if row is None or row.owner_id != owner_id else row.conversation_id
+
+        return await in_session(self._engine, work)
+
     async def set_keeper(self, owner_id: str, snapshot_id: str, keeper: bool) -> bool:
         """Bookmark or unbookmark a version. Returns False if unknown/not owned."""
 

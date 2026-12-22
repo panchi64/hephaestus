@@ -334,6 +334,40 @@ async def test_source_counts_leave_private_threads_out(platform: Platform):
     assert opened["surf-summaries"] == 0
 
 
+async def test_a_private_threads_routine_output_is_neither_counted_nor_found(platform: Platform):
+    vault = platform.vault
+    thread = await record_conversation(platform.store, OWNER, ("hello", "hi"))
+    with Session(platform.engine) as session:
+        convo = session.get(Conversation, thread)
+        assert convo is not None
+        convo.private = True
+        session.add(convo)
+        task = ScheduledTask(
+            owner_id=OWNER,
+            kind="agent",
+            title_enc=vault.encrypt_str("Audit"),
+            prompt_enc=vault.encrypt_str("audit"),
+            schedule_type="once",
+            output="chat",
+            pre_authorized=[],
+        )
+        session.add(task)
+        session.flush()
+        session.add(
+            TaskRun(
+                task_id=task.id,
+                conversation_id=thread,
+                finished_at=datetime.now(UTC),
+                outcome="ok",
+                summary_enc=vault.encrypt_str("Three advisories."),
+            )
+        )
+        session.commit()
+
+    assert (await _counts(platform, include_private=True))["surf-routines"] == 0
+    assert (await platform.search("advisories", sources=["routines"])).hits == []
+
+
 async def test_only_sources_that_hold_vectors_offer_a_reindex(platform: Platform):
     rows = await platform.index.list_sources(OWNER)
     assert {row.source_id for row in rows if not row.reindexable} == {

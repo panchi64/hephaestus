@@ -25,6 +25,7 @@ class LinkOut(BaseModel):
 @router.get("/links", response_model=list[LinkOut])
 async def list_links(request: Request) -> list[LinkOut]:
     links = await deps.service(request, ChannelLinks).list(OPERATOR_ID)
+    hidden = await deps.hidden_threads(request)
     return [
         LinkOut(
             id=link.id,
@@ -34,6 +35,7 @@ async def list_links(request: Request) -> list[LinkOut]:
             created_at=link.created_at,
         )
         for link in links
+        if link.conversation_id not in hidden
     ]
 
 

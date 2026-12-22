@@ -28,7 +28,10 @@ from ._helpers import client_app
 class _FakePreviews:
     """Resolves exactly one token to a handle aimed at a real upstream port."""
 
-    def __init__(self, token: str, host_port: int, *, based: bool = False) -> None:
+    def __init__(
+        self, token: str, host_port: int, *, based: bool = False, workspace: str = "thread"
+    ) -> None:
+        self._workspace: str = workspace
         self._token: str = token
         self._handle: PreviewHandle = PreviewHandle(
             token=token,
@@ -41,10 +44,39 @@ class _FakePreviews:
     def resolve(self, token: str) -> PreviewHandle | None:
         return self._handle if token == self._token else None
 
+    def workspace_of(self, token: str) -> str | None:
+        return self._workspace if token == self._token else None
 
-def _previews(token: str, host_port: int, *, based: bool = False) -> Previews:
-    """The route only calls ``resolve``; a real ``Previews`` needs a machine to build."""
-    return cast(Previews, cast(object, _FakePreviews(token, host_port, based=based)))
+    def status(self, token: str) -> str:
+        return "running" if token == self._token else "unknown"
+
+
+def _previews(
+    token: str, host_port: int, *, based: bool = False, workspace: str = "thread"
+) -> Previews:
+    """A real ``Previews`` needs a machine to build."""
+    fake = _FakePreviews(token, host_port, based=based, workspace=workspace)
+    return cast(Previews, cast(object, fake))
+
+
+async def test_a_private_threads_preview_is_shut_while_locked():
+    record: dict[str, str | None] = {}
+    with _http_upstream(record) as port:
+        async with client_app() as (client, app):
+            state = app_state(app)
+            await state.private_area.set_pin("operator", "4821")
+            thread = await state.conversations.create_conversation("operator", private=True)
+            state.previews = _previews("tok", port, workspace=f"{thread}/w1")
+            state.private_area.lock()
+
+            assert (await client.get("/previews/tok/index.html")).status_code == 403
+            status = await client.get("/views/live/status", params={"token": "tok"})
+            assert status.status_code == 403
+
+            assert await state.private_area.unlock("operator", "4821")
+            assert (await client.get("/previews/tok/index.html")).status_code == 200
+            status = await client.get("/views/live/status", params={"token": "tok"})
+            assert status.status_code == 200
 
 
 @contextlib.contextmanager

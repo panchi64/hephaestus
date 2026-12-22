@@ -23,6 +23,7 @@ from routes import deps
 from routes.deps import OPERATOR_ID
 from routes.http import content_disposition
 from services.artifacts import guess_content_type
+from services.workspace import scratch_key
 
 router = APIRouter(prefix="/views", tags=["views"], dependencies=[Depends(deps.private_gate)])
 
@@ -142,6 +143,8 @@ async def get_live_status(token: str, request: Request) -> LiveStatusOut:
     previews = deps.previews(request)
     if previews is None:
         return LiveStatusOut(status="unknown")
+    if workspace := previews.workspace_of(token):
+        await deps.require_private_open(request, scratch_key(workspace))
     return LiveStatusOut(status=previews.status(token))
 
 

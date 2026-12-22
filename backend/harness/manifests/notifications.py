@@ -77,6 +77,7 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     )
     await ctx.lifecycle.start("notifications", start=notifications.start, stop=notifications.stop)
     conversations.set_save_failed_listener(save_failure_reporter(notifications))
+    notifications.set_private_check(conversations.is_private)
     park_notices = ParkNotices()
     ctx.lifecycle.on_stop("held-park-notices", park_notices.drain)
 

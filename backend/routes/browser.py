@@ -72,8 +72,11 @@ async def view(request: Request, conversation_id: str):
     if sessions is None or live is None:
         raise HTTPException(status_code=404, detail=_NO_SESSION)
 
+    area = deps.private_area(request)
+    private = await area.is_private(conversation_id)
+
     def alive() -> bool:
-        return sessions.existing(conversation_id) is live
+        return sessions.existing(conversation_id) is live and (not private or area.is_unlocked())
 
     return sse_stream(lambda: frames(live, alive), _frame)
 

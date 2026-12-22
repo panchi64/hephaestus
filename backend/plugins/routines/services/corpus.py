@@ -9,6 +9,7 @@ from sqlalchemy import ColumnElement, Engine, func
 from sqlmodel import Session, col, select
 
 from core.vault import Vault
+from models.conversation import Conversation
 from services.corpus.records import RecordAdapter, RecordMeta
 from services.recall_index import Collection, Doc, Loaded
 
@@ -79,6 +80,16 @@ def _run_text(session: Session, vault: Vault, owner_id: str, ref: str) -> str | 
     return vault.decrypt_str(run.summary_enc)
 
 
+def _private_runs(session: Session, owner_id: str) -> frozenset[str]:
+    """Runs made in a private thread."""
+    stmt = (
+        select(TaskRun.id)
+        .join(Conversation, col(TaskRun.conversation_id) == col(Conversation.id))
+        .where(Conversation.owner_id == owner_id, col(Conversation.private).is_(True))
+    )
+    return frozenset(session.exec(stmt).all())
+
+
 def routine_runs_adapter(engine: Engine, vault: Vault) -> RecordAdapter:
     return RecordAdapter(
         engine,
@@ -88,4 +99,5 @@ def routine_runs_adapter(engine: Engine, vault: Vault) -> RecordAdapter:
         source_id=SURFACE_ID,
         label="Routine outputs",
         read_text=_run_text,
+        private_ids=_private_runs,
     )

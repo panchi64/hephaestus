@@ -612,13 +612,35 @@ async def require_private_open(request: Request, conversation_id: str) -> None:
 
 
 async def private_gate(request: Request) -> None:
-    """Route dependency refusing a private thread named by a ``conversation_id`` path or
-    query parameter to a caller who may not see it."""
-    conversation_id = request.path_params.get("conversation_id") or request.query_params.get(
-        "conversation_id"
-    )
-    if isinstance(conversation_id, str) and conversation_id:
-        await require_private_open(request, conversation_id)
+    """Route dependency refusing a private thread's material to a caller who may not see it:
+    the thread named by ``conversation_id``, or the one that owns the ``snapshot_id`` (and
+    the ``base`` it is compared with) or ``artifact_id`` the request names."""
+    for thread in await _named_threads(request):
+        await require_private_open(request, thread)
+
+
+async def _named_threads(request: Request) -> list[str]:
+    path = request.path_params
+    threads: list[str | None] = [
+        path.get("conversation_id") or request.query_params.get("conversation_id")
+    ]
+    if snapshot_id := path.get("snapshot_id"):
+        history = workspace_history(request)
+        for named in (snapshot_id, request.query_params.get("base")):
+            if named:
+                threads.append(await history.conversation_of(OPERATOR_ID, named))
+    artifact_id = path.get("artifact_id")
+    if isinstance(artifact_id, str):
+        threads.append(await artifacts(request).conversation_of(OPERATOR_ID, artifact_id))
+    return [thread for thread in threads if thread]
+
+
+async def hidden_threads(request: Request) -> frozenset[str]:
+    """The threads this caller may not see right now: every private one, unless the area is
+    open to them."""
+    if private_visible(request):
+        return frozenset()
+    return await store(request).private_ids(OPERATOR_ID)
 
 
 async def private_upload_gate(request: Request) -> None:

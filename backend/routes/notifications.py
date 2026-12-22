@@ -13,6 +13,7 @@ only exposes what the service already recorded.
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
 from datetime import datetime
 from typing import Annotated, Literal
 
@@ -107,38 +108,52 @@ async def list_notifications(
     unread_only: Annotated[bool, Query()] = False,
 ) -> NotificationListOut:
     items, unread_count = await deps.notifications(request).list_notifications(
-        OPERATOR_ID, limit=limit, before=before, unread_only=unread_only
+        OPERATOR_ID,
+        limit=limit,
+        before=before,
+        unread_only=unread_only,
+        hidden=await deps.hidden_threads(request),
     )
     return NotificationListOut(items=[_out(v) for v in items], unread_count=unread_count)
 
 
 @router.post("/read", response_model=MarkReadOut)
 async def mark_read(body: MarkReadIn, request: Request) -> MarkReadOut:
-    updated = await deps.notifications(request).mark_read(OPERATOR_ID, body.ids)
+    updated = await deps.notifications(request).mark_read(
+        OPERATOR_ID, body.ids, hidden=await deps.hidden_threads(request)
+    )
     return MarkReadOut(updated=updated)
 
 
 @router.post("/read_all", response_model=MarkReadOut)
 async def mark_all_read(request: Request) -> MarkReadOut:
-    updated = await deps.notifications(request).mark_all_read(OPERATOR_ID)
+    updated = await deps.notifications(request).mark_all_read(
+        OPERATOR_ID, hidden=await deps.hidden_threads(request)
+    )
     return MarkReadOut(updated=updated)
 
 
 @router.post("/unread", response_model=MarkReadOut)
 async def mark_unread(body: MarkReadIn, request: Request) -> MarkReadOut:
-    updated = await deps.notifications(request).mark_unread(OPERATOR_ID, body.ids)
+    updated = await deps.notifications(request).mark_unread(
+        OPERATOR_ID, body.ids, hidden=await deps.hidden_threads(request)
+    )
     return MarkReadOut(updated=updated)
 
 
 @router.post("/delete", response_model=DeleteOut)
 async def delete_notifications(body: MarkReadIn, request: Request) -> DeleteOut:
-    deleted = await deps.notifications(request).delete(OPERATOR_ID, body.ids)
+    deleted = await deps.notifications(request).delete(
+        OPERATOR_ID, body.ids, hidden=await deps.hidden_threads(request)
+    )
     return DeleteOut(deleted=deleted)
 
 
 @router.post("/clear_read", response_model=DeleteOut)
 async def clear_read(request: Request) -> DeleteOut:
-    deleted = await deps.notifications(request).delete_read(OPERATOR_ID)
+    deleted = await deps.notifications(request).delete_read(
+        OPERATOR_ID, hidden=await deps.hidden_threads(request)
+    )
     return DeleteOut(deleted=deleted)
 
 
@@ -149,6 +164,17 @@ def frame(event: NotificationEvent) -> str:
     return f"id: {event.seq}\ndata: {payload}\n\n"
 
 
+async def shown_events(request: Request, after: int) -> AsyncGenerator[NotificationEvent]:
+    """The stream's events this caller may see, asked event by event: a private thread's
+    are left out while the area is locked."""
+    area = deps.private_area(request)
+    async for event in deps.notifications(request).subscribe(after):
+        thread = event.notification.conversation_id
+        if thread and not deps.private_visible(request) and await area.is_private(thread):
+            continue
+        yield event
+
+
 @router.get("/stream")
 async def stream_notifications(
     request: Request, last_event_id: Annotated[int | None, Query()] = None
@@ -156,5 +182,4 @@ async def stream_notifications(
     """SSE stream of `notification.created`/`updated`/`deleted`. Reconnect with
     `Last-Event-ID` to replay from the in-memory ring buffer (process-lifetime)."""
     after = parse_last_event_id(request.headers.get("last-event-id"), last_event_id)
-    service = deps.notifications(request)
-    return sse_stream(lambda: service.subscribe(after), frame)
+    return sse_stream(lambda: shown_events(request, after), frame)

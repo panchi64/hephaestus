@@ -35,7 +35,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import deque
-from collections.abc import AsyncIterator, Callable, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Literal
@@ -130,6 +130,7 @@ class NotificationService:
         self._engine: Engine = engine
         self._vault: Vault = vault
         self._channels: list[NotificationChannel] = channels or []
+        self._is_private: Callable[[str], Awaitable[bool]] | None = None
         self._cache: dict[str, NotificationView] = {}
         # Deleted ids whose DB delete is still queued; keeps `rehydrate` from re-reading them.
         self._pending_deletes: set[str] = set()
@@ -196,6 +197,11 @@ class NotificationService:
     @channels.setter
     def channels(self, value: list[NotificationChannel]) -> None:
         self._channels = value
+
+    def set_private_check(self, is_private: Callable[[str], Awaitable[bool]]) -> None:
+        """How a delivery learns that its thread is private, so no title or text of one
+        leaves the machine."""
+        self._is_private = is_private
 
     def add_channel(self, channel: NotificationChannel) -> None:
         """Fan out to one more channel, for a feature that brings its own."""
@@ -273,32 +279,41 @@ class NotificationService:
         self._dispatch(view)
         return view
 
-    async def mark_read(self, owner_id: str, ids: list[str]) -> int:
+    async def mark_read(
+        self, owner_id: str, ids: list[str], *, hidden: Collection[str] = ()
+    ) -> int:
         """Mark specific notifications read. Ids that don't exist, aren't the owner's,
         or are already read are silently skipped — idempotent, never an error. Returns
         how many actually changed."""
-        return self._set_read(owner_id, ids, utcnow())
+        return self._set_read(owner_id, ids, utcnow(), hidden)
 
-    async def mark_all_read(self, owner_id: str) -> int:
+    async def mark_all_read(self, owner_id: str, *, hidden: Collection[str] = ()) -> int:
         """Mark every one of the owner's unread notifications read. Returns how many
         changed."""
-        return self._set_read(owner_id, None, utcnow())
+        return self._set_read(owner_id, None, utcnow(), hidden)
 
-    async def mark_unread(self, owner_id: str, ids: list[str]) -> int:
+    async def mark_unread(
+        self, owner_id: str, ids: list[str], *, hidden: Collection[str] = ()
+    ) -> int:
         """Mark specific read notifications unread. Unknown, unowned, or already-unread
         ids are skipped. Returns how many changed."""
-        return self._set_read(owner_id, ids, None)
+        return self._set_read(owner_id, ids, None, hidden)
 
-    async def delete(self, owner_id: str, ids: list[str]) -> int:
+    async def delete(self, owner_id: str, ids: list[str], *, hidden: Collection[str] = ()) -> int:
         """Delete specific notifications. Unknown or unowned ids are skipped. Returns
         how many were removed."""
         wanted = set(ids)
-        return self._delete(owner_id, lambda view: view.id in wanted)
+        return self._delete(
+            owner_id, lambda view: view.id in wanted and view.conversation_id not in hidden
+        )
 
-    async def delete_read(self, owner_id: str) -> int:
+    async def delete_read(self, owner_id: str, *, hidden: Collection[str] = ()) -> int:
         """Delete every one of the owner's read notifications. Returns how many were
         removed."""
-        return self._delete(owner_id, lambda view: view.read_at is not None)
+        return self._delete(
+            owner_id,
+            lambda view: view.read_at is not None and view.conversation_id not in hidden,
+        )
 
     async def delete_all(self, owner_id: str) -> int:
         """Delete every one of the owner's notifications. Returns how many were removed."""
@@ -337,15 +352,21 @@ class NotificationService:
         limit: int = 50,
         before: datetime | None = None,
         unread_only: bool = False,
+        hidden: Collection[str] = (),
     ) -> tuple[list[NotificationView], int]:
         """Newest-first page of the owner's notifications, plus their current unread
         count. Reads the in-memory index — the same authoritative state `notify` /
         `mark_read` / etc. just updated — rather than a DB round-trip that could lag
-        behind a write still sitting in the drainer's queue."""
+        behind a write still sitting in the drainer's queue. Notifications of a ``hidden``
+        thread are neither listed nor counted."""
         # `before` arrives from a query string, so it is aware only when the client
         # sent an offset — normalize it onto the same scale as the cached values.
         before = as_utc(before)
-        owned = [v for v in self._cache.values() if v.owner_id == owner_id]
+        owned = [
+            v
+            for v in self._cache.values()
+            if v.owner_id == owner_id and v.conversation_id not in hidden
+        ]
         unread_count = sum(1 for v in owned if v.read_at is None)
         if unread_only:
             owned = [v for v in owned if v.read_at is None]
@@ -379,7 +400,13 @@ class NotificationService:
 
     # --- internals --------------------------------------------------------
 
-    def _set_read(self, owner_id: str, ids: Iterable[str] | None, read_at: datetime | None) -> int:
+    def _set_read(
+        self,
+        owner_id: str,
+        ids: Iterable[str] | None,
+        read_at: datetime | None,
+        hidden: Collection[str],
+    ) -> int:
         """Move the owner's notifications to ``read_at`` (``None`` means unread). ``ids``
         of ``None`` covers every cached row; rows already in that state are skipped."""
         if ids is None:
@@ -389,6 +416,8 @@ class NotificationService:
         changed: list[NotificationView] = []
         for view in candidates:
             if view.owner_id != owner_id or (view.read_at is None) == (read_at is None):
+                continue
+            if view.conversation_id in hidden:
                 continue
             updated = replace(view, read_at=read_at)
             self._cache[view.id] = updated
@@ -461,7 +490,14 @@ class NotificationService:
             self._deliveries.submit(_Delivery(channel=channel, view=view))
 
     async def _deliver(self, delivery: _Delivery) -> None:
-        await delivery.channel.deliver(delivery.view)
+        view = delivery.view
+        if (
+            view.conversation_id is not None
+            and self._is_private is not None
+            and await self._is_private(view.conversation_id)
+        ):
+            view = replace(view, title="A private chat needs your attention", body=None)
+        await delivery.channel.deliver(view)
 
     def _on_delivery_drop(self, delivery: _Delivery, exc: Exception) -> None:
         """A channel that gave up. Logged loudly rather than swallowed — the operator's

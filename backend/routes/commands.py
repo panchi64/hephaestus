@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from core.exceptions import CommandValidationError, NotFoundError
@@ -31,7 +31,7 @@ from services.commands import GROUPS, CatalogEntry
 from services.commands.store import CommandView
 from services.workspace import place_kind
 
-router = APIRouter(prefix="/commands", tags=["commands"])
+router = APIRouter(prefix="/commands", tags=["commands"], dependencies=[Depends(deps.private_gate)])
 
 
 class CommandGroupOut(CamelModel):

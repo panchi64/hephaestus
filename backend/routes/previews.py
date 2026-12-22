@@ -21,6 +21,8 @@ are never forwarded inward, and the preview can't set cookies on the API origin.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 
 import httpx2
 from fastapi import APIRouter, HTTPException, Request, Response, WebSocket
@@ -30,9 +32,11 @@ from websockets.asyncio.client import ClientConnection
 from websockets.asyncio.client import connect as ws_connect
 from websockets.exceptions import ConnectionClosed, InvalidHandshake
 
+from core.exceptions import PrivateAreaLocked
 from core.shutdown import ends_on_shutdown, wait_shutdown
 from routes import deps
 from services.vm import PreviewHandle
+from services.workspace import scratch_key
 
 router = APIRouter(prefix="/previews", tags=["previews"])
 
@@ -77,9 +81,37 @@ _PREVIEW_POLICY = (
 )
 
 
-def _preview(request_or_ws: Request | WebSocket, token: str) -> PreviewHandle | None:
+#: How often an open socket checks that its thread may still be shown.
+_LOCK_POLL_S = 1.0
+
+
+@dataclass(frozen=True)
+class _Preview:
+    handle: PreviewHandle
+    #: Whether its thread is private and the area locked, asked again as a stream runs. The
+    #: token is the only credential here, so there is no session to tell the operator by.
+    locked: Callable[[], Awaitable[bool]]
+
+
+async def _preview(request_or_ws: Request | WebSocket, token: str) -> _Preview | None:
     previews = deps.previews(request_or_ws)
-    return previews.resolve(token) if previews is not None else None
+    handle = previews.resolve(token) if previews is not None else None
+    if previews is None or handle is None:
+        return None
+    area = deps.private_area(request_or_ws)
+    workspace = previews.workspace_of(token)
+
+    async def locked() -> bool:
+        if workspace is None or area.is_unlocked():
+            return False
+        return await area.is_private(scratch_key(workspace))
+
+    return _Preview(handle, locked)
+
+
+async def _until_locked(locked: Callable[[], Awaitable[bool]]) -> None:
+    while not await locked():
+        await asyncio.sleep(_LOCK_POLL_S)
 
 
 def _rewrite_location(value: str, prefix: str) -> str:
@@ -118,9 +150,12 @@ def _response_headers(headers: httpx2.Headers, prefix: str) -> dict[str, str]:
 
 @router.api_route("/{token}/{path:path}", methods=_HTTP_METHODS)
 async def proxy_http(token: str, path: str, request: Request) -> Response:
-    handle = _preview(request, token)
-    if handle is None:
+    preview = await _preview(request, token)
+    if preview is None:
         raise HTTPException(status_code=404, detail="preview not found")
+    if await preview.locked():
+        raise PrivateAreaLocked
+    handle = preview.handle
 
     prefix = f"/previews/{token}"
     client: httpx2.AsyncClient = deps.preview_client(request)
@@ -148,6 +183,8 @@ async def proxy_http(token: str, path: str, request: Request) -> Response:
         # finish, so without it a navigated-away stream would leak a connection.
         try:
             async for chunk in ends_on_shutdown(response.aiter_raw()):
+                if await preview.locked():
+                    break
                 yield chunk
         finally:
             await response.aclose()
@@ -161,10 +198,14 @@ async def proxy_http(token: str, path: str, request: Request) -> Response:
 
 @router.websocket("/{token}/{path:path}")
 async def proxy_ws(websocket: WebSocket, token: str, path: str) -> None:
-    handle = _preview(websocket, token)
-    if handle is None:
+    preview = await _preview(websocket, token)
+    if preview is None:
         await websocket.close(code=4404)
         return
+    if await preview.locked():
+        await websocket.close(code=4403)
+        return
+    handle = preview.handle
 
     query = websocket.url.query
     upstream_url = f"ws://127.0.0.1:{handle.host_port}{handle.upstream_path(path)}" + (
@@ -179,10 +220,12 @@ async def proxy_ws(websocket: WebSocket, token: str, path: str) -> None:
 
     async with upstream:
         await websocket.accept(subprotocol=upstream.subprotocol)
-        await _bridge(websocket, upstream)
+        await _bridge(websocket, upstream, preview.locked)
 
 
-async def _bridge(client_ws: WebSocket, upstream: ClientConnection) -> None:
+async def _bridge(
+    client_ws: WebSocket, upstream: ClientConnection, locked: Callable[[], Awaitable[bool]]
+) -> None:
     """Pump frames both ways until either side closes."""
 
     async def client_to_upstream() -> None:
@@ -215,6 +258,7 @@ async def _bridge(client_ws: WebSocket, upstream: ClientConnection) -> None:
         asyncio.create_task(upstream_to_client()),
         # A hot-reload socket never closes on its own; shutdown is what ends it.
         asyncio.create_task(wait_shutdown()),
+        asyncio.create_task(_until_locked(locked)),
     ]
     _done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
     for task in pending:
