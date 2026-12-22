@@ -31,6 +31,7 @@ from pydantic_ai.messages import (
     ModelMessage,
     ModelRequestPart,
     ModelResponsePart,
+    StatePart,
 )
 
 from core.compaction_sections import SummarySection, summary_sections
@@ -437,7 +438,9 @@ def _part_chars(part: ModelRequestPart | ModelResponsePart) -> tuple[int, int]:
     if isinstance(part, ToolCallPart):
         return 0, len(_content_text(part.args))
     if isinstance(part, CapabilityPart):
-        return len(_content_text(part.model_content())) + _frame_chars(part), 0
+        # A later statement of state goes out as its change alone.
+        sent = part.change if isinstance(part, StatePart) else None
+        return len(_content_text(sent or part.model_content())) + _frame_chars(part), 0
     content: object = getattr(part, "content", None)
     if isinstance(content, str):
         return len(content), 0

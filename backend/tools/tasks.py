@@ -8,17 +8,13 @@ for the operator to approve (``tools/plan.py``); this is the running checklist t
 keeps for itself while it works, at every level. They were one thing under one word, which
 is why the word is spent carefully now: nothing in this module says "plan" to the model.
 
-**Registered as a toolset, not as a capability, on purpose.** The capability form also
-injects the list as a tail reminder through its own model-request hook. Taking it whole
-would have put the tools outside the one thing every other tool passes through: the
-namespaced, operator-toggleable catalog (``tools/catalog.py``) whose promise is that the
-settings list and the agent's actual stack cannot diverge. So the toolset comes from the
-capability and the reminder is re-delivered through the seam this codebase already has for
-exactly this — a ``PromptContextProvider``, which lands at the *tail* of the turn's prompt
-for the same prompt-cache reason the harness places it there.
+**Registered as a toolset, not as a capability, on purpose.** The capability form injects
+the list through its own request hook and puts the tools outside the operator-toggleable
+catalog (``tools/catalog.py``). So only the toolset comes from the capability, and
+``agent/state.py`` states the list in history.
 
 **One tool.** ``write`` replaces the whole list, so every status change is a rewrite, and
-the list rides the tail of each turn, so there is nothing to read back.
+history already states the list, so there is nothing to read back.
 
 **It is renamed on the way out** (:data:`UPSTREAM`). The harness registers it as
 ``write_plan`` and validates any allowlist against that, so the name cannot be chosen
@@ -43,8 +39,6 @@ from .deps import PromptContextRequest, RunDeps
 from .describe import registered_tools
 from .harness_events import attributable
 
-# Rendered above the list at the tail of the turn. Short and fixed: the block's *content*
-# changes constantly, so anything static about it belongs here rather than in the churn.
 _PREAMBLE = (
     "Your task list for this conversation, as the operator sees it. Keep it current: mark "
     "a task `in_progress` when you start it and `completed` when it is done."
@@ -224,20 +218,12 @@ def tasks_toolset() -> AbstractToolset[RunDeps]:
 
 
 async def tasks_context(req: PromptContextRequest) -> str:
-    """The current task list, for the tail of this turn's prompt.
-
-    In the tail rather than the head: the list changes on nearly every turn, and a fresh
-    copy per turn is cheaper than an instruction change each time.
-    """
+    """The current task list, or ``""`` when there is none."""
     tasks = req.caps.get_optional(ConversationTasks)
     if tasks is None or req.conversation_id is None:
         return ""
     items = await tasks.items(req.owner_id, req.conversation_id)
-    # No tasks, no block. This is also what keeps an operator who disabled the `tasks`
-    # category from being told to "keep it accurate" with no tools registered to do so:
-    # with the tools gone nothing can create a task, so there is nothing to render. A list
-    # left over from before they disabled it still shows — it describes outstanding work,
-    # and hiding it would be the more surprising of the two.
+    # A list left from before the `tasks` category was disabled still shows: the work is open.
     if not items:
         return ""
     return f"{_PREAMBLE}\n\n{render_tasks(items)}"

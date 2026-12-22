@@ -7,7 +7,7 @@ for the plan and one for the running agents. The files are the ones the folded h
 read or wrote through the file tools, or restored at the previous fold, so they carry over
 from fold to fold. :func:`recent_files` also reads the legacy form, one framed user part.
 
-The task list needs no restoring: it rides every turn's opening request (``tools/tasks.py``).
+The task list needs no restoring: the library states it again after a fold (``agent/state.py``).
 """
 
 from __future__ import annotations

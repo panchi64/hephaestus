@@ -66,8 +66,6 @@ from tools import (
     core_categories,
 )
 from tools.describe import category_names
-from tools.tasks import tasks_context
-from tools.workspace_context import workspace_context
 
 logger = logging.getLogger(__name__)
 
@@ -226,8 +224,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # every category it registers, since availability belongs to the service.
     availability_claims: list[tuple[str, AvailabilityCheck]] = []
     instruction_providers: list[InstructionProvider] = []
-    # The `tasks` and `files` categories are core, so their tail context is seeded here.
-    prompt_context_providers: list[PromptContextProvider] = [tasks_context, workspace_context]
+    prompt_context_providers: list[PromptContextProvider] = []
     for manifest in enabled_manifests:
         # A built-in plugin's tools and prompt blocks go quiet while it is switched off.
         plugin = manifest.name if manifest.plugin is not None else None

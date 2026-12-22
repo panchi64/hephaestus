@@ -34,6 +34,7 @@ from pydantic_ai.messages import (
     CapabilityPart,
     ModelRequestPart,
     NativeToolSearchReturnPart,
+    StatePart,
     ToolAvailabilityDeltaPart,
     ToolSearchReturnPart,
 )
@@ -142,13 +143,15 @@ def with_turn_context(
     Per-turn context is what a turn reads afresh (``core.parts.REREAD_CONTEXT``), or, in a
     request stored before typed context, the chassis tail of its prompt
     (``services/chassis_tail``). The attachment and ``@`` listings and what started the
-    turn (``core.parts.TurnOrigin``) are facts of that turn and stay.
+    turn (``core.parts.TurnOrigin``) are facts of that turn and stay. State recorded on it
+    goes too: the library states the current value against the history before it.
 
     The request is always a copy: the library records its parts on it as it sends, and
     the store's in-memory tree must not pick them up."""
     if not messages or not isinstance(last := messages[-1], ModelRequest):
         return messages
-    kept = [p for p in with_tail(last, []).parts if not isinstance(p, REREAD_CONTEXT)]
+    stale = (*REREAD_CONTEXT, StatePart)
+    kept = [p for p in with_tail(last, []).parts if not isinstance(p, stale)]
     return [*messages[:-1], replace(last, parts=[*kept, *context])]
 
 

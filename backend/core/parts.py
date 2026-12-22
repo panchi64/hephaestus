@@ -35,6 +35,7 @@ from pydantic_ai.messages import (
     ModelSource,
     OperatorSource,
     OperatorText,
+    StatePart,
     UserPromptPart,
 )
 
@@ -105,9 +106,8 @@ class TurnContext(
     attributes=("topic",),
     note=TURN_CONTEXT_NOTE,
 ):
-    """Per-turn state riding the message that opens a turn: the task list, session files,
-    memory recall, how the previous turn ended. Read afresh for each turn, so a regenerate
-    replaces it."""
+    """Per-turn state riding the message that opens a turn: memory recall, the projects, how
+    the previous turn ended. Read afresh for each turn, so a regenerate replaces it."""
 
     topic: str
 
@@ -262,9 +262,10 @@ def unforgeable(text: str) -> str:
 
 def is_message(part: object) -> bool:
     """Whether ``part`` is a message of its own: the operator's words, or anything the
-    platform delivers that isn't the opening request's context or what a fold restored."""
+    platform delivers that isn't state, the opening request's context or what a fold restored."""
     return isinstance(part, UserPromptPart) or (
-        isinstance(part, CapabilityPart) and not isinstance(part, (*OPENING_CONTEXT, Restored))
+        isinstance(part, CapabilityPart)
+        and not isinstance(part, (*OPENING_CONTEXT, Restored, StatePart))
     )
 
 

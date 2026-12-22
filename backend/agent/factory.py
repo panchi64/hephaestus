@@ -64,6 +64,7 @@ from .injections import AnnounceInjections, contributor_id
 from .overhead import MeasureOverhead
 from .prefix_watch import WatchPrefix, watch_prefix_enabled
 from .skills import HomeSkills
+from .state import TurnState
 from .variant import prompt_variant_capability
 
 # The default for a turn composed without the app's dormant declarations — a stateless
@@ -181,6 +182,8 @@ def build_agent(
             # The skills in `~/skills` and the project's skill folders, listed by name and
             # description and loaded with `load_capability` (`agent/skills.py`).
             HomeSkills(),
+            # The task list and session files, recorded in history as changes.
+            TurnState(),
             # The other half of the `narration` argument the describing stage offers every
             # tool: this takes the sentence back off the call before Pydantic AI
             # validates it against a function signature that never declared it. Registered
