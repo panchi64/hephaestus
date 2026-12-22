@@ -101,7 +101,8 @@ function ChoosableList(props: { entries: ChoosableModel[] }): JSX.Element {
     toast.success(`Removed ${target.model}.`, {
       action: {
         label: "Undo",
-        onClick: () => void save((list) => withRestored(list, target, at)),
+        onClick: () =>
+          void save((list) => withRestored(list, target, at, choosableKey)),
         outlivesLock: true,
       },
     });

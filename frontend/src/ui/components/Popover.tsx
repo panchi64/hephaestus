@@ -207,20 +207,17 @@ export function FloatingPanel(props: FloatingPanelProps): JSX.Element {
  *  about the floating half (portal, backdrop, Escape, placement) lives above, so a
  *  caller anchoring to something other than a trigger gets identical behavior. */
 export function Popover(props: PopoverProps): JSX.Element {
-  const [open, setOpen] = createSignal(false);
+  const [open, showPanel] = createSignal(false);
+  // A plain copy, since a second call can come before the signal's write is read.
+  let shown = false;
+  const setOpen = (next: boolean): void => {
+    const opening = next && !shown;
+    shown = next;
+    showPanel(next);
+    // Called from the event and not an effect, so that it may read what it refreshes.
+    if (opening) props.onOpen?.();
+  };
   const close = () => setOpen(false);
-
-  // The open edge, fired from the state change rather than the trigger's click
-  // handler — the trigger is only one of the ways this opens, and a caller asking
-  // "refresh when the panel appears" means whenever it appears.
-  let wasOpen = false;
-  createEffect(
-    () => open(),
-    (isOpen) => {
-      if (isOpen && !wasOpen) props.onOpen?.();
-      wasOpen = isOpen;
-    },
-  );
 
   let triggerRef: HTMLDivElement | undefined;
 

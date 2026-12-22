@@ -369,7 +369,10 @@ async function stopWithCorrection(): Promise<() => void> {
     field.value = "Use slate";
     field.dispatchEvent(new InputEvent("input", { bubbles: true }));
   })()`);
-  await Bun.sleep(100);
+  await until(
+    "Stop & correct",
+    `/correct/i.test(document.querySelector("main [data-tone=stop]")?.textContent)`,
+  );
   await js("document.querySelector('main [data-tone=stop]').click()");
   await waitFor("the stop", async () => stops === 1, 5_000);
   return () => {

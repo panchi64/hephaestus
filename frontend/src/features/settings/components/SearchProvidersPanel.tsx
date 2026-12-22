@@ -119,7 +119,7 @@ export function SearchProvidersPanel(): JSX.Element {
                     <EmptyState
                       icon="search"
                       message="No instance of your own"
-                      hint="Add a SearXNG instance to search through it instead of the built-in one."
+                      hint="Add a search provider to use your own SearXNG instance instead of the built-in one."
                     />
                   }
                 >

@@ -144,7 +144,7 @@ export function installFakeBackend(scenario: Scenario): () => void {
         auth_enabled: false,
         db_missing: false,
       });
-    if (path === "/auth/lock" || path === "/auth/logout") return json(200, {});
+    if (path === "/auth/lock") return json(200, {});
 
     if (path === "/onboarding")
       return json(200, { completed: state.completed });

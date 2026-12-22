@@ -90,13 +90,14 @@ export const choosableKey = (entry: ChoosableEntry): string =>
   `${entry.endpointId}/${entry.model}`;
 
 /** `list` with a removed entry back where it was, unless it is there again already. */
-export function withRestored(
-  list: readonly ChoosableEntry[],
-  entry: ChoosableEntry,
+export function withRestored<T>(
+  list: readonly T[],
+  entry: T,
   at: number,
-): readonly ChoosableEntry[] {
-  return list.some((e) => choosableKey(e) === choosableKey(entry))
-    ? list
+  key: (entry: T) => string,
+): T[] {
+  return list.some((e) => key(e) === key(entry))
+    ? [...list]
     : list.toSpliced(at, 0, entry);
 }
 

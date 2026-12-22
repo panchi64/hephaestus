@@ -20,6 +20,8 @@ import {
   setAccent,
   toast,
   useTheme,
+  type AccentOverrides,
+  type AccentToken,
   type SegmentedOption,
   type ThemeMode,
   type ThemePreference,
@@ -43,15 +45,19 @@ export function AppearanceSection(): JSX.Element {
   // Accents are per mode, and only the one on screen is editable.
   const mode = () => theme.resolved;
 
-  const resetAll = () => {
-    const previous = resetAllAccents();
-    toast.success("Accent colors reset", {
+  const offerUndo = (done: string, cleared: AccentOverrides) =>
+    toast.success(done, {
       action: {
         label: "Undo",
-        onClick: () => restoreAccents(previous),
+        onClick: () => restoreAccents(cleared),
         outlivesLock: true,
       },
     });
+  const resetAll = () => offerUndo("Accent colors reset", resetAllAccents());
+  const resetOne = (token: AccentToken, label: string) => {
+    const cleared = { [mode()]: { [token]: accentValue(mode(), token) } };
+    resetAccent(mode(), token);
+    offerUndo(`${label} color reset`, cleared);
   };
 
   return (
@@ -115,7 +121,7 @@ export function AppearanceSection(): JSX.Element {
                   onChange={(hex) => setAccent(mode(), spec.token, hex)}
                   onReset={
                     isAccentOverridden(mode(), spec.token)
-                      ? () => resetAccent(mode(), spec.token)
+                      ? () => resetOne(spec.token, spec.label)
                       : undefined
                   }
                 />

@@ -12,7 +12,12 @@ import {
   toast,
 } from "~/ui";
 import { changeRoleBinding } from "../data";
-import { BINDABLE_ROLES, MODEL_ROLE_NAMES, moved } from "../model";
+import {
+  BINDABLE_ROLES,
+  MODEL_ROLE_NAMES,
+  moved,
+  withRestored,
+} from "../model";
 import { healthStatus } from "./EndpointHealthFlag";
 import {
   endpointsListing,
@@ -48,7 +53,7 @@ export function FallbackChainsSection(): JSX.Element {
   const applyChain = async (
     role: ChainRole,
     edit: (chain: string[]) => string[],
-  ) => {
+  ): Promise<boolean> => {
     try {
       const reembeds = await changeRoleBinding(role, (bound) => ({
         ...bound,
@@ -56,15 +61,34 @@ export function FallbackChainsSection(): JSX.Element {
       }));
       if (reembeds)
         toast.info("Re-embedding memories and threads for the new model…");
+      return true;
     } catch (e) {
       const name = MODEL_ROLE_NAMES[role].toLowerCase();
       toast.error(`Couldn't update the ${name} chain. ${errorText(e)}`);
+      return false;
     }
   };
   const addToRole = (role: ChainRole, id: string) =>
     applyChain(role, (chain) => (chain.includes(id) ? chain : [...chain, id]));
-  const removeFromRole = (role: ChainRole, id: string) =>
-    applyChain(role, (chain) => chain.filter((x) => x !== id));
+  const removeFromRole = async (role: ChainRole, id: string): Promise<void> => {
+    const name = endpointName(id);
+    let at = 0;
+    const removed = await applyChain(role, (chain) => {
+      at = chain.indexOf(id);
+      return chain.filter((x) => x !== id);
+    });
+    if (!removed || at < 0) return;
+    toast.success(`Removed ${name}.`, {
+      action: {
+        label: "Undo",
+        onClick: () =>
+          void applyChain(role, (chain) =>
+            withRestored(chain, id, at, (each) => each),
+          ),
+        outlivesLock: true,
+      },
+    });
+  };
   const moveInRole = (role: ChainRole, id: string, by: -1 | 1) =>
     applyChain(role, (chain) => moved(chain, id, by));
 

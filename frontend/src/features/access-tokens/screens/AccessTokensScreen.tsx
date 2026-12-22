@@ -80,7 +80,7 @@ export function AccessTokensScreen(): JSX.Element {
           empty={
             <EmptyState
               message="No tokens issued"
-              hint="Issue one to let a script, CLI, or automation reach this API without your password."
+              hint="Issue a token to let a script, CLI, or automation reach this API without your password."
               icon="key"
             />
           }

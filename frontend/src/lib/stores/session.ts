@@ -154,17 +154,6 @@ export async function unlock(password: string): Promise<void> {
   setStatus("unlocked");
 }
 
-/** Drop our session token (the vault stays unlocked server-side). */
-export async function logout(): Promise<void> {
-  try {
-    await api.post("/auth/logout");
-  } catch {
-    /* best effort — clear locally regardless */
-  }
-  clearToken();
-  setStatus("locked");
-}
-
 /** Wipe the vault key from the backend's memory and end all sessions.
  *
  *  The local half is unconditional, as it always was: whatever the backend did or
@@ -216,7 +205,6 @@ export function useSession() {
     refresh,
     setup,
     unlock,
-    logout,
     lock,
     resetWorkspace,
   };
