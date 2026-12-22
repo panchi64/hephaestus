@@ -38,7 +38,11 @@ export function Tabs(props: TabsProps): JSX.Element {
 
   const onKeyDown = (e: KeyboardEvent): void => {
     const { items } = props;
-    const at = items.findIndex((item) => item.value === props.value);
+    const tabs = [
+      ...(list?.querySelectorAll<HTMLElement>('[role="tab"]') ?? []),
+    ];
+    // From the focused tab, since a caller may decline to select the one moved to.
+    const at = tabs.findIndex((tab) => tab === document.activeElement);
     const to =
       e.key === "ArrowRight"
         ? (at + 1) % items.length
@@ -52,7 +56,7 @@ export function Tabs(props: TabsProps): JSX.Element {
     if (to < 0 || !items[to]) return;
     e.preventDefault();
     props.onChange(items[to].value);
-    list?.querySelectorAll<HTMLElement>('[role="tab"]')[to]?.focus();
+    tabs[to]?.focus();
   };
 
   return (

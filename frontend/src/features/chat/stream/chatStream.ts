@@ -427,7 +427,10 @@ export function createChatStream(
     if (read === null || sending()) return;
     if (read.run_id === null && (!due || read.waiting_for_operator)) return;
     // The run answers the operator's own queued message, so it is seated like a send.
-    await resume.reconcileStaleDecision({ seat: true });
+    await resume.reconcileStaleDecision({
+      seat: true,
+      onlyIfIdle: () => !sending(),
+    });
     // A turn that ended before it was found has no drive to report it.
     options.onTurnComplete?.();
   }
@@ -435,7 +438,7 @@ export function createChatStream(
   /** Seat a turn this client never heard of, attaching if it is still running. */
   async function catchUp(): Promise<void> {
     if (untrack(sending)) return;
-    await resume.reconcileStaleDecision();
+    await resume.reconcileStaleDecision({ onlyIfIdle: () => !sending() });
     options.onTurnComplete?.();
   }
 

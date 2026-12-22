@@ -47,6 +47,16 @@ test("next goes round, and a settled ask gives way to the first left", () => {
   p.dispose();
 });
 
+test("one passed to with next, settled, does not take over when it asks again", () => {
+  const p = picking(["a", "b"]);
+  p.next();
+  p.ask("a");
+  expect(p.picker.shown()?.id).toBe("a");
+  p.ask("a", "b");
+  expect(p.picker.shown()?.id).toBe("a");
+  p.dispose();
+});
+
 test("nobody asking shows nothing", () => {
   const p = picking([]);
   expect(p.picker.shown()).toBeUndefined();

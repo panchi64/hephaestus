@@ -9,6 +9,7 @@ title: they are the agent's words about the operator's work.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import UTC, datetime
 
 from pydantic import TypeAdapter
@@ -325,6 +326,25 @@ class SubagentStore:
                 query = query.where(SubagentRecord.root_conversation_id == root_conversation_id)
             rows = session.exec(query).all()
             return sorted(rows, key=lambda row: row.started_at)
+
+        return await in_session(self._db, work)
+
+    async def at_work(self, owner_id: str, running: Collection[str]) -> list[SubagentRecord]:
+        """Every live agent, and any whose own thread is in ``running``: a message from the
+        operator starts a finished one without reopening its record."""
+
+        def work(session: Session) -> list[SubagentRecord]:
+            query = (
+                select(SubagentRecord)
+                .where(SubagentRecord.owner_id == owner_id)
+                .where(
+                    or_(
+                        col(SubagentRecord.status).in_(LIVE_STATUSES),
+                        col(SubagentRecord.child_conversation_id).in_(running),
+                    )
+                )
+            )
+            return list(session.exec(query).all())
 
         return await in_session(self._db, work)
 

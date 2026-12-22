@@ -435,6 +435,8 @@ async def test_the_routes_hide_and_refuse_private_threads_while_locked():
             await client.get("/views/snapshots", params={"conversation_id": chat}),
             await client.get(f"/browser/session/{chat}"),
             await client.get(f"/worktrees/{chat}"),
+            await client.get(f"/conversations/{chat}/subagents"),
+            await client.get(f"/conversations/{chat}/agent/changes"),
         ):
             assert response.status_code == 403
             assert json_body(response) == {"detail": "private_locked"}

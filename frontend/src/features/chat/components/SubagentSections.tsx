@@ -1,6 +1,13 @@
-import { createMemo, For, Show } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Disclosure, EmptyState, Markdown, Text, type TextTone } from "~/ui";
+import {
+  Disclosure,
+  EmptyState,
+  Markdown,
+  Resource,
+  Text,
+  type TextTone,
+} from "~/ui";
 import { plural } from "~/lib/format";
 import {
   fetchAgentChanges,
@@ -181,12 +188,15 @@ export function SubagentChanges(props: {
   fontStep: number;
   softWrap: boolean;
 }): JSX.Element {
-  // Read again when its state changes; a running agent's work moves under the read anyway.
+  const [retries, setRetries] = createSignal(0);
+  const conversationId = createMemo(() => props.agent.conversationId);
+  const open = createMemo(() => props.agent.branchState === "open");
+  const status = createMemo(() => props.agent.status);
+  // Read again when one of these changes, and not on every roster read: a diff is work.
   const changes = createMemo(() => {
-    const { conversationId, branchState, status } = props.agent;
-    return branchState === "open" && status
-      ? fetchAgentChanges(conversationId)
-      : null;
+    status();
+    retries();
+    return open() ? fetchAgentChanges(conversationId()) : null;
   });
   const outcome = () =>
     props.agent.branchState === "merged"
@@ -204,29 +214,38 @@ export function SubagentChanges(props: {
           {outcome()}
         </Text>
       </div>
-      <Show when={changes()}>
-        {(diff) => (
-          <Show
-            when={diff().files.length > 0}
-            fallback={
-              <EmptyState
-                icon="diff"
-                message="Nothing changed yet"
-                hint="Files this agent changes on its branch appear here."
-              />
-            }
-          >
-            <div class="min-h-0 flex-1">
-              <FileList
-                files={diff().files}
-                patch={diff().patch}
-                fontStep={props.fontStep}
-                softWrap={props.softWrap}
-              />
-            </div>
+      <Resource
+        data={changes}
+        loadingLabel="Reading the branch"
+        errorMessage="The branch could not be read"
+        onRetry={() => setRetries((n) => n + 1)}
+      >
+        {(read) => (
+          <Show when={read()}>
+            {(diff) => (
+              <Show
+                when={diff().files.length > 0}
+                fallback={
+                  <EmptyState
+                    icon="diff"
+                    message="Nothing changed yet"
+                    hint="Files this agent changes on its branch appear here."
+                  />
+                }
+              >
+                <div class="min-h-0 flex-1">
+                  <FileList
+                    files={diff().files}
+                    patch={diff().patch}
+                    fontStep={props.fontStep}
+                    softWrap={props.softWrap}
+                  />
+                </div>
+              </Show>
+            )}
           </Show>
         )}
-      </Show>
+      </Resource>
     </div>
   );
 }

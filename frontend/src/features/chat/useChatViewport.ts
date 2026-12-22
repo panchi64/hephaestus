@@ -194,7 +194,8 @@ export function useChatViewport(
     setPanel(selectTab(state().panel, id), id);
   const close = (): void => setPanel({ ...state().panel, open: false });
   const toggle = (): void => {
-    if (shown()) close();
+    // With nothing to show, an open panel would lie in wait for the first view to arrive.
+    if (shown() || tabs().length === 0) close();
     else setPanel({ ...state().panel, open: true });
   };
 

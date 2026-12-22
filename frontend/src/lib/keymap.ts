@@ -85,6 +85,8 @@ function handleKeydown(e: KeyboardEvent): void {
   // An IME mid-composition owns the keystroke; `keyCode` 229 is the only signal some
   // engines give.
   if (e.isComposing || e.keyCode === 229) return;
+  // Taken by the control that has focus, such as a number key in a list of answers.
+  if (e.defaultPrevented) return;
   const combos = combosFor(e, isMac());
   // Without ⌘, Ctrl or Alt the key types a character (Shift only picks which one), so
   // it is ignored while typing.

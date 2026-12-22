@@ -572,7 +572,7 @@ The rule generalizes: **a card is a claim on attention.** Anything ambient — t
 
 **Labelled tabs, one view at a time** (`ViewportTabs`). A tab is glyph, name and figure, always in the same order. Where the names don't fit, the unselected tabs keep glyph and figure and name themselves in a tip; the strip never wraps or drops a tab. A square on a tab means only two things: amber, something in that view needs the operator; red, something failed.
 
-**Only the operator changes the width.** One stored width, 480px to start and 420px at least, changed by dragging the edge and reset by double-clicking it. No view has a width of its own, so nothing moves when a tab is switched.
+**Only the operator changes the width.** One stored width, 480px to start and 420px at least, changed by dragging the edge and reset by double-clicking it. A window too narrow for both squeezes it, down to 320px, without changing the stored width. No view has a width of its own, so nothing moves when a tab is switched.
 
 **A second view only on request.** "Show below" in a tab's menu puts one view under another, with a named header and its own close. The panel never splits itself.
 

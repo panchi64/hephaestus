@@ -795,7 +795,15 @@ class ConversationSubagents(SubagentLauncher):
             context_used=getattr(metrics, "context_used", None) if metrics else None,
             context_window=run.context_window,
         )
-        return replace(view, waiting_on=awaiting_kind(run))
+        # A message from the operator starts a finished agent without reopening its row, so
+        # the row still holds the last run and when it ended.
+        return replace(
+            view,
+            run_id=run.id,
+            waiting_on=awaiting_kind(run),
+            started_at=run.created_at if row.ended_at is not None else view.started_at,
+            ended_at=None,
+        )
 
     async def _latest_answer(self, conversation_id: str) -> str | None:
         turns = await self._conversations.messages_view(conversation_id)

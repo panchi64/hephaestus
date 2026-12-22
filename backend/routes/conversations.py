@@ -333,8 +333,13 @@ async def _agent_counts(request: Request) -> dict[str, _AgentCounts]:
     counts: dict[str, _AgentCounts] = {}
     if records is None:
         return counts
-    for row in await records.live(OPERATOR_ID):
-        run = _live_run(request, row.child_conversation_id)
+    running = {
+        run.conversation_id: run
+        for run in deps.registry(request).list(OPERATOR_ID)
+        if run.conversation_id is not None and not run.is_terminal
+    }
+    for row in await records.at_work(OPERATOR_ID, running):
+        run = running.get(row.child_conversation_id)
         waits = run is not None and awaiting_kind(run) is not None
         if row.status == "blocked" and run is None:
             continue  # on its parent's answer

@@ -44,11 +44,11 @@ export function useSubagentTranscript(
   subagent: () => Subagent,
   onChanged?: () => void,
 ): SubagentTranscript {
-  const id = () => subagent().conversationId;
-  const session = useChatSessionSettled(
-    id,
-    () => `${subagent().status}:${subagent().runId}`,
-  );
+  // Memos: every roster read hands over a new card, and the thread is read again only when
+  // one of these changes.
+  const id = createMemo(() => subagent().conversationId);
+  const turn = createMemo(() => `${subagent().status}:${subagent().runId}`);
+  const session = useChatSessionSettled(id, turn);
   const stream = createChatStream(() => session.value()?.messages, id, {
     activeRun: () => session.value()?.activeRun,
     onTurnComplete: () => onChanged?.(),

@@ -190,6 +190,14 @@ function hasImages(group: BlockGroup): boolean {
 export const isLaunch = (tool: ToolInvocation): boolean =>
   tool.name === "agents_spawn" && tool.agent !== undefined;
 
+/** How many sub-agents a turn has launched so far, a script's launches included. */
+export const launchCount = (blocks: AssistantBlock[] | undefined): number =>
+  (blocks ?? [])
+    .flatMap((b) =>
+      b.kind === "tool" ? [b.tool, ...(b.tool.children ?? [])] : [],
+    )
+    .filter(isLaunch).length;
+
 /** Work that stays on screen whatever folds. Platform failures and images are pinned but are
  *  not live: `liveToolGroupIds` marks only what is running now. */
 function pinsRunInline(group: BlockGroup): boolean {

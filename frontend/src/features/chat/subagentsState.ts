@@ -19,9 +19,10 @@ import {
 
 const POLL_MS = 3000;
 
-/** How long to go on asking once the last one settles: its report wakes the thread a
- *  moment later, and `latestRunId` is how the room finds that run. */
-const WAKE_GRACE_MS = 15_000;
+/** How many more times to ask once the last one settles: its report wakes the thread a
+ *  moment later, and `latestRunId` is how the room finds that run. Counted in reads, since
+ *  a hidden tab makes none. */
+const WAKE_GRACE_READS = 5;
 
 export interface SubagentsApi {
   /** The last answer that came back for the thread on screen. */
@@ -31,11 +32,11 @@ export interface SubagentsApi {
   refetch: () => void;
 }
 
-/** `revision` is bumped by the caller when a turn settles, when a launch has most likely
- *  just happened. */
+/** `revision` changes when the caller knows of a launch, or a turn settles. Nothing is asked
+ *  between reads while no agent is live, so a launch would otherwise go unseen. */
 export function createSubagentsState(
   conversationId: () => string | null,
-  revision: () => number,
+  revision: () => unknown,
 ): SubagentsApi {
   const [reloads, setReloads] = createSignal(0);
   const refetch = (): void => {
@@ -82,23 +83,22 @@ export function createSubagentsState(
     if (read === undefined) return false;
     return (read.ok ? read.subagents : latest()).some(isLive);
   });
-  const [settling, setSettling] = createSignal(false);
+  const [graceReads, setGraceReads] = createSignal(0);
   createEffect(
     () => ({ live: anyLive(), id: conversationId() }),
     ({ live, id }, prev) => {
-      if (live || !prev?.live || prev.id !== id) return;
-      setSettling(true);
-      const timer = setTimeout(() => setSettling(false), WAKE_GRACE_MS);
-      return () => {
-        clearTimeout(timer);
-        setSettling(false);
-      };
+      if (prev && prev.id !== id) setGraceReads(0);
+      else if (prev?.live && !live) setGraceReads(WAKE_GRACE_READS);
     },
   );
-  usePoll(refetch, POLL_MS, {
-    while: () => anyLive() || settling(),
-    visibleOnly: true,
-  });
+  usePoll(
+    () => {
+      refetch();
+      setGraceReads((n) => Math.max(0, n - 1));
+    },
+    POLL_MS,
+    { while: () => anyLive() || graceReads() > 0, visibleOnly: true },
+  );
 
   return {
     latest,

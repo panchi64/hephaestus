@@ -78,6 +78,7 @@ import { registerChatRoomKeymap } from "../chatRoomKeymap";
 import { useChatViewport } from "../useChatViewport";
 import { createThreadChanges } from "../branchState";
 import { chatAsks, rosterCounts } from "../subagentRoster";
+import { launchCount } from "../blocks";
 import { createSubagentsState } from "../subagentsState";
 import { watchWokenRuns } from "../historyLoad";
 import { createTranscriptFollow } from "../transcriptScroll";
@@ -285,9 +286,13 @@ export function ChatRoomScreen(): JSX.Element {
     branch.refetch();
   };
 
-  // Re-read when a turn settles (a launch has likely just happened); polls itself while any agent works.
-  const subagents = createSubagentsState(currentId, () =>
-    stream.sending() ? 0 : 1,
+  // `openId`, since a new thread's agents work and ask during its first turn too.
+  const launches = createMemo(() =>
+    launchCount(stream.messages.at(-1)?.blocks),
+  );
+  const subagents = createSubagentsState(
+    openId,
+    () => `${stream.sending()}:${launches()}`,
   );
 
   const browser = createBrowserState(currentId, browserOpenedSeq);
@@ -308,7 +313,7 @@ export function ChatRoomScreen(): JSX.Element {
   const speaker = (): string =>
     (currentSummary()?.parentId ? ownCallsign() : undefined) ??
     agentDisplayName(threadAgentName(currentSummary()?.agentName));
-  const viewport = useChatViewport(currentId, {
+  const viewport = useChatViewport(openId, {
     ...stream,
     speaker,
     browser,
@@ -320,7 +325,7 @@ export function ChatRoomScreen(): JSX.Element {
   });
 
   watchWokenRuns({
-    currentId,
+    currentId: openId,
     latestRunId: subagents.latestRunId,
     liveRunId: stream.liveRunId,
     idle: () => !stream.sending() && history() === "ready",
@@ -403,11 +408,14 @@ export function ChatRoomScreen(): JSX.Element {
     return project ? directoryLabel(project) : summary.workspace;
   };
 
-  // Derived once for both menus: the `@` files and `/` commands must come from the same checkout.
-  const composerProjectId = (): string | null =>
-    currentSummary()?.projectId ??
-    (currentId() === null ? stagedProjectId() : null) ??
-    null;
+  // Derived once for both menus: the `@` files and `/` commands must come from the same
+  // checkout. A memo, or each refresh of the thread list would read the commands again.
+  const composerProjectId = createMemo<string | null>(
+    () =>
+      currentSummary()?.projectId ??
+      (currentId() === null ? stagedProjectId() : null) ??
+      null,
+  );
 
   // Every `/` action reuses a relay this room already owns. `fork` takes the newest turn.
   const agents = useAgentsSettled(() => composerProjectId() ?? undefined).value;

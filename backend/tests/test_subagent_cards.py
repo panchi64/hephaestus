@@ -11,6 +11,7 @@ from fastapi import FastAPI
 from pydantic import JsonValue
 
 from routes.deps import app_state
+from runs import Run, RunStream
 from services.agents import builtin_roster
 from services.projects.repo import run_git_ok
 from services.subagents import LaunchedSubagent, SubagentParent
@@ -85,6 +86,33 @@ async def test_an_agent_blocked_on_its_parent_asks_nothing_of_the_operator(
 
         assert (card["status"], card["waiting_on"]) == ("blocked", "parent")
         assert await _counts(client, root) == (0, 0)
+
+
+async def test_a_finished_agent_the_operator_messages_counts_again(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    patch_model_resolution(monkeypatch, output_text="ok")
+    async with client_app() as (client, app):
+        root = await _root(app)
+        started = await _launch(app, root)
+        await settle_run(app, started.run_id)
+        await records_of(app).settle(started.subagent_id, status="done", summary="Finished.")
+        assert await _counts(client, root) == (0, 0)
+
+        # The record stays `done`: only a message from another agent reopens it.
+        again = Run(
+            id="again",
+            kind="chat",
+            owner_id=OWNER,
+            conversation_id=started.conversation_id,
+            stream=RunStream(),
+        )
+        app_state(app).runs.register(again)
+
+        card = await _card(client, root)
+        assert card["status"] in ("queued", "running")
+        assert (card["run_id"], card["ended_at"]) == (again.id, None)
+        assert await _counts(client, root) == (1, 0)
 
 
 async def test_a_working_agent_waits_on_nobody_and_counts_for_its_thread(

@@ -394,9 +394,7 @@ async def run_git_ok(
     writes: Sequence[Path] = (),
     index: Path | None = None,
 ) -> str:
-    code, out, err = await run_git(
-        tree, *args, root=root, reads=reads, writes=writes, index=index
-    )
+    code, out, err = await run_git(tree, *args, root=root, reads=reads, writes=writes, index=index)
     if code != 0:
         raise WorktreeError((err or out).strip() or f"git {' '.join(args)} failed")
     return out
