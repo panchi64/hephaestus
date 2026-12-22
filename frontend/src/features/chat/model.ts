@@ -447,6 +447,8 @@ export interface ChatSession {
   title: string;
   /** No stored title yet, so `title` is the derived fallback. */
   untitled: boolean;
+  /** Filed in the Private area. */
+  private: boolean;
   messages: ChatMessage[];
   context: ContextUsage | null;
   /** Null for a thread that never ran. */

@@ -4,6 +4,8 @@
  * has the same URL and only the entry tells two of them apart, on Back and after a reload.
  */
 
+import { NEW_DRAFT, NEW_PRIVATE_DRAFT } from "./threadDrafts";
+
 export interface NewThreadVisit {
   /** Null for an entry no surface here made, such as a typed URL. */
   visit: string | null;
@@ -13,16 +15,10 @@ export interface NewThreadVisit {
   draft: string;
 }
 
-const DRAFT = "chat:new";
-const PRIVATE_DRAFT = "chat:new:private";
-
-/** The key the room's composer keeps a saved thread's unsent draft under. */
-export const threadDraftKey = (id: string): string => `chat:${id}`;
-
 export const BARE_VISIT: NewThreadVisit = {
   visit: null,
   private: false,
-  draft: DRAFT,
+  draft: NEW_DRAFT,
 };
 
 let made = 0;
@@ -39,7 +35,7 @@ export function makeVisit(options: {
 }): NewThreadVisit {
   // Not `randomUUID`, which plain-http origins lack.
   const visit = `${Date.now().toString(36)}-${++made}`;
-  const shared = options.private ? PRIVATE_DRAFT : DRAFT;
+  const shared = options.private ? NEW_PRIVATE_DRAFT : NEW_DRAFT;
   const taken =
     options.ownDraft || options.waiting?.some((w) => w.draft === shared);
   return {

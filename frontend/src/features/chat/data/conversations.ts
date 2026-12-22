@@ -40,6 +40,7 @@ async function fetchSession(id: string): Promise<ChatSession> {
     id: dto.id,
     title: deriveTitle(dto),
     untitled: dto.title === null,
+    private: dto.private ?? false,
     messages: dto.messages.map(toMessage),
     context: dto.context,
     stats: dto.stats ? toStats(dto.stats) : null,

@@ -8,9 +8,14 @@ const store = new Map<string, string>();
   getItem: (key: string) => store.get(key) ?? null,
   setItem: (key: string, value: string) => void store.set(key, value),
   removeItem: (key: string) => void store.delete(key),
+  key: (index: number) => [...store.keys()][index] ?? null,
+  get length() {
+    return store.size;
+  },
 };
 
-const { loadDraft, moveDraft, saveDraft } = await import("./composerDraft");
+const { keepDraftsInMemory, loadDraft, moveDraft, saveDraft, setDraftHome } =
+  await import("./composerDraft");
 
 beforeEach(() => store.clear());
 
@@ -21,6 +26,60 @@ describe("composer drafts", () => {
     saveDraft("chat:a", "");
     expect(store.has("heph.draft.chat:a")).toBe(false);
     expect(loadDraft(undefined)).toBe("");
+  });
+});
+
+const stored = (key: string) => store.get(`heph.draft.${key}`);
+
+describe("where a draft is kept", () => {
+  test("moving to memory takes the draft off disk, and moving back returns it", () => {
+    saveDraft("h1", "words");
+    setDraftHome("h1", "memory");
+    expect(stored("h1")).toBeUndefined();
+    expect(loadDraft("h1")).toBe("words");
+    saveDraft("h1", "more words");
+    expect(stored("h1")).toBeUndefined();
+    setDraftHome("h1", "storage");
+    expect(stored("h1")).toBe("more words");
+  });
+
+  test("undecided writes nothing to disk and loses nothing already there", () => {
+    saveDraft("h2", "before");
+    setDraftHome("h2", "undecided");
+    expect(loadDraft("h2")).toBe("before");
+    saveDraft("h2", "after");
+    expect(stored("h2")).toBe("before");
+    setDraftHome("h2", "storage");
+    expect(stored("h2")).toBe("after");
+    setDraftHome("h2", "undecided");
+    saveDraft("h2", "decided");
+    expect(stored("h2")).toBe("decided");
+  });
+
+  test("a draft cleared while undecided stays cleared", () => {
+    saveDraft("h3", "before");
+    setDraftHome("h3", "undecided");
+    saveDraft("h3", "");
+    expect(loadDraft("h3")).toBe("");
+    setDraftHome("h3", "storage");
+    expect(stored("h3")).toBeUndefined();
+  });
+
+  test("a prefix kept in memory drops what was stored under it, and only that", () => {
+    saveDraft("quiet:1", "old");
+    saveDraft("loud:1", "kept");
+    keepDraftsInMemory("quiet:");
+    expect([...store.values()]).toEqual(["kept"]);
+    saveDraft("quiet:2", "new");
+    expect([...store.values()]).toEqual(["kept"]);
+    expect(loadDraft("quiet:2")).toBe("new");
+  });
+
+  test("a move out of memory stays in memory", () => {
+    saveDraft("quiet:3", "hush");
+    moveDraft("quiet:3", "h4");
+    expect(loadDraft("h4")).toBe("hush");
+    expect(stored("h4")).toBeUndefined();
   });
 });
 

@@ -33,6 +33,7 @@ import {
   returnDraft,
   takeReturnedFiles,
 } from "../returnedDrafts";
+import { fileDrafts } from "../threadDrafts";
 import { ThreadGate } from "../components/ThreadGate";
 import { isApiError } from "~/lib/api";
 import { DEFAULT_EFFORT } from "~/lib/effort";
@@ -84,6 +85,7 @@ import { chatAsks, rosterCounts } from "../subagentRoster";
 import { launchCount } from "../blocks";
 import { createSubagentsState } from "../subagentsState";
 import { watchWokenRuns } from "../historyLoad";
+import { ScrollStorageContext } from "../scrollMemory";
 import { createTranscriptFollow } from "../transcriptScroll";
 import { isNamedInPlace } from "../stream/binding";
 import { createRenameConversation } from "../components/RenameConversationModal";
@@ -121,7 +123,7 @@ function ChatRoom(): JSX.Element {
     createdIn,
     summary: currentSummary,
     title,
-    privateId,
+    filing,
     history,
     reloadHistory,
     stream,
@@ -175,11 +177,7 @@ function ChatRoom(): JSX.Element {
   };
 
   /** Whether the open thread, or the one staged, is filed in the Private area. */
-  const isPrivate = (): boolean => {
-    const id = currentId();
-    if (id === null) return stagedPrivate();
-    return currentSummary()?.private ?? privateId() === id;
-  };
+  const isPrivate = (): boolean => filing() === "private";
 
   /** A new thread on request; it keeps the current one's project and privacy. From an
    *  already staged composer it changes nothing. */
@@ -264,6 +262,17 @@ function ChatRoom(): JSX.Element {
   const subagents = createSubagentsState(
     currentId,
     () => `${stream.sending()}:${launches()}`,
+  );
+
+  // A sub-agent's thread is filed with the one that launched it, and most have no row.
+  createEffect(
+    () => ({
+      as: filing(),
+      ids: subagents.latest().map((agent) => agent.conversationId),
+    }),
+    ({ as, ids }) => {
+      for (const id of ids) fileDrafts(id, as);
+    },
   );
 
   const browser = createBrowserState(currentId, browserOpenedSeq);
@@ -569,7 +578,11 @@ function ChatRoom(): JSX.Element {
   const measureOverlay = (el: HTMLElement) => overlayObserver.observe(el);
 
   return (
-    <RoomContexts allowHost={allowHost} agents={agentDirectory}>
+    <RoomContexts
+      allowHost={allowHost}
+      agents={agentDirectory}
+      storesScroll={() => filing() === "ordinary"}
+    >
       <AgentAnnouncer
         conversationId={currentId()}
         agents={subagents.latest()}
@@ -825,12 +838,15 @@ function ChatRoom(): JSX.Element {
 function RoomContexts(props: {
   allowHost: AllowHost;
   agents: AgentDirectory;
+  storesScroll: () => boolean;
   children: JSX.Element;
 }): JSX.Element {
   return (
     <AllowHostContext value={props.allowHost}>
       <AgentDirectoryContext value={props.agents}>
-        {props.children}
+        <ScrollStorageContext value={props.storesScroll}>
+          {props.children}
+        </ScrollStorageContext>
       </AgentDirectoryContext>
     </AllowHostContext>
   );

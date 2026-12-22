@@ -76,6 +76,7 @@ function createSituation(entry: Entry): () => ThreadSituation {
     privateId: chat.privateId(),
     // Unknown until the first status read, and unknown is not shut.
     privateLocked: privateStatus() !== undefined && !privateUnlocked(),
+    stagedShut: (visitAt(entry)?.private ?? false) && !privateUnlocked(),
     seat: chat.currentId(),
     history: chat.history(),
   });
@@ -214,7 +215,10 @@ export function followThreadRoute(navigator: ThreadNavigator): void {
     () => {
       const now = view();
       const revealed = now.kind === "thread" ? titleReveals[now.id] : undefined;
-      return viewTitle(now, revealed ?? chat.title());
+      return viewTitle(now, {
+        title: revealed ?? chat.title(),
+        filing: chat.filing(),
+      });
     },
     (title) => {
       setThreadTitle(title);

@@ -4,6 +4,7 @@
  */
 
 import type { HistoryStatus } from "./historyStatus";
+import type { Filing } from "./threadDrafts";
 
 const ROOT = "/chat";
 const NEW = "new";
@@ -46,6 +47,9 @@ export interface ThreadSituation {
   privateId: string | null;
   /** The Private area is known to be shut. */
   privateLocked: boolean;
+  /** The new thread `/chat/new` stands for is staged as private, and the area isn't known
+   *  to be open. Unknown counts as shut here, since its text would be shown at once. */
+  stagedShut: boolean;
   /** The thread the room is seated on, and how its history read stands. */
   seat: string | null;
   history: HistoryStatus;
@@ -57,8 +61,16 @@ export type ThreadView =
   | { kind: "entry"; to: string | null }
   | { kind: "new" }
   | { kind: "thread"; id: string }
-  | { kind: "locked"; id: string }
+  /** A null id is a new thread staged as private. */
+  | { kind: "locked"; id: string | null }
   | { kind: "missing"; id: string };
+
+function threadView(id: string, s: ThreadSituation): ThreadView {
+  const read = s.seat === id ? s.history : "loading";
+  if (read === "locked" || (s.privateLocked && s.privateId === id))
+    return { kind: "locked", id };
+  return { kind: read === "missing" ? "missing" : "thread", id };
+}
 
 export function resolveThread(s: ThreadSituation): ThreadView {
   switch (s.place.at) {
@@ -69,16 +81,10 @@ export function resolveThread(s: ThreadSituation): ThreadView {
         return { kind: "entry", to: threadPath(s.sessions[0]?.id ?? null) };
       return { kind: "entry", to: s.sessionsFailed ? threadPath(null) : null };
     case "new":
-      return s.adopted === null
-        ? { kind: "new" }
-        : { kind: "thread", id: s.adopted };
-    case "thread": {
-      const { id } = s.place;
-      const read = s.seat === id ? s.history : "loading";
-      if (read === "locked" || (s.privateLocked && s.privateId === id))
-        return { kind: "locked", id };
-      return { kind: read === "missing" ? "missing" : "thread", id };
-    }
+      if (s.adopted !== null) return threadView(s.adopted, s);
+      return s.stagedShut ? { kind: "locked", id: null } : { kind: "new" };
+    case "thread":
+      return threadView(s.place.id, s);
   }
 }
 
@@ -113,14 +119,15 @@ export function redirectFor(
   view: ThreadView,
 ): string | null {
   if (view.kind === "entry") return view.to;
-  if (place.at === "new" && view.kind === "thread") return threadPath(view.id);
-  return null;
+  const id = "id" in view ? view.id : null;
+  return place.at === "new" && id !== null ? threadPath(id) : null;
 }
 
-/** What the tab calls the view; null where the page's own name serves. */
+/** What the tab calls the view; null where the page's own name serves. The browser writes
+ *  tab titles to its history on disk, so only a thread known to be ordinary is named. */
 export function viewTitle(
   view: ThreadView,
-  openTitle: string | undefined,
+  open: { title: string | undefined; filing: Filing },
 ): string | null {
   switch (view.kind) {
     case "new":
@@ -130,7 +137,8 @@ export function viewTitle(
     case "missing":
       return "Thread not found";
     case "thread":
-      return openTitle ?? null;
+      if (open.filing === "private") return "Private thread";
+      return (open.filing === "ordinary" && open.title) || null;
     default:
       return null;
   }

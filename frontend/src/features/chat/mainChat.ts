@@ -38,16 +38,13 @@ import {
   type ChatSummary,
   type PermissionLevel,
 } from "./model";
-import {
-  BARE_VISIT,
-  sameVisit,
-  threadDraftKey,
-  type NewThreadVisit,
-} from "./newThreadVisit";
+import { BARE_VISIT, sameVisit, type NewThreadVisit } from "./newThreadVisit";
 import { seatPermission } from "./permissionSeat";
 import { createReadOnView } from "./readOnView";
 import { returnDraft } from "./returnedDrafts";
+import { forgetStoredScroll } from "./scrollMemory";
 import { createChatStream } from "./stream/chatStream";
+import { fileDrafts, threadDraftKey, type Filing } from "./threadDrafts";
 
 export interface MainChat {
   /** The thread the room is seated on; null is a new one. A new thread takes its backend
@@ -78,6 +75,8 @@ export interface MainChat {
   /** The last open thread known to be filed in the Private area. It outlives the seat and
    *  the list row, which are both gone once the area locks. */
   privateId: Accessor<string | null>;
+  /** How the open thread, or the one staged, is filed. */
+  filing: Accessor<Filing>;
   /** Where the open thread's history read stands. */
   history: Accessor<HistoryStatus>;
   /** Read the open thread's history again. */
@@ -135,6 +134,8 @@ export function mainChat(): MainChat {
       if (id === seated && !another) return;
       // The choices below are dropped by a change of id, which this isn't.
       if (id === seated) resetChoices();
+      // Before the composer can write under this key: the list may not have said yet.
+      if (id !== null) fileDrafts(id, "unknown");
       seated = id;
       moves++;
       setAdopted(null);
@@ -186,6 +187,8 @@ export function mainChat(): MainChat {
     const unanswered = new Set<NewThreadVisit>();
     let creating: NewThreadVisit = BARE_VISIT;
     const [createdIn, setCreatedIn] = createSignal<string | undefined>();
+    // The last thread created here outside the Private area, known before its row is.
+    const [ordinaryId, setOrdinaryId] = createSignal<string | null>(null);
     /** The new thread has its backend id. It is the same thread, so what the operator
      *  chose and typed for it moves across before the seat does; anything left behind
      *  would read as another thread's. */
@@ -193,8 +196,10 @@ export function mainChat(): MainChat {
       permissionOwner = id;
       effortOwner = id;
       agentOwner = id;
+      fileDrafts(id, creating.private ? "private" : "ordinary");
       moveDraft(creating.draft, threadDraftKey(id));
       if (creating.private) setPrivateId(id);
+      else setOrdinaryId(id);
       setCreatedIn(creating.projectId);
       setFirstTurnOf(id);
       seated = id;
@@ -244,10 +249,10 @@ export function mainChat(): MainChat {
         onEditReturned: (id, text) => returnDraft(threadDraftKey(id), text),
         onBrowserOpened: () => setBrowserOpenedSeq((n) => n + 1),
         onPluginWindowOpened: (opened) =>
-          windowActions.open(toWindowSpec(opened), {
-            width: window.innerWidth,
-            height: window.innerHeight,
-          }),
+          windowActions.open(
+            { ...toWindowSpec(opened), untold: filing() !== "ordinary" },
+            { width: window.innerWidth, height: window.innerHeight },
+          ),
         // A run can move the level itself (plan mode); the next send must not undo it.
         onPermissionChanged: (level) => {
           setPermission(level);
@@ -320,24 +325,46 @@ export function mainChat(): MainChat {
         }
       },
     );
-    // A private thread is known by its row, by the backend's refusal, or by the PIN prompt
-    // its read opened. An unlisted thread is the only one that prompt can be about.
+    // A private thread is known by its row, by its own read, by the backend's refusal, or by
+    // the PIN prompt that read opened. Only an unlisted thread can be behind that prompt.
     createEffect(
       () => ({
         id: currentId(),
-        row: summary(),
+        said: summary() ?? loaded(),
         refused: history() === "locked",
         asking:
           history() === "loading" &&
           sessions() !== undefined &&
           pinRequest()?.mode === "unlock",
       }),
-      ({ id, row, refused, asking }) => {
+      ({ id, said, refused, asking }) => {
         if (id === null) return;
-        if (row ? row.private : refused || asking) setPrivateId(id);
-        else if (row) setPrivateId(null);
+        if (said ? said.private : refused || asking) setPrivateId(id);
+        else if (said) setPrivateId(null);
       },
     );
+    const filing = createMemo((): Filing => {
+      const id = currentId();
+      if (id === null) return visit().private ? "private" : "ordinary";
+      const said = summary() ?? loaded();
+      if (said) return said.private ? "private" : "ordinary";
+      if (privateId() === id) return "private";
+      return ordinaryId() === id ? "ordinary" : "unknown";
+    });
+    createEffect(
+      () => ({ id: currentId(), as: filing() }),
+      ({ id, as }) => {
+        if (id !== null) fileDrafts(id, as);
+      },
+    );
+    // Every listed thread, not only the open one: a draft can outlive a move in or out of
+    // the area made from the rail, another tab or an earlier build.
+    createEffect(sessions, (list = [], prev = []) => {
+      for (const row of list)
+        fileDrafts(row.id, row.private ? "private" : "ordinary");
+      const open = new Set(prev.filter((s) => !s.private).map((s) => s.id));
+      if (list.some((s) => s.private && open.has(s.id))) forgetStoredScroll();
+    });
     // A backgrounded tab throttles the SSE reader until it stalls, so replay from the last
     // folded event on return. No-op when nothing is in flight.
     const resume = () => {
@@ -425,6 +452,7 @@ export function mainChat(): MainChat {
       summary,
       title,
       privateId,
+      filing,
       browserOpenedSeq,
       history,
       reloadHistory,

@@ -89,6 +89,10 @@ async function answer(request: Request): Promise<Response> {
   if (pathname in FIXED) return json(FIXED[pathname]);
   if (LISTS.includes(pathname)) return json([]);
   if (pathname === "/private/status") return json(privateStatus());
+  if (pathname === "/private/lock") {
+    unlocked = false;
+    return json(privateStatus());
+  }
   if (pathname === "/private/unlock") {
     unlocked = true;
     return json(privateStatus());
@@ -465,5 +469,61 @@ test("a private thread behind a shut area shows a way in and nothing of itself",
     `[...document.querySelectorAll("main button")].find((b) => b.textContent.trim() === "Unlock").click()`,
   );
   await shows("Words of p");
-  await titled("Diary");
+  await titled("Private thread");
+}, 120_000);
+
+test("typing for a private thread stays off disk, and a lock clears it from the page", async () => {
+  await visit("/chat/a");
+  await shows("Words of a");
+  await js(
+    `localStorage.setItem("heph.draft.chat:new:private:old", "older secret")`,
+  );
+  await reload();
+  expect(await js<string>("JSON.stringify({ ...localStorage })")) //
+    .not.toContain("older secret");
+  await until(
+    "the private section",
+    `[...document.querySelectorAll("button")].some((b) => /new private/i.test(b.getAttribute("aria-label") ?? ""))`,
+  );
+  await js(
+    `[...document.querySelectorAll("button")].find((b) => /new private/i.test(b.getAttribute("aria-label") ?? "")).click()`,
+  );
+  await at("/chat/new");
+  await until("the private state", "history.state.private === true");
+  await js(`(() => {
+    const field = document.querySelector("main textarea");
+    field.value = "dear diary";
+    field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  })()`);
+  await Bun.sleep(200);
+  const kept = "JSON.stringify([{ ...localStorage }, history.state])";
+  expect(await js<string>(kept)).not.toContain("dear diary");
+
+  await js(
+    `[...document.querySelectorAll("button")].find((b) => /lock private/i.test(b.getAttribute("aria-label") ?? "")).click()`,
+  );
+  const unlock = `[...document.querySelectorAll("main button")].find((b) => b.textContent.trim() === "Unlock")`;
+  await until("the locked page", `!!${unlock}`);
+  expect(
+    await js<boolean>(
+      `document.documentElement.outerHTML.includes("dear diary") || [...document.querySelectorAll("textarea, input")].some((f) => f.value.includes("dear diary"))`,
+    ),
+  ).toBe(false);
+  expect(await js<string>(kept)).not.toContain("dear diary");
+
+  // Open again as far as the backend goes, so Unlock needs no PIN here.
+  unlocked = true;
+  await js(`${unlock}.click()`);
+  await until(
+    "the text back",
+    `document.querySelector("main textarea")?.value === "dear diary"`,
+  );
+
+  // A reload may lose the text, but not the lock.
+  unlocked = false;
+  await js("location.reload()");
+  await until("the locked page after a reload", `!!${unlock}`);
+  expect(await js<boolean>("!document.querySelector('main textarea')")).toBe(
+    true,
+  );
 }, 120_000);

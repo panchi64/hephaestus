@@ -7,6 +7,7 @@ import {
   setStagedProjectId,
   stagedProjectId,
 } from "~/lib/stores/stagedProject";
+import { pluginWindows } from "~/lib/stores/pluginWindows";
 import { threadTitle } from "~/lib/stores/threadTitle";
 import { refreshSessions } from "./data/sessions";
 import { mainChat } from "./mainChat";
@@ -17,7 +18,12 @@ import {
   openThreadId,
   type ThreadNavigator,
 } from "./threadNavigation";
-import { provideComposer, takeReturnedFiles } from "./returnedDrafts";
+import {
+  provideComposer,
+  returnDraft,
+  takeReturnedFiles,
+} from "./returnedDrafts";
+import { rememberScroll } from "./scrollMemory";
 import { followThreadRoute } from "./useThreadRoute";
 
 /* The real controller, stream and route over a fake backend and a fake history. */
@@ -26,9 +32,12 @@ interface Thread {
   id: string;
   title: string | null;
   private?: boolean;
+  /** Left out of the list, as a thread outside the project scope is. */
+  unlisted?: boolean;
 }
 
 interface Run {
+  say: (event: Record<string, unknown>) => void;
   end: () => void;
 }
 
@@ -59,6 +68,7 @@ function holdAnswers(): () => void {
   };
 }
 let created = 0;
+const stored = new Map<string, string>();
 
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
@@ -80,12 +90,15 @@ const row = (t: Thread) => ({
 function events(runId: string): Response {
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
+      let seq = 0;
+      const say: Run["say"] = (event) => {
+        const frame = JSON.stringify({ ...event, seq: ++seq, ts: "" });
+        controller.enqueue(new TextEncoder().encode(`data: ${frame}\n\n`));
+      };
       runs.set(runId, {
+        say,
         end: () => {
-          const done = { type: "run.ended", seq: 1, ts: "", outcome: "done" };
-          controller.enqueue(
-            new TextEncoder().encode(`data: ${JSON.stringify(done)}\n\n`),
-          );
+          say({ type: "run.ended", outcome: "done" });
           controller.close();
         },
       });
@@ -117,7 +130,11 @@ async function backend(url: string, init?: RequestInit): Promise<Response> {
   if (path === "/conversations")
     return listFails
       ? json({ detail: "boom" }, 500)
-      : json(threads.filter((t) => unlocked || !t.private).map(row));
+      : json(
+          threads
+            .filter((t) => !t.unlisted && (unlocked || !t.private))
+            .map(row),
+        );
   if (path === "/private/status")
     return json({
       pin_set: true,
@@ -186,6 +203,7 @@ function openAt(path: string) {
     forward: () => move(1),
     path: () => entries[index]!.path,
     entries: () => entries.map((entry) => entry.path),
+    states: () => JSON.stringify(entries),
     close,
   };
 }
@@ -199,8 +217,24 @@ async function visit(path: string): Promise<Tab> {
   return tab;
 }
 
+/** Everything in localStorage, as one string to look for leaks in. */
+const onDisk = (): string => JSON.stringify([...stored]);
+
+/** What the backend answers, and the client hears, when the Private area opens or shuts. */
+function setArea(
+  open: boolean,
+  by: { byOperator: boolean } = { byOperator: false },
+): void {
+  unlocked = open;
+  applyStatus(
+    { pin_set: true, unlocked: open, relock_at: null, relock_minutes: 15 },
+    by,
+  );
+  refreshSessions();
+}
+
 beforeEach(async () => {
-  const stored = new Map<string, string>();
+  stored.clear();
   const target = { addEventListener() {}, removeEventListener() {} };
   Object.assign(globalThis, {
     fetch: (url: string, init?: RequestInit) => backend(String(url), init),
@@ -606,14 +640,15 @@ test("a private thread behind a shut area says only that, and opens on the PIN",
   await settle();
   expect(mainChat().currentId()).toBe("p");
   expect(mainChat().history()).toBe("ready");
-  expect(threadTitle()).toBe("Diary");
+  expect(mainChat().title()).toBe("Diary");
+  expect(threadTitle()).toBe("Private thread");
 });
 
 test("an area that relocks takes the open thread off screen and offers it back", async () => {
   threads = [{ id: "p", title: "Diary", private: true }, ...threads];
   refreshSessions();
   const page = await visit("/chat/p");
-  expect(threadTitle()).toBe("Diary");
+  expect(mainChat().title()).toBe("Diary");
   unlocked = false;
   const shut = {
     pin_set: true,
@@ -641,6 +676,210 @@ test("a lock the operator asked for prompts for nothing", async () => {
   await settle();
   expect(threadTitle()).toBe("Private thread");
   expect(pinRequest()).toBeNull();
+});
+
+for (const byOperator of [true, false])
+  test(`a staged private thread is shut away by ${byOperator ? "a lock the operator asked for" : "the timed relock"}, and comes back whole`, async () => {
+    const page = await visit("/chat/a");
+    newThread({ projectId: "p1", private: true });
+    await settle();
+    const chat = mainChat();
+    const draft = chat.draftKey();
+    saveDraft(draft, "dear diary");
+    chat.setPermission("plan");
+    setArea(false, { byOperator });
+    await settle();
+    expect(threadTitle()).toBe("Private thread");
+    expect(chat.currentId()).toBeNull();
+    expect(pinRequest()?.mode).toBe(byOperator ? undefined : "unlock");
+    expect(page.path()).toBe("/chat/new");
+
+    setArea(true);
+    await settle();
+    expect(threadTitle()).toBe("New thread");
+    expect(chat.draftKey()).toBe(draft);
+    expect(loadDraft(draft)).toBe("dear diary");
+    expect([stagedProjectId(), stagedPrivate()]).toEqual(["p1", true]);
+    expect(chat.permission()).toBe("plan");
+    saveDraft(draft, "");
+  });
+
+test("Back into a staged private thread after the lock asks for the PIN", async () => {
+  const page = await visit("/chat/a");
+  newThread({ private: true });
+  await settle();
+  openThread("b");
+  await settle();
+  setArea(false, { byOperator: true });
+  await settle();
+  expect(threadTitle()).toBe("Beta");
+  page.back();
+  await settle();
+  expect(threadTitle()).toBe("Private thread");
+  setArea(true);
+  await settle();
+  expect(threadTitle()).toBe("New thread");
+  expect(stagedPrivate()).toBe(true);
+});
+
+test("a private first message accepted after the lock leaves its thread locked at its own URL", async () => {
+  const page = await visit("/chat/a");
+  newThread({ private: true });
+  await settle();
+  const answer = holdAnswers();
+  void mainChat().stream.send("secret");
+  await settle();
+  setArea(false, { byOperator: true });
+  await settle();
+  answer();
+  await settle();
+  expect(page.path()).toBe(`/chat/${threads[0]!.id}`);
+  expect(threadTitle()).toBe("Private thread");
+  expect(mainChat().currentId()).toBeNull();
+});
+
+test("nothing typed for a private thread reaches localStorage or the history entry", async () => {
+  const page = await visit("/chat/a");
+  newThread({ private: true });
+  await settle();
+  const chat = mainChat();
+  const staged = chat.draftKey();
+  saveDraft(staged, "secret typed");
+  expect(onDisk()).not.toContain("secret");
+
+  // Refused, and returned to the draft.
+  refuseSend = true;
+  expect(await chat.stream.send("secret refused")).toBe(false);
+  returnDraft(staged, "secret refused");
+  expect(loadDraft(staged)).toBe("secret refused\nsecret typed");
+  expect(onDisk()).not.toContain("secret");
+
+  // Accepted: the draft moves to the thread's own key.
+  refuseSend = false;
+  void chat.stream.send("secret sent");
+  await settle();
+  const id = chat.currentId()!;
+  expect(loadDraft(`chat:${id}`)).toContain("secret typed");
+  expect(onDisk()).not.toContain("secret");
+
+  // A queued edit refused once the thread was left, and a lock.
+  const answer = holdAnswers();
+  void chat.stream.editQueued("q1", "secret edit");
+  openThread("a");
+  await settle();
+  answer();
+  await settle();
+  expect(loadDraft(`chat:${id}`)).toContain("secret edit");
+  setArea(false);
+  await settle();
+  saveDraft(`chat:${id}`, "secret after the lock");
+  expect(onDisk()).not.toContain("secret");
+  expect(page.states()).not.toContain("secret");
+  saveDraft(`chat:${id}`, "");
+});
+
+test("a draft follows its thread into the Private area and out again", async () => {
+  await visit("/chat/a");
+  saveDraft("chat:a", "about the roof");
+  expect(onDisk()).toContain("about the roof");
+  const file = async (filed: boolean) => {
+    threads = threads.map((t) => (t.id === "a" ? { ...t, private: filed } : t));
+    refreshSessions();
+    await settle();
+  };
+  await file(true);
+  expect(onDisk()).not.toContain("about the roof");
+  expect(loadDraft("chat:a")).toBe("about the roof");
+  await file(false);
+  expect(onDisk()).toContain("about the roof");
+});
+
+test("a private thread's draft from an earlier build is taken off disk once it is listed", async () => {
+  await visit("/chat/a");
+  stored.set("heph.draft.chat:old", "old secret");
+  stored.set("heph.draft.agent:old", "old aside");
+  threads = [{ id: "old", title: "Old", private: true }, ...threads];
+  refreshSessions();
+  await settle();
+  expect(onDisk()).not.toContain("old secret");
+  expect(onDisk()).not.toContain("old aside");
+  expect(loadDraft("chat:old")).toBe("old secret");
+});
+
+test("an unlisted thread is filed by its own read", async () => {
+  threads = [
+    { id: "x", title: "Out of scope", unlisted: true },
+    { id: "q", title: "Hidden diary", private: true, unlisted: true },
+    ...threads,
+  ];
+  stored.set("heph.draft.chat:x", "kept words");
+  await visit("/chat/x");
+  expect(threadTitle()).toBe("Out of scope");
+  expect(loadDraft("chat:x")).toBe("kept words");
+  saveDraft("chat:x", "more words");
+  expect(onDisk()).toContain("more words");
+
+  stored.set("heph.draft.chat:q", "old secret");
+  openThread("q");
+  await settle();
+  expect(threadTitle()).toBe("Private thread");
+  expect(onDisk()).not.toContain("old secret");
+  setArea(false, { byOperator: true });
+  await settle();
+  expect(mainChat().currentId()).toBeNull();
+  expect(threadTitle()).toBe("Private thread");
+});
+
+test("a plugin window a private thread's run opens is marked untold, an ordinary one isn't", async () => {
+  threads = [{ id: "p", title: "Diary", private: true }, ...threads];
+  refreshSessions();
+  for (const [id, untold] of [
+    ["p", true],
+    ["a", false],
+  ] as const) {
+    tab?.close();
+    await visit(`/chat/${id}`);
+    void mainChat().stream.send("open it");
+    await settle();
+    runs.get(`run-${id}`)!.say({
+      type: "plugin.window_open",
+      conversation_id: id,
+      plugin_id: `plugin-${id}`,
+      plugin: "snake",
+      window: "main",
+      title: "Snake",
+      width: 300,
+      height: 300,
+      min_width: 200,
+      min_height: 200,
+      resizable: true,
+    });
+    await settle();
+    const opened = pluginWindows().find((w) => w.pluginId === `plugin-${id}`);
+    expect(opened?.untold).toBe(untold);
+  }
+});
+
+test("moving a thread into the Private area drops the stored scroll positions", async () => {
+  await visit("/chat/a");
+  rememberScroll("s1:s1::diary/may.md", 10, true);
+  threads = threads.map((t) => (t.id === "a" ? { ...t, private: true } : t));
+  refreshSessions();
+  await settle();
+  expect(onDisk()).not.toContain("diary");
+});
+
+test("text typed before a thread is known to be private or not waits in memory", async () => {
+  threads = [{ id: "u", title: "Unsure" }, ...threads];
+  listFails = true;
+  tab = openAt("/chat/u");
+  flush();
+  // Neither the list nor the thread's own read has answered.
+  expect(mainChat().filing()).toBe("unknown");
+  saveDraft("chat:u", "typed early");
+  expect(onDisk()).not.toContain("typed early");
+  await settle();
+  expect(onDisk()).toContain("typed early");
 });
 
 test("Back and Forward step through threads", async () => {

@@ -25,7 +25,7 @@ export function ThreadGate(props: { children: JSX.Element }): JSX.Element {
           <EmptyState
             icon="lock"
             message="Private thread"
-            hint="Enter your PIN to read it."
+            hint="Enter your PIN to open it."
             action={
               <Button variant="primary" onClick={unlock}>
                 Unlock

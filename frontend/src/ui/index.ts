@@ -183,9 +183,12 @@ export type {
   PickMode,
 } from "./components/composer/types";
 export {
+  keepDraftsInMemory,
   loadDraft,
   moveDraft,
   saveDraft,
+  setDraftHome,
+  type DraftHome,
 } from "./components/composer/composerDraft";
 export {
   ComposerMenu,

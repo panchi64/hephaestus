@@ -20,6 +20,7 @@ const at = (
   adopted: null,
   privateId: null,
   privateLocked: false,
+  stagedShut: false,
   seat: null,
   history: "idle",
   ...rest,
@@ -85,6 +86,26 @@ describe("/chat/new", () => {
     expect(seatFor(view, s)).toBe("c1");
     expect(redirectFor(s.place, view)).toBe("/chat/c1");
   });
+
+  test("is locked when it is staged as private and the area is shut", () => {
+    const s = at("/chat/new", { stagedShut: true, privateLocked: true });
+    const view = resolveThread(s);
+    expect(view).toEqual({ kind: "locked", id: null });
+    expect(seatFor(view, s)).toBeNull();
+    expect(redirectFor(s.place, view)).toBeNull();
+  });
+
+  test("still gives its URL to a private thread created as the area shut", () => {
+    const s = at("/chat/new", {
+      stagedShut: true,
+      privateLocked: true,
+      adopted: "p",
+      privateId: "p",
+    });
+    const view = resolveThread(s);
+    expect(view).toEqual({ kind: "locked", id: "p" });
+    expect(redirectFor(s.place, view)).toBe("/chat/p");
+  });
 });
 
 describe("a thread's own URL", () => {
@@ -136,15 +157,23 @@ describe("another page", () => {
 
 describe("the tab title", () => {
   test("names the thread, and never a locked one", () => {
-    expect(viewTitle({ kind: "thread", id: "c1" }, "Roof")).toBe("Roof");
-    expect(viewTitle({ kind: "thread", id: "c1" }, undefined)).toBeNull();
-    expect(viewTitle({ kind: "new" }, "Roof")).toBe("New thread");
-    expect(viewTitle({ kind: "locked", id: "p" }, "Diary")).toBe(
-      "Private thread",
-    );
-    expect(viewTitle({ kind: "missing", id: "x" }, "Roof")).toBe(
+    const roof = { title: "Roof", filing: "ordinary" } as const;
+    const thread = { kind: "thread", id: "c1" } as const;
+    expect(viewTitle(thread, roof)).toBe("Roof");
+    expect(viewTitle(thread, { ...roof, title: undefined })).toBeNull();
+    expect(viewTitle({ kind: "new" }, roof)).toBe("New thread");
+    expect(viewTitle({ kind: "locked", id: "p" }, roof)).toBe("Private thread");
+    expect(viewTitle({ kind: "missing", id: "x" }, roof)).toBe(
       "Thread not found",
     );
-    expect(viewTitle({ kind: "elsewhere" }, "Roof")).toBeNull();
+    expect(viewTitle({ kind: "elsewhere" }, roof)).toBeNull();
+  });
+
+  test("never names a private thread, or one that might be", () => {
+    const thread = { kind: "thread", id: "p" } as const;
+    expect(viewTitle(thread, { title: "Diary", filing: "private" })).toBe(
+      "Private thread",
+    );
+    expect(viewTitle(thread, { title: "Diary", filing: "unknown" })).toBeNull();
   });
 });
