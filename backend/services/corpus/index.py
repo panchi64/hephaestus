@@ -28,6 +28,7 @@ from core.exceptions import DegradedCapabilityError, NotFoundError
 from models.conversation import Conversation, Message
 from models.corpus import CorpusChunk, CorpusSource
 from models.memory import Memory
+from models.upload import select_private_ids
 from services import ranking
 from services.corpus.adapter import CorpusDocument, CorpusHit, SourceAdapter, SourceStatus
 from services.corpus.chunk_store import CorpusChunkStore, item_of
@@ -227,7 +228,7 @@ class CorpusIndex:
     async def stats(self, owner_id: str, *, include_private: bool = False) -> CorpusStats:
         """The corpus-wide readout: the active embedding model (degraded ⇒ unset) and the
         dimension of its stored vectors, total chunks, and source/collection count."""
-        model, dims = await self._embedding_facts(owner_id)
+        model, dims = await self._embedding_facts(owner_id, include_private)
         total_docs = await self._chunks.count_all(owner_id, include_private=include_private)
         sources = await self.list_sources(owner_id, include_private=include_private)
         return CorpusStats(
@@ -237,26 +238,36 @@ class CorpusIndex:
             total_collections=len(sources),
         )
 
-    async def _embedding_facts(self, owner_id: str) -> tuple[str | None, int | None]:
+    async def _embedding_facts(
+        self, owner_id: str, include_private: bool
+    ) -> tuple[str | None, int | None]:
         try:
             spec = await self._registry.resolve_embedding_spec(owner_id)
         except DegradedCapabilityError, NotFoundError:
             return None, None
-        return spec.model, await self._stored_dims(owner_id, spec.model)
+        return spec.model, await self._stored_dims(owner_id, spec.model, include_private)
 
-    async def _stored_dims(self, owner_id: str, model: str) -> int | None:
+    async def _stored_dims(self, owner_id: str, model: str, include_private: bool) -> int | None:
         """The vector length recorded beside any embedding ``model`` produced, or None
-        before it has produced one."""
+        before it has produced one. Without ``include_private`` a vector of a private row
+        doesn't count as one."""
+        chunks = select(CorpusChunk.embedding_dim).where(
+            CorpusChunk.owner_id == owner_id, CorpusChunk.embedding_model == model
+        )
+        messages = (
+            select(Message.embedding_dim)
+            .join(Conversation, col(Message.conversation_id) == col(Conversation.id))
+            .where(Conversation.owner_id == owner_id, Message.embedding_model == model)
+        )
+        if not include_private:
+            chunks = chunks.where(col(CorpusChunk.source_id).not_in(select_private_ids(owner_id)))
+            messages = messages.where(col(Conversation.private).is_(False))
         lookups = (
             select(Memory.embedding_dim).where(
                 Memory.owner_id == owner_id, Memory.embedding_model == model
             ),
-            select(CorpusChunk.embedding_dim).where(
-                CorpusChunk.owner_id == owner_id, CorpusChunk.embedding_model == model
-            ),
-            select(Message.embedding_dim)
-            .join(Conversation, col(Message.conversation_id) == col(Conversation.id))
-            .where(Conversation.owner_id == owner_id, Message.embedding_model == model),
+            chunks,
+            messages,
         )
 
         def work(session: Session) -> int | None:
@@ -277,18 +288,21 @@ class CorpusIndex:
     async def remove_folder(self, owner_id: str, source_id: str) -> bool:
         return await self._folder.remove_folder(owner_id, source_id)
 
-    async def reindex(self, owner_id: str, source_id: str | None = None) -> int:
+    async def reindex(
+        self, owner_id: str, source_id: str | None = None, *, include_private: bool = False
+    ) -> int:
         """Re-embed pending/stale chunks. Without ``source_id``, heal every adapter.
         With one: a surface id heals just that adapter; a folder id re-crawls only that
-        folder (picking up changed files); an unknown id is a ``NotFoundError``."""
+        folder (picking up changed files); an unknown id is a ``NotFoundError``. The count
+        leaves private rows out unless ``include_private``."""
         if source_id is None:
             total = 0
             for adapter in self._adapters:
-                total += await adapter.reindex(owner_id)
+                total += await adapter.reindex(owner_id, include_private=include_private)
             return total
         surface = self._surface_adapter(source_id)
         if surface is not None:
-            return await surface.reindex(owner_id)
+            return await surface.reindex(owner_id, include_private=include_private)
         if not await self._folder.rebuild(owner_id, source_id):
             raise NotFoundError(f"source {source_id!r} not found")
         return 0

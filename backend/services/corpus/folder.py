@@ -248,8 +248,11 @@ class FolderAdapter(SourceAdapter):
         return statuses
 
     @override
-    async def reindex(self, owner_id: str, *, current_model: str | None = None) -> int:
-        # Scoped to folder chunks — reindexing one surface shouldn't re-embed every other.
+    async def reindex(
+        self, owner_id: str, *, current_model: str | None = None, include_private: bool = False
+    ) -> int:
+        del include_private  # folders hold nothing private
+        # Scoped to folder chunks, so one source never re-embeds every other.
         return await self._chunks.reembed(
             owner_id, source_kind=self.source_kind, current_model=current_model
         )

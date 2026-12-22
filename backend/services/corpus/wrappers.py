@@ -33,7 +33,12 @@ class ThreadStore(Protocol):
     async def count_conversations(self, owner_id: str, *, include_private: bool = True) -> int: ...
 
     async def reindex_embeddings(
-        self, owner_id: str, *, current_model: str | None = None, batch_size: int = 64
+        self,
+        owner_id: str,
+        *,
+        current_model: str | None = None,
+        batch_size: int = 64,
+        include_private: bool = True,
     ) -> int: ...
 
 
@@ -101,7 +106,10 @@ class MemoryAdapter(SourceAdapter):
         )
 
     @override
-    async def reindex(self, owner_id: str, *, current_model: str | None = None) -> int:
+    async def reindex(
+        self, owner_id: str, *, current_model: str | None = None, include_private: bool = False
+    ) -> int:
+        del include_private  # memories have no private rows
         return await self._store.reembed(owner_id, current_model=current_model)
 
 
@@ -171,5 +179,9 @@ class ConversationAdapter(SourceAdapter):
         )
 
     @override
-    async def reindex(self, owner_id: str, *, current_model: str | None = None) -> int:
-        return await self._store.reindex_embeddings(owner_id, current_model=current_model)
+    async def reindex(
+        self, owner_id: str, *, current_model: str | None = None, include_private: bool = False
+    ) -> int:
+        return await self._store.reindex_embeddings(
+            owner_id, current_model=current_model, include_private=include_private
+        )

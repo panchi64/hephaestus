@@ -165,9 +165,14 @@ class UploadsAdapter(SourceAdapter):
         )
 
     @override
-    async def reindex(self, owner_id: str, *, current_model: str | None = None) -> int:
+    async def reindex(
+        self, owner_id: str, *, current_model: str | None = None, include_private: bool = False
+    ) -> int:
         return await self._chunks.reembed(
-            owner_id, source_kind=self.source_kind, current_model=current_model
+            owner_id,
+            source_kind=self.source_kind,
+            current_model=current_model,
+            include_private=include_private,
         )
 
     # --- indexing ---------------------------------------------------------

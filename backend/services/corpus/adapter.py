@@ -140,8 +140,11 @@ class SourceAdapter(ABC):
         del owner_id, source_ids
         return set()
 
-    async def reindex(self, owner_id: str, *, current_model: str | None = None) -> int:
+    async def reindex(
+        self, owner_id: str, *, current_model: str | None = None, include_private: bool = False
+    ) -> int:
         """(Re-)embed this source's pending/stale rows into ``current_model``'s space
-        and return how many. Left as a no-op by a source that holds no vectors."""
-        del owner_id, current_model
+        and return how many, leaving private rows out of the number unless
+        ``include_private``. Left as a no-op by a source that holds no vectors."""
+        del owner_id, current_model, include_private
         return 0

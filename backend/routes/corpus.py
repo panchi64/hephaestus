@@ -139,7 +139,9 @@ async def remove_folder(source_id: str, request: Request) -> None:
 @router.post("/sources/{source_id}/reindex", status_code=202, response_model=ReindexOut)
 async def reindex_source(source_id: str, request: Request) -> ReindexOut:
     try:
-        embedded = await deps.corpus(request).reindex(OPERATOR_ID, source_id)
+        embedded = await deps.corpus(request).reindex(
+            OPERATOR_ID, source_id, include_private=deps.private_visible(request)
+        )
     except NotFoundError:
         raise HTTPException(status_code=404, detail="source not found") from None
     return ReindexOut(embedded=embedded)

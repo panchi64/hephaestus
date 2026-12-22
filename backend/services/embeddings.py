@@ -155,6 +155,7 @@ async def embed_and_seal_rows(
     model_cls: type[EmbeddedRow],
     pending: list[tuple[str, str]],
     batch_size: int = 64,
+    uncounted: list[tuple[str, str]] | None = None,
 ) -> int:
     """Embed ``(row_id, text)`` pairs in batches and seal each vector back onto its
     row's ``embedding_enc``/``embedding_model``/``embedding_dim`` columns. ``model_cls``
@@ -162,7 +163,19 @@ async def embed_and_seal_rows(
 
     The one (re-)indexing loop shared by memory and conversations, so the
     embed→seal→write step lives once. Best-effort: a degraded or failing embedder
-    stops the run and leaves the rest for next time. Returns how many rows were sealed."""
+    stops the run and leaves the rest for next time. Returns how many rows of ``pending``
+    were sealed. ``uncounted`` rows are sealed too but never show in that number, which is
+    what keeps a caller from learning that private rows exist."""
+    if uncounted:
+        _ = await embed_and_seal_rows(
+            engine=engine,
+            vault=vault,
+            embedder=embedder,
+            owner_id=owner_id,
+            model_cls=model_cls,
+            pending=uncounted,
+            batch_size=batch_size,
+        )
     embedded = 0
     for start in range(0, len(pending), batch_size):
         chunk = pending[start : start + batch_size]

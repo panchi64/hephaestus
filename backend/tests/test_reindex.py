@@ -50,7 +50,12 @@ class _Convos(MessageReindexer):
 
     @override
     async def reindex_embeddings(
-        self, owner_id: str, *, current_model: str | None = None, batch_size: int = 64
+        self,
+        owner_id: str,
+        *,
+        current_model: str | None = None,
+        batch_size: int = 64,
+        include_private: bool = True,
     ) -> int:
         self.seen_model = current_model
         return self._n
@@ -70,6 +75,7 @@ class _Chunks(ChunkReembedder):
         source_kind: str | None = None,
         current_model: str | None = None,
         batch_size: int = 64,
+        include_private: bool = True,
     ) -> int:
         self.seen_model = current_model
         return self._n

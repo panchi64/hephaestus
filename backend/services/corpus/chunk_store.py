@@ -315,15 +315,17 @@ class CorpusChunkStore:
         source_kind: str | None = None,
         current_model: str | None = None,
         batch_size: int = 64,
+        include_private: bool = True,
     ) -> int:
         """Embed chunks whose vector is missing, or was produced by a model other than
         ``current_model`` (the EMB-2 heal path after an embedding-model change). Scoped
         to one ``source_id`` or one ``source_kind`` when given, else the owner's whole
         chunk store (the global heal). A per-surface heal passes its ``source_kind`` so
         it touches only its own chunks, not every other surface's. Reuses the one shared
-        embed→seal loop. Returns how many chunks were embedded."""
+        embed→seal loop. Returns how many chunks were embedded; without
+        ``include_private`` private uploads are embedded all the same but not counted."""
 
-        def pending(session: Session) -> list[tuple[str, str]]:
+        def pending(session: Session) -> list[tuple[str, str, str]]:
             query = select(CorpusChunk).where(CorpusChunk.owner_id == owner_id)
             if source_id is not None:
                 query = query.where(CorpusChunk.source_id == source_id)
@@ -339,10 +341,18 @@ class CorpusChunkStore:
                     )
                 )
             rows = session.exec(query).all()
-            return [(row.id, self._vault.decrypt_str(row.text_enc)) for row in rows]
+            return [(row.id, self._vault.decrypt_str(row.text_enc), row.source_id) for row in rows]
+
+        def private_uploads(session: Session) -> set[str]:
+            return set(session.exec(select_private_ids(owner_id)).all())
 
         rows = await in_session(self._engine, pending)
-        items = [(rid, text) for rid, text in rows if text.strip()]
+        private = set[str]() if include_private else await in_session(self._engine, private_uploads)
+        items: list[tuple[str, str]] = []
+        uncounted: list[tuple[str, str]] = []
+        for rid, text, source in rows:
+            if text.strip():
+                (uncounted if source in private else items).append((rid, text))
         return await embed_and_seal_rows(
             engine=self._engine,
             vault=self._vault,
@@ -351,6 +361,7 @@ class CorpusChunkStore:
             model_cls=CorpusChunk,
             pending=items,
             batch_size=batch_size,
+            uncounted=uncounted,
         )
 
     # --- read path --------------------------------------------------------

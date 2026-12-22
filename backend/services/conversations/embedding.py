@@ -20,21 +20,27 @@ class EmbeddingMixin(StoreCore):
         return await self.reindex_embeddings(owner_id, current_model=None, batch_size=batch_size)
 
     async def reindex_embeddings(
-        self, owner_id: str, *, current_model: str | None = None, batch_size: int = 64
+        self,
+        owner_id: str,
+        *,
+        current_model: str | None = None,
+        batch_size: int = 64,
+        include_private: bool = True,
     ) -> int:
         """Best-effort: (re-)embed content-bearing messages whose vector is missing,
         or — when ``current_model`` is given — was produced by a different model than
         the one now configured. The latter is the heal path after the operator changes
         the embedding model: EMB-2 segregates vectors by model, so stale vectors fall
         back to keyword search until re-embedded into the current space. Returns how
-        many were embedded. A no-op when the embedder is unavailable, so a backlog
-        stays keyword-searchable until an embedder exists, then this lifts it."""
+        many were embedded; without ``include_private`` private threads are embedded all
+        the same but left out of that number. A no-op when the embedder is unavailable, so
+        a backlog stays keyword-searchable until an embedder exists, then this lifts it."""
         if self._embedder is None:
             return 0
 
-        def pending(session: Session) -> list[tuple[str, str]]:
+        def pending(session: Session) -> list[tuple[str, str, bool]]:
             query = (
-                select(Message.id, Message.text)
+                select(Message.id, Message.text, Conversation.private)
                 .join(Conversation, col(Message.conversation_id) == Conversation.id)
                 .where(Conversation.owner_id == owner_id)
             )
@@ -48,10 +54,14 @@ class EmbeddingMixin(StoreCore):
                     )
                 )
             rows = session.exec(query).all()
-            return [(rid, self._vault.decrypt_str(text)) for rid, text in rows]
+            return [(rid, self._vault.decrypt_str(text), private) for rid, text, private in rows]
 
         rows = await in_session(self._engine, pending)
-        items = [(rid, text) for rid, text in rows if text.strip()]
+        items: list[tuple[str, str]] = []
+        uncounted: list[tuple[str, str]] = []
+        for rid, text, private in rows:
+            if text.strip():
+                (uncounted if private and not include_private else items).append((rid, text))
         assert self._embedder is not None  # guarded at the top of this method
         return await embed_and_seal_rows(
             engine=self._engine,
@@ -61,4 +71,5 @@ class EmbeddingMixin(StoreCore):
             model_cls=Message,
             pending=items,
             batch_size=batch_size,
+            uncounted=uncounted,
         )

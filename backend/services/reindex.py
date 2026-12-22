@@ -52,7 +52,12 @@ class MessageReindexer(Protocol):
     """The slice of the conversation store a reindex heals."""
 
     async def reindex_embeddings(
-        self, owner_id: str, *, current_model: str | None = None, batch_size: int = 64
+        self,
+        owner_id: str,
+        *,
+        current_model: str | None = None,
+        batch_size: int = 64,
+        include_private: bool = True,
     ) -> int: ...
 
 
@@ -67,6 +72,7 @@ class ChunkReembedder(Protocol):
         source_kind: str | None = None,
         current_model: str | None = None,
         batch_size: int = 64,
+        include_private: bool = True,
     ) -> int: ...
 
 
@@ -118,10 +124,14 @@ class EmbeddingReindexer:
             return
         try:
             memories = await self._memory.reembed(owner_id, current_model=spec.model)
+            # The status is read whether or not the Private area is open, so its counts
+            # never include private rows.
             messages = await self._conversations.reindex_embeddings(
-                owner_id, current_model=spec.model
+                owner_id, current_model=spec.model, include_private=False
             )
-            chunks = await self._chunks.reembed(owner_id, current_model=spec.model)
+            chunks = await self._chunks.reembed(
+                owner_id, current_model=spec.model, include_private=False
+            )
         except asyncio.CancelledError:
             raise
         except Exception:

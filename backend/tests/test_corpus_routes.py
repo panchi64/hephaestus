@@ -8,12 +8,22 @@ from pathlib import Path
 from typing import cast
 
 import httpx2
+import pytest
 from pydantic import JsonValue
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    TextPart,
+    UserPromptPart,
+)
 
 from routes.deps import app_state
+from services.endpoint_spec import EndpointSpec
 
 from ._helpers import client_app
 from ._json import json_body, json_list, n, obj, s
+from .test_conversation_search import FakeEmbedder
 
 
 async def _wait_indexed(
@@ -93,6 +103,60 @@ async def test_sources_report_real_counts_and_where_each_is_managed():
         "surf-conversations",
         "surf-uploads",
     }
+
+
+async def test_a_reindex_counts_private_messages_only_while_the_area_is_open():
+    async with client_app() as (client, app):
+        store = app_state(app).conversations
+        area = app_state(app).private_area
+        await area.set_pin("operator", "4821")
+        plain = await store.create_conversation("operator")
+        hidden = await store.create_conversation("operator", private=True)
+        degraded = store.embedder
+        turn: list[ModelMessage] = [
+            ModelRequest(parts=[UserPromptPart(content="the cat")]),
+            ModelResponse(parts=[TextPart(content="a feline")], model_name="m"),
+        ]
+
+        async def reindexed(*threads: str) -> JsonValue:
+            store.embedder = degraded
+            for thread in threads:
+                _ = store.record(thread, turn)
+            await store.flush()
+            store.embedder = FakeEmbedder()
+            response = await client.post("/corpus/sources/surf-conversations/reindex")
+            return json_body(response)["embedded"]
+
+        area.lock()
+        assert await reindexed(plain, hidden) == 2
+        assert await reindexed(hidden) == 0
+        assert await store.reindex_embeddings("operator") == 0  # nothing was left behind
+
+        assert await area.unlock("operator", "4821")
+        assert await reindexed(plain, hidden) == 4
+
+
+async def test_a_private_vector_gives_no_dimension_while_the_area_is_locked(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    async with client_app() as (client, app):
+        store = app_state(app).conversations
+        area = app_state(app).private_area
+        await area.set_pin("operator", "4821")
+
+        async def bound(_owner_id: str) -> EndpointSpec:
+            return EndpointSpec(base_url="http://e.local", model="fake-embed", api_key=None)
+
+        monkeypatch.setattr(app_state(app).models, "resolve_embedding_spec", bound)
+        store.embedder = FakeEmbedder()
+        hidden = await store.create_conversation("operator", private=True)
+        _ = store.record(hidden, [ModelRequest(parts=[UserPromptPart(content="the cat")])])
+        await store.flush()
+
+        area.lock()
+        assert json_body(await client.get("/corpus/stats"))["dims"] is None
+        assert await area.unlock("operator", "4821")
+        assert json_body(await client.get("/corpus/stats"))["dims"] == 4
 
 
 async def test_blank_path_is_422_and_unknown_id_404():
