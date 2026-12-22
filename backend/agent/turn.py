@@ -18,7 +18,7 @@ import asyncio
 import logging
 import random
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 
@@ -189,6 +189,28 @@ def first_event_wait_s(exc: Exception) -> float | None:
     if isinstance(exc, ModelRequestTimeout) and exc.setting == "first_event_timeout":
         return exc.timeout
     return None
+
+
+def _leaves(failure: Exception) -> Iterator[Exception]:
+    if isinstance(failure, ExceptionGroup):
+        for member in failure.exceptions:
+            yield from _leaves(member)
+    else:
+        yield failure
+
+
+def _recovery_rank(exc: Exception) -> int:
+    if is_context_overflow(exc):
+        return 2
+    return 1 if is_transient(exc) else 0
+
+
+def chain_failure(group: ExceptionGroup[Exception]) -> Exception:
+    """The failure that speaks for a chain: a first-event timeout only when all are one, else
+    the one least open to recovery."""
+    failures = list(_leaves(group))
+    others = [exc for exc in failures if first_event_wait_s(exc) is None]
+    return min(others, key=_recovery_rank) if others else failures[0]
 
 
 def refused_response(history: Sequence[ModelMessage]) -> ModelResponse | None:
@@ -448,12 +470,6 @@ async def drive_turn(
                 reported=True,
                 requests_used=usage.requests,
             )
-        except FallbackExceptionGroup as group:
-            # A chain's endpoints each get the first-event bound; the group holds every failure.
-            waited = next(filter(None, map(first_event_wait_s, group.exceptions)), None)
-            if waited is None:
-                raise
-            return _first_token_stop(waited)
         except UsageLimitExceeded:
             return _stop(
                 LimitNotice(limit="turn_limit", message=TURN_LIMIT_DETAIL),
@@ -482,7 +498,8 @@ async def drive_turn(
             return _stop(
                 LimitNotice(limit="retries", message=detail), detail, "retries", StopCause.error
             )
-        except (ModelAPIError, httpx2.TransportError) as exc:
+        except (ModelAPIError, httpx2.TransportError, FallbackExceptionGroup) as caught:
+            exc = chain_failure(caught) if isinstance(caught, FallbackExceptionGroup) else caught
             if (waited := first_event_wait_s(exc)) is not None:
                 return _first_token_stop(waited)
             # Context overflow: the overrunning request is still the history's tail and would
@@ -531,7 +548,10 @@ async def drive_turn(
             # Transient failures are re-sent from the last complete request a few times first.
             resume = _resume_point(_partial_history()) if is_transient(exc) else None
             if resume is None or transient_retries >= settings.auto_continue_transient_max:
-                raise
+                if exc is caught:
+                    raise
+                # The group's own message names none of its failures.
+                raise exc from caught
             transient_retries += 1
             run.preparing_calls.clear()
             if run.step_text_chars or run.step_thinking_chars:

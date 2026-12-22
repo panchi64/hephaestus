@@ -12,11 +12,13 @@ import asyncio
 from collections.abc import AsyncIterator
 
 import pytest
+from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models.fallback import FallbackModel
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 import agent.engine as engine
+import agent.turn as turn
 from agent import build_chat_orchestrator
 from agent.emit import SIDE_RUN
 from agent.factory import build_agent
@@ -99,6 +101,62 @@ async def test_a_chain_that_never_answers_is_stopped_at_the_first_token_bound(
     await run.wait()
     assert run.status is RunStatus.blocked
     assert run.end_code == "first_token"
+
+
+def _fails(status: int, message: str = "nope") -> FunctionModel:
+    async def stream_fn(_messages: list[ModelMessage], _info: AgentInfo) -> AsyncIterator[str]:
+        if status:
+            raise ModelHTTPError(status, "m", message)
+        yield "unreachable"
+
+    return FunctionModel(stream_function=stream_fn)
+
+
+async def _run_on(
+    monkeypatch: pytest.MonkeyPatch, chain: FallbackModel, bound: float = 0.2
+) -> Run:
+    _bound(monkeypatch, bound)
+    monkeypatch.setattr(turn, "TRANSIENT_BACKOFF_S", (0.0,))
+    orchestrator = build_chat_orchestrator("summarize", model=chain, categories={})
+    run = RunRegistry(inactivity_timeout_s=None).submit(
+        kind="chat", owner_id="operator", orchestrator=orchestrator
+    )
+    await run.wait()
+    return run
+
+
+@pytest.mark.parametrize("stalled_first", [True, False])
+async def test_another_endpoints_refusal_is_not_hidden_by_a_timeout(
+    monkeypatch: pytest.MonkeyPatch, stalled_first: bool
+) -> None:
+    stalled, refused = _answers_after(30.0), _fails(401, "bad key")
+    models = (stalled, refused) if stalled_first else (refused, stalled)
+    run = await _run_on(monkeypatch, FallbackModel(*models))
+    assert run.status is RunStatus.error
+    assert "401" in (run.error or "")
+
+
+async def test_nested_chains_that_never_answer_stop_at_the_first_token_bound(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    inner = FallbackModel(_answers_after(30.0), _answers_after(30.0))
+    run = await _run_on(monkeypatch, FallbackModel(_answers_after(30.0), inner))
+    assert run.end_code == "first_token"
+
+
+async def test_a_chain_that_fails_transiently_is_sent_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run = await _run_on(monkeypatch, FallbackModel(_fails(503), _fails(529)))
+    assert [n for n in bodies_of(run, LimitNotice) if n.limit == "continue"]
+
+
+async def test_a_chain_that_overflows_everywhere_stops_as_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    overflow = _fails(400, "maximum context length exceeded")
+    run = await _run_on(monkeypatch, FallbackModel(overflow, overflow))
+    assert run.end_code == "context_overflow"
 
 
 @pytest.mark.parametrize(("metadata", "bound"), [(None, 7.0), ({SIDE_RUN: True}, None)])
