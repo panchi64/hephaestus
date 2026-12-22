@@ -16,7 +16,7 @@ everything it needs arrives as an argument.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from types import MappingProxyType
 
@@ -59,6 +59,7 @@ from tools.home_workspace import HomeWorkspaceCapability
 from tools.report import require_report
 
 from .code_mode import CodeModeLimits, code_mode_capability
+from .emit import is_side_run
 from .injections import AnnounceInjections, contributor_id
 from .overhead import MeasureOverhead
 from .prefix_watch import WatchPrefix, watch_prefix_enabled
@@ -73,9 +74,23 @@ NO_DORMANT: Mapping[str, str] = MappingProxyType({})
 type TurnAgent = Agent[RunDeps, DeferredToolRequests | str]
 
 
-def _turn_settings(ctx: RunContext[RunDeps]) -> ModelSettings:
-    """Parallel tool calls, plus the providers' settings for whoever waits on this run."""
-    return {**TOOL_CALL_SETTINGS, **run_settings(attended=is_attended(ctx.deps.run.kind))}
+def _turn_settings(
+    first_event_timeout_s: float | None,
+) -> Callable[[RunContext[RunDeps]], ModelSettings]:
+    """Parallel tool calls, the providers' settings for whoever waits on this run, and the
+    first-event bound."""
+
+    def settings(ctx: RunContext[RunDeps]) -> ModelSettings:
+        turn: ModelSettings = {
+            **TOOL_CALL_SETTINGS,
+            **run_settings(attended=is_attended(ctx.deps.run.kind)),
+        }
+        # A compaction summary has no time limit (`agent/folding.py`).
+        if first_event_timeout_s is not None and not is_side_run(ctx.metadata):
+            turn["first_event_timeout"] = first_event_timeout_s
+        return turn
+
+    return settings
 
 
 def build_agent(
@@ -88,6 +103,7 @@ def build_agent(
     code_mode: CodeModeLimits | None = None,
     retries: AgentRetries | None = None,
     tool_call_timeout_s: float | None = None,
+    first_event_timeout_s: float | None = None,
 ) -> TurnAgent:
     # Two prompt seams by durability: SYSTEM_PROMPT (identity/voice) is anchored in
     # history; INSTRUCTIONS (autonomy, tool posture, the treat-external-content-as-
@@ -118,7 +134,7 @@ def build_agent(
         retries=retries,
         # Declared on the agent, not per `agent.iter(...)`, so a parked turn's resume
         # inherits it unthreaded. Run-level settings still merge over it.
-        model_settings=_turn_settings,
+        model_settings=_turn_settings(first_event_timeout_s),
         output_type=[str, DeferredToolRequests],
         # ReinjectSystemPrompt keeps our system prompt authoritative — it transforms only
         # what the model sees, never what we persist. Nothing else rewrites the history on

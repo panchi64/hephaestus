@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import override
 
 import pytest
-from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
+from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart, ToolReturn
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 
@@ -13,6 +14,7 @@ import agent.engine as engine
 from agent.meta import LoopBreaker, LoopDetected, Verdict, make_utility_judge
 from core.config import Settings
 from runs import RunRegistry, RunStatus
+from tools.shell_output import framed_output
 
 
 # --- LoopBreaker (unit) ------------------------------------------------------
@@ -96,6 +98,58 @@ def test_an_unserializable_answer_is_still_compared():
     _ask(breaker, "grab", {}, Opaque(), "c2")
     with pytest.raises(LoopDetected):
         breaker.check("grab", {}, "c3")
+
+
+def _as_str(text: str) -> object:
+    return text
+
+
+def _as_dict(text: str) -> object:
+    return {"output": text}
+
+
+def _as_list(text: str) -> object:
+    return [text]
+
+
+def _as_object(text: str) -> object:
+    return ToolReturn(return_value=text)
+
+
+@pytest.mark.parametrize("shape", [_as_str, _as_dict, _as_list, _as_object])
+def test_a_fence_id_that_changes_per_call_is_not_progress(shape: Callable[[str], object]):
+    breaker = LoopBreaker(repeat_threshold=3)
+    args: dict[str, object] = {"command": "make"}
+    for call_id in ("c1", "c2"):
+        answer = framed_output("run_command", "[stdout]\nsame")
+        _ask(breaker, "shell_run_command", args, shape(answer), call_id)
+    with pytest.raises(LoopDetected):
+        breaker.check("shell_run_command", args, "c3")
+
+
+def test_fenced_output_that_differs_is_progress():
+    breaker = LoopBreaker(repeat_threshold=3)
+    for i, text in enumerate(("one", "two", "three", "four")):
+        answer = framed_output("run_command", f"[stdout]\n{text}")
+        _ask(breaker, "shell_run_command", {"command": "make"}, answer, f"c{i}")
+
+
+def test_fence_shaped_text_still_counts_its_content():
+    breaker = LoopBreaker(repeat_threshold=3)
+    for i, text in enumerate(("one", "two", "three")):
+        answer = f'<untrusted id="{"a" * 16}">\n{text}\n</untrusted id="{"a" * 16}">'
+        _ask(breaker, "fetch", {}, answer, f"c{i}")
+    for i, text in enumerate(('id="0123456789abcdef"', 'id="fedcba9876543210"') * 2):
+        _ask(breaker, "fetch", {}, text, f"d{i}")
+
+
+@pytest.mark.parametrize("tool", ["shell_check_command", "agents_list"])
+def test_a_quiet_poll_is_allowed_more_repeats(tool: str):
+    breaker = LoopBreaker(repeat_threshold=3)
+    for i in range(9):
+        _ask(breaker, tool, {}, "[status: running]", f"c{i}")
+    with pytest.raises(LoopDetected):
+        breaker.check(tool, {}, "c9")
 
 
 # --- Loop-breaker wired into a run -------------------------------------------

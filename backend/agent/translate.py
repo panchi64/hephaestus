@@ -13,7 +13,6 @@ Step boundaries, citations and run metrics are ours; the library doesn't know th
 
 from __future__ import annotations
 
-import asyncio
 import json
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
@@ -66,7 +65,7 @@ from .emit import (
     OverheadMeasured,
     PrefixWatched,
 )
-from .meta import FirstTokenTimeout, LoopBreaker
+from .meta import LoopBreaker
 
 #: Snippet length on the wire. A citation is a pointer for recognising the source; the full
 #: passage is already in the adjacent tool result, so a generous cap would pay twice.
@@ -364,7 +363,7 @@ async def stream_agent_run[DepsT](
     loop_breaker: LoopBreaker | None = None,
     on_step: Callable[[list[ModelMessage]], None] | None = None,
     on_request_node: Callable[[ModelRequestNode[DepsT, object]], Awaitable[None]] | None = None,
-    first_token_timeout_s: float | None = None,
+    first_event_bounded: bool = False,
 ) -> None:
     """Iterate the AgentRun's graph nodes, emitting our events as they happen.
 
@@ -374,9 +373,9 @@ async def stream_agent_run[DepsT](
     ``on_step`` receives the accumulated history after each model response (the engine
     emits a live context/usage frame from it). ``on_request_node`` receives each
     ``ModelRequestNode`` before it streams, while ``node.request.parts`` can still be
-    amended (the engine injects mid-run operator messages). ``first_token_timeout_s``
-    bounds the silent wait before a request's first part, raising
-    :class:`FirstTokenTimeout`; None leaves it to the inactivity watchdog.
+    amended (the engine injects mid-run operator messages). ``first_event_bounded`` says
+    the agent's requests carry ``first_event_timeout``, so the silent wait before a first
+    part is kept from the inactivity watchdog.
 
     Wall-clock is collected into ``run.timer`` here, the only place seeing both node
     boundaries; the run owns it so a turn split by approvals accumulates one total.
@@ -391,27 +390,20 @@ async def stream_agent_run[DepsT](
             _settle_step(run)
             _ = run.emit(StepStarted(index=step))
             # Until the first part streams the server is reading the prompt, minutes on a
-            # cold local model. The keepalive stops the watchdog reading that as a stall;
-            # the first-token bound stops a server that never answers.
+            # cold local model. Held open only when the request has its own first-event
+            # bound, so a server that never answers is still stopped.
             waiting = AsyncExitStack()
-            if first_token_timeout_s is not None:
+            if first_event_bounded:
                 await waiting.enter_async_context(run.keepalive())
-            deadline = asyncio.timeout(first_token_timeout_s)
             try:
-                async with deadline:
-                    with timer.model_request() as mark_first_token:
-                        async with node.stream(agent_run.ctx) as stream:
-                            async for event in stream:
-                                if on_chassis_event(event, run):
-                                    continue
-                                if deadline.when() is not None:
-                                    deadline.reschedule(None)
-                                    await waiting.aclose()
-                                _on_model_event(event, run, mark_first_token)
-            except TimeoutError as exc:
-                if deadline.expired() and first_token_timeout_s is not None:
-                    raise FirstTokenTimeout(first_token_timeout_s) from exc
-                raise
+                with timer.model_request() as mark_first_token:
+                    async with node.stream(agent_run.ctx) as stream:
+                        async for event in stream:
+                            if on_chassis_event(event, run):
+                                continue
+                            if isinstance(event, PartStartEvent | PartDeltaEvent):
+                                await waiting.aclose()
+                            _on_model_event(event, run, mark_first_token)
             finally:
                 await waiting.aclose()
             _settle_step(run)

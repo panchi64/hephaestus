@@ -13,12 +13,16 @@ from collections.abc import AsyncIterator
 
 import pytest
 from pydantic_ai.messages import ModelMessage
+from pydantic_ai.models.fallback import FallbackModel
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 import agent.engine as engine
 from agent import build_chat_orchestrator
+from agent.emit import SIDE_RUN
+from agent.factory import build_agent
+from agent.turn import turn_deps
 from core.config import Settings
-from runs import LimitNotice, RunRegistry, RunStatus
+from runs import LimitNotice, Run, RunRegistry, RunStatus, RunStream
 
 from ._helpers import bodies_of
 
@@ -70,3 +74,47 @@ async def test_a_server_that_never_answers_is_stopped_at_the_first_token_bound(
     assert run.status is RunStatus.blocked
     [notice] = [n for n in bodies_of(run, LimitNotice) if n.limit == "time"]
     assert "the model sent nothing" in notice.message
+
+
+async def test_a_stalled_endpoint_falls_back_to_the_next(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _bound(monkeypatch, 0.2)
+    registry = RunRegistry(inactivity_timeout_s=None)
+    chain = FallbackModel(_answers_after(30.0), _answers_after(0.0))
+    orchestrator = build_chat_orchestrator("summarize", model=chain, categories={})
+    run = registry.submit(kind="chat", owner_id="operator", orchestrator=orchestrator)
+    await run.wait()
+    assert run.status is RunStatus.done
+
+
+async def test_a_chain_that_never_answers_is_stopped_at_the_first_token_bound(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _bound(monkeypatch, 0.2)
+    registry = RunRegistry(inactivity_timeout_s=None)
+    chain = FallbackModel(_answers_after(30.0), _answers_after(30.0))
+    orchestrator = build_chat_orchestrator("summarize", model=chain, categories={})
+    run = registry.submit(kind="chat", owner_id="operator", orchestrator=orchestrator)
+    await run.wait()
+    assert run.status is RunStatus.blocked
+    assert run.end_code == "first_token"
+
+
+@pytest.mark.parametrize(("metadata", "bound"), [(None, 7.0), ({SIDE_RUN: True}, None)])
+async def test_only_a_turns_own_requests_carry_the_bound(
+    metadata: dict[str, object] | None, bound: float | None
+) -> None:
+    seen: list[float | None] = []
+
+    async def stream_fn(_messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        seen.append((info.model_settings or {}).get("first_event_timeout"))
+        yield "ok"
+
+    agent = build_agent(
+        FunctionModel(stream_function=stream_fn), categories={}, first_event_timeout_s=7.0
+    )
+    deps = turn_deps(Run(id="r", kind="chat", owner_id="operator", stream=RunStream()))
+    async with agent.run_stream("go", deps=deps, metadata=metadata) as result:
+        _ = await result.get_output()
+    assert seen == [bound]

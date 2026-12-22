@@ -37,9 +37,11 @@ from pydantic_ai import (
 )
 from pydantic_ai.exceptions import (
     ContentFilterError,
+    FallbackExceptionGroup,
     ModelAPIError,
     ModelHTTPError,
-    UnexpectedModelBehavior,
+    ModelRequestTimeout,
+    ToolRetriesExceeded,
     UsageLimitExceeded,
 )
 from pydantic_ai.messages import TextPart, ThinkingPart, UserContent
@@ -68,7 +70,7 @@ from .folding import compact_and_retry
 from .gating import settle_deferred
 from .history import TurnStart
 from .injected import injected_part
-from .meta import FirstTokenTimeout, LoopBreaker, LoopDetected
+from .meta import LoopBreaker, LoopDetected
 from .metrics import turn_metrics
 from .model_errors import (
     CONTEXT_OVERFLOW_AFTER_FOLD_DETAIL,
@@ -165,8 +167,10 @@ REFUSAL_MESSAGE = "The model's provider declined the request{policy}, so nothing
 #: A provider's category is echoed only when it is a bare word, never its free text.
 _REFUSAL_CATEGORY = re.compile(r"[a-z][a-z_-]{0,31}")
 
-#: The message pydantic-ai's tool manager raises when a tool spends its retries.
-_RETRIES_EXHAUSTED = re.compile(r"Tool '(?P<tool>[^']+)' exceeded max retries count")
+FIRST_TOKEN_MESSAGE = (
+    "the model sent nothing for {waited_s:.0f}s after the request; the server may be stalled, "
+    "or still reading a very long prompt"
+)
 
 
 def transient_wait_s(exc: Exception, retries: int) -> float:
@@ -178,6 +182,13 @@ def transient_wait_s(exc: Exception, retries: int) -> float:
     if advised is None:
         return step
     return min(max(advised, step), RETRY_AFTER_CAP_S)
+
+
+def first_event_wait_s(exc: Exception) -> float | None:
+    """The bound a request ran out of before producing anything, else None."""
+    if isinstance(exc, ModelRequestTimeout) and exc.setting == "first_event_timeout":
+        return exc.timeout
+    return None
 
 
 def refused_response(history: Sequence[ModelMessage]) -> ModelResponse | None:
@@ -334,6 +345,15 @@ async def drive_turn(
         kept = _partial_history() if history is None else history
         return TurnResult(answer=None, messages=kept, blocked_reason=detail)
 
+    def _first_token_stop(waited_s: float) -> TurnResult:
+        detail = f"stopped: {FIRST_TOKEN_MESSAGE.format(waited_s=waited_s)}"
+        return _stop(
+            LimitNotice(limit="time", message=detail),
+            detail,
+            "first_token",
+            StopCause.time_limit,
+        )
+
     def _refusal_stop(history: list[ModelMessage]) -> TurnResult:
         # The refused response is dropped, so the provider's refusal text (it can carry
         # links) and any text streamed before the refusal never reach history.
@@ -408,7 +428,7 @@ async def drive_turn(
                     loop_breaker=loop_breaker,
                     on_step=report_progress,
                     on_request_node=_inject_queued,
-                    first_token_timeout_s=settings.first_token_timeout_s,
+                    first_event_bounded=settings.first_token_timeout_s is not None,
                 )
                 result = agent_run.result
                 assert result is not None
@@ -428,14 +448,12 @@ async def drive_turn(
                 reported=True,
                 requests_used=usage.requests,
             )
-        except FirstTokenTimeout as exc:
-            detail = f"stopped: {exc}"
-            return _stop(
-                LimitNotice(limit="time", message=detail),
-                detail,
-                "first_token",
-                StopCause.time_limit,
-            )
+        except FallbackExceptionGroup as group:
+            # A chain's endpoints each get the first-event bound; the group holds every failure.
+            waited = next(filter(None, map(first_event_wait_s, group.exceptions)), None)
+            if waited is None:
+                raise
+            return _first_token_stop(waited)
         except UsageLimitExceeded:
             return _stop(
                 LimitNotice(limit="turn_limit", message=TURN_LIMIT_DETAIL),
@@ -453,7 +471,20 @@ async def drive_turn(
                 "loop",
                 StopCause.loop,
             )
+        except ToolRetriesExceeded as exc:
+            # An unknown tool's name is text the model wrote, so it isn't echoed.
+            failed = (
+                "kept calling a tool that doesn't exist"
+                if exc.last_cause == "unknown_tool"
+                else f"`{exc.tool_name}` kept failing"
+            )
+            detail = f"stopped: {failed} past its retry limit"
+            return _stop(
+                LimitNotice(limit="retries", message=detail), detail, "retries", StopCause.error
+            )
         except (ModelAPIError, httpx2.TransportError) as exc:
+            if (waited := first_event_wait_s(exc)) is not None:
+                return _first_token_stop(waited)
             # Context overflow: the overrunning request is still the history's tail and would
             # replay every later turn, so fold once and re-send it against the summary. If
             # nothing folds, folding is refused, or the retry overruns, it is a definitive
@@ -528,18 +559,6 @@ async def drive_turn(
             message_history = resume
             deferred_results = None
             continue
-        # Must follow the ModelAPIError arm: an empty or unreadable response is both types
-        # and is classified there as a model failure.
-        except UnexpectedModelBehavior as exc:
-            # Only the library's tool-retry ceiling is a bound; anything else it raises
-            # under this type (a cut-off tool call) stays an error.
-            exhausted = _RETRIES_EXHAUSTED.match(exc.message)
-            if exhausted is None:
-                raise
-            detail = f"stopped: `{exhausted['tool']}` kept failing past its retry limit"
-            return _stop(
-                LimitNotice(limit="retries", message=detail), detail, "retries", StopCause.error
-            )
 
         output = result.output
         messages = result.all_messages()

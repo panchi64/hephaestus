@@ -44,6 +44,15 @@ def untrusted_preamble(nonce: str) -> str:
     return _INSTRUCTION.format(nonce=nonce)
 
 
+#: A fence tag's nonce, also where the text has been JSON-encoded and its quotes escaped.
+_TAG_NONCE = re.compile(r'(</?untrusted id=\\*")[0-9a-f]{16}(?=\\*")')
+
+
+def without_nonces(text: str) -> str:
+    """``text`` with every fence's random id removed, so equal content compares equal."""
+    return _TAG_NONCE.sub(r"\1", text)
+
+
 def neutralize_tags(content: str, names: tuple[str, ...] = ("untrusted",)) -> str:
     """``content`` with every ``<name`` / ``</name`` (any case, each of ``names``) turned
     into ``‹name``, so nothing inside a fence or envelope can open or close one, however
