@@ -11,20 +11,24 @@ are never logged, returned or written back.
 **Scope.** Sync is pull-authoritative with a first-time push: remote changes win on
 conflict, local events that were never pushed are uploaded, and an event the server no
 longer has is removed locally, but only when the listing came back whole
-(`MAX_REMOTE_OBJECTS`). A local deletion is not propagated: telling a deleted row from one
+(`MAX_REMOTE_OBJECTS`). A sync never deletes from the server: telling a deleted row from one
 never created needs a tombstone the schema doesn't carry, and guessing would delete the
-operator's data off a server shared with other clients.
+operator's data off a server shared with other clients. `CalDavSync.delete_event` does, for
+the one event the operator named.
 """
 
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, replace
 from typing import Protocol
+from urllib.parse import urlsplit
 
-from services.calendar.dav import DavCollection, DavRefused, RemoteListing
+from core.exceptions import SSRFError
+from services.calendar.dav import DavCollection, DavError, DavRefused, RemoteListing
 from services.calendar.ics import export_ics, parse_ics
 from services.calendar.service import CalendarService
 
@@ -40,6 +44,7 @@ class RemoteCalendar(Protocol):
 
     async def objects(self, limit: int) -> RemoteListing: ...
     async def put(self, uid: str, ics: str) -> tuple[str, str | None]: ...
+    async def delete(self, href: str, etag: str | None) -> None: ...
 
 
 Connector = Callable[[str, str | None, str | None], AbstractAsyncContextManager[RemoteCalendar]]
@@ -54,6 +59,33 @@ class SyncResult:
     pushed: int = 0
     removed_locally: int = 0
     skipped: int = 0
+
+
+_URL = re.compile(r"[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)
+
+
+def _bare_url(match: re.Match[str]) -> str:
+    """The URL without its credentials or query, either of which can hold a secret."""
+    try:
+        parts = urlsplit(match.group())
+        host = parts.hostname
+        port = f":{parts.port}" if parts.port else ""
+    except ValueError:
+        return "another address"
+    return f"{parts.scheme}://{host}{port}{parts.path}" if host else "another address"
+
+
+def failure_reason(exc: Exception) -> str:
+    """Why a server couldn't be used, safe to show: no credential, and nothing from an
+    error this module didn't expect."""
+    if isinstance(exc, SSRFError):
+        # The guard's own text quotes the URL as saved, password included.
+        if "did not resolve" in str(exc):
+            return "the server's address could not be found"
+        return "the server's address is not one Hephaestus is allowed to reach"
+    if isinstance(exc, DavError):
+        return _URL.sub(_bare_url, str(exc))
+    return "something unexpected went wrong, and the backend log has the details"
 
 
 class CalDavSync:
@@ -78,6 +110,26 @@ class CalDavSync:
 
         await self._calendars.mark_synced(owner_id, calendar_id)
         return result
+
+    async def delete_event(self, owner_id: str, event_id: str) -> None:
+        """Delete an event, the whole series when it recurs, from its server and then here.
+
+        The server goes first: if it can't be reached or refuses, the event stays in both
+        places instead of returning with the next sync. Raises :class:`ValueError` for an
+        event that came from a read-only calendar's server, and `DavError` or `SSRFError`
+        when the server fails.
+        """
+        event = await self._calendars.get_event(owner_id, event_id)
+        calendar = await self._calendars.get_calendar(owner_id, event.calendar_id)
+        if calendar.synced and event.remote_href:
+            if calendar.read_only:
+                raise ValueError("this calendar is read-only, so the event would come back")
+            url, username, password = await self._calendars.caldav_credentials(
+                owner_id, calendar.id
+            )
+            async with self._connector(url, username, password) as remote:
+                await remote.delete(event.remote_href, event.remote_etag)
+        await self._calendars.delete_event(owner_id, event_id)
 
     async def _apply_remote(
         self,
@@ -121,6 +173,7 @@ class CalDavSync:
                             description=entry.description,
                             location=entry.location,
                             rrule=entry.rrule,
+                            exdates=entry.exdates,
                             uid=entry.uid,
                             remote_href=href,
                             remote_etag=etag,
@@ -139,6 +192,7 @@ class CalDavSync:
                             location=entry.location or "",
                             rrule=entry.rrule,
                             clear_rrule=entry.rrule is None,
+                            exdates=entry.exdates,
                             remote_href=href,
                             remote_etag=etag,
                         )

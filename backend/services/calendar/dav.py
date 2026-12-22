@@ -1,4 +1,4 @@
-"""A minimal async CalDAV client: list a collection's events and upload new ones (RFC 4791).
+"""A minimal async CalDAV client: list a collection's events, upload and delete them (RFC 4791).
 
 The collection URL is operator-supplied, so every request re-runs the SSRF guard and no
 redirect is followed: a public host that answers with a 3xx to a LAN address would
@@ -15,7 +15,7 @@ from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass
 from types import TracebackType
 from typing import Self
-from urllib.parse import urljoin
+from urllib.parse import unquote, urljoin
 
 import httpx2
 
@@ -150,6 +150,26 @@ class DavCollection:
                 raise DavRefused(f"the server refused the event: HTTP {response.status_code}")
             return href, header(response.headers, "etag")
 
+    async def delete(self, href: str, etag: str | None) -> None:
+        """Delete one object, unless it changed since ``etag``. One already gone is fine.
+
+        An ``href`` outside the collection is left alone: it belongs to a server the
+        calendar was linked to before, and this one's credentials must not go there.
+        Raises :class:`DavRefused` when the server declines.
+        """
+        if not _is_inside(self._url, href):
+            return
+        # `If-Match` never matches a weak etag, so sending one would block every delete.
+        guarded = etag is not None and not etag.startswith("W/")
+        headers = {"If-Match": etag} if etag is not None and guarded else {}
+        async with self._open("DELETE", href, headers, b"") as response:
+            if response.status_code == 412:
+                raise DavRefused("the event changed on the server; sync, then delete it again")
+            if response.status_code in (404, 410):
+                return
+            if not 200 <= response.status_code < 300:
+                raise DavRefused(f"the server refused the deletion: HTTP {response.status_code}")
+
     def _entry(self, response: ElementTree.Element) -> tuple[str, str, str | None] | None:
         href = response.findtext("d:href", namespaces=_NS)
         data, etag = _ok_props(response)
@@ -189,6 +209,19 @@ class DavCollection:
     ) -> httpx2.Response:
         request = self._client.build_request(method, url, headers=headers, content=content)
         return await self._client.send(request, auth=self._auth, stream=True)
+
+
+def _is_inside(collection: str, href: str) -> bool:
+    """Whether ``href`` names an object under ``collection``, on the same origin."""
+    base, target = httpx2.URL(collection), httpx2.URL(href)
+    root = unquote(base.path)
+    path = unquote(target.path)
+    return (
+        (base.scheme, base.host, base.port) == (target.scheme, target.host, target.port)
+        and path.startswith(root)
+        and path != root
+        and ".." not in path.split("/")
+    )
 
 
 def _resource_name(uid: str) -> str:

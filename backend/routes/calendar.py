@@ -34,7 +34,8 @@ from routes import deps
 from routes.camel import CamelModel
 from routes.deps import OPERATOR_ID
 from services.calendar import CalendarView, EventView, OccurrenceView
-from services.calendar.caldav import CalDavSync
+from services.calendar.caldav import CalDavSync, failure_reason
+from services.calendar.dav import DavError
 from services.calendar.ics import ICS_MEDIA_TYPE, export_calendar, import_into
 from services.calendar.nl import EventDraft
 
@@ -169,18 +170,25 @@ class SyncOut(CamelModel):
     last_synced_at: datetime | None = None
 
 
+class SyncFailureOut(CamelModel):
+    """A calendar that couldn't be synced. ``reason`` holds no credential."""
+
+    id: str
+    name: str
+    reason: str
+
+
 class SyncAllOut(CamelModel):
     """The result of reconciling every remote-bound calendar at once.
 
     ``calendars`` is how many were bound to a server (0 ⇒ there was nothing to sync, which
     is a different thing to say than "no changes"), ``changed`` the total number of events
-    that moved in either direction, and ``failed`` the calendars whose server refused —
-    a caller can report all three without deciding anything itself.
+    that moved in either direction, and ``failed`` the calendars that didn't sync and why.
     """
 
     calendars: int
     changed: int
-    failed: list[str] = []
+    failed: list[SyncFailureOut] = []
 
 
 class ImportOut(CamelModel):
@@ -269,12 +277,11 @@ async def sync_calendar(calendar_id: str, request: Request) -> SyncOut:
     service = deps.calendar(request)
     try:
         result = await CalDavSync(service).sync(OPERATOR_ID, calendar_id)
-    except SSRFError as exc:
-        raise HTTPException(status_code=502, detail=f"refused to reach that server: {exc}") from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:  # any transport failure is an upstream error
-        raise HTTPException(status_code=502, detail=f"calendar sync failed: {exc}") from exc
+        logger.warning("calendar sync failed for %s", calendar_id, exc_info=True)
+        raise HTTPException(status_code=502, detail=failure_reason(exc)) from exc
 
     calendar = await service.get_calendar(OPERATOR_ID, calendar_id)
     return SyncOut(
@@ -304,13 +311,15 @@ async def sync_all_calendars(request: Request) -> SyncAllOut:
     remote = [row for row in await service.list_calendars(OPERATOR_ID) if row.synced]
 
     changed = 0
-    failed: list[str] = []
+    failed: list[SyncFailureOut] = []
     for calendar in remote:
         try:
             result = await syncer.sync(OPERATOR_ID, calendar.id)
-        except Exception:  # one bad binding must not sink the others
+        except Exception as exc:  # one bad binding must not sink the others
             logger.warning("calendar sync failed for %s", calendar.id, exc_info=True)
-            failed.append(calendar.name)
+            failed.append(
+                SyncFailureOut(id=calendar.id, name=calendar.name, reason=failure_reason(exc))
+            )
             continue
         changed += (
             result.pulled_created + result.pulled_updated + result.pushed + result.removed_locally
@@ -439,10 +448,14 @@ async def update_event(event_id: str, body: EventUpdate, request: Request) -> Ev
 
 @router.delete("/events/{event_id}", status_code=204)
 async def delete_event(event_id: str, request: Request) -> Response:
-    """Delete the event — the whole series when it recurs."""
-    service = deps.calendar(request)
-    with _mapped():
-        await service.delete_event(OPERATOR_ID, event_id)
+    """Delete the event, the whole series when it recurs, here and on its calendar's server.
+    A server that can't do it is a 502, and the event stays."""
+    syncer = CalDavSync(deps.calendar(request))
+    try:
+        with _mapped():
+            await syncer.delete_event(OPERATOR_ID, event_id)
+    except (DavError, SSRFError) as exc:
+        raise HTTPException(status_code=502, detail=failure_reason(exc)) from exc
     return Response(status_code=204)
 
 

@@ -25,7 +25,7 @@ from pydantic_ai.usage import RunUsage
 
 from agent import build_chat_orchestrator, build_resume_orchestrator
 from core.container import ServiceContainer
-from routes.deps import app_state
+from routes.deps import OPERATOR_ID, app_state
 from runs import ApprovalRequired, Run, RunRegistry, RunStatus, RunStream
 from services.calendar import CalendarService
 from services.conversations import ConversationBinding
@@ -125,7 +125,7 @@ async def test_syncing_everything_reports_a_failed_calendar_without_abandoning_t
     names what failed, so a stale binding can't silently freeze the rest of the schedule."""
     async with client_app() as (client, _app):
         _ = await _calendar(client, "Local")
-        _ = await _calendar(
+        lan = await _calendar(
             client, "LAN", caldavUrl="http://127.0.0.1:8080/dav/", caldavUsername="operator"
         )
         resp = await client.post("/calendar/sync")
@@ -133,7 +133,58 @@ async def test_syncing_everything_reports_a_failed_calendar_without_abandoning_t
         body = json_body(resp)
         assert body["calendars"] == 1
         assert body["changed"] == 0
-        assert body["failed"] == ["LAN"]
+        assert body["failed"] == [
+            {
+                "id": lan,
+                "name": "LAN",
+                "reason": "the server's address is not one Hephaestus is allowed to reach",
+            }
+        ]
+
+
+async def test_a_password_saved_in_the_server_url_never_reaches_a_failure():
+    async with client_app() as (client, _app):
+        calendar_id = await _calendar(
+            client, "Work", caldavUrl="https://operator:hunter2@dav.example.com/cal/"
+        )
+        for path in ("/calendar/sync", f"/calendar/calendars/{calendar_id}/sync"):
+            assert "hunter2" not in (await client.post(path)).text
+
+
+async def test_an_event_its_server_would_not_delete_stays():
+    """Deleted only here, it would return with the next sync."""
+    async with client_app() as (client, app):
+        calendar_id = await _calendar(client, "LAN", caldavUrl="http://127.0.0.1:8080/dav/")
+        event = await app_state(app).calendar.create_event(
+            OPERATOR_ID,
+            calendar_id,
+            title="Standup",
+            starts_at=datetime(2026, 6, 1, 9, tzinfo=UTC),
+            remote_href="http://127.0.0.1:8080/dav/a.ics",
+        )
+        assert (await client.delete(f"/calendar/events/{event.id}")).status_code == 502
+        assert (await client.get(f"/calendar/events/{event.id}")).status_code == 200
+
+
+async def test_deleting_a_series_takes_every_occurrence():
+    async with client_app() as (client, _app):
+        calendar_id = await _calendar(client)
+        created = await client.post(
+            "/calendar/events",
+            json={
+                "calendarId": calendar_id,
+                "title": "Standup",
+                "start": "2026-06-01T09:00:00Z",
+                "rrule": "FREQ=DAILY",
+            },
+        )
+        event_id = s(json_body(created)["id"])
+        assert (await client.delete(f"/calendar/events/{event_id}")).status_code == 204
+        found = await client.get(
+            "/calendar/occurrences",
+            params={"start": "2026-06-01T00:00:00Z", "end": "2026-06-10T00:00:00Z"},
+        )
+        assert json_body(found)["items"] == []
 
 
 # --- events + occurrences --------------------------------------------------

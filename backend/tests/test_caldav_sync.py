@@ -14,9 +14,10 @@ from typing import Self, override
 import pytest
 
 from core.db import init_db, make_engine
+from core.exceptions import SSRFError
 from core.vault import Vault
 from services.calendar import CalendarService
-from services.calendar.caldav import CalDavSync, RemoteCalendar
+from services.calendar.caldav import CalDavSync, RemoteCalendar, failure_reason
 from services.calendar.dav import DavError, DavRefused, RemoteListing
 from services.calendar.ics import export_ics
 
@@ -71,6 +72,10 @@ class FakeRemoteCalendar(RemoteCalendar):
         saved = FakeRemoteObject(ics, f"{REMOTE_URL}{uid}.ics", "etag-pushed")
         self.stored.append(saved)
         return saved.url, saved.etag
+
+    @override
+    async def delete(self, href: str, etag: str | None) -> None:
+        self.stored = [obj for obj in self.stored if obj.url != href]
 
 
 class RefusingRemoteCalendar(FakeRemoteCalendar):
@@ -324,6 +329,108 @@ async def test_a_pushed_event_round_trips_through_the_ics_layer():
     assert "RRULE:FREQ=DAILY" in uploaded
     assert "TZID=Europe/Madrid" in uploaded
     assert export_ics([event]).decode().splitlines()[0] == uploaded.splitlines()[0]
+
+
+def _series(start: str, *exdates: str) -> str:
+    cancelled = "".join(f"EXDATE;TZID=Europe/Madrid:{stamp}\n" for stamp in exdates)
+    return f"""BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Remote//EN
+BEGIN:VEVENT
+UID:s@remote
+SUMMARY:Standup
+DTSTART;TZID=Europe/Madrid:{start}
+DURATION:PT15M
+RRULE:FREQ=DAILY
+{cancelled}END:VEVENT
+END:VCALENDAR
+"""
+
+
+async def test_the_servers_cancellations_replace_the_local_ones():
+    service = await _service()
+    calendar = await _bound_calendar(service)
+    obj = FakeRemoteObject(
+        _series("20260601T090000", "20260603T090000", "20260604T090000"), f"{REMOTE_URL}s.ics"
+    )
+    sync = CalDavSync(service, connector=FakeRemoteCalendar([obj]).connector)
+    _ = await sync.sync(OWNER, calendar.id)
+    event = (await service.list_events(OWNER, calendar.id))[0]
+    assert event.exdates == ["2026-06-03T07:00:00+00:00", "2026-06-04T07:00:00+00:00"]
+
+    # The server moved the series and kept only one of the two cancellations.
+    obj.data = _series("20260601T100000", "20260604T100000")
+    obj.etag = "etag-2"
+    _ = await sync.sync(OWNER, calendar.id)
+    assert (await service.get_event(OWNER, event.id)).exdates == ["2026-06-04T08:00:00+00:00"]
+
+
+async def test_a_deleted_event_goes_from_the_server_and_stays_gone():
+    service = await _service()
+    calendar = await _bound_calendar(service)
+    remote = FakeRemoteCalendar(
+        [FakeRemoteObject(_series("20260601T090000"), f"{REMOTE_URL}s.ics")]
+    )
+    sync = CalDavSync(service, connector=remote.connector)
+    _ = await sync.sync(OWNER, calendar.id)
+    event = (await service.list_events(OWNER, calendar.id))[0]
+
+    await sync.delete_event(OWNER, event.id)
+    result = await sync.sync(OWNER, calendar.id)
+
+    assert remote.stored == []
+    assert result.pulled_created == 0
+    assert await service.list_events(OWNER, calendar.id) == []
+
+
+async def test_an_event_from_a_read_only_calendar_cannot_be_deleted():
+    service = await _service()
+    calendar = await _bound_calendar(service, read_only=True)
+    remote = FakeRemoteCalendar(
+        [FakeRemoteObject(_series("20260601T090000"), f"{REMOTE_URL}s.ics")]
+    )
+    sync = CalDavSync(service, connector=remote.connector)
+    _ = await sync.sync(OWNER, calendar.id)
+    event = (await service.list_events(OWNER, calendar.id))[0]
+
+    with pytest.raises(ValueError, match="read-only"):
+        await sync.delete_event(OWNER, event.id)
+    assert len(remote.stored) == 1
+
+
+async def test_a_never_pushed_event_is_deleted_without_the_server():
+    service = await _service()
+    calendar = await _bound_calendar(service)
+    await _local_event(service, calendar.id, "Mine alone")
+    remote = FakeRemoteCalendar([])
+    event = (await service.list_events(OWNER, calendar.id))[0]
+
+    await CalDavSync(service, connector=remote.connector).delete_event(OWNER, event.id)
+
+    assert remote.opened_with == []
+    assert await service.list_events(OWNER, calendar.id) == []
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (
+            DavError("listing the calendar failed: HTTP 401"),
+            "listing the calendar failed: HTTP 401",
+        ),
+        (
+            DavError("redirected to https://op:hunter2@dav.example.com:8443/x?t=hunter2 instead"),
+            "redirected to https://dav.example.com:8443/x instead",
+        ),
+        (DavError("could not reach https://op:hunter/2@dav.example.com/"), "another address"),
+        (SSRFError("refused to fetch 'https://op:hunter2@h/': host 'h' did not resolve"), "found"),
+        (RuntimeError("hunter2"), "something unexpected"),
+    ],
+)
+def test_a_failure_reason_never_carries_a_secret(error: Exception, reason: str):
+    told = failure_reason(error)
+    assert reason in told
+    assert "hunter" not in told
 
 
 async def test_an_unbound_calendar_cannot_sync():

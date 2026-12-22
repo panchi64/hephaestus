@@ -180,6 +180,56 @@ async def test_a_refused_put_raises():
             _ = await dav.put("a", "BEGIN:VCALENDAR")
 
 
+@pytest.mark.parametrize(("etag", "header"), [('"e1"', '"e1"'), ('W/"e1"', None), (None, None)])
+async def test_delete_is_guarded_by_a_strong_etag(etag: str | None, header: str | None):
+    requests: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        return httpx2.Response(204)
+
+    async with _collection(handler) as dav:
+        await dav.delete(f"{COLLECTION}a.ics", etag)
+
+    assert [(r.method, str(r.url)) for r in requests] == [("DELETE", f"{COLLECTION}a.ics")]
+    assert requests[0].headers.get("if-match") == header
+
+
+async def test_deleting_an_object_already_gone_succeeds():
+    async with _collection(lambda _request: httpx2.Response(404)) as dav:
+        await dav.delete(f"{COLLECTION}a.ics", None)
+
+
+@pytest.mark.parametrize(("status", "reason"), [(412, "changed on the server"), (403, "HTTP 403")])
+async def test_a_refused_delete_raises(status: int, reason: str):
+    async with _collection(lambda _request: httpx2.Response(status)) as dav:
+        with pytest.raises(DavRefused, match=reason):
+            await dav.delete(f"{COLLECTION}a.ics", '"e1"')
+
+
+@pytest.mark.parametrize(
+    "href",
+    [
+        "https://elsewhere.example.net/calendars/operator/personal/a.ics",
+        "https://dav.example.com/calendars/operator/work/a.ics",
+        f"{COLLECTION}../work/a.ics",
+        f"{COLLECTION}%2e%2e/work/a.ics",
+        COLLECTION,
+    ],
+)
+async def test_nothing_outside_the_collection_is_deleted(href: str):
+    requests: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        return httpx2.Response(204)
+
+    async with _collection(handler) as dav:
+        await dav.delete(href, None)
+
+    assert requests == []
+
+
 def _challenging(*challenges: str, accepts: str) -> tuple[Handler, list[str]]:
     """A server that answers 401 with ``challenges`` until it sees the ``accepts`` scheme."""
     schemes: list[str] = []

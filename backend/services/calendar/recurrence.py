@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -178,6 +179,72 @@ def next_occurrence(
         window_end=moment + timedelta(days=horizon_days),
     )
     return next(((s, e) for s, e in found if s >= moment), None)
+
+
+@dataclass(frozen=True)
+class SeriesStart:
+    """Where a series begins and the clock it repeats on."""
+
+    at: datetime
+    timezone: str
+    all_day: bool
+
+    @property
+    def zone(self) -> ZoneInfo:
+        """The zone the series is expanded in: UTC for all-day dates."""
+        return ZoneInfo("UTC") if self.all_day else parse_zone(self.timezone)
+
+    @property
+    def wall(self) -> datetime:
+        return as_utc(self.at).astimezone(self.zone).replace(tzinfo=None)
+
+
+def move_exdates(
+    exdates: Iterable[str], rrule: str, old: SeriesStart, new: SeriesStart
+) -> list[str]:
+    """The cancellations of a series whose start moved from ``old`` to ``new``.
+
+    Each moves by the change on the wall clock, so a clock change between the start and the
+    cancelled date can't bend it. When the start moved by a day or more, a date the series
+    still falls on stays cancelled: starting a weekday series on Wednesday instead of Monday
+    leaves its other dates where they were.
+    """
+    if (old.wall, old.zone.key) == (new.wall, new.zone.key):
+        return list(exdates)
+    shift = new.wall - old.wall
+    moved: dict[str, None] = {}
+    for moment in sorted(_cancelled_instants(exdates)):
+        wall = moment.astimezone(old.zone).replace(tzinfo=None)
+        # An occurrence in a skipped hour reads back an hour late; its date still says when
+        # it was meant to be.
+        nominal = datetime.combine(wall.date(), old.wall.time())
+        if nominal.replace(tzinfo=old.zone).astimezone(UTC) == moment:
+            wall = nominal
+        target = _instant(wall + shift, new.zone)
+        if abs(shift) >= timedelta(days=1):
+            same_day = _instant(datetime.combine(wall.date(), new.wall.time()), new.zone)
+            if _falls_on(same_day, rrule, new):
+                target = same_day
+        moved[target.isoformat()] = None
+    return list(moved)
+
+
+def _instant(wall: datetime, zone: ZoneInfo) -> datetime:
+    return wall.replace(tzinfo=zone).astimezone(UTC)
+
+
+def _falls_on(moment: datetime, rrule: str, series: SeriesStart) -> bool:
+    """Whether the series has an occurrence starting exactly at ``moment``."""
+    found = expand(
+        starts_at=series.at,
+        ends_at=series.at,
+        timezone=series.timezone,
+        all_day=series.all_day,
+        rrule=rrule,
+        window_start=moment,
+        window_end=moment + timedelta(seconds=1),
+    )
+    return any(start == moment for start, _ in found)
 
 
 def _cancelled_instants(exdates: Iterable[str]) -> set[datetime]:

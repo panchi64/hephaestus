@@ -144,6 +144,7 @@ async def import_into(
                     description=entry.description,
                     location=entry.location,
                     rrule=entry.rrule,
+                    exdates=entry.exdates,
                     uid=entry.uid,
                 )
                 created += 1
@@ -160,13 +161,12 @@ async def import_into(
                     location=entry.location or "",
                     rrule=entry.rrule,
                     clear_rrule=entry.rrule is None,
+                    exdates=entry.exdates,
                 )
                 updated += 1
         except ValueError:
             logger.warning("calendar: skipping an event the store rejected", exc_info=True)
             skipped += 1
-            continue
-        await _restore_exdates(service, owner_id, calendar_id, entry)
     return ImportResult(created=created, updated=updated, skipped=skipped)
 
 
@@ -176,25 +176,6 @@ async def export_calendar(service: CalendarService, owner_id: str, calendar_id: 
     calendar = await service.get_calendar(owner_id, calendar_id)
     events = await service.list_events(owner_id, calendar_id)
     return export_ics(events, calendar_name=calendar.name)
-
-
-async def _restore_exdates(
-    service: CalendarService, owner_id: str, calendar_id: str, entry: ParsedEvent
-) -> None:
-    """Re-apply the imported cancellations. They ride the ordinary ``cancel_occurrence``
-    path (rather than being written straight onto the row) so an ``EXDATE`` on a
-    non-recurring event — which some exporters emit — is rejected the same way it would be
-    coming from the UI, instead of persisting an EXDATE that can never match anything."""
-    if not entry.exdates or entry.uid is None:
-        return
-    stored = await service.find_by_uid(owner_id, calendar_id, entry.uid)
-    if stored is None or not stored.rrule:
-        return
-    for stamp in entry.exdates:
-        try:
-            _ = await service.cancel_occurrence(owner_id, stored.id, datetime.fromisoformat(stamp))
-        except ValueError:
-            continue
 
 
 # --- export ---------------------------------------------------------------

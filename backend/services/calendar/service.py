@@ -25,6 +25,7 @@ the route maps both to HTTP.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
@@ -38,8 +39,10 @@ from core.serde import as_utc
 from core.vault import Vault
 from models.calendar import DEFAULT_TIMEZONE, UTC_TIMEZONE, Calendar, CalendarEvent, new_uid
 from services.calendar.recurrence import (
+    SeriesStart,
     canonical_rrule,
     expand,
+    move_exdates,
     next_occurrence,
     parse_zone,
 )
@@ -296,6 +299,7 @@ class CalendarService:
         description: str | None = None,
         location: str | None = None,
         rrule: str | None = None,
+        exdates: Sequence[str] = (),
         uid: str | None = None,
         remote_href: str | None = None,
         remote_etag: str | None = None,
@@ -318,7 +322,7 @@ class CalendarService:
             timezone=zone_name,
             all_day=all_day,
             rrule=rule,
-            exdates=[],
+            exdates=list(dict.fromkeys(exdates)) if rule else [],
             remote_href=remote_href,
             remote_etag=remote_etag,
         )
@@ -345,6 +349,7 @@ class CalendarService:
         location: str | None = None,
         rrule: str | None = None,
         clear_rrule: bool = False,
+        exdates: Sequence[str] | None = None,
         remote_href: str | None = None,
         remote_etag: str | None = None,
     ) -> EventView:
@@ -353,6 +358,9 @@ class CalendarService:
         Timing fields are re-normalized **together** — moving an event's start without its
         end, or flipping ``all_day``, changes what the other fields mean, so the effective
         span is recomputed from the merged values rather than patched field by field.
+
+        ``exdates`` replaces the cancellations outright, for an importer whose file is the
+        authority. Left out, they move with the series, or go when its rule changes.
         """
         existing = await self._require_event(owner_id, event_id)
         if calendar_id is not None:
@@ -385,15 +393,22 @@ class CalendarService:
                 event.remote_href = remote_href
             if remote_etag is not None:
                 event.remote_etag = remote_etag
+            # Kept past a rule change, a cancellation would suppress an unrelated date later.
+            if rule is None or (exdates is None and rule != event.rrule):
+                event.exdates = []
+            elif exdates is not None:
+                event.exdates = list(dict.fromkeys(exdates))
+            else:
+                event.exdates = move_exdates(
+                    event.exdates,
+                    rule,
+                    SeriesStart(event.starts_at, event.timezone, event.all_day),
+                    SeriesStart(start, zone_name, merged_all_day),
+                )
             event.starts_at = start
             event.ends_at = end
             event.timezone = zone_name
             event.all_day = merged_all_day
-            # A rule change invalidates the cancellations taken against the old rule —
-            # their instants no longer land on any occurrence, so keeping them would
-            # silently suppress unrelated dates later.
-            if rule != event.rrule:
-                event.exdates = []
             event.rrule = rule
             event.updated_at = datetime.now(UTC)
             session.add(event)
@@ -403,7 +418,8 @@ class CalendarService:
         return await in_session(self._engine, work)
 
     async def delete_event(self, owner_id: str, event_id: str) -> None:
-        """Delete the event outright — the whole series when it recurs."""
+        """Delete the stored event, the whole series when it recurs. A synced event also on
+        its server returns with the next sync, so `CalDavSync.delete_event` removes both."""
         _ = await self._require_event(owner_id, event_id)
 
         def work(session: Session) -> None:
