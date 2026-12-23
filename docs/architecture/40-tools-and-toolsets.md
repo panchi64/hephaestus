@@ -34,13 +34,13 @@ Each tool's description is its manual: when to use it, its limits, what it refus
 ```python
 prefixed = [TolerantTools(ts).prefixed(name) for name, ts in categories.items()]
 stack = (CombinedToolset(prefixed)
-         .filtered(_enabled_gate)     # operator-disabled tools, and the run's agent's tool access
+         .prepared(_enabled_gate)     # drop what `tools/offered.py:is_offered` withholds
          .prepared(_approval_gate)    # mark what this level asks about, so Pydantic AI defers it
          .prepared(_describe))        # restate in catalog names, offer narration
 return [RecoveringToolset(stack, call_timeout_s=...)]   # a raise is a result the model reads
 ```
 
-Names are `category_tool`. Every built-in tool loads from the first request; `search_tools` reveals the operator's external connectors only. Plan withholds the tools that change things (`services/tool_policy.py`), so a Plan turn doesn't carry their schemas.
+Names are `category_tool`. A category a manifest declares dormant (only `plugins`) is withheld until `search_tools` loads it; every other tool, the operator's external tools included, loads from the first request. Plan withholds the tools that change things (`services/tool_policy.py`), so a Plan turn doesn't carry their schemas.
 
 | Category | Tools | Backing |
 |---|---|---|

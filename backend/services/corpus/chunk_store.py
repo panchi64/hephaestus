@@ -23,6 +23,7 @@ import hashlib
 from collections.abc import Collection, Hashable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import batched
 from typing import override
 
 import numpy as np
@@ -36,8 +37,8 @@ from models.upload import select_private_ids
 from services.chunking import Chunk
 from services.corpus.adapter import CorpusHit
 from services.embeddings import Embedder, decode_vector, embed_and_seal_rows
+from services.recall_index import ID_BATCH, Doc, Loaded, Query, RecallIndex
 from services.recall_index import Collection as RecallCollection
-from services.recall_index import Doc, Loaded, Query, RecallIndex
 
 
 def content_hash(text: str) -> str:
@@ -52,12 +53,6 @@ def item_of(external_ref: str) -> str:
     and the only thing two crawls can compare. Split on the **last** ``#`` so a path that
     itself contains one stays intact."""
     return external_ref.rsplit("#", 1)[0]
-
-
-# How many ids one delete statement binds. A wide re-crawl (a whole subtree removed) can
-# doom more rows than SQLite will accept parameters for in a single statement, so the
-# prune goes out in batches rather than betting on the driver's limit.
-_DELETE_BATCH = 500
 
 
 @dataclass(frozen=True)
@@ -264,12 +259,8 @@ class CorpusChunkStore:
                 keep = live_hashes.get(item)
                 if item not in live or (keep is not None and chash not in keep):
                     doomed.append(row_id)
-            for start in range(0, len(doomed), _DELETE_BATCH):
-                _ = session.exec(
-                    delete(CorpusChunk).where(
-                        col(CorpusChunk.id).in_(doomed[start : start + _DELETE_BATCH])
-                    )
-                )
+            for some in batched(doomed, ID_BATCH, strict=False):
+                _ = session.exec(delete(CorpusChunk).where(col(CorpusChunk.id).in_(some)))
             return len(doomed)
 
         return await in_session(self._engine, work)
@@ -492,8 +483,11 @@ class CorpusChunkStore:
         ids = [hit.doc.id for hit in ranked]
 
         def work(session: Session) -> list[CorpusHit]:
-            rows = session.exec(select(CorpusChunk).where(col(CorpusChunk.id).in_(ids))).all()
-            text = {row.id: self._vault.decrypt_str(row.text_enc) for row in rows}
+            text = {
+                row.id: self._vault.decrypt_str(row.text_enc)
+                for some in batched(ids, ID_BATCH, strict=False)
+                for row in session.exec(select(CorpusChunk).where(col(CorpusChunk.id).in_(some)))
+            }
             return [
                 CorpusHit(
                     gid=f"{hit.doc.meta.source_id}:{hit.doc.meta.external_ref}",

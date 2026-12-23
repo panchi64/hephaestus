@@ -111,34 +111,6 @@ def expand(
     return occurrences
 
 
-def next_occurrence(
-    *,
-    starts_at: datetime,
-    ends_at: datetime,
-    timezone: str,
-    all_day: bool,
-    rrule: str | None,
-    exdates: Sequence[str] = (),
-    after: datetime,
-    horizon_days: int = 366,
-) -> tuple[datetime, datetime] | None:
-    """The first occurrence starting at or after ``after``, or ``None`` within
-    ``horizon_days``. A bounded window rather than an open-ended walk, so a rule whose next
-    hit is decades out (or never) can't spin."""
-    moment = as_utc(after)
-    found = expand(
-        starts_at=starts_at,
-        ends_at=ends_at,
-        timezone=timezone,
-        all_day=all_day,
-        rrule=rrule,
-        exdates=exdates,
-        window_start=moment,
-        window_end=moment + timedelta(days=horizon_days),
-    )
-    return next(((s, e) for s, e in found if s >= moment), None)
-
-
 def cancelled_instants(exdates: Iterable[str]) -> set[datetime]:
     """The ``EXDATE`` set as UTC instants. An unparseable entry is skipped rather than
     failing the read — a corrupt cancellation should cost the operator one stray

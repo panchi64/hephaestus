@@ -6,12 +6,11 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Literal
 
 from icalendar.prop import vDDDTypes, vText
 
-from core.serde import as_utc
 from services.calendar.ics import ParsedEvent, parse_event, sequence_in
 from services.calendar.ics_document import (
     EventLines,
@@ -19,7 +18,7 @@ from services.calendar.ics_document import (
     param_names,
     without_param,
 )
-from services.calendar.ics_moments import moment_of
+from services.calendar.ics_moments import instant_from, moment_of
 from services.calendar.overrides import plain
 from services.calendar.recurrence import parse_zone
 from services.calendar.schedule import Timed
@@ -96,9 +95,7 @@ def form_of(event: EventLines, name: str) -> Form:
 
 def instant_of(event: EventLines, name: str) -> datetime:
     moment = _moment(event, name)
-    if isinstance(moment, datetime):
-        return as_utc(moment)
-    return datetime.combine(moment, time.min, tzinfo=UTC)
+    return instant_from(moment, not isinstance(moment, datetime))
 
 
 def parsed(event: EventLines) -> ParsedEvent:

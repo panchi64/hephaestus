@@ -471,7 +471,6 @@ async def test_a_stored_event_that_cannot_be_worked_out_leaves_the_rest():
 
     shown = await service.occurrences(OWNER, at, at + timedelta(hours=1))
     assert [o.title for o in shown] == ["Good"]
-    assert [o.title for o in await service.upcoming(OWNER, after=at)] == ["Good"]
     exported = parse_ics(await export_calendar(service, OWNER, calendar.id))
     assert [event.title for event in exported] == ["Good"]
 

@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from core.config import get_settings
 from runs import ContextWindow, FoldPoint
 from services.context_budget import compose
-from services.conversations import ConversationStore, footprint_or_estimate
+from services.conversations import ConversationStore, ReplayHistory, footprint_or_estimate
 from services.registry import ModelRegistry
 from services.settings_store import (
     SettingsStore,
@@ -46,6 +46,7 @@ class ContextMeter:
 
 async def read_context_meter(
     conversation_id: str,
+    replay: ReplayHistory,
     *,
     owner_id: str,
     store: ConversationStore,
@@ -60,7 +61,6 @@ async def read_context_meter(
     that has been folded and not answered since. The window is only paid for when there is
     something to measure against it, and is the default ``main`` model's (no
     per-conversation endpoint is persisted, so that is what the next turn would run on)."""
-    replay = await store.replay_history(conversation_id)
     overhead = await store.get_overhead(conversation_id)
     used = footprint_or_estimate(
         replay.messages,

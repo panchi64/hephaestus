@@ -23,11 +23,14 @@ work log), which ``tools/narration.py`` strips before validation.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Collection, Mapping
 from dataclasses import replace
+from typing import cast
 
 from pydantic_ai import AbstractToolset, CombinedToolset, RunContext, ToolDefinition
 
+from core.bounded import BoundedDict
 from services.exits import declared_reach
 from services.permissions import asks
 from services.tool_policy import permission_disabled_tools
@@ -44,10 +47,10 @@ from .describe import (
 from .files import GATED_TOOLS as _FILES_GATED
 from .files import files_toolset
 from .harness_events import OwnHarnessEvents
+from .offered import is_offered
 from .plan import GATED_TOOLS as _PLAN_GATED
 from .plan import plan_toolset
 from .recover import RecoveringToolset, TolerantTools
-from .report import REPORT_TOOL
 from .shell import shell_toolset
 from .standing_files import StandingWatch
 from .tasks import tasks_toolset
@@ -58,23 +61,15 @@ from .tasks import tasks_toolset
 CORE_GATED_TOOLS: frozenset[str] = _PLAN_GATED | _FILES_GATED
 
 
-def _enabled_gate(ctx: RunContext[RunDeps], tool_def: ToolDefinition) -> bool:
-    """Withheld tools are not offered to or invoked by the agent.
+def _enabled_gate(
+    ctx: RunContext[RunDeps], tool_defs: list[ToolDefinition]
+) -> list[ToolDefinition]:
+    """Withheld tools are not offered to or invoked by the agent (``offered.py``).
 
-    ``disabled_tools`` is settled for the whole turn (``services/tool_policy.py``) and
-    ``tool_access`` is what the run's agent is offered at all. The level can move inside a
-    turn (``tools/plan.py``), so it is read live rather than folded into that union.
+    The level can move inside a turn (``tools/plan.py``), so its set is read per request.
     """
-    name = tool_def.name
-    deps = ctx.deps
-    if name == REPORT_TOOL:
-        # No setting or level may take away how a spawned agent finishes.
-        return deps.reports_to_parent
-    return (
-        name not in deps.disabled_tools
-        and deps.tool_access.permits(name)
-        and name not in permission_disabled_tools(deps.permission)
-    )
+    level_withheld = permission_disabled_tools(ctx.deps.permission)
+    return [t for t in tool_defs if is_offered(t.name, ctx.deps, level_withheld)]
 
 
 def _approval_gate(
@@ -122,6 +117,41 @@ def _narrated(tool_def: ToolDefinition) -> ToolDefinition:
     )
 
 
+# A description and schema, kept serialized so each hit is a copy the caller owns.
+_MAX_RESTATED = 1024
+_restated: BoundedDict[
+    tuple[tuple[tuple[str, frozenset[str]], ...], str, str | None, str], tuple[str | None, str]
+] = BoundedDict(_MAX_RESTATED, refresh_on_read=True)
+
+
+def _restate(
+    tool_def: ToolDefinition,
+    names: Mapping[str, frozenset[str]],
+    catalog: tuple[tuple[str, frozenset[str]], ...],
+) -> ToolDefinition:
+    """``tool_def`` described and narrated, rewritten once per distinct input.
+
+    The rewrite reads only the name, description, schema and ``catalog`` (``names`` as a
+    key). Every other field comes from ``tool_def``, so gating is never cached.
+    """
+    key = (
+        catalog,
+        tool_def.name,
+        tool_def.description,
+        json.dumps(tool_def.parameters_json_schema),
+    )
+    entry = _restated.get(key)
+    if entry is None:
+        made = _narrated(describe(tool_def, names))
+        entry = _restated[key] = (made.description, json.dumps(made.parameters_json_schema))
+    description, schema = entry
+    return replace(
+        tool_def,
+        description=description,
+        parameters_json_schema=cast(dict[str, object], json.loads(schema)),
+    )
+
+
 def core_categories() -> dict[str, AbstractToolset[RunDeps]]:
     """The categories the harness itself contributes; everything else is a manifest's."""
     return {
@@ -164,6 +194,7 @@ def build_agent_toolsets(
     ]
     combined = CombinedToolset(prefixed)
     names = category_names(cats)
+    catalog = tuple(sorted(names.items()))
 
     def _describe(
         _ctx: RunContext[RunDeps], tool_defs: list[ToolDefinition]
@@ -173,14 +204,14 @@ def build_agent_toolsets(
         Narration is added after the rewrite because its text is written against the
         namespaced catalog.
         """
-        return [_narrated(describe(tool_def, names)) for tool_def in tool_defs]
+        return [_restate(tool_def, names, catalog) for tool_def in tool_defs]
 
     # Namespaced, filtered, gated, then described: the gate classifies by the prefixed name,
     # and the rewrite resolves cross-references against those names (`describe.py`).
     # Every tool is stamped with the harness events owner, since a per-category list would
     # rot (`tools/harness_events.py`). Recovery wraps all of it, so a call that raises is
     # reported to the model from any layer.
-    stack = combined.filtered(_enabled_gate).prepared(_approval_gate).prepared(_describe)
+    stack = combined.prepared(_enabled_gate).prepared(_approval_gate).prepared(_describe)
     return [
         RecoveringToolset(StandingWatch(OwnHarnessEvents(stack)), call_timeout_s=call_timeout_s)
     ]

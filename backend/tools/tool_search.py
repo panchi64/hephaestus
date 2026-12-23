@@ -1,15 +1,15 @@
 """Dormant categories — the two halves of a group the model loads for itself.
 
 An expensive category the average turn never opens is still paid for on every request:
-its schemas ride in the prompt whether or not a page is loaded or an inbox is read. The
-browser alone outweighs the standing brief. Pydantic AI's deferred loading is the answer
-to that, and it needs exactly two things from us that the library cannot supply:
+its schemas ride in the prompt whether or not the turn uses them. Pydantic AI's deferred
+loading is the answer to that, and it needs exactly two things from us that the library
+cannot supply:
 
 - **a way in** — ``tool_search_capability``: the ``ToolSearch`` capability, configured
   with a strategy that understands *groups*. The library's own keyword overlap ranks
-  individual tools, which is the wrong unit here: a turn that decides it needs the
-  browser needs the whole browser, not the four ``browse_*`` tools whose descriptions
-  happen to share a word with the query. Naming a dormant category reveals all of it;
+  individual tools, which is the wrong unit here: a turn that decides it needs a group
+  needs all of it, not the few tools whose descriptions happen to share a word with the
+  query. Naming a dormant category reveals all of it;
   anything else falls back to keyword matching, so a query like "send an email" still
   finds its way in without the model knowing the group's name.
 - **a reason to look** — ``dormant_index_instructions``: one line per dormant group in
@@ -147,7 +147,7 @@ _TOOL_DESCRIPTION = "Loads tools that are not in your list yet, and returns the 
 #: and descriptions are exactly what has been withheld from it. This says what actually
 #: resolves: the group name first, a description of the work as the fallback.
 _QUERIES_DESCRIPTION = (
-    "A group's name, such as `browse`, loads every tool in that group. When you do not "
+    "A group's name, such as `plugins`, loads every tool in that group. When you do not "
     "know which group holds what you need, describe the work instead and the closest "
     "tools are loaded."
 )

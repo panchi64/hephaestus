@@ -14,8 +14,7 @@ from models.conversation import Conversation, Message
 from services.projects import project_clause
 
 from .core import StoreCore
-from .paths import active_path_model
-from .projection import project
+from .reading import path_tip
 from .records import ConversationSummaryView
 
 
@@ -70,15 +69,10 @@ class ListingMixin(StoreCore):
         warm and cold agree and listing never opens a blob."""
         cached = self._cache.get(conversation.id)
         if cached is not None:
-            # Compaction checkpoints are chassis bookkeeping, not turns: they must not be
-            # counted as messages, and the newest one must not become the listing preview
-            # (it is the tip right after a compaction, so it otherwise would).
-            path = [node for node in cached.active_path() if not node.compacted]
-            count = len(path)
-            preview = next(
-                (text for text in (project(n.message)[1] for n in reversed(path)) if text), None
-            )
-            model = active_path_model(path)
+            path = cached.active_path()
+            # A compaction checkpoint is bookkeeping, not a message.
+            count = sum(not node.compacted for node in path)
+            preview, model = path_tip(path)
         else:
             count = db_count
             decrypted = self._vault.decrypt_str(last_text_enc).strip() if last_text_enc else ""

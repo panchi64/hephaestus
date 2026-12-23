@@ -12,12 +12,7 @@ from datetime import UTC, datetime, timedelta
 from core.serde import as_utc
 from models.calendar import UTC_TIMEZONE
 from services.calendar.limits import calendar_instant, reading
-from services.calendar.recurrence import (
-    cancelled_instants,
-    expand,
-    next_occurrence,
-    parse_zone,
-)
+from services.calendar.recurrence import cancelled_instants, expand, parse_zone
 from services.calendar.schedule import normalize_span
 from services.calendar.views import DateEdit, EventView, OccurrenceView, Override
 
@@ -47,31 +42,6 @@ def occurrences_of(event: EventView, start: datetime, end: datetime) -> list[Occ
         if each.starts_at < hi and each.ends_at >= lo
     ]
     return found
-
-
-def next_of(event: EventView, after: datetime, *, horizon_days: int) -> OccurrenceView | None:
-    """The event's first date that starts at or after ``after``, within ``horizon_days``."""
-    span = next_occurrence(
-        starts_at=event.starts_at,
-        ends_at=event.ends_at,
-        timezone=event.timezone,
-        all_day=event.all_day,
-        rrule=event.rrule,
-        exdates=_not_by_rule(event),
-        after=after,
-        horizon_days=horizon_days,
-    )
-    moment = as_utc(after)
-    until = moment + timedelta(days=horizon_days)
-    recurring = _recurs(event)
-    found = [
-        _occurrence(event, each, recurring, changed=True)
-        for each in _shown_overrides(event)
-        if moment <= each.starts_at < until
-    ]
-    if span is not None:
-        found.append(_occurrence(event, _by_rule(event, *span), recurring))
-    return min(found, key=lambda date: date.starts_at, default=None)
 
 
 def original_start_of(event: EventView, shown_at: datetime) -> datetime:

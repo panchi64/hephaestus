@@ -21,6 +21,8 @@ from services.calendar.ics_document import (
     Document,
     EventLines,
     SeriesMismatch,
+    as_document,
+    editable,
     param_names,
 )
 from services.calendar.ics_lines import (
@@ -43,7 +45,7 @@ from services.calendar.views import EventView, Override
 
 
 def with_edits(
-    document: str,
+    document: Document | str,
     uid: str,
     before: EventView,
     after: EventView,
@@ -69,7 +71,7 @@ def with_edits(
         SeriesMismatch: The document has no such event, or can't take the change safely.
         ChangedDatesLost: The new schedule has no place for other overrides in the document.
     """
-    doc = Document(document)
+    doc = editable(document)
     only, was = doc.only_date(uid), lone_date(before)
     if only is not None and was is not None:
         date = lone_date(after)
@@ -97,9 +99,9 @@ def with_edits(
     return doc.render()
 
 
-def schedule_in(document: str, uid: str) -> tuple[object, ...]:
+def schedule_in(document: Document | str, uid: str) -> tuple[object, ...]:
     """When the event in a server's document happens, as `schedule_of` gives it."""
-    return schedule_of(parsed(Document(document).series(uid)[0]))
+    return schedule_of(parsed(as_document(document).series(uid)[0]))
 
 
 def _set_shared_text(

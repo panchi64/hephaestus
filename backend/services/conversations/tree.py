@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass, field
 
 from pydantic_ai import ModelMessage, ModelResponse
 
 from models._fields import new_id
+
+from .sealed import SealedMessage
 
 
 @dataclass
@@ -17,7 +20,8 @@ class Node:
     id: str
     parent_id: str | None
     seq: int
-    message: ModelMessage
+    #: The message, or its stored form until :attr:`message` is first read.
+    body: ModelMessage | SealedMessage
     pinned: bool = False
     # Upload ids the operator attached to this turn (a user request). Held alongside the
     # message so the conversation detail can render attachment chips without re-reading the
@@ -39,6 +43,18 @@ class Node:
     # *model* replays changes (`model_history`).
     compacted: bool = False
     compacted_through: str | None = None
+
+    @property
+    def message(self) -> ModelMessage:
+        """The message, opened on the first read and kept. A read that can't open it raises
+        and leaves it sealed."""
+        if isinstance(self.body, SealedMessage):
+            self.body = self.body.open()
+        return self.body
+
+    @message.setter
+    def message(self, value: ModelMessage) -> None:
+        self.body = value
 
 
 @dataclass
@@ -74,12 +90,12 @@ class Tree:
         self.children.setdefault(node.parent_id, []).append(node.id)
         self.next_seq = max(self.next_seq, node.seq + 1)
 
-    def fallback_leaf(self) -> str | None:
-        """The most-recently-created node, used when the stored active leaf is
-        missing or dangling after a cold load."""
-        if not self.nodes:
-            return None
-        return max(self.nodes.values(), key=lambda n: n.seq).id
+    def fallback_leaf(self, *, without: Collection[str] = ()) -> str | None:
+        """The most-recently-created node not in ``without``, used when the active leaf is
+        missing or dangling."""
+        kept = (node for node in self.nodes.values() if node.id not in without)
+        newest = max(kept, key=lambda n: n.seq, default=None)
+        return newest.id if newest is not None else None
 
     @property
     def stored_leaf_id(self) -> str | None:
@@ -126,7 +142,7 @@ class Tree:
         added: list[Node] = []
         parent = self.active_leaf_id
         for message in messages:
-            node = Node(id=new_id(), parent_id=parent, seq=self.next_seq, message=message)
+            node = Node(id=new_id(), parent_id=parent, seq=self.next_seq, body=message)
             self.add(node)
             parent = node.id
             added.append(node)

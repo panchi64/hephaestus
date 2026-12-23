@@ -13,7 +13,7 @@ from icalendar.prop import vRecur, vText
 
 from core.serde import as_utc
 from services.calendar.ics import changes_later_dates, is_cancelled
-from services.calendar.ics_document import Document, EventLines, SeriesMismatch
+from services.calendar.ics_document import Document, EventLines, SeriesMismatch, editable
 from services.calendar.ics_lines import (
     IN_UTC,
     Form,
@@ -39,7 +39,7 @@ _REPETITION = {"RRULE", "RDATE", "EXDATE", "EXRULE"}
 UNCLEAR_CANCELLATIONS = "it can't be told which dates are deleted from the series on the server"
 
 
-def without_occurrence(document: str, uid: str, start: datetime) -> str | None:
+def without_occurrence(document: Document | str, uid: str, start: datetime) -> str | None:
     """The document with one occurrence of a series cancelled: its start added as an
     ``EXDATE`` in the form of the series' ``DTSTART``, and its override removed.
 
@@ -54,7 +54,7 @@ def without_occurrence(document: str, uid: str, start: datetime) -> str | None:
     Raises:
         SeriesMismatch: The document has no such series, or the series no such occurrence.
     """
-    doc = Document(document)
+    doc = editable(document)
     master, overrides = doc.series(uid)
     form = form_of(master, "DTSTART")
     wall, replaced = _find(master, overrides, form, as_utc(start))
@@ -68,7 +68,7 @@ def without_occurrence(document: str, uid: str, start: datetime) -> str | None:
     return doc.render()
 
 
-def with_date(document: str, uid: str, before: Override, after: Override) -> str | None:
+def with_date(document: Document | str, uid: str, before: Override, after: Override) -> str | None:
     """The document with the difference between two states of one date applied to its override,
     which is made first when the date has none. The date may also be all that the document holds
     of its series.
@@ -80,7 +80,7 @@ def with_date(document: str, uid: str, before: Override, after: Override) -> str
         SeriesMismatch: The document has no such series or date, or it can't be told whether the
             date is cancelled in it.
     """
-    doc = Document(document)
+    doc = editable(document)
     only = doc.only_date(uid)
     if only is not None:
         if not _is_for(only, after.original_start, OriginalStarts(None)):

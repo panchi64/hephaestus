@@ -20,10 +20,10 @@ from __future__ import annotations
 import asyncio
 import math
 from abc import ABC, abstractmethod
-from collections import Counter
-from collections.abc import Callable, Hashable
+from collections.abc import Callable, Hashable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
+from itertools import batched, count
 from typing import cast
 
 import numpy as np
@@ -37,6 +37,8 @@ from services import ranking
 
 _K1 = 1.2
 _B = 0.75
+#: Most ids one statement binds: SQLite caps its parameters.
+ID_BATCH = 500
 
 
 @dataclass(frozen=True)
@@ -129,15 +131,43 @@ class _Vectors:
             self.ids[slot] = None
             self.free.append(slot)
 
-    def scores(self, query: NDArray[np.float32]) -> list[tuple[str, float]]:
+    def ranked(
+        self,
+        query: NDArray[np.float32],
+        *,
+        keep: Callable[[str], bool] | None,
+        limit: int,
+        also: Iterable[str],
+    ) -> list[tuple[str, int, float]]:
+        """``(id, position, cosine)`` best first, over the positive-cosine docs ``keep``
+        accepts: the ``limit`` best, plus any of ``also`` further down. Ties go by slot."""
         if not self.row:
             return []
         values = self.matrix[: len(self.ids)] @ query
-        return [
-            (doc_id, float(cast("np.float32", values[slot])))
-            for slot, doc_id in enumerate(self.ids)
-            if doc_id is not None and values[slot] > 0
-        ]
+        slots = np.flatnonzero(values > 0)
+        if keep is not None:
+            kept = [(doc := self.ids[i]) is not None and keep(doc) for i in slots.tolist()]
+            slots = slots[np.array(kept, dtype=bool)]
+        scores = values[slots]
+        if not len(scores):
+            return []
+        cut = len(scores) - min(limit, len(scores))
+        floor = scores[np.argpartition(scores, cut)[cut]]
+        wanted = slots[np.isin(slots, [self.row[doc] for doc in also if doc in self.row])]
+        if len(wanted):
+            floor = min(floor, values[wanted].min())
+        # Everything at or above the floor, so each position counts all the docs ahead of it.
+        ahead = np.flatnonzero(scores >= floor)
+        ordered: NDArray[np.intp] = slots[ahead[np.argsort(-scores[ahead], kind="stable")]]
+        listed = np.isin(ordered, wanted)
+        listed[:limit] = True
+        found: list[tuple[str, int, float]] = []
+        positions: list[int] = np.flatnonzero(listed).tolist()
+        for position in positions:
+            slot = int(cast("np.intp", ordered[position]))
+            if (doc_id := self.ids[slot]) is not None:
+                found.append((doc_id, position + 1, float(cast("np.float32", values[slot]))))
+        return found
 
 
 @dataclass
@@ -145,8 +175,10 @@ class _Shard[M]:
     signature: Hashable = None
     stamps: dict[str, Hashable] = field(default_factory=dict)
     docs: dict[str, Doc[M]] = field(default_factory=dict)
-    terms: dict[str, Counter[str]] = field(default_factory=dict)
     postings: dict[str, dict[str, int]] = field(default_factory=dict)
+    #: Each doc's distinct terms (its keys into ``postings``) and its token count.
+    words: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    lengths: dict[str, int] = field(default_factory=dict)
     total_length: int = 0
     vectors: dict[str, _Vectors] = field(default_factory=dict)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -154,14 +186,12 @@ class _Shard[M]:
     def remove(self, doc_id: str) -> None:
         _ = self.stamps.pop(doc_id, None)
         _ = self.docs.pop(doc_id, None)
-        counts = self.terms.pop(doc_id, None)
-        if counts is not None:
-            self.total_length -= counts.total()
-            for term in counts:
-                posting = self.postings[term]
-                _ = posting.pop(doc_id, None)
-                if not posting:
-                    del self.postings[term]
+        self.total_length -= self.lengths.pop(doc_id, 0)
+        for term in self.words.pop(doc_id, ()):
+            posting = self.postings[term]
+            _ = posting.pop(doc_id, None)
+            if not posting:
+                del self.postings[term]
         for table in self.vectors.values():
             table.drop(doc_id)
 
@@ -170,10 +200,11 @@ class _Shard[M]:
         self.docs[doc_id] = item.doc
         counts = ranking.term_counts(item.text)
         if counts:
-            self.terms[doc_id] = counts
+            self.words[doc_id] = tuple(counts)
+            self.lengths[doc_id] = counts.total()
             self.total_length += counts.total()
-            for term, count in counts.items():
-                self.postings.setdefault(term, {})[doc_id] = count
+            for term, frequency in counts.items():
+                self.postings.setdefault(term, {})[doc_id] = frequency
         if item.vector is not None and item.model is not None:
             vector = np.asarray(item.vector, dtype=np.float32)
             norm = float(np.linalg.norm(vector))
@@ -184,32 +215,45 @@ class _Shard[M]:
                 table.put(doc_id, vector / norm)
 
     def bm25(self, tokens: set[str]) -> dict[str, float]:
-        count = len(self.terms)
-        if not count:
+        total = len(self.lengths)
+        if not total:
             return {}
-        average = self.total_length / count
+        average = self.total_length / total
         scores: dict[str, float] = {}
         for term in tokens:
             posting = self.postings.get(term)
             if not posting:
                 continue
-            idf = math.log(1 + (count - len(posting) + 0.5) / (len(posting) + 0.5))
+            idf = math.log(1 + (total - len(posting) + 0.5) / (len(posting) + 0.5))
             for doc_id, tf in posting.items():
-                length = self.terms[doc_id].total()
+                length = self.lengths[doc_id]
                 norm = tf + _K1 * (1 - _B + _B * length / average)
                 scores[doc_id] = scores.get(doc_id, 0.0) + idf * tf * (_K1 + 1) / norm
         return scores
 
-    def dense(self, vector: np.ndarray | None, model: str | None) -> dict[str, float]:
+    def dense(
+        self,
+        vector: np.ndarray | None,
+        model: str | None,
+        *,
+        keep: Callable[[Doc[M]], bool] | None,
+        limit: int,
+        also: Iterable[str],
+    ) -> list[tuple[str, int, float]]:
         if vector is None or model is None:
-            return {}
+            return []
         table = self.vectors.get(model)
         if table is None or table.dim != len(vector):
-            return {}
+            return []
         norm = float(np.linalg.norm(vector))
         if not norm:
-            return {}
-        return dict(table.scores((vector / norm).astype(np.float32)))
+            return []
+        return table.ranked(
+            (vector / norm).astype(np.float32),
+            keep=None if keep is None else lambda doc_id: keep(self.docs[doc_id]),
+            limit=limit,
+            also=also,
+        )
 
 
 class RecallIndex:
@@ -241,13 +285,21 @@ class RecallIndex:
         """The ``limit`` best docs by RRF over BM25 and cosine. A doc ``keep`` rejects
         is skipped before ranking, so a filter never shortens the result."""
         shard = await self._sync(collection, owner_id)
+        if limit <= 0:
+            return []
         sparse = shard.bm25(query.tokens)
-        dense = shard.dense(query.vector, query.model)
         if keep is not None:
             sparse = {d: s for d, s in sparse.items() if keep(shard.docs[d])}
-            dense = {d: s for d, s in dense.items() if keep(shard.docs[d])}
-        fused = ranking.rrf(dense, sparse)
-        ranked = sorted(fused.items(), key=lambda kv: kv[1], reverse=True)[:limit]
+        # A doc with no keyword match and ``limit`` docs above it by cosine cannot place.
+        nearest = shard.dense(query.vector, query.model, keep=keep, limit=limit, also=sparse.keys())
+        dense = {d: s for d, _position, s in nearest}
+        fused = ranking.rrf_ranked(
+            (
+                ((d, position) for d, position, _s in nearest),
+                zip(sorted(sparse, key=sparse.__getitem__, reverse=True), count(1)),
+            )
+        )
+        ranked = ranking.top(fused, limit)
         return [
             Ranked(
                 shard.docs[d],
@@ -278,7 +330,8 @@ class RecallIndex:
             )
             if fresh is not None and generation == self._generation:
                 signature, stamps, changed, loaded = fresh
-                for doc_id in (set(shard.stamps) - set(stamps)) | set(changed):
+                # Sorted: freed vector slots are reused in this order, and ties rank by slot.
+                for doc_id in sorted((set(shard.stamps) - set(stamps)) | set(changed)):
                     shard.remove(doc_id)
                 for item in loaded:
                     shard.add(item)
@@ -299,7 +352,12 @@ class RecallIndex:
             for doc_id, stamp in stamps.items()
             if doc_id not in shard.stamps or shard.stamps[doc_id] != stamp
         ]
-        loaded = collection.load(session, self._vault, owner_id, changed) if changed else []
+        # Id order, so the batches add rows (and break ties) as one statement would.
+        loaded = [
+            item
+            for some in batched(sorted(changed), ID_BATCH, strict=False)
+            for item in collection.load(session, self._vault, owner_id, list(some))
+        ]
         return signature, stamps, changed, loaded
 
 

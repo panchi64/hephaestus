@@ -32,11 +32,11 @@ from core.text import elide_middle
 from core.untrusted import PREAMBLE_LINE, wrap_untrusted
 from services.home.paths import SESSION
 from services.home.scratch import ScratchDirs
-from services.tool_policy import permission_disabled_tools
 from services.workspace import sandbox_workspace
 
 from .code_mode_marks import RUN_CODE, script_call_of
 from .deps import RunDeps
+from .offered import is_offered
 from .shell_output import TRUNCATED
 
 logger = logging.getLogger(__name__)
@@ -234,14 +234,6 @@ def _preview(text: str, *, budget: int, source: str | None, note: str) -> str:
     return preview
 
 
-def _can_read_back(deps: RunDeps) -> bool:
-    return (
-        READ_BACK_TOOL not in deps.disabled_tools
-        and deps.tool_access.permits(READ_BACK_TOOL)
-        and READ_BACK_TOOL not in permission_disabled_tools(deps.permission)
-    )
-
-
 async def _write(deps: RunDeps, relpath: str, text: str) -> None:
     scratch = deps.caps.get_optional(ScratchDirs)
     if scratch is None:
@@ -273,7 +265,7 @@ async def _spilled(
     file marked for it."""
     if not save:
         return _preview(text, budget=budget, source=source, note=_NOT_SAVED_NOTE)
-    if not _can_read_back(ctx.deps):
+    if not is_offered(READ_BACK_TOOL, ctx.deps):
         return _preview(text, budget=budget, source=source, note="[The middle was left out.]")
     suffix = UNTRUSTED_SUFFIX if source is not None else ".txt"
     relpath = f"{SPILL_DIR}/{stem}-{uuid.uuid4().hex[:8]}{suffix}"

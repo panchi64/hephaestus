@@ -695,9 +695,7 @@ async def test_only_navigate_may_reopen_after_a_close(attached: list[_FakeSessio
 
 
 async def test_a_thread_with_no_browser_is_told_nothing():
-    # The category is dormant because eighteen schemas on every request is the most
-    # expensive thing in the catalog; a page of prose about them on every thread that never
-    # browses would undo that.
+    # A page of prose about the browser on every thread that never browses is pure cost.
     caps = ServiceContainer()
     caps.add(_manager(_FakeHost()))
     assert await browse_instructions(_ctx(caps, "c1")) == ""

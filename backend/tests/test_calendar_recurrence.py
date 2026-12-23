@@ -18,7 +18,7 @@ from core.db import init_db, make_engine
 from core.exceptions import NotFoundError
 from core.vault import Vault
 from services.calendar import CalendarService
-from services.calendar.recurrence import expand, next_occurrence
+from services.calendar.recurrence import expand
 from services.calendar.rules import normalize_rrule
 
 OWNER = "operator"
@@ -232,29 +232,6 @@ def test_expansion_is_capped():
         limit=25,
     )
     assert len(occurrences) == 25
-
-
-def test_next_occurrence_skips_the_past_and_bounds_its_search():
-    start = datetime(2026, 6, 1, 9, 0, tzinfo=UTC)
-    found = next_occurrence(
-        starts_at=start,
-        ends_at=start + timedelta(hours=1),
-        timezone="UTC",
-        all_day=False,
-        rrule="FREQ=WEEKLY",
-        after=datetime(2026, 6, 10, tzinfo=UTC),
-    )
-    assert found is not None and found[0] == datetime(2026, 6, 15, 9, 0, tzinfo=UTC)
-
-    spent = next_occurrence(
-        starts_at=start,
-        ends_at=start + timedelta(hours=1),
-        timezone="UTC",
-        all_day=False,
-        rrule="FREQ=DAILY;COUNT=2",
-        after=datetime(2026, 7, 1, tzinfo=UTC),
-    )
-    assert spent is None
 
 
 def test_unknown_time_zone_is_rejected():
@@ -554,25 +531,6 @@ async def test_deleting_a_calendar_takes_its_events_with_it():
     )
     await service.delete_calendar(OWNER, calendar.id)
     assert await service.list_events(OWNER) == []
-
-
-async def test_upcoming_returns_one_next_hit_per_event_in_order():
-    service = await _service()
-    calendar = await service.create_calendar(OWNER, "Work")
-    _ = await service.create_event(
-        OWNER,
-        calendar.id,
-        title="Daily",
-        starts_at=datetime(2026, 6, 1, 9, tzinfo=UTC),
-        rrule="FREQ=DAILY",
-    )
-    _ = await service.create_event(
-        OWNER, calendar.id, title="One-off", starts_at=datetime(2026, 6, 1, 15, tzinfo=UTC)
-    )
-
-    found = await service.upcoming(OWNER, after=datetime(2026, 6, 1, 12, tzinfo=UTC), limit=5)
-    assert [occ.title for occ in found] == ["One-off", "Daily"]
-    assert found[1].starts_at == datetime(2026, 6, 2, 9, tzinfo=UTC)
 
 
 async def test_caldav_credentials_are_sealed_and_readable_back():

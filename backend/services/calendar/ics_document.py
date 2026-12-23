@@ -117,6 +117,8 @@ class Document:
             components = read_components(text)
         except ValueError as exc:
             raise SeriesMismatch("the server's copy can't be read") from exc
+        #: The parsed ``VEVENT``s of the text, which changes to the lines leave as they were.
+        self.components: list[IEvent] = components
         self._parts: list[Line | EventLines] = []
         self._ending: str = "\r\n" if "\r\n" in text else "\n"
         self._zones: set[str] = set()
@@ -126,6 +128,19 @@ class Document:
             raise SeriesMismatch("the server's copy can't be read")
         for event, component in zip(self.events, components, strict=True):
             event.component = component
+
+    def copy(self) -> Document:
+        """The same document, to be changed without changing this one. Nothing is parsed."""
+        other = Document.__new__(Document)
+        other.components = self.components
+        other._ending = self._ending
+        other._zones = set(self._zones)
+        copies = {id(event): event.copy_without(()) for event in self.events}
+        other.events = list(copies.values())
+        other._parts = [
+            part if isinstance(part, Line) else copies[id(part)] for part in self._parts
+        ]
+        return other
 
     @property
     def changed(self) -> bool:
@@ -195,6 +210,16 @@ class Document:
             if name == "END" and open_components:
                 if open_components.pop() == "VEVENT":
                     event = None
+
+
+def as_document(source: Document | str) -> Document:
+    """For reading only. Raises :class:`SeriesMismatch` as `Document` does."""
+    return source if isinstance(source, Document) else Document(source)
+
+
+def editable(source: Document | str) -> Document:
+    """A document to change, leaving ``source`` as it is. Raises as `as_document` does."""
+    return source.copy() if isinstance(source, Document) else Document(source)
 
 
 def _begins_component(part: Line | EventLines) -> bool:

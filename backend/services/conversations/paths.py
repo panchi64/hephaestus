@@ -175,7 +175,7 @@ def turn_anchor_id(path: list[Node], node_id: str) -> str | None:
         return None
     if is_user_prompt(path[index].message):
         return path[index].id
-    start = max((j for j in range(index + 1) if _is_turn_start(path, j)), default=None)
+    start = turn_start_index(path, index)
     if start is None:
         return path[index].id
     first_response = next(
@@ -193,4 +193,6 @@ def _model_of(message: ModelMessage) -> str | None:
 def active_path_model(path: list[Node]) -> str | None:
     """The model the active path last ran on — its most recent response's
     ``model_name``. None for a path with no answer yet."""
-    return next((m for m in (_model_of(n.message) for n in reversed(path)) if m), None)
+    # A checkpoint is a request, so it names no model, and a load leaves it unopened.
+    answers = (n for n in reversed(path) if not n.compacted)
+    return next((m for m in (_model_of(n.message) for n in answers) if m), None)

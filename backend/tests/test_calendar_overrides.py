@@ -94,18 +94,6 @@ async def test_a_date_shows_only_where_it_was_moved_to():
     ]
 
 
-async def test_what_comes_next_counts_moved_dates():
-    kept = await _series()
-    after = MONDAY + HOUR
-    _ = await kept.change(MONDAY + 28 * DAY, {"starts_at": MONDAY + DAY, "title": "Early"})
-    [found] = await kept.service.upcoming(OWNER, after=after)
-    assert (found.title, found.starts_at, found.changed) == ("Early", MONDAY + DAY, True)
-    _ = await kept.changes.cancel_occurrence(OWNER, kept.id, MONDAY + 28 * DAY)
-    _ = await kept.change(MONDAY + 7 * DAY, {"starts_at": MONDAY + 30 * DAY})
-    [found] = await kept.service.upcoming(OWNER, after=after)
-    assert (found.starts_at, found.changed) == (MONDAY + 14 * DAY, False)
-
-
 async def test_a_date_is_known_by_its_original_start_wherever_it_shows():
     kept = await _series("FREQ=DAILY")
     second, third = MONDAY + DAY, MONDAY + 2 * DAY

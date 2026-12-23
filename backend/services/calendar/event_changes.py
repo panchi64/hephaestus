@@ -34,9 +34,9 @@ from services.calendar.caldav_move import EventMove
 from services.calendar.dav import DavCollection, DavError, DavGone, DavRefused, OutcomeUnknown
 from services.calendar.edits import edit_to
 from services.calendar.exclusive import CalendarBusy
-from services.calendar.ics import ParsedEvent, parse_ics
+from services.calendar.ics import ParsedEvent, read_events
 from services.calendar.ics_dates import with_date, without_occurrence
-from services.calendar.ics_document import SeriesMismatch
+from services.calendar.ics_document import Document, SeriesMismatch
 from services.calendar.ics_edit import schedule_in, with_edits
 from services.calendar.ics_files import store_entry
 from services.calendar.ics_guests import holds_more_dates, only_some_dates, organized_by
@@ -69,7 +69,7 @@ from services.calendar.views import (
     ServerCopy,
 )
 
-type _Change = Callable[[str], str | None]
+type _Change = Callable[[Document], str | None]
 
 
 class EventChanges:
@@ -158,7 +158,7 @@ class EventChanges:
             href = await self._remotes.href_of(owner_id, event)
             if href is not None:
 
-                def change(document: str) -> str | None:
+                def change(document: Document) -> str | None:
                     with _explained(document, event, "change"):
                         return with_date(document, event.uid, before, after)
 
@@ -205,7 +205,8 @@ class EventChanges:
     async def _took_in(self, owner_id: str, event: EventView, there: MoreDatesThere) -> bool:
         """Store the event as the server has it, if that makes it show every date there. A sync
         wouldn't, as the copy hasn't changed since the last one."""
-        entry = _entry_in(there.document, event)
+        document = Document(there.document)
+        entry = _entry_in(document, event)
         if entry is None:
             return False
         taken = replace(
@@ -216,7 +217,7 @@ class EventChanges:
             overrides=entry.overrides,
             changed_dates_read=True,
         )
-        if holds_more_dates(there.document, taken):
+        if holds_more_dates(document, taken):
             return False
         copy = replace(there.copy, exdates=entry.exdates)
         try:
@@ -248,7 +249,7 @@ class EventChanges:
         if href is None:
             return None
 
-        def change(document: str) -> str | None:
+        def change(document: Document) -> str | None:
             with _explained(document, event, "delete"):
                 return without_occurrence(document, event.uid, start)
 
@@ -258,14 +259,15 @@ class EventChanges:
 
     async def _write_as_organizer(
         self, owner_id: str, event: EventView, href: str, change: _Change
-    ) -> tuple[str, str | None]:
+    ) -> tuple[Document, str | None]:
         """Make a change that only the event's organizer may, and return the server's document
         and the etag to store."""
         _, username, _ = await self._calendars.caldav_credentials(owner_id, event.calendar_id)
         username = username or ""
         async with await self._remotes.opened(owner_id, event.calendar_id) as remote:
             check = partial(_require_organizer, remote, username)
-            document, etag = await self._remotes.rewrite(remote, event, href, change, check=check)
+            text, etag = await self._remotes.rewrite(remote, event, href, change, check=check)
+            document = Document(text)
             if not organized_by(document, [username]):
                 await _confirm(remote, href, change)
         return document, etag
@@ -280,7 +282,7 @@ class EventChanges:
             return await self._calendars.update_event(owner_id, event.id, **edit)
         drop = edit.get("drop_changed_dates", ())
 
-        def change(document: str) -> str | None:
+        def change(document: Document) -> str | None:
             return with_edits(document, event.uid, event, after, drop_dates=drop)
 
         document, etag = await self._write_as_organizer(owner_id, event, href, change)
@@ -317,12 +319,13 @@ class EventChanges:
             ) from exc
 
 
-def _entry_in(document: str, event: EventView) -> ParsedEvent | None:
-    return next((entry for entry in parse_ics(document) if entry.uid == event.uid), None)
+def _entry_in(document: Document, event: EventView) -> ParsedEvent | None:
+    entries = read_events(document.components).events
+    return next((entry for entry in entries if entry.uid == event.uid), None)
 
 
 @contextmanager
-def _explained(document: str, event: EventView, what: str) -> Generator[None]:
+def _explained(document: Document, event: EventView, what: str) -> Generator[None]:
     """Say what to do about a date that the server's copy of a series doesn't have."""
     try:
         yield
@@ -339,7 +342,7 @@ def _explained(document: str, event: EventView, what: str) -> Generator[None]:
         raise SeriesMismatch(f"{exc}; {what} it where the calendar is kept") from exc
 
 
-async def _require_organizer(remote: RemoteCalendar, username: str, document: str) -> None:
+async def _require_organizer(remote: RemoteCalendar, username: str, document: Document) -> None:
     """Raise `DavRefused` unless the operator is seen to organize the event. A lenient server
     would keep a guest's change, and their copy would no longer match the organizer's."""
     if organized_by(document, [username]):
@@ -362,7 +365,7 @@ async def _confirm(remote: RemoteCalendar, href: str, change: _Change) -> None:
             "the server took the change, but it isn't known whether it kept it; sync to find out"
         ) from exc
     try:
-        kept = change(document) is None
+        kept = change(Document(document)) is None
     except SeriesMismatch:
         kept = False
     if not kept:

@@ -224,9 +224,9 @@ def build_agent(
     # Registered here rather than arriving with the providers above because it is not a
     # feature's contribution: what is dormant is decided by assembly, and the same mapping
     # that decided it is what this reads. Deferral is invisible by construction, so without
-    # the index a model would answer that it cannot open a page while the browser sits one
-    # `search_tools` call away. Resolves to "" when nothing is dormant (or when the
-    # operator has switched a group off entirely), which is why it is unconditional.
+    # the index a model would answer that it cannot do something a group one `search_tools`
+    # call away does. Resolves to "" when nothing is dormant (or when the operator has
+    # switched a group off entirely), which is why it is unconditional.
     dormant_index = dormant_index_instructions(dormant, names_by_category)
     _ = agent.instructions(name=contributor_id(dormant_index), on_change="append")(dormant_index)
 

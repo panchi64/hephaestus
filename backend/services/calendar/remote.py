@@ -71,8 +71,10 @@ class MoreDatesThere(DavRefused):
         self.copy: ServerCopy = copy
 
 
-def _require_shown(event: EventView, document: str, href: str, etag: str | None) -> None:
-    if holds_more_dates(document, event):
+def _require_shown(
+    event: EventView, document: str, read: Document, href: str, etag: str | None
+) -> None:
+    if holds_more_dates(read, event):
         raise MoreDatesThere(document, ServerCopy(href, etag))
 
 
@@ -109,8 +111,7 @@ class Remotes:
             raise DavRefused(CHANGED)
         etag = etag or event.remote_etag
         try:
-            _ = Document(document)
-            _require_shown(event, document, href, etag)
+            _require_shown(event, document, Document(document), href, etag)
         except SeriesMismatch as exc:
             raise DavRefused(str(exc)) from exc
         return document, etag
@@ -120,18 +121,19 @@ class Remotes:
         remote: RemoteCalendar,
         event: EventView,
         href: str,
-        change: Callable[[str], str | None],
+        change: Callable[[Document], str | None],
         *,
-        check: Callable[[str], Awaitable[None]] | None = None,
+        check: Callable[[Document], Awaitable[None]] | None = None,
     ) -> tuple[str, str | None]:
         """Change the server's own copy of an event, and return it with the etag to store.
 
         ``check`` gets the server's document before a change to it is sent, and raises
         `DavRefused` to stop that.
 
-        ``change`` gets the server's document, and returns it changed, or ``None`` when it
-        already says so, as after a try whose answer was lost. The etag is ``None`` when the
-        copy may hold something the stored event lacks, so that the next sync reads it.
+        ``change`` gets the server's document, which it leaves as it is, and returns its text
+        changed, or ``None`` when it already says so, as after a try whose answer was lost. The
+        etag is ``None`` when the copy may hold something the stored event lacks, so that the next
+        sync reads it.
 
         Raises `DavRefused` when the server declines, its copy isn't the one last synced, or
         ``change`` can't be made; `MoreDatesThere` when the copy has dates that aren't stored;
@@ -141,10 +143,11 @@ class Remotes:
         known = event.remote_etag
         stale = _differs(known, etag)
         try:
+            read = Document(document)
             # Without a known etag, the copy may differ because the change was made already.
             if known is not None and not stale:
-                _require_shown(event, document, href, etag or known)
-            changed = change(document)
+                _require_shown(event, document, read, href, etag or known)
+            changed = change(read)
         except SeriesMismatch as exc:
             raise DavRefused(CHANGED if stale else str(exc)) from exc
         except ValueError as exc:
@@ -156,9 +159,9 @@ class Remotes:
         if stale:
             raise DavRefused(CHANGED)
         if known is None:
-            _require_shown(event, document, href, etag)
+            _require_shown(event, document, read, href, etag)
         if check is not None:
-            await check(document)
+            await check(read)
         held = changed
         try:
             written = await remote.replace(href, changed, etag or known)
@@ -243,9 +246,9 @@ async def _reread(remote: RemoteCalendar, href: str) -> tuple[str, str | None] |
         return None
 
 
-def _says(document: str, change: Callable[[str], str | None]) -> bool:
+def _says(document: str, change: Callable[[Document], str | None]) -> bool:
     try:
-        return change(document) is None
+        return change(Document(document)) is None
     except SeriesMismatch:
         return False
 

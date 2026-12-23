@@ -468,13 +468,14 @@ async def _detail(
 ) -> ConversationDetail:
     """A conversation's render-ready detail; shared by the read and navigation endpoints."""
     store = deps.store(request)
-    messages = await store.messages_view(conversation_id)
-    history = await store.history(conversation_id)
+    path = await store.read_path(conversation_id)
+    messages, history, timings = path.views(), path.messages(), path.timings()
     # Resolved through the registry, so a row from an older build or with an unknown value
     # opens at the least-permissive level.
     binding = await store.binding(conversation_id)
     meter = await read_context_meter(
         conversation_id,
+        path.replay(),
         owner_id=OPERATOR_ID,
         store=store,
         models=deps.models(request),
@@ -486,7 +487,6 @@ async def _detail(
     totals = conversation_totals(history)
     stats: RunMetrics | None = None
     if totals.steps:
-        timings = await store.timings(conversation_id)
         stats = RunMetrics(
             steps=totals.steps,
             tool_calls=totals.tool_calls,

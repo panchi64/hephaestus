@@ -27,7 +27,7 @@ from zoneinfo import ZoneInfo
 from core.serde import as_utc
 from services.calendar.limits import LAST_YEAR
 from services.calendar.recurrence import cancelled_instants, parse_zone
-from services.calendar.rules import canonical_rrule, parse_rule, rule_parts
+from services.calendar.rules import Rule, canonical_rrule, parse_rule, rule_parts
 
 # How far into a series its occurrences are matched: 270 years of a daily one.
 _MAX_WALK = 100_000
@@ -54,6 +54,11 @@ class Series:
     @cached_property
     def parts(self) -> dict[str, str]:
         return rule_parts(self.rrule)
+
+    @cached_property
+    def rule(self) -> Rule:
+        dtstart = as_utc(self.at).astimezone(self.zone)
+        return parse_rule(self.rrule, dtstart, all_day=self.all_day)
 
     @property
     def once_a_day(self) -> bool:
@@ -88,9 +93,7 @@ class Series:
 
     def starts(self) -> Iterator[datetime]:
         """Every occurrence's start on the series' own clock, cancelled ones included."""
-        dtstart = as_utc(self.at).astimezone(self.zone)
-        rule = parse_rule(self.rrule, dtstart, all_day=self.all_day)
-        return islice(takewhile(lambda at: at.year <= LAST_YEAR, rule.starts()), _MAX_WALK)
+        return islice(takewhile(lambda at: at.year <= LAST_YEAR, self.rule.starts()), _MAX_WALK)
 
 
 def carry_cancellations(exdates: Sequence[str], old: Series, new: Series) -> list[str]:

@@ -50,7 +50,7 @@ from services.calendar.cancellations import (
 from services.calendar.edits import edited, previewed
 from services.calendar.exclusive import ExclusiveWrites
 from services.calendar.limits import calendar_instant
-from services.calendar.occurrences import next_of, occurrences_of, require_another_date
+from services.calendar.occurrences import occurrences_of, require_another_date
 from services.calendar.override_rows import OverrideRows
 from services.calendar.overrides import in_order
 from services.calendar.schedule import new_schedule, series_of
@@ -68,9 +68,6 @@ if TYPE_CHECKING:
     from services.calendar.nl import CalendarNaturalLanguage
 
 logger = logging.getLogger(__name__)
-
-# How far a "what's next" lookahead searches before giving up (see `upcoming`).
-_UPCOMING_HORIZON_DAYS = 366
 
 
 class CalendarService:
@@ -536,23 +533,6 @@ class CalendarService:
         ]
         found.sort(key=lambda occurrence: (occurrence.starts_at, occurrence.occurrence_id))
         return found
-
-    async def upcoming(
-        self, owner_id: str, *, after: datetime | None = None, limit: int = 10
-    ) -> list[OccurrenceView]:
-        """The next ``limit`` occurrences from ``after`` (default: now) — the read behind
-        "what's on today" and the agent's agenda tool. Each event contributes only its own
-        next occurrence before the merge, so one dense daily series can't crowd out
-        everything else."""
-        moment = calendar_instant(after) if after is not None else datetime.now(UTC)
-        following = partial(next_of, after=moment, horizon_days=_UPCOMING_HORIZON_DAYS)
-        candidates = [
-            found
-            for event in await self.list_events(owner_id)
-            if (found := _worked_out(event, partial(following, event))) is not None
-        ]
-        candidates.sort(key=lambda occurrence: (occurrence.starts_at, occurrence.occurrence_id))
-        return candidates[:limit]
 
     # --- internals --------------------------------------------------------
 

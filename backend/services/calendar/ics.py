@@ -201,7 +201,13 @@ def parse_ics(data: bytes | str) -> list[ParsedEvent]:
 
 
 def read_ics(data: bytes | str) -> ReadIcs:
-    """Every event in an ICS document, normalized, a series together with its changed dates.
+    """`read_events` of a document. Raises :class:`ValueError` when it isn't ICS."""
+    return read_events(read_components(data))
+
+
+def read_events(components: Sequence[IEvent]) -> ReadIcs:
+    """Every event of a document's ``VEVENT``s, normalized, a series together with its changed
+    dates.
 
     A component that can't be understood at all (no start, unparseable dates) is **set
     aside with a log line** rather than failing the import — one malformed entry in a
@@ -211,7 +217,7 @@ def read_ics(data: bytes | str) -> ReadIcs:
     events: list[IEvent] = []
     dates: dict[str, list[IEvent]] = {}
     ahead: dict[str, int] = {}
-    for component in read_components(data):
+    for component in components:
         uid = str(component.get("uid") or "")
         if component.get("recurrence-id") is not None and uid:
             dates.setdefault(uid, []).append(component)
@@ -247,10 +253,10 @@ def read_ics(data: bytes | str) -> ReadIcs:
                 ahead_of_series=tuple(at for each in first if (at := _shown_start(each))),
             )
         )
-    for uid, components in dates.items():
+    for uid, loose in dates.items():
         if uid in with_series:
             continue
-        changed, stamps = _read_dates(components, None, OriginalStarts(None), unread)
+        changed, stamps = _read_dates(loose, None, OriginalStarts(None), unread)
         if changed:
             parsed.append(_loose(uid, changed, stamps))
     return ReadIcs(parsed, unread)

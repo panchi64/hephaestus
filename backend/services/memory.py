@@ -22,6 +22,7 @@ import asyncio
 from collections.abc import Hashable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import batched
 from typing import override
 
 import numpy as np
@@ -42,7 +43,7 @@ from services.embeddings import (
 from services.memory_files import MemoryFile, MemoryFolder, is_file_id, render
 from services.ranking import cosine as _cosine
 from services.ranking import tokens as _tokens
-from services.recall_index import Collection, Doc, Loaded, Query, RecallIndex
+from services.recall_index import ID_BATCH, Collection, Doc, Loaded, Query, RecallIndex
 
 
 @dataclass(frozen=True)
@@ -56,7 +57,6 @@ class MemoryView:
     created_at: datetime
     updated_at: datetime
     has_embedding: bool
-
 
 
 @dataclass(frozen=True)
@@ -210,8 +210,11 @@ class MemoryStore:
         return {mid: at for mid, at in session.exec(stmt).all() if is_file_id(mid)}
 
     def _contents(self, session: Session, names: list[str]) -> dict[str, str]:
-        rows = session.exec(select(Memory).where(col(Memory.id).in_(names))).all()
-        return {row.id: self._vault.decrypt_str(row.content_enc) for row in rows}
+        return {
+            row.id: self._vault.decrypt_str(row.content_enc)
+            for some in batched(names, ID_BATCH, strict=False)
+            for row in session.exec(select(Memory).where(col(Memory.id).in_(some)))
+        }
 
     def _upsert(
         self,
@@ -243,9 +246,7 @@ class MemoryStore:
         rows = await in_session(self._engine, legacy)
         for row in rows:
             content = self._vault.decrypt_str(row.content_enc)
-            stated = (
-                self._vault.decrypt_str(row.description_enc) if row.description_enc else None
-            )
+            stated = self._vault.decrypt_str(row.description_enc) if row.description_enc else None
             name = await asyncio.to_thread(self._folder.free_name, stated or content)
             stamp = await asyncio.to_thread(
                 self._folder.write, name, render(content, stated, row.pinned)
@@ -403,10 +404,13 @@ class MemoryStore:
         ids = [hit.doc.id for hit in ranked]
 
         def work(session: Session) -> list[RecallHit]:
-            rows = session.exec(
-                select(Memory).where(Memory.owner_id == owner_id, col(Memory.id).in_(ids))
-            ).all()
-            views = {row.id: self._view(row) for row in rows}
+            views = {
+                row.id: self._view(row)
+                for some in batched(ids, ID_BATCH, strict=False)
+                for row in session.exec(
+                    select(Memory).where(Memory.owner_id == owner_id, col(Memory.id).in_(some))
+                )
+            }
             return [
                 RecallHit(
                     memory=views[hit.doc.id],

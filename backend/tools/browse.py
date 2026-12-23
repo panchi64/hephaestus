@@ -241,18 +241,15 @@ async def browse_instructions(ctx: RunContext[RunDeps]) -> str:
     capability cannot know: that the operator watches and drives it, that the session
     outlives the turn, and that either of them can end it.
 
-    **Silent until a browser is open, which is the whole reason this is affordable.** The
-    category is dormant precisely because eighteen schemas on every request of every
-    conversation is the most expensive thing in the catalog; a page of prose about them,
-    shipped to every thread that never browses, would undo that. A live session is the
-    cheapest honest signal that this thread is browsing — no I/O, no lookup — and it is
-    stable for as long as the browsing lasts, so the head of the request stays byte-stable
-    across the turns that matter for the prompt cache.
+    **Silent until a browser is open.** The category's schemas ride on every request, and a
+    page of prose about them shipped to every thread that never browses would add to that. A
+    live session is the cheapest honest signal that this thread is browsing — no I/O, no
+    lookup — and it is stable for as long as the browsing lasts, so the head of the request
+    stays byte-stable across the turns that matter for the prompt cache.
 
     The first `navigate` of a thread therefore runs uninstructed, and that is the accepted
-    cost: the dormant index already says what the category is for, the model has just read
-    the tool schemas it asked to be shown, and every call after the browser is open has the
-    full text in front of it.
+    cost: the model has the tool schemas in front of it, and every call after the browser is
+    open has the full text as well.
     """
     sessions = ctx.deps.caps.get_optional(BrowserSessionManager)
     if sessions is None or sessions.existing(ctx.deps.scratch_key) is None:

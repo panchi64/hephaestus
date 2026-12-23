@@ -27,17 +27,21 @@ data off a server shared with other clients. The operator's own changes do (`eve
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, replace
 
-from models.calendar import LEFT_BEHIND
+from models.calendar import LEFT_BEHIND, UTC_TIMEZONE
 from services.calendar.dav import DavFailed, DavRefused, RemoteListing
 from services.calendar.event_changes import EventChanges
 from services.calendar.ics import read_ics
 from services.calendar.ics_files import complete_from, store_entry
 from services.calendar.remote import RemoteCalendar
-from services.calendar.views import ServerCopy
+from services.calendar.views import EventView, ServerCopy
 
 logger = logging.getLogger(__name__)
+
+_FOLD = re.compile(r"\r?\n[ \t]")
+_EVENT_BEGINS = re.compile(r"^BEGIN\b[^\n]*VEVENT", re.MULTILINE)
 
 # A collection larger than this is synced only up to the cap, and nothing is removed
 # locally that pass.
@@ -89,8 +93,23 @@ class CalDavSync(EventChanges):
         skipped = len(remote.withheld)
         seen_uids: set[str] = set()
         unreadable = False
+        by_uid: dict[str, EventView] = {}
+        at_href: dict[str, list[str]] = {}
+        # A UID stored twice is matched to its first row.
+        stored = await self._calendars.list_events(owner_id, calendar_id)
+        for event in sorted(stored, key=lambda event: event.created_at):
+            _ = by_uid.setdefault(event.uid, event)
+            if event.remote_href:
+                at_href.setdefault(event.remote_href, []).append(event.uid)
 
         for document, href, etag in remote.objects:
+            there = at_href.get(href, [])
+            if etag is not None and len(there) == 1:
+                known = by_uid[there[0]]
+                unchanged = (known.remote_etag, known.remote_href) == (etag, href)
+                if unchanged and _holds_nothing_new(document, known):
+                    seen_uids.add(known.uid)
+                    continue
             try:
                 read = read_ics(document)
             except ValueError:
@@ -109,15 +128,17 @@ class CalDavSync(EventChanges):
                 seen_uids.add(entry.uid)
                 copy = ServerCopy(href, etag, entry.exdates)
                 try:
-                    existing = await self._calendars.find_by_uid(owner_id, calendar_id, entry.uid)
+                    existing = by_uid.get(entry.uid)
                     if (
                         existing is not None
                         and etag is not None
                         and (existing.remote_etag, existing.remote_href) == (etag, href)
                     ):
-                        _ = await complete_from(self._calendars, owner_id, existing, entry)
+                        by_uid[entry.uid] = await complete_from(
+                            self._calendars, owner_id, existing, entry
+                        )
                         continue
-                    _ = await store_entry(
+                    by_uid[entry.uid] = await store_entry(
                         self._calendars, owner_id, calendar_id, entry, existing, server=copy
                     )
                     if existing is None:
@@ -193,3 +214,15 @@ class CalDavSync(EventChanges):
                 continue
             pushed += 1
         return replace(result, pushed=pushed)
+
+
+def _holds_nothing_new(document: str, event: EventView) -> bool:
+    """Whether reading the unchanged copy of ``event`` could find nothing to store or report."""
+    if not event.changed_dates_read or event.remote_exdates is None:
+        return False
+    text = _FOLD.sub("", document).upper()
+    # A zone stored as UTC may be one the copy names, which `complete_from` or the report needs.
+    if not event.all_day and event.timezone == UTC_TIMEZONE and "TZID" in text:
+        return False
+    one_event = len(_EVENT_BEGINS.findall(text)) == 1
+    return one_event and "EXDATE" not in text and "RECURRENCE-ID" not in text

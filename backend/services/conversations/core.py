@@ -25,10 +25,10 @@ from services.embeddings import Embedder
 from services.permissions import DEFAULT_PERMISSION, permission_level
 from services.sealing import open_sealed
 
-from .paths import active_path_model
-from .projection import MESSAGE
+from .reading import path_tip
 from .records import ConversationBinding, ConversationSummaryView, ModelChoice
 from .rows import EmbedJob, HydratedRow, PersistJob, defer_fk
+from .sealed import SealedMessage
 from .tree import Node, Tree
 from .usage import forget_priced
 
@@ -107,8 +107,8 @@ class StoreCore:
         # Embeds each persisted turn for cross-chat semantic search. Best-effort: without
         # one, messages persist without a vector and recall falls back to keyword.
         self._embedder: Embedder | None = embedder
-        # Least-recently-used first. Each entry is a fully decrypted tree, inline image
-        # bytes included, so the cache is bounded; eviction costs one rehydrate.
+        # Least-recently-used first. Each entry holds the messages read so far decrypted,
+        # inline image bytes included, so the cache is bounded; eviction costs one rehydrate.
         self._cache: OrderedDict[str, Tree] = OrderedDict()
         self._max_cached: int = max_cached_conversations
         # Conversations with durable work still queued. `record()` extends the cached
@@ -391,15 +391,16 @@ class StoreCore:
             raise ConversationUnavailableError(conversation_id) from exc
 
     def _build_tree(self, rows: list[HydratedRow], active: str | None) -> Tree:
+        """The tree of these rows, its messages still sealed except at the active path's tip:
+        a locked vault or an unreadable newest answer fails the load."""
         tree = Tree()
         for row in rows:  # pre-sorted by seq
-            message = MESSAGE.validate_json(self._vault.decrypt_str(row.blob))
             tree.add(
                 Node(
                     id=row.id,
                     parent_id=row.parent_id,
                     seq=row.seq,
-                    message=message,
+                    body=SealedMessage(row.blob, self._vault),
                     pinned=row.pinned,
                     attachment_ids=row.attachment_ids,
                     blocked_reason=row.blocked_reason,
@@ -411,6 +412,7 @@ class StoreCore:
                 )
             )
         tree.active_leaf_id = active if active in tree.nodes else tree.fallback_leaf()
+        _ = path_tip(tree.active_path())
         return tree
 
     def _seal_title(self, title: str | None) -> str | None:
@@ -488,9 +490,10 @@ class StoreCore:
 
     def _move_leaf(self, conversation_id: str, leaf_id: str | None) -> None:
         """Queue an active-leaf move; the denormalized model rides along because the new
-        path may have run on a different one."""
+        path may have run on a different one. Called before the leaf moves in memory, so a
+        branch that can't be opened (:func:`path_tip`) leaves the thread where it stood."""
         tree = self._cache.get(conversation_id)
-        model = active_path_model(tree.path_to(leaf_id)) if tree is not None else None
+        model = path_tip(tree.path_to(leaf_id)).model if tree is not None else None
         self._submit(
             PersistJob(
                 kind="active_leaf",

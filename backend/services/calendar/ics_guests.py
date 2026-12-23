@@ -5,8 +5,14 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import datetime
 
-from services.calendar.ics import ParsedEvent, changes_later_dates, read_ics
-from services.calendar.ics_document import Document, EventLines, Line, param_value
+from services.calendar.ics import ParsedEvent, changes_later_dates, read_events, read_ics
+from services.calendar.ics_document import (
+    Document,
+    EventLines,
+    Line,
+    as_document,
+    param_value,
+)
 from services.calendar.recurrence import cancelled_instants
 from services.calendar.views import EventView
 
@@ -16,7 +22,7 @@ def has_guests(document: str) -> bool:
     return any(event.named("ORGANIZER") or event.named("ATTENDEE") for event in _events(document))
 
 
-def organized_by(document: str, addresses: Iterable[str]) -> bool:
+def organized_by(document: Document | str, addresses: Iterable[str]) -> bool:
     """Whether the event has no organizer, or one who goes by one of these addresses."""
     mine = {_mailbox(address) for address in addresses} - {""}
     organizers = [line for event in _events(document) for line in event.named("ORGANIZER")]
@@ -30,13 +36,14 @@ def only_some_dates(document: str, uid: str) -> bool:
     return len(same) > 1 and all(event.named("RECURRENCE-ID") for event in same)
 
 
-def holds_more_dates(document: str, event: EventView) -> bool:
+def holds_more_dates(document: Document | str, event: EventView) -> bool:
     """Whether the document has a series where a single event is stored, or more dates than are
     stored, so that a change to the stored event would reach dates it doesn't show."""
     if event.rrule is not None and event.changed_dates_read:
         return False
-    lines = _events(document)
-    entries = [entry for entry in read_ics(document).events if entry.uid == event.uid]
+    doc = as_document(document)
+    lines = doc.events
+    entries = [entry for entry in read_events(doc.components).events if entry.uid == event.uid]
     if event.rrule is not None:
         return any(entry.ahead_of_series for entry in entries)
     # From the lines, because a series whose rule can't be read is not among the entries. Some
@@ -69,8 +76,8 @@ def only_a_server_holds(document: str) -> bool:
     return unmodelled or bool(read_ics(document).unread)
 
 
-def _events(document: str) -> list[EventLines]:
-    return Document(document).events
+def _events(document: Document | str) -> list[EventLines]:
+    return as_document(document).events
 
 
 def _organizer_addresses(line: Line) -> set[str]:

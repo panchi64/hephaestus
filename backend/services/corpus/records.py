@@ -16,6 +16,7 @@ from typing import override
 import numpy as np
 from sqlalchemy import ColumnElement, Engine, func, or_
 from sqlmodel import Session, col, select
+from sqlmodel.sql.expression import SelectOfScalar
 
 from core.db import in_session
 from core.vault import Vault
@@ -261,14 +262,14 @@ def _report_text(session: Session, vault: Vault, owner_id: str, ref: str) -> str
     )
 
 
-def _private_threads(session: Session, owner_id: str) -> frozenset[str]:
-    return frozenset(
-        session.exec(
-            select(Conversation.id).where(
-                Conversation.owner_id == owner_id, col(Conversation.private).is_(True)
-            )
-        ).all()
+def _private_thread_ids(owner_id: str) -> SelectOfScalar[str]:
+    return select(Conversation.id).where(
+        Conversation.owner_id == owner_id, col(Conversation.private).is_(True)
     )
+
+
+def _private_threads(session: Session, owner_id: str) -> frozenset[str]:
+    return frozenset(session.exec(_private_thread_ids(owner_id)).all())
 
 
 def _ephemeral_threads(session: Session, owner_id: str) -> frozenset[str]:
@@ -285,7 +286,7 @@ def _private_reports(session: Session, owner_id: str) -> frozenset[str]:
     """Reports delivered to a private thread or written in one, and any whose launching
     thread is gone: deleting a thread drops its reports, so one left over failed to go, and
     nothing says whether its thread was private."""
-    threads = _private_threads(session, owner_id)
+    threads = _private_thread_ids(owner_id)
     existing = select(Conversation.id).where(
         col(Conversation.id) == col(SubagentRecord.parent_conversation_id)
     )

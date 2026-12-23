@@ -177,8 +177,7 @@ class CorpusIndex:
             for hit in hits:
                 by_gid[hit.gid] = hit
 
-        fused = ranking.rrf_lists(ranked_lists)
-        ranked = sorted(fused.items(), key=lambda kv: kv[1], reverse=True)[:limit]
+        ranked = ranking.top(ranking.rrf_lists(ranked_lists), limit)
         return [replace(by_gid[gid], score=score) for gid, score in ranked]
 
     async def read(

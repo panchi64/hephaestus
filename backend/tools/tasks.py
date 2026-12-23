@@ -24,7 +24,7 @@ name in ``get_tools`` and back in ``call_tool``.
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import cast, override
 
 from pydantic_ai import AbstractToolset, ModelRetry, RunContext, Tool, ToolsetTool
@@ -111,6 +111,14 @@ def _store_for(ctx: RunContext[RunDeps]) -> TaskStoreProtocol:
     )
 
 
+@dataclass
+class _Binding:
+    toolset: AbstractToolset[RunDeps]
+    store: TaskStoreProtocol
+    #: ``toolset``'s resolved tools, fixed for its lifetime and evicted with it.
+    tools: dict[str, ToolsetTool[RunDeps]] | None = None
+
+
 class ConversationTaskToolset(AbstractToolset[RunDeps]):
     """The ``tasks`` category, rebound to whichever conversation is asking.
 
@@ -132,9 +140,7 @@ class ConversationTaskToolset(AbstractToolset[RunDeps]):
 
     def __init__(self, template: AbstractToolset[RunDeps]) -> None:
         self._template: AbstractToolset[RunDeps] = template
-        self._bound: BoundedDict[str, tuple[AbstractToolset[RunDeps], TaskStoreProtocol]] = (
-            BoundedDict(_MAX_BOUND, refresh_on_read=True)
-        )
+        self._bound: BoundedDict[str, _Binding] = BoundedDict(_MAX_BOUND, refresh_on_read=True)
 
     @property
     @override
@@ -169,11 +175,13 @@ class ConversationTaskToolset(AbstractToolset[RunDeps]):
         ctx: RunContext[RunDeps],
         tool: ToolsetTool[RunDeps],
     ) -> object:
-        bound, store = self._for(ctx)
+        binding = self._for(ctx)
         # The store is cached with the toolset, but the run it emits on is per turn — point
         # it at the live one, or the second turn's updates stream onto a dead run.
-        if isinstance(store, ConversationTaskStore):
-            store.bind_run(ctx.deps.run)
+        if isinstance(binding.store, ConversationTaskStore):
+            binding.store.bind_run(ctx.deps.run)
+        if binding.tools is None:
+            binding.tools = await binding.toolset.get_tools(ctx)
         # Back to the harness's own name, and re-resolve against the bound toolset: the
         # tool handed in carries the template's function, which is wired to the template's
         # (unbound) store.
@@ -182,9 +190,7 @@ class ConversationTaskToolset(AbstractToolset[RunDeps]):
         inward = attributable(ctx, f"{self.id}_{name}")
         result = cast(
             object,
-            await bound.call_tool(
-                upstream, tool_args, inward, (await bound.get_tools(ctx))[upstream]
-            ),
+            await binding.toolset.call_tool(upstream, tool_args, inward, binding.tools[upstream]),
         )
         # The harness's `write_plan` reports a refused update as a returned string.
         refused = "Plan not updated: "
@@ -196,14 +202,14 @@ class ConversationTaskToolset(AbstractToolset[RunDeps]):
             )
         return result
 
-    def _for(self, ctx: RunContext[RunDeps]) -> tuple[AbstractToolset[RunDeps], TaskStoreProtocol]:
+    def _for(self, ctx: RunContext[RunDeps]) -> _Binding:
         # Keyed by conversation where there is one, else by run: a conversation's tasks
         # outlive its turns, a one-off run's do not.
         key = ctx.deps.conversation_id or f"run:{ctx.deps.run.id}"
         entry = self._bound.get(key)
         if entry is None:
             store = _store_for(ctx)
-            entry = self._bound[key] = (_planning_toolset(store), store)
+            entry = self._bound[key] = _Binding(_planning_toolset(store), store)
         return entry
 
 
