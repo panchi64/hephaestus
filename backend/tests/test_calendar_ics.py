@@ -358,9 +358,9 @@ NINES = "9" * 5000
         "DTSTART;TZID=Asia/Tokyo:00010101T000000",
         "DTSTART;TZID=America/New_York:99991231T230000",
         "DTSTART;VALUE=DATE:99991231",
-        f"{AT_NINE}\nDTEND:99991231T230000Z",
-        f"{AT_NINE}\nDURATION:P999999999D",
-        f"{AT_NINE}\nDURATION:P{NINES}D",
+        f"{AT_NINE}\nDTEND:soon",
+        f"{AT_NINE}\nDURATION:P1Y",
+        f"{AT_NINE}\nDURATION:-P{NINES}D",
         f"{AT_NINE}\nRRULE:FREQ=DAILY;INTERVAL=0",
         f"{AT_NINE}\nRRULE:FREQ=DAILY;INTERVAL={NINES}",
         f"{AT_NINE}\nRRULE:FREQ=DAILY;COUNT={NINES}",
@@ -382,6 +382,29 @@ async def test_an_event_the_calendar_cannot_hold_costs_only_itself(event: str):
     assert [e.uid for e in await service.list_events(OWNER, calendar.id)] == ["good@test"]
 
 
+@pytest.mark.parametrize("starts", [AT_NINE, "DTSTART;VALUE=DATE:20260608"])
+@pytest.mark.parametrize(
+    "lasts",
+    ["DTEND;VALUE=DATE:99991231", "DTEND:99991231", "DURATION:P999999999D", f"DURATION:P{NINES}D"],
+)
+async def test_an_event_that_ends_after_the_calendar_does_goes_on(starts: str, lasts: str):
+    if starts == AT_NINE and lasts.startswith("DTEND"):
+        lasts = "DTEND:99991231T235959Z"
+    service = await _service()
+    calendar = await service.create_calendar(OWNER, "Work")
+    document = "BEGIN:VCALENDAR\n" + "".join(
+        f"BEGIN:VEVENT\nUID:{uid}\n{starts}\n{lasts}\n{rule}END:VEVENT\n"
+        for uid, rule in (("one", ""), ("series", "RRULE:FREQ=DAILY\n"))
+    )
+    result = await import_into(service, OWNER, calendar.id, f"{document}END:VCALENDAR\n")
+    assert (result.created, result.skipped) == (2, 0)
+    much_later = datetime(2031, 3, 4, tzinfo=UTC)
+    found = await service.occurrences(OWNER, much_later, much_later + timedelta(hours=23))
+    # Were each date of the series endless too, all those before would show on this day.
+    assert len([o for o in found if not o.recurring]) == 1
+    assert len([o for o in found if o.recurring]) <= 2
+
+
 @pytest.mark.parametrize("tzid", ["x/" * 400 + "y", "x" * 5000, "/" + "a/" * 3000])
 async def test_a_zone_name_that_is_no_name_costs_no_event(tzid: str):
     document = f"BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:u\nDTSTART;TZID={tzid}:20260608T090000\n"
@@ -391,8 +414,8 @@ async def test_a_zone_name_that_is_no_name_costs_no_event(tzid: str):
 
 async def test_a_zone_definition_that_never_advances_is_not_walked():
     document = _defining("tzone://Microsoft/Custom", 1, 2)
-    with pytest.raises(ValueError, match="INTERVAL"):
-        _ = read_ics(document.replace("RRULE:FREQ=YEARLY;", "RRULE:FREQ=YEARLY;INTERVAL=0;"))
+    read = read_ics(document.replace("RRULE:FREQ=YEARLY;", "RRULE:FREQ=YEARLY;INTERVAL=0;"))
+    assert (read.events, read.unread) == ([], ["zoned@test"])
 
 
 def test_an_extreme_changed_or_cancelled_date_costs_only_itself():
@@ -402,7 +425,7 @@ def test_an_extreme_changed_or_cancelled_date_costs_only_itself():
     for bad in (
         f"RECURRENCE-ID;TZID=Asia/Tokyo:00010101T000000\n{AT_NINE}",
         "RECURRENCE-ID:20260611T090000Z\nDTSTART;TZID=Asia/Tokyo:00010101T000000",
-        f"RECURRENCE-ID:20260611T090000Z\n{AT_NINE}\nDURATION:P999999999D",
+        f"RECURRENCE-ID:20260611T090000Z\n{AT_NINE}\nDURATION:soon",
         f"RECURRENCE-ID:20260611T090000Z\n{AT_NINE}\nSEQUENCE:{NINES}",
     ):
         dates = "".join(f"BEGIN:VEVENT\nUID:s\n{date}\nEND:VEVENT\n" for date in (bad, good))

@@ -170,17 +170,22 @@ export async function createEvent(input: NewEvent): Promise<void> {
   refreshCalendarEvents();
 }
 
+/** Rereads the events once a change is answered. A refused one can still change what is stored:
+ *  part of it was saved, the server's answer was lost, or the server had dates not shown here. */
+async function thenReread(change: Promise<unknown>): Promise<void> {
+  try {
+    await change;
+  } finally {
+    refreshCalendarEvents();
+  }
+}
+
 /** Changes a stored event, on its server too; a series changes as a whole. */
 export async function updateEvent(
   eventId: string,
   patch: EventPatch,
 ): Promise<void> {
-  try {
-    await api.patch(`/calendar/events/${eventId}`, patch);
-  } finally {
-    // A failed move to another calendar can come after the other changes were saved.
-    refreshCalendarEvents();
-  }
+  await thenReread(api.patch(`/calendar/events/${eventId}`, patch));
 }
 
 const PRECONDITION_REQUIRED = 428;
@@ -195,8 +200,7 @@ export function lostDatesOf(err: unknown): LostDate[] | null {
 /** Deletes a stored event, every occurrence of a series included. One that was synced is
  *  deleted from its server too. */
 export async function deleteEvent(eventId: string): Promise<void> {
-  await api.del(`/calendar/events/${eventId}`);
-  refreshCalendarEvents();
+  await thenReread(api.del(`/calendar/events/${eventId}`));
 }
 
 const occurrencePath = (date: Occurrence): string =>
@@ -207,18 +211,12 @@ export async function updateOccurrence(
   date: Occurrence,
   patch: OccurrencePatch,
 ): Promise<void> {
-  try {
-    await api.patch(occurrencePath(date), patch);
-  } finally {
-    // A server's lost answer can leave the change made.
-    refreshCalendarEvents();
-  }
+  await thenReread(api.patch(occurrencePath(date), patch));
 }
 
 /** Deletes one occurrence, from its server too, and leaves the rest of its series. */
 export async function deleteOccurrence(date: Occurrence): Promise<void> {
-  await api.del(occurrencePath(date));
-  refreshCalendarEvents();
+  await thenReread(api.del(occurrencePath(date)));
 }
 
 /** Syncs every calendar linked to a server (`CAL-2`). */

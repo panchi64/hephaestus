@@ -190,9 +190,11 @@ YEARLY = "RRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10"
         (YEARLY, "COMMENT:x\u2028RRULE:FREQ=SECONDLY"),
     ],
 )
-def test_a_zone_that_changes_its_clock_oddly_is_not_read(lines: tuple[str, ...]):
-    with _soon(), pytest.raises(ValueError):
-        _ = read_ics(_zone(*lines))
+def test_a_zone_that_changes_its_clock_oddly_costs_only_the_events_in_it(lines: tuple[str, ...]):
+    other = "BEGIN:VEVENT\nUID:other\nDTSTART:20260608T090000Z\nEND:VEVENT\nEND:VCALENDAR"
+    with _soon():
+        read = read_ics(_zone(*lines).replace("END:VCALENDAR", other))
+    assert ([event.uid for event in read.events], read.unread) == (["other"], ["u"])
 
 
 @pytest.mark.parametrize(

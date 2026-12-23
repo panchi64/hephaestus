@@ -33,6 +33,7 @@ read: it repeats in UTC here, so its dates are an hour off for part of the year.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
@@ -44,7 +45,7 @@ from icalendar.prop import vDDDLists, vDDDTypes, vRecur, vText
 from core.serde import as_utc
 from models.calendar import DEFAULT_TIMEZONE, UTC_TIMEZONE
 from services.calendar.ics_moments import OriginalStarts, instant_from, moment_of
-from services.calendar.limits import reading
+from services.calendar.limits import LAST_DAY, LAST_YEAR, reading
 from services.calendar.overrides import in_order
 from services.calendar.recurrence import cancelled_instants, parse_zone
 from services.calendar.schedule import Timed, normalize_span
@@ -57,6 +58,8 @@ logger = logging.getLogger(__name__)
 PRODID = "-//Hephaestus//Calendar//EN"
 ICS_MEDIA_TYPE = "text/calendar"
 _UNTITLED = "(untitled)"
+# A `DURATION` that isn't negative.
+_FORWARD = re.compile(r"\+?P(?:\d+W)?(?:\d+D)?(?:T(?:\d+H)?(?:\d+M)?(?:\d+S)?)?", re.ASCII)
 
 
 @dataclass(frozen=True)
@@ -79,6 +82,9 @@ class ParsedEvent:
     loose_dates: tuple[Override, ...] = ()
     #: How many of its cancellations couldn't be read, and so are not in ``exdates``.
     unread_exdates: int = 0
+    #: When the changed dates that its document has ahead of the series show. An event stored
+    #: without its changed dates may be one of these. Their place says nothing of the event.
+    ahead_of_series: tuple[datetime, ...] = field(default=(), compare=False)
 
 
 # --- export ---------------------------------------------------------------
@@ -204,11 +210,14 @@ def read_ics(data: bytes | str) -> ReadIcs:
     # An override shares its series' UID, so read alone it would be stored over the series.
     events: list[IEvent] = []
     dates: dict[str, list[IEvent]] = {}
+    ahead: dict[str, int] = {}
     for component in read_components(data):
-        if component.get("recurrence-id") is not None and component.get("uid"):
-            dates.setdefault(str(component.get("uid")), []).append(component)
+        uid = str(component.get("uid") or "")
+        if component.get("recurrence-id") is not None and uid:
+            dates.setdefault(uid, []).append(component)
         else:
             events.append(component)
+            _ = ahead.setdefault(uid, len(dates.get(uid, ())))
 
     parsed: list[ParsedEvent] = []
     unread: list[str | None] = []
@@ -229,7 +238,15 @@ def read_ics(data: bytes | str) -> ReadIcs:
         changed, stamps = _read_dates(dates.get(uid, []) if uid else [], event, starts, unread)
         known = cancelled_instants(event.exdates)
         more = [stamp for stamp in stamps if not cancelled_instants([stamp]) <= known]
-        parsed.append(replace(event, overrides=changed, exdates=[*event.exdates, *more]))
+        first = dates[uid][: ahead[uid]] if uid in dates else []
+        parsed.append(
+            replace(
+                event,
+                overrides=changed,
+                exdates=[*event.exdates, *more],
+                ahead_of_series=tuple(at for each in first if (at := _shown_start(each))),
+            )
+        )
     for uid, components in dates.items():
         if uid in with_series:
             continue
@@ -237,6 +254,15 @@ def read_ics(data: bytes | str) -> ReadIcs:
         if changed:
             parsed.append(_loose(uid, changed, stamps))
     return ReadIcs(parsed, unread)
+
+
+def _shown_start(component: IEvent) -> datetime | None:
+    try:
+        with reading("the start"):
+            start = moment_of(component.get("dtstart"))
+            return instant_from(start, not isinstance(start, datetime))
+    except ValueError:
+        return None
 
 
 def _repeats_in_unknown_zone(component: IEvent) -> bool:
@@ -379,16 +405,26 @@ def _zone_name(start_prop: object, raw_start: date | datetime) -> str:
 
 def _end_instant(component: IEvent, start: datetime, all_day: bool) -> datetime:
     """``DTEND`` when present, else ``DTSTART + DURATION``, else the RFC 5545 default: a
-    whole day for a ``DATE`` event, a zero-length instant for a timed one."""
+    whole day for a ``DATE`` event, a zero-length instant for a timed one. An end later than the
+    calendar goes, as apps write for "from now on", is its last day, but the default for a series,
+    whose every date would otherwise show on all the days after it."""
+    default = start + timedelta(days=1) if all_day else start
+    latest = LAST_DAY if component.get("rrule") is None else default
     end_prop = component.get("dtend")
     if end_prop is not None:
+        ends = end_prop.dt if isinstance(end_prop, vDDDTypes) else None
+        if isinstance(ends, date) and ends.year > LAST_YEAR:
+            return latest
         return instant_from(moment_of(end_prop), all_day)
     duration = component.get("duration")
-    if duration is not None:
-        if not isinstance(duration, vDDDTypes) or not isinstance(duration.dt, timedelta):
-            raise ValueError("unsupported DURATION")
-        return start + duration.dt
-    return start + timedelta(days=1) if all_day else start
+    if duration is None:
+        return default
+    if isinstance(duration, vText) and _FORWARD.fullmatch(duration):
+        # Well written, so the parser failed on its size.
+        return latest
+    if not isinstance(duration, vDDDTypes) or not isinstance(duration.dt, timedelta):
+        raise ValueError("unsupported DURATION")
+    return start + duration.dt if duration.dt <= LAST_DAY - start else latest
 
 
 def _with_cancellations(event: ParsedEvent, component: IEvent) -> ParsedEvent:
@@ -403,6 +439,8 @@ def _with_cancellations(event: ParsedEvent, component: IEvent) -> ParsedEvent:
     unread = 0
     for group in as_list(raw) or [raw]:
         for value in group.dts if isinstance(group, vDDDLists) else [group]:
+            if isinstance(value, vText) and not value.strip():
+                continue
             try:
                 stamps.append(starts.named_by(value).isoformat())
             except ValueError:

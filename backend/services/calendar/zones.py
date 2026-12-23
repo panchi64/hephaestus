@@ -20,6 +20,7 @@ from icalendar.timezone import tzp
 from icalendar.timezone.windows_to_olson import WINDOWS_TO_OLSON
 from icalendar.timezone.zoneinfo import ZONEINFO
 
+from services.calendar.limits import reading
 from services.calendar.recurrence import parse_zone
 from services.calendar.rules import require_zone_rules
 
@@ -48,9 +49,33 @@ class _Definitions(ZONEINFO):
         if definition not in self._built:
             if len(self._built) >= _MAX_DEFINITIONS:
                 self._built.clear()
-            require_zone_rules(text.decode("utf-8", "replace"))
-            self._built[definition] = super().create_timezone(tz)
+            try:
+                with reading("a time zone"):
+                    require_zone_rules(text.decode("utf-8", "replace"))
+                    self._built[definition] = super().create_timezone(tz)
+            except ValueError as exc:
+                self._built[definition] = _Unreadable(str(exc))
         return self._built[definition]
+
+
+class _Unreadable(tzinfo):
+    """A zone whose definition can't be used, so that only the events in it are unread."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__()
+        self._reason: str = reason
+
+    @override
+    def utcoffset(self, dt: datetime | None, /) -> timedelta | None:
+        raise ValueError(self._reason)
+
+    @override
+    def dst(self, dt: datetime | None, /) -> timedelta | None:
+        raise ValueError(self._reason)
+
+    @override
+    def tzname(self, dt: datetime | None, /) -> str:
+        return "unreadable"
 
 
 _definitions = _Definitions()

@@ -6,12 +6,14 @@ from __future__ import annotations
 
 from collections.abc import Generator
 from contextlib import contextmanager
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 
 from core.serde import as_utc
 
 # Room on both sides for a moment on any zone's clock, and for years written in four digits.
 FIRST_YEAR, LAST_YEAR = 1000, 9998
+#: The end of an event that ends later than the calendar goes.
+LAST_DAY = datetime(LAST_YEAR, 12, 31, tzinfo=UTC)
 
 
 @contextmanager

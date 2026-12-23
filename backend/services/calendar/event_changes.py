@@ -7,6 +7,8 @@ For an event that has a copy on a server, each change
 - **reads back after a lost answer.** What the server then holds decides whether the change was
   made. When that can't be read either, the failure says the outcome is unknown.
 - **runs alone and to its end**, unless the workspace closes on it (`exclusive.py`).
+- **reaches only dates that are stored here.** Where the server's copy has more, nothing is sent,
+  and the stored event takes them in.
 
 An event without one is only changed here, once it is certain that it has none (`uploads.py`).
 Where an event has guests, a scheduling server (RFC 6638) tells them, or tells the organizer
@@ -22,6 +24,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Coroutine, Generator
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import datetime
 from functools import partial
 from typing import Unpack
@@ -35,7 +38,8 @@ from services.calendar.ics import ParsedEvent, parse_ics
 from services.calendar.ics_dates import with_date, without_occurrence
 from services.calendar.ics_document import SeriesMismatch
 from services.calendar.ics_edit import schedule_in, with_edits
-from services.calendar.ics_guests import only_some_dates, organized_by
+from services.calendar.ics_files import store_entry
+from services.calendar.ics_guests import holds_more_dates, only_some_dates, organized_by
 from services.calendar.limits import calendar_instant
 from services.calendar.occurrences import (
     date_of,
@@ -46,7 +50,13 @@ from services.calendar.occurrences import (
     require_another_date,
 )
 from services.calendar.overrides import in_order
-from services.calendar.remote import Connector, RemoteCalendar, Remotes, failure_reason
+from services.calendar.remote import (
+    Connector,
+    MoreDatesThere,
+    RemoteCalendar,
+    Remotes,
+    failure_reason,
+)
 from services.calendar.schedule import schedule_of
 from services.calendar.service import CalendarService
 from services.calendar.uploads import Uploads
@@ -180,10 +190,44 @@ class EventChanges:
             event = await self._calendars.get_event(owner_id, event_id)
             if event.calendar_id != calendar_id:
                 raise CalendarBusy("the event was just moved to another calendar; try again")
-            return await work(event)
+            try:
+                return await work(event)
+            except MoreDatesThere as exc:
+                if await self._took_in(owner_id, event, exc):
+                    raise DavRefused(
+                        "the server has more dates of this event than were shown here, so nothing "
+                        + "was changed there; the calendar now has them all, so look at the event "
+                        + "again, then retry"
+                    ) from exc
+                raise
 
         involved = [calendar_id, also] if also else [calendar_id]
         return await self._calendars.writes.run(involved, locked)
+
+    async def _took_in(self, owner_id: str, event: EventView, there: MoreDatesThere) -> bool:
+        """Store the event as the server has it, if that makes it show every date there. A sync
+        wouldn't, as the copy hasn't changed since the last one."""
+        entry = _entry_in(there.document, event)
+        if entry is None:
+            return False
+        taken = replace(
+            event,
+            starts_at=entry.starts_at,
+            rrule=entry.rrule,
+            exdates=entry.exdates,
+            overrides=entry.overrides,
+            changed_dates_read=True,
+        )
+        if holds_more_dates(there.document, taken):
+            return False
+        copy = replace(there.copy, exdates=entry.exdates)
+        try:
+            _ = await store_entry(
+                self._calendars, owner_id, event.calendar_id, entry, event, server=copy
+            )
+        except ValueError:
+            return False
+        return True
 
     async def _delete_copy(self, remote: RemoteCalendar, event: EventView, href: str) -> None:
         try:

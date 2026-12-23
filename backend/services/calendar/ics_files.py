@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from models.calendar import UTC_TIMEZONE
 from services.calendar.ics import ParsedEvent, export_ics, read_ics
+from services.calendar.limits import LAST_YEAR
 from services.calendar.overrides import in_order
 from services.calendar.recurrence import cancelled_instants
 from services.calendar.rules import canonical_rrule
@@ -83,7 +84,11 @@ async def complete_from(
     changes, and its zone if that was stored as UTC for want of a known name. An event
     rescheduled here since has dates that can't be compared with the server's.
 
-    Of a document that holds only some dates, just one may be stored, at the time it shows."""
+    Of a document that holds only some dates, just one may be stored, at the time it shows. Of one
+    that has changed dates ahead of the series, one of those may be, in place of the series."""
+    if not event.changed_dates_read and event.starts_at in entry.ahead_of_series:
+        copy = ServerCopy(event.remote_href, event.remote_etag, entry.exdates)
+        return await store_entry(service, owner_id, event.calendar_id, entry, event, server=copy)
     rule = canonical_rrule(entry.rrule) if entry.rrule else None
     one_of_them = _is_plain_date_of(event, entry)
     if not one_of_them:
@@ -93,11 +98,12 @@ async def complete_from(
         read = event.changed_dates_read and event.remote_exdates is not None
         if not misread and (read or event.timezone != entry.timezone):
             return event
+    endless = event.ends_at.year > LAST_YEAR
     return await service.update_event(
         owner_id,
         event.id,
         starts_at=entry.starts_at if one_of_them else None,
-        ends_at=entry.ends_at if one_of_them else None,
+        ends_at=entry.ends_at if one_of_them or endless else None,
         all_day=entry.all_day if one_of_them else None,
         timezone=entry.timezone,
         rrule=entry.rrule,

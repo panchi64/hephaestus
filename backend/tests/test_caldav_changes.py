@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 import httpx2
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import Engine
+from sqlalchemy import Engine, text
 from sqlmodel import Session, select
 
 from core.db import init_db, make_engine
@@ -33,6 +33,7 @@ from services.calendar.views import DateEdit, Override
 
 from ._calendar_oracle import Shown, shown_in
 from ._helpers import client_app
+from ._schema import init_db_at
 
 OWNER = "operator"
 ME = "me@x.example"
@@ -1670,6 +1671,187 @@ async def test_an_invitation_to_some_dates_stored_as_one_gets_the_others(
     await _unchanged_by_sync(desk)
 
 
+def _date_first(date: str = MOVED) -> str:
+    """The daily series with a changed date ahead of it, as some servers write one."""
+    whole = _with_dates(date)
+    series = whole[whole.index("BEGIN:VEVENT") : whole.index("END:VEVENT\r\n") + 12]
+    return whole.replace(series, "", 1).replace("END:VCALENDAR", f"{series}END:VCALENDAR")
+
+
+async def _upgraded(document: str, **row: object) -> Desk:
+    """A desk whose database comes from before changed dates, where the one event was stored from
+    the first `VEVENT` of ``document`` alone: `MOVED`, unless ``row`` says otherwise."""
+    engine = make_engine("sqlite:///:memory:")
+    init_db_at(engine, "f3a8d06b92c7")
+    vault = Vault(Path(tempfile.mkdtemp()) / "keyfile.json")
+    await vault.setup("pw")
+    at = "2026-06-01 00:00:00"
+    calendar = {
+        "id": "work",
+        "owner_id": OWNER,
+        "name_enc": vault.encrypt_str("Work"),
+        "tone": "nominal",
+        "caldav_url": WORK,
+        "caldav_username_enc": vault.encrypt_str(ME),
+        "caldav_password_enc": vault.encrypt_str("pw"),
+        "read_only": False,
+        "created_at": at,
+        "updated_at": at,
+    }
+    event = {
+        "id": "event",
+        "owner_id": OWNER,
+        "calendar_id": "work",
+        "uid": "a@remote",
+        "title_enc": vault.encrypt_str("Moved"),
+        "starts_at": "2026-06-08 15:00:00",
+        "ends_at": "2026-06-08 16:00:00",
+        "timezone": "UTC",
+        "all_day": False,
+        "exdates": "[]",
+        "remote_href": f"{WORK}a.ics",
+        "remote_etag": '"1"',
+        "created_at": at,
+        "updated_at": at,
+        **row,
+    }
+    with Session(engine) as session:
+        for table, values in (("calendars", calendar), ("calendar_events", event)):
+            named = ", ".join(f":{name}" for name in values)
+            statement = text(f"INSERT INTO {table} ({', '.join(values)}) VALUES ({named})")
+            _ = session.connection().execute(statement, values)
+        session.commit()
+    init_db(engine)
+
+    service, servers = CalendarService(engine, vault), Servers()
+    servers.put(f"{WORK}a.ics", document)
+    work = await service.get_calendar(OWNER, "work")
+    return Desk(service, servers, _syncer(service, servers), work)
+
+
+def _says_the_same(one: EventView, other: EventView) -> bool:
+    own = {"id": "", "calendar_id": "", "created_at": NINE, "updated_at": NINE}
+    return replace(one, **own) == replace(other, **own)
+
+
+@pytest.mark.parametrize(
+    ("date", "row"),
+    [
+        (MOVED, {}),
+        (f"{MOVED}RRULE:FREQ=DAILY\r\n", {"rrule": "FREQ=DAILY"}),
+        (f"{MOVED}STATUS:CANCELLED\r\n", {}),
+        # At the time of the series' own first date, which tells the two apart by nothing.
+        (
+            MOVED.replace("0608T", "0601T").replace("T15", "T09") + "RRULE:FREQ=DAILY\r\n",
+            {
+                "rrule": "FREQ=DAILY",
+                "starts_at": "2026-06-01 09:00:00",
+                "ends_at": "2026-06-01 10:00:00",
+            },
+        ),
+    ],
+)
+async def test_a_series_stored_as_the_changed_date_ahead_of_it_is_whole_after_the_upgrade(
+    date: str, row: dict[str, object]
+):
+    document = _date_first(date)
+    desk = await _upgraded(document, **row)
+    result = await desk.sync.sync(OWNER, desk.work.id)
+    assert (result.pulled_created, result.skipped, result.pushed) == (0, 0, 0)
+    fresh = await (await _desk(document)).event()
+    assert (fresh.title, fresh.starts_at, fresh.rrule) == ("Standup", NINE, "FREQ=DAILY")
+    assert _says_the_same(await desk.event(), fresh)
+    await _unchanged_by_sync(desk)
+
+
+async def _move_away(desk: Desk, event_id: str) -> object:
+    home = await desk.calendar("Home", HOME)
+    return await desk.sync.update_event(OWNER, event_id, calendar_id=home)
+
+
+async def _take_off(desk: Desk, event_id: str) -> object:
+    local = await desk.calendar("Local", None)
+    return await desk.sync.update_event(OWNER, event_id, calendar_id=local)
+
+
+@pytest.mark.parametrize("act", [_rename, _delete, _move_away, _take_off])
+@pytest.mark.parametrize("synced", [False, True])
+@pytest.mark.parametrize(
+    ("document", "row"),
+    [
+        (_date_first(), {}),
+        # Moved here before the upgrade, so that no sync can tell which date it was.
+        (_date_first(), {"starts_at": "2026-06-08 11:00:00"}),
+        (_date_first(f"{MOVED}RRULE:FREQ=DAILY\r\n"), {"rrule": "FREQ=DAILY"}),
+        # Its rule was taken away here.
+        (_event(), {"starts_at": "2026-06-01 09:00:00", "ends_at": "2026-06-01 10:00:00"}),
+    ],
+)
+async def test_a_change_never_reaches_dates_that_are_not_shown(
+    act: Act, synced: bool, document: str, row: dict[str, object]
+):
+    desk = await _upgraded(document, **row)
+    if synced:
+        await desk.sync_all()
+    fresh = await (await _desk(document)).event()
+    if not _says_the_same(await desk.event(), fresh):
+        held = dict(desk.servers.objects)
+        with pytest.raises(DavRefused, match="more dates of this event than were shown here"):
+            _ = await act(desk, "event")
+        assert desk.servers.objects == held
+        assert {method for method, _ in desk.servers.seen} <= {"GET", "REPORT"}
+    assert _says_the_same(await desk.event(), fresh)
+    # What is shown now is what a second try is about.
+    _ = await _delete(desk, "event")
+    assert desk.servers.objects == {} and await desk.service.list_events(OWNER) == []
+
+
+@pytest.mark.parametrize("act", [_rename, _delete])
+async def test_an_event_with_dates_only_its_server_can_hold_is_left_to_it(act: Act):
+    desk = await _desk(_event("RDATE:20260605T090000Z\r\n", rule=""))
+    event, held = await desk.event(), dict(desk.servers.objects)
+    with pytest.raises(DavRefused, match="than can be shown here.*where the calendar is kept"):
+        _ = await act(desk, event.id)
+    assert desk.servers.objects == held and await desk.event() == event
+
+
+async def test_a_series_whose_rule_cannot_be_read_is_not_deleted_as_one_event():
+    desk = await _upgraded(_event(rule="RRULE:FREQ=DAILY;INTERVAL=0\r\n"))
+    await desk.sync_all()
+    with pytest.raises(DavRefused, match="than can be shown here"):
+        _ = await _delete(desk, "event")
+    assert len(desk.servers.objects) == 1 and len(await desk.service.list_events(OWNER)) == 1
+
+
+async def test_an_event_with_an_empty_rule_or_listed_twice_is_one_date():
+    plain = _event(rule="RRULE:\r\n")
+    event = plain[plain.index("BEGIN:VEVENT") : plain.index("END:VCALENDAR")]
+    for document in (plain, plain.replace(event, event * 2)):
+        desk = await _desk(document)
+        _ = await _delete(desk, (await desk.event()).id)
+        assert desk.servers.objects == {}
+
+
+async def test_an_event_stored_without_an_end_in_reach_gets_one():
+    endless = _event(rule="").replace("DURATION:PT1H", "DTEND:99991231T000000Z")
+    desk = await _upgraded(endless, starts_at="2026-06-01 09:00:00", ends_at="9999-12-31 00:00:00")
+    result = await desk.sync.sync(OWNER, desk.work.id)
+    assert result.skipped == 0 and await _shown(desk) == [9]
+    _ = await _rename(desk, "event")
+    assert (await desk.event()).ends_at.year == 9998
+    assert "DTEND:99991231T000000Z" in desk.servers.text(f"{WORK}a.ics")
+
+
+async def test_a_series_with_an_empty_list_of_cancelled_dates_is_whole():
+    desk = await _desk(_event("EXDATE:\r\n"))
+    assert (await desk.sync.sync(OWNER, desk.work.id)).skipped == 0
+    event_id = (await desk.event()).id
+    _ = await _later(desk, event_id)
+    _ = await desk.sync.update_event(OWNER, event_id, starts_at=NINE + timedelta(hours=1))
+    assert await _shown(desk) == [15]
+    await _unchanged_by_sync(desk)
+
+
 async def test_a_cancelled_date_that_comes_back_after_the_upgrade_shows():
     desk = await _desk(_event("EXDATE:20260608T090000Z\r\n"))
     _before_changed_dates(desk, await desk.event())
@@ -1683,7 +1865,7 @@ async def test_an_unreadable_event_does_not_stop_the_others_from_syncing():
     desk = await _desk(_event())
     extreme = MOVED.replace("DTSTART:20260608T150000Z", "DTSTART;TZID=Asia/Tokyo:00010101T000000")
     desk.servers.put(f"{WORK}a.ics", _with_dates(extreme))
-    for name, line in (("b", "DURATION:P999999999D"), ("c", "DURATION:PT2H")):
+    for name, line in (("b", "DURATION:soon"), ("c", "DURATION:PT2H")):
         event = _event().replace("a@remote", f"{name}@remote").replace("DURATION:PT1H", line)
         desk.servers.put(f"{WORK}{name}.ics", event)
     result = await desk.sync.sync(OWNER, desk.work.id)
