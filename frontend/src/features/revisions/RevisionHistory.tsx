@@ -2,6 +2,7 @@ import { createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   Button,
+  DiffBar,
   DiffView,
   ErrorState,
   Panel,
@@ -49,11 +50,7 @@ function ChangeList(props: { changes: FileChange[] }): JSX.Element {
                   {c.path}
                 </Text>
                 <Show when={stats()}>
-                  {(s) => (
-                    <Text variant="micro" tone="dim">
-                      +{s().added} −{s().removed}
-                    </Text>
-                  )}
+                  {(s) => <DiffBar added={s().added} removed={s().removed} />}
                 </Show>
               </Row>
               <Show

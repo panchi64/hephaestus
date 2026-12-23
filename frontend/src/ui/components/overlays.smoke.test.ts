@@ -443,6 +443,37 @@ test("a disabled button with a reason can be focused, says why, and does nothing
   );
 }, 30_000);
 
+test("a diff bar is as wide as its numbers, which take its place without moving anything", async () => {
+  const read = () =>
+    js<
+      { bar: number; numbers: number; left: number; shows: string }[]
+    >(`[...document.querySelectorAll('#diffs [data-diff-bar]')].map((el) => {
+      const [numbers, bar] = [...el.children];
+      const width = (e) => Math.round(e.getBoundingClientRect().width * 10) / 10;
+      return { bar: width(bar), numbers: width(numbers), left: el.getBoundingClientRect().left,
+        shows: [numbers, bar].filter((e) => getComputedStyle(e).visibility === 'visible').map((e) => e === bar ? 'bar' : 'numbers').join() };
+    })`);
+  const rest = await read();
+  // The one with nothing to show is not drawn.
+  expect(rest).toHaveLength(3);
+  for (const each of rest) {
+    expect(each.bar).toBe(each.numbers);
+    expect(each.shows).toBe("bar");
+  }
+  const sides = await js<number[]>(
+    `[...document.querySelectorAll('#diffs [data-diff-bar]')[1].children[1].children].map((e) => e.getBoundingClientRect().width)`,
+  );
+  expect(sides[0]).toBeGreaterThanOrEqual(2);
+  expect(sides[1]).toBeGreaterThan(sides[0]!);
+
+  await js(
+    "document.getElementById('diff-button').focus({ focusVisible: true })",
+  );
+  const [focused, other] = await read();
+  expect(focused).toEqual({ ...rest[0]!, shows: "numbers" });
+  expect(other).toEqual(rest[1]!);
+}, 30_000);
+
 test("text truncates and cells never overlap", async () => {
   const [subject, preview] = await js<{ top: number; clipped: boolean }[]>(
     `[...document.querySelectorAll('#stacked > *')].map((el) => ({ top: el.getBoundingClientRect().top, clipped: el.scrollWidth > el.clientWidth && el.clientWidth <= 160 }))`,

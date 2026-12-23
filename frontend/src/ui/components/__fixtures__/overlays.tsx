@@ -17,6 +17,7 @@ import {
   Combobox,
   confirm,
   ConfirmHost,
+  DiffBar,
   EditorShell,
   FramedOverlay,
   Menu,
@@ -244,6 +245,15 @@ function Page(): JSX.Element {
           readout="A READOUT THAT IS MUCH LONGER THAN IT SHOULD BE"
           onOpen={() => undefined}
         />
+      </div>
+      <div id="diffs" class="flex w-80 flex-col items-end">
+        <Button id="diff-button">
+          Changes
+          <DiffBar added={264} removed={18} />
+        </Button>
+        <DiffBar added={1} removed={2000} />
+        <DiffBar added={121} removed={0} />
+        <DiffBar added={0} removed={0} />
       </div>
       <Strip id="strip-wide" width={720} />
       <Strip id="strip-tight" width={560} />
