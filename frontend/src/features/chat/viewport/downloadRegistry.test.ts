@@ -1,13 +1,5 @@
-/** Ownership of the panel's download control.
- *
- *  The module exists for one property: a component releasing its claim — explicitly or by
- *  being disposed — must not disturb anyone else's. Under the single unowned signal this
- *  replaced, every one of the disposal tests below would have come back null, because any
- *  component's cleanup cleared the whole seam.
- *
- *  Claims are module-level (there is one panel), so each test disposes the roots it opens
- *  and leaves the registry empty for the next.
- */
+/** A component releasing its claim, explicitly or by being disposed, must not disturb anyone
+ *  else's. Claims are module-level, so each test disposes the roots it opens. */
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { createRoot } from "solid-js";
@@ -17,6 +9,7 @@ import {
   type ActiveDownload,
   type DownloadSlot,
 } from "./downloadRegistry";
+import type { SurfaceId } from "./surfaces";
 
 const file = (name: string): ActiveDownload => ({
   name,
@@ -26,11 +19,14 @@ const file = (name: string): ActiveDownload => ({
 const open = new Set<() => void>();
 
 /** A component that owns a download slot, with the handle to dispose it. */
-function mount(): { arm: DownloadSlot; dispose: () => void } {
+function mount(surface: SurfaceId = "view"): {
+  arm: DownloadSlot;
+  dispose: () => void;
+} {
   return createRoot((dispose) => {
     open.add(dispose);
     return {
-      arm: createDownloadSlot(),
+      arm: createDownloadSlot(surface),
       dispose: () => {
         open.delete(dispose);
         dispose();
@@ -50,11 +46,11 @@ afterEach(async () => {
 
 describe("download claims", () => {
   test("nothing is armed until someone arms it", () => {
-    expect(activeDownload()).toBeNull();
+    expect(activeDownload("view")).toBeNull();
     const a = mount();
-    expect(activeDownload()).toBeNull();
+    expect(activeDownload("view")).toBeNull();
     a.arm(file("one"));
-    expect(activeDownload()?.name).toBe("one");
+    expect(activeDownload("view")?.name).toBe("one");
   });
 
   test("the most recently armed claim is the one on offer", () => {
@@ -62,11 +58,19 @@ describe("download claims", () => {
     const b = mount();
     a.arm(file("a"));
     b.arm(file("b"));
-    expect(activeDownload()?.name).toBe("b");
+    expect(activeDownload("view")?.name).toBe("b");
     // Re-arming moves a claim to the front, rather than leaving it where it first
     // landed — the control follows the view that most recently got bytes in hand.
     a.arm(file("a2"));
-    expect(activeDownload()?.name).toBe("a2");
+    expect(activeDownload("view")?.name).toBe("a2");
+  });
+
+  test("a view offers its own file, whatever another one armed since", () => {
+    mount("view").arm(file("report.html"));
+    mount("files").arm(file("a.ts"));
+    expect(activeDownload("view")?.name).toBe("report.html");
+    expect(activeDownload("files")?.name).toBe("a.ts");
+    expect(activeDownload("plan")).toBeNull();
   });
 
   test("disposing an owner releases only its own claim", async () => {
@@ -77,11 +81,11 @@ describe("download claims", () => {
 
     b.dispose();
     await settle();
-    expect(activeDownload()?.name).toBe("a");
+    expect(activeDownload("view")?.name).toBe("a");
 
     a.dispose();
     await settle();
-    expect(activeDownload()).toBeNull();
+    expect(activeDownload("view")).toBeNull();
   });
 
   test("disposing the owner that is NOT on offer leaves the offer standing", async () => {
@@ -92,7 +96,7 @@ describe("download claims", () => {
 
     a.dispose();
     await settle();
-    expect(activeDownload()?.name).toBe("b");
+    expect(activeDownload("view")?.name).toBe("b");
   });
 
   test("standing down clears only the caller, and can be re-armed", () => {
@@ -102,10 +106,10 @@ describe("download claims", () => {
     b.arm(file("b"));
 
     b.arm(null);
-    expect(activeDownload()?.name).toBe("a");
+    expect(activeDownload("view")?.name).toBe("a");
 
     b.arm(file("b2"));
-    expect(activeDownload()?.name).toBe("b2");
+    expect(activeDownload("view")?.name).toBe("b2");
   });
 
   test("standing down twice is harmless", () => {
@@ -113,6 +117,6 @@ describe("download claims", () => {
     a.arm(file("a"));
     a.arm(null);
     a.arm(null);
-    expect(activeDownload()).toBeNull();
+    expect(activeDownload("view")).toBeNull();
   });
 });

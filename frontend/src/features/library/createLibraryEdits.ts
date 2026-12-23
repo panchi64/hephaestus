@@ -106,6 +106,11 @@ export function createLibraryEdits(source: LibraryEditSource) {
   }
 
   async function addFile(relpath: string): Promise<boolean> {
+    // Adding writes an empty file, which would replace one that is there.
+    if (source.files.some((file) => file.path === relpath)) {
+      setError(`Couldn't add ${relpath}. There is already a file there.`);
+      return false;
+    }
     try {
       await source.onAddFile?.(relpath);
     } catch (err) {

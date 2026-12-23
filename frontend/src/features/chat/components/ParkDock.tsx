@@ -36,10 +36,11 @@ export function ParkDock(props: {
   park: Park;
   draft: ParkDraft;
   onDraft: (next: Partial<ParkDraft>) => void;
+  /** Resolves whether it was accepted; a failure has already been reported. */
   onSubmit: (settlement: {
     decisions?: ApprovalDecision[];
     answers?: QuestionAnswer[];
-  }) => void | Promise<void>;
+  }) => Promise<boolean>;
   onStop: () => void;
   /** Listed here: the dock holds its usual slot, and it lands on the same resume. */
   inbox?: InboxState;
@@ -106,11 +107,11 @@ export function ParkDock(props: {
   async function submit(
     note?: string,
     settled?: ApprovalDecision[],
-  ): Promise<void> {
-    if ((!settled && !ready()) || submitting()) return;
+  ): Promise<boolean> {
+    if ((!settled && !ready()) || submitting()) return false;
     setSubmitting(true);
     try {
-      await props.onSubmit({
+      return await props.onSubmit({
         decisions:
           props.park.approvals.length > 0
             ? (settled ?? props.draft.decisions).map((d) =>
@@ -227,7 +228,7 @@ export function ParkDock(props: {
                 sendLabel="Revise"
                 placeholder="What should change about this plan?"
                 sendBlocked={sendBlocked()}
-                onSend={(text) => void submit(text)}
+                onSend={(text) => submit(text)}
               />
             </div>
           </Show>

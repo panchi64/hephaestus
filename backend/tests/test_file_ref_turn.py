@@ -178,8 +178,12 @@ class TestWhatIsWrittenDown:
         user_turn = _message(after, "user")
         assert user_turn["file_refs"] == ["hello.txt"]
 
+    @pytest.mark.parametrize(
+        "prompt",
+        ["look at @hello.txt and tell me what it says", "what does it say in @hello.txt?"],
+    )
     async def test_an_edit_keeps_the_references_its_new_text_still_names(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, prompt: str
     ):
         patch_model_resolution(monkeypatch)
         async with client_app() as (client, _app):
@@ -190,10 +194,8 @@ class TestWhatIsWrittenDown:
                 json={
                     "conversation_id": conversation_id,
                     "message_id": user_turn["id"],
-                    # The `@` token kept, the rest rewritten. An edit is a fresh request —
-                    # nothing of the old one is replayed — so a reference dropped here is
-                    # a chip the operator watches vanish for fixing a typo.
-                    "prompt": "look at @hello.txt and tell me what it says",
+                    # The `@` token kept, the rest rewritten.
+                    "prompt": prompt,
                 },
             )
             assert resp.status_code == 202, resp.text

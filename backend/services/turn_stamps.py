@@ -69,30 +69,24 @@ def _opens_with(text: str, token: str) -> bool:
 
 
 #: The run of characters after a token that could still be part of the same path.
-#: Deliberately broader than the path characters a picker offers: the question is whether
-#: the text names *this* file, and a token that continues into anything name-shaped names a
-#: different one.
+#: Broader than the path characters a picker offers: a token that continues into anything
+#: name-shaped names a different file.
 _PATH_RUN = re.compile(r"[^\s\"'`,;:)\]}>]*")
 
 
 def _names_path(text: str, path: str) -> bool:
     """``text`` contains ``@path`` as a whole token rather than as the head of a longer one.
 
-    **A trailing dot is punctuation, not an extension.** "please read @src/a.ts." is an
-    ordinary sentence and the commonest way a path is written in one, so asking only
-    "is the next character path-shaped" would drop the reference on a full stop while
-    correctly dropping it on ``.bak``. The two are told apart by what follows the dots.
-
-    Mirrored in the composer (``features/chat/files/useFileRefs.namesPath``) — the same
-    question asked at two moments, and the two have to agree.
+    A sentence's closing ``.``, ``?`` or ``!`` ends the path, while ``.bak`` continues it. The
+    composer asks the same (``features/chat/files/useFileRefs.namesPath``), and the two have
+    to agree.
     """
     token = f"@{path}"
     start = text.find(token)
     while start != -1:
         matched = _PATH_RUN.match(text, start + len(token))
         assert matched is not None  # the pattern's `*` matches the empty string
-        run = matched.group()
-        if not run or run.strip(".") == "":
+        if not matched.group().strip(".?!"):
             return True
         start = text.find(token, start + 1)
     return False

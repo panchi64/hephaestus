@@ -128,9 +128,10 @@ export function AgentAsk(props: {
   });
   const settle = async (
     ...answer: Parameters<SubagentTranscript["stream"]["resolvePark"]>
-  ): Promise<void> => {
-    await stream().resolvePark(...answer);
+  ): Promise<boolean> => {
+    const accepted = await stream().resolvePark(...answer);
     settled();
+    return accepted;
   };
   const settleCommands = async (
     ...answer: Parameters<SubagentTranscript["stream"]["resolveHostCommands"]>

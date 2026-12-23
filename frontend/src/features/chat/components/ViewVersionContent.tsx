@@ -77,7 +77,7 @@ export function ViewVersionContent(props: {
 
   // The settled blob is the previous artifact's while the next one loads or after it
   // fails, so the button stands down rather than offer it under the new title.
-  const armDownload = createDownloadSlot();
+  const armDownload = createDownloadSlot("view");
   createEffect(
     () => ({
       b:

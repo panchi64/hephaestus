@@ -35,8 +35,8 @@ export function SubagentDetail(props: {
   agent: Subagent;
   /** Every sub-agent of the thread, for going from one to the next. */
   roster: Subagent[];
-  /** What the agent that launched it is called. */
-  parent: string;
+  /** What the agent that launched one of them is called. */
+  parentOf: (agent: Subagent) => string;
   /** Whether this view is showing. Its ask is drawn over the chat's composer otherwise. */
   onScreen: boolean;
   fontStep: number;
@@ -47,6 +47,7 @@ export function SubagentDetail(props: {
   onChanged: () => void;
 }): JSX.Element {
   const agent = () => props.agent;
+  const parent = (): string => props.parentOf(agent());
   const transcript = useSubagentTranscript(agent, () => props.onChanged());
   const { stream } = transcript;
   const draftKey = (): string => agentDraftKey(agent().conversationId);
@@ -61,7 +62,7 @@ export function SubagentDetail(props: {
     const initialKey = draftKey();
     return (text) => returnDraft(initialKey, text);
   };
-  const state = () => stateSpec(agent(), props.parent);
+  const state = () => stateSpec(agent(), parent());
   const [section, setSection] = createSignal<Section>("transcript");
 
   const sections = createMemo<TabItem[]>(() => {
@@ -123,7 +124,7 @@ export function SubagentDetail(props: {
             <button
               type="button"
               title={subagentName(each())}
-              aria-label={`${subagentName(each())}, ${stateSpec(each(), props.parent).word}`}
+              aria-label={`${subagentName(each())}, ${stateSpec(each(), props.parentOf(each())).word}`}
               aria-current={each().id === agent().id ? "true" : undefined}
               onClick={() => props.onSelect(each().id)}
               class={cx(
@@ -216,7 +217,7 @@ export function SubagentDetail(props: {
         <div class="min-h-0 flex-1">
           <SubagentChanges
             agent={agent()}
-            parent={props.parent}
+            parent={parent()}
             fontStep={props.fontStep}
             softWrap={props.softWrap}
           />
@@ -265,7 +266,7 @@ export function SubagentDetail(props: {
           />
         </div>
         <Text variant="micro" tone="dim" class="block px-3 pb-2">
-          {props.parent} hears only what {subagentShortName(agent())} reports.
+          {parent()} hears only what {subagentShortName(agent())} reports.
         </Text>
       </div>
     </div>

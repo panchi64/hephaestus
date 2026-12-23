@@ -19,6 +19,7 @@ import {
   type ModelSelection,
 } from "~/lib/stores/models";
 import { updateEndpoint } from "~/features/settings/data";
+import { wholeNumber } from "~/features/settings/model";
 import { useModelAssignments } from "~/features/settings/useModelAssignments";
 import {
   chatChoices,
@@ -141,10 +142,10 @@ export function ChatModelStep(props: {
   const ready = (): boolean => chatReady(main(), endpoints());
 
   const saveWindow = async (): Promise<void> => {
-    const n = Number(windowDraft().trim());
+    const n = wholeNumber(windowDraft());
     const id = main()?.endpointIds[0];
     if (!id) return;
-    if (!Number.isInteger(n) || n <= 0) {
+    if (n === null) {
       toast.error("Enter the window as a whole number of tokens, like 32768.");
       return;
     }

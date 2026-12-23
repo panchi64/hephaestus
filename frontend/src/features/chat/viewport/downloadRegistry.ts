@@ -1,16 +1,15 @@
 /**
  * Who has armed the panel's download control, and with what.
  *
- * The panel has one DOWNLOAD button, but whichever content view holds an artifact's bytes
- * chooses what it downloads. Each view owns a slot keyed by a private token, so arming or
- * releasing (explicitly or on disposal) touches only that view's claim. With several live
- * claims the button follows the most recently armed one; once the panel can show several
- * surfaces, it should follow the focused one instead.
+ * Whichever content component holds an artifact's bytes chooses what its view downloads. Each
+ * owns a slot keyed by a private token, so arming or releasing (explicitly or on disposal)
+ * touches only its own claim. A claim is its view's alone: hidden views stay mounted.
  */
 
 import { createSignal, onCleanup } from "solid-js";
 import { couldnt } from "../couldnt";
 import { roomThread, threadToast } from "../whileShown";
+import type { SurfaceId } from "./surfaces";
 
 /** A file the panel's DOWNLOAD control can fetch on demand. `getBlob` is a thunk
  *  because the bytes are usually already in hand and should not be re-fetched, but
@@ -25,16 +24,19 @@ export interface ActiveDownload {
  *  the owning component is disposed. */
 export type DownloadSlot = (download: ActiveDownload | null) => void;
 
+interface Claim {
+  surface: SurfaceId;
+  download: ActiveDownload;
+}
+
 /** Insertion-ordered, so the last entry is the most recently armed claim. Replaced,
  *  never mutated: Solid tracks the reference, not the contents. */
-const [claims, setClaims] = createSignal<ReadonlyMap<number, ActiveDownload>>(
-  new Map(),
-);
+const [claims, setClaims] = createSignal<ReadonlyMap<number, Claim>>(new Map());
 
 let nextToken = 0;
 
-/** Claim a download slot for the calling component, released on its cleanup. */
-export function createDownloadSlot(): DownloadSlot {
+/** Claim a download slot in a view for the calling component, released on its cleanup. */
+export function createDownloadSlot(surface: SurfaceId): DownloadSlot {
   const token = nextToken++;
 
   const release = (): void => {
@@ -59,25 +61,26 @@ export function createDownloadSlot(): DownloadSlot {
       const next = new Map(prev);
       // Delete before set so re-arming moves this claim to the end of insertion order.
       next.delete(token);
-      next.set(token, download);
+      next.set(token, { surface, download });
       return next;
     });
   };
 }
 
-/** The download the panel's control currently offers, or null when nothing is armed. */
-export function activeDownload(): ActiveDownload | null {
-  const map = claims();
-  if (map.size === 0) return null;
+/** The download a view currently offers, or null when it has none armed. */
+export function activeDownload(
+  surface: SurfaceId | null,
+): ActiveDownload | null {
   let last: ActiveDownload | null = null;
-  for (const entry of map.values()) last = entry;
+  for (const claim of claims().values())
+    if (claim.surface === surface) last = claim.download;
   return last;
 }
 
-/** Fetch and save whatever is armed. A no-op when nothing is — the control is
- *  disabled in that state, but the keyboard binding can still fire. */
-export function triggerDownload(): void {
-  const download = activeDownload();
+/** Fetch and save what a view has armed. No-op when it has nothing: its button is disabled
+ *  then, but the keyboard binding can still fire. */
+export function triggerDownload(surface: SurfaceId | null): void {
+  const download = activeDownload(surface);
   if (!download) return;
   const say = threadToast(roomThread());
   download.getBlob().then(

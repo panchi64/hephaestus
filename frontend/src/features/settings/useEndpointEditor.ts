@@ -6,6 +6,7 @@ import {
   type ModelProvider,
 } from "~/lib/stores/models";
 import type { EndpointFormValues } from "./components/EndpointForm";
+import { isBlankOrWhole } from "./model";
 
 // "openai-compatible" is the backend's own default when no provider is chosen.
 const BLANK_FORM: EndpointFormValues = {
@@ -82,7 +83,10 @@ export function useEndpointEditor() {
   };
 
   const valid = () =>
-    values().name.trim() !== "" && values().baseUrl.trim() !== "";
+    values().name.trim() !== "" &&
+    values().baseUrl.trim() !== "" &&
+    isBlankOrWhole(values().contextWindow) &&
+    isBlankOrWhole(values().maxConcurrentRuns);
 
   const seed = (
     endpoint: ModelEndpoint | null,

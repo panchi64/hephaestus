@@ -1,7 +1,9 @@
 import { For, Match, Show, Switch, createMemo } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Button, LoadingText, Text } from "~/ui";
+import { resumeRun } from "../stream/resumeOnReturn";
 import type { SubagentTranscript as Transcript } from "../subagentTranscript";
+import { DetachedNotice } from "./DetachedNotice";
 import { SubagentReport } from "./SubagentReport";
 import { TurnBlocks } from "./TurnBlocks";
 import { TurnProgressRail } from "./TurnProgressRail";
@@ -71,6 +73,13 @@ export function SubagentTranscript(props: {
                               )
                             }
                           />
+                          <Show when={message().detached}>
+                            <DetachedNotice
+                              onReconnect={() =>
+                                resumeRun(props.transcript.stream)
+                              }
+                            />
+                          </Show>
                         </Match>
                         {/* The first is the brief; any later one is the operator's. */}
                         <Match

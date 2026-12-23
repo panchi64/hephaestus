@@ -13,8 +13,8 @@ import {
 import { inertBand } from "../contextBands";
 import { createDraft, type Draft } from "~/lib/createDraft";
 import { saveChatSettings } from "../data";
-import type { ChatSettings } from "../model";
-import { SettingHeader, wholeNumber } from "./NumberSetting";
+import { wholeNumber, type ChatSettings } from "../model";
+import { SettingHeader } from "./NumberSetting";
 
 const percent = (fraction: number): string =>
   String(Math.round(fraction * 100));

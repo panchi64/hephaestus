@@ -9,6 +9,7 @@ import { isLive, useChatSession, type Subagent } from "./data";
 import type { ChatMessage } from "./model";
 import { errorText } from "~/ui";
 import { createChatStream } from "./stream/chatStream";
+import { resumeOnReturn } from "./stream/resumeOnReturn";
 
 export interface SubagentTranscript {
   /** The transcript, or undefined until the first read lands. */
@@ -75,6 +76,7 @@ export function useSubagentTranscript(
     onTurnComplete: () => onChanged?.(),
   });
   watchEndings(subagent, () => void stream.catchUp());
+  resumeOnReturn(stream);
   return {
     messages: () => (session.value() ? stream.messages : undefined),
     failed,

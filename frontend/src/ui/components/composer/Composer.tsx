@@ -203,7 +203,7 @@ export function Composer(props: ComposerProps): JSX.Element {
               disabled={props.disabled}
               sendBlocked={props.sendBlocked}
               sendLabel={props.sendLabel}
-              hasDraft={hasDraft()}
+              hasDraft={send.carries()}
               onSave={saveRecall}
               onSubmit={send.submit}
               onCancelAwaiting={send.cancelAwaiting}

@@ -1,17 +1,9 @@
 /**
  * Which permission level the composer holds for the thread on screen.
  *
- * The level is the one binding fact that both *moves* and is *sent* — the control changes
- * it mid-thread, and every send carries it, which is how the backend comes to persist it
- * against the conversation. That combination is what makes a stale reading dangerous
- * rather than merely wrong: a level left pointing at the thread the operator just left
- * does not sit there looking odd, it rides the next send and is written onto the thread
- * they just opened.
- *
- * So the level is held with the id of the thread it was *chosen for*, and this decides
- * what to do when the two disagree. Pure — no Solid, no resource — because the rule is
- * about which of three facts wins, and that is worth being able to state without a
- * conversation to load.
+ * Every send carries the level and the backend stores it against the thread, so one left over
+ * from another thread would be written onto this one. It is therefore held with the id of the
+ * thread it was chosen for.
  */
 
 import {
@@ -24,13 +16,8 @@ export interface PermissionSeat {
   /** The thread the level was chosen for; `null` while the thread is still unsaved. */
   owner: string | null;
   level: PermissionLevel;
-  /** Whether this level is a **stand-in** for one still in flight, rather than an answer.
-   *  True only in case 2 below for an existing thread: the level seated is the strictest
-   *  one because the thread's own is unknown, not because anything said so. The composer
-   *  reads it to render the control as pending instead of asserting a level the thread was
-   *  never at — a control that flashed PLAN on every thread open would be stating a fact
-   *  about the thread, and the operator would have no way to tell that flash from a thread
-   *  genuinely stored at Plan. */
+  /** Whether this level stands in for one still loading. The composer shows the control as
+   *  pending rather than state a level the thread was never at. */
   provisional: boolean;
 }
 
@@ -39,59 +26,37 @@ export interface PermissionSeatInput {
   currentId: string | null;
   /** The thread the level in hand belongs to. */
   owner: string | null;
-  /** What that thread's loaded history says its level is — `undefined` while the load
-   *  is still in flight, which is the case this whole rule exists for. */
+  /** The level that thread's history names, or `undefined` while it loads. */
   stored: PermissionLevel | undefined;
+  /** The stored level last seated for this thread, if any. */
+  known: PermissionLevel | undefined;
 }
 
 /**
- * Re-seat the level, or `null` for "leave it exactly where it is".
+ * Re-seat the level, or `null` to leave it where it is. In the order they win:
  *
- * Three answers, in the order they win:
+ * 1. The thread's stored level, when it says something new. One already seated that is only
+ *    read again leaves a choice made since, and not sent yet, alone.
+ * 2. On another thread that hasn't answered yet, the strictest level: a send before the
+ *    history lands would store the level, and only the narrowest can't widen a thread. A new
+ *    thread has no stored level coming and starts at the default.
+ * 3. Otherwise the level in hand, which belongs to this thread.
  *
- * 1. **The thread said so.** Once its history is loaded, the stored level is the thread's
- *    own answer and nothing beats it.
- * 2. **A different thread is open and has not answered yet.** The level in hand is
- *    another conversation's, so it is dropped — and *which* level replaces it depends on
- *    whether there is a stored one still coming. An **existing** thread has a level of
- *    its own in flight, so the seat goes to the strictest one until it lands; a **new**
- *    thread (`currentId === null`) has none coming and starts at the default like any
- *    fresh thread does. This is the window the repro lives in: click a stored-plan thread
- *    while sitting at auto, send before the fetch lands, and the send would otherwise
- *    post auto with the new thread's id — which the backend persists, turning a read-only
- *    thread into an auto-approving one with nothing on screen having said so. Seating the
- *    *default* there would not close it, because the default is now Auto and Auto is the
- *    widest level there is; the only reading of an unknown level that cannot widen a
- *    thread is the narrowest one, and it errs toward asking rather than acting. That
- *    reading is flagged `provisional`, because it is a placeholder rather than a fact
- *    about the thread and must not be rendered as one.
- * 3. **Nothing to do.** The level in hand already belongs to the thread on screen — a
- *    mid-thread choice the operator made, or a staged thread's own staging.
- *
- * A staged thread adopting its backend id is *not* case 2 and must not reset: it is the
- * same thread, and the level it was created with is the one the operator picked for it.
- * That transfer is the caller's (`adopt` below), because only the caller knows a new id
- * arrived from the run that created it rather than from the rail.
+ * A new thread taking its backend id is the same thread, so the caller moves the ownership.
  */
 export function seatPermission(
   input: PermissionSeatInput,
 ): PermissionSeat | null {
-  if (input.stored !== undefined)
-    return {
-      owner: input.currentId,
-      level: input.stored,
-      provisional: false,
-    };
-  if (input.owner !== input.currentId)
-    return {
-      owner: input.currentId,
-      level:
-        input.currentId === null
-          ? DEFAULT_PERMISSION_LEVEL
-          : STRICTEST_PERMISSION_LEVEL,
-      // A staged thread's default is the answer — there is no stored level coming for it.
-      // An existing thread's strictest is a placeholder for one that has not landed.
-      provisional: input.currentId !== null,
-    };
-  return null;
+  const { currentId, owner, stored, known } = input;
+  if (stored !== undefined && (owner !== currentId || stored !== known))
+    return { owner: currentId, level: stored, provisional: false };
+  if (owner === currentId) return null;
+  return {
+    owner: currentId,
+    level:
+      currentId === null
+        ? DEFAULT_PERMISSION_LEVEL
+        : STRICTEST_PERMISSION_LEVEL,
+    provisional: currentId !== null,
+  };
 }

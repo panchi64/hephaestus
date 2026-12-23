@@ -1,5 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { createRoot } from "solid-js";
+import { api } from "~/lib/api";
+import { toast } from "~/ui";
 import type { AssistantBlock, ChatMessage } from "../model";
 import { createApprovalOps } from "./approvals";
 
@@ -42,6 +44,69 @@ const host = (phase: "pending" | "running" | "stale"): AssistantBlock => ({
   kind: "host_command",
   id: "hc1",
   command: { toolCallId: "t2", name: "run_host_command", command: "ls", phase },
+});
+
+/** Answers the turn's park over a backend that `answers`, and what is left on the turn. */
+async function settlePark(
+  answers: (turn: ChatMessage) => object,
+): Promise<{ accepted: boolean; left: string[] }> {
+  const turn = ask({ streaming: true, runId: "run-1" }, approval());
+  const answer = Promise.withResolvers<object>();
+  const post = spyOn(api, "post").mockReturnValue(answer.promise);
+  const { ops, dispose } = createRoot((end) => ({
+    ops: createApprovalOps({
+      messages: [turn],
+      patchById: (_, patch) => patch(turn),
+      sending: () => true,
+      activeRunId: () => "run-1",
+      reconcileStaleDecision: async () => {},
+    }),
+    dispose: end,
+  }));
+  const submitted = ops.resolvePark("a1", {
+    decisions: [{ tool_call_id: "t1", approved: true }],
+  });
+  try {
+    answer.resolve(answers(turn));
+  } catch (err) {
+    answer.reject(err);
+  }
+  const accepted = await submitted;
+  post.mockRestore();
+  dispose();
+  return {
+    accepted,
+    left: (turn.blocks ?? []).flatMap((b) =>
+      b.kind === "approval" ? [b.approval.toolCallId] : [],
+    ),
+  };
+}
+
+describe("submitting a park", () => {
+  test("a call the run stopped on meanwhile stays", async () => {
+    const next: AssistantBlock = {
+      kind: "approval",
+      id: "ap2",
+      approval: { toolCallId: "t9", name: "x", args: {}, summary: "" },
+    };
+    expect(
+      await settlePark((turn) => {
+        turn.blocks?.push(next);
+        return {};
+      }),
+    ).toEqual({ accepted: true, left: ["t9"] });
+  });
+
+  test("one that never landed says so, so its note is kept", async () => {
+    const error = spyOn(toast, "error").mockReturnValue(0);
+    expect(
+      await settlePark(() => {
+        throw new Error("offline");
+      }),
+    ).toEqual({ accepted: false, left: ["t1"] });
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
+  });
 });
 
 function waiting(messages: ChatMessage[], sending = true): boolean {

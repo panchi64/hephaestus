@@ -104,8 +104,13 @@ export function LibraryFileBrowser(props: {
 
   const isMain = () => selected() === mainPath();
   const markdown = () => isMarkdownPath(selected());
-  const editable = () => props.editing && (isMain() || isTextPath(selected()));
-  const shown = () => props.drafts[selected()] ?? content() ?? "";
+  /** Undefined until it has loaded: typing over nothing would replace the file. */
+  const current = () => props.drafts[selected()] ?? content();
+  const shown = () => current() ?? "";
+  const editable = () =>
+    props.editing &&
+    current() !== undefined &&
+    (isMain() || isTextPath(selected()));
   const effective = (): ViewMode => (markdown() ? props.mode : "source");
 
   function toggleFolder(path: string): void {

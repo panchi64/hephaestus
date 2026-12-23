@@ -11,19 +11,7 @@ import {
   useUnsavedGuard,
 } from "~/ui";
 import { createDraft } from "~/lib/createDraft";
-
-/** A whole number within `[min, max]`, or null when the field can't supply one.
- *  `Number("")` is 0, so a blanked field has to be rejected explicitly rather than read
- *  as zero. */
-export function wholeNumber(
-  raw: string,
-  { min = 1, max = Number.MAX_SAFE_INTEGER } = {},
-): number | null {
-  const n = Number(raw.trim());
-  if (raw.trim() === "" || !Number.isInteger(n) || n < min || n > max)
-    return null;
-  return n;
-}
+import { wholeNumber } from "../model";
 
 /** One preference's title and its explanation — the shape every block in a settings
  *  panel opens with. */

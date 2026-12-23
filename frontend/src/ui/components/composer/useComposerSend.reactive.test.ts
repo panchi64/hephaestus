@@ -99,6 +99,37 @@ for (const left of [false, true])
     unmount();
   });
 
+for (const status of ["ready", "uploading"] as const)
+  test(`Stop ${status === "ready" ? "sends the correction with its file" : "keeps a correction whose file isn't ready"}`, () => {
+    const stops: unknown[][] = [];
+    let cleared = 0;
+    const { stop, text, unmount } = createRoot((end) => {
+      const [text, setText] = createSignal("use this instead");
+      const send = createComposerSend({
+        props: {
+          streaming: true,
+          onSend: () => {},
+          onStop: (...args) => void stops.push(args),
+          attachments: { clear: () => cleared++ } as never,
+        },
+        text,
+        setText,
+        items: () => [{ id: "u1", name: "a.png", status, kbExcluded: false }],
+        field: () => undefined,
+        announce: () => {},
+      });
+      return { stop: send.stop, text, unmount: end };
+    });
+    flush();
+    stop();
+    flush();
+    const goes = status === "ready";
+    expect(stops).toEqual([goes ? ["use this instead", ["u1"]] : [undefined]]);
+    expect(text()).toBe(goes ? "" : "use this instead");
+    expect(cleared).toBe(goes ? 1 : 0);
+    unmount();
+  });
+
 test("a refused message is back in the field and in storage", async () => {
   saveDraft("home", "mend the roof");
   const composer = mount(() => Promise.resolve(false));

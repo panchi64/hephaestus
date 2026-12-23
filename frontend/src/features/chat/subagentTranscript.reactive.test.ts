@@ -1,10 +1,25 @@
-import { expect, spyOn, test } from "bun:test";
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { createRoot, createSignal, flush } from "solid-js";
 import { api } from "~/lib/api";
 import { agent } from "./__fixtures__/subagent";
 import type { Subagent } from "./data";
 import { createChatStream } from "./stream/chatStream";
+import { resumeOnReturn } from "./stream/resumeOnReturn";
 import { useSubagentTranscript, watchEndings } from "./subagentTranscript";
+
+const real = { document: globalThis.document, window: globalThis.window };
+const target = new EventTarget();
+
+beforeAll(() => {
+  Object.assign(globalThis, {
+    document: Object.assign(new EventTarget(), { visibilityState: "visible" }),
+    window: target,
+  });
+});
+
+afterAll(() => {
+  Object.assign(globalThis, real);
+});
 
 test("a message to an agent names no model, level or agent, so it keeps its own", async () => {
   // Refused, so nothing goes on to open a stream.
@@ -89,6 +104,33 @@ test("a thread that could not be read is read again on request", async () => {
   expect(transcript.failed()).toBe(true);
   get.mockRestore();
   dispose();
+});
+
+test("coming back online picks up the run in flight, and nothing after the view closes", () => {
+  const attached: unknown[] = [];
+  let runId: string | null = null;
+  const dispose = createRoot((end) => {
+    resumeOnReturn({
+      activeRunId: () => runId,
+      sending: () => true,
+      messages: [],
+      lastSeq: () => 7,
+      reattachRun: async (...args) => void attached.push(args),
+    });
+    return end;
+  });
+  target.dispatchEvent(new Event("online"));
+  expect(attached).toEqual([]);
+  runId = "r1";
+  target.dispatchEvent(new Event("online"));
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(attached).toEqual([
+    ["r1", { fromSeq: 7 }],
+    ["r1", { fromSeq: 7 }],
+  ]);
+  dispose();
+  target.dispatchEvent(new Event("online"));
+  expect(attached).toHaveLength(2);
 });
 
 test("an ending is caught up on once, however often the roster is read after it", () => {

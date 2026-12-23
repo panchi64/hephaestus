@@ -41,6 +41,9 @@ describe("namesPath", () => {
     for (const text of [
       "check @src/a.ts, then stop",
       "check @src/a.ts.",
+      "what does @src/a.ts?",
+      "fix @src/a.ts!",
+      "(or @src/a.ts?!)",
       "(@src/a.ts)",
       'see "@src/a.ts"',
       "read @src/a.ts; it is short",
