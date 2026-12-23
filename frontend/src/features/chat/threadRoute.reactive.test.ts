@@ -388,6 +388,26 @@ test("bare /chat takes the newest thread's URL without leaving itself in history
   expect(threadTitle()).toBe("Alpha");
 });
 
+test("a level picked and not sent yet survives the thread being read again", async () => {
+  await visit("/chat/a");
+  const chat = mainChat();
+  const stored = chat.permission();
+  expect(chat.permissionPending()).toBe(false);
+  const picked = stored === "plan" ? "auto" : "plan";
+  chat.setPermission(picked);
+  const reads = detailReads.length;
+  chat.reloadHistory();
+  await settle();
+  expect(detailReads.length).toBeGreaterThan(reads);
+  expect(chat.permission()).toBe(picked);
+
+  openThread("b");
+  await settle();
+  openThread("a");
+  await settle();
+  expect(chat.permission()).toBe(stored);
+});
+
 test("a first turn puts its id in the URL while it streams, and reads no history", async () => {
   const page = await visit("/");
   newThread({ projectId: "p1" });

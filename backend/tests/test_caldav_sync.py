@@ -244,9 +244,10 @@ async def test_local_events_are_pushed_once_and_then_recognized():
 
 async def test_a_read_only_calendar_never_pushes():
     service = await _service()
-    calendar = await _bound_calendar(service, read_only=True)
+    calendar = await _bound_calendar(service)
     remote = FakeRemoteCalendar([])
     await _local_event(service, calendar.id, "Local only")
+    _ = await service.update_calendar(OWNER, calendar.id, read_only=True)
 
     result = await CalDavSync(service, connector=remote.connector).sync(OWNER, calendar.id)
 
@@ -314,9 +315,10 @@ async def test_an_unreadable_object_is_skipped_and_removes_nothing():
 async def test_a_purely_local_event_survives_a_sync_that_does_not_mention_it():
     """Absence upstream says nothing about an event that was never pushed there."""
     service = await _service()
-    calendar = await _bound_calendar(service, read_only=True)
+    calendar = await _bound_calendar(service)
     remote = FakeRemoteCalendar([])
     await _local_event(service, calendar.id, "Mine alone")
+    _ = await service.update_calendar(OWNER, calendar.id, read_only=True)
 
     result = await CalDavSync(service, connector=remote.connector).sync(OWNER, calendar.id)
 

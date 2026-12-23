@@ -19,8 +19,7 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class ImportResult:
-    """What an import did, per event — so the operator is told *"12 new, 3 updated"* rather
-    than a bare success."""
+    """How many events an import created, updated and skipped."""
 
     created: int = 0
     updated: int = 0
@@ -115,16 +114,10 @@ async def complete_from(
 async def import_into(
     service: CalendarService, owner_id: str, calendar_id: str, data: bytes | str
 ) -> ImportResult:
-    """Merge an ICS document into a calendar, matching on ``UID``.
-
-    Matching on the UID is what makes re-importing the same file **idempotent** — the
-    second run updates the same rows instead of doubling the calendar. An entry the store
-    rejects (an unparseable rule, an impossible zone) is counted as skipped, never allowed
-    to abort the rest of the file.
-    """
-    # Checked up front rather than discovered per event: an import into a calendar that
-    # doesn't exist is a bad request, not an empty result.
-    _ = await service.get_calendar(owner_id, calendar_id)
+    """Merge an ICS document into a calendar, matching on ``UID``, so that importing a file again
+    updates its events. An entry the store rejects is counted as skipped."""
+    # Up front, because a refusal per event would only count each one as skipped.
+    _ = await service.writable_calendar(owner_id, calendar_id)
 
     created = updated = 0
     read = read_ics(data)
@@ -150,8 +143,7 @@ async def import_into(
 
 
 async def export_calendar(service: CalendarService, owner_id: str, calendar_id: str) -> bytes:
-    """One calendar as an ICS document (its stored rules — not their expansions, which is
-    the whole point of shipping a standard file rather than a list of dates)."""
+    """One calendar as an ICS document, with its rules rather than their occurrences."""
     calendar = await service.get_calendar(owner_id, calendar_id)
     events = await service.list_events(owner_id, calendar_id)
     return export_ics(events, calendar_name=calendar.name, skip_unwritable=True)

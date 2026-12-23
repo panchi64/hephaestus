@@ -25,6 +25,22 @@ export interface EndpointInput {
   enabled?: boolean;
 }
 
+/** A whole number within `[min, max]`, or null when the field can't supply one. A blank field
+ *  is none, although `Number("")` is 0. */
+export function wholeNumber(
+  raw: string,
+  { min = 1, max = Number.MAX_SAFE_INTEGER } = {},
+): number | null {
+  const n = Number(raw.trim());
+  if (raw.trim() === "" || !Number.isInteger(n) || n < min || n > max)
+    return null;
+  return n;
+}
+
+/** Whether an optional number field can be saved as it is. */
+export const isBlankOrWhole = (raw: string): boolean =>
+  raw.trim() === "" || wholeNumber(raw) !== null;
+
 /** Roles that resolve against an ordered fallback chain (ordered in
  *  `FallbackChainsSection`). `main` is absent: it is single-endpoint. The binding shape
  *  (`RoleBinding`/`RoleBindings`) lives in `~/lib/stores/models`. */

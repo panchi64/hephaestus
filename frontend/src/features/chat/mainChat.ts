@@ -61,6 +61,7 @@ import { createReadOnView } from "./readOnView";
 import { gatherLeft, provideWaiting, returnDraft } from "./returnedDrafts";
 import { forgetStoredScroll } from "./scrollMemory";
 import { createChatStream } from "./stream/chatStream";
+import { resumeOnReturn } from "./stream/resumeOnReturn";
 import { fileDrafts, threadDraftKey, type Filing } from "./threadDrafts";
 import { createThreadFilings } from "./threadFilings";
 import { provideRoom } from "./whileShown";
@@ -182,6 +183,8 @@ export function mainChat(): MainChat {
     // The thread the level above was chosen for, which is how `seatPermission` tells a
     // choice for this thread from the last thread's level.
     let permissionOwner: string | null = null;
+    // The thread's stored level as last seated, which tells a re-read from news.
+    let permissionKnown: PermissionLevel | undefined;
     const [browserOpenedSeq, setBrowserOpenedSeq] = createSignal(0);
     const [permissionPending, setPermissionPending] = createSignal(false);
     const setPermission = (level: PermissionLevel): void => {
@@ -249,6 +252,8 @@ export function mainChat(): MainChat {
       {
         visit: () => visit().visit,
         onSendAccepted: () => {
+          // The send stored it.
+          permissionKnown = permission();
           if (seated !== null) return;
           unanswered.delete(creating);
           // The stream bound itself to the new id in this same tick.
@@ -357,9 +362,11 @@ export function mainChat(): MainChat {
           currentId: id,
           owner: permissionOwner,
           stored,
+          known: permissionKnown,
         });
         if (next) {
           permissionOwner = next.owner;
+          permissionKnown = stored;
           setLevel(next.level);
           setPermissionPending(next.provisional);
         }
@@ -433,30 +440,16 @@ export function mainChat(): MainChat {
       if (!prev || prev.some((s) => !listed.has(s.id)))
         void dropGoneDrafts(listed);
     });
-    // A backgrounded tab throttles the SSE reader until it stalls, so replay from the last
-    // folded event on return. No-op when nothing is in flight.
-    const resume = () => {
-      const runId = stream.activeRunId();
-      const inFlight =
-        stream.sending() || stream.messages.some((m) => m.streaming);
-      if (runId && inFlight) {
-        void stream.reattachRun(runId, { fromSeq: stream.lastSeq() });
-      }
-    };
+    resumeOnReturn(stream);
     const [pageVisible, setPageVisible] = createSignal(
       document.visibilityState === "visible",
     );
-    const onVisible = () => {
-      const visible = document.visibilityState === "visible";
-      setPageVisible(visible);
-      if (visible) resume();
-    };
+    const onVisible = () =>
+      setPageVisible(document.visibilityState === "visible");
     document.addEventListener("visibilitychange", onVisible);
-    window.addEventListener("online", resume);
-    onCleanup(() => {
-      document.removeEventListener("visibilitychange", onVisible);
-      window.removeEventListener("online", resume);
-    });
+    onCleanup(() =>
+      document.removeEventListener("visibilitychange", onVisible),
+    );
     // The rail, the favicon and the ambient field read these from any page.
     createEffect(
       () => stream.sending(),

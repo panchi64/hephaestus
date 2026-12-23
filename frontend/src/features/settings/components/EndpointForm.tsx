@@ -11,6 +11,7 @@ import {
   Stack,
   Toggle,
 } from "~/ui";
+import { isBlankOrWhole } from "../model";
 
 /** The endpoint form's field state. Held by the parent so this stays a pure
  *  presentation control: it renders fields and relays changes, it owns no state
@@ -122,6 +123,13 @@ export function EndpointForm(props: EndpointFormProps): JSX.Element {
         value={v().contextWindow}
         onInput={(e) => props.onChange("contextWindow", e.currentTarget.value)}
         placeholder="32768"
+        inputmode="numeric"
+        invalid={!isBlankOrWhole(v().contextWindow)}
+        hint={
+          isBlankOrWhole(v().contextWindow)
+            ? undefined
+            : "Enter a whole number of tokens, like 32768."
+        }
       />
       <Input
         label="Concurrent runs"
@@ -131,7 +139,12 @@ export function EndpointForm(props: EndpointFormProps): JSX.Element {
         }
         placeholder="auto"
         inputmode="numeric"
-        hint="How many runs may use this endpoint at once; others wait in line. Empty uses the server's slot count when it reports one, otherwise no limit."
+        invalid={!isBlankOrWhole(v().maxConcurrentRuns)}
+        hint={
+          isBlankOrWhole(v().maxConcurrentRuns)
+            ? "How many runs may use this endpoint at once; others wait in line. Empty uses the server's slot count when it reports one, otherwise no limit."
+            : "Enter a whole number (1 or more), or leave it empty."
+        }
       />
       <Row gap={4} align="center" justify="between">
         <Field label="Native tools" orientation="row" value="" />

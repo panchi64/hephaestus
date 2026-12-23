@@ -191,6 +191,17 @@ describe("opening another thread while a send is out", () => {
     await r.end();
   });
 
+  test("a second message before the thread exists goes back to its composer whole", async () => {
+    const r = room(null);
+    void r.stream.send("the first", []);
+    expect(await r.stream.send("the second", ["u1"])).toBe(false);
+    expect(held).toHaveLength(1);
+    expect(r.stream.undeliveredDraft()).toBeNull();
+    held[0].accept(onA);
+    await settle();
+    await r.end();
+  });
+
   test("a new thread taking its id keeps its turn", async () => {
     const r = room(null);
     void r.stream.send("for the first", []);

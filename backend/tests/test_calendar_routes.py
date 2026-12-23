@@ -388,6 +388,33 @@ async def test_importing_into_an_unknown_calendar_is_a_404():
         assert resp.status_code == 404
 
 
+async def test_nothing_is_added_to_a_read_only_calendar():
+    async with client_app() as (client, _app):
+        closed = await client.post("/calendar/calendars", json={"name": "Team", "readOnly": True})
+        calendar_id = s(json_body(closed)["id"])
+        event = (
+            b"BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:a@x\nSUMMARY:Gym\n"
+            b"DTSTART:20260608T090000Z\nEND:VEVENT\nEND:VCALENDAR\n"
+        )
+        created = await client.post(
+            "/calendar/events",
+            json={
+                "calendarId": calendar_id,
+                "title": "Gym",
+                "start": "2026-06-08T09:00:00Z",
+                "end": "2026-06-08T10:00:00Z",
+            },
+        )
+        imported = await client.post(
+            f"/calendar/calendars/{calendar_id}/import",
+            files={"file": ("cal.ics", event, "text/calendar")},
+        )
+        for refused in (created, imported):
+            assert refused.status_code == 422
+            assert "read-only" in s(json_body(refused)["detail"])
+        assert json_body(await client.get("/calendar/events"))["items"] == []
+
+
 # --- natural language ------------------------------------------------------
 
 
@@ -745,6 +772,17 @@ async def test_a_new_event_the_save_would_refuse_goes_back_to_the_model(refused:
         assert "Adds" not in await _card(service, owner, "calendar_save", args)
         with pytest.raises(ModelRetry):
             _ = await _call(_deps(owner, ServiceContainer.of(service)), "save", **args)
+
+
+async def test_a_new_event_for_a_read_only_calendar_goes_back_to_the_model():
+    async with client_app() as (_client, app):
+        owner, service = await _service_deps(app)
+        closed = await service.create_calendar(owner, "Team", read_only=True)
+        args = {"title": "Dentist", "start": "2027-01-05T10:00:00Z", "calendar_id": closed.id}
+        assert "Adds" not in await _card(service, owner, "calendar_save", args)
+        with pytest.raises(ModelRetry, match="read-only"):
+            _ = await _call(_deps(owner, ServiceContainer.of(service)), "save", **args)
+        assert await service.list_events(owner) == []
 
 
 async def test_the_card_of_a_change_that_is_made_only_here():

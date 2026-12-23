@@ -142,20 +142,10 @@ export function foldMeta(ev: RunEvent, c: FoldContext): boolean {
       return true;
     }
     case "conversation.titled":
-      // Conversation-level, not message-level: hand it to the typewriter reveal
-      // rather than folding onto the assistant message.
       revealTitle(ev.conversation_id, ev.title);
-      // And pull the list now rather than at the end of the turn: the thread exists,
-      // it has a name, and the rail claiming otherwise for the length of a long run is
-      // a lie about state the backend has already settled. It is also
-      // what the header's static title falls back to once the reveal finishes.
+      // Now rather than at the end of the turn: the rail names the thread from the list, and
+      // so does the header once the reveal finishes.
       refreshSessions();
-      // The throbber answers "is the backend naming this thread", and it has just
-      // stopped being true. It used to be left to the run's `finally`, because the
-      // reveal could not render until the room adopted the new id — so clearing it
-      // here would have shown a bare "New conversation" for the rest of the turn.
-      // The surfaces resolve against the live id now, so the name arrives in the
-      // same beat the throbber goes.
       deps.setTitlePending(false);
       return true;
     case "browser.opened":

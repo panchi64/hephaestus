@@ -47,6 +47,7 @@ async function deleteMessage(behind = "c"): Promise<{ rewritten: boolean }> {
     removeMessage,
     browser: {} as never,
     showBrowser: () => {},
+    onFilesPutBack: () => {},
     onDeleted: () => {},
     openThread: () => {},
   });
@@ -76,6 +77,45 @@ test("the thread asked about is the one changed, whichever is open by the answer
   expect(await deleteMessage("another")).toEqual({ rewritten: false });
   expect(del).toHaveBeenCalledWith("/conversations/c/messages/m1");
   del.mockRestore();
+});
+
+test("putting a turn back has the changed files read again", async () => {
+  const get = spyOn(api, "get").mockResolvedValue({
+    projects: [
+      {
+        projectId: "p",
+        name: "Site",
+        files: [{ path: "a.ts", status: "modified" }],
+      },
+    ],
+  });
+  const post = spyOn(api, "post").mockResolvedValue({
+    reverted: 1,
+    skipped: [],
+  });
+  let reads = 0;
+  const actions = createConversationActions({
+    conversationId: () => "c",
+    messages: [],
+    speaker: () => "Talos",
+    sending: () => false,
+    removeMessage: async () => true,
+    browser: {} as never,
+    showBrowser: () => {},
+    onFilesPutBack: () => reads++,
+    onDeleted: () => {},
+    openThread: () => {},
+  });
+  const done = actions.putBack("m1");
+  await Bun.sleep(0);
+  flush();
+  expect(reads).toBe(0);
+  settle("confirm");
+  await done;
+  expect(post).toHaveBeenCalled();
+  expect(reads).toBe(1);
+  get.mockRestore();
+  post.mockRestore();
 });
 
 test("one that was deleted says so", async () => {

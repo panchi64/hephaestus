@@ -31,6 +31,23 @@ function editor(saveExtra?: LibraryEditSource["saveExtra"]) {
   return { edit, type, written, release: held.resolve, dispose };
 }
 
+it("adding a file never replaces one that is there", async () => {
+  const added: string[] = [];
+  const { edit, dispose } = createRoot((dispose) => ({
+    edit: createLibraryEdits({
+      files: [{ path: "SKILL.md" }, { path: "references/notes.md" }],
+      onAddFile: async (path) => void added.push(path),
+    }),
+    dispose,
+  }));
+  expect(await edit.addFile("references/notes.md")).toBe(false);
+  flush();
+  expect(edit.error()).toContain("already a file");
+  expect(await edit.addFile("references/more.md")).toBe(true);
+  expect(added).toEqual(["references/more.md"]);
+  dispose();
+});
+
 describe("createLibraryEdits save", () => {
   it("closes on what it wrote", async () => {
     const { edit, type, release, dispose } = editor();

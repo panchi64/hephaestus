@@ -18,6 +18,7 @@ import {
   type ModelSelection,
 } from "~/lib/stores/models";
 import type { PluginWindowOpened, TaskItem } from "~/lib/stream";
+import { toast } from "~/ui";
 import type { PlanDocument } from "../model";
 import { threadToast } from "../whileShown";
 import { CONTINUE_PROMPT } from "../data/constants";
@@ -353,9 +354,9 @@ export function createChatStream(
     // A send during a turn is queued and shows in the inbox, with no optimistic row.
     const live = sending();
     if (live && activeConversationId === null) {
-      // No conversation to queue against yet; hand the text back to the cleared composer.
-      steering.stash(text);
-      return true;
+      // No thread to queue against yet, so the caller puts the message back.
+      toast.info("The thread is still being created. Send again in a moment.");
+      return false;
     }
 
     const wasNew = activeConversationId === null;

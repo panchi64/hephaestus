@@ -925,9 +925,11 @@ async def test_one_of_several_dates_of_an_invitation_is_not_deleted():
 
 @pytest.mark.parametrize("read_only", [True, False])
 async def test_events_of_an_earlier_server_are_not_uploaded_to_the_next(read_only: bool):
-    desk = await _desk(_event(), read_only=read_only)
+    desk = await _desk(_event())
     own = await desk.service.create_event(OWNER, desk.work.id, title="Own", starts_at=NINE)
-    _ = await desk.service.update_calendar(OWNER, desk.work.id, caldav_url=ELSEWHERE)
+    _ = await desk.service.update_calendar(
+        OWNER, desk.work.id, caldav_url=ELSEWHERE, read_only=read_only
+    )
     for _ in range(2):
         await desk.sync_all()
     titles = sorted(e.title for e in await desk.service.list_events(OWNER))

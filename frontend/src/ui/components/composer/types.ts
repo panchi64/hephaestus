@@ -119,11 +119,11 @@ export interface ComposerProps {
    * stop and correction are one act (two controls leave a gap where the correction is
    * retyped or lost).
    *
-   * The composer only hands over the text and clears the field; whether it becomes the
-   * next turn is the caller's rule. `undefined` when the field was empty: a plain
-   * interrupt, and the field takes focus.
+   * The composer only hands over the text and its files and clears both; whether they become
+   * the next turn is the caller's rule. `undefined` for a plain interrupt: the field was
+   * empty, or holds a file that isn't ready, and keeps what it has.
    */
-  onStop?: (correction?: string) => void;
+  onStop?: (correction?: string, attachmentIds?: string[]) => void;
   /** What SEND is called. Defaults to "Send". For the approval dock, which borrows the
    *  composer to collect a request for changes, where "Send" would misdescribe the act. */
   sendLabel?: string;

@@ -174,7 +174,7 @@ export function SubagentsSurface(props: {
                 <SubagentDetail
                   agent={shown()}
                   roster={roster().map((row) => row.subagent)}
-                  parent={parentName(shown())}
+                  parentOf={parentName}
                   onScreen={vp().isOpen("agents")}
                   fontStep={vp().state().fontStep}
                   softWrap={vp().state().softWrap}

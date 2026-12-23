@@ -37,6 +37,7 @@ import type { ViewItem } from "../viewport/viewItems";
 import { BlockedFooter } from "./BlockedFooter";
 import { TURN_GAP } from "./BlockRow";
 import { CompactionTurn } from "./CompactionTurn";
+import { DetachedNotice } from "./DetachedNotice";
 import { EnvelopeRow } from "./EnvelopeRow";
 import { SubagentReport } from "./SubagentReport";
 import { MessageActions, TURN_REVEAL_CLASS } from "./MessageActions";
@@ -530,19 +531,7 @@ function AssistantTurn(props: {
           />
         </Show>
         <Show when={m().detached}>
-          <div class="flex items-center gap-2 text-alert">
-            <Icon name="warning" size={12} />
-            <Text variant="micro" tone="alert">
-              Connection lost. The reply may still be running.
-            </Text>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => props.onReattach?.()}
-            >
-              Reconnect
-            </Button>
-          </div>
+          <DetachedNotice onReconnect={() => props.onReattach?.()} />
         </Show>
       </Stack>
       {/* Out of flow so revealing moves nothing; it overlaps the next turn, hence the hover

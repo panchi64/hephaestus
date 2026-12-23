@@ -98,6 +98,8 @@ export interface ConversationActionDeps {
   /** The thread's browser, which an open marks as running. */
   browser: BrowserState;
   showBrowser: () => void;
+  /** The open thread's changed files differ now. */
+  onFilesPutBack: () => void;
   /** The thread deleted, which the operator may have left while it was. */
   onDeleted: (conversationId: string) => void;
   /** Goes to a thread: the fork just made. */
@@ -202,6 +204,7 @@ export function createConversationActions(
       }
       if (!(await askPutBack(id, changes))) return;
       const result = await putBackTurn(id, messageId);
+      deps.onFilesPutBack();
       threadToast(id).success(putBackSummary(result));
     } catch (err) {
       threadToast(id).error(couldnt("put this turn back", err));

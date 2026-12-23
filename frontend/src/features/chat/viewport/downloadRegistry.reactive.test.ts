@@ -13,7 +13,7 @@ test("a claim torn down by a re-running parent releases cleanly", async () => {
   let arm: DownloadSlot | undefined;
   const dispose = createRoot((dispose) => {
     const branch = createMemo(() => {
-      if (shown()) arm = createDownloadSlot();
+      if (shown()) arm = createDownloadSlot("view");
       return shown();
     });
     branch();
@@ -22,12 +22,12 @@ test("a claim torn down by a re-running parent releases cleanly", async () => {
   flush();
   arm?.({ name: "branch", getBlob: async () => new Blob(["branch"]) });
   flush();
-  expect(activeDownload()?.name).toBe("branch");
+  expect(activeDownload("view")?.name).toBe("branch");
 
   setShown(false);
   flush();
   await Promise.resolve();
   flush();
-  expect(activeDownload()).toBeNull();
+  expect(activeDownload("view")).toBeNull();
   dispose();
 });

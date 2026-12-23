@@ -197,7 +197,7 @@ function ChatRoom(): JSX.Element {
   // A correction typed into the composer rides the same act, so it isn't retyped or
   // overtaken by a restoring queued message. The stopped turn is kept intact and the
   // correction opens the next turn against it.
-  const stopRun = async (correction?: string) => {
+  const stopRun = async (correction?: string, attachmentIds: string[] = []) => {
     const which = route();
     if (which === "none") return;
     if (which === "agents") {
@@ -221,16 +221,18 @@ function ChatRoom(): JSX.Element {
     }
     const from = draftKey();
     const onThread = holdSeat();
+    // The composer clears its files, like the text, once this returns.
+    const files = attachmentIds.length ? attachments.snapshot() : [];
     await stream.cancel();
     if (!correction) return void toast.info("Stopped");
     // The composer cleared the correction on Stop, so one that can't go is put back.
     if (!onThread()) {
-      returnDraft(from, correction);
+      returnDraft(from, correction, files);
       return void toast.info("Stopped");
     }
     toast.info("Stopped. Sending your correction");
-    // No attachment ids: attaching is unavailable while a run streams.
-    if (!(await sendTurn(correction, []))) returnDraft(draftKey(), correction);
+    if (!(await sendTurn(correction, attachmentIds, files)))
+      returnDraft(draftKey(), correction, files);
   };
 
   onSettled(() => {
@@ -377,6 +379,7 @@ function ChatRoom(): JSX.Element {
     removeMessage: stream.removeMessage,
     browser,
     showBrowser: () => viewport.showSurface("browser"),
+    onFilesPutBack: refetchChanges,
     onDeleted: closeThread,
     openThread,
   });
@@ -449,13 +452,13 @@ function ChatRoom(): JSX.Element {
   const sendTurn = async (
     text: string,
     attachmentIds: string[],
+    // Read before the first await: the Composer clears its files once this returns.
+    files = attachmentIds.length ? attachments.snapshot() : [],
   ): Promise<boolean> => {
     const intent = commands.consume(text);
     const refs = fileRefs.refsIn(text);
     if (intent.kind === "acted") return true;
     const from = draftKey();
-    // Read before the first await: the Composer clears its files once this returns.
-    const files = attachmentIds.length ? attachments.snapshot() : [];
     const sent = await stream.send(text, attachmentIds, {
       command: intent.command,
       fileRefs: refs,
@@ -711,8 +714,8 @@ function ChatRoom(): JSX.Element {
                   streaming={stream.sending()}
                   stoppable={route() === "agents"}
                   queued={stream.sending() && stream.runQueue() !== null}
-                  onStop={(correction) => void stopRun(correction)}
-                  onSend={sendTurn}
+                  onStop={(correction, ids) => void stopRun(correction, ids)}
+                  onSend={(text, ids) => sendTurn(text, ids)}
                   menu={composerMenu}
                   recall={recall.api}
                   // The backend's context-window refusal, surfaced before the send.

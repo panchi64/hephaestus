@@ -58,8 +58,8 @@ export function ViewActionRow(props: {
       label: () => "Download",
       icon: "download",
       tip: () => "Download",
-      disabled: () => !activeDownload(),
-      onSelect: triggerDownload,
+      disabled: () => !activeDownload("view"),
+      onSelect: () => triggerDownload("view"),
     },
     {
       label: () => (props.keeper ? "Unmark keeper" : "Mark as keeper"),

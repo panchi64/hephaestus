@@ -216,22 +216,23 @@ export function ProjectChangesList(props: {
           Put all back
         </Button>
       </div>
-      <For each={props.projects}>
+      {/* Keyed by id: a re-read must not close the diffs that are open. */}
+      <For each={props.projects} keyed={(project) => project.projectId}>
         {(project) => (
           <>
             <div class="flex items-baseline gap-2 border-y border-line bg-raised px-3 py-1">
-              <Text variant="plate">{project.name}</Text>
+              <Text variant="plate">{project().name}</Text>
               <Text variant="micro" tone="dim" class="min-w-0 truncate">
-                {project.homePath}
+                {project().homePath}
               </Text>
             </div>
-            <For each={project.files}>
+            <For each={project().files} keyed={(file) => file.id}>
               {(file) => (
                 <ChangeRow
                   conversationId={props.conversationId}
-                  file={file}
+                  file={file()}
                   busy={busy()}
-                  onRevert={() => void revertOne(file)}
+                  onRevert={() => void revertOne(file())}
                   fontStep={props.fontStep}
                   softWrap={props.softWrap}
                 />

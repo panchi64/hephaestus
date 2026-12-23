@@ -86,7 +86,11 @@ export function registerChatRoomKeymap(deps: ChatRoomKeymapDeps): void {
         }
       },
     },
-    { combo: "d", when: inPanel, run: triggerDownload },
+    {
+      combo: "d",
+      when: inPanel,
+      run: () => triggerDownload(viewport.focusedSurface()),
+    },
     ...digitBindings(),
     {
       combo: "escape",

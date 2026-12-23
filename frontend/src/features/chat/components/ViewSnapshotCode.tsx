@@ -123,7 +123,7 @@ export function ViewSnapshotCode(props: {
   // The currently selected file downloads from the entry on stage (this
   // component's own snapshot — independent of whichever TO/FROM is active in
   // the compare selectors above).
-  const armDownload = createDownloadSlot();
+  const armDownload = createDownloadSlot("view");
   createEffect(
     () => ({ path: props.selectedPath, snapshotId: id() }),
     ({ path, snapshotId }) => {

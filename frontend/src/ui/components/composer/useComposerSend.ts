@@ -19,7 +19,9 @@ export interface ComposerSend {
   canSend: () => boolean;
   submit: () => void;
   cancelAwaiting: () => void;
-  /** STOP, carrying the draft when there is one. */
+  /** STOP would carry the draft: there is one, and its files are ready. */
+  carries: () => boolean;
+  /** STOP, carrying the draft when it can. */
   stop: () => void;
 }
 
@@ -143,17 +145,29 @@ export function createComposerSend(deps: {
       );
   }
 
+  const carries = (): boolean => Boolean(text().trim()) && gate() === "ready";
+
   const stop = (): void => {
     setAwaiting(false);
     // Nothing is generating, so the draft and its attachments stay in the field.
     if (!props.streaming) return props.onStop?.(undefined);
-    const correction = text().trim();
-    props.onStop?.(correction || undefined);
-    if (correction) {
+    if (carries()) {
+      props.onStop?.(text().trim(), readyIds());
       setText("");
       props.attachments?.clear();
-    } else field()?.focus();
+      return;
+    }
+    props.onStop?.(undefined);
+    field()?.focus();
   };
 
-  return { awaiting, uploadFailed, canSend, submit, cancelAwaiting, stop };
+  return {
+    awaiting,
+    uploadFailed,
+    canSend,
+    submit,
+    cancelAwaiting,
+    carries,
+    stop,
+  };
 }

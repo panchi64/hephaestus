@@ -82,7 +82,7 @@ function EntryFrame(props: {
     api.getBlob(snapshotFilePath(props.snapshotId, props.entry)),
   );
   const downloadable = createSettled(entryBlob);
-  const armDownload = createDownloadSlot();
+  const armDownload = createDownloadSlot("view");
   // The settled blob is the previous entry's while the next one loads or after it
   // fails, so the button stands down rather than offer it under the new name.
   createEffect(
