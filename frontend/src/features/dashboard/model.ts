@@ -9,9 +9,8 @@ export interface SystemStat {
   value: string;
 }
 
-/** A capability's backend-decided health. The backend owns the policy (what
- *  counts as nominal/degraded/down) and the remediation target; the frontend
- *  only renders it. Mirrors the overview `Capability`. */
+/** A capability's health. The backend owns the policy and the remediation target; the
+ *  frontend only renders it. */
 export interface CapabilityHealth {
   /** Stable id: a capability key such as `chat_model` or a notification channel's. */
   key: string;
@@ -25,8 +24,7 @@ export interface CapabilityHealth {
   remediationSection?: string;
 }
 
-/** The home overview aggregate — the single source of truth the launchpad reads
- *  for its facts band and capability health. */
+/** The `GET /overview` aggregate. */
 export interface Overview {
   version: string;
   endpointCount: number;

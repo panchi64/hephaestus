@@ -196,7 +196,7 @@ def _until(value: str, *start: int, zone: str = MADRID, all_day: bool = False) -
          _until("", 6, 1, all_day=True), "20260605"),
         (_until("20260605", 6, 1, all_day=True), _until("", 6, 1, 9), "20260605T070000Z"),
         (_until("20260605", 6, 1, all_day=True), _until("", 6, 3, all_day=True), "20260605"),
-        # A date ends a timed series at that day's first moment, so June 4 is the last.
+        # A date ends a timed series with that whole day.
         (_until("20260605", 6, 1, 9), _until("", 6, 1, 15), "20260605"),
         (_until("20260605", 6, 1, 23, 30), _until("", 6, 2, 0, 30), "20260606"),
         # A floating time is read on the series' clock.

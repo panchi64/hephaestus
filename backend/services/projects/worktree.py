@@ -490,7 +490,7 @@ class WorktreeManager:
         current = current.strip()
         if current != base_ref:
             raise WorktreeError(
-                f"Your working tree is on {current!r}, but this conversation's changes "
+                f"Your working tree is on {current!r}, but this thread's changes "
                 + f"were reviewed against {base_ref!r}. Check out {base_ref!r} first, or "
                 + "change the project's base ref — merging here would land a different "
                 + "result from the diff you just read."

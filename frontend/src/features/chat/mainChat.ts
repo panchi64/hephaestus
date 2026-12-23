@@ -35,7 +35,11 @@ import {
 import { markLocked, pinRequest } from "~/features/private/store";
 import { stagedProjectId } from "~/lib/stores/stagedProject";
 import { couldnt } from "./couldnt";
-import { fetchIsPrivate, isRefusedByLock } from "./data/conversations";
+import {
+  dropGoneDrafts,
+  fetchIsPrivate,
+  isRefusedByLock,
+} from "./data/conversations";
 import {
   refreshSessions,
   useChatSessions,
@@ -89,14 +93,11 @@ export interface MainChat {
   title: Accessor<string | undefined>;
   /** Whether the lock hides a thread, open or not. */
   isShut: (id: string) => boolean;
-  /** While the area is shut, ask whether another window has moved the open thread into it.
-   *  Only its filing is asked for, so an ordinary thread's transcript, scroll and live run
-   *  are left alone. A thread hidden only because nothing had filed it is asked about
-   *  instead, and is shown again if it turns out ordinary. */
+  /** While the area is shut, ask only for the filing of the open or suspected thread, since
+   *  another window may have moved it. Transcript, scroll and live run are left alone. */
   checkFiling: () => Promise<void>;
-  /** Take the backend's word that the lock hides a thread, for a stream it refused: another
-   *  window can have locked the area or moved the thread without this one hearing. Resolves
-   *  once the lock has been read again. */
+  /** For a stream the backend refused: another window can have locked the area or moved the
+   *  thread unheard. Resolves once the lock has been read again. */
   refusedByLock: (id: string) => Promise<void>;
   /** How the open thread, or the one staged, is filed. */
   filing: Accessor<Filing>;
@@ -225,9 +226,8 @@ export function mainChat(): MainChat {
         toast.error(couldnt("show the thread's project", err)),
       );
     };
-    /** The new thread has its backend id. It is the same thread, so what the operator
-     *  chose and typed for it moves across before the seat does; anything left behind
-     *  would read as another thread's. */
+    /** What was chosen and typed for a new thread moves to its backend id before the seat
+     *  does, or it would read as another thread's. */
     const adopt = (id: string): void => {
       permissionOwner = id;
       effortOwner = id;
@@ -429,6 +429,9 @@ export function mainChat(): MainChat {
       filings.file(list);
       const open = new Set(prev?.filter((s) => !s.private).map((s) => s.id));
       if (list.some((s) => s.private && open.has(s.id))) forgetStoredScroll();
+      const listed = new Set(list.map((s) => s.id));
+      if (!prev || prev.some((s) => !listed.has(s.id)))
+        void dropGoneDrafts(listed);
     });
     // A backgrounded tab throttles the SSE reader until it stalls, so replay from the last
     // folded event on return. No-op when nothing is in flight.

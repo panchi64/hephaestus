@@ -63,17 +63,15 @@ function overAt(evt: EventTimes): number {
   return days ? addDays(days.last, 1).getTime() : NaN;
 }
 
-const byStart = (a: CalendarEvent, b: CalendarEvent): number =>
+const byStart = (a: EventTimes, b: EventTimes): number =>
   beginsAt(a) - beginsAt(b) || Number(b.allDay) - Number(a.allDay);
 
 /** The events on each of `days`, keyed by `getTime()` and in order of start. */
-export function eventsByDay(
-  events: CalendarEvent[],
+export function eventsByDay<E extends EventTimes>(
+  events: E[],
   days: Date[],
-): Map<number, CalendarEvent[]> {
-  const placed = new Map<number, CalendarEvent[]>(
-    days.map((day) => [day.getTime(), []]),
-  );
+): Map<number, E[]> {
+  const placed = new Map<number, E[]>(days.map((day) => [day.getTime(), []]));
   for (const evt of [...events].sort(byStart)) {
     const span = eventDays(evt);
     if (!span) continue;
@@ -85,10 +83,10 @@ export function eventsByDay(
 }
 
 /** The events with at least one day in the month. */
-export function eventsInMonth(
-  events: CalendarEvent[],
+export function eventsInMonth<E extends EventTimes>(
+  events: E[],
   month: Date,
-): CalendarEvent[] {
+): E[] {
   const next = addMonths(month, 1);
   return events.filter((evt) => {
     const span = eventDays(evt);
@@ -97,11 +95,11 @@ export function eventsInMonth(
 }
 
 /** The next events, one still under way included. */
-export function upcomingEvents(
-  events: CalendarEvent[],
+export function upcomingEvents<E extends EventTimes>(
+  events: E[],
   now: number,
   limit: number,
-): CalendarEvent[] {
+): E[] {
   return events
     .filter((evt) => overAt(evt) > now || beginsAt(evt) >= now)
     .sort(byStart)

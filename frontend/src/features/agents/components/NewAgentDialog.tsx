@@ -9,7 +9,9 @@ import {
   Text,
   discardThen,
   errorText,
+  toast,
 } from "~/ui";
+import { createFormSave } from "~/lib/createFormSave";
 import { IdentityFields } from "~/features/library";
 import { failureText } from "~/features/library/model";
 import { agentErrorField, createAgent, useAgentClassesSettled } from "../data";
@@ -34,7 +36,7 @@ export function NewAgentDialog(props: {
   const [model, setModel] = createSignal<ModelChoice>(NO_MODEL);
   const [errors, setErrors] = createSignal<Errors>({});
   const [formError, setFormError] = createSignal("");
-  const [busy, setBusy] = createSignal(false);
+  const saves = createFormSave(() => props.open);
   const classes = useAgentClassesSettled();
   const classOptions = () =>
     (classes.value()?.classes ?? [])
@@ -64,7 +66,7 @@ export function NewAgentDialog(props: {
     name().trim() !== "" &&
     description().trim() !== "" &&
     classOptions().length > 0 &&
-    !busy();
+    !saves.saving();
   const dirty = () =>
     name() !== "" ||
     description() !== "" ||
@@ -79,31 +81,36 @@ export function NewAgentDialog(props: {
 
   async function submit(): Promise<void> {
     if (!canSubmit()) return;
-    setBusy(true);
     setErrors({});
     setFormError("");
+    const label = name().trim();
+    const sent = saves.start();
+    if (!sent) return;
     try {
       const agent = await createAgent({
-        name: name().trim(),
+        name: label,
         description: description().trim(),
         agent_class: shownClass(),
         endpoint_id: model().endpointId,
         model: model().model,
       });
-      props.onCreated(agent.id);
+      if (sent.here()) props.onCreated(agent.id);
+      else toast.success(`Created "${label}" as a draft`);
     } catch (err) {
+      const reason = failureText("Couldn't create the agent", err);
       const field = agentErrorField(err);
-      if (
+      if (!sent.here()) toast.error(reason);
+      else if (
         field === "name" ||
         field === "description" ||
         field === "agent_class"
       ) {
         setErrors({ [field]: errorText(err) });
       } else {
-        setFormError(failureText("Couldn't create the agent", err));
+        setFormError(reason);
       }
     } finally {
-      setBusy(false);
+      sent.done();
     }
   }
 
@@ -135,7 +142,7 @@ export function NewAgentDialog(props: {
           A new agent starts as a draft. Publish it once its instructions and
           limits read right.
         </Text>
-        <SavingFields saving={busy()}>
+        <SavingFields saving={saves.saving()}>
           <IdentityFields
             name={name()}
             description={description()}

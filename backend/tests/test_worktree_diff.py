@@ -19,7 +19,7 @@ import pytest
 
 from routes.deps import app_state
 from services.projects.diffstat import file_changes
-from services.projects.repo import branch_for
+from services.projects.repo import branch_for, run_git_ok
 from services.projects.worktree import WorktreeManager
 
 from ._helpers import client_app, patch_model_resolution
@@ -226,6 +226,8 @@ class TestTheRouteCarriesIt:
 
             body = json_body(await client.get(f"/worktrees/{conversation_id}"))
 
+            assert project["baseRef"] == "HEAD"
+            assert body["baseRef"] == (await run_git_ok(root, "branch", "--show-current")).strip()
             assert body["ahead"] == 1
             assert body["behind"] == 0
             assert body["lastCommitAt"]

@@ -48,6 +48,7 @@ export function SkillsDirectoryScreen(props: {
         action: {
           label: "Open",
           onClick: () => props.onOpen(skill.id),
+          outlivesLock: true,
         },
       });
       // Everything the backend flagged about the bundle, verbatim — the operator

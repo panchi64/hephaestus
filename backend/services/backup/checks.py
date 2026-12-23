@@ -9,7 +9,7 @@ own, and names that become folders.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import PurePosixPath
 
 from pydantic import TypeAdapter
@@ -17,7 +17,9 @@ from pydantic_ai_harness.planning import PlanItem
 
 from core.serde import as_utc, parse_json
 from services.agents.files import normalize_agent_name
-from services.calendar.recurrence import expand, parse_zone
+from services.calendar.limits import calendar_instant
+from services.calendar.recurrence import parse_zone
+from services.calendar.rules import parse_rule
 from services.conversations.projection import MESSAGE
 from services.projects.slugs import slug_for
 from services.shapes import as_dict, as_list
@@ -39,7 +41,7 @@ def check_row(entity: str, row: _Row) -> None:
         if not isinstance(text, str):
             raise TypeError(f"{entity}.{column} is text")
         _ = read(text)
-    if entity == "CalendarEvent":
+    if entity in ("CalendarEvent", "CalendarOverride"):
         _check_event(row)
 
 
@@ -102,27 +104,21 @@ _TEXTS: Mapping[str, Mapping[str, Callable[[str], object]]] = {
 
 
 def _check_event(row: _Row) -> None:
-    """Read an event as the calendar does, over a window that walks none of its series."""
+    """Hold an event, or one changed date of it, to what the calendar takes from anywhere else."""
     start, end = row["starts_at"], row["ends_at"]
+    original = row.get("original_start", start)
     zone, rule = row.get("timezone", "UTC"), row.get("rrule")
     exdates = _NAMES.validate_python(row.get("exdates", []))
     if not isinstance(start, datetime) or not isinstance(end, datetime):
         raise TypeError("an event has a start and an end")
+    if not isinstance(original, datetime):
+        raise TypeError("a changed date names the one it stands in for")
     if not isinstance(zone, str) or not (rule is None or isinstance(rule, str)):
         raise TypeError("an event's zone and rule are text")
     all_day = bool(row.get("all_day"))
-    try:
-        for moment in (start, end, *map(datetime.fromisoformat, exdates)):
-            _ = as_utc(moment).astimezone(parse_zone(zone))
-        _ = expand(
-            starts_at=start,
-            ends_at=end,
-            timezone=zone,
-            all_day=all_day,
-            rrule=rule,
-            exdates=exdates,
-            window_start=start,
-            window_end=start,
-        )
-    except OverflowError as exc:
-        raise ValueError("an event is outside the calendar") from exc
+    own_clock = parse_zone(zone)
+    for moment in (start, end, original, *map(datetime.fromisoformat, exdates)):
+        _ = calendar_instant(moment)
+    if rule is not None:
+        begins = as_utc(start).astimezone(UTC if all_day else own_clock)
+        parse_rule(rule, begins, all_day=all_day).require_dates()

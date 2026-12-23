@@ -20,7 +20,6 @@ import {
 import type {
   AssistantBlock,
   ChatMessage,
-  Citation,
   ContentPart,
   ToolImage,
   ToolInvocation,
@@ -33,7 +32,7 @@ import type {
   ToolCallDTO,
   ToolImageDTO,
 } from "./wire";
-import { citationsFromToolResult } from "./citations";
+import { toCitation } from "./citations";
 import { commandBoundary, toHostCommand } from "./hostCommands";
 import { toVersionChipBlock } from "./viewSnapshots";
 
@@ -199,7 +198,6 @@ export function toMessage(dto: MessageDTO): ChatMessage {
   };
   if (dto.role !== "assistant") return base;
   const blocks: AssistantBlock[] = [];
-  const citations: Citation[] = [];
   const toolBlockId = (callId: string) => `${dto.id}-${callId}`;
   // Each version chip keyed by the `show` that minted it, so it can follow that call as
   // it did live. Placing a chip removes it, which is what lets the sweep at the end
@@ -261,9 +259,6 @@ export function toMessage(dto: MessageDTO): ChatMessage {
           })),
         },
       });
-    for (const c of citationsFromToolResult(t.name, t.result))
-      if (!citations.some((existing) => existing.url === c.url))
-        citations.push(c);
     placeVersions(t.id);
     for (const child of childrenOf.get(t.id) ?? []) placeCall(child);
   };
@@ -292,7 +287,9 @@ export function toMessage(dto: MessageDTO): ChatMessage {
     ...base,
     content: "",
     blocks,
-    citations: citations.length ? citations : undefined,
+    citations: dto.citations?.length
+      ? dto.citations.map(toCitation)
+      : undefined,
     model: dto.model ?? undefined,
   };
 }

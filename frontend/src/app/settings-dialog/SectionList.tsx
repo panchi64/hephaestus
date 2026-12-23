@@ -17,7 +17,7 @@ import {
 } from "./sections";
 import { searchSettingsSections } from "./sections-search";
 
-/** The collapsed groups, kept while the app is open and not persisted: a view state. */
+/** The collapsed groups: view state, not persisted. */
 const [collapsed, setCollapsed] = createSignal<ReadonlySet<string>>(new Set());
 
 const NAV_COLLAPSED_KEY = "heph.settings.navCollapsed";
@@ -91,10 +91,24 @@ export function SectionList(props: {
     },
     { equals: (a, b) => a.id === b.id && a.group === b.group },
   );
+  let nav: HTMLElement | undefined;
   createEffect(
     () => arrival().group,
     (group) => {
       if (group) unfoldGroup(group);
+    },
+  );
+  createEffect(
+    // A plugin's sections join once its switch has been read, and push the rest down.
+    () => [arrival(), iconsOnly(), settingsGroups()],
+    () => {
+      // A frame later the row is drawn, its group open again if it was collapsed.
+      const frame = requestAnimationFrame(() =>
+        nav?.querySelector("[aria-current]")?.scrollIntoView({
+          block: "nearest",
+        }),
+      );
+      return () => cancelAnimationFrame(frame);
     },
   );
 
@@ -123,6 +137,9 @@ export function SectionList(props: {
 
   return (
     <nav
+      ref={(el) => {
+        nav = el;
+      }}
       class={cx(
         "scrollbar-thin flex flex-col gap-2 overflow-y-auto p-2",
         props.fill

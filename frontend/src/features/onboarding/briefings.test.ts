@@ -196,10 +196,10 @@ describe("endpointBriefing", () => {
     expectClean(text);
   });
 
-  test("nothing available asks to be pointed at a server or provider", () => {
+  test("nothing available asks to be pointed at a server or hosted service", () => {
     const text = endpointBriefing(states[5]!);
     expect(text).toContain("Nothing is running on this machine");
-    expect(text).toContain("provider");
+    expect(text).toContain("hosted service");
     expectClean(text);
   });
 

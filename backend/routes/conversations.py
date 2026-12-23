@@ -31,7 +31,7 @@ from core.exceptions import DegradedCapabilityError, NotFoundError, gone
 from routes import deps
 from routes.chat import thread_models, turn_scope
 from routes.deps import OPERATOR_ID
-from runs import ContextWindow, ConversationBusyError, Run, RunMetrics
+from runs import CitationAdded, ContextWindow, ConversationBusyError, Run, RunMetrics
 from services.context_meter import read_context_meter
 from services.conversation_view import MessageView, SegmentKind
 from services.conversations import (
@@ -220,6 +220,8 @@ class MessageOut(BaseModel):
     # Assistant turns only: the order the model emitted reasoning, calls and answer, which
     # `tools`/`content` flatten into lanes. Empty elsewhere.
     segments: list[SegmentOut] = Field(default_factory=list)
+    # Assistant turns only: its sources, in the shape of the live event, already folded.
+    citations: list[CitationAdded] = Field(default_factory=list)
 
 
 class ActiveRun(BaseModel):
@@ -457,6 +459,7 @@ def message_out(view: MessageView, by_id: dict[str, SnapshotView]) -> MessageOut
         segments=[
             SegmentOut(kind=s.kind, text=s.text, tool_call_id=s.tool_call_id) for s in view.segments
         ],
+        citations=[CitationAdded.of(c) for c in view.citations],
     )
 
 

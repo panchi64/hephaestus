@@ -99,9 +99,8 @@ import { UnreadCell } from "../components/UnreadCell";
 import { createRoomReads, unreadLine } from "../roomReads";
 import { couldnt } from "../couldnt";
 
-/** One reading measure shared by the transcript's content and the composer dock so the
- *  input matches the column above it. Only contents are centred; the scroll container
- *  stays full width so the scrollbar sits at the pane's edge. */
+/** Shared by the transcript and composer dock. Only contents are centred, so the scrollbar
+ *  stays at the pane's edge. */
 const MEASURE = "mx-auto w-full max-w-4xl";
 
 /** The thread the URL names, or why it can't be shown. */
@@ -136,8 +135,7 @@ function ChatRoom(): JSX.Element {
     setAgentChoice,
   } = mainChat();
 
-  /** The project a staged thread would be scoped to; undefined once saved. Shared by the
-   *  header subtitle and the composer picker. */
+  /** The project a staged thread would be scoped to; undefined once saved. */
   const stagedProject = createMemo(() => {
     if (currentId() !== null) return undefined;
     const id = stagedProjectId();
@@ -175,7 +173,6 @@ function ChatRoom(): JSX.Element {
     return project ? directoryLabel(project) : undefined;
   };
 
-  /** Whether the open thread, or the one staged, is filed in the Private area. */
   const isPrivate = (): boolean => filing() === "private";
 
   /** A new thread on request; it keeps the current one's project and privacy. From an
@@ -595,9 +592,8 @@ function ChatRoom(): JSX.Element {
       />
       <div ref={viewport.rowRef} class="flex h-full min-h-0">
         <section class="flex min-h-full min-w-0 flex-1 flex-col">
-          {/* The title block overlays the transcript, which fades out under it through
-            its own mask. Nothing here paints a ground, so the ambient field runs
-            unbroken behind the title, the transcript and the composer. */}
+          {/* The transcript fades under the title block through its own mask. Nothing here
+            paints a ground, so the ambient field stays unbroken. */}
           <div class="relative flex min-h-0 flex-1 flex-col">
             <TranscriptView
               stream={stream}
@@ -672,12 +668,8 @@ function ChatRoom(): JSX.Element {
             </div>
           </div>
 
-          {/* The composer docks below the transcript's scroller, never over it, so the
-            dock carries no ground: the transcript dissolves into it through its own
-            mask. No top padding: the transcript keeps one fade band as its bottom
-            inset. `pb-4` is the whole bottom margin (the shell gives this route a flush
-            bottom edge, `isFlushRoute`): it clears the composer's registration ticks,
-            6px outside its frame, with air to spare. */}
+          {/* No top padding: the transcript's fade band is its bottom inset. `pb-4` is the whole
+            bottom margin (`isFlushRoute`) and clears the ticks 6px outside the composer. */}
           <div class="sticky bottom-0 px-4 max-sm:px-0">
             <div class={cx("relative pb-4", MEASURE)}>
               {status.taskRows()}
@@ -771,15 +763,7 @@ function ChatRoom(): JSX.Element {
                       : null
                   }
                   controls={
-                    // Clipped as one, so the narrowest strip shortens them rather than
-                    // drawing them under the next cell. The floor grows with the strip, so
-                    // on a wide one the cells after them shorten first.
-                    <div
-                      class="flex items-stretch overflow-hidden"
-                      style={{
-                        "min-width": "clamp(36px, 22cqw - 40px, 160px)",
-                      }}
-                    >
+                    <>
                       <Show
                         when={reads.model() === undefined}
                         fallback={
@@ -790,7 +774,7 @@ function ChatRoom(): JSX.Element {
                           />
                         }
                       >
-                        <ModelPicker class="min-w-18 shrink-[999]" />
+                        <ModelPicker />
                       </Show>
                       <PermissionControl
                         level={permission()}
@@ -799,7 +783,7 @@ function ChatRoom(): JSX.Element {
                         // strictest as a placeholder; the control reports that.
                         pending={permissionPending()}
                       />
-                    </div>
+                    </>
                   }
                   overflow={() => (
                     <>
@@ -847,10 +831,8 @@ function ChatRoom(): JSX.Element {
                   trailing={status.items()}
                 />
               </Show>
-              {/* While parked, the composer's status bar is replaced by a boxed one so the
-                trailing cells stay visible. `Disconnected`, normally in the composer
-                header, takes its leading cell: one place at a time. Named like the
-                composer so its cells shorten at the same widths. */}
+              {/* Stands in for the composer's status bar while parked. The container is named
+                like the composer's so its cells shorten at the same widths. */}
               <div class="@container/composer">
                 <Show when={stream.park()}>
                   <StatusBar

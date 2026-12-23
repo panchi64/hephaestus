@@ -13,14 +13,12 @@ import pytest
 from services.calendar.cancellations import Series, carry_cancellations, counterparts
 from services.calendar.ics import parse_ics
 from services.calendar.ics_document import Document, SeriesMismatch
-from services.calendar.ics_edit import (
-    has_guests,
-    only_a_server_holds,
-    organized_by,
-    with_edits,
-)
-from services.calendar.recurrence import cancelled_instants, canonical_rrule, following_start
-from services.calendar.service import EventView
+from services.calendar.ics_edit import with_edits
+from services.calendar.ics_guests import has_guests, only_a_server_holds, organized_by
+from services.calendar.overrides import ChangedDatesLost, carry_overrides, plain
+from services.calendar.recurrence import cancelled_instants
+from services.calendar.rules import canonical_rrule, following_start
+from services.calendar.views import EventView, Override
 
 UID = "s@remote"
 MADRID = ZoneInfo("Europe/Madrid")
@@ -53,6 +51,7 @@ def _stored(document: str) -> EventView:
         all_day=entry.all_day,
         rrule=canonical_rrule(entry.rrule) if entry.rrule else None,
         exdates=entry.exdates,
+        overrides=entry.overrides,
         created_at=datetime(2026, 1, 1, tzinfo=UTC),
         updated_at=datetime(2026, 1, 1, tzinfo=UTC),
     )
@@ -197,11 +196,20 @@ def test_an_override_follows_what_it_shares_with_its_series():
 def test_an_override_whose_occurrence_is_gone_goes_too():
     override = _override(3, "SUMMARY:B", "DTSTART;TZID=Europe/Madrid:20260603T150000")
     document = _document("SUMMARY:A", *DAILY, more=override)
-    later = replace(_stored(document), starts_at=_madrid(10), ends_at=_madrid(10, 9, 15))
-    assert "RECURRENCE-ID" not in _edited(document, later)
+    before = _stored(document)
+    later = replace(before, starts_at=_madrid(10), ends_at=_madrid(10, 9, 15))
+    single = replace(before, rrule=None)
+    for after in (later, single):
+        with pytest.raises(ChangedDatesLost, match="no place for .*Jun 3, 2026") as refused:
+            _ = with_edits(document, UID, before, after, drop_dates=[_madrid(4)])
+        assert [date.original_start for date in refused.value.dates] == [_madrid(3)]
+        changed = with_edits(document, UID, before, after, drop_dates=[_madrid(3)])
+        assert changed is not None and "RECURRENCE-ID" not in changed
+        assert ("RRULE" in changed) is (after is later)
 
-    single = _edited(document, replace(_stored(document), rrule=None))
-    assert "RECURRENCE-ID" not in single and "RRULE" not in single
+    # One that is cancelled doesn't show, so it stands in no edit's way.
+    cancelled = document.replace("SUMMARY:B", "SUMMARY:B\r\nSTATUS:CANCELLED")
+    assert "RECURRENCE-ID" not in _edited(cancelled, later)
 
 
 @pytest.mark.parametrize(
@@ -405,7 +413,8 @@ def test_an_edit_changes_what_it_means_to_and_nothing_else(seed: int):
             before.timezone,
             before.rrule,
         )
-        changed = with_edits(document, UID, before, after)
+        may_go = [each.original_start for each in before.overrides]
+        changed = with_edits(document, UID, before, after, drop_dates=may_go)
         if changed is None:
             assert (after.title, after.description, after.location) == (
                 before.title,
@@ -417,8 +426,14 @@ def test_an_edit_changes_what_it_means_to_and_nothing_else(seed: int):
 
         # The document says what the edit asked for, and a second try has nothing to add.
         now = _stored(changed)
-        assert replace(now, exdates=[]) == replace(after, exdates=[])
-        assert with_edits(changed, UID, before, after) is None
+        assert replace(now, exdates=[], overrides=()) == replace(after, exdates=[], overrides=())
+        assert with_edits(changed, UID, before, after, drop_dates=may_go) is None
+
+        # Carried here by the store, the changed dates are the ones the document now has.
+        carried = carry_overrides(before, after, drop=may_go)
+        assert [_as_written(each) for each in carried] == [
+            _as_written(each) for each in now.overrides
+        ]
 
         old, new = _series(before), _series(after)
         expected = carry_cancellations(before.exdates, old, new) if old and new else []
@@ -435,6 +450,16 @@ def test_an_edit_changes_what_it_means_to_and_nothing_else(seed: int):
             changed, may_change, set()
         )
     assert applied > 20
+
+
+def _as_written(override: Override) -> Override:
+    """A document's texts lose the space around them."""
+    return replace(
+        override,
+        title=plain(override.title),
+        description=plain(override.description),
+        location=plain(override.location),
+    )
 
 
 def _series(event: EventView) -> Series | None:

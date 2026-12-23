@@ -91,7 +91,7 @@ export function PrivateChatsSection(): JSX.Element {
                   save={saveRelock}
                 >
                   Minutes with no private thread opened or read before the area
-                  locks itself. It also locks when you lock the app or sign out.
+                  locks itself. It also locks when you lock the app.
                 </NumberSetting>
               </Stack>
             </Panel>

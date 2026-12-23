@@ -49,9 +49,83 @@
       "seq": 8
     },
     {
+      "type": "tool.started",
+      "tool_call_id": "c3",
+      "name": "web_search",
+      "args": {
+        "query": "q"
+      },
+      "seq": 9
+    },
+    {
+      "type": "tool.completed",
+      "tool_call_id": "c3",
+      "name": "web_search",
+      "result": "<result>",
+      "seq": 10
+    },
+    {
+      "type": "citation.added",
+      "key": "https://a.test/doc",
+      "url": "https://a.test/doc",
+      "title": "A Doc",
+      "kind": "web",
+      "engagement": "listed",
+      "snippet": "a sentence",
+      "published": "May",
+      "retrieved_at": "<retrieved_at>",
+      "source_id": null,
+      "ref": null,
+      "seq": 11
+    },
+    {
+      "type": "citation.added",
+      "key": "https://b.test",
+      "url": "https://b.test",
+      "title": "B",
+      "kind": "web",
+      "engagement": "listed",
+      "snippet": "b",
+      "published": null,
+      "retrieved_at": "<retrieved_at>",
+      "source_id": null,
+      "ref": null,
+      "seq": 12
+    },
+    {
+      "type": "tool.started",
+      "tool_call_id": "c4",
+      "name": "web_fetch",
+      "args": {
+        "url": "https://a.test/doc"
+      },
+      "seq": 13
+    },
+    {
+      "type": "tool.completed",
+      "tool_call_id": "c4",
+      "name": "web_fetch",
+      "result": "<result>",
+      "seq": 14
+    },
+    {
+      "type": "citation.added",
+      "key": "https://a.test/doc",
+      "url": "https://a.test/doc",
+      "title": "A Doc",
+      "kind": "web",
+      "engagement": "read",
+      "snippet": null,
+      "published": null,
+      "retrieved_at": "<retrieved_at>",
+      "source_id": null,
+      "ref": null,
+      "seq": 15
+    },
+    {
       "type": "answer.delta",
       "text": "Done.",
-      "seq": 9
+      "seq": 16
     }
   ],
   "message": {
@@ -80,6 +154,44 @@
         "id": "c2",
         "name": "files_list_files",
         "args": {},
+        "status": "ok",
+        "result": "<result>",
+        "result_parts": null,
+        "error": null,
+        "images": [],
+        "answers": [],
+        "parent_tool_call_id": null,
+        "platform": false,
+        "denied": false,
+        "revised": false,
+        "diff": null,
+        "agent": null
+      },
+      {
+        "id": "c3",
+        "name": "web_search",
+        "args": {
+          "query": "q"
+        },
+        "status": "ok",
+        "result": "<result>",
+        "result_parts": null,
+        "error": null,
+        "images": [],
+        "answers": [],
+        "parent_tool_call_id": null,
+        "platform": false,
+        "denied": false,
+        "revised": false,
+        "diff": null,
+        "agent": null
+      },
+      {
+        "id": "c4",
+        "name": "web_fetch",
+        "args": {
+          "url": "https://a.test/doc"
+        },
         "status": "ok",
         "result": "<result>",
         "result_parts": null,
@@ -122,9 +234,47 @@
         "tool_call_id": "c2"
       },
       {
+        "kind": "tool",
+        "text": "",
+        "tool_call_id": "c3"
+      },
+      {
+        "kind": "tool",
+        "text": "",
+        "tool_call_id": "c4"
+      },
+      {
         "kind": "text",
         "text": "Done.",
         "tool_call_id": null
+      }
+    ],
+    "citations": [
+      {
+        "type": "citation.added",
+        "url": "https://a.test/doc",
+        "title": "A Doc",
+        "key": "https://a.test/doc",
+        "kind": "web",
+        "engagement": "read",
+        "snippet": "a sentence",
+        "published": "May",
+        "retrieved_at": "<retrieved_at>",
+        "source_id": null,
+        "ref": null
+      },
+      {
+        "type": "citation.added",
+        "url": "https://b.test",
+        "title": "B",
+        "key": "https://b.test",
+        "kind": "web",
+        "engagement": "listed",
+        "snippet": "b",
+        "published": null,
+        "retrieved_at": "<retrieved_at>",
+        "source_id": null,
+        "ref": null
       }
     ]
   }

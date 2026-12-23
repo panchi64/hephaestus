@@ -76,7 +76,11 @@ export function DiscordSection(props: PluginSettingsProps): JSX.Element {
     }));
     if (!removed) return;
     toast.info(`Removed ${id}.`, {
-      action: { label: "Undo", onClick: () => void addId(list, id) },
+      action: {
+        label: "Undo",
+        onClick: () => void addId(list, id),
+        outlivesLock: true,
+      },
     });
   };
 

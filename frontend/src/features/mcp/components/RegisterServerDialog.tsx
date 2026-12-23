@@ -13,6 +13,7 @@ import {
   Text,
   toast,
 } from "~/ui";
+import { createFormSave } from "~/lib/createFormSave";
 import { registerMcpServer } from "../data";
 import type { McpTransport } from "../model";
 
@@ -25,7 +26,7 @@ export function RegisterServerDialog(props: {
   const [transport, setTransport] = createSignal<McpTransport>("stdio");
   const [url, setUrl] = createSignal("");
   const [command, setCommand] = createSignal("");
-  const [registering, setRegistering] = createSignal(false);
+  const saves = createFormSave();
 
   /** The command line is typed as one string; the backend stores command and args. */
   const commandParts = (): { command: string; args: string[] } => {
@@ -37,20 +38,21 @@ export function RegisterServerDialog(props: {
   const canRegister = () =>
     name().trim() !== "" &&
     (transport() === "stdio" ? command().trim() : url().trim()) !== "" &&
-    !registering();
+    !saves.saving();
 
   const submit = async () => {
     if (!canRegister()) return;
     const label = name().trim();
     const stdio = transport() === "stdio";
-    setRegistering(true);
+    const sent = saves.start();
+    if (!sent) return;
     try {
       const created = await registerMcpServer({
         name: label,
         transport: transport(),
         ...(stdio ? commandParts() : { url: url().trim() }),
       });
-      props.onClose();
+      if (sent.here()) props.onClose();
       if (created.status === "connected") {
         toast.success(
           `"${label}" registered — ${created.tools.length} tools discovered.`,
@@ -63,7 +65,7 @@ export function RegisterServerDialog(props: {
     } catch (err) {
       toast.error(`Couldn't register "${label}": ${errorText(err)}`);
     } finally {
-      setRegistering(false);
+      sent.done();
     }
   };
 
@@ -87,13 +89,13 @@ export function RegisterServerDialog(props: {
             onClick={() => void submit()}
             disabled={!canRegister()}
           >
-            {registering() ? "Connecting…" : "Register"}
+            {saves.saving() ? "Connecting…" : "Register"}
           </Button>
         </Row>
       }
     >
       <Stack gap={4}>
-        <SavingFields saving={registering()}>
+        <SavingFields saving={saves.saving()}>
           <Input
             label="Server name"
             value={name()}

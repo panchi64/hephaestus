@@ -18,10 +18,7 @@ export interface TooltipProps extends TipProps {
   children: JSX.Element;
 }
 
-/* A tooltip explains something to the operator, so it is the interface voice
-   (§2): sans, sentence case, on a raised surface with the shadow's own hairline
-   rather than a border of its own. A sentence wraps at `max-w`, and `break-words`
-   catches an unbroken token (a path, a model id) wider than that. */
+/* Interface voice (§2). `break-words` catches an unbroken path or model id. */
 const tipChrome =
   "pointer-events-none max-w-64 bg-raised px-2 py-1 text-label font-sans whitespace-normal break-words text-bright shadow-1";
 

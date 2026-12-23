@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
+from dataclasses import replace
 from typing import Protocol
 
 from core.exceptions import SSRFError
@@ -15,14 +16,17 @@ from services.calendar.dav import (
     DavError,
     DavFailed,
     DavGone,
+    DavNotSent,
     DavRefused,
     DavUnanswered,
     OutcomeUnknown,
     RemoteListing,
 )
-from services.calendar.ics import parse_event, read_components
+from services.calendar.ics import read_ics
 from services.calendar.ics_document import Document, SeriesMismatch
-from services.calendar.service import CalendarService, EventView
+from services.calendar.ics_guests import holds_more_dates
+from services.calendar.service import CalendarService
+from services.calendar.views import EventView, ServerCopy
 
 
 class RemoteCalendar(Protocol):
@@ -55,6 +59,23 @@ def failure_reason(exc: Exception) -> str:
     return "something unexpected went wrong, and the backend log has the details"
 
 
+class MoreDatesThere(DavRefused):
+    """The copy has more dates than the stored event, which a change to it would reach unseen."""
+
+    def __init__(self, document: str, copy: ServerCopy) -> None:
+        super().__init__(
+            "the server has more dates of this event than can be shown here, so nothing was "
+            + "changed; do it where the calendar is kept"
+        )
+        self.document: str = document
+        self.copy: ServerCopy = copy
+
+
+def _require_shown(event: EventView, document: str, href: str, etag: str | None) -> None:
+    if holds_more_dates(document, event):
+        raise MoreDatesThere(document, ServerCopy(href, etag))
+
+
 class Remotes:
     """The servers of the operator's calendars, each opened with its stored credentials."""
 
@@ -81,15 +102,18 @@ class Remotes:
     async def current(
         remote: RemoteCalendar, event: EventView, href: str
     ) -> tuple[str, str | None]:
-        """The copy and its etag. Raises `DavRefused` when it isn't the one last synced."""
+        """The copy and its etag. Raises `DavRefused` when it isn't the one last synced, and
+        `MoreDatesThere` when it has dates that aren't stored."""
         document, etag = await remote.fetch(href)
         if _differs(event.remote_etag, etag):
             raise DavRefused(CHANGED)
+        etag = etag or event.remote_etag
         try:
             _ = Document(document)
+            _require_shown(event, document, href, etag)
         except SeriesMismatch as exc:
             raise DavRefused(str(exc)) from exc
-        return document, etag or event.remote_etag
+        return document, etag
 
     @staticmethod
     async def rewrite(
@@ -110,20 +134,29 @@ class Remotes:
         copy may hold something the stored event lacks, so that the next sync reads it.
 
         Raises `DavRefused` when the server declines, its copy isn't the one last synced, or
-        ``change`` can't be made; `OutcomeUnknown` when the change may have been made; and
-        another `DavError` when it wasn't.
+        ``change`` can't be made; `MoreDatesThere` when the copy has dates that aren't stored;
+        `OutcomeUnknown` when the change may have been made; and another `DavError` when it wasn't.
         """
         document, etag = await remote.fetch(href)
         known = event.remote_etag
         stale = _differs(known, etag)
         try:
+            # Without a known etag, the copy may differ because the change was made already.
+            if known is not None and not stale:
+                _require_shown(event, document, href, etag or known)
             changed = change(document)
         except SeriesMismatch as exc:
             raise DavRefused(CHANGED if stale else str(exc)) from exc
+        except ValueError as exc:
+            if stale:
+                raise DavRefused(CHANGED) from exc
+            raise
         if changed is None:
             return document, None if stale else known
         if stale:
             raise DavRefused(CHANGED)
+        if known is None:
+            _require_shown(event, document, href, etag)
         if check is not None:
             await check(document)
         held = changed
@@ -161,7 +194,8 @@ class Remotes:
 def surely_not_made(exc: DavError) -> bool:
     """Whether a write's failure alone says that the server didn't make it. After any other,
     only what the server holds tells."""
-    return isinstance(exc, DavRefused) and not isinstance(exc, DavConflict)
+    refused = isinstance(exc, DavRefused) and not isinstance(exc, DavConflict)
+    return refused or isinstance(exc, DavNotSent)
 
 
 def may_be_late(exc: DavError) -> bool:
@@ -219,13 +253,15 @@ def _says(document: str, change: Callable[[str], str | None]) -> bool:
 def same_events(one: str, other: str) -> bool:
     """Whether two documents hold the same events, overrides included, in what is modelled."""
     try:
-        one_events, other_events = (
-            [parse_event(component) for component in read_components(document)]
-            for document in (one, other)
-        )
-    except ValueError, TypeError, AttributeError:
+        read = [read_ics(document) for document in (one, other)]
+    except ValueError:
         return False
-    return one_events == other_events
+    if any(each.unread for each in read):
+        return False
+    ours, theirs = (
+        [replace(event, exdates=sorted(event.exdates)) for event in each.events] for each in read
+    )
+    return ours == theirs
 
 
 def _differs(known: str | None, etag: str | None) -> bool:

@@ -11,18 +11,38 @@ export type Ban = {
   | { rule: string }
 );
 
+const CLOSE =
+  "CallExpression[callee.object.name='props'][callee.property.name='onClose']";
+const UNLESS_HERE = ":not(:has(CallExpression[callee.property.name='here']))";
+const AFTER_AWAIT = "BlockStatement > :has(AwaitExpression) ~";
+
 export const BANS: Ban[] = [
   {
     // Reading the zone's name off `resolvedOptions()` formats nothing.
     selector:
-      ":matches(CallExpression[callee.property.name=/^toLocale(Date|Time)?String$/], [callee.object.name='Intl'][callee.property.name='DateTimeFormat']:not(MemberExpression[property.name='resolvedOptions'] > *))",
+      ":matches(CallExpression[callee.property.name=/^to(Locale(Date|Time)?|Date|Time|UTC)String$/], [callee.object.name='Intl'][callee.property.name='DateTimeFormat']:not(MemberExpression[property.name='resolvedOptions'] > *))",
     message:
       "Use a formatter from `~/lib/format`, such as `clockTime`, `dateTime`, `shortDate`, `compactCount` or `exactCount`.",
     allow: { "src/lib/format/**": "The formatters themselves." },
   },
   {
     selector:
-      ":matches(JSXAttribute[name.name='role']:has(Literal[value=/^(alert)?dialog$/]), JSXAttribute[name.name='aria-modal'])",
+      "CallExpression[callee.property.name=/^get(UTC)?(Hours|Minutes)$/]",
+    message:
+      "Show a time of day with `clockTime` or `dateTime` from `~/lib/format`, which are 12-hour.",
+    allow: {
+      "src/lib/format/**": "The formatters themselves.",
+      "src/plugins/routines/schedule.ts":
+        "The value of a `datetime-local` input, which must be 24-hour.",
+      "src/features/calendar/eventForm.ts":
+        "The values of `time` inputs, which must be 24-hour.",
+      "src/features/dashboard/greetings.ts":
+        "Picks a greeting by the hour and shows no time.",
+    },
+  },
+  {
+    selector:
+      ":matches(JSXAttribute[name.name='role']:has(Literal[value=/^(alert)?dialog$/]), JSXAttribute[name.name='aria-modal'], JSXOpeningElement[name.name='dialog'], CallExpression[callee.property.name='showModal'])",
     message:
       "Use `Modal`, `Drawer`, `FramedOverlay` or `confirm` from `~/ui`, so Esc closes the top layer only.",
     allow: {
@@ -36,8 +56,9 @@ export const BANS: Ban[] = [
     },
   },
   {
+    // A listener on an element the component owns is not a shortcut.
     selector:
-      "CallExpression[callee.object.name=/^(window|document|globalThis)$/][callee.property.name='addEventListener'][arguments.0.value=/^key(down|up|press)$/]",
+      ":matches(CallExpression[callee.object.name=/^(window|document|globalThis)$/][callee.property.name='addEventListener'], CallExpression[callee.object.property.name='body'][callee.property.name='addEventListener'], CallExpression[callee.name='addEventListener'])[arguments.0.value=/^key(down|up|press)$/], AssignmentExpression:matches([left.name=/^onkey(down|up|press)$/], [left.property.name=/^onkey(down|up|press)$/])",
     message:
       "Bind the key through `~/lib/keymap`, or `useOverlay` in `~/ui` for a layer's Esc.",
     allow: {
@@ -46,9 +67,10 @@ export const BANS: Ban[] = [
     },
   },
   {
-    selector: "BinaryExpression[operator='instanceof'][right.name='Error']",
+    selector:
+      ":matches(BinaryExpression[operator='instanceof'][right.name='Error'], MemberExpression[property.name='message'] > TSAsExpression.object[typeAnnotation.typeName.name='Error'], CallExpression[callee.name='String'][arguments.0.name=/^(e|err|error)$/])",
     message:
-      "An API error is a plain object, so this never matches it. Use `errorText` from `~/ui`, or `isApiError` from `~/lib/api` with your own fallback.",
+      "An API error is a plain object, not an `Error`, so this loses its reason. Use `errorText` from `~/ui`, or `isApiError` from `~/lib/api` with your own fallback.",
     allow: {
       "src/ui/components/Resource.tsx":
         "`errorText` itself: it checks `isApiError` first, then falls back to Error.",
@@ -58,7 +80,7 @@ export const BANS: Ban[] = [
   },
   {
     selector:
-      "ObjectExpression > Property[key.name='running']:matches([value.value=/^[A-Z]/], :has(Property[key.name=/^(label|word|tag)$/]))",
+      "ObjectExpression > Property:matches([key.name='running'], [key.value='running']):matches([value.value=/^[A-Z]/], :has(Property[key.name=/^(label|word|tag)$/]))",
     message:
       "Take the status word from `runStateSpec` in `~/lib/runState` instead of a local table.",
     allow: { "src/lib/runState.ts": "The shared table." },
@@ -83,9 +105,31 @@ export const BANS: Ban[] = [
   },
   {
     selector:
-      "TryStatement > BlockStatement.finalizer CallExpression[callee.object.name='toast'][callee.property.name='success']",
+      ":matches(TryStatement > BlockStatement.finalizer, CallExpression[callee.property.name='finally'] > :function) CallExpression[callee.object.name='toast'][callee.property.name='success']",
     message:
       "`finally` also runs after a failure. Put the success toast after the `await` in `try`, or use `confirmThen`.",
+  },
+  {
+    selector: [
+      `${AFTER_AWAIT} ExpressionStatement > ${CLOSE}`,
+      `${AFTER_AWAIT} IfStatement${UNLESS_HERE} ${CLOSE}`,
+      `IfStatement:has(> AwaitExpression.test) ${CLOSE}`,
+      `CallExpression[callee.property.name='then'] > :function ${CLOSE}:not(IfStatement:has(CallExpression[callee.property.name='here']) CallExpression)`,
+      "CallExpression[callee.property.name='then'] > MemberExpression.arguments[object.name='props'][property.name='onClose']",
+    ].join(", "),
+    message:
+      "The form open by the time this answers can be another one. Begin the save with `createFormSave` from `~/lib/createFormSave`, and close only `if (sent.here())`.",
+    allow: {
+      "src/plugins/mail/components/ComposeDrawer.tsx":
+        "The drawer can't be dismissed while a send runs, so it is still the one that sent.",
+    },
+  },
+  {
+    // "/" alone is home, which is always there.
+    selector:
+      ":matches(JSXAttribute[name.name='href'], JSXAttribute[name.name='href'] > JSXExpressionContainer, CallExpression[callee.name='navigate']) > :matches(Literal[value=/^\\u002F[a-z]/], TemplateLiteral[quasis.0.value.raw=/^\\u002F[a-z]/])",
+    message:
+      'Nothing checks that this page exists. Write it as a `PagePath` from `~/routes`, such as `"/calendar" satisfies PagePath`; a settings section opens with `useSettingsRoute`.',
   },
   {
     word: /\bconversations?\b/i,

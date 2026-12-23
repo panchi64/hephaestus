@@ -2,13 +2,15 @@ import { createEffect } from "solid-js";
 import { toast } from "~/ui";
 import { privateUnlocked } from "./store";
 
-/** Takes the toasts away as the area shuts: one can name a private thread's file or
- *  sub-agent, and a toast doesn't say which thread it is about. */
-export function useToastLock(): void {
+/** Takes the toasts away as the area shuts, except those whose action says it can't be about
+ *  a private thread: any other can name one's file or sub-agent. Signing out takes them all,
+ *  so this is mounted above the auth gate, which takes the shell away. */
+export function useToastLock(signedIn: () => boolean): void {
   createEffect(
-    () => privateUnlocked(),
-    (open, was) => {
-      if (was && !open) toast.clear();
+    () => ({ signedIn: signedIn(), open: privateUnlocked() }),
+    (now, was) => {
+      if (was?.signedIn && !now.signedIn) toast.clear();
+      else if (was?.open && !now.open) toast.clearForLock();
     },
   );
 }

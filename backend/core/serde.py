@@ -67,8 +67,7 @@ def _structure(value: object) -> JsonValue:
     """Recursively unwrap dataclasses/datetimes into plain JSON-able structures.
     A tool may return a dataclass (or a list/dict of them) — e.g. `SearchResult` —
     and losing that structure to `str(value)` would make the persisted result
-    unusable to any downstream reader (the frontend's cold-reload citation
-    derivation among them)."""
+    unusable to any downstream reader (the reload's citations among them)."""
     if is_dataclass(value) and not isinstance(value, type):
         return _structure(asdict(value))
     if isinstance(value, datetime):

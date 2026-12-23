@@ -34,7 +34,7 @@ export interface EndpointBriefing {
 }
 
 const ENDPOINT_PURPOSE =
-  "An endpoint is where I reach a model: a server on this machine or a hosted provider. I can't do anything until I have one.";
+  "An endpoint is where I reach a model: a server on this machine or a hosted service. I can't do anything until I have one.";
 
 function endpointFinding(s: EndpointBriefing): string {
   if (s.form)
@@ -54,7 +54,7 @@ function endpointFinding(s: EndpointBriefing): string {
   if (s.scanning) return "I'm checking this machine for one now.";
   const [first] = s.available;
   if (!first)
-    return "Nothing is running on this machine, so point me at a server or a provider.";
+    return "Nothing is running on this machine, so point me at a server or a hosted service.";
   const loaded = loadedModel(first);
   return loaded
     ? `${first.label} is running here with \`${loaded.id}\` loaded. I'd connect it: nothing you send leaves this machine.`

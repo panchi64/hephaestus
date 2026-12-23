@@ -7,7 +7,7 @@ Serializing the parsed form instead would reorder, refold and drop what the pars
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date
 
@@ -99,6 +99,15 @@ class EventLines:
     def remove(self) -> None:
         self.removed, self.changed = True, False
 
+    def copy_without(self, names: Collection[str]) -> EventLines:
+        """An event of its own with the same lines, but none of the event's ``names`` lines."""
+        dropped = {id(line) for line in self.own if line.name in names}
+        copy = EventLines(self._ending)
+        copy.lines = [line for line in self.lines if id(line) not in dropped]
+        copy.own = [line for line in self.own if id(line) not in dropped]
+        copy.component = self.component
+        return copy
+
 
 class Document:
     """A server's object. Raises :class:`SeriesMismatch` when it can't be read."""
@@ -126,9 +135,25 @@ class Document:
         """The event with this ``UID``, and the overrides of its occurrences."""
         same = [event for event in self.events if str(event.component.get("uid")) == uid]
         masters = [event for event in same if event.component.get("recurrence-id") is None]
+        if same and not masters:
+            raise SeriesMismatch("you are invited to only some dates of this series")
         if len(masters) != 1 or not masters[0].named("DTSTART"):
             raise SeriesMismatch("the server's copy has no such event")
         return masters[0], [event for event in same if event is not masters[0]]
+
+    def only_date(self, uid: str) -> EventLines | None:
+        """The one date the document holds of the series with this ``UID``, or ``None`` when it
+        holds the series itself or several dates."""
+        same = [event for event in self.events if str(event.component.get("uid")) == uid]
+        alone = len(same) == 1 and same[0].component.get("recurrence-id") is not None
+        return same[0] if alone and same[0].named("DTSTART") else None
+
+    def add_event(self, event: EventLines) -> None:
+        """Put one more event behind the last."""
+        last = self.events[-1]
+        at = next(n for n, part in enumerate(self._parts) if part is last)
+        self._parts.insert(at + 1, event)
+        self.events.append(event)
 
     def add_timezone(self, name: str, since: date) -> None:
         """Define a zone the events use, as RFC 5545 requires, unless it is defined already."""

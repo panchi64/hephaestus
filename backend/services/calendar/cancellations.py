@@ -25,15 +25,11 @@ from itertools import islice, takewhile
 from zoneinfo import ZoneInfo
 
 from core.serde import as_utc
-from services.calendar.recurrence import (
-    cancelled_instants,
-    canonical_rrule,
-    parse_rule,
-    parse_zone,
-)
+from services.calendar.limits import LAST_YEAR
+from services.calendar.recurrence import cancelled_instants, parse_zone
+from services.calendar.rules import canonical_rrule, parse_rule, rule_parts
 
-# How far into a series its occurrences are matched: 270 years of a daily one. It bounds a
-# rule that repeats every second.
+# How far into a series its occurrences are matched: 270 years of a daily one.
 _MAX_WALK = 100_000
 _NUDGE = timedelta(hours=12)
 _DAY = timedelta(days=1)
@@ -57,8 +53,7 @@ class Series:
 
     @cached_property
     def parts(self) -> dict[str, str]:
-        pairs = (part.partition("=") for part in self.rrule.upper().split(";"))
-        return {name: value for name, _, value in pairs}
+        return rule_parts(self.rrule)
 
     @property
     def once_a_day(self) -> bool:
@@ -94,7 +89,8 @@ class Series:
     def starts(self) -> Iterator[datetime]:
         """Every occurrence's start on the series' own clock, cancelled ones included."""
         dtstart = as_utc(self.at).astimezone(self.zone)
-        return islice(iter(parse_rule(self.rrule, dtstart, all_day=self.all_day)), _MAX_WALK)
+        rule = parse_rule(self.rrule, dtstart, all_day=self.all_day)
+        return islice(takewhile(lambda at: at.year <= LAST_YEAR, rule.starts()), _MAX_WALK)
 
 
 def carry_cancellations(exdates: Sequence[str], old: Series, new: Series) -> list[str]:
@@ -156,13 +152,10 @@ def carry_until(old: Series, new: Series) -> str:
         return new.rrule
 
     utc = f"{_utc(end):%Y%m%dT%H%M%SZ}"
-    midnight = end.replace(hour=0, minute=0, second=0, microsecond=0)
-    # On a timed series a date ends at its first moment, so the last occurrence is before it.
-    day = end if new.all_day or end == midnight else end + _DAY
     if old.all_day != new.all_day:
         forms = [f"{end:%Y%m%d}" if new.all_day else utc]
     elif len(until) == len("20260101"):
-        forms = [until, f"{day:%Y%m%d}", utc]
+        forms = [until, f"{end:%Y%m%d}", utc]
     elif until.endswith("Z"):
         forms = [until, utc]
     else:

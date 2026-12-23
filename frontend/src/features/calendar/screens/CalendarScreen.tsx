@@ -10,33 +10,31 @@ import {
   Row,
   Stack,
   Text,
-  choose,
   errorText,
   toast,
 } from "~/ui";
 import { monthHeading, plural } from "~/lib/format";
 import { createInFlight } from "~/lib/inFlight";
 import { createSettled } from "~/lib/settled";
+import { useSession } from "~/lib/stores/session";
 import { useNow } from "~/lib/useNow";
 import { CalendarSidebar } from "../components/CalendarSidebar";
 import { EventDetail } from "../components/EventDetail";
-import { EventEditor, type EditorSeed } from "../components/EventEditor";
+import { EventEditor } from "../components/EventEditor";
 import { MonthGrid } from "../components/MonthGrid";
 import { QuickAdd } from "../components/QuickAdd";
 import {
   createLocalCalendar,
-  deleteEvent,
-  deleteOccurrence,
-  fetchStoredEvent,
   refreshCalendarEvents,
   syncCalendars,
   useCalendarEvents,
   useCalendars,
 } from "../data";
 import { addMonths, eventsInMonth, monthOf, monthWindow } from "../days";
-import { deletionDetail } from "../deletion";
-import { formFromEvent, newEventForm, writableCalendars } from "../eventForm";
-import type { CalendarEvent, SyncFailure } from "../model";
+import { chooseEdit, type EditorSeed } from "../editEvent";
+import { newEventForm, writableCalendars } from "../eventForm";
+import type { Occurrence, SyncFailure } from "../model";
+import { deletionOf, removeEvent } from "../removeEvent";
 import { failureText, overallSync } from "../syncState";
 
 /** Stands in for a figure whose read hasn't landed or has failed. */
@@ -55,12 +53,16 @@ export function CalendarScreen(): JSX.Element {
   // Its own window, so paging to another month doesn't empty the list.
   const upcoming = useCalendarEvents(() => monthWindow(new Date(thisMonth())));
 
-  const [selected, setSelected] = createSignal<CalendarEvent | null>(null);
+  const session = useSession();
+  const unlocked = () => session.isAuthenticated;
+  const [selected, setSelected] = createSignal<Occurrence | null>(null);
   const [editor, setEditor] = createSignal<EditorSeed | null>(null);
   const [failedSyncs, setFailedSyncs] = createSignal<SyncFailure[]>([]);
-  const busy = createInFlight<"sync" | "open" | "delete" | "calendar">();
+  const busy = createInFlight<
+    "sync" | "open" | "calendar" | `delete:${string}`
+  >();
 
-  const calendarOf = (evt: CalendarEvent) =>
+  const calendarOf = (evt: Occurrence) =>
     calendarsNow.value()?.find((c) => c.id === evt.calendarId);
 
   const heading = () => monthHeading(month(), new Date(now()));
@@ -100,45 +102,27 @@ export function CalendarScreen(): JSX.Element {
     setEditor({ form: newEventForm(day, new Date(), calendar.id) });
   }
 
-  async function openEdit(evt: CalendarEvent): Promise<void> {
-    await busy.run("open", async () => {
-      try {
-        const stored = evt.recurring
-          ? await fetchStoredEvent(evt.eventId)
-          : evt;
-        setEditor({ form: formFromEvent(stored), event: stored });
-        setSelected(null);
-      } catch (err) {
-        toast.error(`Couldn't open the series: ${errorText(err)}`);
-      }
-    });
+  async function openEdit(evt: Occurrence): Promise<void> {
+    // Closed meanwhile, another form may be open in its place.
+    const open = () => selected() === evt;
+    try {
+      const seed = await chooseEdit(
+        evt,
+        (read) => busy.run("open", read),
+        open,
+        unlocked,
+      );
+      if (!seed || !open()) return;
+      setEditor(seed);
+      setSelected(null);
+    } catch (err) {
+      toast.error(`Couldn't open the series: ${errorText(err)}`);
+    }
   }
 
-  async function remove(evt: CalendarEvent): Promise<void> {
-    const calendar = calendarOf(evt);
-    await busy.run("delete", async () => {
-      try {
-        const series = evt.recurring
-          ? await fetchStoredEvent(evt.eventId)
-          : undefined;
-        const choice = await choose({
-          title: `Delete "${evt.title}"?`,
-          detail: deletionDetail(evt, series, calendar),
-          tone: "alert",
-          confirmLabel: series ? "Delete series" : "Delete",
-          alternateLabel: series ? "Delete occurrence" : "",
-        });
-        if (choice === "cancel") return;
-        const one = choice === "alternate";
-        if (one) await deleteOccurrence(evt);
-        else await deleteEvent(evt.eventId);
-        setSelected(null);
-        const what = series ? "Series" : "Event";
-        toast.success(`${one ? "Occurrence" : what} deleted`);
-      } catch (err) {
-        toast.error(`Couldn't delete the event: ${errorText(err)}`);
-      }
-    });
+  async function remove(evt: Occurrence): Promise<void> {
+    if (await removeEvent(evt, calendarOf(evt), busy, unlocked))
+      setSelected((now) => (now === evt ? null : now));
   }
 
   async function sync(): Promise<void> {
@@ -305,7 +289,7 @@ export function CalendarScreen(): JSX.Element {
             event={evt()}
             calendar={calendarOf(evt())}
             opening={busy.has("open")}
-            deleting={busy.has("delete")}
+            deleting={busy.has(deletionOf(evt()))}
             onClose={() => setSelected(null)}
             onEdit={() => void openEdit(evt())}
             onDelete={() => void remove(evt())}
@@ -318,6 +302,7 @@ export function CalendarScreen(): JSX.Element {
           <EventEditor
             seed={seed}
             calendars={writable()}
+            during={unlocked}
             onClose={() => setEditor(null)}
           />
         )}

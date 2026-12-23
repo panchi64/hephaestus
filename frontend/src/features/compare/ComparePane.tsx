@@ -9,6 +9,7 @@ import {
   Text,
   toast,
 } from "~/ui";
+import { useSettingsRoute } from "~/app/settings-dialog/useSettingsRoute";
 import { runStateSpec } from "~/lib/runState";
 import {
   MessageItem,
@@ -30,6 +31,7 @@ export function ComparePaneView(props: {
   pane: ComparePane;
   label: string;
 }): JSX.Element {
+  const settings = useSettingsRoute();
   const stream = () => props.pane.stream;
 
   // Follows the stream only while the operator is at the bottom, so reading back holds.
@@ -39,7 +41,7 @@ export function ComparePaneView(props: {
     if (!scrollEl) return;
     const distance =
       scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight;
-    pinned = distance < 80; // within 80px of the bottom counts as attached
+    pinned = distance < 80;
   };
   const tick = createMemo(() => {
     const msgs = stream().messages;
@@ -114,7 +116,11 @@ export function ComparePaneView(props: {
             leading="cpu"
             placeholder="No model"
             searchPlaceholder="Search models…"
-            emptyHint="No models. Add an endpoint in Settings → Models."
+            emptyHint="No models. Add an endpoint first."
+            emptyAction={{
+              label: "Open Settings → Models",
+              onClick: () => settings.show("models"),
+            }}
             aria-label={`Model for ${props.label}`}
           />
         </div>

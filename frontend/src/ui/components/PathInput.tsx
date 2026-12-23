@@ -1,8 +1,10 @@
-import { Show, createSignal } from "solid-js";
+import { Show, createSignal, createUniqueId } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Button } from "./Button";
 import { Input } from "./Input";
 import { Row } from "../primitives/Row";
+import { Stack } from "../primitives/Stack";
+import { Text } from "../primitives/Text";
 
 export interface PathInputProps {
   label?: string;
@@ -12,22 +14,15 @@ export interface PathInputProps {
   disabled?: boolean;
   value: string;
   onChange: (next: string) => void;
-  /** Opens a chooser and resolves to the chosen path, or null when cancelled.
-   *  Omit it and the BROWSE control isn't rendered at all — the typed field is
-   *  always the complete control, never a fallback that half-works. */
+  /** Opens a chooser and resolves to the chosen path, or null when cancelled. Without it
+   *  there is no Browse. */
   onBrowse?: () => Promise<string | null>;
   browseLabel?: string;
 }
 
-/**
- * A filesystem path field, with an optional BROWSE control beside it.
- *
- * Typing is the primary interaction and always works; BROWSE is an enhancement that
- * only appears when the caller can actually open a chooser. The component takes a
- * callback rather than knowing how one is opened — opening a native dialog is the
- * backend's job, and nothing in the design system talks to the API.
- */
+/** A path on disk: always typable, with Browse beside it when the caller can open a chooser. */
 export function PathInput(props: PathInputProps): JSX.Element {
+  const hintId = createUniqueId();
   const [browsing, setBrowsing] = createSignal(false);
 
   async function browse(): Promise<void> {
@@ -43,28 +38,40 @@ export function PathInput(props: PathInputProps): JSX.Element {
   }
 
   return (
-    <Row gap={2} align="end" class="flex-wrap">
-      <div class="min-w-0 flex-1">
+    <Stack gap={1}>
+      <Row gap={2} align="end">
         <Input
           label={props.label}
           placeholder={props.placeholder}
-          hint={props.hint}
+          aria-describedby={props.hint ? hintId : undefined}
+          fieldClass="min-w-0 flex-1"
           invalid={props.invalid}
           disabled={props.disabled}
           value={props.value}
           onInput={(e) => props.onChange(e.currentTarget.value)}
         />
-      </div>
-      <Show when={props.onBrowse}>
-        <Button
-          variant="ghost"
-          leading="library"
-          disabled={props.disabled || browsing()}
-          onClick={() => void browse()}
+        <Show when={props.onBrowse}>
+          <Button
+            variant="ghost"
+            leading="library"
+            class="shrink-0"
+            disabled={props.disabled || browsing()}
+            onClick={() => void browse()}
+          >
+            {browsing() ? "Choosing…" : (props.browseLabel ?? "Browse")}
+          </Button>
+        </Show>
+      </Row>
+      {/* Under the row rather than in the field, whose bottom Browse lines up with. */}
+      <Show when={props.hint}>
+        <Text
+          id={hintId}
+          variant="caption"
+          tone={props.invalid ? "alert" : "dim"}
         >
-          {browsing() ? "Choosing…" : (props.browseLabel ?? "Browse")}
-        </Button>
+          {props.hint}
+        </Text>
       </Show>
-    </Row>
+    </Stack>
   );
 }

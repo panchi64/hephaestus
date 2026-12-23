@@ -56,6 +56,16 @@ describe("where a draft is kept", () => {
     expect(stored("h2")).toBe("decided");
   });
 
+  test("nowhere drops the draft and keeps nothing written after", () => {
+    saveDraft("h0", "on disk");
+    setDraftHome("h0", "nowhere");
+    expect(stored("h0")).toBeUndefined();
+    saveDraft("h0", "typed late");
+    setDraftHome("h0", "undecided");
+    expect(loadDraft("h0")).toBe("");
+    expect(stored("h0")).toBeUndefined();
+  });
+
   test("a draft cleared while undecided stays cleared", () => {
     saveDraft("h3", "before");
     setDraftHome("h3", "undecided");

@@ -37,7 +37,6 @@ export interface FormState {
   scopes: Set<string>;
   titleError: string;
   scheduleError: string;
-  saving: boolean;
 }
 
 export function blankForm(): FormState {
@@ -60,7 +59,6 @@ export function blankForm(): FormState {
     scopes: new Set(),
     titleError: "",
     scheduleError: "",
-    saving: false,
   };
 }
 

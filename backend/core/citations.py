@@ -26,6 +26,9 @@ meets twice is emitted twice — once per rung it reaches. Consumers fold by
 :attr:`Citation.key` and keep the highest rung, which is why the rung is on the wire and
 the ladder's order is stated here rather than inferred.
 
+A reload reads the same sources back off the stored result, which is plain JSON by then, so a
+tool whose result is citable also declares its result types in :data:`STORED_RESULTS`.
+
 What is deliberately *not* here is a link from a source to the sentence it supports: a
 tool knows what it returned, and only a reader of the *finished answer* knows what the
 answer ended up resting on.
@@ -33,10 +36,18 @@ answer ended up resting on.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, replace
 from datetime import datetime
+from functools import cache
 from typing import Literal, Protocol, runtime_checkable
+
+from pydantic import TypeAdapter
+
+from .declarations import DeclaredTable
+
+#: Kept short: the full passage is already in the adjacent tool result.
+SNIPPET_MAX_CHARS = 400
 
 #: Where a source lives. ``web`` is a URL; ``corpus`` is a passage out of the operator's
 #: own indexed knowledge (a folder file, an upload, memory, a past conversation) and has a
@@ -71,8 +82,7 @@ class Citation:
     honestly has. ``published`` is the source's own date as the provider reported it — a
     bare string, never parsed here, because a search engine's date formats are its own
     business and a half-parsed date is worse than the text. ``retrieved_at`` is when *we*
-    read it; a producer that knows leaves it set, and the translator stamps the rest at
-    emit time, which is within milliseconds of the truth.
+    read it; a producer that knows leaves it set, and :func:`surfaced` fills the rest.
     """
 
     url: str | None = None
@@ -123,3 +133,69 @@ class Citable(Protocol):
     """
 
     def citations(self) -> Sequence[Citation]: ...
+
+
+def _clip(text: str | None) -> str | None:
+    if text is None:
+        return None
+    folded = " ".join(text.split())
+    if len(folded) <= SNIPPET_MAX_CHARS:
+        return folded or None
+    return folded[: SNIPPET_MAX_CHARS - 1] + "…"
+
+
+def surfaced(result: object, *, at: datetime | None) -> list[Citation]:
+    """A result's sources as the operator is shown them, read ``at`` when it doesn't say."""
+    if not isinstance(result, Citable):
+        return []
+    return [
+        replace(c, snippet=_clip(c.snippet), retrieved_at=c.retrieved_at or at)
+        for c in result.citations()
+    ]
+
+
+def fold(into: list[Citation], found: Iterable[Citation]) -> None:
+    """One row per :attr:`Citation.key`, at its first sighting's place, merged by :func:`_merge`."""
+    rows = {c.key: index for index, c in enumerate(into)}
+    for citation in found:
+        index = rows.get(citation.key)
+        if index is None:
+            rows[citation.key] = len(into)
+            into.append(citation)
+        else:
+            into[index] = _merge(into[index], citation)
+
+
+# Mirrored by `foldSighting` in `frontend/src/features/chat/sources.ts`.
+def _merge(first: Citation, later: Citation) -> Citation:
+    """The first known text, the higher rung and the later read time of two sightings."""
+    stronger = ENGAGEMENT_ORDER[later.engagement] > ENGAGEMENT_ORDER[first.engagement]
+    read = [at for at in (first.retrieved_at, later.retrieved_at) if at is not None]
+    return replace(
+        first,
+        title=first.title or later.title,
+        snippet=first.snippet or later.snippet,
+        published=first.published or later.published,
+        engagement=later.engagement if stronger else first.engagement,
+        retrieved_at=max(read, default=None),
+    )
+
+
+#: Tool name → the result types it stores, tried in order.
+STORED_RESULTS: DeclaredTable[str, tuple[type[Citable], ...]] = DeclaredTable("cited results")
+
+
+@cache
+def _adapter(kind: type[Citable]) -> TypeAdapter[Citable]:
+    return TypeAdapter(kind)
+
+
+def stored_citations(tool_name: str, stored: object, *, at: datetime | None) -> list[Citation]:
+    """:func:`surfaced` for a stored result; one that no longer fits its type has none."""
+    for kind in STORED_RESULTS.get(tool_name) or ():
+        try:
+            # pydantic's ValidationError is a ValueError, as is a refused Citation.
+            return surfaced(_adapter(kind).validate_python(stored), at=at)
+        except ValueError:
+            continue
+    return []

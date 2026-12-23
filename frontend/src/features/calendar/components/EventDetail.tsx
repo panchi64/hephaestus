@@ -3,8 +3,8 @@ import type { JSX } from "@solidjs/web";
 import { Button, Field, Modal, Row, Stack } from "~/ui";
 import { dateTime, shortDate } from "~/lib/format";
 import { eventDays } from "../days";
-import type { Calendar, CalendarEvent } from "../model";
-import { recurrenceLabel } from "../recurrence";
+import type { Calendar, CalendarEvent, Occurrence } from "../model";
+import { changedAlone, repeatsLabel } from "../series";
 import { CalendarMark } from "./CalendarMark";
 
 const READ_ONLY = "This calendar is read-only";
@@ -36,7 +36,7 @@ function When(props: { event: CalendarEvent }): JSX.Element {
 }
 
 export function EventDetail(props: {
-  event: CalendarEvent;
+  event: Occurrence;
   calendar: Calendar | undefined;
   /** The editor is loading what it needs. */
   opening: boolean;
@@ -75,7 +75,7 @@ export function EventDetail(props: {
             disabledReason={READ_ONLY}
             onClick={() => props.onEdit()}
           >
-            {props.event.recurring ? "Edit series" : "Edit"}
+            Edit
           </Button>
         </Row>
       }
@@ -86,10 +86,10 @@ export function EventDetail(props: {
         <Show when={props.event.location}>
           <Field label="Location" value={props.event.location} />
         </Show>
-        <Field
-          label="Repeats"
-          value={recurrenceLabel(props.event.recurrence)}
-        />
+        <Field label="Repeats" value={repeatsLabel(props.event)} />
+        <Show when={changedAlone(props.event)}>
+          <Field label="This date" value="Changed on its own" />
+        </Show>
         <Show when={props.event.description}>
           <Field label="Description" value={props.event.description} />
         </Show>

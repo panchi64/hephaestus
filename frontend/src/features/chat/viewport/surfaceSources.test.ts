@@ -8,7 +8,7 @@ import type { BranchState, ThreadChanges } from "../data";
 import type { HostCommand, PlanDocument, PlanStatus } from "../model";
 import { buildInventory } from "./sourceItems";
 import {
-  arrivalClaims,
+  arrivals,
   createSurfaceSources,
   type SurfaceDeps,
 } from "./surfaceSources";
@@ -127,7 +127,7 @@ describe("opening the panel by itself", () => {
       commands: () => [command("error")],
       branch: () => branch,
     });
-    expect(arrivalClaims(busy, () => true)).toEqual([]);
+    expect(arrivals(busy)).toEqual([]);
   });
 
   test("when two arrive together, the one waiting on an answer comes first", () => {
@@ -135,11 +135,7 @@ describe("opening the panel by itself", () => {
       plan: () => planDoc("pending"),
       viewItems: () => [viewItem],
     });
-    expect(arrivalClaims(both, () => true)).toEqual(["plan", "view"]);
-    // A spent claim is skipped.
-    expect(arrivalClaims(both, (key) => !key.startsWith("plan:"))).toEqual([
-      "view",
-    ]);
+    expect(arrivals(both).map(({ id }) => id)).toEqual(["plan", "view"]);
   });
 });
 

@@ -47,7 +47,7 @@ export function ViewSnapshotPreview(props: {
           fallback={
             <EmptyState
               message="No preview"
-              hint="This version has no HTML page — use CODE to browse its files."
+              hint="This version has no HTML page. Choose Code to browse its files."
             />
           }
         >

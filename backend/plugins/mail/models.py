@@ -153,10 +153,10 @@ class MailDraft(Table, table=True):
     id: str = Field(default_factory=new_id, primary_key=True)
     owner_id: str = Field(index=True)
     account_id: str = Field(foreign_key="mail_accounts.id", index=True, ondelete="CASCADE")
-    # The cached message this drafts a reply to, when it is a reply. Nullable (a fresh
-    # compose) and cascade-deleted with the message it answers.
+    # The cached message this drafts a reply to: null for a fresh compose, or once that message
+    # has left the cache. A suggested reply goes with its message (`MailCache.forget`).
     in_reply_to_id: str | None = Field(
-        default=None, foreign_key="mail_messages.id", index=True, ondelete="CASCADE"
+        default=None, foreign_key="mail_messages.id", index=True, ondelete="SET NULL"
     )
     # "manual" (the operator wrote it) | "suggested" (pre-generated, `EMAIL-3`).
     kind: str = "manual"

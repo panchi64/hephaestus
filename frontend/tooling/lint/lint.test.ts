@@ -69,6 +69,22 @@ const CASES: [bad: string, good: string, says: string][] = [
     "finally",
   ],
   [
+    `async function f() { try { await add(); toast.success("Added"); props.onClose(); } catch { fail(); } }`,
+    `async function f() { try { await add(); if (sent.here()) props.onClose(); } finally { sent.done(); } }`,
+    "createFormSave",
+  ],
+  [
+    `navigate("/routines");`,
+    `navigate("/tasks" satisfies PagePath); x = <a href="/" />; y = <a href="https://a.example" />;`,
+    "PagePath",
+  ],
+  ["navigate(`/calender?x=${day}`);", "navigate(to.path);", "PagePath"],
+  [
+    `x = <Button href={"/tasks"} />;`,
+    `x = <Button href={page} />;`,
+    "PagePath",
+  ],
+  [
     `x = <p>Start a conversation</p>;`,
     `x = <p class="conversation">{conversation.title}</p>;`,
     "thread",
@@ -118,6 +134,81 @@ const CASES: [bad: string, good: string, says: string][] = [
     "Sub-agent",
   ],
   [`x = <b>Folds at 80%</b>;`, `x = <b>Compacts in a folder</b>;`, "compact"],
+  [
+    `x = <Button disabledReason="This chat is busy" />;`,
+    `x = <Button disabledReason="This thread is busy" onClick={() => open("chat")} />;`,
+    '"chat"',
+  ],
+  [
+    `x = { body: "Delete the workspace?" };`,
+    `x = { body: draft.body };`,
+    "project",
+  ],
+  [`x = <E reason="No provider" />;`, `x = <E text="No endpoint" />;`, "point"],
+  [
+    `const PIN_HINT = "Named in every conversation";`,
+    `const PIN_KEY = "conversation";`,
+    "thread",
+  ],
+  [
+    `function levelLabel(s) { switch (s) { case 1: return "WORKSPACE WRITE"; } }`,
+    `function levelKey(s) { return "workspace"; }`,
+    "project",
+  ],
+  [
+    `const rowHint = (n) => (n ? "Embedding model" : "");`,
+    `const rowHint = (n) => (n ? "Search & memory model" : "");`,
+    "Sub-agent",
+  ],
+  [`x = at.getHours();`, `x = at.getDate();`, "12-hour"],
+  [`x = at.getUTCMinutes();`, `x = clockTime(at);`, "12-hour"],
+  [`x = at.toDateString();`, `x = shortDate(at);`, "clockTime"],
+  [`x = at.toUTCString();`, `x = at.toISOString();`, "clockTime"],
+  [`x = (err as Error).message;`, `x = errorText(err);`, "errorText"],
+  [`x = String(err);`, `x = String(count);`, "errorText"],
+  [`x = <dialog open />;`, `x = <Modal title="Edit" />;`, "Modal"],
+  [`el.showModal();`, `el.show();`, "Modal"],
+  [
+    `addEventListener("keydown", onKey);`,
+    `addEventListener("resize", f);`,
+    "~/lib/keymap",
+  ],
+  [
+    `document.body.addEventListener("keyup", onKey);`,
+    `panel.addEventListener("keyup", onKey);`,
+    "~/lib/keymap",
+  ],
+  [`window.onkeydown = onKey;`, `window.onresize = f;`, "~/lib/keymap"],
+  [
+    `const WORDS = { "running": "RUNNING" };`,
+    `const TONES = { "running": "info" };`,
+    "runStateSpec",
+  ],
+  [
+    `void go().finally(() => toast.success("Saved"));`,
+    `void go().then(() => toast.success("Saved")).finally(done);`,
+    "finally",
+  ],
+  [
+    `async function f() { await add(); if (ok) props.onClose(); }`,
+    `async function f() { await add(); if (id && sent.here()) props.onClose(); }`,
+    "createFormSave",
+  ],
+  [
+    `async function f() { if (await add()) { props.onClose(); } }`,
+    `function f() { if (empty) props.onClose(); }`,
+    "createFormSave",
+  ],
+  [
+    `void add().then(() => props.onClose());`,
+    `void add().then(() => { if (sent.here()) props.onClose(); });`,
+    "createFormSave",
+  ],
+  [
+    `void add().then(props.onClose);`,
+    `void discardThen(dirty(), props.onClose);`,
+    "createFormSave",
+  ],
 ];
 
 test.each(CASES)("rejects %s", async (bad, good, says) => {

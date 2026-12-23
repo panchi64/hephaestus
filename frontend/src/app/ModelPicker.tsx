@@ -1,5 +1,6 @@
 import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
+import { useSettingsRoute } from "~/app/settings-dialog/useSettingsRoute";
 import { Combobox, Text, cx, errorText, toast } from "~/ui";
 import {
   decodeModelValue,
@@ -16,25 +17,18 @@ import {
   setSelectedModel,
 } from "~/lib/stores/models";
 
-/** Which model the next turn runs on.
- *
- *  This is the backend `main` role binding, not a per-surface preference: there is one
- *  operator and one active model, so every instance is a view of one value.
- *
- *  It is a `cell` of the composer's status bar, and gives way first on a narrow one: a
- *  model id can run to forty characters, and the list shows it whole.
- *
- *  Opening the list refreshes it, since a model that appeared since the app loaded is
- *  often the one it was opened to find, and says so while the providers answer. */
+/** Which model the next turn runs on: every instance is a view of the backend's one `main`
+ *  role binding, not a per-surface preference. In the composer's status bar it gives way
+ *  first when narrow, since a model id can be long. */
 export function ModelPicker(props: { class?: string }): JSX.Element {
+  const settings = useSettingsRoute();
   // What the trigger says with no model to name: "none" only once the backend has said so.
   const unnamed = (): string => {
     if (rolesListing()) return "No model";
     return rolesLanded() > 0 ? "Models unavailable" : "Loading models";
   };
   const nothingToPick = (): string => {
-    if (endpointsListing())
-      return "No models. Add an endpoint in Settings → Models.";
+    if (endpointsListing()) return "No models. Add an endpoint first.";
     return endpointsLanded() > 0
       ? "Couldn't load your models. Close this and open it to try again."
       : "Loading models";
@@ -70,6 +64,14 @@ export function ModelPicker(props: { class?: string }): JSX.Element {
         placeholder={unnamed()}
         searchPlaceholder="Search models…"
         emptyHint={nothingToPick()}
+        emptyAction={
+          endpointsListing()
+            ? {
+                label: "Open Settings → Models",
+                onClick: () => settings.show("models"),
+              }
+            : undefined
+        }
         aria-label="Active model"
       />
       <Show when={modelsRefreshing()}>

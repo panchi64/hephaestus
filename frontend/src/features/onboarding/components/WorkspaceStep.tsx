@@ -9,6 +9,7 @@ import {
   toast,
   useTheme,
 } from "~/ui";
+import { createFormSave } from "~/lib/createFormSave";
 import {
   createSearchProvider,
   useSearchProvidersSettled,
@@ -26,12 +27,13 @@ function SearchRow(props: {
 }): JSX.Element {
   const readout = useWebSearchReadout(useSearchProvidersSettled().value);
   const [open, setOpen] = createSignal(false);
-  const [saving, setSaving] = createSignal(false);
+  const saves = createFormSave(open);
 
   const add = async (): Promise<void> => {
     const baseUrl = props.url.trim();
-    if (!baseUrl || saving()) return;
-    setSaving(true);
+    if (!baseUrl) return;
+    const sent = saves.start();
+    if (!sent) return;
     try {
       await createSearchProvider({
         name: "SearXNG",
@@ -40,13 +42,14 @@ function SearchRow(props: {
         engines: [],
         params: {},
       });
-      props.onUrl("");
-      setOpen(false);
+      // The address outlives the row being closed.
+      if (props.url.trim() === baseUrl) props.onUrl("");
+      if (sent.here()) setOpen(false);
       toast.success("Searches now go to your SearXNG.");
     } catch (e) {
       toast.error(`Couldn't add your SearXNG. ${errorText(e)}`);
     } finally {
-      setSaving(false);
+      sent.done();
     }
   };
 
@@ -91,7 +94,7 @@ function SearchRow(props: {
           }}
         >
           <div class="min-w-0 flex-1">
-            <SavingFields saving={saving()}>
+            <SavingFields saving={saves.saving()}>
               <Input
                 label="SearXNG address"
                 value={props.url}
@@ -101,10 +104,10 @@ function SearchRow(props: {
             </SavingFields>
           </div>
           <MetaAction
-            disabled={saving() || !props.url.trim()}
+            disabled={saves.saving() || !props.url.trim()}
             onClick={() => void add()}
           >
-            {saving() ? "adding…" : "add"}
+            {saves.saving() ? "adding…" : "add"}
           </MetaAction>
         </form>
       </Show>

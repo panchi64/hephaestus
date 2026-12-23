@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Literal, Self
+
+from core.citations import Citation
 
 from .base import Body
 
@@ -46,3 +48,18 @@ class CitationAdded(Body):
     #: ``kind="corpus"`` only — which indexed source the passage came from, and where in it.
     source_id: str | None = None
     ref: str | None = None
+
+    @classmethod
+    def of(cls, c: Citation) -> Self:
+        return cls(
+            key=c.key,
+            url=c.url,
+            title=c.title,
+            kind=c.kind,
+            engagement=c.engagement,
+            snippet=c.snippet,
+            published=c.published,
+            retrieved_at=c.retrieved_at,
+            source_id=c.source_id,
+            ref=c.ref,
+        )

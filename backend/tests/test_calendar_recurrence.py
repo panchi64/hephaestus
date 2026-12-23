@@ -18,7 +18,8 @@ from core.db import init_db, make_engine
 from core.exceptions import NotFoundError
 from core.vault import Vault
 from services.calendar import CalendarService
-from services.calendar.recurrence import expand, next_occurrence, normalize_rrule
+from services.calendar.recurrence import expand, next_occurrence
+from services.calendar.rules import normalize_rrule
 
 OWNER = "operator"
 MADRID = ZoneInfo("Europe/Madrid")
@@ -198,7 +199,24 @@ def test_until_is_normalized_for_every_legal_form():
         window_start=datetime(2026, 6, 1, tzinfo=UTC),
         window_end=datetime(2026, 6, 30, tzinfo=UTC),
     )
-    assert len(occurrences) == 2
+    assert [occ.astimezone(madrid).day for occ, _ in occurrences] == [1, 2, 3]
+
+
+@pytest.mark.parametrize("hour", [0, 9, 23])
+@pytest.mark.parametrize(("month", "last"), [(3, 29), (10, 25)])
+def test_a_date_only_until_counts_its_whole_day_in(month: int, last: int, hour: int):
+    """On the days the clocks change in Madrid too, which are 23 and 25 hours long."""
+    start = datetime(2026, month, last - 2, hour, 30, tzinfo=MADRID)
+    occurrences = expand(
+        starts_at=start.astimezone(UTC),
+        ends_at=start.astimezone(UTC),
+        timezone="Europe/Madrid",
+        all_day=False,
+        rrule=f"FREQ=DAILY;UNTIL=2026{month:02d}{last}",
+        window_start=start,
+        window_end=start + timedelta(days=9),
+    )
+    assert [occ.astimezone(MADRID).day for occ, _ in occurrences] == [last - 2, last - 1, last]
 
 
 def test_expansion_is_capped():
@@ -208,7 +226,7 @@ def test_expansion_is_capped():
         ends_at=start + timedelta(minutes=1),
         timezone="UTC",
         all_day=False,
-        rrule="FREQ=MINUTELY",
+        rrule="FREQ=MINUTELY;COUNT=1000",
         window_start=start,
         window_end=start + timedelta(days=30),
         limit=25,

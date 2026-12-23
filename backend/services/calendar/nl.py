@@ -32,7 +32,9 @@ from pydantic_ai.settings import ModelSettings
 from core.exceptions import DegradedCapabilityError
 from models.calendar import DEFAULT_TIMEZONE, UTC_TIMEZONE
 from prompts.calendar import CALENDAR_NL_INSTRUCTIONS
-from services.calendar.recurrence import canonical_rrule, expand, parse_zone
+from services.calendar.limits import calendar_instant
+from services.calendar.recurrence import parse_zone
+from services.calendar.schedule import validated_rrule
 
 logger = logging.getLogger(__name__)
 
@@ -167,38 +169,22 @@ def _to_draft(draft: _Draft, *, timezone: str, zone_hint: ZoneInfo) -> EventDraf
         all_day=all_day,
         location=(draft.location or "").strip() or None,
         description=(draft.description or "").strip() or None,
-        rrule=_safe_rrule(draft.rrule, start, end, timezone, all_day),
+        rrule=_safe_rrule(draft.rrule, start, timezone, all_day),
     )
 
 
 def _localize(value: datetime, zone: ZoneInfo) -> datetime:
     """A naive wall clock is read in the operator's zone (what the prompt asked for); an
     aware one is taken at face value. Either way the result is UTC."""
-    if value.tzinfo is None:
-        return value.replace(tzinfo=zone).astimezone(UTC)
-    return value.astimezone(UTC)
+    return calendar_instant(value if value.tzinfo else value.replace(tzinfo=zone))
 
 
-def _safe_rrule(
-    rule: str | None, start: datetime, end: datetime, timezone: str, all_day: bool
-) -> str | None:
+def _safe_rrule(rule: str | None, start: datetime, timezone: str, all_day: bool) -> str | None:
     """Keep a recurrence rule only if it actually parses. A hallucinated rule is dropped
     — a one-off event the operator repeats by hand is a smaller failure than a phantom
     series they have to hunt down."""
-    if not rule or not rule.strip():
-        return None
-    canonical = canonical_rrule(rule)
     try:
-        _ = expand(
-            starts_at=start,
-            ends_at=end,
-            timezone=timezone,
-            all_day=all_day,
-            rrule=canonical,
-            window_start=start,
-            window_end=start,
-        )
+        return validated_rrule(rule, start, timezone, all_day)
     except ValueError:
         logger.warning("calendar: dropping an unparseable generated rule %r", rule)
         return None
-    return canonical

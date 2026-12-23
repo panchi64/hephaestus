@@ -26,6 +26,7 @@ export { formatArgs } from "./messages";
 export {
   conversationGrantsRevision,
   deleteConversation,
+  dropGoneDrafts,
   fetchAutoCompactOverride,
   fetchGrants,
   fetchPlan,

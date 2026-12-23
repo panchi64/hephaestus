@@ -5,8 +5,9 @@ const DRAFT_PREFIX = "heph.draft.";
 
 /** Where a key's draft is kept. `storage` is localStorage, the default. `memory` never
  *  reaches it and is lost with the page. `undecided` writes to memory and leaves whatever
- *  is stored alone, for a caller that can't yet tell which of the two the key needs. */
-export type DraftHome = "storage" | "memory" | "undecided";
+ *  is stored alone, for a caller that can't yet tell which of the two the key needs.
+ *  `nowhere` keeps nothing, for a key whose owner is gone. */
+export type DraftHome = "storage" | "memory" | "undecided" | "nowhere";
 
 const homes = new Map<string, DraftHome>();
 const memoryPrefixes: string[] = [];
@@ -34,14 +35,19 @@ function store(key: string, value: string): void {
   }
 }
 
-/** Choose where `key`'s draft is kept, taking the draft there with it. `undecided` never
- *  overrides a choice already made. */
+/** Choose where `key`'s draft is kept, taking the draft there with it, or dropping it for
+ *  `nowhere`. `undecided` never overrides a choice already made. */
 export function setDraftHome(key: string, home: DraftHome): void {
   if (home === "undecided") {
     if (!homes.has(key)) homes.set(key, home);
     return;
   }
   homes.set(key, home);
+  if (home === "nowhere") {
+    inMemory.delete(key);
+    store(key, "");
+    return;
+  }
   if (home === "memory") {
     const stored = readStored(key);
     if (!stored) return;
@@ -99,6 +105,8 @@ export function saveDraft(key: string, value: string): void {
     case "undecided":
       // Kept even when empty: it stands over a stored draft that was cleared meanwhile.
       inMemory.set(key, value);
+      return;
+    case "nowhere":
   }
 }
 

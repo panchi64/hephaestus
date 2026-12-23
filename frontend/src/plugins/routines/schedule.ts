@@ -1,4 +1,3 @@
-/** Schedule helpers shared by the routine form and the routine list. */
 import { dateTime, parseInstant } from "~/lib/format";
 import { cronWords } from "./cronWords";
 import type { ScheduledTask, TaskSchedule } from "./model";

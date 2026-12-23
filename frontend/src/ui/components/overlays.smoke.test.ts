@@ -107,6 +107,15 @@ async function openSettings(): Promise<void> {
   );
 }
 
+test("an empty list says so once per opening, and closes as its action runs", async () => {
+  await js(`document.querySelector('[aria-label="Nothing to pick"]').click()`);
+  const action = `[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Add one')`;
+  await until("the action", action);
+  await js(`${action}.click()`);
+  await until("the list to close", `!${action}`);
+  expect(await log()).toEqual(["opened:false", "add-one"]);
+}, 30_000);
+
 test("Escape closes the confirmation, then the settings behind it, and never the page", async () => {
   await openSettings();
   await js(

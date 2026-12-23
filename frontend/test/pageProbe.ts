@@ -2,7 +2,12 @@
  *  declared outside itself. */
 
 export interface Finding {
-  check: "failed read" | "reason left out" | "sideways scroll" | "overlap";
+  check:
+    | "failed read"
+    | "reason left out"
+    | "sideways scroll"
+    | "overlap"
+    | "current row out of view";
   detail: string;
 }
 
@@ -70,7 +75,7 @@ export function failedReads(region: string, reason: string): Finding[] {
 
 /**
  * What in `region` scrolls sideways, is cut off at the window's edge, or sits on top of
- * something else.
+ * something else, and a navigation list that has its current row scrolled out of sight.
  *
  * A `pre` and anything with the class `overflow-x-auto` scroll sideways on purpose. Two
  * controls overlap when the parts of them that can be seen share more than 2px both ways,
@@ -126,6 +131,10 @@ export function brokenLayout(region: string): Finding[] {
         box = meet(box, up.getBoundingClientRect());
     return box;
   };
+  for (const el of root.querySelectorAll("nav [aria-current]"))
+    if (el.checkVisibility() && !over(seen(el)))
+      found.push({ check: "current row out of view", detail: name(el) });
+
   const layer = (el: Element): Element => {
     let at: Element = el;
     while (

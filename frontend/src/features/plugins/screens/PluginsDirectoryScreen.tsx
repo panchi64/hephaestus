@@ -25,7 +25,11 @@ export function PluginsDirectoryScreen(props: {
     try {
       const plugin = await importPlugin(file);
       toast.success(`Imported "${plugin.name}" as a draft`, {
-        action: { label: "Open", onClick: () => props.onOpen(plugin.id) },
+        action: {
+          label: "Open",
+          onClick: () => props.onOpen(plugin.id),
+          outlivesLock: true,
+        },
       });
     } catch (err) {
       toast.error(failureText("Couldn't import the plugin", err));

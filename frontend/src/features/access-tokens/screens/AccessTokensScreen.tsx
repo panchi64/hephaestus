@@ -80,7 +80,7 @@ export function AccessTokensScreen(): JSX.Element {
           empty={
             <EmptyState
               message="No tokens issued"
-              hint="Issue one to let a script, CLI, or automation reach this API without your password."
+              hint="Issue a token to let a script, CLI, or automation reach this API without your password."
               icon="key"
             />
           }
@@ -139,10 +139,7 @@ export function AccessTokensScreen(): JSX.Element {
       <IssueTokenDialog
         open={issuing()}
         onClose={() => setIssuing(false)}
-        onIssued={(token) => {
-          setIssuing(false);
-          setRevealed(token);
-        }}
+        onIssued={setRevealed}
       />
       <NewTokenDialog token={revealed()} onDone={() => setRevealed(null)} />
     </Stack>

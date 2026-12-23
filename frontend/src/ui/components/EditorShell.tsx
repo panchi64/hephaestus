@@ -18,7 +18,7 @@ export interface EditorShellProps {
   /** Title shown in the header. */
   title: string;
   /** Shows the unsaved dot and arms `useUnsavedGuard`. */
-  dirty?: boolean;
+  dirty: boolean;
   /** Sub-line under the title (e.g. word count / updated time). */
   meta?: JSX.Element;
   /** Status chip(s), right side of the header. */
@@ -41,7 +41,7 @@ export function EditorShell(props: EditorShellProps): JSX.Element {
   const [asideOpen, setAsideOpen] = createSignal(false);
   const asideLabel = () => props.asideLabel ?? "Tools";
 
-  const leave = useUnsavedGuard(() => props.dirty ?? false);
+  const leave = useUnsavedGuard(() => props.dirty);
 
   return (
     <div class="flex h-full min-h-0 gap-4">

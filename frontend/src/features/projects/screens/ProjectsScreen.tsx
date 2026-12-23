@@ -118,7 +118,7 @@ export function ProjectsScreen(): JSX.Element {
         empty={
           <EmptyState
             message="No projects"
-            hint="Add a folder above to scope your work by project."
+            hint="Add a project above to scope your work by folder."
           />
         }
       >

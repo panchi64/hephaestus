@@ -90,7 +90,7 @@ export function LibraryDirectory<T extends LibraryEntry>(
     if (tab() === "all") return props.emptyCreateHint;
     return tab() === "published"
       ? "Publish a draft to see it here."
-      : `There are no drafts. New and imported ${props.nouns} start as one.`;
+      : `There are no drafts. ${props.onNew ? "New and imported" : "Imported"} ${props.nouns} start as one.`;
   };
 
   return (

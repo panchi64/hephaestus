@@ -105,8 +105,6 @@ async function fetchOverview(): Promise<Overview> {
 }
 
 async function fetchActiveRuns(): Promise<ActiveRun[]> {
-  // The backend already defaults to active-only; pass it explicitly so this
-  // call reads as scoped rather than relying on an implicit server default.
   const rows = await api.get<RunDTO[]>("/runs?active=true");
   return rows.map(toActiveRun);
 }
@@ -135,9 +133,8 @@ createAppRoot(() =>
   ),
 );
 
-/** How often a mounted dashboard re-polls. Neither runs nor capabilities have a list
- *  feed to subscribe to (the run stream is per-run), so a modest interval keeps the
- *  page honest without a second SSE subscription. */
+/** Neither runs nor capabilities have a list feed (the run stream is per-run), so the
+ *  dashboard polls. */
 const POLL_INTERVAL_MS = 15_000;
 
 export function useOverview(): Accessor<Overview> {
@@ -156,9 +153,8 @@ function useLiveRead<T>(
 ): Accessor<T> {
   usePoll(refresh, POLL_INTERVAL_MS, { visibleOnly: true, onFocus: true });
 
-  // `items` is a fresh array on every created/updated notification (the store's
-  // upsert always replaces it — see `~/lib/stores/notifications`), so tracking its
-  // reference is enough to catch both kinds without inspecting event types.
+  // The store replaces `items` on every created or updated notification (see
+  // `~/lib/stores/notifications`), so tracking its reference catches both.
   const notifications = useNotifications();
   createEffect(
     () => notifications.items,

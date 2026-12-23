@@ -141,12 +141,7 @@ export function dropPreparing(m: ChatMessage, toolCallId?: string): void {
   }
 }
 
-/** The terminal block for one call, keyed by tool_call_id.
- *
- *  `upsertHost` finds the same block to write to it; this is the read, for a frame that
- *  must **not** open one that isn't there. A progress delta belongs to whatever block
- *  already exists for the call, and which kind that is — a terminal or a generic tool
- *  card — is what decides whether the delta appends or replaces. */
+/** The terminal block for one call, for a frame that must not open one (see `upsertHost`). */
 export function findHost(
   m: ChatMessage,
   toolCallId: string,
@@ -191,11 +186,8 @@ export function clearPark(m: ChatMessage, toolCallId: string): void {
     (b) =>
       !(
         (b.kind === "approval" && b.approval.toolCallId === toolCallId) ||
-        // A question that carries its answers is no longer a park but is still a row in
-        // the transcript — what was asked and what was said, rendered as an exchange.
-        // Only one that has none is dropped, which is also the degrade path: an answer
-        // that never arrived leaves the block retired exactly as it always was, rather
-        // than stranding an unanswerable question on a settled turn.
+        // An answered question stays as a transcript row. An unanswered one is dropped, so
+        // a settled turn never strands a question nobody can answer.
         (b.kind === "question" &&
           b.question.toolCallId === toolCallId &&
           !isAnswered(b.question))
@@ -203,13 +195,8 @@ export function clearPark(m: ChatMessage, toolCallId: string): void {
   );
 }
 
-/** Upsert a terminal *block*, keyed by tool_call_id. A terminal call's
- *  `tool.started`, `approval.required`, and `tool.completed` events all land
- *  here, each filling in the part it carries onto the same block.
- *
- *  `name` rides along because more than one tool renders as a terminal and a
- *  conversation grant is recorded against a tool name — the card cannot assume which
- *  one it is holding. A new block lands at `at`, else at the end. */
+/** Upsert the terminal block for one call. `name` is kept because several tools render as
+ *  terminals and a grant is recorded per tool. A new block lands at `at`, else at the end. */
 export function upsertHost(
   m: ChatMessage,
   toolCallId: string,

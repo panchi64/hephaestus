@@ -20,6 +20,8 @@ import {
   setAccent,
   toast,
   useTheme,
+  type AccentOverrides,
+  type AccentToken,
   type SegmentedOption,
   type ThemeMode,
   type ThemePreference,
@@ -43,11 +45,19 @@ export function AppearanceSection(): JSX.Element {
   // Accents are per mode, and only the one on screen is editable.
   const mode = () => theme.resolved;
 
-  const resetAll = () => {
-    const previous = resetAllAccents();
-    toast.success("Accent colors reset", {
-      action: { label: "Undo", onClick: () => restoreAccents(previous) },
+  const offerUndo = (done: string, cleared: AccentOverrides) =>
+    toast.success(done, {
+      action: {
+        label: "Undo",
+        onClick: () => restoreAccents(cleared),
+        outlivesLock: true,
+      },
     });
+  const resetAll = () => offerUndo("Accent colors reset", resetAllAccents());
+  const resetOne = (token: AccentToken, label: string) => {
+    const cleared = { [mode()]: { [token]: accentValue(mode(), token) } };
+    resetAccent(mode(), token);
+    offerUndo(`${label} color reset`, cleared);
   };
 
   return (
@@ -57,7 +67,7 @@ export function AppearanceSection(): JSX.Element {
         <SettingRow
           label="Theme"
           description="Phosphor is dark, Paper is light. Stored locally on this device."
-          class="flex-wrap gap-3"
+          class="flex-wrap"
         >
           <Segmented
             aria-label="Theme"
@@ -71,8 +81,8 @@ export function AppearanceSection(): JSX.Element {
 
       <Panel label="Accent colors">
         <Stack gap={3}>
-          <Row align="center" justify="between">
-            <Stack gap={1}>
+          <Row gap={4} align="center" justify="between">
+            <Stack gap={1} class="min-w-0">
               <Text variant="caption" tone="dim">
                 Editing the {MODE_LABEL[mode()]} palette. Each mode keeps its
                 own colors; switch the theme above to edit the other. Stored
@@ -82,7 +92,12 @@ export function AppearanceSection(): JSX.Element {
             {/* `accentOverrides()` is the reactive read; `hasAccentOverrides` alone
                 wouldn't re-run. */}
             <Show when={accentOverrides() && hasAccentOverrides()}>
-              <Button variant="ghost" size="sm" onClick={resetAll}>
+              <Button
+                variant="ghost"
+                size="sm"
+                class="shrink-0"
+                onClick={resetAll}
+              >
                 Reset all
               </Button>
             </Show>
@@ -106,7 +121,7 @@ export function AppearanceSection(): JSX.Element {
                   onChange={(hex) => setAccent(mode(), spec.token, hex)}
                   onReset={
                     isAccentOverridden(mode(), spec.token)
-                      ? () => resetAccent(mode(), spec.token)
+                      ? () => resetOne(spec.token, spec.label)
                       : undefined
                   }
                 />

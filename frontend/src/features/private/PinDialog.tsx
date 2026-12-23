@@ -15,7 +15,13 @@ import {
   Text,
 } from "~/ui";
 import { setPrivatePin, unlockPrivate } from "./actions";
-import { pinRequest, privateStatus, settlePin, type PinMode } from "./store";
+import {
+  pinRequest,
+  privateStatus,
+  settlePin,
+  type PinMode,
+  type PinRequest,
+} from "./store";
 
 const TITLE_ID = "private-pin-title";
 const PIN_PATTERN = /^\d{4,12}$/;
@@ -33,7 +39,7 @@ export function PinDialogHost(): JSX.Element {
       class="max-w-sm"
     >
       <Show when={pinRequest()} keyed>
-        {(request) => <PinForm initial={request.mode} onDirty={setDirty} />}
+        {(request) => <PinForm request={request} onDirty={setDirty} />}
       </Show>
     </FramedOverlay>
   );
@@ -43,10 +49,10 @@ export function PinDialogHost(): JSX.Element {
 type FormMode = PinMode | "reset";
 
 function PinForm(props: {
-  initial: PinMode;
+  request: PinRequest;
   onDirty: (dirty: boolean) => void;
 }): JSX.Element {
-  const [mode, setMode] = createSignal<FormMode>(props.initial);
+  const [mode, setMode] = createSignal<FormMode>(() => props.request.mode);
   const [pin, setPin] = createSignal("");
   const [confirmPin, setConfirmPin] = createSignal("");
   const [proof, setProof] = createSignal("");
@@ -88,6 +94,7 @@ function PinForm(props: {
     }
     setError("");
     setPending(true);
+    const { request } = props;
     try {
       const current = mode();
       if (current === "unlock") await unlockPrivate(pin());
@@ -95,7 +102,7 @@ function PinForm(props: {
       else if (current === "change")
         await setPrivatePin(pin(), { currentPin: proof() });
       else await setPrivatePin(pin(), { password: proof() });
-      settlePin(true);
+      settlePin(true, request);
     } catch (err) {
       setError(describe(err, mode()));
     } finally {

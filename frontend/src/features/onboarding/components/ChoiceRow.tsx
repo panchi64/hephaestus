@@ -56,7 +56,7 @@ export function ChoiceRow(props: {
     <SettingRow
       label={props.label}
       description={props.purpose}
-      class="flex-wrap gap-4 px-3 py-3"
+      class="flex-wrap px-3 py-3"
     >
       <Select
         class="w-64 max-w-full shrink-0"

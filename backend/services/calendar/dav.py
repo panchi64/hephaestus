@@ -67,6 +67,10 @@ class DavFailed(DavError):
         self.status: int = status
 
 
+class DavNotSent(DavError):
+    """The request changed nothing: it never reached the server, or was redirected."""
+
+
 class DavUnanswered(DavError):
     """The request may have reached the server, but no answer came. A write may still be
     carried out."""
@@ -189,10 +193,12 @@ class DavCollection:
 
     async def replace(self, href: str, ics: str, etag: str | None) -> str | None:
         """Overwrite one object, unless it changed since ``etag``, and return its new etag.
-        Raises :class:`DavRefused` when the server declines."""
+        Raises :class:`DavRefused` when the server declines, or the object would be too large to
+        be read back."""
+        content = _content(ics)
         address = await self._address(href)
         headers = {"Content-Type": "text/calendar; charset=utf-8", **_unchanged_since(etag)}
-        async with self._open("PUT", address, headers, ics.encode()) as response:
+        async with self._open("PUT", address, headers, content) as response:
             _raise_for_failure(response)
             if response.status_code == 412:
                 raise DavConflict(CHANGED)
@@ -209,11 +215,13 @@ class DavCollection:
         """Create the event in the collection and return its href and etag.
 
         ``If-None-Match: *`` makes the server refuse to overwrite an existing object.
-        Raises :class:`DavRefused` when the server declines this event.
+        Raises :class:`DavRefused` when the server declines this event, or it is too large to be
+        read back.
         """
+        content = _content(ics)
         href = self.address_for(uid)
         headers = {"Content-Type": "text/calendar; charset=utf-8", "If-None-Match": "*"}
-        async with self._open("PUT", href, headers, ics.encode()) as response:
+        async with self._open("PUT", href, headers, content) as response:
             _raise_for_failure(response)
             if not 200 <= response.status_code < 300:
                 refusal = DavConflict if response.status_code == 412 else DavRefused
@@ -390,7 +398,7 @@ class DavCollection:
                         self._auth = self._basic
                         response = await self._send(method, url, headers, content)
                     if 300 <= response.status_code < 400:
-                        raise DavError(
+                        raise DavNotSent(
                             f"the server redirected to {_target(url, response)} instead; "
                             + "link the calendar to that address"
                         )
@@ -400,7 +408,7 @@ class DavCollection:
         except TimeoutError:
             raise DavUnanswered("the CalDAV server took too long to answer") from None
         except (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout) as exc:
-            raise DavError(f"could not reach the CalDAV server: {exc}") from exc
+            raise DavNotSent(f"could not reach the CalDAV server: {exc}") from exc
         except httpx2.HTTPError as exc:
             raise DavUnanswered(f"could not reach the CalDAV server: {exc}") from exc
         except httpx2.InvalidURL:
@@ -442,6 +450,19 @@ def _is_inside(collection: str, address: str) -> bool:
 def _is_plain(path: str) -> bool:
     """Whether a decoded path has no segment that a server could resolve to a collection."""
     return not {"", ".", ".."} & set(path.split("/"))
+
+
+def _content(ics: str) -> bytes:
+    """An object to write. One that `DavCollection.fetch` would not read back is refused, because
+    it could then be neither changed nor deleted from here."""
+    content = ics.encode()
+    if len(content) > MAX_OBJECT_BYTES:
+        limit = MAX_OBJECT_BYTES // (1024 * 1024)
+        raise DavRefused(
+            f"the event would take more than {limit} MB on the server, too much to be changed "
+            + "again from here; attachments count once for each date changed on its own"
+        )
+    return content
 
 
 def _unchanged_since(etag: str | None) -> dict[str, str]:

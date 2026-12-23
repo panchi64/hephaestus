@@ -16,6 +16,10 @@ export interface StatusFlagProps {
   children: string;
 }
 
+/** The state of a flag that counts what is working: at rest while nothing is. */
+export const countStatus = (working: number): Status =>
+  working > 0 ? "nominal" : "idle";
+
 /** Small chip carrying a machine state (§10.5). This is the system reporting
  *  itself, so it is the **mono voice**: uppercase, tracked, and it snaps between
  *  values rather than easing.

@@ -1,7 +1,4 @@
-/** One shared `document` keydown listener the whole app-side keymap registers
- *  bindings against, instead of every component attaching its own. Presentation
- *  only — a binding's `run()` relays intent (e.g. "toggle the panel"); it never
- *  decides anything itself. */
+/** The app's key bindings share one `document` keydown listener. */
 
 import { onCleanup } from "solid-js";
 // Not the `~/ui` barrel, whose composer imports this file.

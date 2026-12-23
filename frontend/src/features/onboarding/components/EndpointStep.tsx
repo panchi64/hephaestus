@@ -1,5 +1,6 @@
 import { createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
+import { createFormSave } from "~/lib/createFormSave";
 import { contextWindow } from "~/lib/format";
 import {
   ChoiceList,
@@ -53,7 +54,7 @@ export function EndpointStep(props: {
   const [form, setForm] = createSignal(false);
   const [testing, setTesting] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
-  const [saving, setSaving] = createSignal(false);
+  const saves = createFormSave(form);
   /** The endpoint the briefing talks about: the one last added, edited or tested. */
   const [latestId, setLatestId] = createSignal<string | null>(null);
   const leaveForm = (): void =>
@@ -151,17 +152,17 @@ export function EndpointStep(props: {
   };
 
   const saveForm = async (): Promise<void> => {
-    if (!editor.valid() || saving()) return;
-    setSaving(true);
+    if (!editor.valid()) return;
+    const sent = saves.start();
+    if (!sent) return;
     let id: string | null;
     try {
       id = await saveEndpointWithToast(editor.target(), editor.values());
+      if (id !== null && sent.here()) setForm(false);
     } finally {
-      setSaving(false);
+      sent.done();
     }
-    if (id === null) return;
-    setForm(false);
-    await test(id);
+    if (id !== null) await test(id);
   };
 
   const editEndpoint = (ep: ModelEndpoint): void => {
@@ -254,10 +255,10 @@ export function EndpointStep(props: {
         buttons={[
           { label: "Back", kbd: "esc", onClick: leaveForm },
           {
-            label: saving() ? "Saving…" : "Save & test",
+            label: saves.saving() ? "Saving…" : "Save & test",
             kbd: "↵",
             primary: true,
-            disabled: !editor.valid() || saving(),
+            disabled: !editor.valid() || saves.saving(),
             onClick: () => void saveForm(),
           },
         ]}
@@ -275,7 +276,7 @@ export function EndpointStep(props: {
             leaveForm();
           }}
         >
-          <SavingFields saving={saving()}>
+          <SavingFields saving={saves.saving()}>
             <EndpointForm
               essentials
               values={editor.values()}

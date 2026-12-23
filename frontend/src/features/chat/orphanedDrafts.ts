@@ -1,9 +1,7 @@
 /**
- * Text a closed window left under a new thread's own key (`newThreadVisit.ts`), which only
- * that window's history could reach. A window holds a Web Lock on each such key it has been
- * on, and the browser frees it with the window, so a key whose lock is free is nobody's.
- * Plain http away from localhost has no Web Locks: nothing can be told there, so nothing is
- * taken.
+ * Drafts a closed window left under a new thread's own key. A window holds a Web Lock on each
+ * key it has been on, so a free lock means nobody's. Plain http has no Web Locks away from
+ * localhost, so nothing is taken there.
  */
 
 import { loadDraft, storedDraftKeys } from "~/ui";

@@ -15,25 +15,22 @@
  * transcript and `[17]` here would be the same page, and an operator who noticed would be
  * right to stop trusting both.
  *
- * **Folding is the backend's rule, applied twice.** `stream/fold.ts` already folds by
- * `key` within a turn, keeping the highest `engagement`; a source read in turn 2 and
- * listed again in turn 7 is one source, so the same rule runs again across turns. It is
- * the same ladder (`ENGAGEMENT_ORDER`, mirrored from `core/citations`) rather than a
- * second opinion about which sighting is the stronger one.
+ * **Folding is one rule, `foldSighting`.** A turn's citations arrive folded by `key`; a
+ * source read in turn 2 and listed again in turn 7 is still one source, so the same rule
+ * runs again across turns.
  */
 
-import { ENGAGEMENT_ORDER, type ChatMessage, type Citation } from "../model";
-import { hostLabel, parseInstant } from "~/lib/format";
+import type { ChatMessage, Citation } from "../model";
+import { foldSighting, laterOf } from "../sources";
+import { hostLabel } from "~/lib/format";
 
-/** How far the run got with a source. Non-optional here: a citation that arrived without
- *  one has already been defaulted, so nothing downstream has to ask twice. */
-export type Engagement = NonNullable<Citation["engagement"]>;
+/** How far the run got with a source. */
+export type Engagement = Citation["engagement"];
 
 /** One source, as the inventory holds it. */
 export interface SourceItem {
   /** Identity — the backend's own, because a web source and a corpus passage do not
-   *  fold by the same field. Falls back for the cold path, which has not been given
-   *  one yet. */
+   *  fold by the same field. */
   key: string;
   kind: "web" | "corpus";
   url: string | null;
@@ -98,16 +95,6 @@ export const BUCKET_HINT: Record<SourceBucket, string> = {
   listed: "A search returned it and nothing opened it.",
 };
 
-/** Identity for a citation that arrived without a `key` — the cold path has not been
- *  given one yet, and a fold keyed on `undefined` would collapse the whole inventory
- *  into a single row. The same two rules the backend keys by, in the same order. */
-function keyOf(c: Citation): string {
-  if (c.key) return c.key;
-  if (c.url) return c.url;
-  if (c.sourceId || c.ref) return `${c.sourceId ?? ""}:${c.ref ?? ""}`;
-  return c.title ?? "";
-}
-
 /** Where a source came from, as one word the operator can count.
  *
  *  A host for the web (minus `www.`), the corpus source for a passage. This is what
@@ -120,69 +107,24 @@ function originOf(c: Citation): string {
   return c.ref ?? c.title ?? "";
 }
 
-/** The stronger of two sightings, field by field.
- *
- *  Not "keep the later one" and not "keep the first one" — the two sightings of a source
- *  carry different things. A search hit brings `snippet` and `published`; the fetch that
- *  follows brings `read` and nothing else, because the whole page went into the tool
- *  result beside it. Taking either wholesale throws away what the other knew. */
-function merge(into: SourceItem, c: Citation): SourceItem {
-  const engagement = c.engagement ?? "listed";
-  const stronger =
-    ENGAGEMENT_ORDER[engagement] > ENGAGEMENT_ORDER[into.engagement];
-  return {
-    ...into,
-    engagement: stronger ? engagement : into.engagement,
-    // The first non-empty value of each wins, whichever sighting brought it, except
-    // `retrievedAt`, where the *latest* is the honest answer to "when did this run last
-    // look at it".
-    title: into.title ?? c.title,
-    url: into.url ?? c.url,
-    ref: into.ref ?? c.ref,
-    snippet: into.snippet ?? c.snippet,
-    published: into.published ?? c.published,
-    retrievedAt: laterOf(into.retrievedAt, c.retrievedAt),
-    sightings: into.sightings + 1,
-  };
-}
-
-/** The later of two ISO stamps, tolerating an absent or unparseable one on either
- *  side — a stamp the backend could not produce must not blank one it could. */
-function laterOf(
-  a: string | undefined,
-  b: string | undefined,
-): string | undefined {
-  if (!a) return b;
-  if (!b) return a;
-  const ta = parseInstant(a);
-  const tb = parseInstant(b);
-  if (Number.isNaN(ta)) return b;
-  if (Number.isNaN(tb)) return a;
-  return tb > ta ? b : a;
-}
-
 /** Every source the thread touched, folded, in order of first sighting. */
 export function collectSources(messages: ChatMessage[]): SourceItem[] {
   const byKey = new Map<string, SourceItem>();
   for (const m of messages)
     for (const c of m.citations ?? []) {
-      const key = keyOf(c);
-      // A citation with no identity at all cannot be folded and cannot be told apart
-      // from the next one; dropping it is better than inventing a row that merges
-      // every anonymous source into one.
-      if (!key) continue;
+      const { key } = c;
       const existing = byKey.get(key);
       byKey.set(
         key,
         existing
-          ? merge(existing, c)
+          ? { ...foldSighting(existing, c), sightings: existing.sightings + 1 }
           : {
               key,
-              kind: c.kind ?? "web",
+              kind: c.kind,
               url: c.url,
               title: c.title,
               ref: c.ref,
-              engagement: c.engagement ?? "listed",
+              engagement: c.engagement,
               snippet: c.snippet,
               published: c.published,
               retrievedAt: c.retrievedAt,

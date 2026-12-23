@@ -34,6 +34,7 @@ from pydantic_ai.messages import (
     StatePart,
 )
 
+from core.citations import Citation, fold, stored_citations
 from core.compaction_sections import SummarySection, summary_sections
 from core.diagnostics import is_platform_failure, is_revision
 from core.envelopes import ContentPart, result_parts, split_envelopes
@@ -271,6 +272,8 @@ class MessageView:
     # flatten away, so a reload keeps the think -> call -> text sequence. Adjacent passages
     # of one kind merge, as live deltas do.
     segments: list[Segment] = field(default_factory=list)
+    # `role="assistant"` only: the turn's sources, folded as the live stream's are.
+    citations: list[Citation] = field(default_factory=list)
 
 
 SegmentKind = Literal["thinking", "text", "tool"]
@@ -839,11 +842,7 @@ def project_tree(
                         *split_envelopes(content, vouched_only=True),
                         *_fenced_parts([found.body for found in context]),
                         *_fenced_parts(
-                            [
-                                p.content
-                                for p in message.parts
-                                if isinstance(p, OPENING_CONTEXT)
-                            ]
+                            [p.content for p in message.parts if isinstance(p, OPENING_CONTEXT)]
                         ),
                     ]
                     if any(piece.kind != "text" for piece in split):
@@ -883,7 +882,13 @@ def project_tree(
                         tool.diff = file_diff(part)
                         _attach_answers(tool)
                         # A script's calls follow it on the turn, each naming it as parent.
-                        owner[part.tool_call_id].tools.extend(_script_calls(part))
+                        turn, nested = owner[part.tool_call_id], _script_calls(part)
+                        turn.tools.extend(nested)
+                        # A script's calls cite before the script's own result, as they do live.
+                        for done in (*nested, tool):
+                            if done.status == "ok":
+                                found = stored_citations(done.name, done.result, at=turn.timestamp)
+                                fold(turn.citations, found)
             _attach_tool_images(user_parts, returns, by_call)
         else:
             if assistant is None:

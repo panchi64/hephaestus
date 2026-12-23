@@ -359,11 +359,11 @@ export interface Citation {
   /** Null for a corpus passage; read `kind` before rendering a link. */
   url: string | null;
   title?: string;
-  /** Repeat sightings fold by this. Absent only on the cold path. */
-  key?: string;
-  kind?: "web" | "corpus";
+  /** Repeat sightings fold by this. */
+  key: string;
+  kind: "web" | "corpus";
   /** `listed` < `read` (reached the model) < `cited`; the highest sighting wins. */
-  engagement?: "listed" | "read" | "cited";
+  engagement: "listed" | "read" | "cited";
   snippet?: string;
   /** Unparsed provider date, any format. */
   published?: string;
@@ -373,10 +373,11 @@ export interface Citation {
 }
 
 /** Mirrors `core/citations.ENGAGEMENT_ORDER`. */
-export const ENGAGEMENT_ORDER: Record<
-  NonNullable<Citation["engagement"]>,
-  number
-> = { listed: 0, read: 1, cited: 2 };
+export const ENGAGEMENT_ORDER: Record<Citation["engagement"], number> = {
+  listed: 0,
+  read: 1,
+  cited: 2,
+};
 
 export interface ChatMessage {
   id: string;
@@ -504,6 +505,8 @@ export interface PermissionLevelSpec {
   id: PermissionLevel;
   /** Plain words; the id is backend vocabulary. */
   label: string;
+  /** Its first word, for a composer too narrow for the label. */
+  short: string;
   description: string;
 }
 
@@ -512,11 +515,13 @@ export const PERMISSION_LEVELS: readonly PermissionLevelSpec[] = [
   {
     id: "plan",
     label: "Plan only",
+    short: "Plan",
     description: "Read only. Ends in a plan for you to approve.",
   },
   {
     id: "auto",
     label: "Auto",
+    short: "Auto",
     description:
       "Works on its own inside its computer; asks before anything that leaves it.",
   },
@@ -524,6 +529,7 @@ export const PERMISSION_LEVELS: readonly PermissionLevelSpec[] = [
   {
     id: "full",
     label: "Full access",
+    short: "Full",
     description:
       "Nothing stops for you: mail, uploads, credentials and signed-in pages run unasked.",
   },

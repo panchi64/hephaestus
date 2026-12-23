@@ -1,14 +1,10 @@
 /**
- * Editing a message that is still queued on a live run, shared by the queued bubble, the
- * dock's row and the composer's recall. State only; two rules:
- *
- *   1. Take the hold before the first keystroke. The race is with the inbox's next
- *      delivery, which can inject the message before anything is typed.
- *   2. Release it on every way out: saved, cancelled or unmounted. A forgotten hold stalls
- *      the queue with nothing on screen to explain it.
+ * Editing a still-queued message. Take the hold before the first keystroke, or the next
+ * delivery can inject it, and release it on every way out, or the queue silently stalls.
  */
 
 import { createSignal, onCleanup, type Accessor } from "solid-js";
+import { beingWithdrawn, handToWithdrawal } from "./queuedWithdrawals";
 
 export interface QueuedEditDeps {
   /** The backend id of the queued message, or `undefined` for a message that is not
@@ -48,6 +44,8 @@ export function createQueuedEdit(deps: QueuedEditDeps): QueuedEdit {
   let written = "";
   const [opened, setOpened] = createSignal("");
   let from = "";
+  // Read as the editor opens, since the message can be gone by the time it closes.
+  let editingId: string | undefined;
   let giveBack: ((text: string) => void) | undefined;
   let holding = false;
 
@@ -75,15 +73,16 @@ export function createQueuedEdit(deps: QueuedEditDeps): QueuedEdit {
     setOpened(from);
     write(from);
     giveBack = deps.returnTo?.();
+    editingId = deps.messageId();
     setEditing(true);
-    if (!deps.messageId() || !deps.queued()) return;
+    if (!editingId || !deps.queued() || beingWithdrawn(editingId)) return;
     holding = true;
     deps.onHold?.(true);
   };
 
   const save = (): void => {
     const text = written.trim();
-    if (text) deps.onSave(text);
+    if (text && !handToWithdrawal(editingId, text)) deps.onSave(text);
     close();
   };
 
@@ -92,9 +91,10 @@ export function createQueuedEdit(deps: QueuedEditDeps): QueuedEdit {
     release();
     const typed = written.trim();
     const back = giveBack;
+    if (!back || !typed || typed === from.trim()) return;
+    if (handToWithdrawal(editingId, typed)) return;
     // A microtask later the composer going with this editor has let go of its draft.
-    if (back && typed && typed !== from.trim())
-      queueMicrotask(() => back(typed));
+    queueMicrotask(() => back(typed));
   });
 
   return {

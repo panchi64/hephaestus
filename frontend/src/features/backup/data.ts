@@ -15,8 +15,6 @@ import type {
   BackupManifest,
 } from "./model";
 
-/* ── Manifest + contents (the seam) ───────────────────────────────────────── */
-
 const getLastBackup = query(
   () => api.get<BackupManifest | null>("/backup/manifest"),
   "backup-manifest",
@@ -41,13 +39,8 @@ export function useBackupContents(): Accessor<BackupContents> {
   return createMemo(() => getBackupContents());
 }
 
-/* ── Mutations ────────────────────────────────────────────────────────────── */
-
-/** Run `request`, and once more after the PIN prompt if the backend wanted the Private area
- *  open. Undefined when the operator dismissed the prompt.
- *
- *  Asks through `ensureUnlocked`, not `withPrivateAccess`: a workspace a backup was
- *  restored into may have no PIN yet, and then the prompt has to choose one. */
+/** Runs `request`, again after the PIN prompt if the Private area was shut; undefined if
+ *  dismissed. Not `withPrivateAccess`: a restored workspace may have no PIN to choose yet. */
 async function askingForPin<T>(
   request: () => Promise<T>,
 ): Promise<T | undefined> {
@@ -91,10 +84,9 @@ export function importForm(secret: string, file: File): FormData {
 }
 
 /**
- * Merge a backup file into this host. Never an overwrite: records that already exist
- * are skipped, so importing the same file twice changes nothing the second time.
- * A wrong secret answers 400, a malformed file 422, an oversized one 413. Undefined when the
- * operator dismissed the PIN prompt.
+ * Merges a backup file into this host, skipping records that already exist. A wrong secret
+ * answers 400, a malformed file 422, an oversized one 413. Undefined when the operator
+ * dismissed the PIN prompt.
  *
  * The lock is read before the file is sent: a browser reports an upload refused partway as a
  * dropped connection, not as the refusal.

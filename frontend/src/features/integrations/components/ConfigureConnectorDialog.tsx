@@ -13,6 +13,7 @@ import {
   Text,
   toast,
 } from "~/ui";
+import { createFormSave } from "~/lib/createFormSave";
 import { dateTime } from "~/lib/format";
 import { updateIntegration } from "../data";
 import type { Integration } from "../model";
@@ -24,7 +25,7 @@ export function ConfigureConnectorDialog(props: {
 }): JSX.Element {
   const [url, setUrl] = createSignal(() => props.integration.baseUrl);
   const [key, setKey] = createSignal("");
-  const [saving, setSaving] = createSignal(false);
+  const saves = createFormSave();
 
   const dirty = () => url() !== props.integration.baseUrl || key() !== "";
   // A blank box means "leave what is stored", so it is no change to save.
@@ -33,23 +34,24 @@ export function ConfigureConnectorDialog(props: {
     return next && next !== props.integration.baseUrl ? next : undefined;
   };
   const canSave = () =>
-    (changedUrl() !== undefined || key().trim() !== "") && !saving();
+    (changedUrl() !== undefined || key().trim() !== "") && !saves.saving();
 
   const save = async () => {
     if (!canSave()) return;
     const { id, name } = props.integration;
-    setSaving(true);
+    const sent = saves.start();
+    if (!sent) return;
     try {
       await updateIntegration(id, {
         baseUrl: changedUrl(),
         credentials: key().trim() ? { token: key().trim() } : undefined,
       });
       toast.success(`Saved "${name}"`);
-      props.onClose();
+      if (sent.here()) props.onClose();
     } catch (err) {
       toast.error(`Couldn't save "${name}": ${errorText(err)}`);
     } finally {
-      setSaving(false);
+      sent.done();
     }
   };
 
@@ -73,7 +75,7 @@ export function ConfigureConnectorDialog(props: {
             onClick={() => void save()}
             disabled={!canSave()}
           >
-            {saving() ? "Saving…" : "Save"}
+            {saves.saving() ? "Saving…" : "Save"}
           </Button>
         </Row>
       }
@@ -90,7 +92,7 @@ export function ConfigureConnectorDialog(props: {
           <Field label="ID" value={props.integration.id} />
         </Row>
 
-        <SavingFields saving={saving()}>
+        <SavingFields saving={saves.saving()}>
           <Input
             label="Base URL"
             value={url()}

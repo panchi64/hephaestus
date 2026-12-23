@@ -72,6 +72,16 @@ test.each([
     ["sideways scroll"],
   ],
   [
+    "its current row in view",
+    `<nav style="height: 60px; overflow: hidden auto"><button aria-current="true">A</button></nav>`,
+    [],
+  ],
+  [
+    "its current row below the fold of its list",
+    `<nav style="height: 60px; overflow: hidden auto"><p style="height: 90px"></p><button aria-current="true">A</button></nav>`,
+    ["current row out of view"],
+  ],
+  [
     "a table that scrolls on purpose",
     `<div class="overflow-x-auto" style="overflow-x: auto"><p style="width: 600px">A</p></div>`,
     [],

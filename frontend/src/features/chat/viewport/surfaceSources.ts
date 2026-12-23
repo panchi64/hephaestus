@@ -93,17 +93,15 @@ export function createSurfaceSources(
   };
 }
 
-/** Views that may open now, in tab order (most pressing first). `claim` is true once per key. */
-export function arrivalClaims(
-  sources: Record<SurfaceId, SurfaceSource>,
-  claim: (key: string) => boolean,
-): SurfaceId[] {
-  return SURFACE_IDS.filter((id) => {
-    const source = sources[id];
-    return (
-      source.available() &&
-      source.opensItself() &&
-      claim(`${id}:${source.claimKey()}`)
-    );
-  });
+/** A view that may open itself, and what it opens over: once per key. */
+export interface Arrival {
+  id: SurfaceId;
+  key: string;
+}
+
+/** Views that may open now, in tab order (most pressing first). */
+export function arrivals(sources: Record<SurfaceId, SurfaceSource>): Arrival[] {
+  return SURFACE_IDS.filter(
+    (id) => sources[id].available() && sources[id].opensItself(),
+  ).map((id) => ({ id, key: `${id}:${sources[id].claimKey()}` }));
 }

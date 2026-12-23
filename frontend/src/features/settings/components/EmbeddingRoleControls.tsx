@@ -42,9 +42,9 @@ export function EmbeddingRoleControls(
     if (r?.state === "done")
       return `RE-EMBEDDED ${r.memories} MEMORIES · ${r.messages} MESSAGES`;
     if (r?.state === "degraded")
-      return (r.detail ?? "no embedding model configured").toUpperCase();
+      return (r.detail ?? "no search & memory model configured").toUpperCase();
     if (r?.state === "error") return "Re-embed failed";
-    return "Re-embed after changing the embedding model.";
+    return "Re-embed after changing the search & memory model.";
   });
 
   return (

@@ -41,7 +41,7 @@ import {
   collectSources,
   type SourceInventory,
 } from "./viewport/sourceItems";
-import { arrivalClaims, createSurfaceSources } from "./viewport/surfaceSources";
+import { arrivals, createSurfaceSources } from "./viewport/surfaceSources";
 import { SURFACE_IDS, type SurfaceId } from "./viewport/surfaces";
 import {
   claimAutoOpen,
@@ -157,6 +157,9 @@ export interface ChatViewport extends ViewportData, ViewControls {
   triggerRef: (el: HTMLButtonElement) => void;
 }
 
+const onScreen = (panel: VisiblePanel | null, id: SurfaceId): boolean =>
+  panel?.tab === id || panel?.below?.surface === id;
+
 export function useChatViewport(
   currentId: () => string | null,
   source: ViewportSource,
@@ -198,8 +201,7 @@ export function useChatViewport(
     ),
   );
   const shown = () => visible() !== null;
-  const isOpen = (id: SurfaceId): boolean =>
-    visible()?.tab === id || visible()?.below?.surface === id;
+  const isOpen = (id: SurfaceId): boolean => onScreen(visible(), id);
 
   const setPanel = (panel: PanelState, focused?: SurfaceId): void =>
     patch(focused ? { panel, focused } : { panel });
@@ -222,27 +224,35 @@ export function useChatViewport(
 
   /** Views that opened themselves into a panel already showing another, by thread. */
   const [marks, setMarks] = createSignal<ReadonlySet<string>>(new Set());
-  const markKey = (id: SurfaceId): string => `${currentId()}:${id}`;
+  const markKey = (thread: string | null, id: SurfaceId): string =>
+    `${thread}:${id}`;
 
   // A view may open a shut panel once per claim, so a manual close is respected. Into an
   // open one it never moves the operator: its tab is marked instead.
   createEffect(
-    () => {
-      const conversation = currentId();
-      return conversation === null
-        ? []
-        : arrivalClaims(surfaces, (key) =>
-            claimAutoOpen(`${conversation}:${key}`),
-          );
-    },
-    (claims) => {
+    () => ({
+      thread: currentId(),
+      arriving: arrivals(surfaces),
+      visible: visible(),
+      panel: state().panel,
+    }),
+    ({ thread, arriving, visible, panel }) => {
+      if (thread === null) return;
+      const claims = arriving
+        .filter(({ key }) => claimAutoOpen(`${thread}:${key}`))
+        .map(({ id }) => id);
       const [first, ...rest] = claims;
       if (!first) return;
-      const opened = !shown();
-      if (opened) showSurface(first);
-      const waiting = opened ? rest : claims.filter((id) => !isOpen(id));
+      if (!visible)
+        patch({ panel: selectTab(panel, first), focused: first }, thread);
+      const waiting = visible
+        ? claims.filter((id) => !onScreen(visible, id))
+        : rest;
       if (waiting.length > 0)
-        setMarks((held) => new Set([...held, ...waiting.map(markKey)]));
+        setMarks(
+          (held) =>
+            new Set([...held, ...waiting.map((id) => markKey(thread, id))]),
+        );
     },
   );
   createEffect(
@@ -250,7 +260,10 @@ export function useChatViewport(
       const now = visible();
       if (!now) return [];
       const seen = [now.tab, ...(now.below ? [now.below.surface] : [])];
-      return seen.map(markKey).filter((key) => marks().has(key));
+      const thread = currentId();
+      return seen
+        .map((id) => markKey(thread, id))
+        .filter((key) => marks().has(key));
     },
     (seen) => {
       if (seen.length > 0)
@@ -284,13 +297,16 @@ export function useChatViewport(
     return Math.max(0, list.length - (seen + 1));
   };
   createEffect(
-    () =>
-      isOpen("view") && viewState().pinnedKey === null
-        ? (items().at(-1)?.key ?? null)
-        : null,
-    (latest) => {
-      if (latest !== null && state().seen.view !== latest)
-        patch({ seen: { ...state().seen, view: latest } });
+    () => {
+      const { seen } = state();
+      const latest = items().at(-1)?.key;
+      const following = isOpen("view") && viewState().pinnedKey === null;
+      return following && latest !== undefined && seen.view !== latest
+        ? { thread: currentId() ?? "new", seen: { ...seen, view: latest } }
+        : null;
+    },
+    (read) => {
+      if (read) patch({ seen: read.seen }, read.thread);
     },
   );
 
@@ -378,7 +394,7 @@ export function useChatViewport(
     visible,
     isOpen,
     needsOperator: (id) => surfaces[id].needsOperator(),
-    arrived: (id) => marks().has(markKey(id)),
+    arrived: (id) => marks().has(markKey(currentId(), id)),
     showSurface,
     toggleSurface: (id) => (isOpen(id) ? close() : showSurface(id)),
     showBelow: (id) =>

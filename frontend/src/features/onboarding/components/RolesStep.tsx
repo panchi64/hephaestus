@@ -116,8 +116,8 @@ export function RolesStep(props: {
             embedders(),
             (sel) =>
               scanned(sel)?.kind === "embeddings"
-                ? "An embedding model: recall by meaning."
-                : "Must be an embedding model.",
+                ? "Made for search: recall by meaning."
+                : "Must return embeddings.",
             (sel) => scanned(sel)?.kind === "embeddings",
           )}
           onPick={pick("embedding")}

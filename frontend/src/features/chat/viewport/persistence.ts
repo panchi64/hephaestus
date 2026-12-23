@@ -159,18 +159,18 @@ let records = readMap(V5_KEY);
 let earlier = readMap(V4_KEY);
 const [revision, setRevision] = createSignal(0);
 
-/** Per-conversation panel state. `state()` is reactive; `patch` merges and persists. */
+/** Per-conversation panel state. `state()` is reactive; `patch` merges and persists. An
+ *  effect passes the `id` it worked out its change for, since it can't read the open one. */
 export function useViewportPersistence(conversationId: () => string): {
   state: () => ViewportPersistedState;
-  patch: (p: Partial<ViewportPersistedState>) => void;
+  patch: (p: Partial<ViewportPersistedState>, id?: string) => void;
 } {
   return {
     state: () => {
       revision();
       return read(conversationId());
     },
-    patch: (p) => {
-      const id = conversationId();
+    patch: (p, id = conversationId()) => {
       records = { ...records, [id]: { ...read(id), ...p } };
       setRevision((n) => n + 1);
       writeLS(V5_KEY, JSON.stringify(records));

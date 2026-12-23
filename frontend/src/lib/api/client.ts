@@ -1,21 +1,12 @@
-/**
- * The typed REST client — a thin `fetch` wrapper over the backend.
- *
- * Bearer auth on every request (the token from `./token`); JSON in/out; non-2xx
- * mapped to a typed {@link ApiError}. A `401`/`423` (unauthorized / vault locked)
- * clears the token and fires the registered expiry handler so the session store
- * can route back to login. This is the destination the feature `data.ts` seams
- * swap their mock bodies to.
- */
+/** The typed REST client. A non-2xx throws an {@link ApiError}, and a `401`/`423` also
+ *  expires the session. */
 import { API_BASE } from "~/lib/config";
 import { setBackendReachable } from "~/lib/stores/connectivity";
 import { getProjectScope } from "./projectScope";
 import { clearToken, getToken } from "./token";
 
-/** `fetch` wrapped to echo backend reachability. A received response — even a 4xx/5xx —
- *  means the server answered, so the backend is reachable; only a transport-level failure
- *  (`fetch` rejects) flips it false, and a deliberate abort (per-call timeout) is not a
- *  connectivity signal. The platform-status derivation reads this to tint the favicon. */
+/** `fetch` that records backend reachability: any response counts, even a 4xx/5xx, and a
+ *  deliberate abort (per-call timeout) is not a connectivity signal. */
 async function trackedFetch(
   input: string,
   init?: RequestInit,
@@ -35,10 +26,11 @@ async function trackedFetch(
 export interface ApiError {
   status: number;
   detail: string;
-  /** The input the backend blamed, when it said so (`detail: {field, message}`).
-   *  Lets a form attach `detail` to the control it names instead of only
-   *  toasting it. Absent for errors that name no field. */
+  /** The input the backend blamed (`detail: {field, message}`), so a form can attach
+   *  `detail` to that control. */
   field?: string;
+  /** The whole JSON body, for a refusal that carries data beside its `detail`. */
+  body?: unknown;
 }
 
 export function isApiError(value: unknown): value is ApiError {
@@ -57,11 +49,8 @@ export function setExpireHandler(fn: () => void): void {
   onExpire = fn;
 }
 
-/** A `401`/`423` from anywhere — a REST call here, or the run SSE stream in
- *  `~/lib/stream/runStream` (which can't go through `request()`) — clears the
- *  stale token and fires the registered expiry handler so the session store
- *  routes back to login. The one place that reacts to a rejected token; reuse
- *  this rather than re-clearing the token and invoking the handler inline. */
+/** The one reaction to a rejected token, also for callers that can't go through `request()`,
+ *  such as the run stream in `~/lib/stream/runStream`. */
 export function handleAuthFailure(): void {
   clearToken();
   onExpire?.();
@@ -71,17 +60,14 @@ function authHeaders(extra?: Record<string, string>): Record<string, string> {
   const headers: Record<string, string> = { ...extra };
   const token = getToken();
   if (token) headers["Authorization"] = `Bearer ${token}`;
-  // The one place the project scope is attached. It only ever *relays* the operator's
-  // selection — the backend resolves its own stored active project when this is
-  // absent, and decides what the scope means either way.
+  // The one place the project scope is attached. Without the header the backend uses its
+  // stored active project.
   const scope = getProjectScope();
   if (scope) headers["X-Heph-Project"] = scope;
   return headers;
 }
 
-/** The `{field, message}` object a route raises when it blames one input — the
- *  skills surface does, so its editor can attach the message to the control it
- *  names. Null for every other `detail` shape. */
+/** The `{field, message}` detail of a route that blames one input; null for any other shape. */
 function fieldDetail(body: unknown): { field: string; message: string } | null {
   const detail = (body as { detail?: unknown } | null)?.detail;
   if (!detail || typeof detail !== "object" || Array.isArray(detail))
@@ -91,12 +77,8 @@ function fieldDetail(body: unknown): { field: string; message: string } | null {
   return { field, message };
 }
 
-/** FastAPI's own `RequestValidationError` handler (triggered by any request a
- *  Pydantic model rejects before the route body runs) sends `detail` as an array
- *  of `{loc, msg, type}` objects rather than the string our hand-raised
- *  `HTTPException`s use — and a field-scoped rejection sends a `{field, message}`
- *  object. Normalize all three shapes to a single readable string so no consumer
- *  has to special-case them. */
+/** `detail` as one string. It is a string from our `HTTPException`s, a `{field, message}`
+ *  object for a field rejection, and a `{loc, msg}` array from FastAPI's request validation. */
 function normalizeDetail(body: unknown, fallback: string): string {
   const detail = (body as { detail?: unknown } | null)?.detail;
   if (typeof detail === "string") return detail;
@@ -121,14 +103,15 @@ function normalizeDetail(body: unknown, fallback: string): string {
 export async function toApiError(res: Response): Promise<ApiError> {
   let detail = res.statusText;
   let field: string | undefined;
+  let body: unknown;
   try {
-    const body = await res.json();
+    body = await res.json();
     detail = normalizeDetail(body, detail);
     field = fieldDetail(body)?.field;
   } catch {
     /* non-JSON error body — keep the status text */
   }
-  return { status: res.status, detail, field };
+  return { status: res.status, detail, field, body };
 }
 
 export interface RequestOptions {
@@ -208,14 +191,9 @@ export const api = {
   /** POST a multipart form (file upload). */
   postForm: <T>(path: string, form: FormData) =>
     sendForm<T>("POST", path, form),
-  /** PUT a multipart form — the same upload, at a caller-chosen address (e.g. a
-   *  skill bundle's file, whose path *is* its identity). */
+  /** PUT a multipart form at a caller-chosen address. */
   putForm: <T>(path: string, form: FormData) => sendForm<T>("PUT", path, form),
-  /** The raw `Response` for an auth-gated GET, after the same auth handling and error
-   *  mapping every other verb gets.
-   *
-   *  For the callers that need something off the *envelope* rather than the body — a
-   *  content header the bytes cannot carry themselves. */
+  /** The raw `Response` of a GET, for a caller that needs its headers. */
   getResponse: (path: string): Promise<Response> => send("GET", path),
   /** Fetch raw bytes (auth-gated content like artifacts) for a blob URL. */
   async getBlob(path: string): Promise<Blob> {

@@ -1,28 +1,24 @@
 import { For, Show, type Accessor } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { ListRow, Panel, Resource, Row, Text, type TextTone } from "~/ui";
-import { clockTime, shortDate } from "~/lib/format";
+import { clockTime } from "~/lib/format";
 import { refreshCalendarEvents, refreshCalendars } from "../data";
-import { eventDays, upcomingEvents } from "../days";
-import type { Calendar, CalendarEvent, SyncFailure } from "../model";
+import { upcomingEvents } from "../days";
+import type { Calendar, Occurrence, SyncFailure } from "../model";
+import { dayOf } from "../series";
 import { calendarSync } from "../syncState";
 import { CalendarMark } from "./CalendarMark";
 
 const UPCOMING = 5;
 
-const firstDay = (evt: CalendarEvent): string => {
-  const days = eventDays(evt);
-  return days ? shortDate(days.first) : "";
-};
-
 /** The calendars with their sync state, and the next few events. */
 export function CalendarSidebar(props: {
   calendars: Accessor<Calendar[]>;
   /** Events from today on, whichever month is on screen. */
-  upcoming: Accessor<CalendarEvent[]>;
+  upcoming: Accessor<Occurrence[]>;
   failedSyncs: SyncFailure[];
   now: number;
-  onEvent: (event: CalendarEvent) => void;
+  onEvent: (event: Occurrence) => void;
 }): JSX.Element {
   const syncTone = (tone: "bright" | "dim" | "alert"): TextTone =>
     tone === "alert" ? "alert" : "dim";
@@ -95,7 +91,7 @@ export function CalendarSidebar(props: {
                   onClick={() => props.onEvent(evt)}
                   right={
                     <Text variant="caption" tone="dim">
-                      {firstDay(evt)}
+                      {dayOf(evt)}
                     </Text>
                   }
                 />

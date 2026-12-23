@@ -18,7 +18,7 @@ import { createPatchById } from "./stream/patch";
  * change on either side of the wire lands here.
  */
 
-function foldLive(events: RunEvent[]): AssistantBlock[] {
+function foldLive(events: RunEvent[]): ChatMessage {
   const [messages, setMessages] = createStore<ChatMessage[]>([
     { id: "a1", role: "assistant", content: "", blocks: [], createdAt: "" },
   ]);
@@ -46,7 +46,7 @@ function foldLive(events: RunEvent[]): AssistantBlock[] {
     setTitlePending: () => {},
   });
   for (const ev of events) fold("a1", ev);
-  return messages[0].blocks ?? [];
+  return messages[0];
 }
 
 /** What a reader sees of a block: its kind and what it says or which call it is.
@@ -68,7 +68,7 @@ function shape(blocks: AssistantBlock[]): string[] {
 }
 
 test("a reload draws the turn in the order it streamed", () => {
-  const live = shape(foldLive(fixture.events as RunEvent[]));
+  const live = shape(foldLive(fixture.events as RunEvent[]).blocks ?? []);
   const reloaded = shape(
     toMessage(fixture.message as unknown as MessageDTO).blocks ?? [],
   );
@@ -77,5 +77,19 @@ test("a reload draws the turn in the order it streamed", () => {
   expect(live.filter((s) => s.startsWith("thinking")).length).toBeGreaterThan(
     1,
   );
+  expect(reloaded).toEqual(live);
+});
+
+test("a reload shows the sources that streamed", () => {
+  const live = foldLive(fixture.events as RunEvent[]).citations;
+  const reloaded = toMessage(
+    fixture.message as unknown as MessageDTO,
+  ).citations;
+  expect(live?.map((c) => c.engagement)).toEqual(["read", "listed"]);
+  // Listed by the search, then read: the row keeps what only the search knew.
+  expect(live?.[0]).toMatchObject({
+    snippet: "a sentence",
+    published: "May",
+  });
   expect(reloaded).toEqual(live);
 });

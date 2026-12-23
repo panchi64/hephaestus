@@ -1,14 +1,6 @@
 /**
- * Operations on already-recorded turns (regenerate, edit, versions, rewind, compact,
- * delete, pin, snapshot keeper). Each is a thin relay to an endpoint that returns the new
- * active path, and the store is reseated from it.
- *
- * Reseat, don't patch: regenerate/edit optimistically reset the path before streaming,
- * the rest wait for the backend. None compute the resulting tree locally.
- *
- * Every op declines while a run is live, since a live fold would keep writing to a
- * replaced message. The controls are disabled on the same condition and nothing here
- * cancels a run; a run this client is not driving reaches the backend's 409.
+ * Operations on recorded turns. The store is reseated from the backend's path, never computed
+ * locally. Every op declines while a run is live, whose fold would write to a replaced message.
  */
 
 import type { Setter } from "solid-js";
@@ -54,7 +46,6 @@ export function reseatFromDetail(
   store.setSnapshots((detail.snapshots ?? []).map(toViewSnapshotRef));
 }
 
-/** What the branching ops need from their controller. */
 export interface BranchingContext extends TranscriptStore {
   messages: ChatMessage[];
   /** A getter, because `send` adopts a new thread's id mid-flight. */
@@ -86,9 +77,7 @@ export function createBranchingOps(ctx: BranchingContext) {
   const reseat = (detail: ConversationDetailDTO) =>
     reseatFromDetail(ctx, detail);
 
-  /** Reseat only while the room is still on the thread the op targeted; the round trip
-   *  is long enough for the operator to switch threads, and a late reseat would
-   *  overwrite whichever thread is now on screen. */
+  /** A late reseat would overwrite whichever thread the operator has switched to. */
   const reseatIfCurrent = (
     conversationId: string,
     detail: ConversationDetailDTO,
@@ -96,10 +85,8 @@ export function createBranchingOps(ctx: BranchingContext) {
     if (ctx.conversationId() === conversationId) reseat(detail);
   };
 
-  /** Threads with a hand-started fold running. A fold holds a summarizer call (seconds
-   *  on a local model) with nothing else visibly changing, so the room needs this to
-   *  show it is working. Keyed by conversation because the controller outlives threads;
-   *  `createInFlight` also owns the claim-before-first-await ordering. */
+  /** Threads with a hand-started fold running, which changes nothing else on screen. Keyed by
+   *  conversation because the controller outlives threads. */
   const compacting = createInFlight<string>();
 
   /** A 409 means a turn this client is not driving (inbox-started, another tab); warn
@@ -327,10 +314,8 @@ export function createBranchingOps(ctx: BranchingContext) {
     }
   }
 
-  /** Fold older turns into a summary now instead of at the automatic threshold.
-   *  It drives a run, so `fold.ts` renders its frames whichever trigger fired. Nothing is
-   *  reseated afterwards: `conversation.compacted` already carries the checkpoint.
-   *  `focus` is what the operator asked the summary to keep. */
+  /** Compact now, keeping `focus` in the summary. Nothing is reseated afterwards:
+   *  `conversation.compacted` already carries the checkpoint. */
   async function compactNow(focus?: string): Promise<void> {
     const conversationId = ctx.conversationId();
     if (conversationId === null || ctx.sending()) return;

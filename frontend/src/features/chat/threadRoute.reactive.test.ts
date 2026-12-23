@@ -20,6 +20,8 @@ import {
 } from "~/lib/stores/stagedProject";
 import { pluginWindows } from "~/lib/stores/pluginWindows";
 import { threadTitle } from "~/lib/stores/threadTitle";
+import { clearData } from "~/features/settings/data";
+import { deleteConversation } from "./data/conversations";
 import { refreshSessions, useChatSessions } from "./data/sessions";
 import { mainChat } from "./mainChat";
 import {
@@ -148,6 +150,12 @@ async function backend(url: string, init?: RequestInit): Promise<Response> {
       ];
     return json({ conversation_id: id, run_id: `run-${id}` });
   }
+  if (path === "/data/clear/chats") {
+    const skipped = threads.filter((t) => t.id === "busy");
+    const deleted = threads.length - skipped.length;
+    threads = skipped;
+    return json({ deleted, skipped_ids: skipped.map((t) => t.id) });
+  }
   const activated = /^\/projects\/([^/]+)\/activate$/.exec(path)?.[1];
   if (activated || path === "/projects/deactivate")
     return json({
@@ -186,6 +194,10 @@ async function backend(url: string, init?: RequestInit): Promise<Response> {
     return events(run[1]!);
   }
   const detail = /^\/conversations\/([^/]+)$/.exec(path);
+  if (detail && init?.method === "DELETE") {
+    threads = threads.filter((t) => t.id !== detail[1]);
+    return new Response(null, { status: 204 });
+  }
   if (detail) {
     const id = detail[1]!;
     detailReads.push(id);
@@ -213,6 +225,8 @@ async function backend(url: string, init?: RequestInit): Promise<Response> {
   if (tasksOf) {
     filingChecks.push(tasksOf);
     if (detailFails) return json({ detail: "boom" }, 500);
+    if (!threads.some((t) => t.id === tasksOf))
+      return json({ detail: "This thread no longer exists." }, 404);
     if (!unlocked && threads.find((t) => t.id === tasksOf)?.private)
       return json({ detail: "private_locked" }, 403);
   }
@@ -1731,6 +1745,78 @@ test("deleting the open thread leaves its URL, and deleting another changes noth
   closeThread("a");
   await settle();
   expect(page.entries()).toEqual(["/chat/new"]);
+});
+
+const DRAFTS = ["chat", "edits", "agent"];
+/** Text under each of a thread's keys. */
+function writeIn(id: string): void {
+  for (const kind of DRAFTS) saveDraft(`${kind}:${id}`, `words in ${id}`);
+}
+const kept = (id: string): string[] =>
+  DRAFTS.filter((kind) => stored.has(`heph.draft.${kind}:${id}`));
+
+test("deleting a thread drops everything typed in it, and what is typed after", async () => {
+  await visit("/chat/a");
+  writeIn("a");
+  writeIn("b");
+  await deleteConversation("a");
+  expect(kept("a")).toEqual([]);
+  saveDraft("chat:a", "a late keystroke");
+  await settle();
+  expect(kept("a")).toEqual([]);
+  expect(kept("b")).toEqual(DRAFTS);
+});
+
+test("a thread deleted from another window takes its text along, and its sub-agents' too", async () => {
+  threads = [...threads, { id: "child", title: "Child", unlisted: true }];
+  await visit("/chat/a");
+  writeIn("b");
+  writeIn("child");
+  threads = threads.filter((t) => t.id === "a");
+  refreshSessions();
+  await settle();
+  expect([kept("b"), kept("child")]).toEqual([[], []]);
+});
+
+test("text in a thread that is only missing from the list stays", async () => {
+  threads = [...threads, { id: "elsewhere", title: "Other", unlisted: true }];
+  await visit("/chat/a");
+  writeIn("elsewhere");
+  saveDraft("chat:new", "no thread yet");
+  threads = threads.filter((t) => t.id !== "b");
+  refreshSessions();
+  await settle();
+  expect(kept("elsewhere")).toEqual(DRAFTS);
+  expect(loadDraft("chat:new")).toBe("no thread yet");
+});
+
+test("a deletion the backend can't confirm drops nothing", async () => {
+  await visit("/chat/a");
+  writeIn("b");
+  threads = threads.filter((t) => t.id === "a");
+  detailFails = true;
+  refreshSessions();
+  await settle();
+  expect(kept("b")).toEqual(DRAFTS);
+});
+
+test("deleting every thread keeps only the text of those left in place", async () => {
+  threads = [
+    ...threads,
+    { id: "busy", title: "Busy" },
+    { id: "elsewhere", title: "Other", unlisted: true },
+  ];
+  refreshSessions();
+  await visit("/chat/a");
+  for (const id of ["a", "b", "busy", "elsewhere"]) writeIn(id);
+  await clearData("chats");
+  await settle();
+  expect(["a", "b", "busy", "elsewhere"].map(kept)).toEqual([
+    [],
+    [],
+    DRAFTS,
+    [],
+  ]);
 });
 
 test("deleting the room's thread from another page empties the room and stays there", async () => {

@@ -26,6 +26,7 @@ export async function switchWithToast(opts: {
               toast.error(failureText("Couldn't undo", err)),
             );
         },
+        outlivesLock: true,
       },
     });
   }

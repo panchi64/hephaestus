@@ -227,6 +227,13 @@ function Page(): JSX.Element {
       >
         Send
       </Button>
+      <Combobox
+        aria-label="Nothing to pick"
+        groups={[]}
+        emptyHint="No models."
+        emptyAction={{ label: "Add one", onClick: () => log("add-one") }}
+        onOpen={() => log(`opened:${pageDirty()}`)}
+      />
       <div id="stacked" class="w-40">
         <Text class="truncate">A subject line that is far too long to fit</Text>
         <Text truncate>A preview line that is far too long to fit as well</Text>

@@ -1,5 +1,3 @@
-/** Backup / restore feature data contracts. */
-
 export interface BackupManifestItem {
   name: string;
   /** Private threads and uploads are backed up but never counted, here or in `size`. */

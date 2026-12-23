@@ -49,8 +49,17 @@ export function ComposerOverflow(props: {
                 )}
                 onClick={() => api.setOpen(!api.open())}
               >
-                more
-                <Icon name="chevron-down" size={10} class="shrink-0" />
+                <span class="@max-composer-narrow/composer:hidden">more</span>
+                <Icon
+                  name="chevron-down"
+                  size={10}
+                  class="shrink-0 @max-composer-narrow/composer:hidden"
+                />
+                <Icon
+                  name="more"
+                  size={16}
+                  class="hidden shrink-0 @max-composer-narrow/composer:block"
+                />
               </button>
             );
           }}

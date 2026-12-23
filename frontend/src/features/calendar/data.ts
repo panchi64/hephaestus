@@ -1,16 +1,18 @@
 import { query, revalidate } from "@solidjs/router";
 import { createMemo, type Accessor } from "solid-js";
-import { api } from "~/lib/api";
+import { api, isApiError } from "~/lib/api";
 import type {
   Calendar,
   CalendarEvent,
   EventPatch,
+  LostDate,
   NewEvent,
+  Occurrence,
+  OccurrencePatch,
+  StoredEvent,
   SyncFailure,
 } from "./model";
 import { toRecurrence } from "./recurrence";
-
-/* ── Backend DTOs → seam types ────────────────────────────────────────────── */
 
 interface CalendarOut {
   id: string;
@@ -37,12 +39,15 @@ interface EventFields {
 /** A stored event. For a series, `start` and `end` are its first occurrence's. */
 interface EventOut extends EventFields {
   id: string;
+  changedDates: string[];
 }
 
 interface OccurrenceOut extends EventFields {
   occurrenceId: string;
   eventId: string;
   recurring: boolean;
+  originalStart: string;
+  changed: boolean;
 }
 
 type DraftOut = Omit<EventFields, "calendarId">;
@@ -76,12 +81,15 @@ function toEvent(
   };
 }
 
-const toOccurrence = (dto: OccurrenceOut): CalendarEvent =>
-  toEvent(dto, {
+const toOccurrence = (dto: OccurrenceOut): Occurrence => ({
+  ...toEvent(dto, {
     id: dto.occurrenceId,
     eventId: dto.eventId,
     recurring: dto.recurring,
-  });
+  }),
+  originalStart: dto.originalStart,
+  changed: dto.changed,
+});
 
 function toCalendar(dto: CalendarOut): Calendar {
   return {
@@ -93,8 +101,6 @@ function toCalendar(dto: CalendarOut): Calendar {
     lastSyncedAt: dto.lastSyncedAt ?? undefined,
   };
 }
-
-/* ── Calendars (the seam) ─────────────────────────────────────────────────── */
 
 async function fetchCalendars(): Promise<Calendar[]> {
   const out = await api.get<{ items: CalendarOut[] }>("/calendar/calendars");
@@ -117,8 +123,6 @@ export async function createLocalCalendar(name: string): Promise<void> {
   refreshCalendars();
 }
 
-/* ── Events (the seam) ────────────────────────────────────────────────────── */
-
 /** ISO instants bounding what to load. Recurrences are expanded inside it, so the window
  *  is what keeps an open-ended rule finite. */
 export interface EventWindow {
@@ -126,10 +130,7 @@ export interface EventWindow {
   end: string;
 }
 
-async function fetchEvents(
-  start: string,
-  end: string,
-): Promise<CalendarEvent[]> {
+async function fetchEvents(start: string, end: string): Promise<Occurrence[]> {
   const out = await api.get<{ items: OccurrenceOut[] }>(
     `/calendar/occurrences?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
   );
@@ -140,7 +141,7 @@ const getCalendarEvents = query(fetchEvents, "calendar:events");
 
 export function useCalendarEvents(
   window: Accessor<EventWindow>,
-): Accessor<CalendarEvent[]> {
+): Accessor<Occurrence[]> {
   return createMemo(() => {
     const w = window();
     return getCalendarEvents(w.start, w.end);
@@ -153,22 +154,30 @@ export function refreshCalendarEvents(): void {
 
 /** The stored event behind an occurrence. A series' times are its first occurrence's,
  *  which is what an edit to it changes. */
-export async function fetchStoredEvent(
-  eventId: string,
-): Promise<CalendarEvent> {
+export async function fetchStoredEvent(eventId: string): Promise<StoredEvent> {
   const dto = await api.get<EventOut>(`/calendar/events/${eventId}`);
-  return toEvent(dto, {
+  const changedDates = dto.changedDates.length;
+  const stored = toEvent(dto, {
     id: dto.id,
     eventId: dto.id,
-    recurring: dto.rrule !== null,
+    recurring: dto.rrule !== null || changedDates > 0,
   });
+  return { ...stored, changedDates };
 }
-
-/* ── Mutations ────────────────────────────────────────────────────────────── */
 
 export async function createEvent(input: NewEvent): Promise<void> {
   await api.post("/calendar/events", input);
   refreshCalendarEvents();
+}
+
+/** Rereads the events once a change is answered. A refused one can still change what is stored:
+ *  part of it was saved, the server's answer was lost, or the server had dates not shown here. */
+async function thenReread(change: Promise<unknown>): Promise<void> {
+  try {
+    await change;
+  } finally {
+    refreshCalendarEvents();
+  }
 }
 
 /** Changes a stored event, on its server too; a series changes as a whole. */
@@ -176,27 +185,38 @@ export async function updateEvent(
   eventId: string,
   patch: EventPatch,
 ): Promise<void> {
-  try {
-    await api.patch(`/calendar/events/${eventId}`, patch);
-  } finally {
-    // A failed move to another calendar can come after the other changes were saved.
-    refreshCalendarEvents();
-  }
+  await thenReread(api.patch(`/calendar/events/${eventId}`, patch));
+}
+
+const PRECONDITION_REQUIRED = 428;
+
+/** The dates a refused edit of a series would delete, or `null` for any other failure. */
+export function lostDatesOf(err: unknown): LostDate[] | null {
+  if (!isApiError(err) || err.status !== PRECONDITION_REQUIRED) return null;
+  const body = err.body as { changedDates?: LostDate[] } | null | undefined;
+  return body?.changedDates?.length ? body.changedDates : null;
 }
 
 /** Deletes a stored event, every occurrence of a series included. One that was synced is
  *  deleted from its server too. */
 export async function deleteEvent(eventId: string): Promise<void> {
-  await api.del(`/calendar/events/${eventId}`);
-  refreshCalendarEvents();
+  await thenReread(api.del(`/calendar/events/${eventId}`));
+}
+
+const occurrencePath = (date: Occurrence): string =>
+  `/calendar/events/${date.eventId}/occurrences?originalStart=${encodeURIComponent(date.originalStart)}`;
+
+/** Changes one occurrence, on its server too, and leaves the rest of its series. */
+export async function updateOccurrence(
+  date: Occurrence,
+  patch: OccurrencePatch,
+): Promise<void> {
+  await thenReread(api.patch(occurrencePath(date), patch));
 }
 
 /** Deletes one occurrence, from its server too, and leaves the rest of its series. */
-export async function deleteOccurrence(event: CalendarEvent): Promise<void> {
-  await api.del(
-    `/calendar/events/${event.eventId}/occurrences?start=${encodeURIComponent(event.start)}`,
-  );
-  refreshCalendarEvents();
+export async function deleteOccurrence(date: Occurrence): Promise<void> {
+  await thenReread(api.del(occurrencePath(date)));
 }
 
 /** Syncs every calendar linked to a server (`CAL-2`). */

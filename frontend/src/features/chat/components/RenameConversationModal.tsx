@@ -9,6 +9,7 @@ import {
   Stack,
   toast,
 } from "~/ui";
+import { createFormSave } from "~/lib/createFormSave";
 import { couldnt } from "../couldnt";
 import { renameConversation } from "../data";
 import { threadToast, whileShown } from "../whileShown";
@@ -30,7 +31,7 @@ export interface RenameConversation {
 export function createRenameConversation(): RenameConversation {
   const [target, setTarget] = createSignal<RenameTarget | null>(null);
   const [value, setValue] = createSignal("");
-  const [saving, setSaving] = createSignal(false);
+  const saves = createFormSave(target);
   const close = (): void => {
     setTarget(null);
     setValue("");
@@ -39,7 +40,7 @@ export function createRenameConversation(): RenameConversation {
     const thread = target();
     return thread !== null && value().trim() !== thread.title;
   };
-  const ready = () => changed() && value().trim() !== "" && !saving();
+  const ready = () => changed() && value().trim() !== "" && !saves.saving();
 
   // The lock takes a private thread's title off the screen, and the dialog holds it.
   createEffect(
@@ -55,15 +56,16 @@ export function createRenameConversation(): RenameConversation {
   const submit = async (): Promise<void> => {
     const thread = target();
     if (!thread || !ready()) return;
-    setSaving(true);
+    const sent = saves.start();
+    if (!sent) return;
     try {
       await renameConversation(thread.id, value().trim());
-      setTarget((now) => (now === thread ? null : now));
+      if (sent.here()) close();
       toast.success("Thread renamed");
     } catch (err) {
       threadToast(thread.id).error(couldnt("rename the thread", err));
     } finally {
-      setSaving(false);
+      sent.done();
     }
   };
 
@@ -81,7 +83,7 @@ export function createRenameConversation(): RenameConversation {
         title="Rename thread"
       >
         <Stack gap={3}>
-          <SavingFields saving={saving()}>
+          <SavingFields saving={saves.saving()}>
             <Input
               label="Title"
               autofocus
@@ -100,7 +102,7 @@ export function createRenameConversation(): RenameConversation {
             <Button
               variant="primary"
               disabled={!ready()}
-              pending={saving()}
+              pending={saves.saving()}
               onClick={() => void submit()}
             >
               Rename
