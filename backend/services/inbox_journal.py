@@ -34,6 +34,7 @@ def _stop_of(row: InboxWaiting, detail: str | None) -> StopNote | None:
     cause = StopCause(row.stop_cause) if known and row.stop_cause else None
     return StopNote(cause, detail)
 
+
 logger = logging.getLogger(__name__)
 
 _SOURCE: TypeAdapter[MessageSource] = TypeAdapter(MessageSource)

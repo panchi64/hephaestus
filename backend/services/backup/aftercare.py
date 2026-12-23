@@ -1,6 +1,7 @@
 """What an import leaves to be rebuilt here: vectors, the search index, unfinished
-extractions, and which files the Private area holds. A restored thread is in use as soon as its
-batch is written, so nothing here may touch what the store holds of it."""
+extractions, the thread list's count and preview, and which files the Private area holds. A
+restored thread is in use as soon as its batch is written, so nothing here may touch what the
+store holds of it."""
 
 from __future__ import annotations
 
@@ -23,6 +24,8 @@ logger = logging.getLogger(__name__)
 
 #: Ids named in one query.
 _AT_ONCE = 500
+#: Threads whose list columns are written in one transaction, which holds SQLite's only writer.
+_FILLED_AT_ONCE = 20
 
 
 @dataclass(frozen=True)
@@ -46,6 +49,11 @@ class ImportAftercare:
                 logger.exception("backup: restored upload %s wasn't indexed", upload_id)
         if threads or report.written.get(Memory.__name__):
             self.reindexer.trigger(owner_id)
+        try:
+            for some in batched(threads, _FILLED_AT_ONCE, strict=False):
+                await self.conversations.fill_unfilled(some)
+        except Exception:  # the list works unfilled rows out as it reads them
+            logger.exception("backup: restored threads' list columns weren't filled")
 
     async def _announce_private(self, owner_id: str, threads: set[str]) -> None:
         """File every restored thread again, so whatever keeps the session folders apart

@@ -356,6 +356,14 @@ class RunRegistry:
             r.owner_id == owner_id and not r.is_terminal for r in self._runs.values()
         )
 
+    def working(self, owner_id: str) -> bool:
+        """As :meth:`busy`, but a run parked on the operator doesn't count: it can stay that
+        way across restarts, and background work mustn't wait on an answer."""
+        return any(key[0] == owner_id for key in self._claims) or any(
+            r.owner_id == owner_id and not r.is_terminal and not r.is_parked
+            for r in self._runs.values()
+        )
+
     # --- claim (pre-submit / pre-mutation mutual exclusion) --------------------
     def claim(self, conversation_id: str, owner_id: str) -> None:
         """Check-and-claim ``conversation_id`` for a request about to reposition the active

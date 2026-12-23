@@ -70,8 +70,8 @@ class CorpusChunk(Table, table=True):
     ordinal: int = 0
     # AEAD ciphertext of the chunk text (the source of truth for retrieval).
     text_enc: str
-    # AEAD ciphertext of the embedding (a JSON float array); None until embedded
-    # (a chunk is inserted with a null vector, then the backfill seals it).
+    # AEAD ciphertext of the embedding (`services.embeddings.encode_vector`); None until
+    # embedded (a chunk is inserted with a null vector, then the backfill seals it).
     embedding_enc: str | None = None
     # Embedding provenance for EMB-2: which model/space produced the vector.
     embedding_model: str | None = None

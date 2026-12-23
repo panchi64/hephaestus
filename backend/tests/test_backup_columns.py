@@ -22,7 +22,8 @@ from .test_backup_threads import OWNER, Host, host, payload_of, sealed, table
 
 #: What a restored row holds instead, by table. ``...`` is a value made up here.
 CHANGED: dict[str, dict[str, object]] = {
-    "Conversation": {"workspace_key": None},
+    # The importing host works the list's columns out from the messages.
+    "Conversation": {"workspace_key": None, "message_count": None, "last_preview_enc": None},
     # A memory's id names its file on the host it came from.
     "Memory": {"id": ...},
     "Message": {"embedding_enc": None, "embedding_model": None, "embedding_dim": None},

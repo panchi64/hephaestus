@@ -93,7 +93,8 @@ class PersistJob:
     @property
     def moves_listing(self) -> bool:
         """Whether it changes the thread's row in the listing: its count, preview, model or
-        last activity."""
+        last activity. An active-leaf move leaves the stored count and preview as they are,
+        since they cover every branch."""
         return self.kind in ("messages", "active_leaf", "delete")
 
 

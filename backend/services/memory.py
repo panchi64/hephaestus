@@ -459,7 +459,7 @@ class MemoryStore:
                 (
                     row.id,
                     row.embedding_model,
-                    np.asarray(decode_vector(self._vault, row.embedding_enc)),
+                    np.asarray(decode_vector(self._vault, row.embedding_enc), dtype=np.float64),
                 )
                 for row in rows
                 if row.embedding_enc is not None

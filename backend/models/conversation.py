@@ -35,13 +35,14 @@ class Conversation(Table, table=True):
     # No natural key: two threads are the same thread only by id. A thread that is already
     # here is skipped whole, since either side may have grown and the two trees share one
     # `seq` counter. A restored thread never comes back at Full, a standing permission.
+    # The list's columns are left out: a file could make them disagree with its messages.
     __backup__: ClassVar[BackupSpec] = BackupSpec(
         section="threads",
         requires=("agents", "settings", "uploads"),
         nested_by="parent_id",
         scratch_flag="ephemeral",
         private_flag="private",
-        omit=("workspace_key",),
+        omit=("workspace_key", "message_count", "last_preview_enc"),
         refs=(
             BackupRef("project_id", "Project"),
             BackupRef("model_endpoint_id", "ModelEndpoint", clears=("model_name",)),
@@ -105,6 +106,11 @@ class Conversation(Table, table=True):
     # step with active_leaf_id by the write-behind store; structural metadata, not
     # user content, so it stays in the clear. Null until the first answer.
     model: str | None = None
+    # How many messages are stored, on every branch and with checkpoints. Null is not known yet
+    # (`services/thread_list_backfill.py`), and says the same of the preview below.
+    message_count: int | None = Field(default=None)
+    # AEAD ciphertext of how the newest stored message starts. Null when it has no text.
+    last_preview_enc: str | None = Field(default=None)
     # A scratch conversation that the listing hides — used by the side-by-side
     # compare surface, where each pane is a throwaway thread the operator never
     # meant to keep. Still a fully real conversation (readable, resumable, branch-

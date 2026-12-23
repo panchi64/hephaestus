@@ -20,7 +20,7 @@ from __future__ import annotations
 import asyncio
 import math
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Hashable, Iterable
+from collections.abc import Callable, Hashable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from itertools import batched, count
@@ -59,7 +59,7 @@ class Loaded[M]:
 
     doc: Doc[M]
     text: str
-    vector: list[float] | None = None
+    vector: Sequence[float] | NDArray[np.float32] | None = None
     model: str | None = None
 
 

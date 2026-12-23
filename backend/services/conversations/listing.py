@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from datetime import datetime
 from typing import override
 
@@ -14,59 +14,33 @@ from models.conversation import Conversation, Message
 from services.projects import project_clause
 
 from .core import StoreCore
+from .list_columns import (
+    StoredMessages,
+    clip_preview,
+    fill_list_columns,
+    open_preview,
+    read_messages,
+)
 from .reading import path_tip
 from .records import ConversationSummaryView
 
 
-def _db_stats(session: Session, conversation_ids: list[str]) -> dict[str, tuple[int, str | None]]:
-    """(message_count, last-message text) per conversation, from the durable rows.
-
-    One ``COUNT … GROUP BY`` for the counts and one max-seq lookup for the last
-    text — no per-conversation row scan. Used only for **cold** conversations (no
-    in-memory tree): the count is the total node count and the preview the latest
-    by seq, which can include off-path branches; an active conversation overrides
-    both from its tree (exact for the visible path). The returned text is still the
-    encrypted ``Message.text`` ciphertext; the caller decrypts only what it renders.
-    The last-used model isn't derived here — it rides denormalized on the
-    ``Conversation`` row (kept in step with the active leaf), so listing never has
-    to open a message blob."""
-    if not conversation_ids:
-        return {}
-    counts = dict(
-        session.exec(
-            select(Message.conversation_id, func.count())
-            .where(col(Message.conversation_id).in_(conversation_ids))
-            .group_by(Message.conversation_id)
-        ).all()
-    )
-    latest = (
-        select(Message.conversation_id, func.max(Message.seq).label("seq"))
-        .where(col(Message.conversation_id).in_(conversation_ids))
-        .group_by(Message.conversation_id)
-        .subquery()
-    )
-    last_text = dict(
-        session.exec(
-            select(Message.conversation_id, Message.text).join(
-                latest,
-                (col(Message.conversation_id) == latest.c.conversation_id)
-                & (Message.seq == latest.c.seq),
-            )
-        ).all()
-    )
-    return {cid: (counts.get(cid, 0), last_text.get(cid)) for cid in conversation_ids}
+def _unfilled_messages(
+    session: Session, conversations: Sequence[Conversation]
+) -> dict[str, StoredMessages]:
+    """The fallback for rows whose list columns are still null: their message rows, read."""
+    return read_messages(session, [c.id for c in conversations if c.message_count is None])
 
 
 class ListingMixin(StoreCore):
     def _summarize(
-        self, conversation: Conversation, db_count: int, last_text_enc: str | None
+        self, conversation: Conversation, unfilled: StoredMessages | None
     ) -> ConversationSummaryView:
         """Build a listing summary, preferring the in-memory tree's active-path
         count + preview + model (exact for the visible thread, and ahead of the DB
-        by the write-behind drainer) over the durable rows. Runs outside the DB
-        session — only touches the vault + cache. The cold model comes from the
-        denormalized ``Conversation.model``, kept in step with the active leaf, so
-        warm and cold agree and listing never opens a blob."""
+        by the write-behind drainer) over the row's own columns, which count every branch.
+        ``unfilled`` stands in for the columns of a row that lacks them. Runs outside the DB
+        session — only touches the vault + cache."""
         cached = self._cache.get(conversation.id)
         if cached is not None:
             path = cached.active_path()
@@ -74,17 +48,19 @@ class ListingMixin(StoreCore):
             count = sum(not node.compacted for node in path)
             preview, model = path_tip(path)
         else:
-            count = db_count
-            decrypted = self._vault.decrypt_str(last_text_enc).strip() if last_text_enc else ""
-            preview = decrypted or None
             model = conversation.model
+            if unfilled is not None:
+                count, preview = unfilled.total, open_preview(self._vault, unfilled.newest_text_enc)
+            else:
+                count = conversation.message_count or 0
+                preview = open_preview(self._vault, conversation.last_preview_enc)
         return ConversationSummaryView(
             id=conversation.id,
             title=self._open_title(conversation),
             created_at=conversation.created_at,
             updated_at=conversation.updated_at,
             message_count=count,
-            preview=preview[:140] if preview else None,
+            preview=clip_preview(preview) if preview else None,
             work_summary=self._open_work_summary(conversation),
             model=model,
             project_id=conversation.project_id,
@@ -107,7 +83,7 @@ class ListingMixin(StoreCore):
         ``visible_projects`` is the project scope (``services.projects``); ``None`` — the
         default — means no filtering, which is what every non-route caller wants."""
 
-        def work(session: Session) -> list[tuple[Conversation, int, str | None]]:
+        def work(session: Session) -> list[tuple[Conversation, StoredMessages | None]]:
             query = (
                 select(Conversation)
                 .where(Conversation.owner_id == owner_id)
@@ -119,8 +95,8 @@ class ListingMixin(StoreCore):
             if scope is not None:
                 query = query.where(scope)
             conversations = session.exec(query.order_by(col(Conversation.updated_at).desc())).all()
-            stats = _db_stats(session, [c.id for c in conversations])
-            return [(c, *stats.get(c.id, (0, None))) for c in conversations]
+            unfilled = _unfilled_messages(session, conversations)
+            return [(c, unfilled.get(c.id)) for c in conversations]
 
         rows = await in_session(self._engine, work)
         return [self._summarize(*row) for row in rows]
@@ -150,17 +126,45 @@ class ListingMixin(StoreCore):
         """A single conversation's listing summary, or None if it isn't owned by
         ``owner_id``. Reads one thread's rows, not the whole corpus."""
 
-        def work(session: Session) -> tuple[Conversation, int, str | None] | None:
+        def work(session: Session) -> tuple[Conversation, StoredMessages | None] | None:
             conversation = session.get(Conversation, conversation_id)
             if conversation is None or conversation.owner_id != owner_id:
                 return None
-            count, last_text_enc = _db_stats(session, [conversation_id])[conversation_id]
-            return conversation, count, last_text_enc
+            return conversation, _unfilled_messages(session, [conversation]).get(conversation_id)
 
         result = await in_session(self._engine, work)
         if result is None:
             return None
         return self._summarize(*result)
+
+    async def unfilled_ids(self, *, after: str, limit: int) -> list[str]:
+        """Threads whose row lacks the list's columns, any owner's, in id order past ``after``."""
+
+        def work(session: Session) -> list[str]:
+            return list(
+                session.exec(
+                    select(Conversation.id)
+                    .where(col(Conversation.message_count).is_(None), Conversation.id > after)
+                    .order_by(Conversation.id)
+                    .limit(limit)
+                ).all()
+            )
+
+        return await in_session(self._engine, work)
+
+    async def fill_unfilled(self, conversation_ids: Collection[str]) -> None:
+        """Fill the list's columns of those threads that still lack them, in one transaction."""
+
+        def work(session: Session) -> None:
+            for conversation in session.exec(
+                select(Conversation).where(
+                    col(Conversation.id).in_(conversation_ids),
+                    col(Conversation.message_count).is_(None),
+                )
+            ).all():
+                fill_list_columns(session, self._vault, conversation)
+
+        await in_session(self._engine, work)
 
     async def titles(
         self, conversation_ids: list[str], owner_id: str, *, include_private: bool = True
@@ -225,8 +229,7 @@ class ListingMixin(StoreCore):
             # form aggregates every message the operator has ever sent on every sweep —
             # a minute-by-minute full scan to learn the count for the handful of threads
             # that pass the filters below, most passes finding nothing to do at all.
-            # Correlated, it runs per surviving row against the `conversation_id` index,
-            # which is the same shape `_db_stats` uses for the same question.
+            # Correlated, it runs per surviving row against the `conversation_id` index.
             message_count = (
                 select(func.count())
                 .select_from(Message)

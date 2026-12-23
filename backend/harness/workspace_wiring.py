@@ -48,8 +48,10 @@ from services.sealing import seal_legacy_column
 from services.settings_store import SettingsStore, TurnTuning
 from services.standing_changes import StandingChanges
 from services.task_list import ConversationTasks
+from services.thread_list_backfill import ThreadListBackfill
 from services.thread_list_signal import ThreadListSignal
 from services.traces import TraceStore
+from services.vector_packing import pack_legacy_vectors
 from services.vm import ConversationMachines, GuestWrites, Platform, Previews, ServicesMachine
 from services.vm.egress import EgressGate, UploadGrants
 from services.vm.target import machine_prefix
@@ -272,6 +274,17 @@ async def wire_workspace(
         start=state.work_summaries.start,
         stop=state.work_summaries.stop,
     )
+    list_backfill = ThreadListBackfill(state.conversations, state.runs, OPERATOR_ID)
+    await lifecycle.start(
+        "thread-list-backfill", start=list_backfill.start, stop=list_backfill.stop
+    )
+
+    async def pack_vectors() -> None:
+        # One after the other: two passes that read then write refuse each other's update.
+        _ = await list_backfill.finished.wait()
+        _ = await pack_legacy_vectors(engine, vault, state.runs, OPERATOR_ID)
+
+    _ = lifecycle.track("vector-packing", pack_vectors())
 
     # Handles still hand-wired above, registered so manifests can resolve them.
     for handle in (

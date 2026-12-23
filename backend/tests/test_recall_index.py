@@ -30,6 +30,11 @@ class CountingVault(Vault):
         self.opened += 1
         return super().decrypt_str(token)
 
+    @override
+    def decrypt_bytes(self, token: bytes) -> bytes:
+        self.opened += 1
+        return super().decrypt_bytes(token)
+
 
 async def _store(embedder: Embedder | None = None) -> tuple[Engine, CountingVault, MemoryStore]:
     engine = make_engine("sqlite:///:memory:")

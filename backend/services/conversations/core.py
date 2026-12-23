@@ -336,6 +336,7 @@ class StoreCore:
                 owner_id=owner_id,
                 title_enc=self._seal_title(title),
                 ephemeral=ephemeral,
+                message_count=0,
                 project_id=project_id,
                 agent_name=agent_name,
                 parent_id=parent_id,

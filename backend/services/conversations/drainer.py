@@ -14,6 +14,7 @@ from core.db import in_session
 from models.conversation import Conversation, Message
 
 from .core import StoreCore
+from .list_columns import fill_list_columns
 from .rows import EmbedJob, PersistJob, defer_fk
 
 logger = logging.getLogger(__name__)
@@ -85,6 +86,7 @@ class DrainerMixin(StoreCore):
             conversation.active_leaf_id = job.active_leaf_id
             conversation.model = job.model
             conversation.updated_at = datetime.now(UTC)
+            fill_list_columns(session, self._vault, conversation)
 
         await in_session(self._engine, work)
         if texts := [(row.id, row.text) for row in job.rows if row.text.strip()]:
@@ -111,6 +113,7 @@ class DrainerMixin(StoreCore):
             conversation.active_leaf_id = job.active_leaf_id
             conversation.model = job.model
             conversation.updated_at = datetime.now(UTC)
+            fill_list_columns(session, self._vault, conversation)
 
         await in_session(self._engine, work)
 

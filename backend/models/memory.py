@@ -47,7 +47,7 @@ class Memory(Table, table=True):
     content_enc: str
     # AEAD ciphertext of the one-line catalog entry; None reads as the content's first line.
     description_enc: str | None = None
-    # AEAD ciphertext of the embedding (a JSON float array); None when the
+    # AEAD ciphertext of the embedding (`services.embeddings.encode_vector`); None when the
     # embedding capability was unavailable at write time (keyword-only recall).
     embedding_enc: str | None = None
     # Embedding provenance for EMB-2: which model/space produced the vector.
