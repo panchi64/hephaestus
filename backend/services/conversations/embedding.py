@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import override
 
-from sqlalchemy import or_
-from sqlmodel import Session, col, select
+from sqlmodel import Session, col, func, select
 
 from core.db import in_session
 from models.conversation import Conversation, Message
-from services.embeddings import embed_and_seal_rows
+from services.embeddings import embed_and_seal_rows, needs_embedding
 
 from .core import StoreCore
 from .rows import EmbedJob
@@ -40,6 +40,24 @@ class EmbeddingMixin(StoreCore):
         :meth:`reindex_embeddings`."""
         return await self.reindex_embeddings(owner_id, current_model=None, batch_size=batch_size)
 
+    async def count_stale(
+        self, owner_id: str, *, current_model: str | None = None, include_private: bool = True
+    ) -> int:
+        """How many messages :meth:`reindex_embeddings` would report embedding."""
+
+        def work(session: Session) -> int:
+            query = (
+                select(func.count())
+                .select_from(Message)
+                .join(Conversation, col(Message.conversation_id) == Conversation.id)
+                .where(Conversation.owner_id == owner_id, needs_embedding(Message, current_model))
+            )
+            if not include_private:
+                query = query.where(col(Conversation.private).is_(False))
+            return session.exec(query).one()
+
+        return await in_session(self._engine, work)
+
     async def reindex_embeddings(
         self,
         owner_id: str,
@@ -47,6 +65,7 @@ class EmbeddingMixin(StoreCore):
         current_model: str | None = None,
         batch_size: int = 64,
         include_private: bool = True,
+        on_progress: Callable[[int], None] | None = None,
     ) -> int:
         """Best-effort: (re-)embed content-bearing messages whose vector is missing,
         or — when ``current_model`` is given — was produced by a different model than
@@ -63,17 +82,8 @@ class EmbeddingMixin(StoreCore):
             query = (
                 select(Message.id, Message.text, Conversation.private)
                 .join(Conversation, col(Message.conversation_id) == Conversation.id)
-                .where(Conversation.owner_id == owner_id)
+                .where(Conversation.owner_id == owner_id, needs_embedding(Message, current_model))
             )
-            if current_model is None:
-                query = query.where(col(Message.embedding_enc).is_(None))
-            else:
-                query = query.where(
-                    or_(
-                        col(Message.embedding_enc).is_(None),
-                        col(Message.embedding_model) != current_model,
-                    )
-                )
             rows = session.exec(query).all()
             return [(rid, self._vault.decrypt_str(text), private) for rid, text, private in rows]
 
@@ -93,4 +103,5 @@ class EmbeddingMixin(StoreCore):
             pending=items,
             batch_size=batch_size,
             uncounted=uncounted,
+            on_progress=on_progress,
         )

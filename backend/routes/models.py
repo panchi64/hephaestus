@@ -331,6 +331,9 @@ class ReindexStatusView(BaseModel):
     messages: int
     detail: str | None = None
     completed_at: datetime | None = None
+    # How far a running reindex is; both 0 until it has counted what there is to do.
+    done: int
+    total: int
 
 
 def _reindex_view(status: ReindexStatus) -> ReindexStatusView:
@@ -340,6 +343,8 @@ def _reindex_view(status: ReindexStatus) -> ReindexStatusView:
         messages=status.messages,
         detail=status.detail,
         completed_at=status.completed_at,
+        done=status.done,
+        total=status.total,
     )
 
 

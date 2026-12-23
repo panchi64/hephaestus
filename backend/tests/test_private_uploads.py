@@ -165,6 +165,7 @@ async def test_a_reindex_counts_private_files_only_when_asked(
     chunks = CorpusChunkStore(env.engine, env.vault, FakeEmbedder())
     adapter = UploadsAdapter(env.engine, chunks, env.vault.unlocked_event)
 
+    assert await chunks.count_stale(OWNER, include_private=include_private) == counted
     assert await adapter.reindex(OWNER, include_private=include_private) == counted
     assert await adapter.reindex(OWNER, include_private=True) == 0
 

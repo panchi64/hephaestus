@@ -1,60 +1,54 @@
-import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
+import { pct } from "~/lib/format";
 import { cx } from "../cx";
-import { Text, type TextTone } from "../primitives/Text";
+import { Text } from "../primitives/Text";
+import { DotGrid } from "./DotGrid";
+import {
+  PROGRESS_COLS,
+  PROGRESS_ROWS,
+  PROGRESS_TRACK,
+  progressPath,
+} from "./progressDots";
 
 export interface ProgressBarProps {
-  /** 0–100. Omit for an indeterminate "Updating…" band (still no spinner). */
-  value?: number;
-  label?: string;
-  /** Accent of the fill. Defaults to nominal. */
-  tone?: Extract<TextTone, "nominal" | "warn" | "alert" | "info">;
-  /** Show the numeric percentage (tabular) on the right. */
-  showValue?: boolean;
+  /** 0–100. */
+  value: number;
+  /** What is progressing. */
+  "aria-label": string;
   class?: string;
 }
 
-const fillBg: Record<NonNullable<ProgressBarProps["tone"]>, string> = {
-  nominal: "bg-nominal",
-  warn: "bg-warn",
-  alert: "bg-alert",
-  info: "bg-info",
-};
-
-/** Determinate progress as a mechanical bar — used for downloads, uploads,
- *  index passes. Never a spinner. */
+/** How far work with a known end is, in braille dots that light one at a time, with the
+ *  percentage beside them. It moves only when the value does. */
 export function ProgressBar(props: ProgressBarProps): JSX.Element {
-  const clamped = () => Math.max(0, Math.min(100, props.value ?? 0));
-  const determinate = () => props.value !== undefined;
+  const value = () => Math.max(0, Math.min(100, props.value));
+  const whole = () => Math.floor(value());
   return (
-    <div class={cx("flex flex-col gap-1", props.class)}>
-      <Show when={props.label || props.showValue}>
-        <div class="flex items-baseline justify-between gap-2">
-          <Show when={props.label}>
-            <Text variant="label" tone="dim">
-              {props.label}
-            </Text>
-          </Show>
-          <Show when={props.showValue && determinate()}>
-            <Text variant="label" tone="bright">
-              {clamped().toFixed(0)}%
-            </Text>
-          </Show>
-        </div>
-      </Show>
+    <div class={cx("flex items-center gap-3", props.class)}>
       <div
-        class="h-1 w-full bg-raised"
         role="progressbar"
-        aria-valuenow={determinate() ? clamped() : undefined}
+        aria-label={props["aria-label"]}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={whole()}
+        class="min-w-0 text-text"
       >
-        <div
-          class={cx(
-            "h-full transition-[width]",
-            fillBg[props.tone ?? "nominal"],
-          )}
-          style={{ width: determinate() ? `${clamped()}%` : "100%" }}
+        <DotGrid
+          cols={PROGRESS_COLS}
+          rows={PROGRESS_ROWS}
+          lit={progressPath(value())}
+          rest={PROGRESS_TRACK}
+          class="block h-auto max-w-full"
         />
       </div>
+      <Text
+        variant="micro"
+        tone="bright"
+        class="shrink-0 tabular-nums"
+        aria-hidden="true"
+      >
+        {pct(whole())}
+      </Text>
     </div>
   );
 }

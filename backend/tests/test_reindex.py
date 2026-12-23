@@ -1,7 +1,9 @@
-"""The embedding reindex coordinator: heal counts, model passthrough, degrade paths."""
+"""The embedding reindex coordinator: heal counts, progress, model passthrough, degrade
+paths."""
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
 from typing import override
 
 from core.exceptions import DegradedCapabilityError, NotFoundError
@@ -15,6 +17,7 @@ from services.reindex import (
 )
 
 OWNER = "operator"
+SPEC = EndpointSpec(base_url="http://x/v1", model="embed-m")
 
 
 class _Registry(EmbeddingSpecSource):
@@ -30,23 +33,51 @@ class _Registry(EmbeddingSpecSource):
         return self._spec
 
 
-class _Memory(MemoryReembedder):
-    def __init__(self, n: int = 0) -> None:
-        self._n: int = n
+class _Stage:
+    """What one store finds to do, and the running totals it reports on the way."""
+
+    def __init__(self, n: int = 0, *, due: int | None = None, reports: tuple[int, ...] = ()):
+        self.n: int = n
+        self.due: int = n if due is None else due
+        self.reports: tuple[int, ...] = reports
         self.seen_model: str | None = None
+        #: Called after each report, to read the status as it stood.
+        self.watch: Callable[[], None] = lambda: None
+
+    def run(self, model: str | None, on_progress: Callable[[int], None] | None) -> int:
+        self.seen_model = model
+        self.watch()
+        for embedded in self.reports:
+            assert on_progress is not None
+            on_progress(embedded)
+            self.watch()
+        return self.n
+
+
+class _Memory(_Stage, MemoryReembedder):
+    @override
+    async def count_stale(self, owner_id: str, *, current_model: str | None = None) -> int:
+        return self.due
 
     @override
     async def reembed(
-        self, owner_id: str, *, current_model: str | None = None, batch_size: int = 64
+        self,
+        owner_id: str,
+        *,
+        current_model: str | None = None,
+        batch_size: int = 64,
+        on_progress: Callable[[int], None] | None = None,
     ) -> int:
-        self.seen_model = current_model
-        return self._n
+        return self.run(current_model, on_progress)
 
 
-class _Convos(MessageReindexer):
-    def __init__(self, n: int = 0) -> None:
-        self._n: int = n
-        self.seen_model: str | None = None
+class _Convos(_Stage, MessageReindexer):
+    @override
+    async def count_stale(
+        self, owner_id: str, *, current_model: str | None = None, include_private: bool = True
+    ) -> int:
+        assert not include_private
+        return self.due
 
     @override
     async def reindex_embeddings(
@@ -56,15 +87,18 @@ class _Convos(MessageReindexer):
         current_model: str | None = None,
         batch_size: int = 64,
         include_private: bool = True,
+        on_progress: Callable[[int], None] | None = None,
     ) -> int:
-        self.seen_model = current_model
-        return self._n
+        return self.run(current_model, on_progress)
 
 
-class _Chunks(ChunkReembedder):
-    def __init__(self, n: int = 0) -> None:
-        self._n: int = n
-        self.seen_model: str | None = None
+class _Chunks(_Stage, ChunkReembedder):
+    @override
+    async def count_stale(
+        self, owner_id: str, *, current_model: str | None = None, include_private: bool = True
+    ) -> int:
+        assert not include_private
+        return self.due
 
     @override
     async def reembed(
@@ -76,15 +110,14 @@ class _Chunks(ChunkReembedder):
         current_model: str | None = None,
         batch_size: int = 64,
         include_private: bool = True,
+        on_progress: Callable[[int], None] | None = None,
     ) -> int:
-        self.seen_model = current_model
-        return self._n
+        return self.run(current_model, on_progress)
 
 
 async def test_reindex_reports_counts_and_passes_current_model():
     mem, conv, chunks = _Memory(3), _Convos(5), _Chunks(7)
-    spec = EndpointSpec(base_url="http://x/v1", model="embed-m")
-    reindexer = EmbeddingReindexer(_Registry(spec=spec), mem, conv, chunks)
+    reindexer = EmbeddingReindexer(_Registry(spec=SPEC), mem, conv, chunks)
     await reindexer.run(OWNER)
 
     status = reindexer.status()
@@ -93,6 +126,61 @@ async def test_reindex_reports_counts_and_passes_current_model():
     # Every store is healed against the currently-resolved model (EMB-2).
     assert mem.seen_model == "embed-m" and conv.seen_model == "embed-m"
     assert chunks.seen_model == "embed-m"
+
+
+async def _progress(*stages: _Stage) -> list[tuple[int, int]]:
+    """Every ``(done, total)`` a poll could have read, the last once it is over."""
+    mem, conv, chunks = stages
+    assert isinstance(mem, _Memory) and isinstance(conv, _Convos) and isinstance(chunks, _Chunks)
+    reindexer = EmbeddingReindexer(_Registry(spec=SPEC), mem, conv, chunks)
+    seen: list[tuple[int, int]] = []
+
+    def watch() -> None:
+        status = reindexer.status()
+        assert status.state == "running"
+        seen.append((status.done, status.total))
+
+    for stage in stages:
+        stage.watch = watch
+    await reindexer.run(OWNER)
+    status = reindexer.status()
+    return [*seen, (status.done, status.total)]
+
+
+def _pairs(items: list[int]) -> Iterator[tuple[int, int]]:
+    return zip(items, items[1:], strict=False)
+
+
+async def test_progress_runs_through_the_stages_to_the_total():
+    seen = await _progress(
+        _Memory(2, reports=(2,)), _Convos(100, reports=(64, 100)), _Chunks(8, reports=(8,))
+    )
+    assert seen == [
+        (0, 110),
+        (2, 110),
+        (2, 110),
+        (66, 110),
+        (102, 110),
+        (102, 110),
+        (110, 110),
+        (110, 110),
+    ]
+
+
+async def test_progress_never_falls_or_passes_the_total():
+    # Memories skipped as blank report fewer than were counted; messages written since the
+    # count report more.
+    seen = await _progress(
+        _Memory(1, due=4, reports=(1,)), _Convos(9, due=6, reports=(5, 9)), _Chunks()
+    )
+    done = [each for each, _total in seen]
+    assert all(before <= after for before, after in _pairs(done))
+    assert {total for _done, total in seen} == {10}
+    assert max(done) == done[-1] == 10
+
+
+async def test_a_reindex_with_nothing_to_do_is_done_at_nothing():
+    assert (await _progress(_Memory(), _Convos(), _Chunks()))[-1] == (0, 0)
 
 
 async def test_reindex_degrades_when_no_embedder():

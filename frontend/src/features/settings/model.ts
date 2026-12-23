@@ -123,6 +123,9 @@ export interface ReindexStatus {
   messages: number;
   detail: string | null;
   completedAt: string | null;
+  /** How far a running one is; both 0 until it has counted what there is to do. */
+  done: number;
+  total: number;
 }
 
 /** A capability row from `/overview`. For recall, `warn` is keyword-only (no ready

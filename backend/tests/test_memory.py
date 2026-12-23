@@ -169,8 +169,10 @@ async def test_reembed_heals_a_model_change():
     before = await store.recall(OWNER, "feline", limit=5)
     assert all(h.matched_by != "semantic" for h in before)  # segregated
 
+    due = await store.count_stale(OWNER, current_model="model-b")
     count = await store.reembed(OWNER, current_model="model-b")
-    assert count == 1
+    assert count == due == 1
+    assert await store.count_stale(OWNER, current_model="model-b") == 0
     after = await store.recall(OWNER, "feline", limit=5)
     assert after and after[0].matched_by == "semantic"  # healed: dense matches again
 

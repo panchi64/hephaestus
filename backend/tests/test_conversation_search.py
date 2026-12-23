@@ -278,6 +278,28 @@ async def test_backfill_embeds_pending_messages():
     await store.stop()
 
 
+async def test_a_reindex_says_nothing_of_private_messages_unless_asked():
+    _engine, _vault, store, _search = await setup_search(FakeEmbedder(model="model-a"))
+    _ = await record_conversation(store, OWNER, ("about pets", "I have a cat"))
+    hidden = await record_conversation(store, OWNER, ("a secret", "I have a dog"))
+    _ = await store.set_private(hidden, True)
+    store.embedder = FakeEmbedder(model="model-b")
+
+    assert await store.count_stale(OWNER, current_model="model-b") == 4
+    assert await store.count_stale(OWNER, current_model="model-b", include_private=False) == 2
+    heard: list[int] = []
+    _ = await store.reindex_embeddings(
+        OWNER,
+        current_model="model-b",
+        batch_size=1,
+        include_private=False,
+        on_progress=heard.append,
+    )
+    assert heard == [1, 2]
+    assert await store.count_stale(OWNER, current_model="model-b") == 0  # embedded all the same
+    await store.stop()
+
+
 async def test_reindex_heals_a_model_change():
     # After the operator switches embedding models, reindex re-embeds the stale
     # vectors into the new space so cross-chat meaning-search works again.
@@ -289,8 +311,14 @@ async def test_reindex_heals_a_model_change():
     before = await search.search(OWNER, "feline", limit=5)
     assert all(h.matched_by != "semantic" for h in before)  # segregated
 
-    count = await store.reindex_embeddings(OWNER, current_model="model-b")
-    assert count == 2  # both content-bearing turns were on the stale model
+    due = await store.count_stale(OWNER, current_model="model-b")
+    heard: list[int] = []
+    count = await store.reindex_embeddings(
+        OWNER, current_model="model-b", batch_size=1, on_progress=heard.append
+    )
+    assert count == due == 2  # both content-bearing turns were on the stale model
+    assert heard == [1, 2]
+    assert await store.count_stale(OWNER, current_model="model-b") == 0
     after = await search.search(OWNER, "feline", limit=5)
     assert after and after[0].conversation_id == cid
     assert after[0].matched_by == "semantic"  # healed

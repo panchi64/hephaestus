@@ -20,14 +20,14 @@ search and every hit on the shared text is cited to the other's path.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Collection, Hashable, Mapping
+from collections.abc import Callable, Collection, Hashable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import batched
 from typing import override
 
 import numpy as np
-from sqlalchemy import Engine, func, or_
+from sqlalchemy import Engine, func
 from sqlmodel import Session, col, delete, select, update
 
 from core.db import in_session
@@ -36,7 +36,12 @@ from models.corpus import CorpusChunk
 from models.upload import select_private_ids
 from services.chunking import Chunk
 from services.corpus.adapter import CorpusHit
-from services.embeddings import Embedder, decode_vector, embed_and_seal_rows
+from services.embeddings import (
+    Embedder,
+    decode_vector,
+    embed_and_seal_rows,
+    needs_embedding,
+)
 from services.recall_index import ID_BATCH, Doc, Loaded, Query, RecallIndex
 from services.recall_index import Collection as RecallCollection
 
@@ -298,6 +303,25 @@ class CorpusChunkStore:
 
         await in_session(self._engine, work)
 
+    async def count_stale(
+        self, owner_id: str, *, current_model: str | None = None, include_private: bool = True
+    ) -> int:
+        """How many chunks the global :meth:`reembed` would report embedding."""
+
+        def work(session: Session) -> int:
+            query = (
+                select(func.count())
+                .select_from(CorpusChunk)
+                .where(
+                    CorpusChunk.owner_id == owner_id, needs_embedding(CorpusChunk, current_model)
+                )
+            )
+            if not include_private:
+                query = query.where(col(CorpusChunk.source_id).not_in(select_private_ids(owner_id)))
+            return session.exec(query).one()
+
+        return await in_session(self._engine, work)
+
     async def reembed(
         self,
         owner_id: str,
@@ -307,6 +331,7 @@ class CorpusChunkStore:
         current_model: str | None = None,
         batch_size: int = 64,
         include_private: bool = True,
+        on_progress: Callable[[int], None] | None = None,
     ) -> int:
         """Embed chunks whose vector is missing, or was produced by a model other than
         ``current_model`` (the EMB-2 heal path after an embedding-model change). Scoped
@@ -317,20 +342,13 @@ class CorpusChunkStore:
         ``include_private`` private uploads are embedded all the same but not counted."""
 
         def pending(session: Session) -> list[tuple[str, str, str]]:
-            query = select(CorpusChunk).where(CorpusChunk.owner_id == owner_id)
+            query = select(CorpusChunk).where(
+                CorpusChunk.owner_id == owner_id, needs_embedding(CorpusChunk, current_model)
+            )
             if source_id is not None:
                 query = query.where(CorpusChunk.source_id == source_id)
             if source_kind is not None:
                 query = query.where(CorpusChunk.source_kind == source_kind)
-            if current_model is None:
-                query = query.where(col(CorpusChunk.embedding_enc).is_(None))
-            else:
-                query = query.where(
-                    or_(
-                        col(CorpusChunk.embedding_enc).is_(None),
-                        col(CorpusChunk.embedding_model) != current_model,
-                    )
-                )
             rows = session.exec(query).all()
             return [(row.id, self._vault.decrypt_str(row.text_enc), row.source_id) for row in rows]
 
@@ -353,6 +371,7 @@ class CorpusChunkStore:
             pending=items,
             batch_size=batch_size,
             uncounted=uncounted,
+            on_progress=on_progress,
         )
 
     # --- read path --------------------------------------------------------

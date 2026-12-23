@@ -17,7 +17,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Protocol
 
@@ -38,18 +39,32 @@ class ReindexStatus:
     chunks: int = 0  # corpus chunks re-embedded in the current/last run
     detail: str | None = None
     completed_at: datetime | None = None
+    #: How far a running reindex is: rows dealt with, of the rows it found to do.
+    done: int = 0
+    total: int = 0
 
 
 class MemoryReembedder(Protocol):
     """The slice of the memory store a reindex heals."""
 
+    async def count_stale(self, owner_id: str, *, current_model: str | None = None) -> int: ...
+
     async def reembed(
-        self, owner_id: str, *, current_model: str | None = None, batch_size: int = 64
+        self,
+        owner_id: str,
+        *,
+        current_model: str | None = None,
+        batch_size: int = 64,
+        on_progress: Callable[[int], None] | None = None,
     ) -> int: ...
 
 
 class MessageReindexer(Protocol):
     """The slice of the conversation store a reindex heals."""
+
+    async def count_stale(
+        self, owner_id: str, *, current_model: str | None = None, include_private: bool = True
+    ) -> int: ...
 
     async def reindex_embeddings(
         self,
@@ -58,11 +73,16 @@ class MessageReindexer(Protocol):
         current_model: str | None = None,
         batch_size: int = 64,
         include_private: bool = True,
+        on_progress: Callable[[int], None] | None = None,
     ) -> int: ...
 
 
 class ChunkReembedder(Protocol):
     """The slice of the corpus chunk store a reindex heals."""
+
+    async def count_stale(
+        self, owner_id: str, *, current_model: str | None = None, include_private: bool = True
+    ) -> int: ...
 
     async def reembed(
         self,
@@ -73,6 +93,7 @@ class ChunkReembedder(Protocol):
         current_model: str | None = None,
         batch_size: int = 64,
         include_private: bool = True,
+        on_progress: Callable[[int], None] | None = None,
     ) -> int: ...
 
 
@@ -122,15 +143,35 @@ class EmbeddingReindexer:
                 detail="no Search & memory model configured",
             )
             return
+        model = spec.model
         try:
-            memories = await self._memory.reembed(owner_id, current_model=spec.model)
             # The status is read whether or not the Private area is open, so its counts
             # never include private rows.
-            messages = await self._conversations.reindex_embeddings(
-                owner_id, current_model=spec.model, include_private=False
+            memories_due = await self._memory.count_stale(owner_id, current_model=model)
+            messages_due = await self._conversations.count_stale(
+                owner_id, current_model=model, include_private=False
             )
+            chunks_due = await self._chunks.count_stale(
+                owner_id, current_model=model, include_private=False
+            )
+            self._status = replace(self._status, total=memories_due + messages_due + chunks_due)
+
+            memories = await self._memory.reembed(
+                owner_id, current_model=model, on_progress=self._stage(0, memories_due)
+            )
+            before = memories_due
+            messages = await self._conversations.reindex_embeddings(
+                owner_id,
+                current_model=model,
+                include_private=False,
+                on_progress=self._stage(before, messages_due),
+            )
+            before += messages_due
             chunks = await self._chunks.reembed(
-                owner_id, current_model=spec.model, include_private=False
+                owner_id,
+                current_model=model,
+                include_private=False,
+                on_progress=self._stage(before, chunks_due),
             )
         except asyncio.CancelledError:
             raise
@@ -146,6 +187,8 @@ class EmbeddingReindexer:
             messages=messages,
             chunks=chunks,
             completed_at=datetime.now(UTC),
+            done=self._status.total,
+            total=self._status.total,
         )
         logger.info(
             "embedding reindex: re-embedded %d memories, %d messages, %d chunks",
@@ -153,3 +196,13 @@ class EmbeddingReindexer:
             messages,
             chunks,
         )
+
+    def _stage(self, before: int, due: int) -> Callable[[int], None]:
+        """Where a stage reports its progress. ``before`` rows belong to the stages already
+        over, whatever they skipped, and rows added since the count don't pass ``due``."""
+        self._status = replace(self._status, done=before)
+
+        def report(embedded: int) -> None:
+            self._status = replace(self._status, done=before + min(embedded, due))
+
+        return report

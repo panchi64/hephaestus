@@ -253,6 +253,8 @@ function toReindexStatus(d: ReindexStatusDTO): ReindexStatus {
     messages: d.messages,
     detail: d.detail,
     completedAt: d.completed_at,
+    done: d.done,
+    total: d.total,
   };
 }
 

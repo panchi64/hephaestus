@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import base64
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
@@ -23,8 +23,8 @@ import numpy as np
 from numpy.typing import NDArray
 from openai import APIConnectionError, AsyncOpenAI
 from pydantic import TypeAdapter
-from sqlalchemy import Engine
-from sqlmodel import Session
+from sqlalchemy import ColumnElement, Engine, or_
+from sqlmodel import Session, col
 
 from core.db import in_session
 from core.exceptions import DegradedCapabilityError
@@ -160,6 +160,15 @@ def decode_vector(vault: Vault, embedding_enc: str) -> NDArray[np.float32]:
     return np.frombuffer(vault.decrypt_bytes(sealed), dtype="<f4").astype(np.float32)
 
 
+def needs_embedding(model_cls: type[EmbeddedRow], current_model: str | None) -> ColumnElement[bool]:
+    """The rows a (re-)indexing pass embeds: those with no vector and, when
+    ``current_model`` is given, those another model wrote."""
+    missing = col(model_cls.embedding_enc).is_(None)
+    if current_model is None:
+        return missing
+    return or_(missing, col(model_cls.embedding_model) != current_model)
+
+
 async def embed_and_seal_rows(
     *,
     engine: Engine,
@@ -170,6 +179,7 @@ async def embed_and_seal_rows(
     pending: list[tuple[str, str]],
     batch_size: int = 64,
     uncounted: list[tuple[str, str]] | None = None,
+    on_progress: Callable[[int], None] | None = None,
 ) -> int:
     """Embed ``(row_id, text)`` pairs in batches and seal each vector back onto its
     row's ``embedding_enc``/``embedding_model``/``embedding_dim`` columns. ``model_cls``
@@ -179,7 +189,8 @@ async def embed_and_seal_rows(
     embed→seal→write step lives once. Best-effort: a degraded or failing embedder
     stops the run and leaves the rest for next time. Returns how many rows of ``pending``
     were sealed. ``uncounted`` rows are sealed too but never show in that number, which is
-    what keeps a caller from learning that private rows exist."""
+    what keeps a caller from learning that private rows exist. ``on_progress`` hears the
+    same number grow, after each batch."""
     if uncounted:
         _ = await embed_and_seal_rows(
             engine=engine,
@@ -216,6 +227,8 @@ async def embed_and_seal_rows(
 
         await in_session(engine, write)
         embedded += len(chunk)
+        if on_progress is not None:
+            on_progress(embedded)
     return embedded
 
 

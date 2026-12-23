@@ -103,4 +103,6 @@ export interface ReindexStatusDTO {
   messages: number;
   detail: string | null;
   completed_at: string | null;
+  done: number;
+  total: number;
 }

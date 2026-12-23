@@ -4,10 +4,11 @@ import {
   compactCount,
   duration,
   longTimestamp,
+  pct,
   plural,
   usd,
 } from "~/lib/format";
-import { InfoHint, ProgressBar, Text } from "~/ui";
+import { InfoHint, Text } from "~/ui";
 import type { ConversationStats } from "~/features/chat/model";
 import { ConversationCompactionToggle } from "~/features/chat/components/ConversationCompactionToggle";
 import { ConversationGrants } from "~/features/chat/components/ConversationGrants";
@@ -140,12 +141,26 @@ export function OverviewTab(props: {
             </Show>
 
             <Show when={s().cacheHitRatio !== null}>
-              <ProgressBar
-                label="Prompt cache hit"
-                value={s().cacheHitRatio! * 100}
-                showValue
-                tone="info"
-              />
+              <section class="flex flex-col gap-2">
+                <div class="flex items-center justify-between">
+                  <Text variant="meta" tone="dim">
+                    PROMPT CACHE HIT
+                  </Text>
+                  <Text variant="micro" tone="bright" class="tabular-nums">
+                    {pct(s().cacheHitRatio! * 100)}
+                  </Text>
+                </div>
+                <StackedBar
+                  height="h-2"
+                  segments={[
+                    {
+                      key: "hit",
+                      share: s().cacheHitRatio! * 100,
+                      fill: "bg-bright",
+                    },
+                  ]}
+                />
+              </section>
             </Show>
 
             <Show when={props.turnsFailed}>
