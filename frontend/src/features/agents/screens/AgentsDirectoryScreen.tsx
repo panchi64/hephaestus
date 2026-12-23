@@ -90,13 +90,7 @@ export function AgentsDirectoryScreen(props: {
       groups={grouping()}
       initialSort="name"
       initialDir="asc"
-      bandExtra={[
-        {
-          label: "Awaiting you",
-          value: String(awaiting()),
-          tone: awaiting() > 0 ? "bright" : "dim",
-        },
-      ]}
+      readouts={[{ label: "Awaiting you", value: awaiting() }]}
       importHint="Accepts an agent file (.md) — a name and description in frontmatter, with the instructions as the body. It lands as a draft."
       draftHint="A draft is not offered to threads. Publishing is what lets a thread run as the agent — imported files and agent-drafted agents always land as drafts so you can read them first."
       importAccept=".md"

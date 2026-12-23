@@ -97,9 +97,7 @@ export function LoginScreen(): JSX.Element {
     <form onSubmit={handleUnlock}>
       <Stack gap={3}>
         <Stack gap={1}>
-          <StatusFlag status="idle" dot>
-            Workspace locked
-          </StatusFlag>
+          <StatusFlag status="idle">Workspace locked</StatusFlag>
           <Text variant="caption" tone="dim">
             Enter the operator password to unlock encrypted storage.
           </Text>
@@ -110,9 +108,7 @@ export function LoginScreen(): JSX.Element {
             rather than one being chosen on the operator's behalf. */}
         <Show when={session.dbMissing}>
           <Stack gap={1}>
-            <StatusFlag status="warn" dot>
-              Database missing
-            </StatusFlag>
+            <StatusFlag status="warn">Database missing</StatusFlag>
             <Text variant="caption" tone="dim">
               The workspace database is gone, but its encryption key is still
               here. Unlock with your existing password to carry on in an empty

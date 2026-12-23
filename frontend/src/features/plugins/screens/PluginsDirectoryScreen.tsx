@@ -7,6 +7,7 @@ import {
   LibraryDirectory,
 } from "~/features/library";
 import { failureText } from "~/features/library/model";
+import { createSettled } from "~/lib/settled";
 import { importPlugin, refreshPlugins, usePlugins } from "../data";
 import { contributionParts, hasPendingDraft } from "../model";
 import { deleteWithConfirm, exportWithToast } from "../actions";
@@ -17,6 +18,7 @@ export function PluginsDirectoryScreen(props: {
   onOpen: (id: string) => void;
 }): JSX.Element {
   const plugins = usePlugins();
+  const pluginsRead = createSettled(plugins);
   const [importing, setImporting] = createSignal(false);
 
   async function handleImport(file: File | undefined): Promise<void> {
@@ -38,7 +40,8 @@ export function PluginsDirectoryScreen(props: {
     }
   }
 
-  const awaiting = () => plugins().filter(hasPendingDraft).length;
+  const awaiting = () =>
+    (pluginsRead.value() ?? []).filter(hasPendingDraft).length;
 
   return (
     <LibraryDirectory
@@ -54,13 +57,7 @@ export function PluginsDirectoryScreen(props: {
       }}
       initialSort="name"
       initialDir="asc"
-      bandExtra={[
-        {
-          label: "Awaiting review",
-          value: String(awaiting()),
-          tone: awaiting() > 0 ? "bright" : "dim",
-        },
-      ]}
+      readouts={[{ label: "Awaiting you", value: awaiting() }]}
       importHint="Accepts a plugin zip. It lands as a draft so you can read it before publishing."
       draftHint="Nothing in a draft is used. Publishing is what lets agents use it, so review the hosts, secrets, tools, agents and skills it adds first."
       importAccept=".zip"

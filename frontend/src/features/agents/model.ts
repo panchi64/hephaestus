@@ -7,7 +7,6 @@
  */
 
 import type { LibraryGroup } from "~/features/library";
-import type { Status } from "~/ui";
 
 export type AgentSource = "builtin" | "project" | "user" | "agent" | "plugin";
 export type PermissionCeiling = "plan" | "auto" | "full";
@@ -210,15 +209,6 @@ export type AgentState = "published" | "draft" | "shadowed";
 export function agentState(agent: Agent): AgentState {
   if (!agent.published) return "draft";
   return agent.active ? "published" : "shadowed";
-}
-
-export function agentStateLabel(state: AgentState): string {
-  return state.toUpperCase();
-}
-
-/** A draft or a shadowed agent is merely inactive, never a warning. */
-export function agentStateFlag(state: AgentState): Status {
-  return state === "published" ? "nominal" : "idle";
 }
 
 /** An agent-authored draft is waiting on the operator to read and publish it. */

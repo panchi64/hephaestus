@@ -81,12 +81,6 @@ export function IntegrationsScreen(): JSX.Element {
   const configuredCount = (rows: Integration[]) =>
     rows.filter((i) => i.configured).length;
 
-  const addButton = () => (
-    <Button variant="default" leading="plus" onClick={() => setAddOpen(true)}>
-      Add connector
-    </Button>
-  );
-
   return (
     <Stack gap={6}>
       <SettingsPageHeader
@@ -100,7 +94,15 @@ export function IntegrationsScreen(): JSX.Element {
             )}
           </Show>
         }
-        actions={addButton()}
+        actions={
+          <Button
+            variant="primary"
+            leading="plus"
+            onClick={() => setAddOpen(true)}
+          >
+            Add connector
+          </Button>
+        }
       />
 
       <Resource
@@ -112,8 +114,7 @@ export function IntegrationsScreen(): JSX.Element {
           <EmptyState
             icon="plug"
             message="No integrations"
-            hint="Connectors let Talos reach a third-party service — GitHub, Jira, Slack — with a credential you store here. Add one to get started."
-            action={addButton()}
+            hint="Connectors let Talos reach a third-party service — GitHub, Jira, Slack — with a credential you store here. To set one up, choose Add connector."
           />
         }
       >

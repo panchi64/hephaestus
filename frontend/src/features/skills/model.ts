@@ -1,8 +1,6 @@
 /** Skills feature data contracts. A skill is an Agent Skills bundle (agentskills.io):
  *  a `SKILL.md` (frontmatter plus body) and supporting files. */
 
-import type { Status } from "~/ui";
-
 /** Where a skill came from; orthogonal to {@link Skill.published}. */
 export type SkillSource = "authored" | "imported" | "agent";
 
@@ -52,12 +50,6 @@ export const SKILL_DESCRIPTION_MAX = 1024;
 /** Lowercase letters, numbers, and hyphens. */
 export const SKILL_NAME_PATTERN = /^[a-z0-9-]+$/;
 
-/** StatusFlag accent for published state, matching the document library's active/archived
- *  pair. A draft is `idle`, not `warn`: amber means caution system-wide. */
-export function skillStatusFlag(published: boolean): Status {
-  return published ? "nominal" : "idle";
-}
-
 /** What a pin means, for the toggle's tooltip. */
 export const PIN_HINT =
   "Pinned skills are named in every thread; others are found by search.";
@@ -65,18 +57,6 @@ export const PIN_HINT =
 /** Why the pin control is off for a draft. */
 export const PIN_DRAFT_HINT =
   "Publish the skill first — a draft is never shown to Talos or your agents.";
-
-export function skillStatusLabel(published: boolean): string {
-  return published ? "PUBLISHED" : "DRAFT";
-}
-
-/** Provenance is a fact, not a state, so every source is neutral `idle`; the label text
- *  distinguishes them. `authored` renders no flag. */
-export const skillSourceFlag: Record<SkillSource, Status> = {
-  authored: "idle",
-  imported: "idle",
-  agent: "idle",
-};
 
 /** A read-only skill shipped with the app; `name` is its identity. */
 export interface BuiltInSkill {

@@ -1,6 +1,6 @@
 import { createSignal, type Accessor, type Setter } from "solid-js";
 import { insert, render, type JSX } from "@solidjs/web";
-import { ConsoleGroup } from "./ConsoleGroup";
+import { Panel } from "./Panel";
 import { Lightbox } from "./Lightbox";
 import { LoadingText } from "./LoadingText";
 import { Reveal } from "./Reveal";
@@ -383,11 +383,12 @@ function mount(diagram: Diagram): () => void {
         motion: "fade",
         get children() {
           return [
-            ConsoleGroup({
+            Panel({
+              dense: true,
               get label() {
                 return diagram.legend;
               },
-              get right() {
+              get meta() {
                 return readout(diagram.state());
               },
               get children() {

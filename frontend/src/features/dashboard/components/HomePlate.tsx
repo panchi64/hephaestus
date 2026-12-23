@@ -43,17 +43,11 @@ export function HomePlate(props: HomePlateProps): JSX.Element {
           {(s) => (
             <Show
               when={s().reason}
-              fallback={
-                <StatusFlag status={s().tone} dot>
-                  {s().label}
-                </StatusFlag>
-              }
+              fallback={<StatusFlag status={s().tone}>{s().label}</StatusFlag>}
             >
               {(reason) => (
                 <Tooltip label={reason()} side="left">
-                  <StatusFlag status={s().tone} dot>
-                    {s().label}
-                  </StatusFlag>
+                  <StatusFlag status={s().tone}>{s().label}</StatusFlag>
                 </Tooltip>
               )}
             </Show>

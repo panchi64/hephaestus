@@ -6,12 +6,11 @@ import {
   discardThen,
   errorText,
   Input,
-  LoadingText,
   Modal,
-  Panel,
   Resource,
-  Row,
   SavingFields,
+  SettingList,
+  SettingRow,
   Stack,
   StatusFlag,
   Text,
@@ -81,77 +80,56 @@ export function ApiTokensScreen(): JSX.Element {
     <Stack gap={6}>
       <SettingsPageHeader section="service-keys" />
 
-      <Panel label="Service credentials" flush>
-        <Resource
-          data={credentials}
-          errorMessage="Couldn't read the service keys"
-          onRetry={refreshCredentials}
-          loading={
-            <div class="p-3">
-              <LoadingText />
-            </div>
-          }
-        >
-          {(rows) => (
+      <Resource
+        data={credentials}
+        errorMessage="Couldn't read the service keys"
+        onRetry={refreshCredentials}
+      >
+        {(rows) => (
+          <SettingList>
             <For each={rows()}>
               {(credential) => (
-                <Row
-                  align="center"
-                  justify="between"
-                  gap={3}
-                  class="flex-wrap px-3 py-3"
-                >
-                  <Stack gap={1} class="min-w-0 flex-1 basis-60">
-                    <Row gap={2} align="center">
-                      <Text variant="label" tone="bright">
-                        {credential.label}
-                      </Text>
-                      <Show
-                        when={credential.hasKey}
-                        fallback={<StatusFlag status="idle">No key</StatusFlag>}
-                      >
-                        <StatusFlag status="nominal">Key set</StatusFlag>
-                      </Show>
-                    </Row>
-                    <Text variant="caption" tone="dim">
-                      {credential.purpose}
-                    </Text>
-                  </Stack>
-                  <span class="flex shrink-0 items-center gap-2">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      href={credential.docsUrl}
-                      external
-                      title={credential.docsUrl}
-                    >
-                      Get key ↗
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      leading="key"
-                      onClick={() => openSet(credential)}
-                    >
-                      {credential.hasKey ? "Update" : "Set key"}
-                    </Button>
+                <SettingRow
+                  label={credential.label}
+                  description={credential.purpose}
+                  status={
                     <Show when={credential.hasKey}>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        leading="trash"
-                        onClick={() => void remove(credential)}
-                      >
-                        Remove
-                      </Button>
+                      <StatusFlag status="nominal">Key set</StatusFlag>
                     </Show>
-                  </span>
-                </Row>
+                  }
+                >
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    href={credential.docsUrl}
+                    external
+                    title={credential.docsUrl}
+                  >
+                    Get key ↗
+                  </Button>
+                  <Show when={credential.hasKey}>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      leading="trash"
+                      onClick={() => void remove(credential)}
+                    >
+                      Remove
+                    </Button>
+                  </Show>
+                  <Button
+                    size="sm"
+                    leading="key"
+                    onClick={() => openSet(credential)}
+                  >
+                    {credential.hasKey ? "Update" : "Set key"}
+                  </Button>
+                </SettingRow>
               )}
             </For>
-          )}
-        </Resource>
-      </Panel>
+          </SettingList>
+        )}
+      </Resource>
 
       <Modal
         open={editing() !== null}

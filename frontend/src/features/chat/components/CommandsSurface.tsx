@@ -94,9 +94,7 @@ function CommandRow(props: { command: HostCommand }): JSX.Element {
               {duration(c().elapsedMs!)}
             </Text>
           </Show>
-          <StatusFlag status={flag().status} dot>
-            {flag().label}
-          </StatusFlag>
+          <StatusFlag status={flag().status}>{flag().label}</StatusFlag>
         </>
       }
     >

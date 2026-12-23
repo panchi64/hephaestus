@@ -1,6 +1,6 @@
 import { For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { ConsoleGroup, Frames, Text } from "~/ui";
+import { Frames, Panel, Text } from "~/ui";
 
 export interface StatusLine {
   label: string;
@@ -20,7 +20,7 @@ export function StatusBlock(props: {
 }): JSX.Element {
   return (
     <Show when={props.lines.length > 0}>
-      <ConsoleGroup label={props.label} flush>
+      <Panel dense flush label={props.label}>
         <div class="divide-y divide-line">
           <For each={props.lines}>
             {(line) => (
@@ -47,7 +47,7 @@ export function StatusBlock(props: {
             )}
           </For>
         </div>
-      </ConsoleGroup>
+      </Panel>
     </Show>
   );
 }

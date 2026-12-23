@@ -72,14 +72,6 @@ export function pluginState(plugin: Plugin): PluginState {
   return plugin.active ? "disabled" : "draft";
 }
 
-export function pluginStateLabel(state: PluginState): string {
-  return state.toUpperCase();
-}
-
-export function pluginStateFlag(state: PluginState): Status {
-  return state === "published" ? "nominal" : "idle";
-}
-
 /** A draft exists that the operator has not yet published or discarded. */
 export function hasPendingDraft(plugin: Plugin): boolean {
   return plugin.draft !== null;

@@ -28,8 +28,6 @@ import {
   charCount,
   draftOf,
   hasDraftChanges,
-  workflowStatusFlag,
-  workflowStatusLabel,
   WORKFLOW_BODY_MAX,
   type Workflow,
   type WorkflowDraft,
@@ -217,9 +215,9 @@ function WorkflowEditor(props: {
             </Text>
           }
           status={
-            <StatusFlag status={workflowStatusFlag(w().enabled)}>
-              {workflowStatusLabel(w().enabled)}
-            </StatusFlag>
+            <Show when={!w().enabled}>
+              <StatusFlag>Hidden</StatusFlag>
+            </Show>
           }
           actions={
             <Button

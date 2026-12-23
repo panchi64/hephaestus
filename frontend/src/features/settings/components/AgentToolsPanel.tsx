@@ -7,7 +7,8 @@ import {
   EmptyState,
   errorText,
   Resource,
-  Row,
+  SettingList,
+  SettingRow,
   Stack,
   StatusFlag,
   Text,
@@ -55,11 +56,7 @@ export function AgentToolsPanel(): JSX.Element {
     <Stack gap={6}>
       <SettingsPageHeader
         section="agent-tools"
-        status={
-          <Show when={offCount()}>
-            <StatusFlag>{`${offCount()} OFF`}</StatusFlag>
-          </Show>
-        }
+        readouts={[{ label: "Off", value: offCount() }]}
       />
       <Resource
         data={tools}
@@ -70,27 +67,17 @@ export function AgentToolsPanel(): JSX.Element {
       >
         {(list) => {
           const grouped = createMemo(() => groupByCategory(list()));
-          const hasDormant = createMemo(() => list().some((t) => t.dormant));
           return (
             <Stack gap={4}>
               <Text variant="caption" tone="dim">
                 A tool switched off here is never offered to Talos or a
-                sub-agent: in your threads, in routines, and when a run waiting
-                for your approval resumes.
+                sub-agent, in threads, in routines, or when a run waiting for
+                your approval resumes.
               </Text>
-              <Show when={hasDormant()}>
-                <Text variant="caption" tone="dim">
-                  A tool marked DORMANT is on. It stays out of the opening tool
-                  list until Talos loads its group for a task.
-                </Text>
-              </Show>
               {/* Keyed by name: every flip refetches, and an open row must stay. */}
               <For each={grouped()} keyed={([category]) => category}>
                 {(group) => (
-                  <Stack gap={3} class="pt-3">
-                    <Text variant="plate" tone="dim">
-                      {group()[0]}
-                    </Text>
+                  <SettingList label={group()[0]}>
                     <For each={group()[1]} keyed={(tool) => tool.name}>
                       {(tool) => (
                         <ToolRow
@@ -99,7 +86,7 @@ export function AgentToolsPanel(): JSX.Element {
                         />
                       )}
                     </For>
-                  </Stack>
+                  </SettingList>
                 )}
               </For>
             </Stack>
@@ -116,30 +103,34 @@ function ToolRow(props: {
 }): JSX.Element {
   const summary = () => toolSummary(props.tool.description);
   return (
-    <Row align="center" justify="between" gap={4}>
-      <Stack gap={1} class="min-w-0">
-        <Row align="center" gap={2} class="flex-wrap">
-          <Text variant="label" tone="default" class="break-all">
-            {props.tool.name}
-          </Text>
-          <Show when={props.tool.dormant}>
-            <StatusFlag>DORMANT</StatusFlag>
-          </Show>
-        </Row>
-        <CodeSpanText tone="dim">{summary()}</CodeSpanText>
+    <SettingRow
+      label={props.tool.name}
+      hint={
+        props.tool.dormant
+          ? "On, but left out of the opening tool list until Talos loads its group for a task."
+          : undefined
+      }
+      description={<CodeSpanText tone="dim">{summary()}</CodeSpanText>}
+      status={
+        <Show when={props.tool.dormant}>
+          <StatusFlag>Dormant</StatusFlag>
+        </Show>
+      }
+      below={
         <Show when={summary() !== props.tool.description}>
-          <Disclosure label="What Talos is told">
+          <Disclosure label="What Talos is told" class="mt-2">
             <Text variant="caption" tone="dim" class="whitespace-pre-wrap">
               {props.tool.description}
             </Text>
           </Disclosure>
         </Show>
-      </Stack>
+      }
+    >
       <Toggle
         aria-label={props.tool.name}
         checked={props.tool.enabled}
         onChange={props.onToggle}
       />
-    </Row>
+    </SettingRow>
   );
 }

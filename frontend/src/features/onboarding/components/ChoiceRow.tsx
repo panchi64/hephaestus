@@ -1,7 +1,6 @@
 import { createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Select } from "~/ui";
-import { SettingRow } from "~/features/settings/components/SettingRow";
+import { Select, SettingRow } from "~/ui";
 
 export interface RowOption {
   id: string;
@@ -53,11 +52,7 @@ export function ChoiceRow(props: {
   };
 
   return (
-    <SettingRow
-      label={props.label}
-      description={props.purpose}
-      class="flex-wrap px-3 py-3"
-    >
+    <SettingRow label={props.label} description={props.purpose}>
       <Select
         class="w-64 max-w-full shrink-0"
         aria-label={props.label}

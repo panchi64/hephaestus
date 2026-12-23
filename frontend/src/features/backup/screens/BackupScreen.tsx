@@ -1,15 +1,9 @@
-import { Errored, Loading, Show } from "solid-js";
+import { For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import {
-  EmptyState,
-  InstrumentBand,
-  LoadingText,
-  Resource,
-  Stack,
-  StatusFlag,
-} from "~/ui";
+import { EmptyState, Field, Panel, Resource, Stack } from "~/ui";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
 import { dateTime, relativeTime } from "~/lib/format";
+import { createSettled } from "~/lib/settled";
 import { ExportPanel } from "../components/ExportPanel";
 import { RestorePanel } from "../components/RestorePanel";
 import { refreshBackup, useLastBackup } from "../data";
@@ -17,23 +11,18 @@ import { groupAmount, groupLabel } from "../groups";
 
 export function BackupScreen(): JSX.Element {
   const lastBackup = useLastBackup();
+  const last = createSettled(lastBackup);
+  const exportedAt = () =>
+    last.failed() ? undefined : last.value()?.createdAt;
 
   return (
     <Stack gap={6}>
       <SettingsPageHeader
         section="backup"
-        status={
-          <Errored fallback={<></>}>
-            <Loading fallback={<LoadingText />}>
-              <Show when={lastBackup()}>
-                {(b) => (
-                  <StatusFlag status="nominal" dot>
-                    {`LAST EXPORT: ${relativeTime(b().createdAt)}`}
-                  </StatusFlag>
-                )}
-              </Show>
-            </Loading>
-          </Errored>
+        readouts={
+          exportedAt()
+            ? [{ label: "Last export", value: relativeTime(exportedAt()!) }]
+            : []
         }
       />
 
@@ -52,18 +41,18 @@ export function BackupScreen(): JSX.Element {
         {(b) => (
           <Show when={b()}>
             {(manifest) => (
-              <InstrumentBand
-                items={[
-                  {
-                    label: "Last export created",
-                    value: dateTime(manifest().createdAt),
-                  },
-                  ...manifest().items.map((item) => ({
-                    label: groupLabel(item.name),
-                    value: groupAmount(item),
-                  })),
-                ]}
-              />
+              <Panel label={`Last export · ${dateTime(manifest().createdAt)}`}>
+                <div class="grid grid-cols-2 gap-x-6 gap-y-4 md:grid-cols-4">
+                  <For each={manifest().items}>
+                    {(item) => (
+                      <Field
+                        label={groupLabel(item.name)}
+                        value={groupAmount(item)}
+                      />
+                    )}
+                  </For>
+                </div>
+              </Panel>
             )}
           </Show>
         )}

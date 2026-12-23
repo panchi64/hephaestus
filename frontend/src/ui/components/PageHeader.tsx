@@ -10,15 +10,16 @@ export interface HeaderReadout {
   tone?: TextTone;
 }
 
-/** A header's readouts, split by hairlines. The caller leaves out a figure that is zero. */
+/** A header's readouts, split by hairlines. A numeric zero is left out. */
 export function HeaderReadouts(props: {
   items: HeaderReadout[];
   class?: string;
 }): JSX.Element {
+  const shown = () => props.items.filter((item) => item.value !== 0);
   return (
-    <Show when={props.items.length}>
+    <Show when={shown().length}>
       <dl class={cx("flex min-w-0 items-center", props.class)}>
-        <For each={props.items}>
+        <For each={shown()}>
           {(item) => (
             <div class="flex min-w-0 items-baseline gap-2 border-line-strong px-3 max-md:not-first:border-l md:border-l">
               <Text as="dt" variant="plate" tone="dim" class="shrink-0">

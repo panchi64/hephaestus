@@ -3,8 +3,6 @@ import {
   normalizeWorkflowName,
   WORKFLOW_NAME_PATTERN,
   charCount,
-  workflowStatusFlag,
-  workflowStatusLabel,
 } from "./model";
 
 /**
@@ -57,14 +55,5 @@ describe("normalizeWorkflowName", () => {
 describe("charCount", () => {
   it("reads as a fraction of the cap", () => {
     expect(charCount("abc", 64)).toBe("3 / 64");
-  });
-});
-
-describe("workflow status", () => {
-  it("says whether the menu offers it, never published or draft", () => {
-    expect(workflowStatusLabel(true)).toBe("IN MENU");
-    expect(workflowStatusLabel(false)).toBe("HIDDEN");
-    expect(workflowStatusFlag(true)).toBe("nominal");
-    expect(workflowStatusFlag(false)).toBe("idle");
   });
 });

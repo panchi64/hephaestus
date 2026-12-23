@@ -1,7 +1,7 @@
-import { For, Show } from "solid-js";
+import { For } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { failureText } from "~/features/library/model";
-import { Panel, Resource, Text, Toggle, toast } from "~/ui";
+import { Resource, SettingList, SettingRow, Text, Toggle, toast } from "~/ui";
 import {
   refreshBuiltinPlugins,
   switchBuiltinPlugin,
@@ -43,32 +43,27 @@ export function BuiltinPluginsPanel(): JSX.Element {
       empty={<></>}
     >
       {(rows) => (
-        <Panel label="Built-in">
-          <ul class="flex flex-col divide-y divide-line">
-            <For each={rows()}>
-              {(plugin) => (
-                <li class="flex items-start justify-between gap-4 py-3">
-                  <div class="flex min-w-0 flex-col gap-1">
-                    <Text variant="label">{plugin.title}</Text>
-                    <Text variant="caption" tone="dim">
-                      {plugin.description}
-                    </Text>
-                    <Show when={contributionSummary(plugin)}>
-                      <Text variant="micro" tone="dim">
-                        {contributionSummary(plugin).toUpperCase()}
-                      </Text>
-                    </Show>
-                  </div>
-                  <Toggle
-                    checked={plugin.enabled}
-                    label={plugin.enabled ? "On" : "Off"}
-                    onChange={(next) => void flip(plugin, next)}
-                  />
-                </li>
-              )}
-            </For>
-          </ul>
-        </Panel>
+        <SettingList label="Built in">
+          <For each={rows()}>
+            {(plugin) => (
+              <SettingRow
+                label={plugin.title}
+                description={plugin.description}
+                status={
+                  <Text variant="micro" tone="dim">
+                    {contributionSummary(plugin)}
+                  </Text>
+                }
+              >
+                <Toggle
+                  checked={plugin.enabled}
+                  aria-label={plugin.title}
+                  onChange={(next) => void flip(plugin, next)}
+                />
+              </SettingRow>
+            )}
+          </For>
+        </SettingList>
       )}
     </Resource>
   );

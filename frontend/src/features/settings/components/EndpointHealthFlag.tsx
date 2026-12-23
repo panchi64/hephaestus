@@ -26,7 +26,7 @@ export function EndpointHealthFlag(props: {
   status: EndpointStatus | null;
 }): JSX.Element {
   return (
-    <StatusFlag dot status={healthStatus(props.status)}>
+    <StatusFlag status={healthStatus(props.status)}>
       {healthLabel(props.status)}
     </StatusFlag>
   );

@@ -1,11 +1,11 @@
 import { For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { ConsoleGroup, Stack, Text } from "~/ui";
+import { Panel, Stack, Text } from "~/ui";
 import { isMac } from "~/lib/keymap";
 import { SHORTCUT_GROUPS, formatChord } from "~/lib/shortcuts";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
 
-/** The list of keyboard shortcuts, read-only: one console group per place they apply. */
+/** The list of keyboard shortcuts, read-only: one panel per place they apply. */
 export function KeyboardSection(): JSX.Element {
   const mac = isMac();
   return (
@@ -13,10 +13,10 @@ export function KeyboardSection(): JSX.Element {
       <SettingsPageHeader section="keyboard" />
       <For each={SHORTCUT_GROUPS}>
         {(group) => (
-          <ConsoleGroup
+          <Panel
             label={group.label}
             flush
-            right={
+            meta={
               <Show when={group.scope}>
                 <Text variant="caption" tone="dim">
                   {group.scope}
@@ -36,7 +36,7 @@ export function KeyboardSection(): JSX.Element {
                 </div>
               )}
             </For>
-          </ConsoleGroup>
+          </Panel>
         )}
       </For>
     </Stack>

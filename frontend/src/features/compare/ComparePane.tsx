@@ -126,7 +126,6 @@ export function ComparePaneView(props: {
         </div>
         <StatusFlag
           status={stream().sending() ? "info" : "idle"}
-          dot={stream().sending()}
           pulse={stream().sending()}
         >
           {stream().sending() ? runStateSpec("running").word : "Idle"}

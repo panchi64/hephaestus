@@ -90,16 +90,12 @@ export {
   type Status,
 } from "./components/StatusFlag";
 export { StatusDot, type StatusDotProps } from "./components/StatusDot";
-export {
-  InstrumentBand,
-  type InstrumentBandProps,
-  type BandCell,
-} from "./components/InstrumentBand";
 // The mission-control register.
 export {
-  ConsoleGroup,
-  type ConsoleGroupProps,
-} from "./components/ConsoleGroup";
+  SettingList,
+  SettingRow,
+  type SettingRowProps,
+} from "./components/SettingList";
 export { MetClock, type MetClockProps } from "./components/MetClock";
 export { DitherField, type DitherFieldProps } from "./components/DitherField";
 export {

@@ -13,8 +13,6 @@
  *  The backend owns every rule below; the types here only describe what it sends back.
  */
 
-import type { Status } from "~/ui";
-
 /** One saved workflow, as its author sees it. There is no summary/detail split: a
  *  workflow is four short fields and a template, so the list ships the whole thing and
  *  the editor opens what it already has. */
@@ -103,13 +101,4 @@ export function hasDraftChanges(
       draft.argumentHint !== stored.argumentHint ||
       draft.body !== stored.body)
   );
-}
-
-/** Not "published" or "draft": hiding a workflow is no trust boundary. */
-export function workflowStatusLabel(enabled: boolean): string {
-  return enabled ? "IN MENU" : "HIDDEN";
-}
-
-export function workflowStatusFlag(enabled: boolean): Status {
-  return enabled ? "nominal" : "idle";
 }

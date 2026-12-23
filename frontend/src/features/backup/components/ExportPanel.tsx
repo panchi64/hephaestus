@@ -200,7 +200,6 @@ export function ExportPanel(): JSX.Element {
                 <Row gap={2} align="center">
                   <StatusFlag
                     status={isPartial(file().notes) ? "warn" : "nominal"}
-                    dot
                   >
                     {isPartial(file().notes) ? "Read this first" : "Ready"}
                   </StatusFlag>

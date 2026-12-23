@@ -40,11 +40,10 @@ export function RoutineDetail(props: { task: ScheduledTask }): JSX.Element {
         <Stack gap={3}>
           <Show when={isDraft(props.task)}>
             <Row gap={3} align="center" class="flex-wrap">
-              <StatusFlag status="warn" dot>
+              <StatusFlag status="warn">
                 Draft, waiting for your approval
               </StatusFlag>
               <Button
-                variant="primary"
                 size="sm"
                 leading="check"
                 pending={approving()}

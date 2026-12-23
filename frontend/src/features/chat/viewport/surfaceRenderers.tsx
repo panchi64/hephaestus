@@ -155,11 +155,7 @@ export const SURFACE_META: Partial<
     });
     return (
       <Show when={status()}>
-        {(s) => (
-          <StatusFlag status={s().tone} dot>
-            {s().label}
-          </StatusFlag>
-        )}
+        {(s) => <StatusFlag status={s().tone}>{s().label}</StatusFlag>}
       </Show>
     );
   },

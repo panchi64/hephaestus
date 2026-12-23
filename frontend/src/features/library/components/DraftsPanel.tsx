@@ -104,7 +104,7 @@ export function DraftsPanel<T extends DraftRow>(
       >
         <For each={props.drafts}>
           {(draft) => (
-            <div class="flex items-center gap-3 px-4 py-2">
+            <div class="flex items-center gap-3 px-3 py-2">
               <span class="flex min-w-0 flex-1 flex-col overflow-hidden">
                 <Text variant="body" tone="bright" class="block truncate">
                   {draft.name}
@@ -115,7 +115,7 @@ export function DraftsPanel<T extends DraftRow>(
               </span>
               <Show
                 when={draft.problem === null}
-                fallback={<StatusFlag status="alert">INVALID</StatusFlag>}
+                fallback={<StatusFlag status="alert">Invalid</StatusFlag>}
               >
                 <Button size="sm" onClick={() => void openReview(draft)}>
                   Publish

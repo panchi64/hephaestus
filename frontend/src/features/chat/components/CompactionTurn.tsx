@@ -1,6 +1,6 @@
 import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { ConsoleGroup, Disclosure, Frames, Text } from "~/ui";
+import { Disclosure, Frames, Panel, Text } from "~/ui";
 import { compactCount } from "~/lib/format";
 import type { SummarySection } from "~/lib/stream";
 import { asCompactionReason, compactionReasonCause } from "../compactionReason";
@@ -11,26 +11,10 @@ import { CompactionSummary } from "./CompactionSummary";
 /** Where the thread's earlier turns were folded into a summary — as a turn in the
  *  transcript, in flight and settled alike.
  *
- *  **A console group (§10.14), and the whole thing is machine voice (§2).** Nobody said
- *  this: the chassis did it *to* the model, and what the panel holds is the chassis' own
- *  record of the act — a cause, two figures, and the briefing the model now reads in place
- *  of everything above. So it is set in mono throughout, which does two jobs at once. It
- *  is the honest register for machine output, and it is what stops a checkpoint reading as
- *  one more contribution to the conversation: the fold is the one thing in the transcript
- *  that is *about* the transcript.
- *
- *  §10.14 reserves the group for readouts and warns off prose, and the exception is worth
- *  stating rather than assuming. A checkpoint is not an answer read start to finish — it
- *  is a fixed roster of named sections, and what the operator does with it is scan
- *  for the one they care about (*what did it keep about the decisions? the paths?*). That
- *  is the reading a ruled column is for. What the rule guards against is a frame drawn
- *  around ordinary content at the wrong density, and this is not that.
- *
- *  **One component for both states**, because they are one event and the operator watches
- *  it cross from one to the other. While the summarizer runs the panel carries a throbber
- *  and the summary as it is written; when `conversation.compacted` lands, the live turn is
- *  dropped and the settled one is seated at the fold boundary — a different place in the
- *  list, which is why the room scrolls to it rather than leaving the operator to find it.
+ *  Mono throughout, prose included: it is the chassis' own record, and mustn't read as one
+ *  more contribution to the conversation. When `conversation.compacted` lands, the live
+ *  turn is dropped and the settled one is seated at the fold boundary, so the room scrolls
+ *  to it.
  */
 export function CompactionTurn(props: { message: ChatMessage }): JSX.Element {
   const m = () => props.message;
@@ -39,10 +23,11 @@ export function CompactionTurn(props: { message: ChatMessage }): JSX.Element {
     <div class="my-2 w-full">
       <Show when={live()} fallback={<Settled message={props.message} />}>
         {(c) => (
-          <ConsoleGroup
-            label="Compacting context"
+          <Panel
+            dense
             flush
-            right={<Frames class="text-micro text-info shrink-0" />}
+            label="Compacting context"
+            meta={<Frames class="text-micro text-info shrink-0" />}
           >
             <div class="divide-line divide-y">
               <Row legend="Compacting">
@@ -74,7 +59,7 @@ export function CompactionTurn(props: { message: ChatMessage }): JSX.Element {
                 </Row>
               </Show>
             </div>
-          </ConsoleGroup>
+          </Panel>
         )}
       </Show>
     </div>
@@ -103,10 +88,11 @@ function Settled(props: { message: ChatMessage }): JSX.Element {
       ...((m().restored?.length ?? 0) > 0 ? ["Restored"] : []),
     ].join(" · ");
   return (
-    <ConsoleGroup
-      label="Context compacted"
+    <Panel
+      dense
       flush
-      right={
+      label="Context compacted"
+      meta={
         // The one figure worth the band's edge: what the fold bought. Everything else
         // about it is a row away, and a header listing all of them would be a second copy
         // of the panel set in smaller type.
@@ -177,6 +163,6 @@ function Settled(props: { message: ChatMessage }): JSX.Element {
           restored={m().restored ?? []}
         />
       </Disclosure>
-    </ConsoleGroup>
+    </Panel>
   );
 }

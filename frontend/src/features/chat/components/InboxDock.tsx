@@ -1,14 +1,6 @@
 import { For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import {
-  Button,
-  ConsoleGroup,
-  discardThen,
-  Row,
-  Stack,
-  Text,
-  Textarea,
-} from "~/ui";
+import { Button, discardThen, Panel, Row, Stack, Text, Textarea } from "~/ui";
 import { useAgentName } from "../agentDirectory";
 import {
   idleReason,
@@ -89,14 +81,15 @@ export function InboxDock(
         </div>
       }
     >
-      <ConsoleGroup
-        label={`${legend()} · ${props.inbox.items.length}`}
-        right={resume()}
+      <Panel
+        dense
         flush
+        label={`${legend()} · ${props.inbox.items.length}`}
+        meta={resume()}
         class="mb-2"
       >
         {rows()}
-      </ConsoleGroup>
+      </Panel>
     </Show>
   );
 }

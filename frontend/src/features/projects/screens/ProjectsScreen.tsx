@@ -7,11 +7,11 @@ import {
   errorText,
   Input,
   ListRow,
+  Panel,
   PathInput,
   Resource,
   Row,
   Stack,
-  Text,
   toast,
   useUnsavedGuard,
 } from "~/ui";
@@ -75,58 +75,18 @@ export function ProjectsScreen(): JSX.Element {
     <Stack gap={6}>
       <SettingsPageHeader section="projects" />
 
-      <Stack gap={3}>
-        <Text variant="label" tone="dim">
-          Add a project
-        </Text>
-        <PathInput
-          label="Folder"
-          value={path.value()}
-          onChange={path.set}
-          onBrowse={
-            picker()
-              ? () =>
-                  picker()!({
-                    mode: "directory",
-                    title: "Choose a project folder",
-                  })
-              : undefined
+      <Panel label="Your projects" flush>
+        <Resource
+          data={projects}
+          isEmpty={(d) => !d || d.projects.length === 0}
+          empty={
+            <EmptyState
+              message="No projects"
+              hint="Add a project below to scope your work by folder."
+            />
           }
-          hint="An absolute path on this machine."
-        />
-        <Input
-          label="Name"
-          value={name.value()}
-          onInput={(e) => name.set(e.currentTarget.value)}
-          placeholder="Defaults to the folder name"
-        />
-        <Row gap={2}>
-          <Button
-            variant="primary"
-            onClick={() => void add()}
-            disabled={adding() || !path.dirty()}
-            disabledReason={path.dirty() ? undefined : "Enter a folder first"}
-          >
-            {adding() ? "Adding…" : "Add project"}
-          </Button>
-        </Row>
-      </Stack>
-
-      <Resource
-        data={projects}
-        isEmpty={(d) => !d || d.projects.length === 0}
-        empty={
-          <EmptyState
-            message="No projects"
-            hint="Add a project above to scope your work by folder."
-          />
-        }
-      >
-        {(data) => (
-          <Stack gap={2}>
-            <Text variant="label" tone="dim">
-              Your projects
-            </Text>
+        >
+          {(data) => (
             <For each={data()?.projects}>
               {(project) => (
                 <ListRow
@@ -153,9 +113,45 @@ export function ProjectsScreen(): JSX.Element {
                 />
               )}
             </For>
-          </Stack>
-        )}
-      </Resource>
+          )}
+        </Resource>
+      </Panel>
+
+      <Panel label="Add project">
+        <Stack gap={3}>
+          <PathInput
+            label="Folder"
+            value={path.value()}
+            onChange={path.set}
+            onBrowse={
+              picker()
+                ? () =>
+                    picker()!({
+                      mode: "directory",
+                      title: "Choose a project folder",
+                    })
+                : undefined
+            }
+            hint="An absolute path on this machine."
+          />
+          <Input
+            label="Name"
+            value={name.value()}
+            onInput={(e) => name.set(e.currentTarget.value)}
+            placeholder="Defaults to the folder name"
+          />
+          <Row gap={2}>
+            <Button
+              variant="primary"
+              onClick={() => void add()}
+              disabled={adding() || !path.dirty()}
+              disabledReason={path.dirty() ? undefined : "Enter a folder first"}
+            >
+              {adding() ? "Adding…" : "Add project"}
+            </Button>
+          </Row>
+        </Stack>
+      </Panel>
     </Stack>
   );
 }

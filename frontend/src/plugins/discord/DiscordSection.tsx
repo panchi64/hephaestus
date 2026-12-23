@@ -3,9 +3,9 @@ import type { JSX } from "@solidjs/web";
 import { usePoll } from "~/lib/usePoll";
 import {
   Button,
-  Panel,
   Resource,
-  Row,
+  SettingList,
+  SettingRow,
   Stack,
   StatusFlag,
   Text,
@@ -102,81 +102,68 @@ export function DiscordSection(props: PluginSettingsProps): JSX.Element {
       <Resource data={status} onRetry={refreshDiscordStatus}>
         {(current) => (
           <>
-            <Panel label="Connection">
-              <Stack gap={2}>
-                <Row align="center" justify="between" gap={3} class="flex-wrap">
-                  <Stack gap={1}>
-                    <Text variant="label" tone="default">
-                      Bot
-                    </Text>
-                    <Text variant="caption" tone="dim">
-                      The bot token is a service key; set it in Settings →
-                      Service keys.
-                    </Text>
-                  </Stack>
-                  <Row gap={2} align="center">
-                    {connectionFlag(current())}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => props.openSection("service-keys")}
-                    >
-                      Set token
-                    </Button>
-                  </Row>
-                </Row>
-                <Show when={!current().connected && current().error}>
-                  {(error) => (
-                    <Text variant="caption" tone="alert" class="break-words">
-                      {error()}
-                    </Text>
-                  )}
-                </Show>
-              </Stack>
-            </Panel>
+            <SettingList label="Connection">
+              <SettingRow
+                label="Bot"
+                description="The bot token is a service key, set in Settings → Service keys."
+                below={
+                  <Show when={!current().connected && current().error}>
+                    {(error) => (
+                      <Text
+                        variant="caption"
+                        tone="alert"
+                        as="p"
+                        class="mt-2 break-words"
+                      >
+                        {error()}
+                      </Text>
+                    )}
+                  </Show>
+                }
+              >
+                {connectionFlag(current())}
+                <Button
+                  size="sm"
+                  onClick={() => props.openSection("service-keys")}
+                >
+                  Set token
+                </Button>
+              </SettingRow>
+            </SettingList>
 
-            <Panel label="Who can talk to Talos">
-              <Stack gap={4}>
-                <IdListField
-                  label="Users"
-                  hint="Discord user ids allowed to message the bot, and to approve from its buttons. Everyone else is ignored."
-                  ids={current().allowedUsers}
-                  onAdd={(id) => addId("allowedUsers", id)}
-                  onRemove={(id) => void removeId("allowedUsers", id)}
+            <SettingList label="Who can talk to Talos">
+              <IdListField
+                label="Users"
+                description="Discord user ids allowed to message the bot, and to approve from its buttons. Everyone else is ignored."
+                ids={current().allowedUsers}
+                onAdd={(id) => addId("allowedUsers", id)}
+                onRemove={(id) => void removeId("allowedUsers", id)}
+              />
+              <IdListField
+                label="Channels"
+                description="Server channel ids the bot answers in. Direct messages need no entry."
+                ids={current().allowedChannels}
+                onAdd={(id) => addId("allowedChannels", id)}
+                onRemove={(id) => void removeId("allowedChannels", id)}
+              />
+              <SettingRow
+                label="Send other approvals to my DMs"
+                description="Approval requests from threads not started on Discord arrive as a direct message. Needs exactly one allowed user."
+              >
+                <Toggle
+                  aria-label="Send other approvals to my DMs"
+                  checked={current().approvalsToDm}
+                  onChange={(approvalsToDm) =>
+                    void save((config) => ({ ...config, approvalsToDm }))
+                  }
                 />
-                <IdListField
-                  label="Channels"
-                  hint="Server channel ids the bot answers in. Direct messages need no entry."
-                  ids={current().allowedChannels}
-                  onAdd={(id) => addId("allowedChannels", id)}
-                  onRemove={(id) => void removeId("allowedChannels", id)}
-                />
-                <Row align="center" justify="between" gap={3}>
-                  <Stack gap={1}>
-                    <Text variant="label" tone="default">
-                      Send other approvals to my DMs
-                    </Text>
-                    <Text variant="caption" tone="dim">
-                      Approval requests from threads not started on Discord
-                      arrive as a direct message. Needs exactly one allowed
-                      user.
-                    </Text>
-                  </Stack>
-                  <Toggle
-                    aria-label="Send other approvals to my DMs"
-                    checked={current().approvalsToDm}
-                    onChange={(approvalsToDm) =>
-                      void save((config) => ({ ...config, approvalsToDm }))
-                    }
-                  />
-                </Row>
-              </Stack>
-            </Panel>
+              </SettingRow>
+            </SettingList>
           </>
         )}
       </Resource>
 
-      <Panel label="Linked channels" flush>
+      <SettingList label="Linked channels">
         <Resource
           data={links}
           onRetry={refreshDiscordLinks}
@@ -192,10 +179,7 @@ export function DiscordSection(props: PluginSettingsProps): JSX.Element {
           {(rows) => (
             <For each={rows()}>
               {(link) => (
-                <Row align="center" justify="between" gap={3} class="px-3 py-2">
-                  <Text variant="label" tone="bright" class="min-w-0 break-all">
-                    {link.address}
-                  </Text>
+                <SettingRow label={link.address}>
                   <Button
                     size="sm"
                     variant="ghost"
@@ -203,12 +187,12 @@ export function DiscordSection(props: PluginSettingsProps): JSX.Element {
                   >
                     Unlink
                   </Button>
-                </Row>
+                </SettingRow>
               )}
             </For>
           )}
         </Resource>
-      </Panel>
+      </SettingList>
     </Stack>
   );
 }

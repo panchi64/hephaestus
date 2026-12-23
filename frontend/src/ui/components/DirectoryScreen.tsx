@@ -2,7 +2,6 @@ import { createMemo, For, Show, type Accessor } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { createListView, type SortDef, type SortDir } from "~/lib/list";
 import type { IconName } from "../icons/registry";
-import { Row } from "../primitives/Row";
 import { Stack } from "../primitives/Stack";
 import type { ConfirmOptions } from "./confirmState";
 import { confirmThen } from "./confirmThen";
@@ -29,8 +28,8 @@ export interface DirectoryRowActions<T> {
 export interface DirectoryEmpty {
   icon: IconName;
   message: string;
+  /** Where to start. Name the header's button by its label; it isn't repeated here. */
   hint?: string;
-  action?: JSX.Element;
 }
 
 export interface DirectoryScreenProps<T> {
@@ -44,9 +43,6 @@ export interface DirectoryScreenProps<T> {
   /** Work to run before the boundary retries a failed read, e.g. `refreshX`. */
   onRetry?: () => void;
   loadingLabel?: string;
-  /** Rendered between the header and the list, given the loaded items (an
-   *  `InstrumentBand`). */
-  band?: (items: Accessor<T[]>) => JSX.Element;
 
   /** Haystack the search box matches against, per row. */
   search: (item: T) => string;
@@ -64,9 +60,7 @@ export interface DirectoryScreenProps<T> {
   /** Dim explainer above the toolbar, shown only while there are rows. */
   intro?: JSX.Element;
   searchPlaceholder?: string;
-  /** Sits beside the toolbar (an Add button). */
-  toolbarAction?: JSX.Element;
-  /** The toolbar appears once there are more rows than this. Default: always. */
+  /** The toolbar appears once there are more rows than this. Default 0. */
   toolbarThreshold?: number;
 
   empty: DirectoryEmpty;
@@ -84,8 +78,7 @@ export interface DirectoryScreenProps<T> {
 }
 
 /**
- * The shared skeleton of a directory screen: header, optional band, a searchable and
- * sortable list under its own Loading/Errored boundary, the two empty states (nothing
+ * The shared skeleton of a directory screen: header, a searchable and sortable list under its own Loading/Errored boundary, the two empty states (nothing
  * yet, nothing matches) and the delete confirmation. Differences between screens are
  * props and slots; a screen supplies its rows and its copy.
  *
@@ -134,29 +127,21 @@ function directoryBody<T>(
   const framed = () => screen.framed !== false;
   const visible = (): T[] => view().items();
 
-  const bar = (
-    <ListToolbar
-      query={view().query()}
-      onQueryChange={(q) => view().setQuery(q)}
-      placeholder={screen.searchPlaceholder ?? "Search…"}
-      sortKey={view().sortKey()}
-      sortOptions={view().sortOptions}
-      onSortChange={(key) => view().setSort(key)}
-      dir={view().dir()}
-      onToggleDir={() => view().toggleDir()}
-      count={view().count()}
-      total={view().total()}
-    />
-  );
   const toolbar = (
-    <Show when={items().length > (screen.toolbarThreshold ?? -1)}>
+    <Show when={items().length > (screen.toolbarThreshold ?? 0)}>
       <div class={framed() ? "p-3" : undefined}>
-        <Show when={screen.toolbarAction} fallback={bar}>
-          <Row gap={3} align="center" justify="between">
-            {bar}
-            {screen.toolbarAction}
-          </Row>
-        </Show>
+        <ListToolbar
+          query={view().query()}
+          onQueryChange={(q) => view().setQuery(q)}
+          placeholder={screen.searchPlaceholder ?? "Search…"}
+          sortKey={view().sortKey()}
+          sortOptions={view().sortOptions}
+          onSortChange={(key) => view().setSort(key)}
+          dir={view().dir()}
+          onToggleDir={() => view().toggleDir()}
+          count={view().count()}
+          total={view().total()}
+        />
       </div>
     </Show>
   );
@@ -179,7 +164,6 @@ function directoryBody<T>(
             icon={screen.empty.icon}
             message={screen.empty.message}
             hint={screen.empty.hint}
-            action={screen.empty.action}
           />
         </Show>
       }
@@ -198,28 +182,25 @@ function directoryBody<T>(
   );
 
   return (
-    <>
-      {screen.band?.(items)}
-      <Show
-        when={framed()}
-        fallback={
-          <Stack gap={4}>
-            {intro}
-            {toolbar}
-            {rows}
-          </Stack>
-        }
-      >
-        <Panel flush label={screen.panelLabel}>
-          {screen.panelHeader}
-          <Show when={items().length > 0 && screen.intro}>
-            <div class="px-3 pt-3">{screen.intro}</div>
-          </Show>
+    <Show
+      when={framed()}
+      fallback={
+        <Stack gap={4}>
+          {intro}
           {toolbar}
           {rows}
-        </Panel>
-      </Show>
-    </>
+        </Stack>
+      }
+    >
+      <Panel flush label={screen.panelLabel}>
+        {screen.panelHeader}
+        <Show when={items().length > 0 && screen.intro}>
+          <div class="px-3 pt-3">{screen.intro}</div>
+        </Show>
+        {toolbar}
+        {rows}
+      </Panel>
+    </Show>
   );
 }
 

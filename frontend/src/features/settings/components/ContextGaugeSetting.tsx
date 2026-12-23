@@ -4,8 +4,7 @@ import {
   Button,
   errorText,
   Input,
-  Row,
-  Stack,
+  SettingRow,
   Text,
   toast,
   useUnsavedGuard,
@@ -14,7 +13,6 @@ import { inertBand } from "../contextBands";
 import { createDraft, type Draft } from "~/lib/createDraft";
 import { saveChatSettings } from "../data";
 import { wholeNumber, type ChatSettings } from "../model";
-import { SettingHeader } from "./NumberSetting";
 
 const percent = (fraction: number): string =>
   String(Math.round(fraction * 100));
@@ -77,61 +75,57 @@ export function ContextGaugeSetting(props: {
     max: string,
     placeholder: string,
   ): JSX.Element => (
-    <Stack gap={1}>
-      <Text variant="label" tone="dim">
+    <span class="flex items-center gap-2">
+      <Text variant="micro" tone="dim">
         {label}
       </Text>
-      <div class="w-32">
-        <Input
-          type="number"
-          inputmode="numeric"
-          aria-label={label}
-          min={min}
-          max={max}
-          value={draft.value()}
-          onInput={(e) => draft.set(e.currentTarget.value)}
-          placeholder={placeholder}
-        />
-      </div>
-    </Stack>
+      <Input
+        type="number"
+        inputmode="numeric"
+        fieldClass="w-20"
+        aria-label={`${label} at (% of context)`}
+        min={min}
+        max={max}
+        value={draft.value()}
+        onInput={(e) => draft.set(e.currentTarget.value)}
+        placeholder={placeholder}
+      />
+    </span>
   );
 
   return (
-    <>
-      <SettingHeader title="Context bar">
-        The context bar under the message box shows how full the model's context
-        window is. Its figure stays grey while there's room, turns amber at the
-        first percentage and red at the second.
-      </SettingHeader>
+    <SettingRow
+      label="Context bar colors"
+      description="How full the context gets before the gauge under the message box turns amber, then red."
+      below={
+        // Stated where both numbers can be edited, and never auto-corrected.
+        <Show when={inert()}>
+          {(band) => (
+            <Text variant="caption" tone="dim" as="p" class="mt-2">
+              Threads compact at {band().fold}% of the window, so the red band
+              at {band().at}% is only reached on a thread with auto-compaction
+              switched off.
+            </Text>
+          )}
+        </Show>
+      }
+    >
       <form
+        class="flex flex-wrap items-center gap-2"
         onSubmit={(e) => {
           e.preventDefault();
           void save();
         }}
       >
-        <Row gap={4} align="end" class="flex-wrap">
-          {field("Amber at (% of context)", warn, "1", "99", "75")}
-          {field("Red at (% of context)", alert, "2", "100", "90")}
-          <Button
-            variant="primary"
-            type="submit"
-            disabled={!dirty() || saving()}
-          >
-            {saving() ? "Saving…" : "Save"}
-          </Button>
-        </Row>
+        {field("Amber", warn, "1", "99", "75")}
+        {field("Red", alert, "2", "100", "90")}
+        <Text variant="micro" tone="dim" class="w-6">
+          %
+        </Text>
+        <Button type="submit" disabled={!dirty() || saving()}>
+          {saving() ? "Saving…" : "Save"}
+        </Button>
       </form>
-      {/* A band above the compaction point is never reached on a thread that compacts.
-          Stated where both numbers can be edited, and never auto-corrected. */}
-      <Show when={inert()}>
-        {(band) => (
-          <Text variant="caption" tone="dim">
-            Note: threads compact at {band().fold}% of the window, so the red
-            band at {band().at}% is only reached on a thread with
-            auto-compaction switched off.
-          </Text>
-        )}
-      </Show>
-    </>
+    </SettingRow>
   );
 }

@@ -4,7 +4,6 @@ import {
   Button,
   DirectoryScreen,
   errorText,
-  InstrumentBand,
   Icon,
   ListRow,
   Menu,
@@ -15,6 +14,7 @@ import {
 } from "~/ui";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
 import { relativeTime } from "~/lib/format";
+import { createSettled } from "~/lib/settled";
 import {
   deleteMemory,
   refreshMemories,
@@ -28,6 +28,9 @@ import type { Memory } from "../model";
 
 export function MemoryTimelineScreen(): JSX.Element {
   const memories = useMemories();
+  const memoriesRead = createSettled(memories);
+  const count = (which: (m: Memory) => boolean): number =>
+    (memoriesRead.value() ?? []).filter(which).length;
 
   /** The add or edit form; `memory` is null when adding. */
   const [form, setForm] = createSignal<{ memory: Memory | null } | null>(null);
@@ -67,6 +70,10 @@ export function MemoryTimelineScreen(): JSX.Element {
       header={
         <SettingsPageHeader
           section="memory"
+          readouts={[
+            { label: "Pinned", value: count((m) => m.pinned) },
+            { label: "Not embedded", value: count((m) => !m.hasEmbedding) },
+          ]}
           actions={
             <Row gap={2} class="flex-wrap">
               <Button
@@ -92,21 +99,6 @@ export function MemoryTimelineScreen(): JSX.Element {
       }
       items={memories}
       onRetry={refreshMemories}
-      band={(items) => (
-        <InstrumentBand
-          items={[
-            { label: "Total", value: String(items().length) },
-            {
-              label: "Pinned",
-              value: String(items().filter((m) => m.pinned).length),
-            },
-            {
-              label: "Embedded",
-              value: String(items().filter((m) => m.hasEmbedding).length),
-            },
-          ]}
-        />
-      )}
       searchPlaceholder="Filter memories…"
       search={(m) => `${m.description}\n${m.content}`}
       sorts={{
@@ -120,12 +112,7 @@ export function MemoryTimelineScreen(): JSX.Element {
       empty={{
         icon: "database",
         message: "No memories",
-        hint: "Nothing stored yet. Add a memory or let Talos learn one.",
-        action: (
-          <Button leading="plus" onClick={openAdd}>
-            Add memory
-          </Button>
-        ),
+        hint: "Talos saves what it learns about you here. To write one yourself, choose Add memory.",
       }}
       noMatch={{ hint: "No memories match your filter." }}
       remove={{
@@ -149,8 +136,8 @@ export function MemoryTimelineScreen(): JSX.Element {
           leading={mem.pinned ? "lock" : "dot"}
           right={
             <span class="flex shrink-0 items-center gap-3">
-              <Show when={mem.hasEmbedding}>
-                <StatusFlag status="info">Embedded</StatusFlag>
+              <Show when={!mem.hasEmbedding}>
+                <StatusFlag>Not embedded</StatusFlag>
               </Show>
               <Text variant="micro" tone="dim">
                 {relativeTime(mem.createdAt)}

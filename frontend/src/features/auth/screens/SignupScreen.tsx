@@ -51,9 +51,7 @@ export function SignupScreen(): JSX.Element {
     <form onSubmit={handleCreate}>
       <Stack gap={3}>
         <Stack gap={1}>
-          <StatusFlag status="info" dot>
-            First-run setup
-          </StatusFlag>
+          <StatusFlag status="info">First-run setup</StatusFlag>
           <Text variant="caption" tone="dim">
             Choose the operator password. It derives the encryption key for all
             stored data and is never recoverable, so store it safely.

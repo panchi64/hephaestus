@@ -238,10 +238,7 @@ export function CalendarScreen(): JSX.Element {
                   when={noCalendars()}
                   fallback={
                     <Show when={eventsInMonth(rows(), month()).length === 0}>
-                      <EmptyState
-                        message="No events this month"
-                        action={newEventButton()}
-                      />
+                      <EmptyState message="No events this month" />
                     </Show>
                   }
                 >

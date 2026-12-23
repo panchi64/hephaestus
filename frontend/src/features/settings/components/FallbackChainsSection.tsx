@@ -146,9 +146,7 @@ export function FallbackChainsSection(): JSX.Element {
                                 {endpointName(id)}
                               </Text>
                               <Show when={i() === 0}>
-                                <StatusFlag status="nominal">
-                                  Primary
-                                </StatusFlag>
+                                <StatusFlag>Primary</StatusFlag>
                               </Show>
                             </Row>
                             <span class="flex shrink-0 items-center gap-1">

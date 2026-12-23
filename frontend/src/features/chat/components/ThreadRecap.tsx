@@ -42,7 +42,6 @@ function Cell(props: {
  *
  * Two figures sit under it because the summary can't carry them: when the thread
  * opened, and the last run's outcome (a summary written before a failure won't say so).
- * A `Panel` rather than a `ConsoleGroup`, which is not for prose (§7).
  *
  * Absent with no summary yet, a thread quiet for less than `COLD_AFTER_MS`, or a run in
  * flight, where the live state is the answer.

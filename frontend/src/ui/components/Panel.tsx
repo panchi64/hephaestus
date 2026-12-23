@@ -1,4 +1,4 @@
-import { Show, omit } from "solid-js";
+import { Show, children, omit } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
 import { Text } from "../primitives/Text";
@@ -6,27 +6,20 @@ import { Text } from "../primitives/Text";
 export type PanelState = "default" | "active" | "alert";
 
 export interface PanelProps extends JSX.HTMLAttributes<HTMLElement> {
-  /** Header plate: a mono uppercase legend naming the region. Omit for a
-   *  headerless panel. */
+  /** The legend in the band. Without it or `meta` the panel has no band. */
   label?: string;
-  /** Right-aligned header content: status flag, count, meta. */
+  /** At the right of the band: a count, a status flag, a button. */
   meta?: JSX.Element;
-  /** Emphasis state, carried by the 1px rule's colour (`active` = info, `alert` =
-   *  alert) so a state change shifts no layout and nothing glows. */
+  /** Emphasis, carried by the frame's colour (`active` = info, `alert` = alert), so a
+   *  change of state shifts no layout. */
   state?: PanelState;
-  /** Remove the default body padding (for edge-to-edge content like tables). */
+  /** No body padding, for rows that run edge to edge. They pay the band's own gutter,
+   *  12px, or 8px when `dense`. */
   flush?: boolean;
-  /** Make the panel a full-height flex column whose body fills the remaining
-   *  space — for content that must fill its height (an iframe, a scroll
-   *  region). Pair with a height on `class` (e.g. `h-full`). */
+  /** The body fills the height left under the band. Pair it with a height in `class`. */
   fill?: boolean;
-  /** Drop the surface entirely: no fill, no rule, no card padding — the panel
-   *  becomes its plate and its content, sitting directly on the page.
-   *
-   *  For ambient regions that should read as *behind* the interface rather than
-   *  as objects on it: the home page's recent-threads list, the system strip.
-   *  A card is a claim on attention; anything ambient should be bare. */
-  bare?: boolean;
+  /** The transcript's and docks' tighter band. */
+  dense?: boolean;
 }
 
 const stateRule: Record<PanelState, string> = {
@@ -35,9 +28,8 @@ const stateRule: Record<PanelState, string> = {
   alert: "border-alert",
 };
 
-/** A ruled frame with an optional plate (§10.2): `surface` fill inside a 1px
- *  hairline, square, no shadow — the console register. State recolours the rule
- *  and never the geometry. */
+/** A ruled box under a banded legend (§10.2): square, hairline, no shadow. Never put one
+ *  inside another, so bands never nest. */
 export function Panel(props: PanelProps): JSX.Element {
   const rest = omit(
     props,
@@ -46,46 +38,42 @@ export function Panel(props: PanelProps): JSX.Element {
     "state",
     "flush",
     "fill",
-    "bare",
+    "dense",
     "class",
     "children",
   );
+  // Resolved once: reading a slot prop twice builds it twice.
+  const meta = children(() => props.meta);
   return (
     <section
       class={cx(
-        props.bare
-          ? "bg-transparent"
-          : cx("border bg-surface", stateRule[props.state ?? "default"]),
+        "border bg-surface",
+        stateRule[props.state ?? "default"],
         props.fill && "flex flex-col",
         props.class,
       )}
       {...rest}
     >
-      <Show when={props.label || props.meta}>
+      <Show when={props.label || meta()}>
         <header
           class={cx(
-            "flex items-center gap-2 pb-2",
-            props.label ? "justify-between" : "justify-end",
-            // Card padding is the surface's, so a bare panel doesn't pay it —
-            // its plate sits flush with the content it names.
-            !props.bare && "px-4 pt-3",
+            "flex shrink-0 items-center gap-3 border-b border-line bg-raised",
+            props.dense ? "min-h-6 px-2 py-0.5" : "min-h-8 px-3 py-1",
           )}
         >
-          {/* No empty label beside a lone meta — `justify-end` keeps the meta
-              on the right without a blank element holding the left. */}
           <Show when={props.label}>
-            <Text variant="plate" tone="dim">
+            <Text variant="plate" tone="default" truncate>
               {props.label}
             </Text>
           </Show>
-          <Show when={props.meta}>{props.meta}</Show>
+          <Show when={meta()}>
+            <div class="ml-auto flex min-w-0 items-center gap-2">{meta()}</div>
+          </Show>
         </header>
       </Show>
       <div
         class={cx(
-          !props.bare &&
-            !props.flush &&
-            (props.label || props.meta ? "px-4 pb-4" : "p-4"),
+          !props.flush && (props.dense ? "p-1" : "p-3"),
           props.fill && "min-h-0 flex-1",
         )}
       >

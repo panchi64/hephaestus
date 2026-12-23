@@ -1,10 +1,17 @@
 import { createSignal, For } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Button, confirmThen, errorText, Panel, Stack, toast } from "~/ui";
+import {
+  Button,
+  confirmThen,
+  errorText,
+  SettingList,
+  SettingRow,
+  Stack,
+  toast,
+} from "~/ui";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
 import { clearData } from "../data";
 import { clearedMessage, type DataKind } from "../clearData";
-import { SettingRow } from "./SettingRow";
 
 interface ClearRow {
   kind: DataKind;
@@ -72,24 +79,22 @@ export function ClearDataSection(): JSX.Element {
   return (
     <Stack gap={6}>
       <SettingsPageHeader section="data" />
-      <Panel>
-        <Stack gap={3}>
-          <For each={ROWS}>
-            {(row) => (
-              <SettingRow label={row.label} description={row.description}>
-                <Button
-                  variant="danger"
-                  size="sm"
-                  disabled={busy() !== null}
-                  onClick={() => void run(row)}
-                >
-                  {busy() === row.kind ? "Deleting…" : "Delete all"}
-                </Button>
-              </SettingRow>
-            )}
-          </For>
-        </Stack>
-      </Panel>
+      <SettingList>
+        <For each={ROWS}>
+          {(row) => (
+            <SettingRow label={row.label} description={row.description}>
+              <Button
+                variant="danger"
+                size="sm"
+                disabled={busy() !== null}
+                onClick={() => void run(row)}
+              >
+                {busy() === row.kind ? "Deleting…" : "Delete all"}
+              </Button>
+            </SettingRow>
+          )}
+        </For>
+      </SettingList>
     </Stack>
   );
 }

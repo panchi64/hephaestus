@@ -43,8 +43,8 @@ export function ServiceGrid(props: {
                   )}
                 </Show>
               </span>
-              <StatusFlag status={healthFlag[svc.status]} dot>
-                {svc.status.toUpperCase()}
+              <StatusFlag status={healthFlag[svc.status]}>
+                {svc.status}
               </StatusFlag>
             </button>
           )}

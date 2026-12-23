@@ -57,19 +57,19 @@ export function ChatRoomHeader(props: ChatRoomHeaderProps): JSX.Element {
           <Show
             when={props.reveal()}
             fallback={
-              <Text variant="body" tone="bright" class="truncate font-medium">
+              <Text as="h1" variant="title" tone="bright" truncate>
                 {props.title()}
               </Text>
             }
           >
             {(title) => (
               <TypewriterText
-                variant="body"
+                variant="title"
                 tone="bright"
                 text={title()}
                 speed={REVEAL_SPEED_MS}
                 // Clamped like the static title, or a long name overflows while typing out.
-                class="truncate font-medium"
+                class="truncate"
               />
             )}
           </Show>

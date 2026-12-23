@@ -43,8 +43,8 @@ export function BranchChip(props: {
               says it in words, and the flag would otherwise repeat it as shorthand. */}
           <Show when={b().behind > 0}>
             <span aria-hidden="true" class="contents">
-              <StatusFlag status="warn" dot class="ml-1">
-                {`${b().behind} BEHIND`}
+              <StatusFlag status="warn" class="ml-1">
+                {`${b().behind} behind`}
               </StatusFlag>
             </span>
           </Show>

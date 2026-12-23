@@ -84,7 +84,7 @@ export function ViewChip(props: {
         </Text>
       </Show>
       <Show when={props.live}>
-        <StatusFlag status="live" dot pulse>
+        <StatusFlag status="live" pulse>
           Live
         </StatusFlag>
       </Show>

@@ -29,12 +29,13 @@ import { agentLabel, humanizeSchedule, isDraft } from "../schedule";
 import type { RoutineTemplate, ScheduledTask } from "../model";
 
 function readouts(tasks: ScheduledTask[]): HeaderReadout[] {
-  const drafts = tasks.filter(isDraft).length;
-  const webhooks = tasks.filter((t) => t.schedule.type === "webhook").length;
   return [
-    { label: "Drafts", value: drafts },
-    { label: "Webhooks", value: webhooks },
-  ].filter((r) => r.value > 0);
+    { label: "Drafts", value: tasks.filter(isDraft).length },
+    {
+      label: "Webhooks",
+      value: tasks.filter((t) => t.schedule.type === "webhook").length,
+    },
+  ];
 }
 
 export function TasksScreen(): JSX.Element {
@@ -135,8 +136,7 @@ export function TasksScreen(): JSX.Element {
         empty={
           <EmptyState
             message="No routines yet"
-            hint="A routine is a prompt or reminder that runs on a schedule, or when its webhook is called."
-            action={<Button onClick={() => openForm(null)}>New routine</Button>}
+            hint="A routine is a prompt or reminder that runs on a schedule, or when its webhook is called. To write one, choose New routine."
           />
         }
       >

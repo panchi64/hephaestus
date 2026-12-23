@@ -8,8 +8,8 @@ import type { EndpointDiscovery } from "~/lib/stores/models";
 export function EndpointDiscoveryFlag(props: {
   discovery: EndpointDiscovery;
 }): JSX.Element {
-  const status = (): "nominal" | "warn" | "alert" => {
-    if (props.discovery.status === "live") return "nominal";
+  const status = (): "idle" | "warn" | "alert" => {
+    if (props.discovery.status === "live") return "idle";
     if (props.discovery.status === "default-only") return "warn";
     return "alert";
   };

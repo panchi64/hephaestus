@@ -39,7 +39,7 @@ export function ModelsScreen(): JSX.Element {
       <SettingsPageHeader
         section="models"
         actions={
-          <Button size="sm" onClick={() => void runWalkthrough()}>
+          <Button onClick={() => void runWalkthrough()}>
             Run setup walkthrough
           </Button>
         }

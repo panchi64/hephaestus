@@ -1,8 +1,15 @@
 import type { JSX } from "@solidjs/web";
-import { Button, confirmThen, errorText, Panel, Stack, StatusFlag } from "~/ui";
+import {
+  Button,
+  confirmThen,
+  errorText,
+  SettingList,
+  SettingRow,
+  Stack,
+  StatusFlag,
+} from "~/ui";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
 import { FirstRead } from "./FirstRead";
-import { SettingRow } from "./SettingRow";
 import { forgetBrowserProfile, resetVm, useVmState } from "../data";
 import { vmStateLabel, vmStateTone } from "../vmDto";
 
@@ -36,55 +43,52 @@ export function PlatformVmSection(): JSX.Element {
   return (
     <Stack gap={6}>
       <SettingsPageHeader section="platform-vm" />
-      <Panel>
-        <FirstRead read={vm} failed="Couldn't read the VM's status">
-          {(state) => (
-            <Stack gap={3}>
-              <SettingRow
-                label="Status"
-                description={
-                  state().detail ??
-                  "Runs agent code, previews, web search and web fetch."
-                }
+      <FirstRead read={vm} failed="Couldn't read the VM's status">
+        {(state) => (
+          <SettingList>
+            <SettingRow
+              label="Status"
+              description={
+                state().detail ??
+                "Runs agent code, previews, web search and web fetch."
+              }
+            >
+              <StatusFlag
+                pulse={state().state === "starting"}
+                status={vmStateTone(state().state)}
               >
-                <StatusFlag
-                  dot
-                  pulse={state().state === "starting"}
-                  status={vmStateTone(state().state)}
-                >
-                  {vmStateLabel(state().state)}
-                </StatusFlag>
-              </SettingRow>
-              <SettingRow
-                label="Reset VM"
-                description="Restarts the services VM and deletes every thread's VM. Web services restart on their own."
+                {vmStateLabel(state().state)}
+              </StatusFlag>
+            </SettingRow>
+            <SettingRow
+              label="Reset VM"
+              description="Restarts the services VM and deletes every thread's VM. Web services restart on their own."
+            >
+              <Button
+                variant="danger"
+                size="sm"
+                disabled={state().state === "starting"}
+                disabledReason="The VM is still starting."
+                onClick={() => void reset()}
               >
-                <Button
-                  variant="danger"
-                  size="sm"
-                  disabled={state().state === "starting"}
-                  disabledReason="The VM is still starting."
-                  onClick={() => void reset()}
-                >
-                  Reset VM
-                </Button>
-              </SettingRow>
-              <SettingRow
-                label="Browser logins"
-                description="One profile, shared by every thread's browser."
+                Reset VM
+              </Button>
+            </SettingRow>
+            <SettingRow
+              label="Browser logins"
+              description="One profile, shared by every thread's browser."
+            >
+              <Button
+                variant="danger"
+                size="sm"
+                onClick={() => void forgetLogins()}
               >
-                <Button
-                  variant="danger"
-                  size="sm"
-                  onClick={() => void forgetLogins()}
-                >
-                  Log out everywhere
-                </Button>
-              </SettingRow>
-            </Stack>
-          )}
-        </FirstRead>
-      </Panel>
+                Log out everywhere
+              </Button>
+            </SettingRow>
+          </SettingList>
+        )}
+      </FirstRead>
     </Stack>
   );
 }
