@@ -1,14 +1,12 @@
 import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
-  ASSET_IDS,
   Button,
   Composer,
   confirm,
   EmptyState,
-  PageHeader,
+  Page,
   Resource,
-  Stack,
   Text,
 } from "~/ui";
 import { useSettingsRoute } from "~/app/settings-dialog/useSettingsRoute";
@@ -34,12 +32,7 @@ export function CompareScreen(): JSX.Element {
   };
 
   return (
-    <Stack gap={6}>
-      <PageHeader
-        title="Compare"
-        subtitle="Run the same prompt across two models, side by side."
-        assetId={ASSET_IDS.compare}
-      />
+    <Page title="Compare">
       <Resource
         data={endpoints}
         onRetry={refreshEndpoints}
@@ -98,6 +91,6 @@ export function CompareScreen(): JSX.Element {
           </div>
         )}
       </Resource>
-    </Stack>
+    </Page>
   );
 }

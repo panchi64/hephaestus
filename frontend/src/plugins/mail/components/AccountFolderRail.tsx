@@ -10,8 +10,12 @@ export interface AccountFolderRailProps {
   selectedAccountId: string;
   /** "" when no folder is showing, as in the Spam view. */
   selectedFolderId: string;
+  /** Messages flagged as spam, left out when there are none. No count while unknown. */
+  spam?: { count?: number };
+  spamSelected: boolean;
   onAccountSelect: (account: EmailAccount) => void;
   onFolderSelect: (folder: EmailFolder) => void;
+  onSpamSelect: () => void;
 }
 
 export function AccountFolderRail(props: AccountFolderRailProps): JSX.Element {
@@ -66,6 +70,20 @@ export function AccountFolderRail(props: AccountFolderRailProps): JSX.Element {
             </For>
           )}
         </Resource>
+        <Show when={props.spam}>
+          {(spam) => (
+            <ListRow
+              label="Spam flagged"
+              selected={props.spamSelected}
+              onClick={() => props.onSpamSelect()}
+              right={
+                <Text variant="micro" tone="bright">
+                  {spam().count ?? "—"}
+                </Text>
+              }
+            />
+          )}
+        </Show>
       </Panel>
     </Stack>
   );

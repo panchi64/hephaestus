@@ -35,6 +35,7 @@
 
   /* ---- spacing base (p-1=4px, p-2=8px, p-4=16px, p-6=24px, p-8=32px) ---- */
   --spacing: var(--space-1);
+  --spacing-strip: var(--strip-h);
 
   /* ---- fonts -> font-sans / font-mono ---- */
   --font-sans: var(--font-sans);

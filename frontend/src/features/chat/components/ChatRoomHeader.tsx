@@ -51,7 +51,7 @@ export interface ChatRoomHeaderProps {
 export function ChatRoomHeader(props: ChatRoomHeaderProps): JSX.Element {
   return (
     // `items-center`: the title block can be two lines tall.
-    <header class="flex items-center justify-between gap-3 pb-1">
+    <header class="flex h-strip items-center justify-between gap-3 border-b border-line-strong px-6">
       <span class="flex min-w-0 flex-col">
         <span class="flex min-w-0 items-center gap-2">
           <Show

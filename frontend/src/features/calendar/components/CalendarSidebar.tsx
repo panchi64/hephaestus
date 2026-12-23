@@ -87,6 +87,7 @@ export function CalendarSidebar(props: {
               {(evt) => (
                 <ListRow
                   label={evt.title}
+                  content
                   description={evt.allDay ? "All day" : clockTime(evt.start)}
                   onClick={() => props.onEvent(evt)}
                   right={

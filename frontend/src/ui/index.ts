@@ -355,5 +355,10 @@ export {
   type ResizeOrientation,
 } from "./components/ResizeHandle";
 export { Marquee, type MarqueeProps } from "./components/Marquee";
-export { PageHeader, type PageHeaderProps } from "./components/PageHeader";
+export { Page } from "./components/Page";
+export {
+  HeaderReadouts,
+  type HeaderReadout,
+  type PageHeaderProps,
+} from "./components/PageHeader";
 export { NotConnectedOverlay } from "./components/NotConnectedOverlay";

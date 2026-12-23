@@ -1,14 +1,11 @@
 import { createMemo, createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
-  ASSET_IDS,
   Button,
   EmptyState,
-  InstrumentBand,
-  PageHeader,
+  Page,
   Resource,
   Row,
-  Stack,
   Text,
   errorText,
   toast,
@@ -91,10 +88,6 @@ export function CalendarScreen(): JSX.Element {
     const rows = eventsNow.failed() ? undefined : eventsNow.value();
     return rows ? String(eventsInMonth(rows, month()).length) : UNKNOWN;
   };
-  const calendarCount = () => {
-    const rows = calendarsNow.failed() ? undefined : calendarsNow.value();
-    return rows ? String(rows.length) : UNKNOWN;
-  };
 
   function openNew(day: Date): void {
     const calendar = writable()[0];
@@ -164,42 +157,32 @@ export function CalendarScreen(): JSX.Element {
   );
 
   return (
-    <Stack gap={6}>
-      <PageHeader
-        title="Calendar"
-        subtitle="Your events, and sync with CalDAV calendars."
-        assetId={ASSET_IDS.calendar}
-        actions={
-          <Row gap={2}>
-            <Button
-              variant="ghost"
-              leading="refresh"
-              pending={busy.has("sync")}
-              pendingLabel="Syncing"
-              disabled={!linked()}
-              disabledReason="No calendar here is linked to a server"
-              onClick={sync}
-            >
-              Sync
-            </Button>
-            {newEventButton()}
-          </Row>
-        }
-      />
-
-      <InstrumentBand
-        items={[
-          { label: "Month", value: heading() },
-          { label: "Events this month", value: eventCount() },
-          { label: "Calendars", value: calendarCount() },
-          {
-            label: "Sync",
-            value: syncReading().label,
-            tone: syncReading().tone,
-          },
-        ]}
-      />
-
+    <Page
+      title="Calendar"
+      readouts={[
+        { label: "Events", value: eventCount() },
+        {
+          label: "Sync",
+          value: syncReading().label,
+          tone: syncReading().tone,
+        },
+      ]}
+      actions={
+        <>
+          <Button
+            leading="refresh"
+            pending={busy.has("sync")}
+            pendingLabel="Syncing"
+            disabled={!linked()}
+            disabledReason="No calendar here is linked to a server"
+            onClick={sync}
+          >
+            Sync
+          </Button>
+          {newEventButton()}
+        </>
+      }
+    >
       <div class="flex min-h-0 gap-4">
         <CalendarSidebar
           calendars={calendars}
@@ -218,7 +201,7 @@ export function CalendarScreen(): JSX.Element {
               aria-label="Previous month"
               onClick={() => setMonthAt(addMonths(month(), -1).getTime())}
             />
-            <Text variant="readout" tone="bright">
+            <Text variant="label" tone="bright" as="h2">
               {heading()}
             </Text>
             <Button
@@ -307,6 +290,6 @@ export function CalendarScreen(): JSX.Element {
           />
         )}
       </Show>
-    </Stack>
+    </Page>
   );
 }

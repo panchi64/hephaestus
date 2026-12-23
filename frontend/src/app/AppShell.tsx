@@ -31,7 +31,7 @@ import {
   toggleRailCollapsed,
   useNarrowRail,
 } from "./sidebar";
-import { isConnectedRoute, isFlushRoute } from "./nav";
+import { isConnectedRoute } from "./nav";
 import { SettingsDialog, useSettingsRoute } from "./settings-dialog";
 
 /** The authenticated app chrome: the rail and the routed content region. */
@@ -125,18 +125,16 @@ export function AppShell(props: { children: JSX.Element }): JSX.Element {
         <div class="relative min-h-0 flex-1">
           {/* Scopes a loading or throwing screen to the content region, so the rail
               stays. The path is the reset key: leaving a broken screen clears it. */}
-          <main
-            class={cx(
-              "scrollbar-thin h-full overflow-y-auto px-6",
-              // A self-framing screen (`isFlushRoute`) draws to the edges, and keeps
-              // 12px so its title clears the window's.
-              isFlushRoute(location.pathname) ? "pt-3 pb-0" : "py-6",
-            )}
-          >
+          {/* No padding or scroll: a page owns both, so its top strip meets the rail's. */}
+          <main class="h-full overflow-hidden">
             <ErrorBoundary resetKey={() => location.pathname}>
               <Loading
                 on={location.pathname}
-                fallback={<LoadingText label="Loading" />}
+                fallback={
+                  <div class="p-6">
+                    <LoadingText label="Loading" />
+                  </div>
+                }
               >
                 {props.children}
               </Loading>

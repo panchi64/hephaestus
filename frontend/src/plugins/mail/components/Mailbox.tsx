@@ -1,14 +1,12 @@
-import { createSignal, Show, type Accessor } from "solid-js";
+import { createSignal, onSettled, Show, type Accessor } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   Button,
   Drawer,
-  InstrumentBand,
   Panel,
-  Stack,
-  Text,
   toast,
   errorText,
+  type HeaderReadout,
 } from "~/ui";
 import { createSettled } from "~/lib/settled";
 import type { ComposeStart } from "../compose";
@@ -32,6 +30,8 @@ export interface MailboxProps {
   sidebarOpen: boolean;
   onSidebarClose: () => void;
   onReply: (start: ComposeStart) => void;
+  /** Hands the page header this mailbox's readouts, and takes them back on unmount. */
+  onReadouts: (read: (() => HeaderReadout[]) | undefined) => void;
 }
 
 export function Mailbox(props: MailboxProps): JSX.Element {
@@ -58,16 +58,6 @@ export function Mailbox(props: MailboxProps): JSX.Element {
   const unread = () => count(settledMessages, (m) => !m.read);
   const urgent = () => count(settledMessages, (m) => m.urgency === "high");
   const flagged = () => count(settledSpam, () => true);
-
-  const address = () =>
-    props.accounts().find((a) => a.id === props.accountId)?.address ?? "—";
-  const folderName = () => {
-    if (spamView()) return "Spam flagged";
-    if (settledFolders.failed()) return "—";
-    return (
-      settledFolders.value()?.find((f) => f.id === folderId())?.name ?? "—"
-    );
-  };
 
   function show(folder: string, spamOnly: boolean): void {
     setPickedFolderId(folder);
@@ -97,55 +87,27 @@ export function Mailbox(props: MailboxProps): JSX.Element {
       folders={folders}
       selectedAccountId={props.accountId}
       selectedFolderId={spamView() ? "" : folderId()}
+      // A count that hasn't been read can't say there is no spam, so the row shows.
+      spam={flagged() === 0 ? undefined : { count: flagged() }}
+      spamSelected={spamView()}
       onAccountSelect={selectAccount}
       onFolderSelect={(folder: EmailFolder) => show(folder.id, false)}
+      onSpamSelect={() => show("", true)}
     />
   );
 
-  const tone = (n: number | undefined) => (n ? "bright" : "dim");
+  onSettled(() => {
+    props.onReadouts(() =>
+      [
+        { label: "Unread", value: unread() },
+        { label: "Urgent", value: urgent() },
+      ].filter((r) => r.value),
+    );
+    return () => props.onReadouts(undefined);
+  });
 
   return (
-    <Stack gap={6}>
-      <InstrumentBand
-        items={[
-          {
-            label: "Unread",
-            value: String(unread() ?? "—"),
-            tone: tone(unread()),
-          },
-          {
-            label: "High urgency",
-            value: String(urgent() ?? "—"),
-            tone: tone(urgent()),
-          },
-          {
-            label: "Spam flagged",
-            value: (
-              <Show when={flagged() !== 0} fallback="0">
-                <button
-                  type="button"
-                  class="underline underline-offset-2 hover:text-bright"
-                  aria-label={`Show spam flagged (${flagged() ?? "unknown"})`}
-                  onClick={() => show("", true)}
-                >
-                  {flagged() ?? "—"}
-                </button>
-              </Show>
-            ),
-            tone: tone(flagged()),
-          },
-          {
-            label: "Account",
-            value: (
-              <Text truncate class="block font-mono" tone="bright">
-                {address()}
-              </Text>
-            ),
-          },
-          { label: "Folder", value: folderName() },
-        ]}
-      />
-
+    <>
       <Drawer
         dirty={false}
         open={props.sidebarOpen}
@@ -226,6 +188,6 @@ export function Mailbox(props: MailboxProps): JSX.Element {
           <ReadingPane messageId={messageId()} onReply={props.onReply} />
         </section>
       </div>
-    </Stack>
+    </>
   );
 }

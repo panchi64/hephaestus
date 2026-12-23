@@ -4,7 +4,6 @@ import { useLocation } from "@solidjs/router";
 import { pluginEnabled } from "~/lib/stores/builtinPlugins";
 import { pluginOfHref } from "~/plugins/registry";
 import {
-  ASSET_IDS,
   Icon,
   ListRow,
   RailIconButton,
@@ -95,7 +94,6 @@ export function Sidebar(): JSX.Element {
   return (
     <RailFrame
       brandHref="/"
-      assetId={ASSET_IDS.workspaceRail}
       collapsed={railCollapsed()}
       brandEnd={
         <RailIconButton

@@ -5,14 +5,12 @@ import {
   confirmThen,
   EmptyState,
   errorText,
-  InstrumentBand,
   Input,
-  PageHeader,
+  Page,
   Panel,
   Resource,
   Row,
   Stack,
-  ASSET_IDS,
   StatusFlag,
   Text,
   toast,
@@ -134,52 +132,31 @@ export function RagConfigScreen(): JSX.Element {
   );
 
   return (
-    <Stack gap={6}>
-      <PageHeader
-        title="Knowledge base"
-        subtitle="Every source Talos can search."
-        assetId={ASSET_IDS.knowledgeBase}
-        actions={
-          <Row gap={2}>
-            <Show when={errorSources().length > 0}>
-              <StatusFlag status="alert">{`${errorSources().length} failed`}</StatusFlag>
-            </Show>
-            <Button
-              variant="primary"
-              leading="refresh"
-              disabled={folders().length === 0}
-              disabledReason={listed() ? "Add a folder first" : undefined}
-              onClick={() => void startRebuild()}
-              pending={rebuilding()}
-            >
-              {rebuilding() ? "Rebuilding…" : "Rebuild index"}
-            </Button>
-          </Row>
-        }
-      />
-
-      <InstrumentBand
-        items={[
-          {
-            label: "Items",
-            value: listed() ? String(documentCount(all())) : "—",
-          },
-          {
-            label: "Sources",
-            value: String(totals()?.totalCollections ?? "—"),
-          },
-          {
-            label: "File chunks",
-            value: String(totals()?.totalDocs ?? "—"),
-          },
-          {
-            label: "Search & memory model",
-            value: totals() ? (totals()!.embeddingModel ?? "Not set") : "—",
-          },
-          { label: "Dimensions", value: String(totals()?.dims ?? "—") },
-        ]}
-      />
-
+    <Page
+      title="Knowledge base"
+      readouts={[
+        ...(listed() ? [{ label: "Items", value: documentCount(all()) }] : []),
+        ...(totals()
+          ? [{ label: "Model", value: totals()!.embeddingModel ?? "Not set" }]
+          : []),
+      ]}
+      status={
+        <Show when={errorSources().length > 0}>
+          <StatusFlag status="alert">{`${errorSources().length} failed`}</StatusFlag>
+        </Show>
+      }
+      actions={
+        <Button
+          leading="refresh"
+          disabled={folders().length === 0}
+          disabledReason={listed() ? "Add a folder first" : undefined}
+          onClick={() => void startRebuild()}
+          pending={rebuilding()}
+        >
+          {rebuilding() ? "Rebuilding…" : "Rebuild index"}
+        </Button>
+      }
+    >
       <Resource
         data={read}
         onRetry={refreshCorpus}
@@ -310,6 +287,6 @@ export function RagConfigScreen(): JSX.Element {
           </Stack>
         </Panel>
       </Show>
-    </Stack>
+    </Page>
   );
 }

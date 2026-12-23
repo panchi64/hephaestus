@@ -141,7 +141,8 @@ export function SectionList(props: {
         nav = el;
       }}
       class={cx(
-        "scrollbar-thin flex flex-col gap-2 overflow-y-auto p-2",
+        "scrollbar-thin flex flex-col gap-2 overflow-y-auto border-line px-2 pb-2",
+        !props.fill && "border-r",
         props.fill
           ? "min-h-0 flex-1"
           : iconsOnly()
@@ -151,7 +152,9 @@ export function SectionList(props: {
       aria-label="Settings sections"
     >
       <Show when={iconsOnly()}>
-        <NavToggle />
+        <div class="-mx-2 flex h-strip shrink-0 items-center justify-center self-stretch border-b border-line-strong">
+          <NavToggle />
+        </div>
         <RailIconButton
           icon="search"
           label="Search settings"
@@ -175,7 +178,7 @@ export function SectionList(props: {
         </For>
       </Show>
       <Show when={!iconsOnly()}>
-        <div class="flex items-center gap-1 px-1 pt-1">
+        <div class="-mx-2 flex h-strip shrink-0 items-center gap-1 border-b border-line-strong px-2">
           <div class="min-w-0 flex-1">
             <Input
               leading="search"

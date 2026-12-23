@@ -1,6 +1,6 @@
 import { For } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { ASSET_IDS, RailRow, StatusBar, Text, type RailRowState } from "~/ui";
+import { RailRow, StatusBar, Text, type RailRowState } from "~/ui";
 import { LockCell, RailFrame } from "~/app/sidebar";
 import { STEPS, stepCounter, type StepId } from "../model";
 
@@ -34,7 +34,6 @@ export function PreparationRail(props: {
 
   return (
     <RailFrame
-      assetId={ASSET_IDS.setupRail}
       footer={
         <StatusBar
           variant="recede"

@@ -9,6 +9,8 @@ export interface ListRowProps {
    *  own label typography; pass JSX when the label needs a composite look
    *  (e.g. a secondary tone/size alongside the main text). */
   label: string | JSX.Element;
+  /** The label is something a person or a model wrote, such as an event's title. */
+  content?: boolean;
   /** Leading icon. */
   leading?: IconProps["name"];
   /** Right-aligned content: status flag, meta, icon. */
@@ -134,7 +136,7 @@ export function ListRow(props: ListRowProps): JSX.Element {
         </Show>
         <span class="flex min-w-0 flex-col gap-1">
           <Text
-            variant="label"
+            variant={props.content ? "name" : "label"}
             tone={props.locked ? "dim" : props.selected ? "bright" : "default"}
             class="truncate"
           >

@@ -656,7 +656,7 @@ function ChatRoom(): JSX.Element {
                 {/* Pinned under the title, not in the scroll. It is part of the measured
                   overlay, so the transcript's mask hides everything under it;
                   `flow-root` keeps the panel's bottom margin inside. */}
-                <div class="flow-root">
+                <div class="flow-root px-6">
                   <ThreadRecap
                     summary={recapSummary}
                     streaming={stream.sending}
@@ -667,9 +667,8 @@ function ChatRoom(): JSX.Element {
             </div>
           </div>
 
-          {/* No top padding: the transcript's fade band is its bottom inset. `pb-4` is the whole
-            bottom margin (`isFlushRoute`) and clears the ticks 6px outside the composer. */}
-          <div class="sticky bottom-0 px-4 max-sm:px-0">
+          {/* No top padding: the transcript's fade band is its bottom inset. */}
+          <div class="sticky bottom-0 px-10 max-sm:px-6">
             <div class={cx("relative pb-4", MEASURE)}>
               {status.taskRows()}
               {/* A parked run takes the composer's slot and offers only what it waits for. */}

@@ -92,7 +92,11 @@ export function ViewportTabs(props: { viewport: ChatViewport }): JSX.Element {
   ];
 
   return (
-    <div ref={strip} class="shrink-0 border-b border-line">
+    // Less the 6px the panel's frame sits in from the window, so its rule meets the title's.
+    <div
+      ref={strip}
+      class="flex h-[calc(var(--strip-h)-6px)] shrink-0 flex-col justify-center border-b border-line-strong"
+    >
       <ContextMenu
         api={menu}
         items={() => {
@@ -103,7 +107,7 @@ export function ViewportTabs(props: { viewport: ChatViewport }): JSX.Element {
       <Tabs
         dense
         aria-label="Side panel views"
-        class="px-2 py-1.5"
+        class="px-2"
         items={items()}
         value={selected() ?? ""}
         onChange={(value) => {

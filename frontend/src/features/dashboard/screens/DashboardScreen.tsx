@@ -158,56 +158,58 @@ export function DashboardScreen(): JSX.Element {
   };
 
   return (
-    // Centred as one block; a long ledger fills the page and scrolls.
-    <div class="mx-auto flex min-h-full w-full max-w-[880px] flex-col justify-center py-8">
-      <HomePlate
-        eyebrow={eyebrow()}
-        greeting={greeting()}
-        digest={digest()}
-        status={plateStatus()}
-      />
+    <div class="scrollbar-thin h-full overflow-y-auto px-6">
+      {/* Centred as one block; a long ledger fills the page and scrolls. */}
+      <div class="mx-auto flex min-h-full w-full max-w-[880px] flex-col justify-center py-8">
+        <HomePlate
+          eyebrow={eyebrow()}
+          greeting={greeting()}
+          digest={digest()}
+          status={plateStatus()}
+        />
 
-      {/* The focal point, and the only framed object on the page. It always opens a
+        {/* The focal point, and the only framed object on the page. It always opens a
           new thread, so it carries no echo of an existing one's ask: those live in
           the ledger below. */}
-      <div class="mt-6">
-        <Composer
-          size="lg"
-          title="Talos · ready"
-          autofocus
-          storageKey="home-new"
-          placeholder="Ask anything, request a summary, or describe a task…"
-          onSend={handleStart}
-          attachments={attachments}
-          menu={commands}
-          sendBlocked={sendBlockedReason()}
-          trailing={<ModelPicker />}
-        />
-      </div>
+        <div class="mt-6">
+          <Composer
+            size="lg"
+            title="Talos · ready"
+            autofocus
+            storageKey="home-new"
+            placeholder="Ask anything, request a summary, or describe a task…"
+            onSend={handleStart}
+            attachments={attachments}
+            menu={commands}
+            sendBlocked={sendBlockedReason()}
+            trailing={<ModelPicker />}
+          />
+        </div>
 
-      <div class="mt-8">
-        <ActivityLedger
-          activity={activity()}
-          loading={sessions() === undefined}
-          failure={
-            sessions() === undefined && sessionsFailed()
-              ? { hint: errorText(sessionsError()) }
-              : undefined
-          }
-          onRetry={refreshSessions}
-          onOpen={openThread}
-        />
-      </div>
+        <div class="mt-8">
+          <ActivityLedger
+            activity={activity()}
+            loading={sessions() === undefined}
+            failure={
+              sessions() === undefined && sessionsFailed()
+                ? { hint: errorText(sessionsError()) }
+                : undefined
+            }
+            onRetry={refreshSessions}
+            onOpen={openThread}
+          />
+        </div>
 
-      <div class="mt-8">
-        <SystemFooter
-          overview={overview}
-          degraded={lit()}
-          onRetry={refreshOverview}
-          band={(o) =>
-            overviewBand(o, selectedModelLabel(), effectiveContextWindow())
-          }
-        />
+        <div class="mt-8">
+          <SystemFooter
+            overview={overview}
+            degraded={lit()}
+            onRetry={refreshOverview}
+            band={(o) =>
+              overviewBand(o, selectedModelLabel(), effectiveContextWindow())
+            }
+          />
+        </div>
       </div>
     </div>
   );

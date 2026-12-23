@@ -144,6 +144,7 @@ export function MemoryTimelineScreen(): JSX.Element {
       {(mem, actions) => (
         <ListRow
           label={mem.description}
+          content
           description={mem.content}
           leading={mem.pinned ? "lock" : "dot"}
           right={

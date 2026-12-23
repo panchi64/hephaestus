@@ -4,7 +4,7 @@ import { useMediaQuery } from "~/lib/useMediaQuery";
 import { Button, FramedOverlay, Icon, Panel, Text } from "~/ui";
 import { SectionList } from "./SectionList";
 import { SettingsPane } from "./SettingsPane";
-import { groupForSection } from "./sections";
+import { setSectionStrip } from "./SettingsPageHeader";
 import { useSettingsRoute } from "./useSettingsRoute";
 
 const TITLE_ID = "settings-dialog-title";
@@ -18,15 +18,6 @@ export function SettingsDialog(): JSX.Element {
   const route = useSettingsRoute();
   const narrow = useMediaQuery(ONE_COLUMN);
   const listOnly = (): boolean => narrow() && route.listing();
-  const crumb = (): string => {
-    if (listOnly()) return "SETTINGS";
-    // Beside the back button there is room for the section's name alone.
-    if (narrow()) return route.section().label.toUpperCase();
-    const group = groupForSection(route.section().id);
-    return ["SETTINGS", group?.label, route.section().label.toUpperCase()]
-      .filter(Boolean)
-      .join(" · ");
-  };
 
   return (
     <FramedOverlay
@@ -47,30 +38,37 @@ export function SettingsDialog(): JSX.Element {
           </Show>
 
           <div class="flex min-h-0 min-w-0 flex-1 flex-col">
-            <header class="flex items-start justify-between gap-4 px-5 pt-4 pb-1">
-              <span class="flex min-w-0 items-center gap-2">
-                <Show when={narrow() && !route.listing()}>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    leading="chevron-left"
-                    class="shrink-0"
-                    onClick={route.list}
-                  >
-                    All settings
-                  </Button>
-                </Show>
-                <span id={TITLE_ID} class="min-w-0 truncate">
-                  <Text variant="meta" tone="dim">
-                    {crumb()}
-                  </Text>
-                </span>
-              </span>
+            <header class="flex min-h-strip shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-line-strong px-5 py-1">
+              <Show when={narrow() && !route.listing()}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  leading="chevron-left"
+                  class="shrink-0"
+                  onClick={route.list}
+                >
+                  All settings
+                </Button>
+              </Show>
+              <Text
+                id={TITLE_ID}
+                as="h2"
+                variant="title"
+                tone="bright"
+                truncate
+              >
+                {listOnly() ? "Settings" : route.section().label}
+              </Text>
+              {/* On a narrow screen a section's actions take a line of their own. */}
+              <div
+                ref={setSectionStrip}
+                class="min-w-0 flex-1 max-md:order-last max-md:basis-full max-md:empty:hidden"
+              />
               <button
                 type="button"
                 onClick={route.close}
                 aria-label="Close settings"
-                class="shrink-0 text-dim transition-colors hover:text-bright"
+                class="ml-auto shrink-0 text-dim hover:text-bright"
               >
                 <Icon name="close" size={16} />
               </button>
@@ -79,7 +77,7 @@ export function SettingsDialog(): JSX.Element {
             <Show
               when={listOnly()}
               fallback={
-                <div class="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-5 pt-2 pb-5">
+                <div class="scrollbar-thin min-h-0 flex-1 overflow-y-auto p-5">
                   <SettingsPane section={route.section()} />
                 </div>
               }

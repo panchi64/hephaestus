@@ -31,6 +31,9 @@
      surface-raised + text-bright + shadow-focus, which does not shift layout. */
   --line-emphasis: 2px;
 
+  /* The strip at the top of every column, its rule included, so the rules meet as one line. */
+  --strip-h: 48px;
+
   /* ---- stages ----
      How tall the reasoning wall stands (§10.10). Tall enough to read as a wall
      of machine text rather than a ticker, and a token because it is also the

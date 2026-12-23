@@ -1,92 +1,72 @@
-import { Show } from "solid-js";
+import { children, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import type { AssetId } from "../assetIds";
 import { cx } from "../cx";
-import { Text } from "../primitives/Text";
-import { RegistrationFrame } from "./RegistrationFrame";
+import { Text, type TextTone } from "../primitives/Text";
+
+/** A fact the page can't show better below: a dim legend and its value. */
+export interface HeaderReadout {
+  label: string;
+  value: JSX.Element;
+  tone?: TextTone;
+}
+
+/** A header's readouts, split by hairlines. The caller leaves out a figure that is zero. */
+export function HeaderReadouts(props: { items: HeaderReadout[] }): JSX.Element {
+  return (
+    <Show when={props.items.length}>
+      <dl class="flex min-w-0 items-center">
+        <For each={props.items}>
+          {(item) => (
+            <div class="flex min-w-0 items-baseline gap-2 border-l border-line-strong px-3">
+              <Text as="dt" variant="plate" tone="dim" class="shrink-0">
+                {item.label}
+              </Text>
+              <Text
+                as="dd"
+                variant="label"
+                tone={item.tone ?? "bright"}
+                class="truncate"
+              >
+                {item.value}
+              </Text>
+            </div>
+          )}
+        </For>
+      </dl>
+    </Show>
+  );
+}
 
 export interface PageHeaderProps {
-  /** Section title (rendered in the display face). */
   title: string;
-  /** Dim subtitle / description under the title. */
-  subtitle?: string;
-  /** Diegetic asset id above the title; `page` only. */
-  assetId?: AssetId;
-  /** Right-aligned actions (buttons, status flags). */
-  actions?: JSX.Element;
-  /** Read-only state flags shown beside the title (a status flag, a count). */
+  readouts?: HeaderReadout[];
+  /** Read-only state beside the title. */
   status?: JSX.Element;
-  /** `page` (default) opens a routed screen: a display-size `h1`, the asset
-   *  plate, and the registration marks around it. `section` names one region
-   *  *inside* something else — a settings dialog's pane — where all three would
-   *  be wrong: a second display title competes with the dialog's own, and a
-   *  second set of marks sits inside the frame the overlay already drew. */
-  variant?: "page" | "section";
-  /** Draw registration marks at the four corners of the header row. Default
-   *  true — see the note on the component. */
-  framed?: boolean;
+  /** Buttons at the right. */
+  actions?: JSX.Element;
   class?: string;
 }
 
-/** Standard screen header: every feature screen opens with one. The single
- *  per-screen `display` title lives here.
- *
- *  **The registration marks frame this row, not the viewport.** They used to sit
- *  on the shell's content region, which put two of them just above the page and
- *  the other two in the bottom corners of the screen — framing the window rather
- *  than anything in it, which is the one thing a registration mark is for. Here
- *  they bracket a real object: the asset id, title, subtitle and status badge,
- *  read as one plate. The diegetic detail is retained (§11) and finally points
- *  at something. */
+/** A page's top strip. Its height is every column's (`--strip-h`), so the rules under
+ *  them meet; when it wraps, the first line keeps that height. */
 export function PageHeader(props: PageHeaderProps): JSX.Element {
-  const section = (): boolean => props.variant === "section";
-
-  const row = (
-    /* Inset far enough to clear the 10px corner marks at their 4px offset —
-       without it the asset id collides with the top-left cross. */
-    <div
+  // Resolved once: reading a slot prop twice builds it twice.
+  const status = children(() => props.status);
+  const actions = children(() => props.actions);
+  return (
+    <header
       class={cx(
-        "flex flex-wrap items-end justify-between gap-4",
-        section() ? "px-1" : "px-5 py-4",
+        "flex min-h-strip shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-line-strong px-6 py-1",
+        props.class,
       )}
     >
-      <div class="flex flex-col gap-1">
-        {/* Diegetic asset id (§11) — machine output, so it takes the mono
-            voice and sits above the title as an eyebrow, small and dim enough
-            that the eye skips it until it wants it. */}
-        <Show when={props.assetId && !section()}>
-          <Text variant="meta" tone="dim">
-            {props.assetId}
-          </Text>
-        </Show>
-        <div class="flex flex-wrap items-center gap-3">
-          <Text
-            variant={section() ? "readout-lg" : "display"}
-            tone="bright"
-            as={section() ? "h2" : "h1"}
-          >
-            {props.title}
-          </Text>
-          <Show when={props.status}>{props.status}</Show>
-        </div>
-        <Show when={props.subtitle}>
-          <Text variant="body" tone="dim">
-            {props.subtitle}
-          </Text>
-        </Show>
-      </div>
-      <Show when={props.actions}>
-        <div class="flex items-center gap-2">{props.actions}</div>
-      </Show>
-    </div>
-  );
-
-  return (
-    /* No rule under the title (§7). A display-size heading with air beneath it
-       already separates itself from the page. */
-    <header class={cx(section() ? "pb-3" : "pb-6", props.class)}>
-      <Show when={props.framed !== false && !section()} fallback={row}>
-        <RegistrationFrame>{row}</RegistrationFrame>
+      <Text as="h1" variant="title" tone="bright" class="truncate">
+        {props.title}
+      </Text>
+      {status()}
+      <HeaderReadouts items={props.readouts ?? []} />
+      <Show when={actions()}>
+        <div class="ml-auto flex items-center gap-2">{actions()}</div>
       </Show>
     </header>
   );
