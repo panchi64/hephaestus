@@ -18,12 +18,13 @@ the active leaf, then a normal turn records its messages as a new branch off it.
 
 Content is **encrypted at rest**: the durable text and blob are encrypted by the
 drainer, just before the write, not on the hot path. The working set stays
-plaintext (it already holds plaintext in memory); the hot path only projects and
-serializes. Encrypting in the drainer keeps it on the **lock-aware** side of the
-queue — if the vault locks mid-turn the write parks until unlock instead of
-erroring and losing the turn. Structural metadata (ids, parent ids, timestamps,
-owner, seq, kind, the active-leaf pointer) stays plaintext so the DB can still
-index and order. The drainer is a lock-aware :class:`~core.worker.WriteBehindWorker`
+plaintext, except that a rehydrated message stays sealed until it is first read;
+the hot path only projects and serializes. Encrypting in the drainer keeps it on
+the **lock-aware** side of the queue — if the vault locks mid-turn the write
+parks until unlock instead of erroring and losing the turn. Structural
+metadata (ids, parent ids, timestamps, owner, seq, kind, the active-leaf pointer)
+stays plaintext so the DB can still index and order. The drainer
+is a lock-aware :class:`~core.worker.WriteBehindWorker`
 — it parks while the vault is locked and retries failed writes rather than
 dropping them. Active-leaf moves and deletes ride the same queue so they stay
 ordered behind the message writes that precede them.
@@ -45,6 +46,7 @@ from .records import (
     CompactionPlan,
     ConversationBinding,
     ConversationSummaryView,
+    ListedChange,
     ModelChoice,
     TurnStamps,
 )
@@ -63,6 +65,7 @@ __all__ = [
     "ConversationStore",
     "ConversationSummaryView",
     "ConversationTotals",
+    "ListedChange",
     "ModelChoice",
     "ReplayHistory",
     "TurnStamps",

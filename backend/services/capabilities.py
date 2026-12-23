@@ -12,9 +12,15 @@ from fastapi import Request
 from pydantic import BaseModel
 
 from core.health import HealthStatus
+from core.settings_sections import SettingsSection
 from routes import deps
 from routes.deps import OPERATOR_ID
 from services.searxng import SearxngState
+
+#: Where an unconfigured notification channel is set up; one absent here has no screen.
+_CHANNEL_SECTIONS: dict[str, SettingsSection] = {"messaging": SettingsSection.DISCORD}
+#: Managed-search states that resolve on their own.
+_SEARCH_PENDING: frozenset[SearxngState] = frozenset({"waiting_vm", "starting", "slow"})
 
 _MANAGED_SEARCH_DETAIL: dict[SearxngState, str] = {
     "off": "turned off",
@@ -64,8 +70,8 @@ class Capability(BaseModel):
     status: HealthStatus
     detail: str
     critical: bool = False
-    remediation_href: str | None = None
-    remediation_label: str | None = None
+    #: Set only when that section has something to fix or set up.
+    remediation_section: SettingsSection | None = None
 
 
 async def build_capabilities(request: Request) -> list[Capability]:
@@ -78,10 +84,8 @@ async def build_capabilities(request: Request) -> list[Capability]:
         deps.search(request).list_providers(OPERATOR_ID),
     )
 
-    # The chat (`main`) model is chosen live from the top-bar picker, not bound
-    # here — so the precondition the workspace can't function without is simply
-    # that a usable chat endpoint exists. `main` requires native tool-calling
-    # (enforced at resolve), so only such endpoints count.
+    # The chat model is picked live, so chat only needs a usable endpoint; `main`
+    # requires native tool-calling, so no other kind counts.
     usable_chat_endpoints = [e for e in endpoints if e.native_tools and e.enabled]
     embedding_configured = bool(roles.get("embedding"))
     machines = deps.machines(request)
@@ -92,9 +96,7 @@ async def build_capabilities(request: Request) -> list[Capability]:
     searxng = deps.searxng(request)
     managed_search_ready = searxng.base_url is not None
     web_search_configured = provider_enabled or managed_search_ready
-    # Offline mode suspends both web capabilities (their VM services are stopped to save
-    # resources); when active it's the reason the rows are down, so it overrides the
-    # generic VM detail below.
+    # Offline mode stops both web services, so it overrides any VM detail.
     offline_active = deps.offline(request).state().effective_offline
 
     capabilities: list[Capability] = []
@@ -102,7 +104,7 @@ async def build_capabilities(request: Request) -> list[Capability]:
         capabilities.append(
             Capability(
                 key="chat_model",
-                label="CHAT MODEL",
+                label="Chat model",
                 status="nominal",
                 detail=f"{len(usable_chat_endpoints)} endpoint"
                 + ("s" if len(usable_chat_endpoints) != 1 else ""),
@@ -110,10 +112,8 @@ async def build_capabilities(request: Request) -> list[Capability]:
             )
         )
     else:
-        # Name the actual blocker so the operator knows what to fix: nothing set up at
-        # all, vs. a usable endpoint exists but is disabled, vs. none can drive tools.
         if not endpoints:
-            chat_detail = "no provider configured"
+            chat_detail = "no endpoint configured"
         elif any(e.native_tools for e in endpoints):
             # Re-enabling a tool-calling endpoint fixes chat, even when a non-tool
             # endpoint happens to be enabled.
@@ -123,17 +123,14 @@ async def build_capabilities(request: Request) -> list[Capability]:
         capabilities.append(
             Capability(
                 key="chat_model",
-                label="CHAT MODEL",
+                label="Chat model",
                 status="alert",
                 detail=chat_detail,
                 critical=True,
-                remediation_href="/models",
-                remediation_label="CONFIGURE",
+                remediation_section=SettingsSection.MODELS,
             )
         )
-    # Embeddings — present ⇒ hybrid recall; absent ⇒ keyword-only (degraded, not down).
-    # While a model change is being re-embedded, recall is partially degraded until it
-    # lands, so the detail reflects the in-flight reindex.
+    # Without embeddings recall is keyword-only: degraded, not down.
     reindexing = deps.embedding_reindexer(request).status().state == "running"
     if embedding_configured and reindexing:
         embedding_detail = "re-indexing…"
@@ -144,11 +141,10 @@ async def build_capabilities(request: Request) -> list[Capability]:
     capabilities.append(
         Capability(
             key="embeddings",
-            label="EMBEDDINGS",
+            label="Search & memory model",
             status="nominal" if embedding_configured else "warn",
             detail=embedding_detail,
-            remediation_href=None if embedding_configured else "/models/embedding",
-            remediation_label=None if embedding_configured else "CONFIGURE",
+            remediation_section=None if embedding_configured else SettingsSection.MODELS,
         )
     )
     # Commands run in each conversation's VM, so they are available once the image is
@@ -156,7 +152,7 @@ async def build_capabilities(request: Request) -> list[Capability]:
     if platform is None:
         sandbox_detail = "disabled"
     elif platform.available:
-        sandbox_detail = "a VM per conversation"
+        sandbox_detail = "a VM per thread"
     elif platform.failure is not None:
         sandbox_detail = "VM unavailable"
     elif platform.image.building:
@@ -166,16 +162,27 @@ async def build_capabilities(request: Request) -> list[Capability]:
     capabilities.append(
         Capability(
             key="sandbox",
-            label="CODE SANDBOX",
+            label="Code sandbox",
             status="nominal" if platform is not None and platform.available else "warn",
             detail=sandbox_detail,
+            remediation_section=SettingsSection.PLATFORM_VM
+            if platform is not None and not platform.available and platform.failure is not None
+            else None,
         )
     )
     # Web search without a provider or a ready managed instance is degraded, not down.
+    search_section: SettingsSection | None = None
+    if offline_active:
+        search_section = SettingsSection.OFFLINE
+    elif not web_search_configured:
+        if vm is not None and not vm_ready:
+            search_section = SettingsSection.PLATFORM_VM
+        elif vm is None or searxng.state not in _SEARCH_PENDING:
+            search_section = SettingsSection.WEB_SEARCH
     capabilities.append(
         Capability(
             key="web_search",
-            label="WEB SEARCH",
+            label="Web search",
             status="warn" if offline_active or not web_search_configured else "nominal",
             detail=search_detail(
                 offline=offline_active,
@@ -184,6 +191,7 @@ async def build_capabilities(request: Request) -> list[Capability]:
                 managed=searxng.state,
                 trouble=deps.search(request).engine_trouble,
             ),
+            remediation_section=search_section,
         )
     )
     # Web fetch is its own row: the VM's headless browser can be down while search is up.
@@ -196,17 +204,21 @@ async def build_capabilities(request: Request) -> list[Capability]:
         fetch_detail = "VM not ready — unavailable"
     else:
         fetch_detail = "not running — unavailable"
+    fetch_section: SettingsSection | None = None
+    if offline_active:
+        fetch_section = SettingsSection.OFFLINE
+    elif not fetch_available and vm is not None:
+        fetch_section = SettingsSection.PLATFORM_VM
     capabilities.append(
         Capability(
             key="web_fetch",
-            label="WEB FETCH",
+            label="Web fetch",
             status="nominal" if fetch_available and not offline_active else "warn",
             detail=fetch_detail,
+            remediation_section=fetch_section,
         )
     )
-    # Out-of-band notification channels (`XC-DEG-3`) carry an unattended run's approval
-    # request and a reminder when the app isn't open (`AE-3.2`, `TASK-6`). Each channel
-    # decides its own status/detail; never critical — losing one degrades to in-app only.
+    # A notification channel is never critical: losing one degrades to in-app only.
     for channel in await deps.notifications(request).channel_health(OPERATOR_ID):
         capabilities.append(
             Capability(
@@ -214,8 +226,9 @@ async def build_capabilities(request: Request) -> list[Capability]:
                 label=channel.label,
                 status=channel.status,
                 detail=channel.detail,
-                remediation_href=None if channel.configured else "/settings",
-                remediation_label=None if channel.configured else "CONFIGURE",
+                remediation_section=None
+                if channel.configured
+                else _CHANNEL_SECTIONS.get(channel.key),
             )
         )
     return capabilities

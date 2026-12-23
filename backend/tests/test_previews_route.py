@@ -14,7 +14,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import cast, override
 
+import pytest
 from starlette.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 from websockets.asyncio.server import ServerConnection, serve
 
 from app import create_app
@@ -28,7 +30,10 @@ from ._helpers import client_app
 class _FakePreviews:
     """Resolves exactly one token to a handle aimed at a real upstream port."""
 
-    def __init__(self, token: str, host_port: int, *, based: bool = False) -> None:
+    def __init__(
+        self, token: str, host_port: int, *, based: bool = False, workspace: str = "thread"
+    ) -> None:
+        self._workspace: str = workspace
         self._token: str = token
         self._handle: PreviewHandle = PreviewHandle(
             token=token,
@@ -41,10 +46,39 @@ class _FakePreviews:
     def resolve(self, token: str) -> PreviewHandle | None:
         return self._handle if token == self._token else None
 
+    def workspace_of(self, token: str) -> str | None:
+        return self._workspace if token == self._token else None
 
-def _previews(token: str, host_port: int, *, based: bool = False) -> Previews:
-    """The route only calls ``resolve``; a real ``Previews`` needs a machine to build."""
-    return cast(Previews, cast(object, _FakePreviews(token, host_port, based=based)))
+    def status(self, token: str) -> str:
+        return "running" if token == self._token else "unknown"
+
+
+def fake_previews(
+    token: str, host_port: int, *, based: bool = False, workspace: str = "thread"
+) -> Previews:
+    """A real ``Previews`` needs a machine to build."""
+    fake = _FakePreviews(token, host_port, based=based, workspace=workspace)
+    return cast(Previews, cast(object, fake))
+
+
+async def test_a_private_threads_preview_is_shut_while_locked():
+    record: dict[str, str | None] = {}
+    with _http_upstream(record) as port:
+        async with client_app() as (client, app):
+            state = app_state(app)
+            await state.private_area.set_pin("operator", "4821")
+            thread = await state.conversations.create_conversation("operator", private=True)
+            state.previews = fake_previews("tok", port, workspace=f"{thread}/w1")
+            state.private_area.lock()
+
+            assert (await client.get("/previews/tok/index.html")).status_code == 403
+            status = await client.get("/views/live/status", params={"token": "tok"})
+            assert status.status_code == 403
+
+            assert await state.private_area.unlock("operator", "4821")
+            assert (await client.get("/previews/tok/index.html")).status_code == 200
+            status = await client.get("/views/live/status", params={"token": "tok"})
+            assert status.status_code == 200
 
 
 @contextlib.contextmanager
@@ -115,7 +149,7 @@ async def test_http_proxy_forwards_and_strips_credentials():
     record: dict[str, str | None] = {}
     with _http_upstream(record) as port:
         async with client_app() as (client, app):
-            app_state(app).previews = _previews("tok", port)
+            app_state(app).previews = fake_previews("tok", port)
             resp = await client.get(
                 "/previews/tok/hello?x=1",
                 headers={"cookie": "hephaestus_session=secret", "authorization": "Bearer xyz"},
@@ -134,7 +168,7 @@ async def test_a_server_started_under_its_preview_path_is_asked_with_that_prefix
     record: dict[str, str | None] = {}
     with _http_upstream(record, {"location": "/previews/tok/app/"}) as port:
         async with client_app() as (client, app):
-            app_state(app).previews = _previews("tok", port, based=True)
+            app_state(app).previews = fake_previews("tok", port, based=True)
             resp = await client.get("/previews/tok/src/main.ts")
     assert resp.text == "GET /previews/tok/src/main.ts"
     # A redirect already under the prefix is left there rather than prefixed twice.
@@ -145,7 +179,7 @@ async def test_a_root_redirect_is_pulled_under_the_prefix():
     record: dict[str, str | None] = {}
     with _http_upstream(record, {"location": "http://127.0.0.1:5173/login"}) as port:
         async with client_app() as (client, app):
-            app_state(app).previews = _previews("tok", port)
+            app_state(app).previews = fake_previews("tok", port)
             resp = await client.get("/previews/tok/")
     assert resp.headers["location"] == "/previews/tok/login"
 
@@ -158,7 +192,7 @@ async def test_proxied_html_is_sandboxed_by_csp_not_by_the_client():
     record: dict[str, str | None] = {}
     with _http_upstream(record) as port:
         async with client_app() as (client, app):
-            app_state(app).previews = _previews("tok", port)
+            app_state(app).previews = fake_previews("tok", port)
             resp = await client.get("/previews/tok/index.html")
 
             csp = resp.headers["content-security-policy"]
@@ -173,7 +207,7 @@ async def test_a_preview_page_can_send_nothing_off_its_own_origin():
     record: dict[str, str | None] = {}
     with _http_upstream(record) as port:
         async with client_app() as (client, app):
-            app_state(app).previews = _previews("tok", port)
+            app_state(app).previews = fake_previews("tok", port)
             resp = await client.get("/previews/tok/index.html")
             directives = {
                 d.strip().split(" ", 1)[0]: d.strip()
@@ -191,15 +225,24 @@ async def test_upstream_cannot_weaken_the_preview_sandbox():
     record: dict[str, str | None] = {}
     with _http_upstream(record, extra_headers={"content-security-policy": "default-src *"}) as port:
         async with client_app() as (client, app):
-            app_state(app).previews = _previews("tok", port)
+            app_state(app).previews = fake_previews("tok", port)
             resp = await client.get("/previews/tok/index.html")
             assert resp.headers["content-security-policy"].startswith("sandbox")
             assert "default-src *" not in resp.headers["content-security-policy"]
 
 
+async def test_upstream_cannot_make_a_preview_cacheable():
+    record: dict[str, str | None] = {}
+    with _http_upstream(record, extra_headers={"Cache-Control": "public, max-age=600"}) as port:
+        async with client_app() as (client, app):
+            app_state(app).previews = fake_previews("tok", port)
+            resp = await client.get("/previews/tok/app.js")
+            assert resp.headers.get_list("cache-control") == ["no-store"]
+
+
 async def test_unknown_token_is_404():
     async with client_app() as (client, app):
-        app_state(app).previews = _previews("tok", 1)
+        app_state(app).previews = fake_previews("tok", 1)
         assert (await client.get("/previews/wrong/x")).status_code == 404
 
 
@@ -213,7 +256,7 @@ async def test_previews_subtree_is_public():
     # Auth on, no credentials: a gated route would 401. Reaching the route (404 on
     # an unknown token) proves the token-gated subtree is exempt from the cookie gate.
     async with client_app(auth_enabled=True, passphrase="pw") as (client, app):
-        app_state(app).previews = _previews("tok", 1)
+        app_state(app).previews = fake_previews("tok", 1)
         assert (await client.get("/previews/wrong/x")).status_code == 404
 
 
@@ -230,7 +273,7 @@ def test_ws_proxy_round_trips_text_and_bytes(tmp_path: Path):
         )
         app = create_app(settings)
         with TestClient(app) as client:
-            app_state(app).previews = _previews("tok", port)
+            app_state(app).previews = fake_previews("tok", port)
             with client.websocket_connect("/previews/tok/ws") as ws:
                 ws.send_text("ping")
                 assert ws.receive_text() == "ping"
@@ -238,9 +281,39 @@ def test_ws_proxy_round_trips_text_and_bytes(tmp_path: Path):
                 assert ws.receive_bytes() == b"\x01\x02\x03"
 
 
-def test_ws_unknown_token_is_rejected(tmp_path: Path):
-    from starlette.websockets import WebSocketDisconnect
+def test_a_private_threads_preview_socket_closes_when_the_area_locks(tmp_path: Path):
+    settings = Settings(
+        db_url="sqlite:///:memory:",
+        data_dir=tmp_path,
+        auth_enabled=False,
+        unlock_passphrase="pw",
+    )
+    app = create_app(settings)
+    with _ws_upstream() as port, TestClient(app) as client:
+        state = app_state(app)
+        portal = client.portal
+        assert portal is not None
 
+        async def private_thread() -> str:
+            await state.private_area.set_pin("operator", "4821")
+            return await state.conversations.create_conversation("operator", private=True)
+
+        thread = portal.call(private_thread)
+        state.previews = fake_previews("tok", port, workspace=f"{thread}/w1")
+        with client.websocket_connect("/previews/tok/ws") as ws:
+            ws.send_text("ping")
+            assert ws.receive_text() == "ping"
+            portal.call(state.private_area.lock)
+            closed = ws.receive()
+            assert (closed["type"], closed["code"]) == ("websocket.close", 4403)
+
+        with pytest.raises(WebSocketDisconnect) as refused:
+            with client.websocket_connect("/previews/tok/ws"):
+                pass
+        assert refused.value.code == 4403
+
+
+def test_ws_unknown_token_is_rejected(tmp_path: Path):
     settings = Settings(
         db_url="sqlite:///:memory:",
         data_dir=tmp_path,
@@ -249,7 +322,7 @@ def test_ws_unknown_token_is_rejected(tmp_path: Path):
     )
     app = create_app(settings)
     with TestClient(app) as client:
-        app_state(app).previews = _previews("tok", 1)
+        app_state(app).previews = fake_previews("tok", 1)
         with contextlib.suppress(WebSocketDisconnect):
             with client.websocket_connect("/previews/wrong/ws"):
                 pass

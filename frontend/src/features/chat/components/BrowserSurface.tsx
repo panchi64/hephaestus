@@ -35,6 +35,8 @@ import {
   type BrowserInput,
 } from "../data";
 import type { BrowserState } from "../browserState";
+import { couldnt } from "../couldnt";
+import { threadToast } from "../whileShown";
 import {
   heldButton,
   isPasteChord,
@@ -83,6 +85,8 @@ export function BrowserSurface(props: {
   conversationId: () => string | null;
   browser: BrowserState;
   speaker: string;
+  /** The backend refuses the thread because the Private area is locked. */
+  onLocked: (conversationId: string) => Promise<void>;
 }): JSX.Element {
   const [status, setStatus] = createSignal<Status>("connecting");
   const [shown, setShown] = createSignal<Shown | null>(null);
@@ -173,6 +177,13 @@ export function BrowserSurface(props: {
       }
       if (end === "none") {
         sessionGone();
+        return;
+      }
+      if (end === "locked") {
+        clearFrame();
+        await props.onLocked(id);
+        // Still here only if the area opened again meanwhile.
+        if (!signal.aborted) setStatus("lost");
         return;
       }
       if (reconnects >= MAX_RECONNECTS) {
@@ -357,10 +368,12 @@ export function BrowserSurface(props: {
     setOpening(true);
     try {
       await openBrowser(id);
+      // The panel shows the open thread's browser, which may be another by now.
+      if (props.conversationId() !== id) return;
       props.browser.opened();
       setAttempt((n) => n + 1);
     } catch (err) {
-      toast.error(isApiError(err) ? err.detail : "Unable to open the browser.");
+      threadToast(id).error(couldnt("open the browser", err));
     } finally {
       setOpening(false);
     }
@@ -371,18 +384,16 @@ export function BrowserSurface(props: {
     if (id === null) return;
     const ok = await confirm({
       title: "End the browser session?",
-      detail: "The agent is told you closed it.",
-      confirmLabel: "End session",
+      detail: `Pages open in it are closed, and ${props.speaker} is told you ended it.`,
+      confirmLabel: "End browser session",
       tone: "alert",
     });
     if (!ok) return;
     try {
       await closeBrowser(id);
-      props.browser.ended();
+      if (props.conversationId() === id) props.browser.ended();
     } catch (err) {
-      toast.error(
-        isApiError(err) ? err.detail : "Unable to end the browser session.",
-      );
+      threadToast(id).error(couldnt("end the browser session", err));
     }
   }
 
@@ -422,12 +433,12 @@ export function BrowserSurface(props: {
             onClick={() => nav("reload")}
           />
         </Tooltip>
-        <Tooltip label="End session" side="bottom">
+        <Tooltip label="End browser session" side="bottom">
           <Button
             variant="ghost"
             size="sm"
             leading="stop"
-            aria-label="End session"
+            aria-label="End browser session"
             disabled={status() === "none" || status() === "ended"}
             onClick={() => void end()}
           />
@@ -521,7 +532,7 @@ export function BrowserSurface(props: {
               <EmptyState
                 icon="link"
                 message="Browser session ended"
-                hint="The agent's browser was closed."
+                hint={`Open another to watch and drive ${props.speaker}'s browser here.`}
                 action={
                   <Button
                     variant="default"

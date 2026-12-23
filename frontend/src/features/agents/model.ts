@@ -152,7 +152,7 @@ export function agentHierarchy<T extends Pick<Agent, "name" | "agentClass">>(
     return {
       key: c.key,
       label: c.display,
-      note: c.root ? "The agent you talk to. It launches the others." : c.role,
+      note: c.root ? "The one you talk to. It launches sub-agents." : c.role,
       items: c.root
         ? [
             ...members.filter((a) => a.name === DEFAULT_AGENT_NAME),

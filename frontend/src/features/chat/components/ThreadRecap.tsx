@@ -2,6 +2,7 @@ import { Show, createMemo } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Button, ExpandableText, Icon, Panel, StatusDot, Text } from "~/ui";
 import { relativeTime } from "~/lib/format";
+import { useNow } from "~/lib/useNow";
 import type { ChatSummary } from "../model";
 import { runState, showThreadRecap } from "../recapVisibility";
 import { runStateSpec } from "../runState";
@@ -61,10 +62,11 @@ export function ThreadRecap(props: {
     return s ? runState(s) : undefined;
   });
 
+  const now = useNow(60_000);
   const cold = createMemo(() =>
     showThreadRecap(props.summary(), {
       streaming: props.streaming(),
-      now: Date.now(),
+      now: now(),
     }),
   );
 
@@ -97,7 +99,10 @@ export function ThreadRecap(props: {
             class="block"
           />
           <div class="mt-3 flex flex-wrap items-start gap-x-6 gap-y-1">
-            <Cell label="Opened" value={relativeTime(s().createdAt)} />
+            <Cell
+              label="Opened"
+              value={relativeTime(s().createdAt, new Date(now()))}
+            />
             {/* Absent when the backend has nothing to say — the run registry is
                 bounded, so a thread that plainly finished can carry no outcome, and a
                 cell reading UNKNOWN would invent a state out of a missing record. */}

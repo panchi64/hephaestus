@@ -10,7 +10,9 @@
 import { API_BASE } from "~/lib/config";
 import { api } from "~/lib/api";
 import { getToken } from "~/lib/api/token";
-import { handleAuthFailure } from "~/lib/api/client";
+import { handleAuthFailure, toApiError } from "~/lib/api/client";
+import { createFrameSplitter, parseFrame } from "~/lib/stream/frame";
+import { isPrivateLocked } from "~/features/private/api";
 import { createInputQueue, type BrowserInput } from "./browserInput";
 
 export interface BrowserSession {
@@ -73,18 +75,7 @@ export type BrowserViewEvent = BrowserFrame | { type: "closed" };
 /** Decode one SSE frame (the lines between blank lines), or null for a keepalive
  *  comment, an unknown event or anything malformed. */
 export function parseBrowserEvent(frame: string): BrowserViewEvent | null {
-  const data = frame
-    .split("\n")
-    .filter((line) => line.startsWith("data:"))
-    .map((line) => line.slice(5).trimStart())
-    .join("\n");
-  if (!data) return null;
-  let value: unknown;
-  try {
-    value = JSON.parse(data);
-  } catch {
-    return null;
-  }
+  const value = parseFrame<unknown>(frame)?.data;
   if (typeof value !== "object" || value === null) return null;
   const event = value as Record<string, unknown>;
   if (event.type === "closed") return { type: "closed" };
@@ -108,9 +99,9 @@ export function parseBrowserEvent(frame: string): BrowserViewEvent | null {
   return null;
 }
 
-/** How a view stream ended: the session closed, there is no session, or the transport
- *  dropped under a session that may still be alive. */
-export type BrowserViewEnd = "closed" | "none" | "dropped";
+/** How a view stream ended: the session closed, there is no session, the Private area's
+ *  lock hides the thread, or the transport dropped under a session that may still be alive. */
+export type BrowserViewEnd = "closed" | "none" | "locked" | "dropped";
 
 /** A live stream is flushed at least a keepalive every ~15s; a read stalled past this is
  *  a dead connection. */
@@ -141,11 +132,12 @@ export async function streamBrowserView(
       return "dropped";
     }
     if (res.status === 404) return "none";
+    if (res.status === 403 && isPrivateLocked(await toApiError(res)))
+      return "locked";
     if (!res.ok || !res.body) return "dropped";
 
     const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
+    const framesOf = createFrameSplitter();
     for (;;) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const result = await Promise.race([
@@ -159,11 +151,8 @@ export async function streamBrowserView(
         return "dropped";
       }
       if (result.done) return "dropped";
-      buffer += decoder.decode(result.value, { stream: true });
-      let sep: number;
-      while ((sep = buffer.indexOf("\n\n")) >= 0) {
-        const event = parseBrowserEvent(buffer.slice(0, sep));
-        buffer = buffer.slice(sep + 2);
+      for (const frame of framesOf(result.value)) {
+        const event = parseBrowserEvent(frame);
         if (!event) continue;
         options.onEvent(event);
         if (event.type === "closed") return "closed";

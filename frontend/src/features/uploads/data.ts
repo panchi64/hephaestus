@@ -2,7 +2,7 @@ import { query, revalidate } from "@solidjs/router";
 import { createEffect, createMemo, createStore, type Accessor } from "solid-js";
 import type { ComposerAttachment, ComposerAttachmentsApi } from "~/ui";
 import { withPrivateAccess } from "~/features/private";
-import { api } from "~/lib/api";
+import { api, isApiError } from "~/lib/api";
 import { createSettled, type Settled } from "~/lib/settled";
 import { usePoll } from "~/lib/usePoll";
 import type { Upload, UploadStatus } from "./model";
@@ -141,7 +141,7 @@ function toAttachmentStatus(
 
 /** The backend's own words for a failure, when an error carries any. */
 function failureReason(err: unknown): string | undefined {
-  return err instanceof Error && err.message ? err.message : undefined;
+  return isApiError(err) ? err.detail : undefined;
 }
 
 /**
@@ -208,7 +208,7 @@ export function createComposerAttachments(
   );
 
   // Refresh the list only while something is extracting, so an idle composer
-  // issues no polling traffic at all.
+  // issues no polling traffic at all. It runs in a hidden tab too: a held send waits on it.
   usePoll(refreshUploads, 1500, { while: inFlight });
 
   // A chip whose POST never landed has no server row to retry, so the file itself is
@@ -295,6 +295,12 @@ export function createComposerAttachments(
     setItems(() => saved.map((a) => ({ ...a })));
   };
 
+  const add = (returned: ComposerAttachment[]): void => {
+    setItems((list) => {
+      list.push(...returned.map((a) => ({ ...a })));
+    });
+  };
+
   const toggleKbExcluded = (id: string): void => {
     const current = items.find((a) => a.id === id);
     if (!current) return;
@@ -324,6 +330,7 @@ export function createComposerAttachments(
     clear,
     snapshot,
     restore,
+    add,
     retry,
   };
 }

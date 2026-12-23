@@ -11,7 +11,7 @@
     "test:smoke": "bun test smoke",
     "test:changed": "bun test --changed --path-ignore-patterns \"**/*.smoke.test.ts\" --path-ignore-patterns \"**/*.reactive.test.ts\"",
     "lint": "bun run --parallel --no-exit-on-error \"lint:*\"",
-    "lint:es": "eslint .",
+    "lint:es": "eslint . --max-warnings 0",
     "lint:fmt": "bun fmt --check \"src/**/*.{ts,tsx,css}\" \"tooling/**/*.ts\"",
     "format": "bun fmt \"src/**/*.{ts,tsx,css}\" \"tooling/**/*.ts\"",
     "build:fonts": "python3 scripts/build-mono-font.py"
@@ -30,6 +30,7 @@
     "@solidjs/compiler": "2.0.5",
     "@solidjs/diagnostics": "2.0.6",
     "@types/bun": "^1.5.0",
+    "@typescript-eslint/utils": "^8.77.0",
     "bun-plugin-tailwind": "^0.1.2",
     "eslint": "^10.17.0",
     "eslint-plugin-solid": "^0.20.1",

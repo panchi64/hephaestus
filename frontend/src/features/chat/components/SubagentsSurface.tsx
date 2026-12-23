@@ -1,16 +1,19 @@
 import { For, Show, createMemo, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Button, Disclosure, EmptyState, toast } from "~/ui";
+import { Button, Disclosure, EmptyState } from "~/ui";
+import { threadToast } from "../whileShown";
 import { useAgentDirectory } from "../agentDirectory";
 import {
   isLive,
   openSubagentThread,
+  openThread,
   refreshSessions,
   stopSubagent,
+  subagentShortName,
   type Subagent,
 } from "../data";
+import { couldnt } from "../couldnt";
 import { stopThreadAgents } from "../data/subagents";
-import { mainChat } from "../mainChat";
 import { arrange, byUrgency, type Placed } from "../subagentRoster";
 import type { ChatViewport } from "../useChatViewport";
 import { SubagentCard } from "./SubagentCard";
@@ -59,8 +62,12 @@ export function SubagentsSurface(props: {
   const live = () => vp().subagents().filter(isLive).length;
 
   const stop = async (agent: Subagent): Promise<void> => {
-    if (!(await stopSubagent(agent.conversationId)))
-      toast.error("That agent could not be stopped.");
+    const say = threadToast(vp().conversationId());
+    try {
+      await stopSubagent(agent.conversationId);
+    } catch (err) {
+      say.error(couldnt(`stop ${subagentShortName(agent)}`, err));
+    }
     vp().refetchSubagents();
   };
 
@@ -70,23 +77,24 @@ export function SubagentsSurface(props: {
     try {
       await stopThreadAgents(id);
     } catch (err) {
-      toast.error(
-        (err as { detail?: string })?.detail ?? "Unable to stop the agents.",
-      );
+      threadToast(id).error(couldnt("stop the sub-agents", err));
     }
     vp().refetchSubagents();
   };
 
-  const openThread = async (agent: Subagent): Promise<void> => {
+  const openAgentThread = async (agent: Subagent): Promise<void> => {
     if (!agent.opened) {
-      if ((await openSubagentThread(agent.conversationId)) === null) {
-        toast.error("That agent could not be opened as a thread.");
+      const say = threadToast(vp().conversationId());
+      try {
+        await openSubagentThread(agent.conversationId);
+      } catch (err) {
+        say.error(couldnt(`open ${subagentShortName(agent)} as a thread`, err));
         return;
       }
       refreshSessions();
       vp().refetchSubagents();
     }
-    mainChat().setCurrentId(agent.conversationId);
+    openThread(agent.conversationId);
   };
 
   // Takes an accessor: read at the call, the whole list would be rebuilt on every poll.
@@ -120,7 +128,7 @@ export function SubagentsSurface(props: {
               <EmptyState
                 icon="agents"
                 message="No sub-agents yet"
-                hint={`When ${vp().speaker()} hands work to other agents, each one appears here.`}
+                hint={`When ${vp().speaker()} hands work to a sub-agent, it appears here.`}
               />
             }
           >
@@ -166,13 +174,13 @@ export function SubagentsSurface(props: {
                 <SubagentDetail
                   agent={shown()}
                   roster={roster().map((row) => row.subagent)}
-                  parent={parentName(shown())}
+                  parentOf={parentName}
                   onScreen={vp().isOpen("agents")}
                   fontStep={vp().state().fontStep}
                   softWrap={vp().state().softWrap}
                   onSelect={vp().selectAgent}
                   onStop={() => void stop(shown())}
-                  onOpenThread={() => void openThread(shown())}
+                  onOpenThread={() => void openAgentThread(shown())}
                   onChanged={vp().refetchSubagents}
                 />
               )}

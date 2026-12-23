@@ -43,6 +43,7 @@ from stat import S_ISLNK
 from typing import Literal
 
 from core.exceptions import InvalidInputError, NotFoundError, PermissionDeniedError
+from core.tasks import TaskSet
 from services.home.within import LinkRefused, parts_of, stat_within
 from services.host_open_policy import ensure_openable
 
@@ -122,7 +123,7 @@ def resolve_within(roots: Sequence[Path], path: str) -> Path:
     """
     wanted = path.strip()
     if not wanted:
-        raise InvalidInputError("no path was given to open")
+        raise InvalidInputError("No path was given to open.")
     contained_anywhere = False
     for root in roots:
         rel = _relative(root, wanted)
@@ -133,19 +134,19 @@ def resolve_within(roots: Sequence[Path], path: str) -> Path:
             info = stat_within(root, rel)
         except LinkRefused as exc:
             raise PermissionDeniedError(
-                f"{wanted} goes through a link, so it isn't opened"
+                f"{wanted} goes through a link, so it isn't opened."
             ) from exc
         except OSError:
             continue
         if S_ISLNK(info.st_mode):
-            raise PermissionDeniedError(f"{wanted} is a link, so it isn't opened")
+            raise PermissionDeniedError(f"{wanted} is a link, so it isn't opened.")
         target = root / rel
         ensure_openable(target)
         return target
     if contained_anywhere:
-        raise NotFoundError(f"nothing is at that path any more: {wanted}")
+        raise NotFoundError(f"There's nothing at {wanted} any more.")
     raise PermissionDeniedError(
-        f"{wanted} isn't inside any of your projects, so it can't be opened from here"
+        f"{wanted} isn't inside any of your projects, so it can't be opened from here."
     )
 
 
@@ -183,7 +184,7 @@ async def open_path(target: Path) -> None:
             stderr=asyncio.subprocess.DEVNULL,
         )
     except OSError as exc:
-        raise RuntimeError(f"could not open {target.name}: {exc}") from exc
+        raise RuntimeError(f"Couldn't open {target.name}. {exc}") from exc
     try:
         code = await asyncio.wait_for(proc.wait(), timeout=_LAUNCH_TIMEOUT_S)
     except TimeoutError:
@@ -199,10 +200,9 @@ async def open_path(target: Path) -> None:
         raise RuntimeError(_failure_reason(opener, code, target))
 
 
-#: Waits still outliving the request that started them. Held so the tasks are not
-#: garbage-collected mid-flight, which is the documented way to keep a fire-and-forget
-#: task alive; each one drops itself when the application it is attached to exits.
-reapers: set[asyncio.Task[int]] = set()
+#: Waits still outliving the request that started them, each until the application it is
+#: attached to exits.
+reapers = TaskSet("host openers")
 
 
 def _reap_later(proc: asyncio.subprocess.Process) -> None:
@@ -212,9 +212,7 @@ def _reap_later(proc: asyncio.subprocess.Process) -> None:
     about a subprocess still running — a tidiness matter, but one that would show up in
     the log of every long-lived editor the operator opens a file in.
     """
-    reaper = asyncio.create_task(proc.wait())
-    reapers.add(reaper)
-    reaper.add_done_callback(reapers.discard)
+    _ = reapers.spawn(proc.wait())
 
 
 #: `xdg-open`'s documented exit codes. Worth translating: "exit 3" tells the operator

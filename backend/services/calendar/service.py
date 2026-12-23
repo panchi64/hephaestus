@@ -1,120 +1,73 @@
 """The calendar capability (`CAL-1`) — calendars, events, and the expanded read.
 
-CRUD over an at-rest-sealed store, plus the one read that matters: **what is on the
-calendar between two instants**. That read is where recurrence lives — a stored ``RRULE``
-is expanded on the way out (`recurrence.py`), never on the way in, so a series is one row
-and an open-ended rule is bounded by the window the caller asked for.
+A stored ``RRULE`` is expanded when it is read (`occurrences.py`), so a series is one row and an
+open-ended rule is bounded by the window the caller asked for.
 
-Three invariants the store keeps:
+The invariants the store keeps:
 
 - **An event is normalized before it is stored.** An all-day event is floored to UTC
   midnights with an exclusive end, a timed event's zone is validated, and a recurrence rule
-  is parsed once at write time — so a rule that can never expand is rejected at the point
-  the operator can fix it, not on some later read.
+  that can never expand is rejected.
 - **A single occurrence is cancelled, never deleted.** Removing one instance of a series
-  appends an ``EXDATE``; the rule itself is untouched, which is what keeps "delete this
-  one" and "delete the series" genuinely different operations.
-- **Content comes back decrypted; structure never needed decrypting.** Listing a window
-  ranges over clear ``starts_at``/``ends_at`` columns and only opens the vault for the
-  events that survive the range — so a year-wide calendar costs no decryption for the
-  eleven months nobody asked about.
+  appends an ``EXDATE`` and leaves the rule as it is.
+- **A date changed on its own stays in its series** (`overrides.py`), and an edit of the series
+  that has no place for it is refused rather than losing it silently.
+- **Only what is asked for is decrypted.** A window is searched on the clear
+  ``starts_at``/``ends_at`` columns, and the vault opens only the events in it.
 
-Raises domain errors (`NotFoundError`) and :class:`ValueError` for malformed input only —
-the route maps both to HTTP.
+Raises `NotFoundError`, and :class:`ValueError` for a change that can't be stored.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+import logging
+from collections.abc import Callable, Sequence
+from dataclasses import replace
+from datetime import UTC, datetime
+from functools import partial
+from typing import TYPE_CHECKING, Unpack
 
-from sqlalchemy import Engine, or_
+from sqlalchemy import ColumnElement, Engine, and_, or_
 from sqlmodel import Session, col, select
 
 from core.db import in_session
 from core.exceptions import NotFoundError
 from core.serde import as_utc
 from core.vault import Vault
-from models.calendar import DEFAULT_TIMEZONE, UTC_TIMEZONE, Calendar, CalendarEvent, new_uid
-from services.calendar.recurrence import (
-    canonical_rrule,
-    expand,
-    next_occurrence,
-    parse_zone,
+from models.calendar import (
+    DEFAULT_TIMEZONE,
+    LEFT_BEHIND,
+    Calendar,
+    CalendarEvent,
+    CalendarOverride,
+    new_uid,
+)
+from services.calendar.cancellations import (
+    Series,
+    carry_cancellations,
+    merge_server_cancellations,
+)
+from services.calendar.edits import edited, previewed
+from services.calendar.exclusive import ExclusiveWrites
+from services.calendar.limits import calendar_instant
+from services.calendar.occurrences import occurrences_of, require_another_date
+from services.calendar.override_rows import OverrideRows
+from services.calendar.overrides import in_order
+from services.calendar.schedule import new_schedule, series_of
+from services.calendar.views import (
+    CalendarView,
+    EventEdit,
+    EventView,
+    OccurrenceView,
+    Override,
+    ServerCopy,
 )
 
 if TYPE_CHECKING:
-    # Only ever an annotation here — the store never parses anything, it just carries the
-    # parser for its callers (see `CalendarService.nl`), so importing it lazily keeps the
-    # store's import free of the model layer.
+    # Keeps the store's import free of the model layer.
     from services.calendar.nl import CalendarNaturalLanguage
 
-# How far a "what's next" lookahead searches before giving up (see `upcoming`).
-_UPCOMING_HORIZON_DAYS = 366
-
-
-@dataclass(frozen=True)
-class CalendarView:
-    """A decrypted calendar (content in the clear to its owner)."""
-
-    id: str
-    name: str
-    tone: str
-    synced: bool
-    sync_url: str | None
-    read_only: bool
-    last_synced_at: datetime | None
-    created_at: datetime
-    updated_at: datetime
-
-
-@dataclass(frozen=True)
-class EventView:
-    """A decrypted event — the stored *rule*, not an occurrence of it."""
-
-    id: str
-    calendar_id: str
-    uid: str
-    title: str
-    description: str | None
-    location: str | None
-    starts_at: datetime
-    ends_at: datetime
-    timezone: str
-    all_day: bool
-    rrule: str | None
-    exdates: list[str]
-    created_at: datetime
-    updated_at: datetime
-    # Remote-sync bookkeeping — where this event lives on its CalDAV server and the
-    # server's version stamp. Both null for a purely local event; the sync capability
-    # reads them to tell "never pushed" from "already there, unchanged".
-    remote_href: str | None = None
-    remote_etag: str | None = None
-
-
-@dataclass(frozen=True)
-class OccurrenceView:
-    """One dated instance of an event — what a calendar grid actually renders.
-
-    ``occurrence_id`` addresses this instance (``{event id}@{UTC start}``) so a caller can
-    cancel exactly this one out of a series without inventing its own encoding; ``recurring``
-    tells the UI whether "delete" needs to ask *this one or all of them*.
-    """
-
-    occurrence_id: str
-    event_id: str
-    calendar_id: str
-    title: str
-    description: str | None
-    location: str | None
-    starts_at: datetime
-    ends_at: datetime
-    timezone: str
-    all_day: bool
-    recurring: bool
-    rrule: str | None
+logger = logging.getLogger(__name__)
 
 
 class CalendarService:
@@ -127,12 +80,12 @@ class CalendarService:
     ) -> None:
         self._engine: Engine = engine
         self._vault: Vault = vault
-        # Natural-language event entry (`CAL-3`). It hangs off the service rather than
-        # standing beside it because the calendar reaches its callers as ONE capability
-        # handle — a tool that has the calendar has everything the calendar can do. The
-        # service itself never calls it: parsing needs a model resolver, storing doesn't.
-        # None ⇒ no utility model was wired, and the parse entry points say so.
+        self._overrides: OverrideRows = OverrideRows(vault)
+        #: Natural-language entry (`CAL-3`), carried for the callers, who get the calendar as one
+        #: capability. ``None`` when no utility model was wired.
         self.nl: CalendarNaturalLanguage | None = nl
+        #: Held here because each request builds its own `CalDavSync`.
+        self.writes: ExclusiveWrites = ExclusiveWrites()
 
     @property
     def engine(self) -> Engine:
@@ -182,12 +135,8 @@ class CalendarService:
         return await in_session(self._engine, work)
 
     async def has_calendars(self, owner_id: str) -> bool:
-        """Whether a calendar has been added at all — one id, and nothing opened.
-
-        Asked on every turn to decide whether the calendar tools are worth offering,
-        which is a yes/no about existence and must be answerable while the vault is
-        locked. ``list_calendars`` builds views, and a view decrypts the name.
-        """
+        """Whether a calendar has been added at all. Asked on every turn, and also while the vault
+        is locked, when ``list_calendars`` can't decrypt the names."""
 
         def work(session: Session) -> bool:
             query = select(Calendar.id).where(Calendar.owner_id == owner_id).limit(1)
@@ -197,6 +146,14 @@ class CalendarService:
 
     async def get_calendar(self, owner_id: str, calendar_id: str) -> CalendarView:
         return self._calendar_view(await self._require_calendar(owner_id, calendar_id))
+
+    async def writable_calendar(self, owner_id: str, calendar_id: str) -> CalendarView:
+        """A calendar that events can be added to. Raises :class:`ValueError` for a read-only one:
+        a sync wouldn't upload them, and couldn't tell that they aren't on the server."""
+        calendar = await self.get_calendar(owner_id, calendar_id)
+        if calendar.read_only:
+            raise ValueError("that calendar is read-only, so nothing can be added to it")
+        return calendar
 
     async def update_calendar(
         self,
@@ -212,7 +169,11 @@ class CalendarService:
     ) -> CalendarView:
         """Apply a partial update. A ``caldav_*`` value of ``""`` clears that field —
         the only way to unbind a calendar from its server through a partial patch, where
-        ``None`` already means "leave alone"."""
+        ``None`` already means "leave alone".
+
+        At another ``caldav_url``, the calendar's events forget where they were on the old
+        server (`LEFT_BEHIND`): the next sync matches them by ``UID``, and uploads none.
+        """
         _ = await self._require_calendar(owner_id, calendar_id)
 
         def work(session: Session) -> CalendarView:
@@ -225,6 +186,8 @@ class CalendarService:
             if tone is not None:
                 calendar.tone = tone
             if caldav_url is not None:
+                if caldav_url.rstrip("/") != (calendar.caldav_url or "").rstrip("/"):
+                    _forget_server(session, calendar_id)
                 calendar.caldav_url = caldav_url or None
             if caldav_username is not None:
                 calendar.caldav_username_enc = self._seal(caldav_username or None)
@@ -258,8 +221,7 @@ class CalendarService:
         self, owner_id: str, calendar_id: str
     ) -> tuple[str, str | None, str | None]:
         """The calendar's server URL and decrypted credentials. Raises
-        :class:`ValueError` when the calendar isn't bound to a server at all — the sync
-        capability's precondition, checked here so it needn't reach into the row itself."""
+        :class:`ValueError` when the calendar isn't bound to a server."""
         calendar = await self._require_calendar(owner_id, calendar_id)
         if not calendar.caldav_url:
             raise ValueError("calendar is not bound to a remote server")
@@ -270,8 +232,7 @@ class CalendarService:
         )
 
     async def mark_synced(self, owner_id: str, calendar_id: str) -> None:
-        """Stamp the calendar as synced *now* — called by the sync capability once a run
-        settles, so the surface can show when the remote was last reconciled."""
+        """Stamp the calendar as synced now."""
 
         def work(session: Session) -> None:
             calendar = session.get(Calendar, calendar_id)
@@ -296,15 +257,22 @@ class CalendarService:
         description: str | None = None,
         location: str | None = None,
         rrule: str | None = None,
+        exdates: Sequence[str] = (),
+        overrides: Sequence[Override] = (),
         uid: str | None = None,
         remote_href: str | None = None,
         remote_etag: str | None = None,
     ) -> EventView:
-        _ = await self._require_calendar(owner_id, calendar_id)
-        start, end, zone_name = _normalize_span(starts_at, ends_at, timezone, all_day)
-        rule = _validated_rrule(rrule, start, end, zone_name, all_day)
+        """Store a new event. One with a ``remote_href`` came from the calendar's server, and so
+        did its ``exdates``. Any other needs a `writable_calendar`."""
+        if remote_href is None:
+            _ = await self.writable_calendar(owner_id, calendar_id)
+        else:
+            _ = await self._require_calendar(owner_id, calendar_id)
+        start, end, zone_name, rule = new_schedule(starts_at, ends_at, timezone, all_day, rrule)
         if not title.strip():
             raise ValueError("event title must not be empty")
+        cancelled = list(dict.fromkeys(exdates)) if rule or overrides else []
 
         event = CalendarEvent(
             owner_id=owner_id,
@@ -318,17 +286,28 @@ class CalendarService:
             timezone=zone_name,
             all_day=all_day,
             rrule=rule,
-            exdates=[],
+            exdates=cancelled,
             remote_href=remote_href,
             remote_etag=remote_etag,
+            remote_exdates=cancelled if remote_href else None,
+            changed_dates_read=remote_href is not None,
         )
 
         def work(session: Session) -> EventView:
             session.add(event)
             session.flush()
-            return self._event_view(event)
+            self._overrides.replace(session, event.id, overrides)
+            return self._event_view(event, in_order(overrides))
 
         return await in_session(self._engine, work)
+
+    async def preview_event(
+        self, owner_id: str, event_id: str, **edit: Unpack[EventEdit]
+    ) -> EventView:
+        """The event as an edit would leave it, its cancellations aside, storing nothing.
+        Raises :class:`ValueError` for an edit that can't be stored, and
+        `overrides.ChangedDatesLost` for one that would lose dates changed on their own."""
+        return previewed(await self.get_event(owner_id, event_id), edit)
 
     async def update_event(
         self,
@@ -336,109 +315,148 @@ class CalendarService:
         event_id: str,
         *,
         calendar_id: str | None = None,
-        title: str | None = None,
-        starts_at: datetime | None = None,
-        ends_at: datetime | None = None,
-        timezone: str | None = None,
-        all_day: bool | None = None,
-        description: str | None = None,
-        location: str | None = None,
-        rrule: str | None = None,
-        clear_rrule: bool = False,
-        remote_href: str | None = None,
-        remote_etag: str | None = None,
+        exdates: Sequence[str] | None = None,
+        overrides: Sequence[Override] | None = None,
+        server: ServerCopy | None = None,
+        **edit: Unpack[EventEdit],
     ) -> EventView:
-        """Apply a partial edit to the whole event (the series, when it recurs).
+        """Apply a partial edit to the stored event (the series, when it recurs). A synced
+        event also needs it on its server, so callers go through `CalDavSync.update_event`.
 
-        Timing fields are re-normalized **together** — moving an event's start without its
-        end, or flipping ``all_day``, changes what the other fields mean, so the effective
-        span is recomputed from the merged values rather than patched field by field.
+        ``exdates`` and ``overrides`` replace the cancellations and the dates changed on their
+        own outright, for an importer whose file is the authority. Left out, they follow the
+        series (`cancellations.py`, `overrides.py`). An event put on another calendar has no
+        copy on a server unless ``server`` says so.
         """
-        existing = await self._require_event(owner_id, event_id)
+        before = await self.get_event(owner_id, event_id)
+        if overrides is None:
+            after = previewed(before, edit)
+        else:
+            after = replace(edited(before, edit), overrides=in_order(overrides))
         if calendar_id is not None:
             _ = await self._require_calendar(owner_id, calendar_id)
-        if title is not None and not title.strip():
-            raise ValueError("event title must not be empty")
-
-        merged_all_day = existing.all_day if all_day is None else all_day
-        merged_zone = timezone if timezone is not None else existing.timezone
-        merged_start = starts_at if starts_at is not None else as_utc(existing.starts_at)
-        merged_end = ends_at if ends_at is not None else as_utc(existing.ends_at)
-        start, end, zone_name = _normalize_span(
-            merged_start, merged_end, merged_zone, merged_all_day
-        )
-        merged_rule = None if clear_rrule else (rrule if rrule is not None else existing.rrule)
-        rule = _validated_rrule(merged_rule, start, end, zone_name, merged_all_day)
 
         def work(session: Session) -> EventView:
             event = session.get(CalendarEvent, event_id)
             assert event is not None
-            if calendar_id is not None:
+            if calendar_id is not None and calendar_id != event.calendar_id:
                 event.calendar_id = calendar_id
-            if title is not None:
-                event.title_enc = self._vault.encrypt_str(title.strip())
-            if description is not None:
-                event.description_enc = self._seal(description or None)
-            if location is not None:
-                event.location_enc = self._seal(location or None)
-            if remote_href is not None:
-                event.remote_href = remote_href
-            if remote_etag is not None:
-                event.remote_etag = remote_etag
-            event.starts_at = start
-            event.ends_at = end
-            event.timezone = zone_name
-            event.all_day = merged_all_day
-            # A rule change invalidates the cancellations taken against the old rule —
-            # their instants no longer land on any occurrence, so keeping them would
-            # silently suppress unrelated dates later.
-            if rule != event.rrule:
-                event.exdates = []
-            event.rrule = rule
+                event.unsure_href = None
+                if server is None or server.href is None:
+                    event.remote_href = event.remote_etag = event.remote_exdates = None
+            if after.title != before.title:
+                event.title_enc = self._vault.encrypt_str(after.title)
+            if after.description != before.description:
+                event.description_enc = self._seal(after.description)
+            if after.location != before.location:
+                event.location_enc = self._seal(after.location)
+            if server is not None:
+                event.remote_href = server.href
+                event.remote_etag = server.etag
+                event.unsure_href = None
+                if server.href is None:
+                    event.remote_exdates = None
+                if server.exdates is not None:
+                    event.changed_dates_read = True
+            _update_cancellations(
+                event,
+                series_of(after),
+                several=bool(after.overrides),
+                replacement=exdates,
+                server=server.exdates if server else None,
+            )
+            event.starts_at = after.starts_at
+            event.ends_at = after.ends_at
+            event.timezone = after.timezone
+            event.all_day = after.all_day
+            event.rrule = after.rrule
             event.updated_at = datetime.now(UTC)
             session.add(event)
+            self._overrides.replace(session, event_id, after.overrides)
             session.flush()
-            return self._event_view(event)
+            return self._event_view(event, after.overrides)
+
+        return await in_session(self._engine, work)
+
+    async def record_copy(
+        self,
+        owner_id: str,
+        event_id: str,
+        *,
+        href: str | None,
+        etag: str | None = None,
+        exdates: Sequence[str] | None = None,
+        unsure_href: str | None = None,
+    ) -> EventView:
+        """Set where the event's copy on its server is, or where it may be, all ``None`` for
+        nowhere, and change nothing else. `update_event` merges the cancellations instead."""
+
+        def work(session: Session) -> EventView:
+            event = _owned(session, owner_id, event_id)
+            event.remote_href = href
+            event.remote_etag = etag
+            event.remote_exdates = None if exdates is None else list(exdates)
+            event.unsure_href = unsure_href
+            session.add(event)
+            session.flush()
+            return self._event_view(event, self._overrides.of(session, event_id))
 
         return await in_session(self._engine, work)
 
     async def delete_event(self, owner_id: str, event_id: str) -> None:
-        """Delete the event outright — the whole series when it recurs."""
-        _ = await self._require_event(owner_id, event_id)
+        """Delete the stored event, the whole series when it recurs. A synced event would
+        return with the next sync, so callers go through `CalDavSync.delete_event`."""
 
         def work(session: Session) -> None:
-            event = session.get(CalendarEvent, event_id)
-            if event is not None:
-                session.delete(event)
+            session.delete(_owned(session, owner_id, event_id))
 
         await in_session(self._engine, work)
 
     async def cancel_occurrence(
-        self, owner_id: str, event_id: str, occurrence_start: datetime
+        self,
+        owner_id: str,
+        event_id: str,
+        occurrence_start: datetime,
+        *,
+        server: ServerCopy | None = None,
     ) -> EventView:
-        """Cancel one instance of a series (RFC 5545 ``EXDATE``) — the rule stays intact,
-        so "delete this one" never quietly ends the series."""
-        event = await self._require_event(owner_id, event_id)
-        if not event.rrule:
-            raise ValueError("event does not recur; delete it instead")
-        stamp = as_utc(occurrence_start).isoformat()
+        """Cancel one instance of the stored series (RFC 5545 ``EXDATE``), by its original
+        start, with any change made to it alone; the rule stays intact. A synced series also
+        needs it on its server, so callers go through `CalDavSync.cancel_occurrence`.
+
+        ``server`` is the server's copy once it has the cancellation too.
+        """
+        moment = calendar_instant(occurrence_start)
+        stamp = moment.isoformat()
 
         def work(session: Session) -> EventView:
-            row = session.get(CalendarEvent, event_id)
-            assert row is not None
+            row = _owned(session, owner_id, event_id)
+            overrides = self._overrides.of(session, event_id)
+            require_another_date(self._event_view(row, overrides), moment)
             if stamp not in row.exdates:
-                # Reassigned, not appended in place — SQLAlchemy only tracks a JSON
-                # column's mutation when the attribute itself is set.
+                # SQLAlchemy doesn't notice an append to a JSON column.
                 row.exdates = [*row.exdates, stamp]
+            if server is not None:
+                known = row.remote_exdates
+                if known is not None and stamp not in known:
+                    row.remote_exdates = [*known, stamp]
+                row.remote_href, row.remote_etag = server.href, server.etag
+                row.unsure_href = None
             row.updated_at = datetime.now(UTC)
             session.add(row)
+            kept = tuple(each for each in overrides if each.original_start != moment)
+            self._overrides.replace(session, event_id, kept)
             session.flush()
-            return self._event_view(row)
+            return self._event_view(row, kept)
 
         return await in_session(self._engine, work)
 
     async def get_event(self, owner_id: str, event_id: str) -> EventView:
-        return self._event_view(await self._require_event(owner_id, event_id))
+        def work(session: Session) -> EventView:
+            row = _owned(session, owner_id, event_id)
+            return self._event_view(row, self._overrides.of(session, event_id))
+
+        return await in_session(self._engine, work)
 
     async def find_by_uid(self, owner_id: str, calendar_id: str, uid: str) -> EventView | None:
         """The event with this iCalendar ``UID`` on this calendar, if any — how ICS import
@@ -452,22 +470,19 @@ class CalendarService:
                     CalendarEvent.uid == uid,
                 )
             ).first()
-            return self._event_view(row) if row is not None else None
+            if row is None:
+                return None
+            return self._event_view(row, self._overrides.of(session, row.id))
 
         return await in_session(self._engine, work)
 
     async def list_events(self, owner_id: str, calendar_id: str | None = None) -> list[EventView]:
         """The stored events (rules, not occurrences), oldest first. The ICS export and
         the sync push read this; a calendar *view* wants `occurrences` instead."""
-
-        def work(session: Session) -> list[EventView]:
-            query = select(CalendarEvent).where(CalendarEvent.owner_id == owner_id)
-            if calendar_id is not None:
-                query = query.where(CalendarEvent.calendar_id == calendar_id)
-            rows = session.exec(query.order_by(col(CalendarEvent.starts_at))).all()
-            return [self._event_view(row) for row in rows]
-
-        return await in_session(self._engine, work)
+        wanted = [col(CalendarEvent.owner_id) == owner_id]
+        if calendar_id is not None:
+            wanted.append(col(CalendarEvent.calendar_id) == calendar_id)
+        return await self._events(*wanted)
 
     # --- the expanded read ------------------------------------------------
 
@@ -484,68 +499,40 @@ class CalendarService:
         The DB narrows first on the clear timestamp columns: a non-recurring event has to
         overlap the window outright, while a **recurring** one only has to have *started*
         before the window ends — its own end is the first occurrence's, which says nothing
-        about where the series reaches. Those survivors are then expanded in Python.
+        about where the series reaches. A date moved on its own can be anywhere, so one in the
+        window brings its event in too. Those survivors are then expanded in Python, and one
+        whose dates can't be worked out is left out with a log line.
+
+        Raises :class:`ValueError` for a window outside the calendar.
         """
-        lo = as_utc(window_start)
-        hi = as_utc(window_end)
-
-        def work(session: Session) -> list[CalendarEvent]:
-            query = select(CalendarEvent).where(
-                CalendarEvent.owner_id == owner_id,
-                CalendarEvent.starts_at <= hi,
-                or_(
-                    col(CalendarEvent.rrule).is_not(None),
-                    col(CalendarEvent.ends_at) >= lo,
+        lo = calendar_instant(window_start)
+        hi = calendar_instant(window_end)
+        moved_in = select(CalendarOverride.event_id).where(
+            col(CalendarOverride.starts_at) <= hi, col(CalendarOverride.ends_at) >= lo
+        )
+        wanted = [
+            col(CalendarEvent.owner_id) == owner_id,
+            or_(
+                and_(
+                    col(CalendarEvent.starts_at) <= hi,
+                    or_(
+                        col(CalendarEvent.rrule).is_not(None),
+                        col(CalendarEvent.ends_at) >= lo,
+                    ),
                 ),
-            )
-            if calendar_ids:
-                query = query.where(col(CalendarEvent.calendar_id).in_(calendar_ids))
-            return list(session.exec(query).all())
+                col(CalendarEvent.id).in_(moved_in),
+            ),
+        ]
+        if calendar_ids:
+            wanted.append(col(CalendarEvent.calendar_id).in_(calendar_ids))
 
-        rows = await in_session(self._engine, work)
-
-        expanded: list[OccurrenceView] = []
-        for row in rows:
-            view = self._event_view(row)
-            for start, end in expand(
-                starts_at=row.starts_at,
-                ends_at=row.ends_at,
-                timezone=row.timezone,
-                all_day=row.all_day,
-                rrule=row.rrule,
-                exdates=row.exdates,
-                window_start=lo,
-                window_end=hi,
-            ):
-                expanded.append(_occurrence(view, start, end))
-        expanded.sort(key=lambda occurrence: (occurrence.starts_at, occurrence.occurrence_id))
-        return expanded
-
-    async def upcoming(
-        self, owner_id: str, *, after: datetime | None = None, limit: int = 10
-    ) -> list[OccurrenceView]:
-        """The next ``limit`` occurrences from ``after`` (default: now) — the read behind
-        "what's on today" and the agent's agenda tool. Each event contributes only its own
-        next occurrence before the merge, so one dense daily series can't crowd out
-        everything else."""
-        moment = as_utc(after) if after is not None else datetime.now(UTC)
-        events = await self.list_events(owner_id)
-        candidates: list[OccurrenceView] = []
-        for view in events:
-            found = next_occurrence(
-                starts_at=view.starts_at,
-                ends_at=view.ends_at,
-                timezone=view.timezone,
-                all_day=view.all_day,
-                rrule=view.rrule,
-                exdates=view.exdates,
-                after=moment,
-                horizon_days=_UPCOMING_HORIZON_DAYS,
-            )
-            if found is not None:
-                candidates.append(_occurrence(view, *found))
-        candidates.sort(key=lambda occurrence: (occurrence.starts_at, occurrence.occurrence_id))
-        return candidates[:limit]
+        found = [
+            occurrence
+            for event in await self._events(*wanted)
+            for occurrence in _worked_out(event, partial(occurrences_of, event, lo, hi)) or ()
+        ]
+        found.sort(key=lambda occurrence: (occurrence.starts_at, occurrence.occurrence_id))
+        return found
 
     # --- internals --------------------------------------------------------
 
@@ -559,15 +546,15 @@ class CalendarService:
             raise NotFoundError(f"calendar {calendar_id!r} not found")
         return row
 
-    async def _require_event(self, owner_id: str, event_id: str) -> CalendarEvent:
-        def work(session: Session) -> CalendarEvent | None:
-            row = session.get(CalendarEvent, event_id)
-            return row if row is not None and row.owner_id == owner_id else None
+    async def _events(self, *wanted: ColumnElement[bool]) -> list[EventView]:
+        def work(session: Session) -> list[EventView]:
+            rows = session.exec(
+                select(CalendarEvent).where(*wanted).order_by(col(CalendarEvent.starts_at))
+            ).all()
+            overrides = self._overrides.read(session, *wanted)
+            return [self._event_view(row, overrides.get(row.id, ())) for row in rows]
 
-        row = await in_session(self._engine, work)
-        if row is None:
-            raise NotFoundError(f"event {event_id!r} not found")
-        return row
+        return await in_session(self._engine, work)
 
     def _seal(self, value: str | None) -> str | None:
         return self._vault.encrypt_str(value) if value else None
@@ -588,7 +575,7 @@ class CalendarService:
             updated_at=row.updated_at,
         )
 
-    def _event_view(self, row: CalendarEvent) -> EventView:
+    def _event_view(self, row: CalendarEvent, overrides: tuple[Override, ...]) -> EventView:
         return EventView(
             id=row.id,
             calendar_id=row.calendar_id,
@@ -606,85 +593,71 @@ class CalendarService:
             updated_at=row.updated_at,
             remote_href=row.remote_href,
             remote_etag=row.remote_etag,
+            remote_exdates=None if row.remote_exdates is None else list(row.remote_exdates),
+            unsure_href=row.unsure_href,
+            overrides=overrides,
+            changed_dates_read=row.changed_dates_read,
         )
 
 
-# --- normalization (pure, shared by create/update and the importers) ---------
-
-
-def _normalize_span(
-    starts_at: datetime,
-    ends_at: datetime | None,
-    timezone: str,
-    all_day: bool,
-) -> tuple[datetime, datetime, str]:
-    """The stored ``(start, end, zone)`` for a submitted span.
-
-    All-day is where the care goes: the dates are floored to **UTC** midnight with an
-    exclusive end (the RFC 5545 ``DATE`` convention), never localized, so the day an event
-    lands on is the same day for every reader. A timed event keeps its instants and only has
-    its zone validated. A missing or inverted end becomes a one-hour (or one-day) span
-    rather than an error — the operator meant an event, not a paradox.
-    """
-    zone_name = UTC_TIMEZONE if all_day else (timezone or DEFAULT_TIMEZONE)
-    _ = parse_zone(zone_name)  # validate — raises ValueError on an unknown IANA name
-    start = as_utc(starts_at)
-    end = as_utc(ends_at) if ends_at is not None else None
-
-    if all_day:
-        start = start.replace(hour=0, minute=0, second=0, microsecond=0)
-        end = (
-            end.replace(hour=0, minute=0, second=0, microsecond=0)
-            if end is not None
-            else start + timedelta(days=1)
-        )
-        if end <= start:
-            end = start + timedelta(days=1)
-        return start, end, zone_name
-
-    if end is None or end < start:
-        end = start + timedelta(hours=1)
-    return start, end, zone_name
-
-
-def _validated_rrule(
-    rrule: str | None,
-    start: datetime,
-    end: datetime,
-    timezone: str,
-    all_day: bool,
-) -> str | None:
-    """Normalize and parse-check a recurrence rule at **write** time. A rule that can't
-    expand is rejected where the operator can still fix it, rather than silently producing
-    an empty calendar on every later read."""
-    if not rrule or not rrule.strip():
+def _worked_out[T](event: EventView, read: Callable[[], T]) -> T | None:
+    """What ``read`` finds of an event's dates, or ``None`` with a log line when it can't, so that
+    one event doesn't hide the rest of the calendar."""
+    try:
+        return read()
+    except ValueError:
+        logger.warning("calendar: the dates of event %s can't be worked out", event.id)
         return None
-    rule = canonical_rrule(rrule)
-    # Expanding over a zero-width window exercises the parser without walking the series.
-    _ = expand(
-        starts_at=start,
-        ends_at=end,
-        timezone=timezone,
-        all_day=all_day,
-        rrule=rule,
-        window_start=start,
-        window_end=start,
-    )
-    return rule
 
 
-def _occurrence(view: EventView, start: datetime, end: datetime) -> OccurrenceView:
-    return OccurrenceView(
-        occurrence_id=f"{view.id}@{start.isoformat()}",
-        event_id=view.id,
-        calendar_id=view.calendar_id,
-        title=view.title,
-        description=view.description,
-        location=view.location,
-        starts_at=start,
-        ends_at=end,
-        timezone=view.timezone,
-        all_day=view.all_day,
-        recurring=view.rrule is not None,
-        rrule=view.rrule,
+def _owned(session: Session, owner_id: str, event_id: str) -> CalendarEvent:
+    row = session.get(CalendarEvent, event_id)
+    if row is None or row.owner_id != owner_id:
+        raise NotFoundError(f"event {event_id!r} not found")
+    return row
+
+
+def _forget_server(session: Session, calendar_id: str) -> None:
+    for event in session.exec(
+        select(CalendarEvent).where(CalendarEvent.calendar_id == calendar_id)
+    ).all():
+        if event.remote_href is not None:
+            event.remote_href = LEFT_BEHIND
+        event.remote_etag = event.remote_exdates = event.unsure_href = None
+        session.add(event)
+
+
+def _update_cancellations(
+    event: CalendarEvent,
+    new: Series | None,
+    *,
+    several: bool,
+    replacement: Sequence[str] | None,
+    server: Sequence[str] | None,
+) -> None:
+    """Set the event's cancellations for the series it is about to become. Call it before the
+    event's own timing changes. ``several`` says that it has dates to cancel without a rule."""
+    known = event.remote_exdates
+    if new is None:
+        given = server if server is not None else replacement
+        event.exdates = list(dict.fromkeys(event.exdates if given is None else given))
+        if not several:
+            event.exdates = []
+        if known is not None or server is not None:
+            event.remote_exdates = list(event.exdates)
+        return
+    old = (
+        Series(as_utc(event.starts_at), event.timezone, event.all_day, event.rrule)
+        if event.rrule
+        else None
     )
+    if server is not None:
+        event.exdates = merge_server_cancellations(event.exdates, known, server, old, new)
+        event.remote_exdates = list(server)
+        return
+    if replacement is not None:
+        event.exdates = list(dict.fromkeys(replacement))
+    else:
+        event.exdates = carry_cancellations(event.exdates, old, new) if old else []
+    if known is not None:
+        event.remote_exdates = carry_cancellations(known, old, new) if old else []

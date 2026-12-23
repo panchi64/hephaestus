@@ -50,7 +50,7 @@ def records_of(app: FastAPI) -> SubagentStore:
     return records
 
 
-def _terminal_tasks(app: FastAPI) -> list[asyncio.Task[None]]:
+def _terminal_tasks(app: FastAPI) -> list[asyncio.Task[object]]:
     return list(app_state(app).run_terminal_tasks)
 
 
@@ -359,14 +359,16 @@ class TestTheRegister:
             assert await records.stranded(later) == []
 
 
-async def _record_child(records: SubagentStore, parent: str, child: str) -> str:
+async def _record_child(
+    records: SubagentStore, parent: str, child: str, *, root: str | None = None
+) -> str:
     subagent_id = f"child-{uuid4().hex}"
     await records.record(
         subagent_id=subagent_id,
         owner_id="operator",
         parent_conversation_id=parent,
-        root_conversation_id=parent,
-        depth=1,
+        root_conversation_id=root or parent,
+        depth=1 if root is None else 2,
         child_conversation_id=child,
         run_id=f"run-{uuid4().hex}",
         parent_run_id=None,
@@ -422,7 +424,7 @@ class TestAwaitingReports:
             launcher, records = launcher_of(app), records_of(app)
             parent, child, grandchild = (f"{n}-{uuid4().hex}" for n in ("p", "c", "g"))
             row = await _record_child(records, parent, child)
-            _ = await _record_child(records, child, grandchild)
+            _ = await _record_child(records, child, grandchild, root=parent)
 
             run, release = self._while_running(app, grandchild)
             assert await launcher.awaiting_reports("operator", parent)

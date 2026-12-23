@@ -4,6 +4,7 @@ import { readLS, writeLS } from "~/lib/storage";
 import { PluginWindow } from "./PluginWindow";
 import {
   pluginWindows,
+  storable,
   windowActions,
   type PluginWindowState,
 } from "~/lib/stores/pluginWindows";
@@ -42,7 +43,7 @@ function loadSaved(): PluginWindowState[] {
  *  everywhere a window isn't. Which windows are open, and where, survives a reload. */
 export function PluginWindowLayer(): JSX.Element {
   const save = (windows: readonly PluginWindowState[]): void =>
-    writeLS(STORAGE_KEY, JSON.stringify(windows));
+    writeLS(STORAGE_KEY, JSON.stringify(storable(windows)));
   const persist = (): void => save(pluginWindows());
 
   // Opening, closing and raising are saved as they happen; geometry once a drag settles.

@@ -3,8 +3,7 @@ chats, answers and approvals come back there. Off by default because it needs a 
 
 from __future__ import annotations
 
-import asyncio
-
+from core.tasks import TaskSet
 from harness.manifest import FeatureManifest, FeatureRuntime, HarnessContext, PluginInfo
 from services.channels import ChannelHub
 from services.credential_store import CredentialStore, ServiceInfo
@@ -30,12 +29,11 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     credentials = ctx.services.get(CredentialStore)
     config = DiscordConfig(ctx.services.get(SettingsStore))
     channel = DiscordChannel(hub, credentials, config)
-    reconnects: set[asyncio.Task[None]] = set()
+    reconnects = TaskSet("discord reconnects")
+    ctx.lifecycle.on_stop("discord-reconnects", reconnects.stop)
 
     def on_credentials_changed() -> None:
-        task = asyncio.get_running_loop().create_task(channel.restart_if_token_changed())
-        reconnects.add(task)
-        task.add_done_callback(reconnects.discard)
+        _ = reconnects.spawn(channel.restart_if_token_changed())
 
     credentials.on_change(on_credentials_changed)
 
@@ -56,8 +54,8 @@ MANIFEST = FeatureManifest(
     plugin=PluginInfo(
         title="Discord",
         description=(
-            "Chat with the agent from Discord: direct messages and chosen channels continue "
-            + "a chat, and answers and approvals are sent back there."
+            "Chat with Talos from Discord: direct messages and chosen channels continue "
+            + "a thread, and answers and approvals are sent back there."
         ),
         default_enabled=False,
     ),

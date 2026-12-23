@@ -3,9 +3,9 @@
 A spawned agent's report is the only thing that survives it, so it travels as a tool call
 with a status rather than as whatever the agent happened to say last. Its parent learns
 whether the work is done, waiting on an answer, or given up, without reading it out of
-prose. Offered only in a thread another agent spawned (`toolsets._enabled_gate`), and kept
-out of the dormant `agents` category, since an agent that had to search for the way to
-finish would sometimes not find it.
+prose. Offered only in a thread another agent spawned (`offered.is_offered`), and never
+deferred, since an agent that had to search for the way to finish would sometimes not find
+it.
 """
 
 from __future__ import annotations

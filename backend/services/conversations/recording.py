@@ -19,6 +19,18 @@ from .core import StoreCore
 from .paths import active_path_model
 from .projection import MESSAGE, project
 from .rows import PersistJob, Row
+from .tree import Node, Redo, Tree
+
+#: The marker on a turn the thread returned to because redoing it wrote nothing. The client
+#: matches both prefixes (`data/stopMarker.ts`). Field: ``{reason}``, the stop's own.
+REGENERATE_UNANSWERED = "regenerate unanswered: {reason}"
+EDIT_UNANSWERED = "edit unanswered: {reason}"
+
+
+def _notes_redo(reason: str | None) -> bool:
+    """Whether a marker says a redo went unanswered, not that the turn itself stopped."""
+    prefixes = tuple(note.format(reason="") for note in (REGENERATE_UNANSWERED, EDIT_UNANSWERED))
+    return reason is not None and reason.startswith(prefixes)
 
 
 class RecordingMixin(StoreCore):
@@ -44,7 +56,8 @@ class RecordingMixin(StoreCore):
         ``prompt_id`` says the turn's user request is already in the tree
         (:meth:`record_prompt`), so ``new_messages`` is only what followed it: nothing in it
         is stamped as the request, and a ``blocked_reason`` with no response to carry it
-        lands on the prompt node.
+        lands on the prompt node, unless the turn redid one that has an answer to go back to
+        (:meth:`_return_from_redo`).
 
         ``attachment_ids``/``file_refs``/``command`` belong to the turn's first user
         request, which is stored exactly as sent. The ids are stamped on its node and row
@@ -56,7 +69,11 @@ class RecordingMixin(StoreCore):
         production order, zipped onto the response nodes so a cold thread's time can be
         totalled like its tokens."""
         if not new_messages:
-            if prompt_id is not None and blocked_reason:
+            if (
+                prompt_id is not None
+                and blocked_reason
+                and not self._return_from_redo(conversation_id, prompt_id, blocked_reason)
+            ):
                 self.stamp_block(conversation_id, prompt_id, blocked_reason)
             return []
         tree = self.cache_get(conversation_id)
@@ -64,11 +81,16 @@ class RecordingMixin(StoreCore):
             # Evicted, or deleted mid-turn (`_persist_messages` re-checks the row).
             tree = self.hydrate_blocking(conversation_id)
         added = tree.append_chain(new_messages)
+        answered = any(isinstance(n.message, ModelResponse) for n in added)
+        if tree.redo is not None:
+            if answered:
+                self._clear_redo_notes(conversation_id, tree, tree.redo)
+            # An edit writes its prompt down before it is answered.
+            awaited = tree.redo.edit and tree.redo.prompt_id is None and prompt_id is None
+            tree.redo = replace(tree.redo, prompt_id=added[0].id) if awaited else None
         # A turn blocked before any response (a bound tripping in the pre-model setup)
         # has no response node, so its user request carries the stop marker.
-        blocked_on_request = bool(blocked_reason) and not any(
-            isinstance(n.message, ModelResponse) for n in added
-        )
+        blocked_on_request = bool(blocked_reason) and not answered
         if blocked_on_request and prompt_id is not None:
             self.stamp_block(conversation_id, prompt_id, blocked_reason or "")
             blocked_on_request = False
@@ -141,12 +163,48 @@ class RecordingMixin(StoreCore):
             PersistJob(
                 kind="messages",
                 conversation_id=conversation_id,
-                active_leaf_id=tree.active_leaf_id,
+                active_leaf_id=tree.stored_leaf_id,
                 rows=rows,
-                model=active_path_model(tree.active_path()),
+                model=active_path_model(tree.path_to(tree.stored_leaf_id)),
             )
         )
         return [node.id for node in added]
+
+    def _clear_redo_notes(self, conversation_id: str, tree: Tree, redo: Redo) -> None:
+        """Clear what earlier unanswered redos noted on any version of the turn ``redo``
+        has now answered."""
+        for node_id in tree.turn_versions(redo):
+            if _notes_redo(tree.nodes[node_id].blocked_reason):
+                self._unblock(conversation_id, tree.nodes[node_id])
+
+    def _return_from_redo(self, conversation_id: str, prompt_id: str, reason: str) -> bool:
+        """Put the thread back where it stood before a regenerate or an edit that ended with
+        nothing written, noting on that turn why; False when there is no such answer.
+
+        Left on the bare prompt, the thread would show no answer, and after a regenerate no
+        version switcher to reach the old one by. An edited prompt stays, as a version of
+        the prompt it changed."""
+        tree = self.cache_get(conversation_id)
+        redo = tree.redo if tree is not None else None
+        if tree is None or redo is None or (redo.edit and redo.prompt_id != prompt_id):
+            return False
+        answered = tree.answered_before_redo()
+        tree.redo = None
+        if not answered:
+            return False
+        if redo.edit:
+            self.stamp_block(conversation_id, prompt_id, reason)
+        note = EDIT_UNANSWERED if redo.edit else REGENERATE_UNANSWERED
+        self.stamp_block(conversation_id, redo.turn_id, note.format(reason=reason))
+        tree.active_leaf_id = redo.leaf_id
+        self._move_leaf(conversation_id, tree.active_leaf_id)
+        return True
+
+    def recorded_request(self, conversation_id: str, node_id: str) -> ModelRequest | None:
+        """A request already in the cached tree, or None. Sync, for the stop-flush hooks."""
+        tree = self._cache.get(conversation_id)
+        node = tree.nodes.get(node_id) if tree is not None else None
+        return node.message if node and isinstance(node.message, ModelRequest) else None
 
     def record_prompt(
         self,
@@ -173,6 +231,11 @@ class RecordingMixin(StoreCore):
     async def leaf_id(self, conversation_id: str) -> str | None:
         """The active leaf — on a regenerate, the request about to be re-answered."""
         return (await self.tree(conversation_id)).active_leaf_id
+
+    def cached_leaf_id(self, conversation_id: str) -> str | None:
+        """:meth:`leaf_id` for a caller that can't await; None for an evicted thread."""
+        tree = self._cache.get(conversation_id)
+        return tree.active_leaf_id if tree is not None else None
 
     def amend_request(self, conversation_id: str, node_id: str, sent: ModelRequest) -> None:
         """Bring a recorded prompt up to ``sent``, the prompt as it went out, durably.
@@ -253,12 +316,12 @@ class RecordingMixin(StoreCore):
 
         The prompt of a turn that stopped before producing anything is the only place its
         marker can go. A node that already has one keeps it: the first stop explains the
-        turn."""
+        turn. A note about an earlier redo gives way."""
         tree = self._cache.get(conversation_id)
         if tree is None:
             tree = self.hydrate_blocking(conversation_id)
         node = tree.nodes.get(node_id)
-        if node is None or node.blocked_reason is not None:
+        if node is None or not (node.blocked_reason is None or _notes_redo(node.blocked_reason)):
             return
         node.blocked_reason = reason
         self._submit(
@@ -304,8 +367,11 @@ class RecordingMixin(StoreCore):
             )
         if node is None or node.blocked_reason is None:
             return False
+        self._unblock(conversation_id, node)
+        return True
+
+    def _unblock(self, conversation_id: str, node: Node) -> None:
         node.blocked_reason = None
         self._submit(
             PersistJob(kind="unblock", conversation_id=conversation_id, message_id=node.id)
         )
-        return True

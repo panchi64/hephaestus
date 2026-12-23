@@ -4,13 +4,15 @@ provider failure is reported rather than leaked."""
 from __future__ import annotations
 
 from dataclasses import replace
+from typing import override
 
 import httpx2
 from fastapi import FastAPI
 from pydantic import JsonValue
 
 from plugins.mail.services import MailService
-from plugins.mail.services.models import MailBody
+from plugins.mail.services.errors import MailAuthError
+from plugins.mail.services.models import MailBody, MailFolder
 from plugins.mail.services.service import AccountView
 from routes.deps import app_state
 
@@ -191,6 +193,26 @@ async def test_a_missing_message_is_a_404_on_every_message_endpoint():
         assert (
             await client.post("/mail/messages/nope/reply", json={"body": "x"})
         ).status_code == 404
+
+
+class _Refused(FakeTransport):
+    @override
+    async def list_folders(self) -> list[MailFolder]:
+        raise MailAuthError("the password was rejected")
+
+
+async def test_rejected_mail_credentials_dont_answer_like_an_ended_sign_in():
+    """The app signs the operator out on any 401 or 423."""
+    async with client_app() as (client, app):
+        await _boot(client)
+        account, _transport = await _connected(app)
+        await install_transport(
+            app_state(app).services.get(MailService), "operator", account.id, _Refused()
+        )
+        resp = await client.get(f"/mail/accounts/{account.id}/folders")
+
+    assert resp.status_code == 502
+    assert json_body(resp)["detail"] == "the password was rejected"
 
 
 async def test_folders_report_their_normalized_role():

@@ -3,6 +3,7 @@ export {
   CONTEXT_OVERFLOW_AFTER_FOLD_DETAIL,
   CONTEXT_OVERFLOW_DETAIL,
   PROTOCOL_VERSION,
+  type CitationWire,
   type CompactionReason,
   type CompactionDelta,
   type CompactionStarted,

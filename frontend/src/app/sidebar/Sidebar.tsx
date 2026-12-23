@@ -23,6 +23,7 @@ import {
 } from "../nav";
 import { NotificationBell } from "../notifications/NotificationBell";
 import { PluginLauncher } from "../plugin-windows";
+import { splashHeld } from "../Splash";
 import { AreaSection } from "./AreaSection";
 import { LockCell } from "./LockCell";
 import { navMeta } from "./navMeta";
@@ -30,10 +31,11 @@ import { OfflineCell } from "./OfflineCell";
 import { ProjectSwitcher } from "./ProjectSwitcher";
 import { RailFrame } from "./RailFrame";
 import {
+  closeRailOverPage,
   railCollapsed,
   setRailCollapsed,
   toggleRailCollapsed,
-} from "./useSidebarWidth";
+} from "./railShape";
 
 /** A destination kept outside the one area. */
 function PinRow(props: { item: NavItem; active: boolean }): JSX.Element {
@@ -56,13 +58,13 @@ function PinRow(props: { item: NavItem; active: boolean }): JSX.Element {
   );
 }
 
-/** The rail: the conversation list as its body, with the few true destinations in the
+/** The rail: the thread list as its body, with the few true destinations in the
  *  footer. Configuration lives in the settings dialog, not here.
  *
  *  COMMS sits in the footer because mail and a calendar are things you check, not the
  *  thing you are doing. It is collapsed unless the route is inside it.
  *
- *  Folded, the same rail is a 48px strip: the threads worth a glance as their state
+ *  Collapsed, the same rail is a 48px strip: the threads worth a glance as their state
  *  squares, and every destination as an icon. */
 export function Sidebar(): JSX.Element {
   const location = useLocation();
@@ -122,8 +124,10 @@ export function Sidebar(): JSX.Element {
                 onToggle={() => setCommsOverride(!commsOpen())}
               />
 
-              {/* What you do *to* the workspace rather than in it. Settings opens a
-                  dialog and changes no route, so it is a button, not a destination row. */}
+              {/* A line of its own: beside them it would cut the strip's words short. */}
+              <OfflineCell variant="row" />
+              {/* Settings opens a dialog and changes no route, so it is a button, not a
+                  destination row. */}
               <StatusBar
                 variant="recede"
                 start={
@@ -145,7 +149,6 @@ export function Sidebar(): JSX.Element {
                 }
                 end={
                   <>
-                    <OfflineCell variant="cell" />
                     <PluginLauncher variant="cell" />
                     <NotificationBell variant="cell" />
                     <LockCell />
@@ -181,12 +184,15 @@ export function Sidebar(): JSX.Element {
       }
     >
       {/* Mounted on every route, not only `/chat`, so the conversation list stays put
-          while you look at anything else. One instance in both shapes: its polling,
-          key bindings and private-lock handling must not stop when the rail folds. */}
+          while you look at anything else. One instance in both shapes: its list
+          subscription, key bindings and private-lock handling must not stop when the rail
+          collapses. */}
       <RecentsRail
         filter={<ProjectSwitcher />}
         collapsed={railCollapsed()}
+        covered={splashHeld()}
         onExpand={() => setRailCollapsed(false)}
+        onChosen={closeRailOverPage}
       />
     </RailFrame>
   );

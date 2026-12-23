@@ -32,6 +32,7 @@ import agent.turn as turn
 from agent import build_chat_orchestrator
 from agent.turn import REFUSAL_DETAIL, TURN_LIMIT_DETAIL, refusal_policy, transient_wait_s
 from core.config import Settings
+from core.tasks import TaskSet
 from core.worker import WriteBehindWorker
 from harness.manifests._subagent_wake import status_of
 from harness.manifests.notifications import save_failure_reporter
@@ -550,16 +551,13 @@ async def test_a_save_failure_is_announced_once_per_conversation_per_window(
     notifications = NotificationService(engine_, vault)
     await notifications.start()
     now = 1000.0
-    report = save_failure_reporter(notifications, window_s=600.0, clock=lambda: now)
-
-    async def settle() -> None:
-        for _ in range(5):
-            await asyncio.sleep(0)
+    tasks = TaskSet("save-failure notices")
+    report = save_failure_reporter(notifications, tasks, window_s=600.0, clock=lambda: now)
 
     report("c1")
     report("c1")
     report("c2")
-    await settle()
+    assert await tasks.wait(5.0)
     listed, _ = await notifications.list_notifications("operator")
     assert sorted(n.conversation_id or "" for n in listed if n.kind == "save_failed") == [
         "c1",
@@ -568,7 +566,7 @@ async def test_a_save_failure_is_announced_once_per_conversation_per_window(
 
     now += 601.0
     report("c1")
-    await settle()
+    assert await tasks.wait(5.0)
     listed, _ = await notifications.list_notifications("operator")
     assert [n.conversation_id for n in listed if n.kind == "save_failed"].count("c1") == 2
     await notifications.stop()
@@ -621,3 +619,4 @@ async def test_stopping_with_the_vault_locked_warns_with_every_item_left(
 
     assert handled == []
     assert any(f"{count} item(s) left unflushed" in r.getMessage() for r in caplog.records)
+    assert worker.pending == 0

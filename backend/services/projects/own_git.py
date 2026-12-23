@@ -78,6 +78,9 @@ class OwnGits:
         self._recorded: dict[Path, OwnGit] = {}
         self._file: Path | None = None
         self._unreadable: str | None = None
+        # Set once the records were dropped, when no root can be vouched for until one is
+        # recorded again.
+        self._let_go: bool = False
 
     @property
     def unreadable(self) -> str | None:
@@ -85,12 +88,14 @@ class OwnGits:
         return self._unreadable
 
     def persist_at(self, file: Path | None) -> None:
-        """Keep the records in ``file`` from now on, taking over any it holds."""
+        """Keep the records in ``file`` from now on, taking over any it holds. None lets go of
+        the file and every record in memory."""
         self._file = file
         self._unreadable = None
+        self._recorded = {}
+        self._let_go = file is None
         if file is None:
             return
-        self._recorded = {}
         try:
             self._recorded = _load(file)
         except (OSError, ValueError) as exc:
@@ -104,6 +109,7 @@ class OwnGits:
     def record(self, root: Path) -> OwnGit:
         now = own_git_now(root)
         if self._unreadable is None:
+            self._let_go = False
             self._recorded[root.resolve()] = now
             self._save()
         return now
@@ -121,11 +127,19 @@ class OwnGits:
         self._save()
         return True
 
+    def unkeep(self, root: Path) -> None:
+        """Put a kept root back to recorded with no `.git`, whatever is there now: reading
+        the folder here would take an agent's `.git` for the root's own."""
+        recorded = self._recorded.get(root.resolve())
+        if self._unreadable is None and recorded is not None and recorded.kind == "kept":
+            self._recorded[root.resolve()] = OwnGit("none")
+            self._save()
+
     def intact(self, root: Path) -> bool:
         """Whether ``root``'s `.git` is the one recorded; True for a root not recorded,
-        False for every root while the records are unreadable. A kept root is intact only
-        while it holds no `.git`, as it was at mount."""
-        if self._unreadable is not None:
+        False for every root while the records are unreadable or were let go of. A kept
+        root is intact only while it holds no `.git`, as it was at mount."""
+        if self._unreadable is not None or self._let_go:
             return False
         recorded = self._recorded.get(root.resolve())
         if recorded is None:

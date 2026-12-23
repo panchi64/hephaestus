@@ -18,12 +18,12 @@ closure:
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
-from core.tasks import STOP_TIMEOUT_S
+from core.callbacks import AsyncCallbacks, Callbacks
+from core.tasks import TaskSet
 
 if TYPE_CHECKING:
     from runs import Run
@@ -34,50 +34,41 @@ type SyncRunTerminalHook = Callable[["Run"], None]
 type RunTerminalHook = Callable[["Run", bool], Awaitable[None]]
 
 
+def _named(run: Run) -> str:
+    return f"run {run.id}"
+
+
 class RunTerminalDispatcher:
     """Fans one terminal transition out to every registered hook, each isolated —
     one feature's failure never suppresses another's."""
 
     def __init__(self) -> None:
-        # The shared bucket of in-flight terminal background tasks (also reachable
-        # as ``app.state.run_terminal_tasks``) — drained at shutdown, and awaitable
-        # by tests as "every pending terminal reaction has settled".
-        self.tasks: set[asyncio.Task[None]] = set()
-        self._sync: list[SyncRunTerminalHook] = []
-        self._async: list[RunTerminalHook] = []
+        #: Also reachable as ``app.state.run_terminal_tasks``.
+        self.tasks: TaskSet = TaskSet("run-terminal")
+        self._sync: Callbacks[Run] = Callbacks("run-terminal sync hooks", describe=_named)
+        self._async: AsyncCallbacks[Run, bool] = AsyncCallbacks("run-terminal hooks")
 
     def add_sync(self, hook: SyncRunTerminalHook) -> None:
-        self._sync.append(hook)
+        self._sync.add(hook)
 
     def add(self, hook: RunTerminalHook) -> None:
-        self._async.append(hook)
+        self._async.add(hook)
 
     def __call__(self, run: Run) -> None:
-        for hook in self._sync:
-            try:
-                hook(run)
-            except Exception:
-                logger.exception("run-terminal: sync hook failed for run %s", run.id)
+        self._sync.fire(run)
         watched = run.stream.watcher_count > 0
         for hook in self._async:
-            task = asyncio.create_task(self._invoke(hook, run, watched))
-            self.tasks.add(task)
-            task.add_done_callback(self.tasks.discard)
+            _ = self.tasks.spawn(self._invoke(hook, run, watched))
 
-    async def _invoke(self, hook: RunTerminalHook, run: Run, watched: bool) -> None:
+    async def _invoke(
+        self, hook: Callable[[Run, bool], Awaitable[object]], run: Run, watched: bool
+    ) -> None:
         try:
-            await hook(run, watched)
+            _ = await hook(run, watched)
         except Exception:
             logger.exception("run-terminal: hook failed for run %s", run.id)
 
     async def drain(self) -> None:
         """Let every in-flight terminal task finish, then cancel what is left: a sub-agent's
         report must reach its parent's inbox, and nothing may read a closed store."""
-        if self.tasks:
-            _ = await asyncio.wait(self.tasks, timeout=STOP_TIMEOUT_S)
-        pending = list(self.tasks)
-        for task in pending:
-            _ = task.cancel()
-        if pending:
-            # Bounded: a hook that swallows the cancel must not hold the shutdown.
-            _ = await asyncio.wait(pending, timeout=STOP_TIMEOUT_S)
+        await self.tasks.stop()

@@ -1,26 +1,16 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Chip, confirmThen, Icon } from "~/ui";
+import { couldnt } from "../couldnt";
 import { fetchGrants, revokeGrant } from "../data";
 import { createSettled } from "~/lib/settled";
+import { whileShown } from "../whileShown";
 import { StatRow } from "./StatRow";
 import type { ApprovalGrant } from "../model";
 
-/** The conversation's active auto-approval grants — what the operator allowed to
- *  skip the per-call approval prompt for the rest of this thread, each named by its
- *  tool. Renders nothing when
- *  there are none, and carries no band of its own: it is one row of the conversation's
- *  stats panel, which owns the layout.
- *
- *  **It lives behind Stats, not on the row under the composer.** It was a count on that
- *  line with the chips one popover further away, and before that a run of chips inline —
- *  the widest thing the old status band carried. Either way it was a per-thread setting
- *  parked among the glance items, and the line it sat in is now kept for what changes
- *  turn to turn. In the panel the operator has already opened, the chips can sit in the
- *  open: that *is* the place you go when "am I still auto-approving anything?" matters.
- *
- *  Re-reads when the thread changes or the `revalidate` accessor ticks (e.g. a grant
- *  was just recorded). */
+/** The tools the operator allowed to skip the approval prompt for the rest of this thread,
+ *  as one row of its stats panel; nothing when there are none. Re-reads when the thread
+ *  changes or `revalidate` ticks. */
 export function ConversationGrants(props: {
   conversationId: () => string | null;
   revalidate?: () => unknown;
@@ -60,17 +50,16 @@ export function ConversationGrants(props: {
     const name = label(grant);
     void confirmThen({
       title: `Stop auto-approving ${name}?`,
+      during: whileShown(id),
       detail:
-        "The agent will pause and ask for approval the next time it calls this tool in this conversation.",
-      confirmLabel: "Revoke",
-      cancelLabel: "Cancel",
-      tone: "alert",
+        "You will be asked again the next time this thread calls this tool.",
+      confirmLabel: "Stop auto-approving",
       run: async () => {
         await revokeGrant(id, grant.toolName);
         setTick((n) => n + 1);
       },
-      success: `Stopped auto-approving ${name}.`,
-      failure: "Unable to revoke the grant.",
+      success: `Stopped auto-approving ${name}`,
+      failure: (err) => couldnt(`stop auto-approving ${name}`, err),
     });
   }
 
@@ -79,7 +68,7 @@ export function ConversationGrants(props: {
       <StatRow
         label="Auto-approved"
         value={items().length}
-        hint="Tools and commands you allowed to run without asking again in this conversation. Click one to stop auto-approving it."
+        hint="Tools and commands you allowed to run without asking again in this thread. Click one to stop auto-approving it."
       >
         <div class="flex flex-wrap gap-2">
           <For each={items()}>

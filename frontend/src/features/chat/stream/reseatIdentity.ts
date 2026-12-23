@@ -1,7 +1,6 @@
 import type { ChatMessage } from "../model";
-
-/** The infix `nextId` gives every message and block minted on the client. */
-const LIVE = "-live-";
+import { isLiveId } from "./patch";
+import { keepsAnswer } from "./stopped";
 
 /**
  * Carry a just-finished turn's identity across the reseat that follows it, so the store
@@ -14,19 +13,26 @@ const LIVE = "-live-";
  * Returns the `[index, backendId]` renames to apply to the live store before
  * reconciling, and gives each renamed message's blocks in `next` the id of the live
  * block they line up with (block ids are render keys only). Returns no renames unless
- * the two paths line up: same length, same roles, and every differing id a live one.
+ * the two paths line up: same length, same roles, and every differing id a live one. A
+ * turn that ended with nothing written has no row in `next`, so its live one is left out.
  */
 export function adoptLiveIdentity(
   live: readonly ChatMessage[],
   next: ChatMessage[],
 ): [number, string][] {
-  if (live.length !== next.length) return [];
+  const tail = live.at(-1);
+  const unrecorded =
+    live.length === next.length + 1 &&
+    tail?.role === "assistant" &&
+    isLiveId(tail.id) &&
+    !keepsAnswer(tail);
+  if (live.length !== next.length && !unrecorded) return [];
   const renames: [number, string][] = [];
-  for (let i = 0; i < live.length; i++) {
+  for (let i = 0; i < next.length; i++) {
     const current = live[i];
     const settled = next[i];
     if (current.id === settled.id) continue;
-    if (!current.id.includes(LIVE) || current.role !== settled.role) return [];
+    if (!isLiveId(current.id) || current.role !== settled.role) return [];
     renames.push([i, settled.id]);
   }
   for (const [i] of renames) keepBlockIds(live[i], next[i]);

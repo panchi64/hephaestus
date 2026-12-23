@@ -27,11 +27,11 @@ from agent.title import title_from_history
 from core.compaction_sections import SummarySection
 from core.config import get_settings
 from core.envelopes import ContentPart
-from core.exceptions import DegradedCapabilityError, NotFoundError
+from core.exceptions import DegradedCapabilityError, NotFoundError, gone
 from routes import deps
 from routes.chat import thread_models, turn_scope
 from routes.deps import OPERATOR_ID
-from runs import ContextWindow, ConversationBusyError, Run, RunMetrics
+from runs import CitationAdded, ContextWindow, ConversationBusyError, Run, RunMetrics
 from services.context_meter import read_context_meter
 from services.conversation_view import MessageView, SegmentKind
 from services.conversations import (
@@ -220,6 +220,8 @@ class MessageOut(BaseModel):
     # Assistant turns only: the order the model emitted reasoning, calls and answer, which
     # `tools`/`content` flatten into lanes. Empty elsewhere.
     segments: list[SegmentOut] = Field(default_factory=list)
+    # Assistant turns only: its sources, in the shape of the live event, already folded.
+    citations: list[CitationAdded] = Field(default_factory=list)
 
 
 class ActiveRun(BaseModel):
@@ -298,12 +300,21 @@ def _live_run(request: Request, conversation_id: str) -> Run | None:
     return deps.registry(request).active_run_for(conversation_id, OPERATOR_ID)
 
 
+def _live_runs(request: Request) -> dict[str, Run]:
+    """conversation id → the live run driving it, in one pass for a whole listing."""
+    return {
+        run.conversation_id: run
+        for run in deps.registry(request).list(OPERATOR_ID)
+        if run.conversation_id is not None and not run.is_terminal
+    }
+
+
 def _outcomes(request: Request) -> dict[str, str]:
     """conversation id → how its most recent finished run ended.
 
-    Built in one pass for a whole listing, since the rail re-reads it on a timer and the
-    registry holds every run, not one thread's. Terminal runs only: a live run is
-    `activity`'s business, and a thread with one in flight still reports the previous one.
+    Built in one pass for a whole listing, since the registry holds every run, not one
+    thread's. Terminal runs only: a live run is `activity`'s business, and a thread with one
+    in flight still reports the previous one.
     """
     latest: dict[str, Run] = {}
     for run in deps.registry(request).list(OPERATOR_ID):
@@ -326,18 +337,13 @@ class _AgentCounts:
     waiting: int = 0
 
 
-async def _agent_counts(request: Request) -> dict[str, _AgentCounts]:
+async def _agent_counts(request: Request, running: dict[str, Run]) -> dict[str, _AgentCounts]:
     """conversation id → its live agents, for the tree's root and for each one's own spawner.
-    One query for a whole listing, since the rail re-reads it on a timer."""
+    One query for a whole listing. ``running`` is :func:`_live_runs`."""
     records = deps.subagent_records(request)
     counts: dict[str, _AgentCounts] = {}
     if records is None:
         return counts
-    running = {
-        run.conversation_id: run
-        for run in deps.registry(request).list(OPERATOR_ID)
-        if run.conversation_id is not None and not run.is_terminal
-    }
     for row in await records.at_work(OPERATOR_ID, running):
         run = running.get(row.child_conversation_id)
         waits = run is not None and awaiting_kind(run) is not None
@@ -457,6 +463,7 @@ def message_out(view: MessageView, by_id: dict[str, SnapshotView]) -> MessageOut
         segments=[
             SegmentOut(kind=s.kind, text=s.text, tool_call_id=s.tool_call_id) for s in view.segments
         ],
+        citations=[CitationAdded.of(c) for c in view.citations],
     )
 
 
@@ -465,13 +472,14 @@ async def _detail(
 ) -> ConversationDetail:
     """A conversation's render-ready detail; shared by the read and navigation endpoints."""
     store = deps.store(request)
-    messages = await store.messages_view(conversation_id)
-    history = await store.history(conversation_id)
+    path = await store.read_path(conversation_id)
+    messages, history, timings = path.views(), path.messages(), path.timings()
     # Resolved through the registry, so a row from an older build or with an unknown value
     # opens at the least-permissive level.
     binding = await store.binding(conversation_id)
     meter = await read_context_meter(
         conversation_id,
+        path.replay(),
         owner_id=OPERATOR_ID,
         store=store,
         models=deps.models(request),
@@ -483,7 +491,6 @@ async def _detail(
     totals = conversation_totals(history)
     stats: RunMetrics | None = None
     if totals.steps:
-        timings = await store.timings(conversation_id)
         stats = RunMetrics(
             steps=totals.steps,
             tool_calls=totals.tool_calls,
@@ -521,7 +528,7 @@ async def _detail(
         run=run,
         workspaces=await deps.projects(request).workspace_names(OPERATOR_ID),
         last_outcome=_outcomes(request).get(conversation_id),
-        agents=(await _agent_counts(request)).get(conversation_id),
+        agents=(await _agent_counts(request, _live_runs(request))).get(conversation_id),
     ).model_dump()
     return ConversationDetail.model_validate(
         {
@@ -556,15 +563,15 @@ async def list_conversations(request: Request) -> list[ConversationSummary]:
         visible_projects=await deps.project_scope(request),
         include_private=deps.private_visible(request),
     )
-    # Both resolved once per listing: the rail refreshes on a timer, and a per-row decrypt
-    # would repeat the same few directories.
+    # Each resolved once per listing: a per-row decrypt would repeat the same few directories.
     workspaces = await deps.projects(request).workspace_names(OPERATOR_ID)
     outcomes = _outcomes(request)
-    agents = await _agent_counts(request)
+    running = _live_runs(request)
+    agents = await _agent_counts(request, running)
     return [
         _summary(
             v,
-            run=_live_run(request, v.id),
+            run=running.get(v.id),
             workspaces=workspaces,
             last_outcome=outcomes.get(v.id),
             agents=agents.get(v.id),
@@ -577,7 +584,7 @@ async def list_conversations(request: Request) -> list[ConversationSummary]:
 async def get_conversation(conversation_id: str, request: Request) -> ConversationDetail:
     summary = await deps.store(request).get_summary(conversation_id, OPERATOR_ID)
     if summary is None:
-        raise HTTPException(status_code=404, detail="conversation not found")
+        raise gone("thread")
     return await _detail(request, conversation_id, summary)
 
 
@@ -587,11 +594,11 @@ async def rename_conversation(
 ) -> ConversationSummary:
     store = deps.store(request)
     if await store.get_summary(conversation_id, OPERATOR_ID) is None:
-        raise HTTPException(status_code=404, detail="conversation not found")
+        raise gone("thread")
     await store.set_title(conversation_id, body.title)
     summary = await store.get_summary(conversation_id, OPERATOR_ID)
     if summary is None:  # pragma: no cover — just confirmed it exists
-        raise HTTPException(status_code=404, detail="conversation not found")
+        raise gone("thread")
     return _summary(
         summary,
         run=_live_run(request, conversation_id),
@@ -625,7 +632,7 @@ async def retitle_conversation(
     leave room for a ``<think>`` block from runtimes that ignore the lever."""
     store = deps.store(request)
     if await store.get_summary(conversation_id, OPERATOR_ID) is None:
-        raise HTTPException(status_code=404, detail="conversation not found")
+        raise gone("thread")
     pick = body or RetitleRequest()
     try:
         title = await deps.models(request).resolve_background(
@@ -634,7 +641,7 @@ async def retitle_conversation(
             override_model=pick.model,
         )
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="model endpoint not found") from None
+        raise gone("model endpoint") from None
     except DegradedCapabilityError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     name = await title_from_history(
@@ -646,11 +653,11 @@ async def retitle_conversation(
         max_tokens=get_settings().retitle_max_tokens,
     )
     if name is None:
-        raise HTTPException(status_code=503, detail="could not generate a title")
+        raise HTTPException(status_code=503, detail="The model didn't return a title. Try again.")
     await store.set_title(conversation_id, name)
     summary = await store.get_summary(conversation_id, OPERATOR_ID)
     if summary is None:  # pragma: no cover — just confirmed it exists
-        raise HTTPException(status_code=404, detail="conversation not found")
+        raise gone("thread")
     return _summary(
         summary,
         run=_live_run(request, conversation_id),
@@ -661,7 +668,7 @@ async def retitle_conversation(
 async def _require_owned(request: Request, conversation_id: str) -> ConversationSummaryView:
     summary = await deps.store(request).get_summary(conversation_id, OPERATOR_ID)
     if summary is None:
-        raise HTTPException(status_code=404, detail="conversation not found")
+        raise gone("thread")
     return summary
 
 
@@ -705,7 +712,7 @@ async def delete_message(
         orphans = await teardown.message_image_orphans(OPERATOR_ID, conversation_id, message_id)
         attached = await store.subtree_attachment_ids(conversation_id, message_id)
         if not await store.delete_message(conversation_id, message_id):
-            raise HTTPException(status_code=404, detail="message not found")
+            raise gone("message")
     finally:
         deps.release_conversation(request, conversation_id)
     await teardown.purge_uploads(OPERATOR_ID, orphans)
@@ -726,7 +733,7 @@ async def switch_version(
     deps.claim_conversation(request, conversation_id)
     try:
         if not await store.switch_version(conversation_id, message_id, body.index):
-            raise HTTPException(status_code=404, detail="version not found")
+            raise gone("version")
     finally:
         deps.release_conversation(request, conversation_id)
     return await _detail(request, conversation_id, summary)
@@ -740,7 +747,7 @@ async def pin_message(
     store = deps.store(request)
     _ = await _require_owned(request, conversation_id)
     if not await store.set_pin(conversation_id, message_id, body.pinned):
-        raise HTTPException(status_code=404, detail="message not found")
+        raise gone("message")
 
 
 @router.post("/{conversation_id}/messages/{message_id}/rewind", response_model=ConversationDetail)
@@ -753,7 +760,7 @@ async def rewind(conversation_id: str, message_id: str, request: Request) -> Con
     deps.claim_conversation(request, conversation_id)
     try:
         if not await store.rewind(conversation_id, message_id):
-            raise HTTPException(status_code=404, detail="message not found")
+            raise gone("message")
     finally:
         deps.release_conversation(request, conversation_id)
     return await _detail(request, conversation_id, summary)
@@ -775,11 +782,11 @@ async def fork(conversation_id: str, message_id: str, request: Request) -> Conve
     finally:
         deps.release_conversation(request, conversation_id)
     if forked_id is None:
-        raise HTTPException(status_code=404, detail="message not found")
+        raise gone("message")
     await _branch_the_fork(request, conversation_id, forked_id)
     summary = await store.get_summary(forked_id, OPERATOR_ID)
     if summary is None:  # pragma: no cover — just created above
-        raise HTTPException(status_code=404, detail="conversation not found")
+        raise gone("thread")
     return await _detail(request, forked_id, summary)
 
 
@@ -942,7 +949,7 @@ async def set_private(
     )
 
 
-_NOTHING_TO_FOLD = "Nothing to fold — there are no new turns since the last compaction."
+_NOTHING_TO_FOLD = "Nothing to compact. There are no new turns since the last compaction."
 
 
 async def _run_manual_fold(run: Run, request: Request, pick: CompactRequest) -> None:
@@ -1011,7 +1018,7 @@ async def compact_conversation_now(
     Why a fold declined is on the run's terminal ``detail``; ``404`` means only no such thread."""
     store = deps.store(request)
     if await store.get_summary(conversation_id, OPERATOR_ID) is None:
-        raise HTTPException(status_code=404, detail="conversation not found")
+        raise gone("thread")
     pick = body or CompactRequest()
     await deps.after_restore(request)
 
@@ -1029,7 +1036,7 @@ async def compact_conversation_now(
     except ConversationBusyError as exc:  # pragma: no cover — the claim above catches it
         raise HTTPException(
             status_code=409,
-            detail="A response is already in progress in this conversation.",
+            detail=deps.CONVERSATION_BUSY_DETAIL,
         ) from exc
     finally:
         deps.release_conversation(request, conversation_id)

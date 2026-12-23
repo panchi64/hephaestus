@@ -1,7 +1,7 @@
 import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Icon, StatusFlag, Text, cx, type IconName } from "~/ui";
-import { parseInstant } from "~/lib/format";
+import { clockTime, parseInstant } from "~/lib/format";
 import { detectContentKind, type ViewItem } from "../viewport/viewItems";
 
 /** Fallback for callers that have only an icon, not a `ViewItem`. */
@@ -29,14 +29,11 @@ export function viewItemVersionLabel(item: ViewItem): string | undefined {
   return m ? `V${m[1]}` : undefined;
 }
 
-/** Operator-local `HH:MM`; absent for a standalone live head. */
+/** When the item was taken; absent for a standalone live head. */
 export function viewItemTimeLabel(item: ViewItem): string | undefined {
   const iso = item.snapshot?.createdAt;
-  if (!iso) return undefined;
-  const d = new Date(parseInstant(iso));
-  if (Number.isNaN(d.getTime())) return undefined;
-  const p = (n: number) => n.toString().padStart(2, "0");
-  return `${p(d.getHours())}:${p(d.getMinutes())}`;
+  if (!iso || Number.isNaN(parseInstant(iso))) return undefined;
+  return clockTime(iso);
 }
 
 /** A transcript marker that opens a View item in the viewport. */
@@ -47,7 +44,7 @@ export function ViewChip(props: {
   onOpen: () => void;
   /** Defaults to a word derived from `icon`. */
   kindWord?: string;
-  /** A version label or an HH:MM time. */
+  /** A version label or a time of day. */
   meta?: string;
   /** An unseen item. Shown by brightness and a tag, never a color. */
   isNew?: boolean;

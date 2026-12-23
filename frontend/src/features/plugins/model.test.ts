@@ -1,7 +1,8 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, test } from "bun:test";
 import {
   accessSummary,
   canPublish,
+  contributionCounts,
   contributionParts,
   currentManifest,
   hasChanges,
@@ -83,6 +84,16 @@ describe("currentManifest, toolCount, canPublish", () => {
       false,
     );
   });
+});
+
+test.each([
+  ["channels", "1 channel", "2 channels"],
+  ["alert_channels", "1 alert channel", "2 alert channels"],
+  ["background", "1 background job", "2 background jobs"],
+])("one or more of %s", (kind, one, two) => {
+  expect(contributionCounts({ [kind]: ["a"] })).toEqual([one]);
+  expect(contributionCounts({ [kind]: ["a", "b"] })).toEqual([two]);
+  expect(contributionCounts({ [kind]: [] })).toEqual([]);
 });
 
 describe("contributionParts", () => {

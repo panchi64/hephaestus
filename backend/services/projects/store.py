@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -29,6 +30,7 @@ from sqlalchemy import ColumnElement, Engine, Table, delete, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, SQLModel, col, select
 
+from core.callbacks import Callbacks
 from core.db import in_session
 from core.exceptions import InvalidInputError, NotFoundError
 from core.vault import Vault
@@ -160,8 +162,17 @@ class ProjectStore:
         # never outlive the key.
         self._roots: dict[str, dict[str, Path]] = {}
         vault.register_on_lock(self._roots.clear)
-        # owner -> {project id: slug}, cleared by the same writes.
+        # owner -> {project id: slug}, cleared by the same writes and on lock.
         self._slugs: dict[str, dict[str, str]] = {}
+        vault.register_on_lock(self._slugs.clear)
+        # owner -> the count of `_forget` calls, so a read one overtook is not memoised.
+        self._generations: dict[str, int] = {}
+        self._scope_listeners: Callbacks[()] = Callbacks("the project scope changed")
+
+    def on_scope_change(self, listener: Callable[[], None]) -> None:
+        """Call ``listener`` when which project is active changed, or a deleted one left what
+        was filed in it unfiled."""
+        self._scope_listeners.add(listener)
 
     @property
     def engine(self) -> Engine:
@@ -249,15 +260,15 @@ class ProjectStore:
         root = Path(root_path).expanduser()
         if not root.is_absolute():
             # A relative path would resolve against the server's cwd.
-            raise InvalidInputError("project path must be absolute")
+            raise InvalidInputError("Enter the project's full path.")
         if not root.is_dir():
-            raise InvalidInputError(f"no such directory: {root}")
+            raise InvalidInputError(f"There's no folder at {root}.")
         resolved = root.resolve()
         data = self._data_dir
         if data is not None and (_nests(resolved, data) or _nests(data, resolved)):
             # Its files would reach the agent's computer, the vault and Private area with them.
             raise InvalidInputError(
-                f"{resolved} holds Hephaestus's own data, so it can't be a project"
+                f"{resolved} holds Hephaestus's own data, so it can't be a project."
             )
         return resolved
 
@@ -303,9 +314,9 @@ class ProjectStore:
         Insertion order is load-bearing: opening a path the model named searches these
         directories in order, and the most recently used is the likeliest.
 
-        **Memoised, because the conversation rail polls it** every couple of seconds. The
-        memo is dropped by every write through this store (:meth:`_forget`) and by a vault
-        lock; only writes that bypass the store (the backup importer) can leave it stale.
+        **Memoised, because every read of the thread list asks for it.** The memo
+        is dropped by every write through this store (:meth:`_forget`) and by a vault lock;
+        only writes that bypass the store (the backup importer) can leave it stale.
         """
         cached = self._roots.get(owner_id)
         if cached is not None:
@@ -315,9 +326,11 @@ class ProjectStore:
             query = select(Project).where(Project.owner_id == owner_id)
             return list(session.exec(query.order_by(col(Project.last_opened_at).desc())).all())
 
+        generation = self._generations.get(owner_id, 0)
         rows = await in_session(self._db, work)
         roots = {row.id: Path(self._vault.decrypt_str(row.root_path_enc)) for row in rows}
-        self._roots[owner_id] = roots
+        if self._generations.get(owner_id, 0) == generation:
+            self._roots[owner_id] = roots
         return dict(roots)
 
     async def slugs(self, owner_id: str) -> dict[str, str]:
@@ -335,13 +348,16 @@ class ProjectStore:
             )
             return list(session.exec(query).all())
 
+        generation = self._generations.get(owner_id, 0)
         slugs = dict(await in_session(self._db, work))
-        self._slugs[owner_id] = slugs
+        if self._generations.get(owner_id, 0) == generation:
+            self._slugs[owner_id] = slugs
         return dict(slugs)
 
     def _forget(self, owner_id: str) -> None:
         """Drop this owner's memoised roots and slugs; called by every write that can change
         them, including :meth:`activate`, whose ``last_opened_at`` touch reorders the roots."""
+        self._generations[owner_id] = self._generations.get(owner_id, 0) + 1
         _ = self._roots.pop(owner_id, None)
         _ = self._slugs.pop(owner_id, None)
 
@@ -410,6 +426,8 @@ class ProjectStore:
         # Deleting the active project leaves nothing active rather than a dangling id.
         if await self.active_id(owner_id) == project_id:
             await self.activate(owner_id, None)
+        else:
+            self._scope_listeners.fire()
 
     async def active_id(self, owner_id: str) -> str | None:
         value = await self._settings.get(owner_id, ACTIVE_PROJECT_KEY)
@@ -429,6 +447,7 @@ class ProjectStore:
             await in_session(self._db, touch)
             self._forget(owner_id)  # `last_opened_at` moved: the map's order changed
         await self._settings.set(owner_id, ACTIVE_PROJECT_KEY, project_id or "")
+        self._scope_listeners.fire()
 
     async def root_path(self, owner_id: str, project_id: str) -> Path:
         """The decrypted host root, so nothing else needs to know the column is sealed."""

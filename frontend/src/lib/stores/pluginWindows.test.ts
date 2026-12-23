@@ -4,6 +4,7 @@ import {
   moveWindow,
   openWindow,
   resizeWindow,
+  storable,
   type WindowSpec,
 } from "./pluginWindows";
 
@@ -55,6 +56,16 @@ describe("plugin windows", () => {
     const fixed = openWindow([], spec("main", { resizable: false }), VIEW);
     const [same] = resizeWindow(fixed, fixed[0].key, 100, 100, VIEW);
     expect([same.width, same.height]).toEqual([360, 420]);
+  });
+
+  test("a title that must not be stored is stored as the plugin's name", () => {
+    const list = openWindow(
+      openWindow([], spec("a"), VIEW),
+      spec("b", { title: "Secret game", untold: true }),
+      VIEW,
+    );
+    expect(list[1].title).toBe("Secret game");
+    expect(storable(list).map((w) => w.title)).toEqual(["Snake", "snake"]);
   });
 
   test("closing removes only that window", () => {

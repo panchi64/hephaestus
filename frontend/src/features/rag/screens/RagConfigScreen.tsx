@@ -1,31 +1,26 @@
-import { createSignal, For, Show } from "solid-js";
+import { createSignal, For, Show, type Accessor } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   Button,
+  confirmThen,
   EmptyState,
-  ErrorState,
+  errorText,
   InstrumentBand,
   Input,
-  ListRow,
-  Icon,
-  LoadingText,
-  Menu,
   PageHeader,
   Panel,
+  Resource,
   Row,
   Stack,
   ASSET_IDS,
   StatusFlag,
   Text,
-  Tooltip,
-  confirmThen,
   toast,
-  type MenuItem,
-  type Status,
+  useUnsavedGuard,
 } from "~/ui";
-import { isApiError } from "~/lib/api";
-import { relativeTime, timestamp } from "~/lib/format";
+import { dateTime, plural } from "~/lib/format";
 import { createInFlight } from "~/lib/inFlight";
+import { createDraft } from "~/lib/createDraft";
 import { createSettled } from "~/lib/settled";
 import { usePoll } from "~/lib/usePoll";
 import {
@@ -37,205 +32,123 @@ import {
   reindexSource,
   rebuildAllFolders,
 } from "../data";
-import { documentCount, type RagIndexStatus, type RagSource } from "../model";
-
-const indexStatusFlag: Record<RagIndexStatus, Status> = {
-  indexed: "nominal",
-  indexing: "info",
-  stale: "warn",
-  error: "alert",
-};
-
-/** Surface a failed backend action without leaking raw errors. */
-function reportError(fallback: string, err: unknown): void {
-  toast.error(isApiError(err) ? err.detail : fallback);
-}
+import { SourceRow } from "../components/SourceRow";
+import {
+  documentCount,
+  INDEX_STATUS,
+  rebuildingText,
+  reindexedText,
+  type RagSource,
+} from "../model";
 
 export function RagConfigScreen(): JSX.Element {
-  const sources = createSettled(useRagSources());
+  const read = useRagSources();
+  const sources = createSettled(read);
   const stats = createSettled(useIndexStats());
-  const [newPath, setNewPath] = createSignal("");
+  const newPath = createDraft(() => "");
   const [rebuilding, setRebuilding] = createSignal(false);
+  useUnsavedGuard(newPath.dirty);
 
-  // Reindex is the slowest action on this screen and the one that looks the most like
-  // nothing happened. The endpoint is documented as 202 but the route awaits the whole
-  // re-crawl and re-embed, so the call sits open for seconds to minutes — per source,
-  // since the operator can and does start one folder and then another.
+  // The reindex call stays open for the whole re-crawl and re-embed, per source.
   const reindexing = createInFlight();
-  // Keyed by the path, so the second Enter on an unchanged field is refused while the
-  // first POST is still open; one field, so the control reads `any()`.
+  // Keyed by path, so a second Enter is refused while the first add is open.
   const addingSource = createInFlight();
 
-  const all = (): RagSource[] => sources.value() ?? [];
-  const surfaces = () => all().filter((s) => s.kind === "surface");
+  // A failed read counts nothing, so no number outlives the list it came from.
+  const listed = () => (sources.failed() ? undefined : sources.value());
+  const totals = () => (stats.failed() ? undefined : stats.value());
+  const all = (): RagSource[] => listed() ?? [];
   const folders = () => all().filter((s) => s.kind === "folder");
   const errorSources = () => all().filter((s) => s.status === "error");
   const degradedSources = () =>
     all().filter((s) => s.status === "stale" || s.status === "error");
   const anyIndexing = () => all().some((s) => s.status === "indexing");
 
-  // Indexing runs server-side off the request path; poll the source list while any
-  // source is mid-index so its status flips here when the backend finishes. The timer
-  // lives in this consuming layer, not the data seam.
-  usePoll(refreshCorpus, 1500, { while: anyIndexing });
+  usePoll(refreshCorpus, 1500, { while: anyIndexing, visibleOnly: true });
 
   async function startRebuild() {
     if (rebuilding()) return;
     setRebuilding(true);
     try {
-      await rebuildAllFolders(all());
-      toast.success("Rebuild started");
-    } catch (err) {
-      reportError("Rebuild failed", err);
+      const { rebuilding: started, errors } = await rebuildAllFolders(all());
+      if (started > 0) toast.success(rebuildingText(started));
+      if (errors.length > 0) {
+        toast.error(
+          `Couldn't rebuild ${plural(errors.length, "folder")}: ${errorText(errors[0])}`,
+        );
+      }
     } finally {
       setRebuilding(false);
     }
   }
 
   async function handleAddSource() {
-    const path = newPath().trim();
+    const sent = newPath.value();
+    const path = sent.trim();
     if (!path) return;
     await addingSource.run(path, async () => {
       try {
         await addRagSource(path);
-        setNewPath("");
-        toast.success("Source added — indexing started", { duration: 5000 });
+        newPath.keep("", sent);
+        toast.success("Folder added. Indexing has started.", {
+          duration: 5000,
+        });
       } catch (err) {
-        reportError("Could not add source", err);
+        toast.error(`Couldn't add the folder: ${errorText(err)}`);
       }
     });
   }
 
-  const handleRemove = (id: string, label: string, docCount: number) =>
+  // Confirmed rather than undoable: adding the path again would lose its project.
+  const handleRemove = (source: RagSource) =>
     confirmThen({
-      title: `Remove source?`,
-      detail: `"${label}" (${docCount} docs) will be removed from the knowledge base. Indexed data will be lost and retrieval for dependent chats may degrade.`,
+      title: "Remove folder?",
+      detail: `Talos stops searching "${source.label}" (${plural(source.docCount, "item")}). The files on disk aren't touched.`,
       confirmLabel: "Remove",
       tone: "alert",
-      run: async () => {
-        await removeRagSource(id);
-        toast.success("Source removed", {
-          action: {
-            label: "Undo",
-            onClick: () => {
-              void addRagSource(label)
-                .then(() => toast.info("Source restored — reindexing"))
-                .catch((err) => reportError("Could not restore source", err));
-            },
-          },
-        });
-      },
-      failure: (err) =>
-        isApiError(err) ? err.detail : "Could not remove source",
+      run: () => removeRagSource(source.id),
+      success: "Folder removed",
+      failure: (err) => `Couldn't remove the folder: ${errorText(err)}`,
     });
 
-  async function handleReindex(id: string, label: string) {
+  async function handleReindex(source: RagSource) {
+    const { id, label } = source;
     await reindexing.run(id, async () => {
-      // Announced before the call, not after it. The request only answers once the
-      // re-crawl is finished, so the old order told the operator work was starting at
-      // the exact moment it had stopped — and said nothing at all for the minutes in
-      // between. Two toasts, one per edge, and the row throbs for the span between them.
       toast.info(`Reindexing ${label}…`);
       try {
-        await reindexSource(id);
-        toast.success(`${label} reindexed`);
+        const done = reindexedText(source, await reindexSource(id));
+        if (done) toast.success(done);
       } catch (err) {
-        reportError("Could not reindex", err);
+        toast.error(`Couldn't reindex ${label}: ${errorText(err)}`);
       }
     });
   }
 
-  /** One indexed-source row, shared by both the surfaces and folders panels.
-   *  Surfaces link to the page that manages them (the whole row is a navigable
-   *  link) and expose their single REINDEX action as a direct icon button;
-   *  folders are static rows whose three actions live behind an overflow menu. */
-  function sourceRow(source: RagSource): JSX.Element {
-    const href =
-      source.kind === "surface" ? (source.href ?? undefined) : undefined;
-    const folderMenuItems = (): MenuItem[] => [
-      {
-        label: "Reindex",
-        icon: "refresh",
-        pending: reindexing.has(source.id),
-        hint: "Already reindexing — this can take a few minutes.",
-        onSelect: () => void handleReindex(source.id, source.label),
-      },
-      {
-        label: "View docs",
-        icon: "library",
-        onSelect: () => toast.info("Document browser coming in Phase 2"),
-      },
-      {
-        label: "Remove",
-        icon: "trash",
-        danger: true,
-        onSelect: () =>
-          void handleRemove(source.id, source.label, source.docCount),
-      },
-    ];
-
-    return (
-      <ListRow
-        label={source.label}
-        leading={source.icon}
-        href={href}
-        right={
-          <span class="flex items-center gap-3 shrink-0">
-            <Text variant="micro" tone="dim">
-              {source.docCount} DOCS
-            </Text>
-            <Text variant="micro" tone="dim">
-              {source.lastIndexedAt ? relativeTime(source.lastIndexedAt) : "—"}
-            </Text>
-            <StatusFlag status={indexStatusFlag[source.status]}>
-              {source.status === "indexing"
-                ? "Indexing…"
-                : source.status.toUpperCase()}
-            </StatusFlag>
-            <Show
-              when={source.kind === "folder"}
-              fallback={
-                <Tooltip label="Reindex this surface" side="top">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    leading="refresh"
-                    aria-label="Reindex this surface"
-                    pending={reindexing.has(source.id)}
-                    onClick={() => void handleReindex(source.id, source.label)}
-                  />
-                </Tooltip>
-              }
-            >
-              <Menu
-                trigger={
-                  <span class="px-1 text-dim hover:text-bright">
-                    <Icon name="more" size={14} />
-                  </span>
-                }
-                items={folderMenuItems()}
-              />
-            </Show>
-          </span>
-        }
-      />
-    );
-  }
+  const sourceRow = (source: Accessor<RagSource>): JSX.Element => (
+    <SourceRow
+      source={source()}
+      reindexing={reindexing.has(source().id)}
+      onReindex={(s) => void handleReindex(s)}
+      onRemove={(s) => void handleRemove(s)}
+    />
+  );
 
   return (
     <Stack gap={6}>
       <PageHeader
         title="Knowledge base"
-        subtitle="The unified retrieval corpus — every source Talos can search."
+        subtitle="Every source Talos can search."
         assetId={ASSET_IDS.knowledgeBase}
         actions={
           <Row gap={2}>
             <Show when={errorSources().length > 0}>
-              <StatusFlag status="alert">{`${errorSources().length} ERROR`}</StatusFlag>
+              <StatusFlag status="alert">{`${errorSources().length} failed`}</StatusFlag>
             </Show>
             <Button
               variant="primary"
               leading="refresh"
+              disabled={folders().length === 0}
+              disabledReason={listed() ? "Add a folder first" : undefined}
               onClick={() => void startRebuild()}
               pending={rebuilding()}
             >
@@ -248,80 +161,83 @@ export function RagConfigScreen(): JSX.Element {
       <InstrumentBand
         items={[
           {
-            label: "Documents",
-            value: sources.value() ? String(documentCount(all())) : "—",
+            label: "Items",
+            value: listed() ? String(documentCount(all())) : "—",
           },
           {
-            label: "Chunks",
-            value: String(stats.value()?.totalDocs ?? "—"),
+            label: "Sources",
+            value: String(totals()?.totalCollections ?? "—"),
           },
           {
-            label: "Collections",
-            value: String(stats.value()?.totalCollections ?? "—"),
+            label: "File chunks",
+            value: String(totals()?.totalDocs ?? "—"),
           },
           {
-            label: "Embedding model",
-            value: stats.value()?.embeddingModel ?? "—",
+            label: "Search & memory model",
+            value: totals() ? (totals()!.embeddingModel ?? "Not set") : "—",
           },
-          { label: "Dims", value: String(stats.value()?.dims ?? "—") },
-          { label: "Store size", value: stats.value()?.storeSize ?? "—" },
+          { label: "Dimensions", value: String(totals()?.dims ?? "—") },
         ]}
       />
 
-      <Show
-        when={sources.value()}
-        fallback={
-          <Show when={sources.failed()} fallback={<LoadingText />}>
-            <ErrorState
-              message="Could not read the corpus surfaces."
-              onRetry={refreshCorpus}
-            />
-          </Show>
-        }
+      <Resource
+        data={read}
+        onRetry={refreshCorpus}
+        errorMessage="Couldn't load the knowledge base."
       >
-        <Panel label="Corpus surfaces" flush>
-          <Show
-            when={surfaces().length > 0}
-            fallback={
-              <EmptyState
-                icon="library"
-                message="No surfaces"
-                hint="Uploads, memory and conversations index here automatically."
-              />
-            }
-          >
-            <For each={surfaces()}>{(source) => sourceRow(source)}</For>
-          </Show>
-        </Panel>
+        {(rows) => {
+          const surfaces = () => rows().filter((s) => s.kind === "surface");
+          return (
+            <Stack gap={6}>
+              <Panel label="Built-in sources" flush>
+                <Show
+                  when={surfaces().length > 0}
+                  fallback={
+                    <EmptyState
+                      icon="library"
+                      message="No built-in sources"
+                      hint="Uploads, memory and threads are indexed automatically."
+                    />
+                  }
+                >
+                  <For each={surfaces()} keyed={(s) => s.id}>
+                    {sourceRow}
+                  </For>
+                </Show>
+              </Panel>
 
-        <Panel label="Indexed folders" flush>
-          <Show
-            when={folders().length > 0}
-            fallback={
-              <EmptyState
-                icon="archive"
-                message="No folders"
-                hint="Add a host folder path below to start indexing."
-              />
-            }
-          >
-            <For each={folders()}>{(source) => sourceRow(source)}</For>
-          </Show>
-        </Panel>
-      </Show>
+              <Panel label="Folders" flush>
+                <Show
+                  when={folders().length > 0}
+                  fallback={
+                    <EmptyState
+                      icon="archive"
+                      message="No folders"
+                      hint="Enter a folder path below and choose Add."
+                    />
+                  }
+                >
+                  <For each={folders()} keyed={(s) => s.id}>
+                    {sourceRow}
+                  </For>
+                </Show>
+              </Panel>
+            </Stack>
+          );
+        }}
+      </Resource>
 
-      {/* Add folder source */}
       <Panel label="Add folder">
         <Stack gap={3}>
           <Row gap={3} align="end">
-            <div class="flex-1">
+            <div class="min-w-0 flex-1">
               <Input
                 label="Folder path"
-                placeholder="/home/user/documents"
-                value={newPath()}
-                onInput={(e) => setNewPath(e.currentTarget.value)}
+                placeholder="/Users/you/Documents"
+                value={newPath.value()}
+                onInput={(e) => newPath.set(e.currentTarget.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && newPath().trim())
+                  if (e.key === "Enter" && newPath.dirty())
                     void handleAddSource();
                 }}
                 type="text"
@@ -330,7 +246,7 @@ export function RagConfigScreen(): JSX.Element {
             <Button
               variant="primary"
               leading="plus"
-              disabled={!newPath().trim()}
+              disabled={!newPath.dirty()}
               pending={addingSource.any()}
               onClick={() => void handleAddSource()}
             >
@@ -338,64 +254,51 @@ export function RagConfigScreen(): JSX.Element {
             </Button>
           </Row>
           <Text variant="caption" tone="dim">
-            Paths must be accessible to the Hephaestus server process. The
-            folder will be crawled and all supported file types indexed.
+            The Hephaestus server must be able to read the path. Text files in
+            it are indexed.
           </Text>
         </Stack>
       </Panel>
 
-      {/* Index health */}
       <Show when={degradedSources().length > 0}>
-        <Panel label="Index health" state="alert">
+        <Panel label="Needs attention" state="alert">
           <Stack gap={2}>
             <Text variant="body" tone="warn">
-              One or more sources are stale or unreachable. Retrieval quality
-              may be degraded for affected collections.
+              Talos may miss results from these sources.
             </Text>
             <For each={degradedSources()}>
               {(source) => (
-                <Row gap={2} align="center">
-                  <StatusFlag status={indexStatusFlag[source.status]}>
-                    {source.status.toUpperCase()}
+                <Row gap={2} align="center" class="flex-wrap">
+                  <StatusFlag status={INDEX_STATUS[source.status].flag}>
+                    {INDEX_STATUS[source.status].label}
                   </StatusFlag>
-                  <Text variant="body" class="font-mono">
+                  <Text variant="body" class="min-w-0 break-all font-mono">
                     {source.label}
                   </Text>
                   <Text variant="micro" tone="dim">
-                    last:{" "}
                     {source.lastIndexedAt
-                      ? timestamp(source.lastIndexedAt)
-                      : "—"}
+                      ? `Last indexed ${dateTime(source.lastIndexedAt)}`
+                      : "Never indexed"}
                   </Text>
                   <Show when={source.errorHint}>
                     <Text variant="micro" tone="alert">
-                      {source.errorHint}
+                      {source.errorHint!}
                     </Text>
                   </Show>
                   <Show when={source.status === "error"}>
-                    <Tooltip label="Re-run indexing for this source" side="top">
-                      <Button
-                        variant="ghost"
-                        leading="refresh"
-                        pending={reindexing.has(source.id)}
-                        onClick={() =>
-                          void handleReindex(source.id, source.label)
-                        }
-                      >
-                        Retry
-                      </Button>
-                    </Tooltip>
+                    <Button
+                      variant="ghost"
+                      leading="refresh"
+                      pending={reindexing.has(source.id)}
+                      onClick={() => void handleReindex(source)}
+                    >
+                      Retry
+                    </Button>
                     <Show when={source.kind === "folder"}>
                       <Button
                         variant="danger"
                         leading="trash"
-                        onClick={() =>
-                          void handleRemove(
-                            source.id,
-                            source.label,
-                            source.docCount,
-                          )
-                        }
+                        onClick={() => void handleRemove(source)}
                       >
                         Remove
                       </Button>

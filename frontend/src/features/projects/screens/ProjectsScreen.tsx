@@ -4,6 +4,7 @@ import {
   Button,
   confirmThen,
   EmptyState,
+  errorText,
   Input,
   ListRow,
   PathInput,
@@ -12,8 +13,10 @@ import {
   Stack,
   Text,
   toast,
+  useUnsavedGuard,
 } from "~/ui";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
+import { createDraft } from "~/lib/createDraft";
 import { usePathPicker } from "~/lib/hostPicker";
 import {
   activeProjectId,
@@ -23,36 +26,29 @@ import {
   useProjects,
 } from "~/lib/stores/projects";
 import { RepoStatus } from "../components/RepoStatus";
+import { DELETE_PROJECT_DETAIL } from "../model";
 
-/** The projects library: add a directory, switch between them, retire one.
- *
- *  Everything here relays — the backend owns the selection, probes the git state,
- *  and validates the path. What the screen adds is the one thing worth saying out
- *  loud beside each row: whether the directory is a repo, and how much uncommitted
- *  work the agent will not be able to see (see `RepoStatus`). */
+/** The projects library: add a folder, switch between projects, delete one. */
 export function ProjectsScreen(): JSX.Element {
   const projects = useProjects();
   const picker = usePathPicker();
 
-  const [name, setName] = createSignal("");
-  const [path, setPath] = createSignal("");
+  const name = createDraft(() => "");
+  const path = createDraft(() => "");
   const [adding, setAdding] = createSignal(false);
+  useUnsavedGuard(() => name.dirty() || path.dirty());
 
   const add = async (): Promise<void> => {
-    if (!path().trim()) {
-      toast.error("Pick a directory first");
-      return;
-    }
+    const sent = { name: name.value(), path: path.value() };
+    if (!sent.path.trim()) return;
     setAdding(true);
     try {
-      const created = await createProject(name().trim(), path().trim());
-      setName("");
-      setPath("");
+      const created = await createProject(sent.name.trim(), sent.path.trim());
+      name.keep("", sent.name);
+      path.keep("", sent.path);
       toast.success(`Added ${created.name}`);
     } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : "Could not add the project",
-      );
+      toast.error(`Couldn't add the project: ${errorText(err)}`);
     } finally {
       setAdding(false);
     }
@@ -60,21 +56,18 @@ export function ProjectsScreen(): JSX.Element {
 
   const remove = (id: string, label: string) =>
     confirmThen({
-      title: `Remove ${label}?`,
-      detail:
-        "This only removes the project. The directory and its files are left exactly as they are, and anything filed under it — conversations, tasks, indexed folders — becomes unfiled rather than being deleted.",
+      title: `Delete ${label}?`,
+      detail: DELETE_PROJECT_DETAIL,
+      confirmLabel: "Delete",
       tone: "alert",
       run: () => deleteProject(id),
-      success: `Removed ${label}`,
-      failure: (err) =>
-        err instanceof Error ? err.message : "Could not remove the project",
+      success: `Deleted ${label}`,
+      failure: (err) => `Couldn't delete ${label}: ${errorText(err)}`,
     });
 
   const activate = (id: string): void => {
     void setActiveProject(id).catch((err: unknown) => {
-      toast.error(
-        err instanceof Error ? err.message : "Could not switch project",
-      );
+      toast.error(`Couldn't switch project: ${errorText(err)}`);
     });
   };
 
@@ -87,9 +80,9 @@ export function ProjectsScreen(): JSX.Element {
           Add a project
         </Text>
         <PathInput
-          label="Directory"
-          value={path()}
-          onChange={setPath}
+          label="Folder"
+          value={path.value()}
+          onChange={path.set}
           onBrowse={
             picker()
               ? () =>
@@ -103,15 +96,16 @@ export function ProjectsScreen(): JSX.Element {
         />
         <Input
           label="Name"
-          value={name()}
-          onChange={setName}
+          value={name.value()}
+          onInput={(e) => name.set(e.currentTarget.value)}
           placeholder="Defaults to the folder name"
         />
         <Row gap={2}>
           <Button
             variant="primary"
             onClick={() => void add()}
-            disabled={adding()}
+            disabled={adding() || !path.dirty()}
+            disabledReason={path.dirty() ? undefined : "Enter a folder first"}
           >
             {adding() ? "Adding…" : "Add project"}
           </Button>
@@ -124,7 +118,7 @@ export function ProjectsScreen(): JSX.Element {
         empty={
           <EmptyState
             message="No projects"
-            hint="Add a directory above to scope your work by project."
+            hint="Add a project above to scope your work by folder."
           />
         }
       >
@@ -152,7 +146,7 @@ export function ProjectsScreen(): JSX.Element {
                         variant="danger"
                         onClick={() => void remove(project.id, project.name)}
                       >
-                        Remove
+                        Delete
                       </Button>
                     </Row>
                   }

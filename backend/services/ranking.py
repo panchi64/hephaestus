@@ -15,8 +15,12 @@ signal alone.
 
 from __future__ import annotations
 
+import heapq
 import re
 from collections import Counter
+from collections.abc import Container, Iterable
+from itertools import count
+from operator import itemgetter
 from typing import cast
 
 import numpy as np
@@ -43,12 +47,16 @@ def cosine(a: np.ndarray, b: np.ndarray) -> float:
     return float(cast("np.floating", np.dot(a, b)) / denom) if denom else 0.0
 
 
-def rrf(dense: dict[str, float], sparse: dict[str, float]) -> dict[str, float]:
-    """Reciprocal Rank Fusion of two score maps into one fused score per id."""
+def top(scores: dict[str, float], limit: int) -> list[tuple[str, float]]:
+    """The ``limit`` highest-scoring ids, best first; ties keep the map's order."""
+    return heapq.nlargest(limit, scores.items(), key=itemgetter(1))
+
+
+def rrf_ranked(ranked_lists: Iterable[Iterable[tuple[str, int]]]) -> dict[str, float]:
+    """Reciprocal Rank Fusion of lists of ``(id, position)`` pairs, positions from 1."""
     fused: dict[str, float] = {}
-    for scores in (dense, sparse):
-        ranked = sorted(scores.items(), key=lambda kv: kv[1], reverse=True)
-        for rank, (mid, _score) in enumerate(ranked, start=1):
+    for ranked in ranked_lists:
+        for mid, rank in ranked:
             fused[mid] = fused.get(mid, 0.0) + 1.0 / (RRF_K + rank)
     return fused
 
@@ -59,14 +67,10 @@ def rrf_lists(ranked_lists: list[list[str]]) -> dict[str, float]:
     ``1 / (RRF_K + position)`` across the lists it appears in. Purely rank-based, so
     lists whose raw scores live on different scales (a memory's fused score vs. a
     folder chunk's cosine) combine without any normalization."""
-    fused: dict[str, float] = {}
-    for ranked in ranked_lists:
-        for rank, mid in enumerate(ranked, start=1):
-            fused[mid] = fused.get(mid, 0.0) + 1.0 / (RRF_K + rank)
-    return fused
+    return rrf_ranked(zip(ranked, count(1)) for ranked in ranked_lists)
 
 
-def matched_by(mid: str, dense: dict[str, float], sparse: dict[str, float]) -> str:
+def matched_by(mid: str, dense: Container[str], sparse: Container[str]) -> str:
     """How an id surfaced: ``both``, ``semantic`` (dense only), or ``keyword``."""
     in_dense, in_sparse = mid in dense, mid in sparse
     if in_dense and in_sparse:

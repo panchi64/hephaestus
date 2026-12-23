@@ -1,29 +1,42 @@
-"""ICS import/export — the interchange format (`CAL-2`).
+"""The interchange format (`CAL-2`): ICS documents to events, and events to documents.
 
-Standard calendar files are how a calendar leaves and enters the system: an operator
-exports a calendar to hand it to something else, or imports the file another tool gave
-them. Both directions run through ``icalendar``; nothing here talks to the DB, so the same
-parser serves the ICS upload route *and* the CalDAV sync (a CalDAV object **is** an ICS
-document — see `caldav.py`).
+Nothing here talks to the DB, so the same parser serves the ICS upload route
+(`ics_files.py`) *and* the CalDAV sync (a CalDAV object **is** an ICS document — see
+`caldav.py`).
 
 **Round-trip is lossless for the fields we model.** Everything the store keeps —
 ``uid``/``summary``/``description``/``location``, the span, the zone, all-day-ness, the
-``RRULE``, and the ``EXDATE`` set — survives an export→import cycle unchanged. That falls
-out of writing timed events with a ``TZID`` parameter (so the zone name comes back, not
-just the instant) and all-day events as ``DATE`` values (so they stay dates and can't be
-re-read as midnight-in-some-zone).
+``RRULE``, the ``EXDATE`` set, and the dates changed on their own (``RECURRENCE-ID``) —
+survives an export→import cycle unchanged. That falls out of writing timed events with a
+``TZID`` parameter (so the zone name comes back, not just the instant) and all-day events as
+``DATE`` values (so they stay dates and can't be re-read as midnight-in-some-zone).
 
-Properties we don't model — attendees, alarms, attachments, per-occurrence overrides
-(``RECURRENCE-ID``) — are **dropped on import rather than half-kept**. A half-parsed
-attendee list is worse than none: it would look authoritative on screen and be wrong.
+Properties we don't model — attendees, alarms, attachments, extra dates (``RDATE``) — are
+**dropped on import rather than half-kept**. A half-parsed attendee list is worse than none:
+it would look authoritative on screen and be wrong.
+
+## Changed dates that need a decision
+
+- A date that is both changed and cancelled stays cancelled. A changed date whose ``STATUS``
+  is ``CANCELLED`` is a cancellation.
+- One that changes every later date too (``RANGE=THISANDFUTURE``) changes only its own here.
+  It is reported as not fully read, and its series isn't rescheduled on the server.
+- Dates whose series isn't in the document, as for a guest invited to only some, make one event
+  that shows exactly those dates.
+- A changed or cancelled date that could mean several of the series' dates, or none, is not read
+  (`ics_moments.py`), and its series is reported as not fully read.
+
+A repeating event in a zone that only its document knows is read, and reported as not fully
+read: it repeats in UTC here, so its dates are an hour off for part of the year.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
-from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, time, timedelta
+import re
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field, replace
+from datetime import date, datetime, timedelta
 
 from icalendar import Calendar as ICalendar
 from icalendar import Event as IEvent
@@ -31,20 +44,28 @@ from icalendar.prop import vDDDLists, vDDDTypes, vRecur, vText
 
 from core.serde import as_utc
 from models.calendar import DEFAULT_TIMEZONE, UTC_TIMEZONE
-from services.calendar.recurrence import parse_zone
-from services.calendar.service import CalendarService, EventView
+from services.calendar.ics_moments import OriginalStarts, instant_from, moment_of
+from services.calendar.limits import LAST_DAY, LAST_YEAR, reading
+from services.calendar.overrides import in_order
+from services.calendar.recurrence import cancelled_instants, parse_zone
+from services.calendar.schedule import Timed, normalize_span
+from services.calendar.views import EventView, Override
+from services.calendar.zones import forget_names, named_zone
 from services.shapes import as_list
 
 logger = logging.getLogger(__name__)
 
 PRODID = "-//Hephaestus//Calendar//EN"
 ICS_MEDIA_TYPE = "text/calendar"
+_UNTITLED = "(untitled)"
+# A `DURATION` that isn't negative.
+_FORWARD = re.compile(r"\+?P(?:\d+W)?(?:\d+D)?(?:T(?:\d+H)?(?:\d+M)?(?:\d+S)?)?", re.ASCII)
 
 
 @dataclass(frozen=True)
 class ParsedEvent:
-    """One ``VEVENT``, in the store's own vocabulary — the shape ``create_event`` takes,
-    so an importer is a loop and not a translation layer."""
+    """One event, in the store's own vocabulary — the shape ``create_event`` takes, so an
+    importer is a loop and not a translation layer."""
 
     uid: str | None
     title: str
@@ -56,10 +77,24 @@ class ParsedEvent:
     location: str | None = None
     rrule: str | None = None
     exdates: list[str] = field(default_factory=list)
+    overrides: tuple[Override, ...] = ()
+    #: Every date in the document, when it holds dates of a series without the series.
+    loose_dates: tuple[Override, ...] = ()
+    #: How many of its cancellations couldn't be read, and so are not in ``exdates``.
+    unread_exdates: int = 0
+    #: When the changed dates that its document has ahead of the series show. An event stored
+    #: without its changed dates may be one of these. Their place says nothing of the event.
+    ahead_of_series: tuple[datetime, ...] = field(default=(), compare=False)
 
 
-def export_ics(events: Sequence[EventView], *, calendar_name: str | None = None) -> bytes:
-    """Serialize events as one ``VCALENDAR`` document.
+# --- export ---------------------------------------------------------------
+
+
+def export_ics(
+    events: Sequence[EventView], *, calendar_name: str | None = None, skip_unwritable: bool = False
+) -> bytes:
+    """Serialize events as one ``VCALENDAR`` document. One that can't be written raises
+    :class:`ValueError`, or is left out with a log line if ``skip_unwritable``.
 
     A timed event is written in its **own** zone with a ``TZID`` parameter rather than as a
     UTC stamp: the instant alone would round-trip, but the zone — the thing a recurrence has
@@ -75,190 +110,279 @@ def export_ics(events: Sequence[EventView], *, calendar_name: str | None = None)
         document.add("x-wr-calname", calendar_name)
 
     for event in events:
-        document.add_component(_to_component(event))
+        try:
+            with reading("the event"):
+                components = list(_components(event))
+        except ValueError:
+            if not skip_unwritable:
+                raise
+            logger.warning("calendar: event %s can't be written, so it is left out", event.id)
+            continue
+        for component in components:
+            document.add_component(component)
     return document.to_ical()
 
 
-def parse_ics(data: bytes | str) -> list[ParsedEvent]:
-    """Every ``VEVENT`` in an ICS document, normalized.
-
-    A component that can't be understood at all (no start, unparseable dates) is **skipped
-    with a log line** rather than failing the import — one malformed entry in a
-    thousand-event file the operator didn't write shouldn't cost them the other 999.
-    """
-    try:
-        document = ICalendar.from_ical(data)
-    except ValueError as exc:
-        raise ValueError(f"not a readable calendar file: {exc}") from exc
-
-    parsed: list[ParsedEvent] = []
-    for component in document.walk("VEVENT"):
-        if not isinstance(component, IEvent):
+def _components(event: EventView) -> Iterator[IEvent]:
+    cancelled = cancelled_instants(event.exdates)
+    replaced = cancelled | {each.original_start for each in event.overrides}
+    if event.rrule or event.starts_at not in replaced:
+        yield _series_component(event)
+    for override in event.overrides:
+        if override.original_start in cancelled:
             continue
-        try:
-            parsed.append(_from_component(component))
-        except ValueError, TypeError, AttributeError:
-            logger.warning("calendar: skipping an unreadable VEVENT during import", exc_info=True)
-    return parsed
+        component = _component(event, override)
+        component.add("recurrence-id", _moment_in(event, override.original_start))
+        yield component
 
 
-@dataclass(frozen=True)
-class ImportResult:
-    """What an import did, per event — so the operator is told *"12 new, 3 updated"* rather
-    than a bare success."""
-
-    created: int = 0
-    updated: int = 0
-    skipped: int = 0
-
-
-async def import_into(
-    service: CalendarService, owner_id: str, calendar_id: str, data: bytes | str
-) -> ImportResult:
-    """Merge an ICS document into a calendar, matching on ``UID``.
-
-    Matching on the UID is what makes re-importing the same file **idempotent** — the
-    second run updates the same rows instead of doubling the calendar. An entry the store
-    rejects (an unparseable rule, an impossible zone) is counted as skipped, never allowed
-    to abort the rest of the file.
-    """
-    # Checked up front rather than discovered per event: an import into a calendar that
-    # doesn't exist is a bad request, not an empty result.
-    _ = await service.get_calendar(owner_id, calendar_id)
-
-    created = updated = skipped = 0
-    for entry in parse_ics(data):
-        try:
-            existing = (
-                await service.find_by_uid(owner_id, calendar_id, entry.uid) if entry.uid else None
-            )
-            if existing is None:
-                _ = await service.create_event(
-                    owner_id,
-                    calendar_id,
-                    title=entry.title,
-                    starts_at=entry.starts_at,
-                    ends_at=entry.ends_at,
-                    timezone=entry.timezone,
-                    all_day=entry.all_day,
-                    description=entry.description,
-                    location=entry.location,
-                    rrule=entry.rrule,
-                    uid=entry.uid,
-                )
-                created += 1
-            else:
-                _ = await service.update_event(
-                    owner_id,
-                    existing.id,
-                    title=entry.title,
-                    starts_at=entry.starts_at,
-                    ends_at=entry.ends_at,
-                    timezone=entry.timezone,
-                    all_day=entry.all_day,
-                    description=entry.description or "",
-                    location=entry.location or "",
-                    rrule=entry.rrule,
-                    clear_rrule=entry.rrule is None,
-                )
-                updated += 1
-        except ValueError:
-            logger.warning("calendar: skipping an event the store rejected", exc_info=True)
-            skipped += 1
-            continue
-        await _restore_exdates(service, owner_id, calendar_id, entry)
-    return ImportResult(created=created, updated=updated, skipped=skipped)
-
-
-async def export_calendar(service: CalendarService, owner_id: str, calendar_id: str) -> bytes:
-    """One calendar as an ICS document (its stored rules — not their expansions, which is
-    the whole point of shipping a standard file rather than a list of dates)."""
-    calendar = await service.get_calendar(owner_id, calendar_id)
-    events = await service.list_events(owner_id, calendar_id)
-    return export_ics(events, calendar_name=calendar.name)
-
-
-async def _restore_exdates(
-    service: CalendarService, owner_id: str, calendar_id: str, entry: ParsedEvent
-) -> None:
-    """Re-apply the imported cancellations. They ride the ordinary ``cancel_occurrence``
-    path (rather than being written straight onto the row) so an ``EXDATE`` on a
-    non-recurring event — which some exporters emit — is rejected the same way it would be
-    coming from the UI, instead of persisting an EXDATE that can never match anything."""
-    if not entry.exdates or entry.uid is None:
-        return
-    stored = await service.find_by_uid(owner_id, calendar_id, entry.uid)
-    if stored is None or not stored.rrule:
-        return
-    for stamp in entry.exdates:
-        try:
-            _ = await service.cancel_occurrence(owner_id, stored.id, datetime.fromisoformat(stamp))
-        except ValueError:
-            continue
-
-
-# --- export ---------------------------------------------------------------
-
-
-def _to_component(event: EventView) -> IEvent:
+def _component(event: EventView, content: EventView | Override) -> IEvent:
     component = IEvent()
     component.add("uid", event.uid)
-    component.add("summary", event.title)
+    component.add("summary", content.title)
     component.add("dtstamp", event.updated_at)
-    if event.description:
-        component.add("description", event.description)
-    if event.location:
-        component.add("location", event.location)
+    if content.description:
+        component.add("description", content.description)
+    if content.location:
+        component.add("location", content.location)
+    # DTEND is exclusive, which is what the store already holds.
+    end = _moment_in(content, content.ends_at)
+    if isinstance(end, datetime) and end.fold:
+        # A zone's clock names only the first pass of an hour that it repeats.
+        end = content.ends_at
+    component.add("dtstart", _moment_in(content, content.starts_at))
+    component.add("dtend", end)
+    return component
 
-    if event.all_day:
-        # DATE values, so the day stays a day. DTEND is exclusive, which is what the
-        # store already holds.
-        component.add("dtstart", event.starts_at.date())
-        component.add("dtend", event.ends_at.date())
-    else:
-        zone = parse_zone(event.timezone)
-        component.add("dtstart", event.starts_at.astimezone(zone))
-        component.add("dtend", event.ends_at.astimezone(zone))
 
+def _series_component(event: EventView) -> IEvent:
+    component = _component(event, event)
     if event.rrule:
         component.add("rrule", vRecur.from_ical(event.rrule))
     if event.exdates:
         cancelled = [as_utc(datetime.fromisoformat(stamp)) for stamp in event.exdates]
-        if event.all_day:
-            component.add("exdate", [moment.date() for moment in cancelled])
-        else:
-            zone = parse_zone(event.timezone)
-            component.add("exdate", [moment.astimezone(zone) for moment in cancelled])
+        component.add("exdate", [_moment_in(event, moment) for moment in cancelled])
     return component
+
+
+def _moment_in(event: Timed, moment: datetime) -> date | datetime:
+    """A moment as the event writes its own: a ``DATE``, so the day stays a day, or a time on
+    its zone's clock."""
+    return moment.date() if event.all_day else moment.astimezone(parse_zone(event.timezone))
 
 
 # --- import ---------------------------------------------------------------
 
 
-def _moment(prop: object) -> date | datetime:
-    """The date or date-time a ``DTSTART``/``DTEND``/``EXDATE`` value carries."""
-    if not isinstance(prop, vDDDTypes) or not isinstance(prop.dt, date):
-        raise TypeError("expected a date or date-time property")
-    return prop.dt
+def read_components(data: bytes | str) -> list[IEvent]:
+    """Every ``VEVENT`` in document order. Raises :class:`ValueError` when it isn't ICS."""
+    forget_names()
+    try:
+        with reading("the document"):
+            document = ICalendar.from_ical(data)
+            found = document.walk("VEVENT")
+    except ValueError as exc:
+        raise ValueError(f"not a readable calendar file: {exc}") from exc
+    return [event for event in found if isinstance(event, IEvent)]
 
 
-def _from_component(component: IEvent) -> ParsedEvent:
+@dataclass(frozen=True)
+class ReadIcs:
+    """What a document holds: the events that could be read, and for each ``VEVENT`` that
+    couldn't, or not fully, its ``UID``, or ``None`` when it has none."""
+
+    events: list[ParsedEvent]
+    unread: list[str | None]
+
+
+def parse_ics(data: bytes | str) -> list[ParsedEvent]:
+    """The events of `read_ics` alone."""
+    return read_ics(data).events
+
+
+def read_ics(data: bytes | str) -> ReadIcs:
+    """`read_events` of a document. Raises :class:`ValueError` when it isn't ICS."""
+    return read_events(read_components(data))
+
+
+def read_events(components: Sequence[IEvent]) -> ReadIcs:
+    """Every event of a document's ``VEVENT``s, normalized, a series together with its changed
+    dates.
+
+    A component that can't be understood at all (no start, unparseable dates) is **set
+    aside with a log line** rather than failing the import — one malformed entry in a
+    thousand-event file the operator didn't write shouldn't cost them the other 999.
+    """
+    # An override shares its series' UID, so read alone it would be stored over the series.
+    events: list[IEvent] = []
+    dates: dict[str, list[IEvent]] = {}
+    ahead: dict[str, int] = {}
+    for component in components:
+        uid = str(component.get("uid") or "")
+        if component.get("recurrence-id") is not None and uid:
+            dates.setdefault(uid, []).append(component)
+        else:
+            events.append(component)
+            _ = ahead.setdefault(uid, len(dates.get(uid, ())))
+
+    parsed: list[ParsedEvent] = []
+    unread: list[str | None] = []
+    with_series: set[str] = set()
+    for component in events:
+        uid = str(component.get("uid")) if component.get("uid") else None
+        if uid is not None:
+            with_series.add(uid)
+        try:
+            event = parse_event(component)
+        except ValueError:
+            logger.warning("calendar: skipping an unreadable VEVENT during import", exc_info=True)
+            unread.append(uid)
+            continue
+        if event.unread_exdates or (event.rrule and _repeats_in_unknown_zone(component)):
+            unread.append(uid)
+        starts = OriginalStarts(event, component)
+        changed, stamps = _read_dates(dates.get(uid, []) if uid else [], event, starts, unread)
+        known = cancelled_instants(event.exdates)
+        more = [stamp for stamp in stamps if not cancelled_instants([stamp]) <= known]
+        first = dates[uid][: ahead[uid]] if uid in dates else []
+        parsed.append(
+            replace(
+                event,
+                overrides=changed,
+                exdates=[*event.exdates, *more],
+                ahead_of_series=tuple(at for each in first if (at := _shown_start(each))),
+            )
+        )
+    for uid, loose in dates.items():
+        if uid in with_series:
+            continue
+        changed, stamps = _read_dates(loose, None, OriginalStarts(None), unread)
+        if changed:
+            parsed.append(_loose(uid, changed, stamps))
+    return ReadIcs(parsed, unread)
+
+
+def _shown_start(component: IEvent) -> datetime | None:
+    try:
+        with reading("the start"):
+            start = moment_of(component.get("dtstart"))
+            return instant_from(start, not isinstance(start, datetime))
+    except ValueError:
+        return None
+
+
+def _repeats_in_unknown_zone(component: IEvent) -> bool:
+    """Whether a series has a clock of its own that the store can't keep to."""
+    prop: object = component.get("dtstart")
+    start = moment_of(prop)
+    known = not isinstance(start, datetime) or start.tzinfo is None or named_zone(prop, start)
+    return not known
+
+
+def _read_dates(
+    components: Sequence[IEvent],
+    series: ParsedEvent | None,
+    starts: OriginalStarts,
+    unread: list[str | None],
+) -> tuple[tuple[Override, ...], list[str]]:
+    """The changed dates of a series, and those its document cancels one by one. What can't be
+    read whole is added to ``unread``."""
+    found: dict[datetime, tuple[int, bool, Override]] = {}
+    for component in components:
+        try:
+            override = read_override(component, series, starts)
+            revision = sequence_in(str(component.get("sequence") or 0))
+        except ValueError:
+            logger.warning("calendar: skipping an unreadable changed date", exc_info=True)
+            unread.append(str(component.get("uid")))
+            continue
+        if changes_later_dates(component):
+            unread.append(str(component.get("uid")))
+        known = found.get(override.original_start)
+        if known is None or known[0] <= revision:
+            found[override.original_start] = revision, is_cancelled(component), override
+    stamps = [at.isoformat() for at in sorted(found) if found[at][1]]
+    # Without a series, dates that are all cancelled still say which ones they are.
+    every = series is None and len(stamps) == len(found)
+    kept = (override for _, cancelled, override in found.values() if every or not cancelled)
+    return in_order(kept), stamps
+
+
+def _loose(uid: str, dates: tuple[Override, ...], cancelled: list[str]) -> ParsedEvent:
+    """Dates whose series isn't in the document as one event. It stands on the first date's
+    original start, where that date's own change replaces it. A single one is kept the same way,
+    so that another date of the series can join it."""
+    first = dates[0]
+    starts_at = first.original_start
+    return ParsedEvent(
+        uid=uid,
+        title=first.title,
+        starts_at=starts_at,
+        ends_at=starts_at + (first.ends_at - first.starts_at),
+        timezone=first.timezone,
+        all_day=first.all_day,
+        description=first.description,
+        location=first.location,
+        exdates=cancelled,
+        overrides=dates,
+        loose_dates=dates,
+    )
+
+
+@reading("the changed date")
+def read_override(
+    component: IEvent, series: ParsedEvent | None, starts: OriginalStarts
+) -> Override:
+    """One changed date of the series that ``starts`` is for. Raises as `parse_event` does."""
+    own = parse_event(component)
+    starts_at, ends_at, zone = normalize_span(own.starts_at, own.ends_at, own.timezone, own.all_day)
+    untitled = component.get("summary") is None and series is not None
+    return Override(
+        original_start=starts.named_by(component.get("recurrence-id")),
+        title=series.title if untitled and series else own.title,
+        description=own.description,
+        location=own.location,
+        starts_at=starts_at,
+        ends_at=ends_at,
+        timezone=zone,
+        all_day=own.all_day,
+    )
+
+
+def is_cancelled(component: IEvent) -> bool:
+    return str(component.get("status") or "").strip().upper() == "CANCELLED"
+
+
+def changes_later_dates(component: IEvent) -> bool:
+    named: object = component.get("recurrence-id")
+    return isinstance(named, vDDDTypes) and "RANGE" in named.params
+
+
+def sequence_in(text: str) -> int:
+    """A ``SEQUENCE``, or 0 for one that isn't a number. Raises :class:`ValueError` for a number
+    too long to read."""
+    return int(text) if text.isdecimal() else 0
+
+
+@reading("the event")
+def parse_event(component: IEvent) -> ParsedEvent:
+    """One ``VEVENT``. Raises :class:`ValueError` for one that can't be read."""
     start_prop = component.get("dtstart")
     if start_prop is None:
         raise ValueError("VEVENT has no DTSTART")
-    raw_start = _moment(start_prop)
+    raw_start = moment_of(start_prop)
     all_day = not isinstance(raw_start, datetime)
 
-    zone_name = _zone_name(start_prop, raw_start, all_day)
-    start = _instant(raw_start, all_day)
+    zone_name = _zone_name(start_prop, raw_start)
+    start = instant_from(raw_start, all_day)
     end = _end_instant(component, start, all_day)
 
     rrule = component.get("rrule")
     if rrule is not None and not isinstance(rrule, vRecur | vText):
-        raise TypeError("unsupported RRULE")
-    return ParsedEvent(
+        raise ValueError("unsupported RRULE")
+    event = ParsedEvent(
         uid=str(component.get("uid")) if component.get("uid") else None,
-        title=str(component.get("summary") or "(untitled)"),
+        title=_text(component.get("summary")) or _UNTITLED,
         starts_at=start,
         ends_at=end,
         timezone=zone_name,
@@ -266,73 +390,68 @@ def _from_component(component: IEvent) -> ParsedEvent:
         description=_text(component.get("description")),
         location=_text(component.get("location")),
         rrule=rrule.to_ical().decode() if rrule is not None else None,
-        exdates=_exdates(component, all_day),
     )
+    return _with_cancellations(event, component)
 
 
-def _zone_name(start_prop: object, raw_start: date | datetime, all_day: bool) -> str:
-    """The event's IANA zone. The ``TZID`` parameter is preferred over the parsed
-    ``tzinfo`` — it is the name the file's author *wrote*, and it is the thing a recurrence
-    has to be expanded in. All-day events are date-based and are always stored in UTC."""
-    if all_day:
+def _zone_name(start_prop: object, raw_start: date | datetime) -> str:
+    """The event's IANA zone, which a recurrence is expanded in. All-day events are
+    date-based and are always stored in UTC. In a zone with no IANA name, the instant is kept
+    and the event falls back to UTC, rather than being lost."""
+    if not isinstance(raw_start, datetime):
         return UTC_TIMEZONE
+    zone = named_zone(start_prop, raw_start)
+    if zone is not None:
+        return zone.key
     tzid = start_prop.params.get("TZID") if isinstance(start_prop, vDDDTypes) else None
     if tzid:
-        try:
-            _ = parse_zone(str(tzid))
-        except ValueError:
-            # An unknown/proprietary TZID (some exporters emit their own names) is not
-            # worth losing the event over — keep the instant, fall back to UTC.
-            logger.warning("calendar: unknown TZID %r on import; falling back to UTC", tzid)
-            return UTC_TIMEZONE
-        return str(tzid)
-    tzinfo = raw_start.tzinfo if isinstance(raw_start, datetime) else None
-    key: object = getattr(tzinfo, "key", None)
-    return str(key) if key else UTC_TIMEZONE
-
-
-def _instant(value: date | datetime, all_day: bool) -> datetime:
-    """A ``DATE`` becomes UTC midnight; a floating ``DATE-TIME`` (no zone at all) is read
-    as UTC, matching how the store treats a naive timestamp everywhere else."""
-    if all_day:
-        return datetime.combine(value, time.min, tzinfo=UTC)
-    if not isinstance(value, datetime):
-        raise TypeError("a non-all-day instant must be a datetime")
-    return as_utc(value)
+        logger.warning("calendar: unknown TZID %r on import; falling back to UTC", tzid)
+    return UTC_TIMEZONE
 
 
 def _end_instant(component: IEvent, start: datetime, all_day: bool) -> datetime:
     """``DTEND`` when present, else ``DTSTART + DURATION``, else the RFC 5545 default: a
-    whole day for a ``DATE`` event, a zero-length instant for a timed one (which the store
-    then widens to an hour)."""
+    whole day for a ``DATE`` event, a zero-length instant for a timed one. An end later than the
+    calendar goes, as apps write for "from now on", is its last day, but the default for a series,
+    whose every date would otherwise show on all the days after it."""
+    default = start + timedelta(days=1) if all_day else start
+    latest = LAST_DAY if component.get("rrule") is None else default
     end_prop = component.get("dtend")
     if end_prop is not None:
-        return _instant(_moment(end_prop), all_day)
+        ends = end_prop.dt if isinstance(end_prop, vDDDTypes) else None
+        if isinstance(ends, date) and ends.year > LAST_YEAR:
+            return latest
+        return instant_from(moment_of(end_prop), all_day)
     duration = component.get("duration")
-    if isinstance(duration, vDDDTypes) and isinstance(duration.dt, timedelta):
-        return start + duration.dt
-    return start + timedelta(days=1) if all_day else start
+    if duration is None:
+        return default
+    if isinstance(duration, vText) and _FORWARD.fullmatch(duration):
+        # Well written, so the parser failed on its size.
+        return latest
+    if not isinstance(duration, vDDDTypes) or not isinstance(duration.dt, timedelta):
+        raise ValueError("unsupported DURATION")
+    return start + duration.dt if duration.dt <= LAST_DAY - start else latest
 
 
-def _exdates(component: IEvent, all_day: bool) -> list[str]:
-    """The ``EXDATE`` set as ISO UTC strings. The property may appear more than once and
-    each occurrence may carry a list, so both shapes are flattened."""
+def _with_cancellations(event: ParsedEvent, component: IEvent) -> ParsedEvent:
+    """The event with its ``EXDATE`` set as ISO UTC strings. The property may appear more than
+    once and each may carry a list, so both shapes are flattened. A value that can't be read is
+    only counted, rather than costing the whole event."""
     raw = component.get("exdate")
     if raw is None:
-        return []
-    groups = as_list(raw)
-    if groups is None:
-        groups = [raw]
+        return event
+    starts = OriginalStarts(event, component)
     stamps: list[str] = []
-    for group in groups:
-        if not isinstance(group, vDDDLists):
-            continue
-        for value in group.dts:
-            # RFC 5545 allows only DATE or DATE-TIME here; an exporter's PERIOD value is
-            # dropped on its own rather than costing the whole event.
-            if isinstance(value.dt, date):
-                stamps.append(_instant(value.dt, all_day).isoformat())
-    return stamps
+    unread = 0
+    for group in as_list(raw) or [raw]:
+        for value in group.dts if isinstance(group, vDDDLists) else [group]:
+            if isinstance(value, vText) and not value.strip():
+                continue
+            try:
+                stamps.append(starts.named_by(value).isoformat())
+            except ValueError:
+                unread += 1
+    return replace(event, exdates=stamps, unread_exdates=unread)
 
 
 def _text(value: object) -> str | None:

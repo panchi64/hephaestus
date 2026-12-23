@@ -2,32 +2,22 @@
  * Settling the calls a run parked on — the permissions it needs and the questions it
  * asked.
  *
- * A parked run is waiting on the operator, and it resumes only when one body covers
- * *every* call it stopped for — which is why nothing here submits one call at a time, and
- * why approvals and answers go in the same POST rather than in two. A turn can stop for
- * both reasons at once, and it resumes once; two submissions would mean the second
- * arriving at a run that had already moved on.
+ * A parked run resumes only when one body covers *every* call it stopped for, approvals and
+ * questions alike, so each surface posts its whole set at once. The open stream carries the
+ * results back.
  *
- * Each surface (the dock over the composer, the host-command terminal) gathers its whole
- * set and posts it as a batch; the open stream carries the results back, and the
- * optimistic patch exists only so the dock clears on the click rather than a round trip
- * later.
+ * A 409 means the run was already decided elsewhere, and resubmitting would 409 forever: the
+ * cards turn *stale* (visible, inert, explained) and the thread is read again. Any other
+ * failure leaves them interactive.
  *
- * **A decision can be lost, and losing one is not a failure to retry.** The same run can
- * be decided from a second tab, or by a retried request that lands after the run has
- * already resumed — the backend answers 409, and resubmitting would 409 forever. So a
- * lost race marks the cards *stale* (visible, inert, explained) and refetches the thread,
- * while an ordinary transport failure leaves them interactive. Those two error paths
- * looking alike is exactly what makes them worth stating apart.
- *
- * **Whether anything is parked is read off the blocks, not tracked beside them.** The
- * transcript already knows; a second flag kept in step with it would be a second answer to
- * the same question, and the one that goes stale is always the flag.
+ * Whether anything is parked is read off the blocks, never tracked beside them.
  */
 
 import { createMemo, createSignal, type Accessor } from "solid-js";
 import { api, isApiError } from "~/lib/api";
 import { toast, type ActionTone } from "~/ui";
+import { roomThread, threadToast } from "../whileShown";
+import { couldnt } from "../couldnt";
 import { awaitingKindOf } from "./awaitingKind";
 import { liveRunIdOf } from "./liveRun";
 import { bumpGrantsRevision } from "../data/conversations";
@@ -55,11 +45,7 @@ export interface ApprovalDeps {
   reconcileStaleDecision: () => Promise<void>;
 }
 
-/** The tool whose approval is a submitted plan. Answered in the dock like every other
- *  approval; the Plan panel beside it is where the document is *read*. Named here because
- *  three surfaces ask "is this one the plan?" — the dock, to offer Request changes instead
- *  of a bare Deny; the approval card, to show the plan's title rather than a dump of its
- *  own body; and the park below, to mark it. */
+/** The tool whose approval is a submitted plan. */
 export const PLAN_SUBMIT_TOOL = "plan_submit";
 
 /** What the live turn is parked on, for the dock that takes over the composer. `null`
@@ -68,17 +54,9 @@ export interface Park {
   /** The message the park belongs to; every submit is addressed to its run. */
   messageId: string;
   approvals: Approval[];
-  /** The submitted plan in this park, when it holds one — **a marker, not a split**. The
-   *  same object is in `approvals` above, and the dock decides it there with everything
-   *  else, because the run resumes on one body covering every parked call.
-   *
-   *  It used to be held apart, for a panel that answered it on its own. That put the
-   *  decision at the far end of the window from the composer every other approval takes
-   *  over, made the panel's arrival load-bearing (a host without one could only Stop), and
-   *  meant a park could in principle be two submissions, each naming half the batch and
-   *  each refused for not covering the rest. The panel now only *renders* the plan; this
-   *  field is what tells the dock that one of the calls it is holding is a document —
-   *  worth offering Request changes over, and not worth a standing grant. */
+  /** The submitted plan in this park, when it holds one. It is in `approvals` too, and the
+   *  dock decides it there with everything else; this marks it as a document, which can be
+   *  sent back for changes and gets no standing grant. */
   planApproval: Approval | null;
   questions: QuestionBlock["question"][];
   /** True once a submitted decision for this park 409'd. The dock stays up, inert and
@@ -87,19 +65,8 @@ export interface Park {
   stale: boolean;
 }
 
-/**
- * What the operator has said to the park so far, before they submit it.
- *
- * **Held by the controller, not by the dock**, and that is the whole point: the dock is
- * mounted by a `Show` over `park()`, so anything kept in its own signals is destroyed by
- * any re-render that momentarily drops the park — and the run being steered mid-park does
- * exactly that. Several minutes of reading and half a written answer went with it, with
- * nothing on screen to say why. The controller outlives every remount of the dock.
- *
- * It is unsent input — the same class of thing as a composer draft — so keeping it here
- * does not make the client the authority on anything: the backend re-validates the body
- * and is what settles the park.
- */
+/** What the operator has said to the park so far, before they submit it. Held by the controller:
+ *  the dock remounts whenever the park drops for a moment, as when the run is steered. */
 export interface ParkDraft {
   /** One per parked approval, as the cards have collected them. */
   decisions: ApprovalDecision[];
@@ -108,9 +75,7 @@ export interface ParkDraft {
   allDecided: boolean;
   /** Replies per parked `ask_user` call, positional within the call. */
   replies: Record<string, QuestionReply[]>;
-  /** Which page of the dock the operator is on. Part of the draft rather than the
-   *  dock's own state for the same reason the answers are: losing their place in a
-   *  five-question park is losing the same work in a smaller way. */
+  /** Which page of the dock the operator is on. */
   page: number;
 }
 
@@ -133,14 +98,14 @@ export interface ApprovalOps {
   park: Accessor<Park | null>;
   /** Settle everything a park is waiting on — decisions and answers in one call,
    *  because the run resumes on one body covering all of it. The dock clears once
-   *  submitted. */
+   *  submitted. Resolves whether it was accepted; a failure has been reported. */
   resolvePark: (
     messageId: string,
     settlement: {
       decisions?: ApprovalDecision[];
       answers?: QuestionAnswer[];
     },
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   /** Decide a message's host-command approvals. Approved commands begin running
    *  and denied ones close out optimistically; the stream confirms the outcome. */
   resolveHostCommands: (
@@ -150,20 +115,10 @@ export interface ApprovalOps {
 }
 
 /**
- * Which message holds the live turn's park.
- *
- * It used to be "the last message still streaming", and that is wrong for one reason
- * nothing on screen explains: **a turn can be split into two assistant messages while it
- * is parked.** `message.injected` closes the current bubble and opens a fresh one, so the
- * blocks the operator is answering end up on a message that is no longer streaming, the
- * park reads as gone, the dock unmounts with their half-written answers in it, and the
- * composer comes back — over a run that is still waiting. Anything then typed there
- * queues into that same parked run, so the message takes the question's place.
- *
- * The run is the honest discriminator. A parked call belongs to the turn whose run is
- * still attached, wherever the flow has since put it; a call on an *earlier* run is an
- * old turn's and answers for nobody. A message still streaming or detached counts even
- * with no run id, which is the moment before the first event lands.
+ * Whether a message is the live turn's, told by its run and not by whether it streams:
+ * `message.injected` splits a parked turn into two messages, and the parked calls stay on the
+ * first, which has stopped streaming. With no run id yet, before the first event lands, one
+ * still streaming or detached counts.
  */
 const inLiveRun =
   (runId: string | null) =>
@@ -212,21 +167,8 @@ export function createApprovalOps(deps: ApprovalDeps): ApprovalOps {
     setHeld({ key: null, draft: emptyDraft() });
   };
 
-  // What the live turn stopped on, read straight off its blocks — folded there by
-  // `approval.required` and `question.asked`. A derived memo rather than its own
-  // set/clear pair: the blocks are already the single source of truth for "is something
-  // still pending", and a flag kept beside them is the one that goes stale.
-  //
-  // Gated on `sending()` so it clears the moment the run stops being in flight, whether
-  // by resolution (the block is filtered out of `messages` on submit — see
-  // `resolvePark`), a cancel, or the run ending.
-  //
-  // Scoped to the turn in flight, and not out of tidiness: a park is by definition the
-  // *live* turn waiting, since a turn cannot end with a call still undecided — so every
-  // earlier turn in the transcript is a message × block walk that can only ever answer
-  // no, re-run on every block the run pushes. A detached turn counts as live for the
-  // same reason `sending` stays true through one: the run may still be parked
-  // server-side.
+  // Gated on `sending()`, so it clears once the run is no longer in flight. A detached turn
+  // still counts as sending: its run may be parked on the backend.
   const park = createMemo<Park | null>(() => {
     if (!deps.sending()) return null;
     const live = deps.messages.findLast(
@@ -237,40 +179,24 @@ export function createApprovalOps(deps: ApprovalDeps): ApprovalOps {
     const questions: QuestionBlock["question"][] = [];
     for (const b of live.blocks ?? []) {
       if (b.kind === "approval") approvals.push(b.approval);
-      // An answered question is a row in the transcript, not something the dock is
-      // still collecting — see `clearPark`. Length, not presence: an `ask_user` whose
-      // arguments parsed to no questions at all answers to an empty list, and an empty
-      // list is not an answer.
       else if (b.kind === "question" && !isAnswered(b.question))
         questions.push(b.question);
     }
     if (!approvals.length && !questions.length) return null;
-    // Marked, not removed — see `Park.planApproval`. In practice a plan is the whole park
-    // (plan mode withholds every other tool that could defer), but nothing here depends on
-    // that: the dock decides `approvals` as one batch whatever it holds.
     const plan = approvals.find((a) => a.name === PLAN_SUBMIT_TOOL) ?? null;
     return {
       messageId: live.id,
       approvals,
       planApproval: plan,
       questions,
-      // One flag for the park, not one per call: the whole batch resumes on one
-      // submission, so a 409 stales all of it at once. Read off `approvals` before the
-      // split, which is every call either way.
       stale: approvals.some((a) => a.stale) || questions.some((q) => q.stale),
     };
   });
 
-  // The host-command terminal keeps its own pending phase on the rail — it is a running
-  // terminal, not a prompt, and only its first moment is a decision. It still counts as
-  // the run waiting on the operator.
+  // A host command waits as a terminal of its own and not as a park, but the run waits too.
   const awaitingKind = createMemo(() => {
-    // A *stale* park doesn't need them: the run already resumed elsewhere, so the
-    // attention echo should clear even though the dock stays up to say so.
     const p = park();
     if (p || !deps.sending()) return awaitingKindOf(p, false);
-    // Keyed to the run for the same reason the park is: a terminal awaiting its first
-    // decision does not stop waiting because a steering message split the flow under it.
     const runId = liveRunIdOf(deps.messages, deps.activeRunId());
     return awaitingKindOf(
       null,
@@ -285,18 +211,17 @@ export function createApprovalOps(deps: ApprovalDeps): ApprovalOps {
     );
   });
 
-  /** POST everything a message's parked run is waiting on, then apply an optimistic
-   *  patch. The open run stream resumes with the results — the parked run requires a
-   *  body covering *every* pending call, approvals and questions alike, which is why
-   *  each surface batches its whole set into one POST. */
+  /** POST everything a message's parked run is waiting on, then apply an optimistic patch.
+   *  Resolves whether it was accepted. */
   async function submitDecisions(
     messageId: string,
     body: { decisions?: ApprovalDecision[]; answers?: QuestionAnswer[] },
     optimistic: (m: ChatMessage) => void,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const msg = deps.messages.find((m) => m.id === messageId);
-    if (!msg?.runId) return;
+    if (!msg?.runId) return false;
     const decisions = body.decisions ?? [];
+    const say = threadToast(roomThread());
     try {
       const outcome = await api.post<ApprovalOutcomeDTO>(
         `/runs/${msg.runId}/approve`,
@@ -306,13 +231,9 @@ export function createApprovalOps(deps: ApprovalDeps): ApprovalOps {
       // A recorded conversation grant must show on the strip now, not on the next
       // stream toggle — nudge the grants resource to refetch.
       if (outcome?.granted?.length) bumpGrantsRevision();
+      return true;
     } catch (err) {
       if (isApiError(err) && err.status === 409) {
-        // The decision was already made elsewhere (a second tab, a retried
-        // request that landed after the run resumed) — resubmitting would just
-        // 409 forever. Mark the pending cards stale (non-interactive, with a
-        // note) instead of leaving them re-clickable, then refetch so the
-        // transcript catches up to whatever actually happened.
         deps.patchById(messageId, (m) => {
           for (const b of m.blocks ?? []) {
             if (b.kind === "approval") b.approval.stale = true;
@@ -321,20 +242,20 @@ export function createApprovalOps(deps: ApprovalDeps): ApprovalOps {
               b.command.phase = "stale";
           }
         });
-        toast.error(err.detail);
+        say.error(err.detail);
+        // The thread the decision was for is no longer the one on screen.
+        if (!deps.messages.some((m) => m.id === messageId)) return false;
         deps.reconcileStaleDecision().catch(() => {
           toast.error(
-            "Couldn't reload this chat. Switch away and back to refresh it.",
+            "Couldn't reload this thread. Open another and come back to refresh it.",
           );
         });
-        return;
+        return false;
       }
-      // A transient failure (network blip, 5xx): the decision may not have
-      // landed at all, so keep the card interactive and let the operator retry.
-      toast.error(
-        (err as { detail?: string })?.detail ??
-          "Unable to submit the decision.",
+      say.error(
+        couldnt(body.answers?.length ? "send the answer" : "send that", err),
       );
+      return false;
     }
   }
 
@@ -348,14 +269,23 @@ export function createApprovalOps(deps: ApprovalDeps): ApprovalOps {
     },
     patchParkDraft,
     clearParkDraft,
-    resolvePark: (messageId, settlement) =>
-      submitDecisions(messageId, settlement, (m) => {
-        // One submission settled the whole park, so nothing may be left behind that
-        // would keep the dock up over a run that has already resumed. An approval goes;
-        // a question *stays*, now carrying what was said, because that is the row the
-        // transcript shows. The optimistic answers are the labels the operator was
-        // offered — the same words the backend will pair its own reply against — so
-        // `question.answered` lands on a card that already reads correctly.
+    resolvePark: (messageId, settlement) => {
+      const asked = new Set(
+        deps.messages
+          .find((m) => m.id === messageId)
+          ?.blocks?.flatMap((b) =>
+            b.kind === "approval"
+              ? [b.approval.toolCallId]
+              : b.kind === "question"
+                ? [b.question.toolCallId]
+                : [],
+          ),
+      );
+      return submitDecisions(messageId, settlement, (m) => {
+        // Every call of the park goes, or the dock would stay up over a run that has
+        // resumed; the run may have stopped on a new one by now, which stays. A question
+        // stays as the transcript's row, carrying what was said in the labels the operator
+        // was offered, as `question.answered` will.
         const answered = new Map(
           (settlement.answers ?? []).map((a) => [a.tool_call_id, a.replies]),
         );
@@ -374,15 +304,21 @@ export function createApprovalOps(deps: ApprovalDeps): ApprovalOps {
         if (m.blocks)
           m.blocks = m.blocks.filter(
             (b) =>
-              b.kind !== "approval" &&
-              !(b.kind === "question" && !isAnswered(b.question)),
+              !(b.kind === "approval" && asked.has(b.approval.toolCallId)) &&
+              !(
+                b.kind === "question" &&
+                asked.has(b.question.toolCallId) &&
+                !isAnswered(b.question)
+              ),
           );
         clearParkDraft();
-      }),
-    resolveHostCommands: (messageId, decisions) =>
-      submitDecisions(messageId, { decisions }, (m) => {
+      });
+    },
+    resolveHostCommands: async (messageId, decisions) => {
+      await submitDecisions(messageId, { decisions }, (m) => {
         for (const d of decisions)
           settleDecision(m, d.tool_call_id, d.approved);
-      }),
+      });
+    },
   };
 }

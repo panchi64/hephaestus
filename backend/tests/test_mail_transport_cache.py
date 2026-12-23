@@ -166,9 +166,17 @@ async def test_a_rotated_token_rebuilds_the_transport(
     assert _access_token(stale) == "fresh"  # the very first build already refreshed
 
     # Age the freshly-sealed bundle so the next call has to refresh again.
-    account.secret_enc = service.secrets.seal_bundle(
+    aged = service.secrets.seal_bundle(
         TokenBundle(access_token="fresh", refresh_token="rt-2", expires_at=EXPIRED)
     )
+
+    def age(session: Session) -> None:
+        stored = session.get(MailAccount, account.id)
+        assert stored is not None
+        stored.secret_enc = aged
+        session.add(stored)
+
+    await in_session(engine, age)
 
     async def _refresh_again(_provider: OAuthProvider, **_credentials: str) -> TokenBundle:
         return TokenBundle(access_token="fresher", refresh_token="rt-3", expires_at=LIVE)

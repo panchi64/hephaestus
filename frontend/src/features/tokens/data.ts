@@ -29,7 +29,7 @@ async function fetchCredentials(): Promise<ServiceCredential[]> {
 
 const getCredentials = query(fetchCredentials, "credentials");
 
-function refreshCredentials(): void {
+export function refreshCredentials(): void {
   revalidate(getCredentials.key);
 }
 

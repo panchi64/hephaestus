@@ -14,13 +14,15 @@ import { api } from "~/lib/api";
 import {
   effectiveSelection,
   refreshRoles,
+  setSelectedModel,
   type ModelSelection,
 } from "~/lib/stores/models";
 import type { PluginWindowOpened, TaskItem } from "~/lib/stream";
-import type { PlanDocument } from "../model";
 import { toast } from "~/ui";
+import type { PlanDocument } from "../model";
+import { threadToast } from "../whileShown";
 import { CONTINUE_PROMPT } from "../data/constants";
-import { collectLateTitle } from "../data/conversations";
+import { collectLateTitle, readConversation } from "../data/conversations";
 import { refreshSessions } from "../data/sessions";
 import type { ChatSendDTO, ConversationDetailDTO } from "../data/wire";
 import type {
@@ -40,6 +42,8 @@ import {
   type TranscriptStore,
 } from "./branching";
 import { askRestore } from "../askRestore";
+import { couldnt } from "../couldnt";
+import { carryFailure } from "../runFailure";
 import { adoptLiveIdentity } from "./reseatIdentity";
 import { attachOptions, createRunDrive } from "./drive";
 import {
@@ -56,15 +60,24 @@ import {
 } from "./patch";
 import { createResumeOps } from "./resume";
 import { createSteeringOps } from "./steering";
+import { markStopped } from "./stopped";
 import { deliveryDue } from "../inbox";
 
 export interface ChatStreamOptions {
+  /** Which new thread a null `key()` stands for. A change while the key stays null is a
+   *  switch to another new thread. */
+  visit?: () => unknown;
   /** Fired once when a brand-new conversation receives its backend id. */
   onConversationStarted?: (id: string) => void;
   /** Fired once the backend took a send, as a turn or into the queue. */
   onSendAccepted?: () => void;
+  /** Fired with the text of a queued-message edit that came too late, once the operator has
+   *  left its thread. Unset, the text goes to `undeliveredDraft`. */
+  onEditReturned?: (conversationId: string, text: string) => void;
   /** Fired when a turn finishes, done or errored. */
   onTurnComplete?: () => void;
+  /** Fired when the backend refuses the thread's run because the Private area is locked. */
+  onRefusedByLock?: (conversationId: string) => Promise<void>;
   /** Per-instance model override instead of the global picker (compare panes). */
   selection?: () => ModelSelection | null;
   /** Mark a new conversation as scratch, hidden from the sidebar (compare panes). */
@@ -146,12 +159,50 @@ export function createChatStream(
     setBoundConversationId(id);
   };
 
+  let bindings = 0;
+  /** Marks the open thread, returning whether the stream has stayed on it. Not an id check:
+   *  a new thread has no id, and leaving a thread drops its drive even if it is reopened. */
+  const holdThread = (): (() => boolean) => {
+    const at = bindings;
+    return () => bindings === at;
+  };
+  /** The backend accepted work for a thread left meanwhile. Its run is found when the thread
+   *  is reopened, or here if it already has been. */
+  const leftBehind = (id: string): void => {
+    if (!options.ephemeral) refreshSessions();
+    if (activeConversationId !== id) return;
+    void steering.refresh();
+    void catchUp();
+  };
+
+  // From the press of Stop until the turn has let go.
+  const [stopping, setStopping] = createSignal(false);
+  let cancelling: { onThread: () => boolean; done: Promise<void> } | null =
+    null;
+  // A turn asked for and not yet answered, whose run Stop has to wait for.
+  let starting: {
+    onThread: () => boolean;
+    run: Promise<string | null>;
+  } | null = null;
+  /** Announce a turn before asking the backend for it. The returned call reports its run, or
+   *  null when there is none; only the first report counts. */
+  const announceStart = (): ((runId: string | null) => void) => {
+    const { promise, resolve } = Promise.withResolvers<string | null>();
+    const mine = { onThread: holdThread(), run: promise };
+    starting = mine;
+    return (runId) => {
+      if (starting === mine) starting = null;
+      resolve(runId);
+    };
+  };
+
   const store: TranscriptStore = { setMessages, setUsage, setSnapshots };
   const reseat = (detail: ConversationDetailDTO) =>
     reseatFromDetail(store, detail);
   // Adopting the backend's ids first makes reconcile update the turn, not remount it.
   const reseatMessages = (detail: ConversationDetailDTO) => {
     const next = detail.messages.map(toMessage);
+    carryFailure(messages, next);
     const renames = adoptLiveIdentity(messages, next);
     if (renames.length)
       setMessages((m) => {
@@ -167,6 +218,7 @@ export function createChatStream(
     conversationId: () => activeConversationId,
     // Reached at call time: declared below.
     afterRelease: (due) => void followQueued(due),
+    onEditReturned: options.onEditReturned,
   });
 
   const foldEvent = createFolder({
@@ -204,7 +256,7 @@ export function createChatStream(
   // reconciling can discover a live run and hand it back to be driven.
   const resume = createResumeOps({
     conversationId: () => activeConversationId,
-    fetchDetail: (id) => api.get<ConversationDetailDTO>(`/conversations/${id}`),
+    fetchDetail: readConversation,
     messages,
     reseat,
     reseatMessages,
@@ -230,6 +282,10 @@ export function createChatStream(
     refetchRun: resume.refetchRun,
     onConversationStarted: (id) => options.onConversationStarted?.(id),
     onTurnComplete: () => options.onTurnComplete?.(),
+    onRefusedByLock: async () => {
+      if (activeConversationId !== null)
+        await options.onRefusedByLock?.(activeConversationId);
+    },
   });
 
   const approvals = createApprovalOps({
@@ -243,10 +299,12 @@ export function createChatStream(
   // Never re-seeds over a live conversation.
   createThreadBinding({
     key,
+    visit: options.visit,
     initial,
     messages,
     boundTo: () => activeConversationId,
     onBind: (id) => {
+      bindings++;
       // Returning to a still-streaming thread must let the cold-reattach effect fire
       // again for the same run id.
       reattachedRunId = null;
@@ -256,6 +314,7 @@ export function createChatStream(
       setTitlePending(false);
       setRunClock(null);
       setRunQueue(null);
+      setStopping(false);
     },
     supersede: drive.supersede,
     setSending,
@@ -284,16 +343,20 @@ export function createChatStream(
       command?: { name: string; argument: string } | null;
       /** Workspace-relative paths named with `@`, sent as references only. */
       fileRefs?: string[];
+      /** The chat model to switch to first; the message isn't sent if that fails. */
+      model?: ModelSelection | null;
+      /** Called with the queued message's id when the thread was busy. */
+      onQueued?: (messageId: string) => void;
     } = {},
   ): Promise<boolean> {
-    const { continuesMessageId, command, fileRefs } = extras;
+    const { continuesMessageId, command, fileRefs, model } = extras;
     if (!text.trim() && attachmentIds.length === 0) return false;
     // A send during a turn is queued and shows in the inbox, with no optimistic row.
     const live = sending();
     if (live && activeConversationId === null) {
-      // No conversation to queue against yet; hand the text back to the cleared composer.
-      steering.stash(text);
-      return true;
+      // No thread to queue against yet, so the caller puts the message back.
+      toast.info("The thread is still being created. Send again in a moment.");
+      return false;
     }
 
     const wasNew = activeConversationId === null;
@@ -311,7 +374,7 @@ export function createChatStream(
     // Only a per-instance override (compare panes) is sent; otherwise the backend
     // resolves the stored `main` binding. `selection` is just the display label.
     const override = options.selection?.();
-    const selection = override ?? effectiveSelection();
+    const selection = override ?? model ?? effectiveSelection();
     const assistantId = nextId("a");
     const assistantMsg: ChatMessage = {
       id: assistantId,
@@ -363,18 +426,36 @@ export function createChatStream(
           ? true
           : undefined,
     };
+    const onThread = holdThread();
+    const started = live ? undefined : announceStart();
+    const refused = (why: string): false => {
+      // A queued send drew nothing, and the live run is not ours to end. Nor is anything on
+      // screen once the operator has moved to another thread.
+      if (!live && onThread()) hideTurn();
+      started?.(null);
+      threadToast(body.conversation_id).error(why);
+      return false;
+    };
+    if (model)
+      try {
+        await setSelectedModel(model);
+      } catch (err) {
+        return refused(couldnt("switch the model", err));
+      }
     try {
       // A private thread asks for the PIN if the area has locked since it was opened.
       created = await withPrivateAccess(() =>
         api.post<ChatSendDTO>("/chat", body),
       );
     } catch (err) {
-      // A queued send drew nothing, and the live run is not ours to end.
-      if (!live) hideTurn();
-      toast.error(
-        (err as { detail?: string })?.detail ?? "Unable to reach Talos.",
-      );
-      return false;
+      return refused(couldnt("send the message", err));
+    }
+    started?.(created.run_id ?? null);
+    if ("queued_message_id" in created)
+      extras.onQueued?.(created.queued_message_id);
+    if (!onThread()) {
+      leftBehind(created.conversation_id);
+      return true;
     }
     bindConversation(created.conversation_id);
     options.onSendAccepted?.();
@@ -415,10 +496,10 @@ export function createChatStream(
   /** Manual fallback for a context-overflow block. The thread is rechecked after the fold, or
    *  `continueTurn` could send into a thread the operator moved to. */
   async function compactAndContinue(messageId?: string): Promise<void> {
-    const conversationId = activeConversationId;
-    if (conversationId === null) return;
+    if (activeConversationId === null) return;
+    const onThread = holdThread();
     await branching.compactNow();
-    if (activeConversationId !== conversationId) return;
+    if (!onThread()) return;
     await continueTurn(messageId);
   }
 
@@ -445,37 +526,71 @@ export function createChatStream(
     options.onTurnComplete?.();
   }
 
+  /** Stop the turn, resolving once another can start. A second press joins the first. */
+  function cancel(): Promise<void> {
+    if (cancelling?.onThread()) return cancelling.done;
+    const onThread = holdThread();
+    setStopping(true);
+    const mine = {
+      onThread,
+      done: stopTurn(onThread).finally(() => {
+        if (cancelling !== mine) return;
+        cancelling = null;
+        setStopping(false);
+      }),
+    };
+    cancelling = mine;
+    return mine.done;
+  }
+
   /** Cancels server-side first, since a run survives a dropped SSE. */
-  async function cancel(): Promise<void> {
-    const runId = foldState.activeRunId;
+  async function stopTurn(onThread: () => boolean): Promise<void> {
+    const say = threadToast(activeConversationId);
+    let runId = foldState.activeRunId;
+    if (runId === null && starting?.onThread()) {
+      runId = await starting.run;
+      // Refused, so whatever asked for it has already put the room back.
+      if (runId === null) return;
+    }
+    // `detached` (transport gave up) counts as in-flight too.
+    const target = messages.find((x) => x.streaming || x.detached)?.id;
+    let stopped = false;
     if (runId) {
       try {
         // Stop holds the inbox until the next send or an explicit resume.
         await api.post(`/runs/${runId}/cancel`, { hold_inbox: true });
+        stopped = true;
       } catch (err) {
         // The local abort below still stops the UI.
-        toast.error(
-          (err as { detail?: string })?.detail ?? "Unable to cancel the run.",
-        );
+        say.error(couldnt("stop the reply", err));
       }
     }
+    // Everything below ends the turn on screen, which is another thread's by now.
+    if (!onThread()) return;
     foldState.activeRunId = null;
     // `stop`, not `supersede`: the drive must still run its teardown and reconcile.
-    drive.stop();
+    const ended = drive.stop();
+    let settled = true;
     setMessages((m) => {
-      // `detached` (transport gave up) counts as in-flight too.
-      const target = m.find((x) => x.streaming || x.detached);
-      if (target) {
-        target.streaming = false;
-        target.queued = false;
-        target.detached = false;
+      const row = m.find((x) => x.streaming || x.detached);
+      const id = row?.id ?? target;
+      if (row) {
+        row.streaming = false;
+        row.queued = false;
+        row.detached = false;
       }
+      // Marked now rather than when the thread is re-read, so the marker doesn't pop in.
+      if (stopped && id !== undefined) settled = markStopped(m, id);
     });
     setSending(false);
     // The drive's teardown also reads the inbox, but a detached drive skips it.
     void steering.refresh();
     // A kept draft would be seeded into the next park under a different question.
     approvals.clearParkDraft();
+    // A caller may send next, and the stopped turn's teardown would end that turn too.
+    await ended;
+    // Read before a caller sends: its rows would keep the answer given back off the screen.
+    if (!settled && onThread()) await resume.reseatAfterRun();
   }
 
   const branching = createBranchingOps({
@@ -484,6 +599,9 @@ export function createChatStream(
     setUsage,
     setSnapshots,
     conversationId: () => activeConversationId,
+    holdThread,
+    leftBehind,
+    announceStart,
     sending,
     setSending,
     patchById,
@@ -520,6 +638,11 @@ export function createChatStream(
     snapshots,
     toggleSnapshotKeeper: branching.toggleSnapshotKeeper,
     sending,
+    /** Stop was pressed and the turn has not let go yet. */
+    stopping,
+    /** The live turn's model request failed and is being sent again. */
+    retrying: (): boolean =>
+      messages.some((m) => m.streaming === true && m.retrying === true),
     resumed,
     errored,
     /** Reconnects ran out; the run may still be alive and awaiting re-attach. */
@@ -546,7 +669,7 @@ export function createChatStream(
     compactAndContinue,
     cancel,
     inbox: steering.inbox,
-    withdrawQueued: (id: string) => steering.withdraw(id),
+    withdrawQueued: steering.withdraw,
     editQueued: (id: string, text: string) => steering.edit(id, text),
     holdQueued: (id: string, held: boolean) => steering.hold(id, held),
     /** Releases a Stop's hold. */

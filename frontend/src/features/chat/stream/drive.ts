@@ -1,43 +1,21 @@
 /**
- * Driving one run's SSE to its end — and picking one back up that got away.
+ * Drives one run's SSE to its end, and reattaches to one that got away.
  *
- * Everything a turn needs *after* the backend has accepted it: open the reader, fold what
- * arrives onto the right bubble, and tear the whole thing down exactly once when it ends.
- * What a frame means is `fold.ts`'s, what to send is the controller's; this file only ever
- * answers "is a turn in flight, and where is it up to".
- *
- * **Detached is not ended.** When the transport exhausts its reconnect budget the run may
- * still be alive server-side, so the drive leaves the turn in a third state — not
- * streaming, not settled — and *skips its teardown*. `sending` and the active run id keep
- * reporting it as in flight, which is what leaves the composer guarded and gives the
- * visibility/online listeners something to reattach to. Only a cancel, a supersede, or a
- * successful reattach settles it.
- *
- * **A generation counter guards every teardown.** A reattach or a thread switch supersedes
- * the drive in flight; that drive's `finally` must not clear state the new one now owns.
- * This is the difference between the two ways to stop: `supersede` orphans the running
- * drive (a new owner is taking over), while `stop` aborts the reader but lets that drive
- * finish tearing its own turn down — which is what a cancel wants, since the turn really
- * is over and still needs reconciling.
- *
- * **Each run restarts the sequence at 1.** So the fold's high-water mark is re-anchored
- * per drive: a fresh turn to 0, and a reattach to the last seq it folded, which replays
- * only the gap. Carrying the previous run's mark over suppresses the new turn's opening
- * events and the answer streams in blank.
+ * Detached is not ended: the run may be alive server-side, so teardown is skipped and
+ * `sending` and the run id stay set until a cancel, supersede or reattach.
  */
 
 import { createSignal, flush, onCleanup, type Accessor } from "solid-js";
 import { StreamDetachedError, streamRun, type RunEvent } from "~/lib/stream";
 import { toast } from "~/ui";
+import { isPrivateLocked } from "~/features/private/api";
+import { couldnt } from "../couldnt";
 import type { ActiveRun, ChatMessage } from "../model";
 import type { TranscriptSetter } from "./branching";
 import { FOLD_RUN_KIND, type FoldState } from "./fold";
 import { nextId, type PatchById } from "./patch";
 import { createReplayGate } from "./replayGate";
 
-/** What the drive is allowed to touch. Passed in rather than closed over, so the run
- *  lifecycle can be reasoned about without the store, the seam and the composer's
- *  state all being in scope at once. */
 export interface RunDriveDeps {
   messages: ChatMessage[];
   setMessages: TranscriptSetter;
@@ -72,6 +50,9 @@ export interface RunDriveDeps {
   refetchRun: (runId: string) => Promise<ActiveRun | null>;
   onConversationStarted?: (id: string) => void;
   onTurnComplete?: () => void;
+  /** The backend refuses the run because the Private area is locked. Resolves once the
+   *  client has caught up with the lock. */
+  onRefusedByLock: () => Promise<void>;
 }
 
 /** Where a reattach replays from, and — when the caller knows it — what kind of run it
@@ -113,10 +94,8 @@ export function seatAfterPrompt(
   return at < 0 ? null : at + 1;
 }
 
-/** Settle the title throbber when a run ends. A thread still waiting on its name keeps
- *  it while the backend finishes, since a name that lands after the run's stream closed
- *  is never announced on it. The clear only applies if the operator is still on that
- *  thread: switching away cleared it already, and another thread may now own it. */
+/** Settle the title throbber when a run ends: a title that lands after the stream closed is
+ *  never announced on it, and after a thread switch the throbber is another thread's. */
 export async function awaitLateTitle(
   conversationId: string | null,
   deps: Pick<
@@ -157,8 +136,9 @@ export interface RunDrive {
    *  orphan its teardown, because the caller is about to own this state. */
   supersede: () => void;
   /** Stop reading, but leave the running drive's teardown to it — the turn is over
-   *  and still has to be settled and reconciled. */
-  stop: () => void;
+   *  and still has to be settled and reconciled. Resolves once another turn can start,
+   *  without waiting for the reconcile, which skips a transcript that has moved on. */
+  stop: () => Promise<void>;
 }
 
 export function createRunDrive(deps: RunDriveDeps): RunDrive {
@@ -171,24 +151,19 @@ export function createRunDrive(deps: RunDriveDeps): RunDrive {
   };
   const [reattaching, setReattaching] = createSignal(false);
   let controller: AbortController | null = null;
-  // Bumped whenever a drive is superseded (a reattach aborts the prior reader, or a
-  // thread switch tears it down). A driveRun whose generation is stale skips its
-  // teardown so an aborted stalled reader can't clear the state — or refetch the
-  // wrong thread — out from under the drive that replaced it.
+  // A drive whose generation is stale skips its teardown, so it can't clear state or refetch
+  // out from under the drive or thread that replaced it.
   let driveGen = 0;
-  // Whether a drive is mid-flight — started and neither settled nor superseded. Read
-  // only by `supersede`, to tell leaving a live turn from merely switching threads.
+  // Lets `supersede` tell leaving a live turn from merely switching threads.
   let inFlight = false;
-  // The conversation a brand-new thread's first turn created, until the room has
-  // adopted its id. Held here rather than in the drive that happened to start it: a
-  // reattach replaces that drive, and it is the one that sees the turn end.
+  // Settles once the latest drive has let go of the room, before it re-reads the thread.
+  let ended: Promise<void> = Promise.resolve();
+  // A new thread's id awaiting adoption. Shared across drives, since a reattach replaces the
+  // drive that started the turn and is the one that sees it end.
   let pendingAdoption: string | null = null;
 
-  /** Drive a started run to completion: open the SSE, fold every event onto the
-   *  given assistant message, and on end clear streaming/sending, fire the
-   *  lifecycle callbacks, and refresh the session list. Shared by `send` and the
-   *  branching ops (regenerate/edit) so the run tail lives in one place.
-   *  `wasNew` reports a freshly-created conversation so its id can be adopted. */
+  /** Drive a started run to completion, folding its events onto `assistantId`. `wasNew` marks
+   *  a freshly created conversation, whose id is then adopted. */
   async function driveRun(
     runId: string,
     assistantId: string,
@@ -198,26 +173,38 @@ export function createRunDrive(deps: RunDriveDeps): RunDrive {
     replayThrough = 0,
   ): Promise<void> {
     const myGen = ++driveGen;
+    let released = (): void => {};
+    ended = new Promise((resolve) => {
+      released = resolve;
+    });
     inFlight = true;
     if (wasNew) pendingAdoption = deps.conversationId();
     // The fold listens to this drive and no other from here on.
     deps.state.epoch = myGen;
     deps.state.replayThrough = replayThrough;
     deps.state.activeRunId = runId;
-    deps.setErrored(false); // a fresh run supersedes any prior failure
-    setDetached(false); // a fresh run/reattach supersedes any prior detach
-    // Re-anchor the fold high-water mark to this run's sequence (see the header).
+    deps.setErrored(false);
+    setDetached(false);
+    // Each run restarts its sequence at 1, so a mark carried over would drop its first events.
     deps.state.maxFoldedSeq = fromSeq ?? 0;
-    // Events start folding onto the placeholder; a `message.injected` boundary
-    // retargets this as the run's segments split.
+    // A `message.injected` boundary retargets this as the run's segments split.
     deps.state.foldTarget = assistantId;
     deps.patchById(assistantId, (m) => {
       m.runId = runId;
-      m.detached = false; // a fresh drive/reattach supersedes any prior detach
+      m.detached = false;
     });
     let connected = false;
     let shown = false;
     let detachedNow = false;
+    // Keeps `activeRunId` and `sending`: the visibility and online listeners reattach by them.
+    const detach = (): void => {
+      setDetached(true);
+      deps.patchById(deps.state.foldTarget ?? assistantId, (m) => {
+        m.streaming = false;
+        m.queued = false;
+        m.detached = true;
+      });
+    };
     const gate = createReplayGate(replayThrough, (events) => {
       if (myGen !== driveGen) return;
       for (const ev of events) deps.foldEvent(assistantId, ev, myGen);
@@ -254,86 +241,62 @@ export function createRunDrive(deps: RunDriveDeps): RunDrive {
       if (myGen !== driveGen) {
         // superseded — nothing to surface
       } else if (err instanceof StreamDetachedError) {
-        // The transport gave up reconnecting, but the run may still be alive
-        // server-side: don't treat the turn as ended. Leave it in a distinct
-        // "detached" state (not streaming, not settled) with a re-attach
-        // affordance, and keep `activeRunId`/`sending` as-is so the composer
-        // stays guarded and the visibility/online resume listeners still see
-        // an in-flight run to reattach to.
         detachedNow = true;
-        setDetached(true);
-        deps.patchById(deps.state.foldTarget ?? assistantId, (m) => {
-          m.streaming = false;
-          m.queued = false;
-          m.detached = true;
-        });
+        detach();
         toast.error(
-          "Connection lost. The response may still be running — reconnect to continue.",
+          "Connection lost. The reply may still be running. Use Reconnect on the turn to follow it.",
         );
+      } else if (isPrivateLocked(err)) {
+        // No teardown: it reads the thread back, which is refused too.
+        detachedNow = true;
+        await deps.onRefusedByLock();
+        // The lock takes the thread off screen, which supersedes this drive.
+        flush();
+        if (myGen === driveGen) detach();
       } else {
-        toast.error(
-          (err as { detail?: string })?.detail ?? "Unable to reach Talos.",
-        );
+        toast.error(couldnt("follow the reply", err));
       }
     } finally {
-      // Skip teardown when superseded by a reattach/thread-switch (that drive
-      // owns the state now, and clearing it here would race it) or when this
-      // drive ended detached — the run isn't actually over, so `activeRunId`/
-      // `sending` must keep reporting it as in-flight until it's re-attached,
-      // cancelled, or superseded.
-      if (myGen === driveGen && !detachedNow) {
-        inFlight = false;
-        deps.state.activeRunId = null;
-        deps.patchById(deps.state.foldTarget ?? assistantId, (m) => {
-          m.streaming = false;
-          m.detached = false; // the turn is genuinely over — clear any stale banner
-          m.queued = false; // defensive: covers a resolve with no frames ever folded
-        });
-        // Commits the last chunk's signal writes (the title) before they are read below.
-        flush();
-        // Read before any await: by the time the transcript is reseated the backend may
-        // have emptied the queue into the turn this has to go looking for.
-        const due = deps.deliveryDue();
-        deps.setSending(false);
-        const conversationId = deps.conversationId();
-        void awaitLateTitle(conversationId, deps);
-        // Keyed on the id the first turn created rather than on `wasNew`: when a
-        // reattach took this turn over, the drive that sees it end is not the one that
-        // started it, and the thread's id would never have been adopted.
-        if (pendingAdoption !== null && pendingAdoption === conversationId) {
-          deps.onConversationStarted?.(conversationId);
-        }
-        pendingAdoption = null;
-        deps.onTurnComplete?.();
-        // Take the backend's account of the turn just recorded. The live messages carry
-        // client ids and no version count, so without this the ‹k/n› cycler never
-        // appears and a later regenerate/edit/delete/pin would address an id the
-        // backend doesn't know.
-        await deps.reseatAfterRun();
-        await deps.followQueued(due);
-      }
+      // No teardown when superseded (the state is another drive's) or detached (not over).
+      const reconciled =
+        myGen === driveGen && !detachedNow ? tearDown(assistantId) : undefined;
+      released();
+      await reconciled;
     }
   }
 
-  /** Reattach to a run that's already streaming (or just finished) and fold what
-   *  we missed, then continue live. Two callers:
-   *  - resume after a stalled/dropped transport (a backgrounded tab): the
-   *    assistant message still exists, so replay from `fromSeq` = the last seq we
-   *    folded — only the tail re-applies (the seq guard drops the overlap).
-   *  - a cold read mid-stream (page reload): the answer has no turn yet, so seed an
-   *    empty one bound to the run and replay the whole buffer (`fromSeq` 0).
-   *  Reuses `driveRun`, so the shared finally clears streaming/sending and
-   *  reconciles the persisted turn once the run ends.
-   *
-   *  **The seeded turn goes after the row the backend names, and nothing else is
-   *  invented.** The operator's prompt is persisted as the turn begins, so the thread
-   *  already holds it; only the streaming answer is missing. If the named row is not in
-   *  the transcript this holds (the run began after it was loaded), the thread is
-   *  re-read once rather than a prompt-less bubble being drawn into the wrong place.
-   *
-   *  **A fold seeds nothing.** It writes no answer, so there is no assistant turn to
-   *  find or to seed — its frames seat their own compaction turn — and a seeded one
-   *  would sit in the transcript as an empty, streaming bubble for the whole fold. */
+  /** End the turn on screen, then take the backend's account of it. Everything before the
+   *  first await belongs to this turn alone: `stop` lets the next one start right after. */
+  async function tearDown(assistantId: string): Promise<void> {
+    inFlight = false;
+    deps.state.activeRunId = null;
+    deps.patchById(deps.state.foldTarget ?? assistantId, (m) => {
+      m.streaming = false;
+      m.detached = false;
+      m.queued = false; // covers a resolve with no frames ever folded
+    });
+    // Commits the last chunk's signal writes (the title) before they are read below.
+    flush();
+    // Read before any await: by the time the transcript is reseated the backend may
+    // have emptied the queue into the turn this has to go looking for.
+    const due = deps.deliveryDue();
+    deps.setSending(false);
+    const conversationId = deps.conversationId();
+    void awaitLateTitle(conversationId, deps);
+    // Not `wasNew`: a reattach that took this turn over was never told the thread is new.
+    if (pendingAdoption !== null && pendingAdoption === conversationId) {
+      deps.onConversationStarted?.(conversationId);
+    }
+    pendingAdoption = null;
+    deps.onTurnComplete?.();
+    // The live messages carry client ids and no version count, so without this the ‹k/n›
+    // cycler never appears and a later edit or delete would address an unknown id.
+    await deps.reseatAfterRun();
+    await deps.followQueued(due);
+  }
+
+  /** Reattach to a run and fold what was missed. A resume replays after `fromSeq`; a cold
+   *  read has no answer turn yet, so one is seeded after the row the backend names. */
   async function reattachRun(
     runId: string,
     opts: ReattachOptions,
@@ -342,9 +305,8 @@ export function createRunDrive(deps: RunDriveDeps): RunDrive {
     // (its drive is superseded by the generation bump inside the next driveRun).
     controller?.abort();
     controller = null;
-    // The *last* matching turn: a steered run splits into several assistant
-    // segments sharing one runId, and only the newest is the live one. A fold
-    // anchors to no turn at all (`""`), so neither arm below touches one.
+    // A steered run splits into segments sharing a runId; only the last is live. A compaction
+    // gets `""`: its frames seat their own turn, and a seeded one would stay an empty bubble.
     let assistantId =
       (opts.kind ?? deps.state.runKind) === FOLD_RUN_KIND
         ? ""
@@ -356,14 +318,11 @@ export function createRunDrive(deps: RunDriveDeps): RunDrive {
       assistantId = nextId("a");
       let at = seatAfterPrompt(deps.messages, opts.promptMessageId);
       if (at === null) {
-        // The transcript does not hold the row this run answers: read the thread once
-        // and take the backend's word for where the answer goes. Still missing after
-        // that (a run with no prompt on record yet) means the end of what it holds.
+        // The run began after the transcript was loaded, so re-read once; still missing
+        // (no prompt on record yet) means append.
         const boundTo = deps.conversationId();
         const live = await deps.refetchRun(runId);
-        // The operator moved on while the read was out: this run belongs to a thread
-        // that is no longer on screen, and seating its bubble here would plant it in
-        // whichever thread is.
+        // The operator may have moved on; seating now would plant the bubble in another thread.
         if (deps.conversationId() !== boundTo) return;
         at =
           seatAfterPrompt(deps.messages, live?.promptMessageId) ??
@@ -384,32 +343,31 @@ export function createRunDrive(deps: RunDriveDeps): RunDrive {
     } else if (assistantId) {
       deps.patchById(assistantId, (m) => {
         m.streaming = true;
-        m.detached = false; // re-attaching supersedes the "connection lost" banner
+        m.detached = false;
       });
     }
-    // `driveRun` re-anchors `maxFoldedSeq` to the `fromSeq` passed below, so the
-    // resume replays only the gap after the last folded event.
     deps.setSending(true, !opts.seat);
     setReattaching(true);
+    // Clears RESYNCING on the first folded event; the finally is the safety net
+    // for a reattach that never connects (e.g. an immediate 404).
+    const driving = driveRun(
+      runId,
+      assistantId,
+      false,
+      opts.fromSeq,
+      () => setReattaching(false),
+      opts.replayThrough,
+    );
+    const myGen = driveGen;
     try {
-      // Clears RESYNCING on the first folded event; the finally is the safety net
-      // for a reattach that never connects (e.g. an immediate 404).
-      await driveRun(
-        runId,
-        assistantId,
-        false,
-        opts.fromSeq,
-        () => setReattaching(false),
-        opts.replayThrough,
-      );
+      await driving;
     } finally {
       setReattaching(false);
     }
-    // Skip the recovery when the attempt itself ended detached (reconnect budget
-    // exhausted, not a 404/empty buffer) — the run may still be alive, so reseating
-    // from the (possibly reply-less) persisted detail here would discard the
-    // re-attach affordance for no reason; leave the seed detached and let the
-    // operator/resume retry.
+    // Superseded: what is on screen belongs to another drive, or another thread.
+    if (myGen !== driveGen) return;
+    // Not when detached: the run may be alive, and reseating from a reply-less read would
+    // discard the reattach affordance.
     if (!isDetached && seeded && deps.state.maxFoldedSeq === opts.fromSeq)
       await deps.recoverLostRun();
   }
@@ -430,10 +388,8 @@ export function createRunDrive(deps: RunDriveDeps): RunDrive {
       deps.state.epoch = ++driveGen;
       setReattaching(false);
       setDetached(false);
-      // Leaving a live turn skips its teardown (above), and the list is what would have
-      // been refreshed by it — the new thread's row has to appear, and a run still going
-      // has to show as running. The id is deliberately *not* adopted: the operator went
-      // elsewhere, and adopting would seat them back on the thread they just left.
+      // The skipped teardown would have refreshed the list. The id is not adopted: that
+      // would seat the operator back on the thread they just left.
       pendingAdoption = null;
       if (inFlight) {
         inFlight = false;
@@ -444,6 +400,7 @@ export function createRunDrive(deps: RunDriveDeps): RunDrive {
       controller?.abort();
       controller = null;
       setDetached(false);
+      return ended;
     },
   };
 }

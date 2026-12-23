@@ -23,3 +23,5 @@ class NotificationView:
     created_at: datetime
     read_at: datetime | None
     resolved_at: datetime | None
+    #: Whether its thread is in the Private area. Known only to a read that looked it up.
+    private: bool = False

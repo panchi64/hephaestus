@@ -144,9 +144,15 @@ export function resetAllAccents(): AccentOverrides {
   return previous;
 }
 
-/** Put a whole override set back — the other half of UNDO. */
-export function restoreAccents(value: AccentOverrides): void {
-  update(sanitize(value));
+/** Put what a reset cleared back, except a color picked since. */
+export function restoreAccents(cleared: AccentOverrides): void {
+  const now = overrides();
+  update(
+    sanitize({
+      phosphor: { ...cleared.phosphor, ...now.phosphor },
+      paper: { ...cleared.paper, ...now.paper },
+    }),
+  );
 }
 
 /** Reactive accessor, for anything that needs to re-render on a palette change. */

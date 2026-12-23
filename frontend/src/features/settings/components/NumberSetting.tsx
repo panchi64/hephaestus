@@ -1,19 +1,17 @@
-import { createEffect, createSignal } from "solid-js";
+import { createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Button, Input, Row, Stack, Text, toast } from "~/ui";
-
-/** A whole number within `[min, max]`, or null when the field can't supply one.
- *  `Number("")` is 0, so a blanked field has to be rejected explicitly rather than read
- *  as zero. */
-export function wholeNumber(
-  raw: string,
-  { min = 1, max = Number.MAX_SAFE_INTEGER } = {},
-): number | null {
-  const n = Number(raw.trim());
-  if (raw.trim() === "" || !Number.isInteger(n) || n < min || n > max)
-    return null;
-  return n;
-}
+import {
+  Button,
+  errorText,
+  Input,
+  Row,
+  Stack,
+  Text,
+  toast,
+  useUnsavedGuard,
+} from "~/ui";
+import { createDraft } from "~/lib/createDraft";
+import { wholeNumber } from "../model";
 
 /** One preference's title and its explanation — the shape every block in a settings
  *  panel opens with. */
@@ -33,8 +31,8 @@ export function SettingHeader(props: {
   );
 }
 
-/** A whole-number preference with its own Save: seeded from what is stored, checked
- *  against its bounds, and reseeded from what the backend kept. */
+/** A whole-number preference with its own Save, enabled once the field differs from
+ *  what is stored. Leaving with a typed value asks first. */
 export function NumberSetting(props: {
   title: string;
   children: JSX.Element;
@@ -43,22 +41,30 @@ export function NumberSetting(props: {
   placeholder: string;
   min?: number;
   max?: number;
+  /** A caption above the field. */
+  label?: string;
+  /** A switch between the explanation and the field. */
+  toggle?: JSX.Element;
+  disabled?: boolean;
   /** What the operator is told when the field holds no number in range. */
   invalid: string;
   /** The thing being set, for the success and failure toasts. */
   noun: string;
   save: (value: number) => Promise<number | null>;
 }): JSX.Element {
-  const [draft, setDraft] = createSignal("");
+  const text = (n: number | null): string => (n === null ? "" : String(n));
+  const draft = createDraft(() => text(props.stored));
   const [saving, setSaving] = createSignal(false);
-  createEffect(
-    () => props.stored,
-    (stored) => {
-      setDraft(stored === null ? "" : String(stored));
-    },
-  );
+  const dirty = (): boolean => !props.disabled && draft.dirty();
+  useUnsavedGuard(dirty);
+
   const save = async () => {
-    const n = wholeNumber(draft(), { min: props.min ?? 1, max: props.max });
+    if (!dirty() || saving()) return;
+    const sent = draft.value();
+    const n = wholeNumber(sent, {
+      min: props.min ?? 1,
+      max: props.max,
+    });
     if (n === null) {
       toast.error(props.invalid);
       return;
@@ -66,10 +72,12 @@ export function NumberSetting(props: {
     setSaving(true);
     try {
       const saved = await props.save(n);
-      setDraft(saved === null ? "" : String(saved));
+      draft.keep(text(saved), sent);
       toast.success(`${props.noun} updated`);
-    } catch {
-      toast.error(`Unable to update the ${props.noun.toLowerCase()}.`);
+    } catch (err) {
+      toast.error(
+        `Couldn't update the ${props.noun.toLowerCase()}. ${errorText(err)}`,
+      );
     } finally {
       setSaving(false);
     }
@@ -77,26 +85,43 @@ export function NumberSetting(props: {
   return (
     <>
       <SettingHeader title={props.title}>{props.children}</SettingHeader>
-      <Row gap={2} align="center">
-        <div class="w-48">
-          <Input
-            type="number"
-            inputmode="numeric"
-            min={String(props.min ?? 1)}
-            max={props.max === undefined ? undefined : String(props.max)}
-            value={draft()}
-            onInput={(e) => setDraft(e.currentTarget.value)}
-            placeholder={props.placeholder}
-          />
-        </div>
-        <Button
-          variant="primary"
-          disabled={saving()}
-          onClick={() => void save()}
-        >
-          {saving() ? "Saving…" : "Save"}
-        </Button>
-      </Row>
+      {props.toggle}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <Row gap={2} align="end">
+          <Stack gap={1}>
+            <Show when={props.label}>
+              <Text variant="label" tone="dim">
+                {props.label}
+              </Text>
+            </Show>
+            <div class="w-48">
+              <Input
+                type="number"
+                inputmode="numeric"
+                aria-label={props.label ?? props.title}
+                min={String(props.min ?? 1)}
+                max={props.max === undefined ? undefined : String(props.max)}
+                value={draft.value()}
+                onInput={(e) => draft.set(e.currentTarget.value)}
+                placeholder={props.placeholder}
+                disabled={props.disabled}
+              />
+            </div>
+          </Stack>
+          <Button
+            variant="primary"
+            type="submit"
+            disabled={!dirty() || saving()}
+          >
+            {saving() ? "Saving…" : "Save"}
+          </Button>
+        </Row>
+      </form>
     </>
   );
 }

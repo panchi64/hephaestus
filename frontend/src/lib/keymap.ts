@@ -1,16 +1,19 @@
-/** One shared `document` keydown listener the whole app-side keymap registers
- *  bindings against, instead of every component attaching its own. Presentation
- *  only — a binding's `run()` relays intent (e.g. "toggle the panel"); it never
- *  decides anything itself. */
+/** The app's key bindings share one `document` keydown listener. */
 
 import { onCleanup } from "solid-js";
+// Not the `~/ui` barrel, whose composer imports this file.
+import { overlays } from "~/ui/overlayStack";
+import type { ListedCombo } from "./shortcuts";
 
-/** `combo` is lowercase, e.g. `"mod+shift+v"`, `"["`, `"p"`, `"escape"`. `"mod"` is
- *  `metaKey` on macOS, `ctrlKey` elsewhere. `when` gates the binding (checked only
- *  on a combo match); `run` is the effect. */
+/** `combo` is lowercase, e.g. `"mod+shift+v"`, `"["`, `"p"`, `"escape"`, and has a row in
+ *  Settings → Keyboard (`./shortcuts`). `"mod"` is `metaKey` on macOS, `ctrlKey` elsewhere.
+ *  `when` gates the binding (checked only on a combo match); `run` is the effect. */
 export interface KeyBinding {
-  combo: string;
+  combo: ListedCombo;
   when?: () => boolean;
+  /** What the key acts on. No binding runs under an open dialog, except where that dialog
+   *  holds this element. */
+  surface?: () => Element | null | undefined;
   run: () => void;
 }
 
@@ -92,10 +95,13 @@ function handleKeydown(e: KeyboardEvent): void {
   // it is ignored while typing.
   const typesText = !e.metaKey && !e.ctrlKey && !e.altKey;
   if (typesText && isEditableTarget(e.target)) return;
+  // An open menu takes the bare keys, as a field does.
+  if (typesText && overlays.top()?.dialog === false) return;
 
   for (const entry of registry) {
     for (const binding of entry.bindings()) {
       if (!combos.includes(binding.combo)) continue;
+      if (overlays.covers(binding.surface?.())) continue;
       if (binding.when && !binding.when()) continue;
       e.preventDefault();
       binding.run();

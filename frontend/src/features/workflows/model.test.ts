@@ -61,11 +61,9 @@ describe("charCount", () => {
 });
 
 describe("workflow status", () => {
-  it("says on or off, never published or draft", () => {
-    // Publishing is a skill crossing into the agent's view. Nothing here crosses
-    // anywhere, so borrowing that word would claim a boundary that does not exist.
-    expect(workflowStatusLabel(true)).toBe("ON");
-    expect(workflowStatusLabel(false)).toBe("OFF");
+  it("says whether the menu offers it, never published or draft", () => {
+    expect(workflowStatusLabel(true)).toBe("IN MENU");
+    expect(workflowStatusLabel(false)).toBe("HIDDEN");
     expect(workflowStatusFlag(true)).toBe("nominal");
     expect(workflowStatusFlag(false)).toBe("idle");
   });

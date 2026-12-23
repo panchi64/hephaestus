@@ -1,13 +1,16 @@
 import { describe, expect, test } from "bun:test";
+import { relativeTime } from "~/lib/format";
 import {
   OLDER_GROUP,
   PINNED_GROUP,
   groupSessions,
   rowAge,
   splitPrivate,
+  withRow,
   type SessionGroup,
   type WorkspaceDirectory,
 } from "./sessionGroups";
+import { threadTree, threadTreeDirectories } from "./__fixtures__/threadTree";
 import type { ChatSummary } from "./model";
 
 function session(id: string, extra: Partial<ChatSummary> = {}): ChatSummary {
@@ -27,9 +30,7 @@ function dir(id: string, label = id): WorkspaceDirectory {
   return { id, label };
 }
 
-/** The project behind each heading. Asserts the kind on the way through rather than
- *  reaching past it, so a recency group turning up here is a real failure and reads as
- *  one instead of as `undefined` in a diff. */
+/** The project behind each heading, failing on a recency group. */
 function projectIds(groups: SessionGroup[]): string[] {
   return groups.map((g) => {
     if (g.kind !== "directory")
@@ -38,15 +39,29 @@ function projectIds(groups: SessionGroup[]): string[] {
   });
 }
 
-/** A fixed vantage point. The bucket boundaries are the behaviour, so the tests have
- *  to stand somewhere known — mid-afternoon, so "earlier today" and "24 hours ago" are
- *  genuinely different days rather than the same one by luck. */
+/** Mid-afternoon, so "earlier today" and "24 hours ago" are different days. */
 const NOW = new Date(2026, 8, 10, 15, 0);
 
 /** `n` days before NOW, at noon — clear of both midnight boundaries. */
 function daysAgo(n: number): string {
   return new Date(2026, 8, 10 - n, 12, 0).toISOString();
 }
+
+test("the rail counts only the threads it has a row for", () => {
+  const list = [
+    session("loose"),
+    session("filed", { projectId: "p" }),
+    session("archived", { projectId: "gone" }),
+    session("under-archived", { parentId: "archived" }),
+    session("secret", { projectId: "gone", private: true }),
+  ];
+  const shown = withRow(list, [dir("p")]);
+  expect(shown.map((s) => s.id)).toEqual(["loose", "filed", "secret"]);
+  const drawn = groupSessions(splitPrivate(list).ordinary, {
+    directories: [dir("p")],
+  }).flatMap((g) => g.sessions);
+  expect(drawn).toHaveLength(splitPrivate(shown).ordinary.length);
+});
 
 describe("groupSessions", () => {
   test("threads with no project file by recency", () => {
@@ -113,11 +128,8 @@ describe("groupSessions", () => {
   });
 
   test("bucket edges land on local midnight across a DST change", () => {
-    // US DST began 2026-03-08. Standing on the 12th, the 7-day edge is midnight on the
-    // 5th — but reached by subtracting 7 × 86,400,000ms it lands at 23:00 on the 4th,
-    // which pulls a thread from just after midnight on the 5th into the wrong bucket.
-    // Only meaningful where the runner observes DST; elsewhere it simply asserts the
-    // ordinary boundary.
+    // Across US DST (2026-03-08), 7 × 24h back lands at 23:00 on the 4th, not midnight
+    // on the 5th. Only meaningful where the runner observes DST.
     const groups = groupSessions(
       [
         session("edge", {
@@ -130,9 +142,7 @@ describe("groupSessions", () => {
   });
 
   test("pinned threads come out into their own run, ahead of the rest", () => {
-    // `orderSessions` has already floated them, so the group is created first and leads
-    // the list. A pin that merely sorted to the top of Today was indistinguishable from
-    // anything else touched today.
+    // `orderSessions` floats pins to the top of the input.
     const groups = groupSessions(
       [
         session("kept", { updatedAt: daysAgo(40) }),
@@ -185,9 +195,7 @@ describe("groupSessions", () => {
   });
 
   test("two directories sharing a basename stay two groups", () => {
-    // The whole reason filing is by project id. Two repositories both holding a
-    // `frontend` are two places to work, and merging them would point one section's
-    // controls at whichever won.
+    // Merged, one section's controls would act on whichever project won.
     const groups = groupSessions(
       [session("a", { projectId: "p1" }), session("b", { projectId: "p2" })],
       { directories: [dir("p1", "acme/frontend"), dir("p2", "beta/frontend")] },
@@ -219,9 +227,7 @@ describe("groupSessions", () => {
   });
 
   test("groups holding threads appear in the order their first thread does", () => {
-    // The input arrives pinned-first-then-newest, and that ordering has to carry
-    // through: a pinned thread floats its whole workspace to the top. One rule,
-    // visible in the rows, rather than a second sort the operator cannot see.
+    // The input arrives pinned-first, so a pinned thread floats its whole section.
     const groups = groupSessions(
       [
         session("pinned", { projectId: "p1" }),
@@ -263,9 +269,7 @@ describe("groupSessions", () => {
   });
 
   test("a thread whose directory is not listed is left out", () => {
-    // The archived case. Archiving is the operator saying they no longer work there;
-    // sweeping the directory's threads loose into the list would honour the letter of
-    // that and none of the intent. Nothing is lost — un-archiving brings both back.
+    // An archived project's threads don't spill into the loose list.
     const groups = groupSessions(
       [
         session("archived", { projectId: "gone" }),
@@ -316,6 +320,12 @@ describe("rowAge", () => {
   test("an unparseable stamp has no age", () => {
     expect(rowAge("not a date", now)).toBeUndefined();
   });
+
+  test("agrees with the relative time Home prints", () => {
+    const stamp = ago(15 * 24 * 60 * MIN + 20 * 60 * MIN);
+    expect(rowAge(stamp, now)).toBe("15d");
+    expect(relativeTime(stamp, now)).toBe("15D AGO");
+  });
 });
 
 describe("threads opened from an agent tree", () => {
@@ -342,6 +352,53 @@ describe("threads opened from an agent tree", () => {
       now: new Date("2026-08-30T12:00:00Z"),
     });
     expect(ids(groups[0])).toEqual(["orphan"]);
+  });
+
+  test("a whole tree files depth-first under its top thread, siblings in list order", () => {
+    const groups = groupSessions(splitPrivate(threadTree).ordinary, {
+      directories: threadTreeDirectories,
+    });
+    expect(groups.map((g) => [g.label, ids(g)])).toEqual([
+      [
+        "March 2024",
+        [
+          "loose-b",
+          "loose-a",
+          "sub-late",
+          "grand",
+          "great",
+          "sub-early",
+          "orphan",
+        ],
+      ],
+      ["acme", ["filed", "filed-sub"]],
+    ]);
+  });
+
+  test("a parent cycle still files every thread once", () => {
+    const groups = groupSessions([
+      session("a", { parentId: "b" }),
+      session("b", { parentId: "a" }),
+    ]);
+    expect(groups.flatMap((g) => ids(g))).toEqual(["a", "b"]);
+  });
+
+  test("withRow keeps the list's order and drops an unlisted project's whole tree", () => {
+    const shown = withRow(threadTree, threadTreeDirectories);
+    expect(shown.map((s) => s.id)).toEqual([
+      "loose-b",
+      "sub-late",
+      "loose-a",
+      "sub-early",
+      "great",
+      "grand",
+      "orphan",
+      "filed-sub",
+      "filed",
+      "secret-stray",
+      "secret-sub",
+      "secret",
+    ]);
   });
 });
 

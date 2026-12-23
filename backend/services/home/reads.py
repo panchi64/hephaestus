@@ -17,18 +17,18 @@ import asyncio
 import hashlib
 import os
 import stat
-from collections import OrderedDict
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
+from core.bounded import BoundedDict
 from services.revisions import unified_patch
 from services.vm.guest_writes import GuestWrites
 
 from .within import read_within
 
-#: Conversations and files per conversation held; the least recently used goes past these.
+#: Conversations and files per conversation held; the least recently recorded goes past these.
 _MAX_CONVERSATIONS = 256
 _MAX_FILES = 200
 #: Past this a file's text is not kept, so an outside change to it is named without a diff.
@@ -83,7 +83,7 @@ class FileReads:
     """Every conversation's last-seen file versions, keyed by host path."""
 
     def __init__(self) -> None:
-        self._by_key: OrderedDict[str, OrderedDict[Path, Seen]] = OrderedDict()
+        self._by_key: BoundedDict[str, BoundedDict[Path, Seen]] = BoundedDict(_MAX_CONVERSATIONS)
 
     def saw(
         self, key: str, root: Path, rel: str, path: str, reported: str, *, seq: int = 0
@@ -99,9 +99,6 @@ class FileReads:
         files = self._files(key)
         host = root / rel
         files[host] = self._seen(path, root, rel, data, found[1], seq)
-        files.move_to_end(host)
-        while len(files) > _MAX_FILES:
-            _ = files.popitem(last=False)
 
     def last(self, key: str, host: Path) -> Seen | None:
         files = self._by_key.get(key)
@@ -115,7 +112,7 @@ class FileReads:
         for host in hosts:
             seen = files.get(host)
             if seen is not None:
-                files[host] = _stale(seen)
+                files.replace(host, _stale(seen))
 
     async def outside_changes_notice(
         self, key: str, writes: GuestWrites | None = None
@@ -160,17 +157,17 @@ class FileReads:
                 del files[host]
                 line = f"{seen.path} was deleted."
             elif isinstance(now, _Now):
-                files[host] = _stale(seen)
+                _keep(files, host, _stale(seen))
                 line = f"{seen.path} changed; read it again before editing it."
             else:
                 data, info = now
                 fresh = self._seen(seen.path, seen.root, seen.rel, data, info, start)
                 if fresh.hash == seen.hash:
-                    files[host] = fresh
+                    _keep(files, host, fresh)
                     continue
                 patch = unified_patch(seen.path, seen.text, data) if seen.text else None
                 shown = patch is not None and len(patch) <= min(budget, _NOTICE_FILE_CHARS)
-                files[host] = fresh if shown else _stale(fresh)
+                _keep(files, host, fresh if shown else _stale(fresh))
                 if shown and patch is not None:
                     budget -= len(patch)
                     line = f"{seen.path}:\n```diff\n{patch.rstrip()}\n```"
@@ -196,14 +193,20 @@ class FileReads:
             seq=seq,
         )
 
-    def _files(self, key: str) -> OrderedDict[Path, Seen]:
+    def _files(self, key: str) -> BoundedDict[Path, Seen]:
         files = self._by_key.get(key)
         if files is None:
-            files = self._by_key[key] = OrderedDict()
-        self._by_key.move_to_end(key)
-        while len(self._by_key) > _MAX_CONVERSATIONS:
-            _ = self._by_key.popitem(last=False)
+            files = BoundedDict[Path, Seen](_MAX_FILES)
+        self._by_key[key] = files
         return files
+
+
+def _keep(files: BoundedDict[Path, Seen], host: Path, seen: Seen) -> None:
+    """Update ``host`` in place, or record it anew if it was evicted during an await."""
+    if host in files:
+        files.replace(host, seen)
+    else:
+        files[host] = seen
 
 
 def _stale(seen: Seen) -> Seen:

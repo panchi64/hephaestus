@@ -1,11 +1,26 @@
-import { createEffect, createSignal, Match, Show, Switch } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  Match,
+  Show,
+  Switch,
+} from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { isApiError } from "~/lib/api";
 import { createSettled } from "~/lib/settled";
-import { ConstructionReveal, toast } from "~/ui";
+import {
+  ConstructionReveal,
+  errorText,
+  Resource,
+  Text,
+  toast,
+  useUnsavedGuard,
+} from "~/ui";
+import { useModelReads } from "~/features/settings/useModelReads";
 import {
   endpointsLanded,
   endpointsListing,
+  modelGroups,
   refreshEndpoints,
   refreshRoles,
   rolesLanded,
@@ -13,16 +28,19 @@ import {
 } from "~/lib/stores/models";
 import { completeOnboarding, useLocalServers } from "./data";
 import {
+  chatChoices,
   chatReady,
   endpointReady,
+  preferredChoice,
   resumeStep,
   STEPS,
+  stepCounter,
   stepIndex,
   workingEndpoints,
   type LocalServer,
   type StepId,
 } from "./model";
-import { BriefingSlot } from "./components/briefingSlot";
+import { StepSlotContext } from "./components/stepSlot";
 import { ChatModelStep } from "./components/ChatModelStep";
 import { TalosBriefing } from "./components/TalosBriefing";
 import { EndpointStep } from "./components/EndpointStep";
@@ -39,12 +57,21 @@ const RAIL_WIDTH = 260;
 export function OnboardingScreen(): JSX.Element {
   const endpoints = endpointsListing;
   const roles = rolesListing;
+  const reads = useModelReads();
   const scan = createSettled(useLocalServers());
   const servers = (): LocalServer[] => scan.value() ?? [];
   const scanning = (): boolean => scan.value() === undefined;
+  const chatModels = createMemo(() =>
+    chatChoices(modelGroups(), endpoints() ?? [], servers()),
+  );
+  const recommendedChat = createMemo(() =>
+    preferredChoice(chatModels(), endpoints() ?? [], servers()),
+  );
   const [step, setStep] = createSignal<StepId | null>(null);
   const [visited, setVisited] = createSignal<Set<StepId>>(new Set());
   const [briefing, setBriefing] = createSignal("");
+  const [unsaved, setUnsaved] = createSignal(false);
+  const leave = useUnsavedGuard(unsaved);
 
   let placed = false;
   createEffect(
@@ -101,7 +128,7 @@ export function OnboardingScreen(): JSX.Element {
   });
 
   const go = (id: StepId): void => {
-    if (reachable(id)) setStep(id);
+    if (reachable(id) && id !== step()) void leave(() => setStep(id));
   };
   const next = (): void => {
     const s = step();
@@ -111,7 +138,7 @@ export function OnboardingScreen(): JSX.Element {
   const back = (): void => {
     const s = step();
     const previous = s ? STEPS[stepIndex(s) - 1] : undefined;
-    if (previous) setStep(previous.id);
+    if (previous) void leave(() => setStep(previous.id));
   };
 
   /** A refused finish: the read counts at the refusal, until both reads land again and
@@ -121,9 +148,7 @@ export function OnboardingScreen(): JSX.Element {
     try {
       await completeOnboarding();
     } catch (e) {
-      toast.error(
-        isApiError(e) ? e.detail : "Unable to finish the walkthrough.",
-      );
+      toast.error(`Couldn't finish the walkthrough. ${errorText(e)}`);
       resyncFrom = [endpointsLanded(), rolesLanded()];
       refreshEndpoints();
       refreshRoles();
@@ -150,7 +175,7 @@ export function OnboardingScreen(): JSX.Element {
   return (
     <div class="flex h-screen overflow-hidden text-text">
       <aside
-        class="shrink-0 overflow-hidden"
+        class="shrink-0 overflow-hidden max-md:hidden"
         style={{ width: `${RAIL_WIDTH}px` }}
       >
         <PreparationRail
@@ -162,15 +187,28 @@ export function OnboardingScreen(): JSX.Element {
           onGo={go}
         />
       </aside>
-      <main class="flex min-w-0 flex-1 justify-center overflow-y-auto px-6 py-12">
+      <main class="flex min-w-0 flex-1 justify-center overflow-y-auto px-6 py-12 max-md:px-3">
+        <Show when={step() === null}>
+          <Resource
+            data={reads.ready}
+            errorMessage="Couldn't read the models"
+            onRetry={reads.retry}
+          >
+            {() => null}
+          </Resource>
+        </Show>
         <ConstructionReveal
           when={step() !== null}
           origin="top-left"
           class="my-auto h-fit w-full max-w-xl"
-          contentClass="flex flex-col gap-4 p-6"
+          contentClass="flex flex-col gap-4 p-6 max-md:p-3"
         >
+          {/* The step list is hidden at this width, so the position is shown here. */}
+          <Text variant="micro" tone="dim" class="font-mono md:hidden">
+            {stepCounter(step() ?? "endpoint")}
+          </Text>
           <TalosBriefing text={briefing()} />
-          <BriefingSlot value={setBriefing}>
+          <StepSlotContext value={{ setBriefing, setUnsaved }}>
             <Show when={step()} keyed>
               {(current) => (
                 <Switch>
@@ -184,6 +222,8 @@ export function OnboardingScreen(): JSX.Element {
                   <Match when={current === "chat"}>
                     <ChatModelStep
                       servers={servers()}
+                      choices={chatModels()}
+                      recommended={recommendedChat()}
                       onBack={back}
                       onContinue={next}
                     />
@@ -191,6 +231,7 @@ export function OnboardingScreen(): JSX.Element {
                   <Match when={current === "roles"}>
                     <RolesStep
                       servers={servers()}
+                      chatModels={chatModels()}
                       onBack={back}
                       onContinue={next}
                     />
@@ -204,7 +245,7 @@ export function OnboardingScreen(): JSX.Element {
                 </Switch>
               )}
             </Show>
-          </BriefingSlot>
+          </StepSlotContext>
         </ConstructionReveal>
       </main>
     </div>

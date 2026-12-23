@@ -45,7 +45,7 @@ export function CompactionTurn(props: { message: ChatMessage }): JSX.Element {
             right={<Frames class="text-micro text-info shrink-0" />}
           >
             <div class="divide-line divide-y">
-              <Row legend="Folding">
+              <Row legend="Compacting">
                 <Text variant="code" tone="dim">
                   {c().messages} {c().messages === 1 ? "message" : "messages"}
                   <Show when={c().tokensEstimate > 0}>
@@ -163,8 +163,8 @@ function Settled(props: { message: ChatMessage }): JSX.Element {
               screen distinguishes "those turns are gone" from "the model stopped reading
               them", and only one of those is true. */}
           <Text variant="micro" tone="dim">
-            Dimmed turns above are no longer sent to the model — this summary
-            stands in for them. The transcript keeps every one.
+            Dimmed turns above are no longer sent to the model. This summary
+            stands in for them, and the thread keeps every one.
           </Text>
         </Row>
         {/* The sections are the backend's parse of this very checkpoint, not a second

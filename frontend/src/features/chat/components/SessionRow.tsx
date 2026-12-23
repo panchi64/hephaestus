@@ -13,6 +13,7 @@ import {
   type RailRowProps,
   type RailRowState,
 } from "~/ui";
+import { useNow } from "~/lib/useNow";
 import { REVEAL_SPEED_MS } from "../data";
 import type { ChatActivity, ChatOutcome } from "../model";
 import { resolveRunState, runStateSpec, type RunState } from "../runState";
@@ -53,12 +54,6 @@ export const ROW_STATE: Record<RunState, RailRowState> = {
   cancelled: "idle",
 };
 
-/** What a failed row says in its readout, in the alert tone. */
-const FAILURE_WORD: Partial<Record<RunState, string>> = {
-  error: "failed",
-  blocked: "limit",
-};
-
 /**
  * One thread in the rail: a square glyph, the title, and a readout (`RailRow`).
  *
@@ -68,7 +63,7 @@ const FAILURE_WORD: Partial<Record<RunState, string>> = {
  * - **running** — the accent square blinking and the elapsed clock;
  * - **waiting** — the action tier's echo: an inset edge and a tint in the ask's tone,
  *   tagged `Waiting`, `Question` or `Decision`;
- * - **failed / limit** — a red square and the word in red.
+ * - **failed / limit reached** — a red square and the words in red.
  *
  * Under the pointer the age gives way to the row's `···` menu, in the same slot.
  */
@@ -84,10 +79,11 @@ export function SessionRow(props: SessionRowProps): JSX.Element {
     const s = state();
     return s ? ROW_STATE[s] : "idle";
   };
-  const failure = () => {
-    const s = state();
-    return s ? FAILURE_WORD[s] : undefined;
-  };
+  /** The state's word, for a row with no clock or tag to say it. */
+  const word = () =>
+    rowState() === "failed" || rowState() === "queued"
+      ? spec()?.word.toLowerCase()
+      : undefined;
 
   const title = (
     <Show
@@ -106,10 +102,8 @@ export function SessionRow(props: SessionRowProps): JSX.Element {
     </Show>
   );
 
-  // How long this thread has been working, on the row — the rail is where the operator
-  // watches several at once. The list carries no run start; the thread's last write is
-  // the turn that started the run, so it is shown only while work is live, where it is
-  // still the answer to "how long has this been going", and never at rest.
+  // The list carries no run start, so a live row's clock counts from the thread's last
+  // write, which is the turn that started the run.
   const readout = (): JSX.Element => (
     <>
       <Show when={props.retitling}>
@@ -119,25 +113,23 @@ export function SessionRow(props: SessionRowProps): JSX.Element {
       <Show when={rowState() === "waiting"}>
         <RailTag>{ACTION_TONES[props.awaitingKind ?? "approval"].tag}</RailTag>
       </Show>
-      <Show when={rowState() === "queued"}>
-        <span>queued</span>
-      </Show>
       <Show when={rowState() === "running" && props.updatedAt}>
         {(startedAt) => (
           <MetClock startedAt={startedAt()} variant="micro" prefix={false} />
         )}
       </Show>
-      <Show when={failure()}>{(word) => <span>{word()}</span>}</Show>
+      <Show when={word()}>{(said) => <span>{said()}</span>}</Show>
       <Show when={spec()}>
         {(s) => <span class="sr-only">{s().spoken}</span>}
       </Show>
     </>
   );
 
+  const now = useNow(60_000);
   // The age only where nothing louder holds the slot.
   const age = () =>
     rowState() === "idle" && props.updatedAt && !props.retitling
-      ? rowAge(props.updatedAt)
+      ? rowAge(props.updatedAt, new Date(now()))
       : undefined;
 
   return (

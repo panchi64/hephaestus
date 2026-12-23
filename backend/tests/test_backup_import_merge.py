@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import tempfile
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -11,12 +12,23 @@ from sqlmodel import Session, select
 
 from core.db import init_db, make_engine
 from core.vault import Vault
+from models._backup import BackupSpec
 from models.memory import Memory
 from models.registry import ModelRole
 from models.skill import Skill, SkillFile
-from services.backup import BackupFormatError, BackupSecretError, BackupService
+from services.agent_models import AgentModels, ChoosableModel, ModelPin
+from services.agents import AgentStore
+from services.backup import (
+    BackupFormatError,
+    BackupSecretError,
+    BackupService,
+    discover_entities,
+    sections,
+)
+from services.backup.manifest import section_order
 from services.memory import MemoryStore
 from services.memory_files import MemoryFolder
+from services.projects import ProjectStore
 from services.registry import ModelRegistry
 from services.settings_store import SettingsStore
 from services.skills import SkillStore
@@ -36,6 +48,12 @@ async def _host(tmp_path: Path, name: str) -> tuple[Engine, Vault, BackupService
     return engine, vault, BackupService(engine, vault, SettingsStore(engine))
 
 
+async def saved(source: BackupService, owner_id: str, include: list[str] | None = None) -> BytesIO:
+    """An export as the file it is saved to."""
+    file, _ = await source.export(owner_id, BACKUP_SECRET, include=include)
+    return BytesIO(b"".join(file.chunks()))
+
+
 def _memories(engine: Engine, vault: Vault) -> MemoryStore:
     folder = MemoryFolder(Path(tempfile.mkdtemp()) / "memory")
     return MemoryStore(engine, vault, DegradedEmbedder(), folder)
@@ -53,7 +71,7 @@ async def test_reimporting_the_same_file_twice_changes_nothing(tmp_path: Path):
     store = _memories(source_engine, source_vault)
     _ = await store.remember(OWNER, "Deploys go out on Thursdays")
     _ = await store.remember(OWNER, "The wifi password is on the fridge")
-    envelope, _ = await source.export(OWNER, BACKUP_SECRET)
+    envelope = await saved(source, OWNER)
 
     target_engine, _target_vault, target = await _host(tmp_path, "target")
     first = await target.import_backup(OWNER, BACKUP_SECRET, envelope)
@@ -69,7 +87,7 @@ async def test_reimporting_the_same_file_twice_changes_nothing(tmp_path: Path):
 async def test_a_record_that_exists_by_natural_key_is_not_duplicated(tmp_path: Path):
     source_engine, source_vault, source = await _host(tmp_path, "source")
     _ = await _memories(source_engine, source_vault).remember(OWNER, "Deploys go out on Thursdays")
-    envelope, _ = await source.export(OWNER, BACKUP_SECRET)
+    envelope = await saved(source, OWNER)
 
     # The target already knows this fact — same content, its own row, its own id.
     target_engine, target_vault, target = await _host(tmp_path, "target")
@@ -85,7 +103,7 @@ async def test_imported_records_are_attributed_to_the_importing_operator(tmp_pat
     source_engine, source_vault, source = await _host(tmp_path, "source")
     # Exported by one owner…
     _ = await _memories(source_engine, source_vault).remember(OTHER_OWNER, "A fact")
-    envelope, _ = await source.export(OTHER_OWNER, BACKUP_SECRET)
+    envelope = await saved(source, OTHER_OWNER)
 
     # …imported by another: the ownership seam is re-stamped, not carried over.
     target_engine, _target_vault, target = await _host(tmp_path, "target")
@@ -103,7 +121,7 @@ async def test_a_skill_and_its_files_survive_the_round_trip(tmp_path: Path):
         OWNER, name="deploy-runbook", description="How we ship", body="1. Push."
     )
     _ = await skills.put_file(OWNER, skill.id, "scripts/ship.sh", b"#!/bin/sh\necho shipping\n")
-    envelope, _ = await source.export(OWNER, BACKUP_SECRET, include=["skills"])
+    envelope = await saved(source, OWNER, include=["skills"])
 
     target_engine, target_vault, target = await _host(tmp_path, "target")
     report = await target.import_backup(OWNER, BACKUP_SECRET, envelope)
@@ -130,7 +148,7 @@ async def test_include_limits_what_a_restore_touches(tmp_path: Path):
     _ = await SkillStore(source_engine, source_vault).create(
         OWNER, name="a-skill", description="d", body="b"
     )
-    envelope, _ = await source.export(OWNER, BACKUP_SECRET)
+    envelope = await saved(source, OWNER)
 
     target_engine, _, target = await _host(tmp_path, "target")
     report = await target.import_backup(OWNER, BACKUP_SECRET, envelope, include=["memories"])
@@ -142,13 +160,13 @@ async def test_include_limits_what_a_restore_touches(tmp_path: Path):
 async def test_a_wrong_secret_or_a_foreign_file_is_refused(tmp_path: Path):
     source_engine, source_vault, source = await _host(tmp_path, "source")
     _ = await _memories(source_engine, source_vault).remember(OWNER, "A fact")
-    envelope, _ = await source.export(OWNER, BACKUP_SECRET)
+    envelope = await saved(source, OWNER)
 
     _, _, target = await _host(tmp_path, "target")
     with pytest.raises(BackupSecretError):
         _ = await target.import_backup(OWNER, "wrong-secret", envelope)
     with pytest.raises(BackupFormatError):
-        _ = await target.import_backup(OWNER, BACKUP_SECRET, {"format": "something-else"})
+        _ = await target.import_backup(OWNER, BACKUP_SECRET, BytesIO(b'{"format": "other"}'))
 
 
 # --- regression: a skipped parent must not orphan its children -------------
@@ -166,7 +184,7 @@ async def test_files_of_a_skipped_skill_land_on_the_local_skill(tmp_path: Path):
         OWNER, name="triage", description="How we triage", body="1. Read the page."
     )
     _ = await source_skills.put_file(OWNER, skill.id, "run.sh", b"#!/bin/sh\necho triage\n")
-    envelope, _ = await source.export(OWNER, BACKUP_SECRET, include=["skills"])
+    envelope = await saved(source, OWNER, include=["skills"])
 
     target_engine, target_vault, target = await _host(tmp_path, "target")
     target_skills = SkillStore(target_engine, target_vault)
@@ -195,7 +213,7 @@ async def test_a_file_the_local_skill_already_has_is_not_duplicated(tmp_path: Pa
     source_skills = SkillStore(source_engine, source_vault)
     skill = await source_skills.create(OWNER, name="triage", description="d", body="b")
     _ = await source_skills.put_file(OWNER, skill.id, "run.sh", b"from the backup\n")
-    envelope, _ = await source.export(OWNER, BACKUP_SECRET, include=["skills"])
+    envelope = await saved(source, OWNER, include=["skills"])
 
     target_engine, target_vault, target = await _host(tmp_path, "target")
     target_skills = SkillStore(target_engine, target_vault)
@@ -220,7 +238,7 @@ async def test_a_role_chain_repoints_at_a_skipped_endpoint(tmp_path: Path):
         OWNER, name="workstation", base_url="http://source.invalid/v1"
     )
     await source_registry.set_role(OWNER, "main", [endpoint.id])
-    envelope, _ = await source.export(OWNER, BACKUP_SECRET, include=["settings"])
+    envelope = await saved(source, OWNER, include=["settings"])
 
     target_engine, target_vault, target = await _host(tmp_path, "target")
     target_registry = ModelRegistry(target_engine, target_vault)
@@ -236,3 +254,72 @@ async def test_a_role_chain_repoints_at_a_skipped_endpoint(tmp_path: Path):
     assert role.endpoint_ids == [local.id], "the chain must name an endpoint that exists here"
     # And it resolves — the reason the id matters at all.
     assert (await target_registry.get_endpoint(OWNER, role.endpoint_ids[0])).name == "workstation"
+
+
+async def test_agents_and_preferences_follow_the_endpoint_and_project_already_here(tmp_path: Path):
+    """The host has the same endpoint and project under ids of its own, so everything in the
+    file that names the source's has to end up naming these."""
+    folder = tmp_path / "site"
+    folder.mkdir()
+    source_engine, source_vault, source = await _host(tmp_path, "source")
+    target_engine, target_vault, target = await _host(tmp_path, "target")
+    theirs = await ModelRegistry(source_engine, source_vault).create_endpoint(
+        OWNER, name="workstation", base_url="http://source.invalid/v1"
+    )
+    ours = await ModelRegistry(target_engine, target_vault).create_endpoint(
+        OWNER, name="workstation", base_url="http://target.invalid/v1"
+    )
+    source_settings, target_settings = SettingsStore(source_engine), SettingsStore(target_engine)
+    source_projects = ProjectStore(source_engine, source_vault, source_settings)
+    target_projects = ProjectStore(target_engine, target_vault, target_settings)
+    their_project = await source_projects.create(OWNER, "Site", str(folder))
+    our_project = await target_projects.create(OWNER, "Site", str(folder))
+    assert (their_project.id, theirs.id) != (our_project.id, ours.id)
+
+    await source_projects.activate(OWNER, their_project.id)
+    _ = await AgentStore(source_engine, source_vault).create(
+        OWNER, {"name": "scout", "description": "Looks", "endpoint_id": theirs.id, "model": "m"}
+    )
+    source_models = AgentModels(source_settings)
+    await source_models.set_pin(OWNER, "builtin:explorer", ModelPin(endpoint_id=theirs.id))
+    await source_models.set_choosable(OWNER, [ChoosableModel(endpoint_id=theirs.id, model="m")])
+
+    report = await target.import_backup(OWNER, BACKUP_SECRET, await saved(source, OWNER))
+
+    assert report.skipped["settings"] == 2
+    [agent] = await AgentStore(target_engine, target_vault).list(OWNER)
+    assert (agent.endpoint_id, agent.model) == (ours.id, "m")
+    assert await target_projects.active_id(OWNER) == our_project.id
+    target_models = AgentModels(target_settings)
+    assert (await target_models.pins(OWNER))["builtin:explorer"].endpoint_id == ours.id
+    assert [m.endpoint_id for m in await target_models.choosable(OWNER)] == [ours.id]
+
+
+def test_sections_import_after_the_ones_they_require():
+    order = sections()
+    for entity in discover_entities():
+        for needed in entity.spec.requires:
+            assert order.index(needed) < order.index(entity.spec.section)
+
+
+def test_markers_no_order_satisfies_are_refused_by_name():
+    circle = [
+        BackupSpec(section="a", requires=("b",)),
+        BackupSpec(section="b", requires=("c",)),
+        BackupSpec(section="c", requires=("a",)),
+        BackupSpec(section="d"),
+    ]
+    with pytest.raises(ValueError, match="in a circle: .*a.*→"):
+        _ = section_order(circle)
+    with pytest.raises(ValueError, match="'a' requires typo"):
+        _ = section_order([BackupSpec(section="a", requires=("typo",))])
+
+
+async def test_a_circle_among_the_markers_stops_the_app_from_starting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(
+        ModelRole, "__backup__", BackupSpec(section="settings", requires=("threads",))
+    )
+    with pytest.raises(ValueError, match="in a circle"):
+        _ = await _host(tmp_path, "broken")

@@ -14,7 +14,11 @@ export const Router = createRouter({
           path: "/calendar",
           component: lazy(() => import("./routes/(app)/calendar")),
         },
-        { path: "/chat", component: lazy(() => import("./routes/(app)/chat")) },
+        // One entry for every thread, so the room stays mounted between them.
+        {
+          path: "/chat/:threadId?",
+          component: lazy(() => import("./routes/(app)/chat")),
+        },
         {
           path: "/compare",
           component: lazy(() => import("./routes/(app)/compare")),
@@ -42,3 +46,10 @@ export const Router = createRouter({
     { path: "*404", component: lazy(() => import("./routes/[...404]")) },
   ],
 });
+
+type AppRoute = (typeof Router.routes)[0]["children"][number]["path"];
+type WithoutParams<Path extends string> =
+  Path extends `${infer Page}/:${string}` ? Page : Path;
+
+/** The pages in the shell. A link inside the app names one, so it can't lead nowhere. */
+export type PagePath = WithoutParams<AppRoute>;

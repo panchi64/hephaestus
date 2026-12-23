@@ -1,16 +1,19 @@
 import { query, revalidate } from "@solidjs/router";
 import { createMemo, type Accessor } from "solid-js";
+import {
+  ensureUnlocked,
+  isPrivateLocked,
+  pinSet,
+  refreshPrivateStatus,
+} from "~/features/private";
 import { api } from "~/lib/api";
 import type {
   BackupContents,
-  BackupEnvelope,
-  BackupExport,
+  BackupFile,
   BackupImportReport,
   BackupInclude,
   BackupManifest,
 } from "./model";
-
-/* ── Manifest + contents (the seam) ───────────────────────────────────────── */
 
 const getLastBackup = query(
   () => api.get<BackupManifest | null>("/backup/manifest"),
@@ -25,9 +28,7 @@ export function refreshBackup(): void {
   revalidate([getLastBackup.key, getBackupContents.key]);
 }
 
-/** The last export the operator took, or null if they never have — the backend
- *  reports the absence rather than inventing one, and the screen renders its own
- *  empty state from that. */
+/** The last export that was sent in full, or null if there never was one. */
 export function useLastBackup(): Accessor<BackupManifest | null> {
   return createMemo(() => getLastBackup());
 }
@@ -38,43 +39,70 @@ export function useBackupContents(): Accessor<BackupContents> {
   return createMemo(() => getBackupContents());
 }
 
-/* ── Mutations ────────────────────────────────────────────────────────────── */
+/** Runs `request`, again after the PIN prompt if the Private area was shut; undefined if
+ *  dismissed. Not `withPrivateAccess`: a restored workspace may have no PIN to choose yet. */
+async function askingForPin<T>(
+  request: () => Promise<T>,
+): Promise<T | undefined> {
+  try {
+    return await request();
+  } catch (err) {
+    if (!isPrivateLocked(err)) throw err;
+    return (await ensureUnlocked()) ? request() : undefined;
+  }
+}
 
-/**
- * Take an export, encrypted under `secret` alone — the recovery passphrase is
- * separate from the login password and is not stored anywhere, so losing it makes
- * the file unrecoverable. `include` omitted ⇒ every section.
- *
- * The envelope comes back as a JSON object rather than a file download; the caller
- * serializes it to disk with the bytes already in hand.
- */
+/** The backup file, sealed under `secret` alone, which is stored nowhere. A Blob, since a
+ *  large file doesn't fit in one JavaScript string. Undefined when the operator dismissed
+ *  the PIN prompt. */
 export async function exportBackup(
   secret: string,
-  include?: BackupInclude[],
-): Promise<BackupExport> {
-  const result = await api.post<BackupExport>("/backup/export", {
-    secret,
-    ...(include ? { include } : {}),
-  });
+  include: BackupInclude[],
+): Promise<BackupFile | undefined> {
+  const response = await askingForPin(() =>
+    api.postForResponse("/backup/export", { secret, include }),
+  );
+  if (!response) return undefined;
+  const about = response.headers;
+  const file = {
+    blob: await response.blob(),
+    opensHere: about.get("X-Backup-Opens-Here") !== "false",
+    memoryNeeded: Number(about.get("X-Backup-Memory-Needed")),
+    answering: about.get("X-Backup-Answering") === "true",
+  };
   refreshBackup();
-  return result;
+  return file;
+}
+
+/** The upload form: the file as it is on disk, and the passphrase in the body, where no
+ *  log records it. */
+export function importForm(secret: string, file: File): FormData {
+  const form = new FormData();
+  form.append("secret", secret);
+  form.append("file", file, file.name);
+  return form;
 }
 
 /**
- * Merge an archive into this host. Never an overwrite: records that already exist
- * are skipped, so importing the same file twice changes nothing the second time.
- * A wrong secret answers 400, a malformed archive 422.
+ * Merges a backup file into this host, skipping records that already exist. A wrong secret
+ * answers 400, a malformed file 422, an oversized one 413. Undefined when the operator
+ * dismissed the PIN prompt.
+ *
+ * The lock is read before the file is sent: a browser reports an upload refused partway as a
+ * dropped connection, not as the refusal.
  */
 export async function importBackup(
   secret: string,
-  envelope: BackupEnvelope,
-  include?: BackupInclude[],
-): Promise<BackupImportReport> {
-  const report = await api.post<BackupImportReport>("/backup/import", {
-    secret,
-    envelope,
-    ...(include ? { include } : {}),
-  });
-  refreshBackup();
+  file: File,
+): Promise<BackupImportReport | undefined> {
+  await refreshPrivateStatus();
+  if (pinSet() && !(await ensureUnlocked())) return undefined;
+  const report = await askingForPin(() =>
+    api.postForm<BackupImportReport>(
+      "/backup/import",
+      importForm(secret, file),
+    ),
+  );
+  if (report) refreshBackup();
   return report;
 }

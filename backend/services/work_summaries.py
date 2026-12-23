@@ -195,19 +195,22 @@ class WorkSummaryService:
             return 0
         idle_minutes = await get_work_summary_idle_minutes(self._settings_store, self._owner_id)
         idle_before = datetime.now(UTC) - timedelta(minutes=idle_minutes)
+        now = time.monotonic()
+        # An entry this long past its retry belongs to a thread that is gone or no longer stale.
+        self._failures = {
+            cid: entry for cid, entry in self._failures.items() if now - entry[1] < _BACKOFF[-1]
+        }
         candidates = await self._store.work_summary_candidates(
             self._owner_id,
             idle_before=idle_before,
             limit=self._settings.work_summary_max_per_sweep,
+            exclude=[cid for cid, (_, retry_at) in self._failures.items() if now < retry_at],
         )
         written = 0
-        now = time.monotonic()
         for conversation_id in candidates:
             if self._runs.busy(self._owner_id):
                 break
-            failures, retry_at = self._failures.get(conversation_id, (0, 0.0))
-            if now < retry_at:
-                continue
+            failures, _ = self._failures.get(conversation_id, (0, 0.0))
             try:
                 outcome = await self._yielding(self._summarize(conversation_id))
             except _Yielded:

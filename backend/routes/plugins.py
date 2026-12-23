@@ -149,7 +149,7 @@ async def import_plugin(request: Request, file: Annotated[UploadFile, File()]) -
     """A plugin from a zip of its files, as a draft."""
     data = await file.read(BUNDLE_MAX_BYTES * 4 + 1)
     if len(data) > BUNDLE_MAX_BYTES * 4:
-        raise HTTPException(status_code=413, detail="that archive is too large")
+        raise HTTPException(status_code=413, detail="That archive is too large.")
     files = _unzip(data)
     return _out(await deps.plugins(request).import_files(OPERATOR_ID, files))
 
@@ -265,10 +265,10 @@ def _unzip(data: bytes) -> dict[str, bytes]:
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile:
-        raise HTTPException(status_code=422, detail="that is not a zip archive") from None
+        raise HTTPException(status_code=422, detail="That isn't a zip archive.") from None
     entries = [info for info in archive.infolist() if not info.is_dir()]
     if sum(info.file_size for info in entries) > BUNDLE_MAX_BYTES:
-        raise HTTPException(status_code=413, detail="a plugin is at most 1 MB of files")
+        raise HTTPException(status_code=413, detail="A plugin can be at most 1 MB of files.")
     names = [info.filename for info in entries]
     tops = {name.split("/", 1)[0] for name in names}
     strip = len(tops) == 1 and all("/" in name for name in names)

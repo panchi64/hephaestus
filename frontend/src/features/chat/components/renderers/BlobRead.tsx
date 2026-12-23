@@ -26,7 +26,7 @@ export function BlobRead<T>(props: {
   return (
     <Resource
       data={value}
-      errorMessage={props.errorMessage ?? "Could not load this file."}
+      errorMessage={props.errorMessage ?? "Couldn't load this file"}
       loadingLabel={props.loadingLabel}
     >
       {props.children}

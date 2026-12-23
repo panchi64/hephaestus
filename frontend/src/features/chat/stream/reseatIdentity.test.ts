@@ -102,6 +102,16 @@ describe("adoptLiveIdentity", () => {
     );
   });
 
+  test("a turn that ended with nothing written keeps the prompt's identity", () => {
+    const live = [
+      msg("u-live-1", "user"),
+      msg("a-live-2", "assistant", [thinking("t1")]),
+    ];
+    expect(adoptLiveIdentity(live, [msg("U9", "user")])).toEqual([[0, "U9"]]);
+    live[1].blocks?.push(text("x1"));
+    expect(adoptLiveIdentity(live, [msg("U9", "user")])).toEqual([]);
+  });
+
   test("an unchanged transcript renames nothing", () => {
     const live = [msg("m1", "user"), msg("m2", "assistant", [text("b")])];
     const next = [msg("m1", "user"), msg("m2", "assistant", [text("b")])];

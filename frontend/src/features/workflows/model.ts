@@ -71,11 +71,43 @@ export function charCount(value: string, max: number): string {
   return `${value.length} / ${max}`;
 }
 
-/** How a row's on/off state reads in the directory. Deliberately not "published" or
- *  "draft": those words describe a skill crossing into the agent's view, and nothing
- *  here crosses anywhere. */
+/** The fields the editor's Save writes. */
+export interface WorkflowDraft {
+  name: string;
+  title: string;
+  description: string;
+  argumentHint: string;
+  body: string;
+}
+
+export function draftOf(workflow: Workflow): WorkflowDraft {
+  return {
+    name: workflow.name,
+    title: workflow.title,
+    description: workflow.description,
+    argumentHint: workflow.argumentHint ?? "",
+    body: workflow.body,
+  };
+}
+
+// Each field is read by name so a store draft stays tracked inside a memo.
+export function hasDraftChanges(
+  draft: WorkflowDraft,
+  stored: WorkflowDraft | null,
+): boolean {
+  return (
+    stored !== null &&
+    (draft.name !== stored.name ||
+      draft.title !== stored.title ||
+      draft.description !== stored.description ||
+      draft.argumentHint !== stored.argumentHint ||
+      draft.body !== stored.body)
+  );
+}
+
+/** Not "published" or "draft": hiding a workflow is no trust boundary. */
 export function workflowStatusLabel(enabled: boolean): string {
-  return enabled ? "ON" : "OFF";
+  return enabled ? "IN MENU" : "HIDDEN";
 }
 
 export function workflowStatusFlag(enabled: boolean): Status {

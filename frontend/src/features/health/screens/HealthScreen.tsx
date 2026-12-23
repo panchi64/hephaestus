@@ -9,7 +9,7 @@ import {
   type TextTone,
 } from "~/ui";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
-import { timestamp } from "~/lib/format";
+import { clockTime } from "~/lib/format";
 import { createSettled } from "~/lib/settled";
 import {
   refreshRuntime,
@@ -24,6 +24,7 @@ import { ServiceDrawer } from "../components/ServiceDrawer";
 import {
   healthFlag,
   overallHealth,
+  serviceCount,
   type OverallHealth,
 } from "../components/status";
 
@@ -62,10 +63,16 @@ export function HealthScreen(): JSX.Element {
     },
   );
 
-  const rows = () => settledServices.value() ?? [];
+  // After a failed read the earlier rows no longer say how things stand.
+  const rows = () =>
+    settledServices.failed() ? [] : (settledServices.value() ?? []);
   const overall = () => overallHealth(rows());
-  const count = (s: ServiceHealth["status"]) =>
-    rows().filter((r) => r.status === s).length;
+  const count = () =>
+    serviceCount(rows().filter((r) => r.kind === "capability"));
+  // A failed endpoint is at most a warning, as in `overallHealth`.
+  const warnings = () =>
+    count().warnings +
+    rows().filter((r) => r.kind === "endpoint" && r.status === "alert").length;
 
   return (
     <Stack gap={6}>
@@ -115,19 +122,19 @@ export function HealthScreen(): JSX.Element {
                 },
                 {
                   label: "Nominal",
-                  value: `${count("nominal")} / ${all().length}`,
+                  value: `${count().nominal} / ${count().active}`,
                 },
                 {
                   label: "Alerts",
-                  value: String(count("alert")),
-                  tone: count("alert") > 0 ? "alert" : "dim",
+                  value: String(count().alerts),
+                  tone: count().alerts > 0 ? "alert" : "dim",
                 },
                 {
                   label: "Warnings",
-                  value: String(count("warn")),
-                  tone: count("warn") > 0 ? "warn" : "dim",
+                  value: String(warnings()),
+                  tone: warnings() > 0 ? "warn" : "dim",
                 },
-                { label: "Last check", value: timestamp(checkedAt()) },
+                { label: "Last check", value: clockTime(checkedAt()) },
               ]}
             />
             <ServiceGrid

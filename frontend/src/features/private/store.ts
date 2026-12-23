@@ -12,7 +12,7 @@ import type { PrivateStatusDTO } from "./api";
 /** `unlock` opens the area, `set` chooses the first PIN, `change` replaces it. */
 export type PinMode = "unlock" | "set" | "change";
 
-interface PinRequest {
+export interface PinRequest {
   mode: PinMode;
   resolve: (opened: boolean) => void;
 }
@@ -29,13 +29,15 @@ export const pinSet = (): boolean => status()?.pin_set ?? false;
 
 /** Take the backend's answer. `byOperator` marks a lock the operator asked for, which
  *  nothing should offer to undo; the mark lasts until the area opens again. Set before
- *  the status, so whatever reacts to the lock reads the mark already in place. */
+ *  the status, so whatever reacts to the lock reads the mark already in place. A prompt to
+ *  unlock an area that is open, from another window say, is answered. */
 export function applyStatus(
   next: PrivateStatusDTO,
   { byOperator = false }: { byOperator?: boolean } = {},
 ): void {
   setLockedByOperator(!next.unlocked && (byOperator || lockedByOperator()));
   setStatus(next);
+  if (next.unlocked && pinRequest()?.mode === "unlock") settlePin(true);
 }
 
 /** The relock time passed: the area is shut without asking the backend. */
@@ -53,8 +55,9 @@ export function requestPin(mode: PinMode): Promise<boolean> {
   return new Promise((resolve) => setPinRequest({ mode, resolve }));
 }
 
-export function settlePin(opened: boolean): void {
-  const request = pinRequest();
+/** Answer the open prompt, or only `from` when that is the one still open. */
+export function settlePin(opened: boolean, from = pinRequest()): void {
+  if (from === null || from !== pinRequest()) return;
   setPinRequest(null);
-  request?.resolve(opened);
+  from.resolve(opened);
 }

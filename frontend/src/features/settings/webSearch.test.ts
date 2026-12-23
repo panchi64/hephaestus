@@ -20,7 +20,8 @@ describe("webSearchReadout", () => {
     );
   });
 
-  test("an unread capability is still being checked", () => {
+  test("an unread capability is being checked until the read fails", () => {
     expect(webSearchReadout(null, 0).label).toBe("Checking");
+    expect(webSearchReadout(null, 0, true).label).toBe("Status unavailable");
   });
 });

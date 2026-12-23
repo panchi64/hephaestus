@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from fastapi import FastAPI, HTTPException
 
 from agent.parking import ParkedTurn
-from core.exceptions import HephaestusError
+from core.exceptions import HephaestusError, NotFoundError
 from harness.manifest import FeatureManifest, FeatureRuntime, HarnessContext
 from routes import channels as channels_routes
 from routes.chat.operator_send import answer_approval, send_operator_message
@@ -51,9 +51,11 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
                 _app(ctx), ChatCreate(prompt=prompt, conversation_id=conversation_id)
             )
         except HTTPException as exc:
-            if exc.status_code == 404 and conversation_id is not None:
-                return await send_chat(prompt, None)
             raise ChannelRefused(str(exc.detail)) from None
+        except NotFoundError as exc:
+            if conversation_id is not None:
+                return await send_chat(prompt, None)
+            raise ChannelRefused(str(exc)) from None
         except HephaestusError as exc:
             raise ChannelRefused(str(exc)) from None
         return sent.conversation_id, isinstance(sent, ChatQueued)
@@ -67,9 +69,11 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
         )
         try:
             _ = await answer_approval(_app(ctx), run_id, body)
+        except NotFoundError as exc:
+            raise ApprovalStale(str(exc)) from None
         except HTTPException as exc:
-            # 404, 409 and 400: the run finished, resumed, or parked again on other calls.
-            if exc.status_code in (400, 404, 409):
+            # 409 and 400: the run finished, resumed, or parked again on other calls.
+            if exc.status_code in (400, 409):
                 raise ApprovalStale(str(exc.detail)) from None
             raise
 

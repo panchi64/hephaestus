@@ -1,7 +1,6 @@
 import { createEffect, createMemo, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { useNavigate } from "@solidjs/router";
-import { Composer, toast } from "~/ui";
+import { Composer, errorText, toast } from "~/ui";
 import {
   overviewBand,
   refreshOverview,
@@ -18,13 +17,13 @@ import { dayPartOf, pickGreeting } from "../greetings";
 import { HomePlate } from "../components/HomePlate";
 import { ActivityLedger } from "../components/ActivityLedger";
 import { SystemFooter } from "../components/SystemFooter";
-// The overview is a launchpad INTO chat, so it reads the chat feature's data seam
-// directly (one source of truth for threads and entry intents). The model selection is
-// global app state; the picker is the shared `ModelPicker`.
 import {
-  openConversation,
-  startConversation,
+  newThread,
+  openThread,
+  refreshSessions,
   useChatSessions,
+  useChatSessionsError,
+  useChatSessionsFailed,
 } from "~/features/chat/data";
 import {
   effectiveContextWindow,
@@ -40,6 +39,7 @@ import {
   type PermissionLevel,
 } from "~/features/chat/model";
 import { stagedProjectId } from "~/lib/stores/stagedProject";
+import { weekdayDate } from "~/lib/format";
 import { createSettled } from "~/lib/settled";
 import { readLS, writeLS } from "~/lib/storage";
 import { useNow } from "~/lib/useNow";
@@ -48,21 +48,15 @@ const ACTIVITY_LIMIT = 8;
 
 const GREETING_KEY = "heph.home.greeting";
 
-const DATE_FORMAT = new Intl.DateTimeFormat("en-GB", {
-  weekday: "short",
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-});
-
 /** The launchpad. */
 export function DashboardScreen(): JSX.Element {
-  const navigate = useNavigate();
   const overview = useOverview();
   const settledOverview = createSettled(overview);
   const settledRuns = createSettled(useActiveRuns());
   const sessions = useChatSessions();
-  // Files attached on the launchpad ride into the conversation's first turn.
+  const sessionsFailed = useChatSessionsFailed();
+  const sessionsError = useChatSessionsError();
+  // Files attached on the launchpad ride into the thread's first turn.
   const attachments = createComposerAttachments();
 
   // A minute is fine enough for the date, the time of day and the failure window, and
@@ -75,9 +69,7 @@ export function DashboardScreen(): JSX.Element {
     return pickGreeting(new Date(), readLS(GREETING_KEY));
   });
   createEffect(greeting, (g) => writeLS(GREETING_KEY, g));
-  const today = createMemo(() =>
-    DATE_FORMAT.format(new Date(now())).replaceAll(",", ""),
-  );
+  const today = createMemo(() => weekdayDate(new Date(now())));
 
   // Settled copies: the plate, digest and ledger sit outside the footer's boundary
   // and must not wait on the polled reads.
@@ -93,10 +85,12 @@ export function DashboardScreen(): JSX.Element {
   );
 
   const digest = () =>
-    homeDigest({
-      ...activity().counts,
-      critical: lit().filter((c) => c.critical),
-    });
+    sessions()
+      ? homeDigest({
+          ...activity().counts,
+          critical: lit().filter((c) => c.critical),
+        })
+      : undefined;
 
   const plateStatus = () => {
     const s = overallStatus(caps());
@@ -150,15 +144,17 @@ export function DashboardScreen(): JSX.Element {
     // `/level auto` on its own is not a message: the level is staged and there is
     // nothing to open a thread with. Clearing the composer is the feedback.
     if (intent.kind === "acted") return;
-    startConversation(text, effectiveSelection(), attachmentIds, {
-      command: intent.command,
-      permissionLevel: pendingLevel(),
+    newThread({
+      projectId: stagedProjectId(),
+      message: {
+        text,
+        model: effectiveSelection(),
+        attachmentIds,
+        attachments: attachments.snapshot(),
+        command: intent.command,
+        permissionLevel: pendingLevel(),
+      },
     });
-    navigate("/chat");
-  };
-  const openThread = (id: string) => {
-    openConversation(id);
-    navigate("/chat");
   };
 
   return (
@@ -193,6 +189,12 @@ export function DashboardScreen(): JSX.Element {
         <ActivityLedger
           activity={activity()}
           loading={sessions() === undefined}
+          failure={
+            sessions() === undefined && sessionsFailed()
+              ? { hint: errorText(sessionsError()) }
+              : undefined
+          }
+          onRetry={refreshSessions}
           onOpen={openThread}
         />
       </div>

@@ -24,8 +24,8 @@ import { createComposerSend } from "./useComposerSend";
 
 /**
  * Message input. ⌘/Ctrl+Enter sends; Enter and Shift+Enter insert a newline, so a
- * stray Enter can never split one message into two sends. Drafts auto-save to
- * localStorage (per `storageKey`) and restore on return. The docked bar and the hero
+ * stray Enter can never split one message into two sends. Drafts auto-save per
+ * `storageKey` (`composerDraft.ts`) and restore on return. The docked bar and the hero
  * field differ only by the `size` prop. With an `attachments` controller, files can be
  * attached (drop, paste or pick); a send with files still uploading is held until they land.
  */
@@ -203,7 +203,7 @@ export function Composer(props: ComposerProps): JSX.Element {
               disabled={props.disabled}
               sendBlocked={props.sendBlocked}
               sendLabel={props.sendLabel}
-              hasDraft={hasDraft()}
+              hasDraft={send.carries()}
               onSave={saveRecall}
               onSubmit={send.submit}
               onCancelAwaiting={send.cancelAwaiting}

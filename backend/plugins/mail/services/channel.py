@@ -53,7 +53,7 @@ class EmailChannel:
     """
 
     key: str = CHANNEL_EMAIL
-    label: str = "EMAIL ALERTS"
+    label: str = "Email alerts"
 
     def __init__(self, mail: MailSender, settings: SettingsStore, vault: Vault) -> None:
         self._mail: MailSender = mail

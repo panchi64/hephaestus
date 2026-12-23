@@ -16,6 +16,7 @@ from runs import (
     Run,
     RunRegistry,
     RunStatus,
+    ShuttingDownError,
 )
 from runs.events import AnswerDelta, RunEnded, RunMetrics
 
@@ -464,6 +465,22 @@ async def test_on_terminal_fires_once_on_cancel_while_running():
     assert calls == [run]
 
 
+async def test_a_run_cancelled_before_its_first_step_still_ends():
+    calls: list[Run] = []
+    reg = RunRegistry(on_terminal=calls.append)
+
+    async def orch(_run: Run) -> None:
+        raise AssertionError("a cancelled run started")
+
+    run = reg.submit(kind="agent", owner_id="operator", orchestrator=orch, conversation_id="c")
+    assert await reg.cancel(run.id) is True
+    await run.wait()
+
+    assert (run.status, calls) == (RunStatus.cancelled, [run])
+    assert _types(run) == ["run.ended"]
+    assert reg.active_run_for("c", "operator") is None
+
+
 async def test_on_terminal_not_fired_on_park_but_fires_on_cancel_while_parked():
     # Cancelling a parked run is the one close() path that bypasses `_execute`.
     calls: list[Run] = []
@@ -628,6 +645,18 @@ async def test_shutdown_cancels_live_runs_and_keeps_parked_ones():
     assert live.stream.closed
     assert idle.status is RunStatus.awaiting_input
     assert not idle.stream.closed
+
+
+async def test_nothing_is_submitted_once_shutdown_has_begun():
+    reg = RunRegistry()
+    await reg.shutdown()
+
+    async def orch(_run: Run) -> None:
+        raise AssertionError("a run started during shutdown")
+
+    with pytest.raises(ShuttingDownError):
+        _ = reg.submit(kind="chat", owner_id="operator", orchestrator=orch, conversation_id="c")
+    assert reg.active_run_for("c", "operator") is None
 
 
 async def test_shutdown_cancels_a_parked_run_whose_park_was_not_stored():

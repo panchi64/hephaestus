@@ -2,7 +2,7 @@ import { createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { isApiError } from "~/lib/api";
 import { useSession } from "~/lib/stores/session";
-import { bytes } from "~/lib/format";
+import { bytes, plural } from "~/lib/format";
 import {
   Button,
   confirm,
@@ -42,12 +42,12 @@ export function LoginScreen(): JSX.Element {
     } catch (err) {
       setError(
         !isApiError(err)
-          ? "Unable to unlock. Check the backend connection."
+          ? "Couldn't unlock. Check the backend connection."
           : err.status === 401
             ? "Incorrect password."
             : err.status === 503
               ? err.detail
-              : "Unable to unlock. Check the backend connection.",
+              : `Couldn't unlock. ${err.detail}`,
       );
     } finally {
       setLoading(false);
@@ -61,22 +61,23 @@ export function LoginScreen(): JSX.Element {
     const ok = await confirm({
       title: "Start fresh?",
       tone: "alert",
-      confirmLabel: "Delete and start over",
+      confirmLabel: "Start fresh",
       requireText: "RESET",
       detail:
-        "This permanently deletes the encryption key and everything stored on top of the database, under data/ — uploaded files and their extracted text, the knowledge base and its index, sandbox workspaces, saved View snapshots, and the browser profile. All of it is sealed under the key being removed, so none of it is readable afterwards, by this app or anything else. Your project directories and worktrees live outside data/ and are not touched. This cannot be undone.",
+        "This permanently deletes the encryption key and everything stored on top of the database, under data/: uploaded files and their extracted text, the knowledge base and its index, sandbox files, saved View snapshots, and the browser profile. All of it is sealed under the key being removed, so none of it is readable afterwards, by this app or anything else. Your project folders and worktrees live outside data/ and are not touched. This cannot be undone.",
     });
     if (!ok) return;
     setError("");
     setResetting(true);
     try {
       const summary = await session.resetWorkspace();
-      toast.success(
-        `Workspace cleared — removed ${summary.removed.length} item(s), ${bytes(summary.bytesFreed)} freed.`,
-      );
       if (summary.failed.length > 0) {
         toast.error(
-          `Could not remove: ${summary.failed.join(", ")}. Delete them by hand.`,
+          `Couldn't remove: ${summary.failed.join(", ")}. Delete them by hand.`,
+        );
+      } else {
+        toast.success(
+          `Workspace cleared: removed ${plural(summary.removed.length, "item")}, ${bytes(summary.bytesFreed)} freed.`,
         );
       }
       // Nothing to navigate: the status flips to `uninitialized` and the gate
@@ -84,8 +85,8 @@ export function LoginScreen(): JSX.Element {
     } catch (err) {
       setError(
         isApiError(err)
-          ? `Could not start fresh: ${err.detail}`
-          : "Could not start fresh. Check the backend connection.",
+          ? `Couldn't start fresh. ${err.detail}`
+          : "Couldn't start fresh. Check the backend connection.",
       );
     } finally {
       setResetting(false);

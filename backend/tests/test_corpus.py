@@ -120,7 +120,7 @@ async def test_missing_path_marks_error_status(tmp_path: Path):
     statuses = await adapter.status(OWNER)
     row = next(s for s in statuses if s.source_id == source.id)
     assert row.status == "error"
-    assert row.error_hint == "PATH NOT FOUND"
+    assert row.error_hint == "Path not found"
 
 
 # --- index: fan-out + RRF across sources -----------------------------------
@@ -175,8 +175,8 @@ def test_content_hash_is_stable():
 def test_rrf_fuses_cross_source_ranks():
     # The fusion primitive the index reuses is rank-based, so two sources' scores
     # combine without normalization — a sanity check the index relies on.
-    fused = ranking.rrf({"a:1": 0.9, "b:1": 0.1}, {"b:1": 5.0})
-    assert fused["b:1"] > 0  # surfaced by sparse despite a weak dense score
+    fused = ranking.rrf_lists([["a:1", "b:1"], ["b:1"]])
+    assert fused["b:1"] > fused["a:1"]  # surfaced by sparse despite a weak dense rank
     assert np.isfinite(fused["a:1"])
 
 

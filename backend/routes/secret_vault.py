@@ -30,7 +30,7 @@ from datetime import datetime
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from core.exceptions import NotFoundError
+from core.exceptions import NotFoundError, gone
 from core.vault import VaultLocked
 from routes import deps
 from routes.camel import CamelModel
@@ -99,7 +99,7 @@ def _out(view: SecretEntryView) -> EntryOut:
 
 
 def _locked() -> HTTPException:
-    return HTTPException(status_code=409, detail="the password vault is locked")
+    return HTTPException(status_code=409, detail="The password vault is locked. Unlock it first.")
 
 
 @router.get("/state", response_model=VaultStateOut)
@@ -128,7 +128,7 @@ async def unlock_vault(body: PassphraseIn, request: Request) -> VaultStateOut:
     except SecretVaultNotConfigured as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
     if not opened:
-        raise HTTPException(status_code=403, detail="invalid vault passphrase")
+        raise HTTPException(status_code=403, detail="That vault passphrase is wrong.")
     return _state(await service.status(OPERATOR_ID))
 
 
@@ -188,7 +188,7 @@ async def update_entry(entry_id: str, body: EntryPatch, request: Request) -> Ent
     except SecretVaultLocked:
         raise _locked() from None
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="vault entry not found") from None
+        raise gone("vault entry") from None
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     return _out(view)
@@ -201,4 +201,4 @@ async def delete_entry(entry_id: str, request: Request) -> None:
     except SecretVaultLocked:
         raise _locked() from None
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="vault entry not found") from None
+        raise gone("vault entry") from None

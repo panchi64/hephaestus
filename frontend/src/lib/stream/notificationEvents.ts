@@ -6,9 +6,11 @@
 
 /** A reminder task fires `reminder` directly (title = task title, body = the prompt
  *  verbatim); any task whose output channel is `notification` also fires `task_outcome`
- *  at terminal with a short outcome summary. */
+ *  at terminal with a short outcome summary. `private_waiting` is the one row that stands
+ *  for every private thread waiting on the operator while the Private area is locked. */
 export type NotificationKind =
   | "approval_needed"
+  | "private_waiting"
   | "run_completed"
   | "run_failed"
   | "run_restore_failed"
@@ -32,6 +34,8 @@ export interface Notification {
   /** Set when what it is about resolves (an approval decided by any path, or its run
    *  reaching terminal). Independent of `readAt`. */
   resolvedAt: string | null;
+  /** Its thread is in the Private area. */
+  private: boolean;
 }
 
 interface Base {
@@ -50,7 +54,7 @@ export interface NotificationUpdated extends Base {
   notification: Notification;
 }
 
-/** `notification` is its last state before dismissal or clearing. */
+/** `notification` says which one went; its text and links are blank. */
 export interface NotificationDeleted extends Base {
   type: "notification.deleted";
   notification: Notification;

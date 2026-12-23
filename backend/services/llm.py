@@ -116,10 +116,10 @@ async def discover_openai_models(
         _ = response.raise_for_status()
         payload = parse_json(response.content)
     except (httpx2.HTTPError, ValueError) as exc:
-        raise DegradedCapabilityError(f"could not list models from {base_url!r}: {exc}") from exc
+        raise DegradedCapabilityError(f"Couldn't list models from {base_url!r}. {exc}") from exc
     ids = extract_model_ids(payload)
     if ids is None:
-        raise DegradedCapabilityError(f"{base_url!r} returned an unrecognized models payload")
+        raise DegradedCapabilityError(f"{base_url!r} returned a model list Hephaestus can't read.")
     return ids
 
 

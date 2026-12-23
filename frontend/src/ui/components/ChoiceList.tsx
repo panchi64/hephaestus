@@ -1,5 +1,6 @@
 import { For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
+import { composing } from "../composing";
 import { cx } from "../cx";
 import { Text } from "../primitives/Text";
 import { ActionButtons, type ActionButtonSpec } from "./ActionFrame";
@@ -182,7 +183,7 @@ export function ChoiceList(props: ChoiceListProps): JSX.Element {
                     props.onChange(null);
                 }}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.isComposing) {
+                  if (e.key === "Enter" && !composing(e)) {
                     e.preventDefault();
                     if (!props.submitDisabled) props.onSubmit();
                   }

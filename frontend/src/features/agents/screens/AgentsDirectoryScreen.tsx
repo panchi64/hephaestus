@@ -1,13 +1,16 @@
 import { createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { StatusFlag, confirmThen, toast } from "~/ui";
+import { StatusFlag, toast } from "~/ui";
 import { compareByName, LibraryDirectory } from "~/features/library";
+import { failureText } from "~/features/library/model";
 import {
-  agentErrorMessage,
-  deleteAgent,
-  exportAgent,
+  deleteAgentWithConfirm,
+  exportAgentWithToast,
+  setAgentPublishedWithToast,
+} from "../actions";
+import {
   importAgent,
-  setAgentPublished,
+  refreshAgents,
   useAgentClassesSettled,
   useAgents,
   useAgentsSettled,
@@ -49,63 +52,16 @@ export function AgentsDirectoryScreen(props: {
     try {
       const agent = await importAgent(file);
       toast.success(`Imported "${agent.name}" as a draft`, {
-        action: { label: "Open", onClick: () => props.onOpen(agent.id) },
+        action: {
+          label: "Open",
+          onClick: () => props.onOpen(agent.id),
+          outlivesLock: true,
+        },
       });
     } catch (err) {
-      toast.error(agentErrorMessage(err, "Could not import the agent file."));
+      toast.error(failureText("Couldn't import the agent file", err));
     } finally {
       setImporting(false);
-    }
-  }
-
-  const handleDelete = (agent: Agent) =>
-    confirmThen({
-      title: `Delete "${agent.name}"?`,
-      detail:
-        "The agent is permanently removed. Threads already running as it keep their record, but can no longer be sent to it. Export it first if you want a copy.",
-      confirmLabel: "Delete",
-      tone: "alert",
-      run: () => deleteAgent(agent.id),
-      success: `Deleted "${agent.name}"`,
-      failure: (err) =>
-        agentErrorMessage(err, `Could not delete "${agent.name}"`),
-    });
-
-  async function handlePublishToggle(agent: Agent): Promise<void> {
-    const next = !agent.published;
-    try {
-      await setAgentPublished(agent.id, next);
-    } catch (err) {
-      toast.error(
-        agentErrorMessage(
-          err,
-          `Could not ${next ? "publish" : "unpublish"} "${agent.name}"`,
-        ),
-      );
-      return;
-    }
-    toast.success(
-      next
-        ? `"${agent.name}" published — threads can run as it now.`
-        : `"${agent.name}" unpublished — back to draft.`,
-      {
-        action: {
-          label: "Undo",
-          onClick: () => {
-            setAgentPublished(agent.id, !next).catch(() =>
-              toast.error("Could not undo"),
-            );
-          },
-        },
-      },
-    );
-  }
-
-  async function handleExport(agent: Agent): Promise<void> {
-    try {
-      await exportAgent(agent.id, agent.name);
-    } catch (err) {
-      toast.error(agentErrorMessage(err, `Could not export "${agent.name}"`));
     }
   }
 
@@ -117,8 +73,9 @@ export function AgentsDirectoryScreen(props: {
       section="agents"
       noun="agent"
       nouns="agents"
-      icon="layers"
+      icon="agents"
       items={agents()}
+      onRetry={refreshAgents}
       sorts={{
         name: {
           label: "Name",
@@ -168,18 +125,23 @@ export function AgentsDirectoryScreen(props: {
               {
                 label: "Export",
                 icon: "download",
-                onSelect: () => void handleExport(agent),
+                onSelect: () => void exportAgentWithToast(agent),
               },
               {
                 label: agent.published ? "Unpublish" : "Publish",
                 icon: "check",
-                onSelect: () => void handlePublishToggle(agent),
+                onSelect: () =>
+                  void setAgentPublishedWithToast(
+                    agent,
+                    !agent.published,
+                    true,
+                  ),
               },
               {
                 label: "Delete",
                 icon: "trash",
                 danger: true,
-                onSelect: () => void handleDelete(agent),
+                onSelect: () => void deleteAgentWithConfirm(agent),
               },
             ]
           : [
@@ -191,7 +153,7 @@ export function AgentsDirectoryScreen(props: {
               {
                 label: "Export",
                 icon: "download",
-                onSelect: () => void handleExport(agent),
+                onSelect: () => void exportAgentWithToast(agent),
               },
             ]
       }

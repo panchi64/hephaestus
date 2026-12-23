@@ -23,10 +23,8 @@ function thread(over: Partial<ChatSummary> & { id: string }): ChatSummary {
 
 function run(over: Partial<ActiveRun> & { id: string }): ActiveRun {
   return {
-    kind: "CHAT",
     label: over.id,
     status: "running",
-    detail: "",
     ...over,
   };
 }
@@ -77,14 +75,12 @@ describe("buildActivity", () => {
           id: "r1",
           conversationId: "a",
           startedAt: "2026-10-18T11:00:00Z",
-          detail: "step 3",
         }),
       ],
       10,
       NOW,
     );
     expect(items[0]!.startedAt).toBe("2026-10-18T11:00:00Z");
-    expect(items[0]!.detail).toBe("step 3");
     expect(items[1]!.state).toBe("error");
     expect(items[1]!.startedAt).toBeUndefined();
   });
@@ -150,6 +146,25 @@ describe("buildActivity", () => {
       NOW,
     );
     expect(counts).toEqual({ running: 2, waiting: 1, failed: 0 });
+  });
+
+  it("counts a thread its sub-agents keep live, as the rail does", () => {
+    const { items, counts } = buildActivity(
+      [
+        thread({ id: "idle" }),
+        thread({ id: "working", agentsWorking: 1, lastOutcome: "done" }),
+        thread({ id: "asking", activity: "running", agentsWaiting: 1 }),
+      ],
+      [],
+      10,
+      NOW,
+    );
+    expect(items.map((i) => [i.key, i.state])).toEqual([
+      ["asking", "awaiting_input"],
+      ["working", "running"],
+      ["idle", undefined],
+    ]);
+    expect(counts).toEqual({ running: 1, waiting: 1, failed: 0 });
   });
 
   it("counts a failure only within the window", () => {

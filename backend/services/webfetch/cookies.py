@@ -21,6 +21,8 @@ import urllib.parse
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
+from core.bounded import BoundedDict
+
 if TYPE_CHECKING:
     # Playwright exports this shape only from its private package, so it is never imported
     # at runtime.
@@ -40,6 +42,11 @@ def _key(cookie: SetCookieParam) -> tuple[str | None, str | None, str | None]:
     return (cookie.get("name"), cookie.get("domain"), cookie.get("path"))
 
 
+def _expired(cookie: SetCookieParam, now_wall: float) -> bool:
+    expires = cookie.get("expires", -1)
+    return isinstance(expires, (int, float)) and 0 < expires <= now_wall
+
+
 class DomainCookieJar:
     """A bounded, TTL'd cache of Playwright cookie dicts, shared across fetches.
 
@@ -49,11 +56,10 @@ class DomainCookieJar:
 
     def __init__(self, *, ttl_s: float, max_entries: int) -> None:
         self._ttl_s: float = ttl_s
-        self._max: int = max(1, max_entries)
-        # _key -> (cookie_dict, stored_monotonic). Insertion order = eviction order.
-        self._entries: dict[
+        # The float is when the cookie was stored, on the monotonic clock.
+        self._entries: BoundedDict[
             tuple[str | None, str | None, str | None], tuple[SetCookieParam, float]
-        ] = {}
+        ] = BoundedDict(max(1, max_entries))
 
     def seed_for(self, url: str) -> list[SetCookieParam]:
         """Cookies whose domain covers ``url``'s host — ready to hand to
@@ -71,25 +77,27 @@ class DomainCookieJar:
 
     def store(self, cookies: Sequence[Cookie]) -> None:
         """Merge a context's cookies into the cache (a later set overwrites an earlier one
-        with the same name/domain/path). Expiry is ``_evict``'s job — storing an
-        already-expired cookie (the standard way a site *deletes* one) correctly clears any
-        cached entry it shadows, then `_evict` drops it on the spot."""
+        with the same name/domain/path). An already-expired cookie (the standard way a site
+        *deletes* one) clears the entry it shadows and is not kept."""
+        # Stale entries go first, so they never push a live one past the cap.
+        self._evict()
+        now_wall = time.time()
         now_mono = time.monotonic()
+        merged: dict[tuple[str | None, str | None, str | None], SetCookieParam] = {}
         for raw in cookies:
             cookie: SetCookieParam = {**raw}
-            key = _key(cookie)
-            _ = self._entries.pop(key, None)  # re-insert so eviction order tracks recency
+            merged[_key(cookie)] = cookie
+        # Deletions go before additions, so a slot one frees is there for the other.
+        live = {key: cookie for key, cookie in merged.items() if not _expired(cookie, now_wall)}
+        for key in merged.keys() - live.keys():
+            _ = self._entries.pop(key, None)
+        for key, cookie in live.items():
             self._entries[key] = (cookie, now_mono)
-        self._evict()
 
     def _evict(self) -> None:
-        """Drop entries past the cache TTL or their own expiry, then trim oldest to the cap."""
+        """Drop entries past the cache TTL or their own expiry."""
         now_wall = time.time()
         now_mono = time.monotonic()
         for key, (cookie, stored) in list(self._entries.items()):
-            expires = cookie.get("expires", -1)
-            expired = isinstance(expires, (int, float)) and 0 < expires <= now_wall
-            if expired or now_mono - stored > self._ttl_s:
+            if _expired(cookie, now_wall) or now_mono - stored > self._ttl_s:
                 del self._entries[key]
-        while len(self._entries) > self._max:
-            _ = self._entries.pop(next(iter(self._entries)))

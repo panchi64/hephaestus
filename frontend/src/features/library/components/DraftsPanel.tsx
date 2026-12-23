@@ -1,6 +1,7 @@
 import { For, Show, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Button, Panel, StatusFlag, Text, confirm, toast } from "~/ui";
+import { createFormSave } from "~/lib/createFormSave";
 import {
   fetchDraftReview,
   isStaleDraft,
@@ -39,7 +40,7 @@ export function DraftsPanel<T extends DraftRow>(
     draft: T;
     review: DraftReview;
   } | null>(null);
-  const [publishing, setPublishing] = createSignal(false);
+  const saves = createFormSave(reviewing);
 
   const openReview = async (draft: T): Promise<void> => {
     try {
@@ -48,29 +49,30 @@ export function DraftsPanel<T extends DraftRow>(
         review: await fetchDraftReview(props.kind, draft.name),
       });
     } catch (err) {
-      toast.error(props.errorMessage(err, `Could not read "${draft.name}"`));
+      toast.error(props.errorMessage(err, `Couldn't read "${draft.name}"`));
     }
   };
 
   const publish = async (draft: T, review: DraftReview): Promise<void> => {
-    setPublishing(true);
+    const sent = saves.start();
+    if (!sent) return;
     try {
       await props.publish(draft, review.digest);
-      setReviewing(null);
+      if (sent.here()) setReviewing(null);
       toast.success(`Published "${draft.name}".`);
     } catch (err) {
       if (isStaleDraft(err)) {
         toast.error(
           `"${draft.name}" changed since you reviewed it. Review it again.`,
         );
-        await openReview(draft);
+        if (sent.here()) await openReview(draft);
       } else {
         toast.error(
-          props.errorMessage(err, `Could not publish "${draft.name}"`),
+          props.errorMessage(err, `Couldn't publish "${draft.name}"`),
         );
       }
     } finally {
-      setPublishing(false);
+      sent.done();
     }
   };
 
@@ -85,7 +87,7 @@ export function DraftsPanel<T extends DraftRow>(
     try {
       await props.discard(draft);
     } catch (err) {
-      toast.error(props.errorMessage(err, `Could not discard "${draft.name}"`));
+      toast.error(props.errorMessage(err, `Couldn't discard "${draft.name}"`));
     }
   };
 
@@ -133,7 +135,7 @@ export function DraftsPanel<T extends DraftRow>(
       <DraftReviewDialog
         noun={props.noun}
         review={reviewing()?.review ?? null}
-        publishing={publishing()}
+        publishing={saves.saving()}
         onPublish={(review) => {
           const current = reviewing();
           if (current) void publish(current.draft, review);

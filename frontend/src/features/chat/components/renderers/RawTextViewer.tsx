@@ -14,6 +14,7 @@ import {
 } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { cx, EmptyState, Icon, Input, Text } from "~/ui";
+import { bytes, exactCount } from "~/lib/format";
 import { createScrollMemory } from "../../scrollMemory";
 import { BlobRead, type RendererProps } from "./BlobRead";
 import { fontStepMetrics, fontStepStyle } from "./fontStep";
@@ -39,14 +40,6 @@ async function loadText(blob: Blob): Promise<LoadedText> {
   const text = await slice.text();
   const lines = text.split("\n");
   return { lines, truncatedBytes, originalBytes: blob.size };
-}
-
-function bytesLabel(n: number): string {
-  if (n >= 1024 * 1024 * 1024)
-    return `${(n / (1024 * 1024 * 1024)).toFixed(1)} GB`;
-  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-  if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${n} B`;
 }
 
 export function RawTextViewer(props: RendererProps): JSX.Element {
@@ -185,13 +178,13 @@ function RawTextView(
   const truncationBanner = (): string | null => {
     const l = props.loaded;
     if (l.truncatedBytes) {
-      return `SHOWING FIRST ${bytesLabel(MAX_BYTES)} OF ${bytesLabel(l.originalBytes)} — DOWNLOAD FOR THE FULL FILE`;
+      return `Showing the first ${bytes(MAX_BYTES)} of ${bytes(l.originalBytes)}. Download for the full file.`;
     }
     if (lineCountTruncated()) {
-      return `SHOWING FIRST ${MAX_LINES.toLocaleString()} LINES — DOWNLOAD FOR THE FULL FILE`;
+      return `Showing the first ${exactCount(MAX_LINES)} lines. Download for the full file.`;
     }
     if (wrapCapped()) {
-      return `WRAP VIEW CAPPED AT ${MAX_WRAP_LINES.toLocaleString()} LINES — TOGGLE WRAP OFF TO SEE MORE`;
+      return `Showing the first ${exactCount(MAX_WRAP_LINES)} lines while wrapped. Turn wrapping off to see more.`;
     }
     return null;
   };

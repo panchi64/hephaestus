@@ -24,7 +24,10 @@ class Agent(Table, table=True):
     __table_args__: ClassVar[TableArgs] = (
         UniqueConstraint("owner_id", "name", name="uq_agents_owner_name"),
     )
-    __backup__: ClassVar[BackupSpec] = BackupSpec(section="agents", natural_key=("name",))
+    # After the endpoints `endpoint_id` may name, so it follows one already on the host.
+    __backup__: ClassVar[BackupSpec] = BackupSpec(
+        section="agents", natural_key=("name",), requires=("settings",)
+    )
 
     id: str = Field(default_factory=new_id, primary_key=True)
     owner_id: str = Field(index=True)

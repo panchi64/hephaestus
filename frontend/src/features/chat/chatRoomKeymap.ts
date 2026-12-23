@@ -5,9 +5,6 @@
  * and the composer keep every unmodified key for typing. `mod+shift+u` swings between the
  * panel and the transcript. Paging versions and flipping preview/code also need the View
  * to be the focused one of two views on screen.
- *
- * Esc is yielded to any other open dialog, which handles it itself. The panel's own sheet
- * marks itself `data-view-sheet` so it isn't counted as one.
  */
 
 import { useKeymap, type KeyBinding } from "~/lib/keymap";
@@ -21,14 +18,13 @@ export interface ChatRoomKeymapDeps {
   focusTranscript: () => void;
   /** Stage a new conversation — the one binding that is not the viewport's. */
   startNew: () => void;
+  /** Whether the composer is offering Stop for a run of this thread. */
+  canStop: () => boolean;
+  stop: () => void;
 }
 
 export function registerChatRoomKeymap(deps: ChatRoomKeymapDeps): void {
   const { viewport } = deps;
-  const otherDialogOpen = () =>
-    document.querySelector(
-      '[role="dialog"][aria-modal="true"]:not([data-view-sheet])',
-    ) !== null;
 
   /** While the panel has focus at all. */
   const inPanel = viewport.hasFocus;
@@ -39,7 +35,7 @@ export function registerChatRoomKeymap(deps: ChatRoomKeymapDeps): void {
   /** `1`…`9` select the nth tab on screen. */
   const digitBindings = (): KeyBinding[] =>
     SURFACE_IDS.slice(0, 9).map((_, i) => ({
-      combo: String(i + 1),
+      combo: `${i + 1}`,
       when: inPanel,
       run: () => {
         const id = viewport.tabs()[i];
@@ -90,15 +86,26 @@ export function registerChatRoomKeymap(deps: ChatRoomKeymapDeps): void {
         }
       },
     },
-    { combo: "d", when: inPanel, run: triggerDownload },
+    {
+      combo: "d",
+      when: inPanel,
+      run: () => triggerDownload(viewport.focusedSurface()),
+    },
     ...digitBindings(),
     {
       combo: "escape",
-      when: () => viewport.hasFocus() && !otherDialogOpen(),
+      when: inPanel,
       run: () => {
         if (viewport.sheetOpen()) viewport.closeSheet();
         else deps.focusTranscript();
       },
+    },
+    {
+      // The composer handles its own Esc. This is for focus anywhere else on the page, such
+      // as nowhere, once the menu that regenerated a message has gone with it.
+      combo: "escape",
+      when: () => !viewport.hasFocus() && deps.canStop(),
+      run: deps.stop,
     },
   ]);
 }

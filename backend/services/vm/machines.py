@@ -25,6 +25,8 @@ from dataclasses import dataclass, field, replace
 import smol
 from pydantic_ai_harness.smol_sandbox import SmolSandboxBackend
 
+from core.callbacks import Callbacks
+from core.keyed_locks import KeyedLocks
 from core.periodic import PeriodicTask
 
 from .allowlist import set_allowlist
@@ -94,10 +96,12 @@ class ConversationMachines:
         self._idle_ttl_s: float = idle_ttl_s
         self._max: int = max_machines
         self._slots: dict[str, _Slot] = {}
-        self._locks: dict[str, asyncio.Lock] = {}
-        self._end_hooks: list[Callable[[str], None]] = []
+        self._locks: KeyedLocks[str] = KeyedLocks()
+        self._end_hooks: Callbacks[str] = Callbacks("vm end hooks", describe=str)
         self._undeleted: set[str] = set()
-        self._start_hooks: list[Callable[[str, MachineSpec], None]] = []
+        self._start_hooks: Callbacks[str, MachineSpec] = Callbacks(
+            "vm start hooks", describe=lambda key, _spec: key
+        )
         self._reaper: PeriodicTask = PeriodicTask(
             "vm-reaper", interval_s=reap_interval_s, work=self.sweep, logger=logger
         )
@@ -128,12 +132,12 @@ class ConversationMachines:
 
     def on_end(self, hook: Callable[[str], None]) -> None:
         """Call ``hook`` with the key of every machine that is deleted or restarted."""
-        self._end_hooks.append(hook)
+        self._end_hooks.add(hook)
 
     def on_start(self, hook: Callable[[str, MachineSpec], None]) -> None:
         """Call ``hook`` with the key and spec of every machine that boots, after its end
         hooks if it restarted."""
-        self._start_hooks.append(hook)
+        self._start_hooks.add(hook)
 
     async def start(self) -> None:
         await self._delete_orphans()
@@ -179,7 +183,7 @@ class ConversationMachines:
 
     async def release(self, key: str) -> None:
         """Delete the conversation's machine, if it has one; its host folders stay."""
-        async with self._lock(key):
+        async with self._locks.holding(key):
             slot = self._slots.pop(key, None)
             if slot is not None:
                 await self._end(key, slot)
@@ -188,7 +192,7 @@ class ConversationMachines:
         for key in list(self._slots):
             # Decided under the key's lock: a command acquiring the machine holds it until
             # the slot is marked busy.
-            async with self._lock(key):
+            async with self._locks.holding(key):
                 slot = self._slots.get(key)
                 if slot is None or slot.busy or not self._expired(slot):
                     continue
@@ -200,11 +204,8 @@ class ConversationMachines:
         now = time.monotonic()
         return now - slot.last_used >= self._idle_ttl_s and now >= slot.kept_until
 
-    def _lock(self, key: str) -> asyncio.Lock:
-        return self._locks.setdefault(key, asyncio.Lock())
-
     async def _acquire(self, key: str, spec: MachineSpec, rules: EgressRules | None) -> _Slot:
-        async with self._lock(key):
+        async with self._locks.holding(key):
             slot = self._slots.get(key)
             if slot is not None and slot.spec != spec and slot.spec.same_but_hosts(spec):
                 hosts = spec.allow_hosts or ()
@@ -235,11 +236,7 @@ class ConversationMachines:
             slot = _Slot(spec=spec, machine=machine, last_used=time.monotonic())
             slot.idle.set()
             self._slots[key] = slot
-            for hook in self._start_hooks:
-                try:
-                    hook(key, spec)
-                except Exception:  # one listener must not keep the machine from starting
-                    logger.exception("vm: a start hook failed for %s", key)
+            self._start_hooks.fire(key, spec)
             return slot
 
     async def _make_room(self) -> None:
@@ -273,11 +270,7 @@ class ConversationMachines:
             self._writes.ended(key, deleted=deleted)
         if self._gate is not None:
             await self._gate.close(key)
-        for hook in self._end_hooks:
-            try:
-                hook(key)
-            except Exception:  # one listener must not keep the others from hearing
-                logger.exception("vm: an end hook failed for %s", key)
+        self._end_hooks.fire(key)
 
     async def _delete_orphans(self) -> None:
         """Delete this installation's machines a previous process left running."""

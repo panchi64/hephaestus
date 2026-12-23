@@ -28,8 +28,10 @@ from runs.stop import StopCause
 from services.agents import AgentCatalog
 from services.approval_grants import ApprovalGrantStore
 from services.conversations import ConversationStore
+from services.conversations.teardown import ConversationTeardown
 from services.corpus import CorpusIndex
 from services.exits import Reach
+from services.leftovers import erase_once
 from services.library import LibraryFolders
 from services.notifications import NotificationService
 from services.plugins.contributions.background import Background
@@ -44,6 +46,8 @@ from .services import RoutineStore, ScheduleNaturalLanguage
 from .services.builtin import add_builtin_routines
 from .services.corpus import SOURCE_KIND, SURFACE_ID, routine_runs_adapter
 from .services.files import RoutineDrafts, routine_library
+from .services.leftovers import DONE_KEY as CLEANED_KEY
+from .services.leftovers import erase_run_summaries
 from .tools import routines_toolset
 
 logger = logging.getLogger(__name__)
@@ -60,6 +64,14 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     runs = services.get(RunRegistry)
     notifications = services.get(NotificationService)
     routines = RoutineStore(ctx.engine, ctx.vault, services.get(AgentCatalog))
+    if ctx.vault.is_unlocked:
+        await erase_once(
+            ctx.engine,
+            services.get(SettingsStore),
+            OPERATOR_ID,
+            CLEANED_KEY,
+            (("routine run summaries", erase_run_summaries),),
+        )
     folders = LibraryFolders(ctx.settings.library_dir, ctx.settings.drafts_dir)
     library = routine_library(folders.routines, routines)
     if ctx.settings.builtin_routines:
@@ -116,6 +128,7 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
                 _ = await runs.cancel(run_id, cause=StopCause.operator)
 
     routines.before_delete(_cancel_runs_of)
+    services.get(ConversationTeardown).on_deleted(routines.threads_deleted)
 
     async def _close_stranded() -> None:
         _ = await ctx.vault.unlocked_event.wait()
@@ -149,7 +162,7 @@ MANIFEST = FeatureManifest(
         title="Routines",
         description=(
             "Runs prompts on a schedule (once, interval, cron or webhook), each in a new "
-            + "chat, and fires reminders."
+            + "thread, and fires reminders."
         ),
     ),
     composes_turns=True,
@@ -157,6 +170,7 @@ MANIFEST = FeatureManifest(
     after=(
         "agents",
         "calendar",
+        "conversation-teardown",
         "corpus",
         "external",
         "memory",

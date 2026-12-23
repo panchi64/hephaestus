@@ -9,7 +9,9 @@ import {
 } from "~/lib/stream";
 import type { SpanFields } from "~/lib/stream/events";
 import { toast } from "~/ui";
+import { ERRORED_DETAIL } from "../data/stopMarker";
 import { emptyInbox, type InboxState } from "../inbox";
+import { failureOf, rememberFailure } from "../runFailure";
 import type { ChatMessage, CompactionProgress } from "../model";
 import { FOLD_RUN_KIND, createFolder, type FoldState } from "./fold";
 import { createPatchById } from "./patch";
@@ -574,8 +576,55 @@ describe("a replay folds into state but announces nothing", () => {
   test("the same failure toasts when it is live", () => {
     const err = spyOn(toast, "error");
     harness(turn()).fold(runError());
-    expect(err).toHaveBeenCalledWith("the model fell over");
+    expect(err).toHaveBeenCalledWith(
+      "Something went wrong and this turn stopped. the model fell over",
+    );
     err.mockRestore();
+  });
+
+  test("a compaction that dies leaves an older failed turn its own cause", () => {
+    const err = spyOn(toast, "error").mockReturnValue(0);
+    const h = harness([
+      ...turn().slice(0, 1),
+      {
+        id: "old",
+        role: "assistant",
+        content: "",
+        blocks: [{ kind: "text", id: "t", text: "half" }],
+        blocked: true,
+        blockedDetail: ERRORED_DETAIL,
+        createdAt: "",
+      },
+    ]);
+    const cause = { kind: "ModelRateLimitError", message: "429" };
+    rememberFailure("old", cause);
+    h.state.runKind = FOLD_RUN_KIND;
+    h.fold(runError());
+    expect(failureOf("old")).toEqual(cause);
+    err.mockRestore();
+  });
+
+  test("a failed request reads as retrying until the model answers it", () => {
+    const info = spyOn(toast, "info").mockReturnValue(0);
+    const h = harness(turn());
+    const event = (seq: number, body: object) =>
+      ({ seq, ts: "", ...body }) as unknown as RunEvent;
+    h.fold(
+      event(20_001, {
+        type: "limit.notice",
+        limit: "continue",
+        message: "The model connection failed; retrying in 2s (1 of 2)",
+      }),
+    );
+    expect(h.messages[1].retrying).toBe(true);
+    expect(info).toHaveBeenCalledWith(
+      "The model connection failed; retrying in 2s (1 of 2)",
+    );
+    h.fold(event(20_002, { type: "step.started", index: 2, title: null }));
+    expect(h.messages[1].retrying).toBe(true);
+    h.fold(event(20_003, { type: "answer.delta", text: "So" }));
+    expect(h.messages[1].retrying).toBe(false);
+    info.mockRestore();
   });
 
   test("a replayed limit says nothing", () => {

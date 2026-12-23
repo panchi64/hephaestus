@@ -18,9 +18,9 @@ import difflib
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 
-from core.exceptions import NotFoundError
+from core.exceptions import gone
 from routes import deps
 from routes.camel import CamelModel
 from routes.deps import OPERATOR_ID
@@ -124,7 +124,7 @@ async def _roots(request: Request) -> dict[str, Path]:
 @router.get("/{conversation_id}/changes", response_model=ChangesOut)
 async def list_changes(request: Request, conversation_id: str) -> ChangesOut:
     if not await deps.store(request).exists(conversation_id, OPERATOR_ID):
-        raise HTTPException(status_code=404, detail="conversation not found")
+        raise gone("thread")
     changes = await _changes(request).list(OPERATOR_ID, conversation_id)
     projects = deps.projects(request)
     names = {view.id: view.name for view in await projects.list(OPERATOR_ID, include_archived=True)}
@@ -157,10 +157,7 @@ async def list_changes(request: Request, conversation_id: str) -> ChangesOut:
 
 @router.get("/{conversation_id}/changes/{change_id}/diff", response_model=ChangeDiffOut)
 async def change_diff(request: Request, conversation_id: str, change_id: str) -> ChangeDiffOut:
-    try:
-        file, before = await _changes(request).original(OPERATOR_ID, conversation_id, change_id)
-    except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    file, before = await _changes(request).original(OPERATOR_ID, conversation_id, change_id)
     root = (await _roots(request)).get(file.project_id)
     after: bytes | None = None
     if root is not None:
@@ -174,7 +171,7 @@ async def revert_changes(request: Request, conversation_id: str, body: RevertIn)
     """Put the thread's changes back. A file that changed again since the thread last
     wrote it is left as it is, and said so."""
     if not await deps.store(request).exists(conversation_id, OPERATOR_ID):
-        raise HTTPException(status_code=404, detail="conversation not found")
+        raise gone("thread")
     ids = None if body.ids is None else set(body.ids)
     await deps.after_restore(request)
     deps.claim_conversation(request, conversation_id)
@@ -230,7 +227,7 @@ async def rewind_prompt_ids(request: Request, conversation_id: str, message_id: 
     active branch as it is now."""
     ids = await deps.store(request).turn_prompt_ids(conversation_id, message_id)
     if ids is None:
-        raise NotFoundError("message not found")
+        raise gone("message")
     return ids
 
 
@@ -252,7 +249,7 @@ async def preview_rewind(
 ) -> RewindOut:
     """What rewinding the files to before this message's turn would do. Writes nothing."""
     if not await deps.store(request).exists(conversation_id, OPERATOR_ID):
-        raise HTTPException(status_code=404, detail="conversation not found")
+        raise gone("thread")
     prompt_ids = await rewind_prompt_ids(request, conversation_id, message_id)
     plan = await _rewinder(request).plan(
         OPERATOR_ID, conversation_id, prompt_ids, await _roots(request)
@@ -265,7 +262,7 @@ async def confirm_rewind(request: Request, conversation_id: str, body: RewindIn)
     """Put the files back as previewed. 409 when a planned file changed since the preview,
     or the conversation has a turn running."""
     if not await deps.store(request).exists(conversation_id, OPERATOR_ID):
-        raise HTTPException(status_code=404, detail="conversation not found")
+        raise gone("thread")
     await deps.after_restore(request)
     deps.claim_conversation(request, conversation_id)
     try:

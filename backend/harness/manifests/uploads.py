@@ -17,9 +17,11 @@ from core.config import Settings
 from core.ratelimit import RateLimiter
 from harness.manifest import FeatureManifest, FeatureRuntime, HarnessContext
 from routes import uploads as uploads_routes
+from routes.deps import OPERATOR_ID
 from services.conversations import ConversationStore
 from services.corpus import CorpusChunkStore, CorpusIndex
 from services.corpus.uploads import UploadsAdapter
+from services.private_area import PrivateArea
 from services.private_uploads import UploadPrivacy
 from services.registry import ModelRegistry
 from services.upload_extraction import BasicExtractor, FallbackExtractor, UploadExtractor
@@ -62,6 +64,15 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     ctx.services.get(CorpusIndex).register(adapter)
     await ctx.lifecycle.start("corpus-uploads", start=adapter.start, stop=adapter.stop)
     await ctx.lifecycle.start("uploads", start=uploads.start, stop=uploads.stop)
+    ctx.lifecycle.on_stop("upload-privacy", privacy.stop)
+    try:
+        await privacy.settle_private_threads(OPERATOR_ID)
+    except Exception:  # raising here would keep the whole workspace shut
+        logger.exception(
+            "uploads: files of private threads may still show as ordinary; the next start retries"
+        )
+    if (area := ctx.services.get_optional(PrivateArea)) is not None:
+        area.before_relock(privacy.settle_all)
     rate_limiter = RateLimiter(
         rate_per_second=ctx.settings.upload_rate_per_minute / 60.0,
         burst=ctx.settings.upload_rate_burst,

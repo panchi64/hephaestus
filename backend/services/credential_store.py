@@ -20,13 +20,12 @@ from datetime import UTC, datetime
 from sqlalchemy import Engine
 from sqlmodel import Session, select
 
+from core.callbacks import Callbacks
 from core.db import in_session
 from core.declarations import DeclaredTable
 from core.exceptions import NotFoundError
 from core.vault import Vault, VaultLocked
 from models.service_credential import ServiceCredential
-
-logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -58,19 +57,12 @@ class CredentialStore:
     def __init__(self, engine: Engine, vault: Vault) -> None:
         self._engine: Engine = engine
         self._vault: Vault = vault
-        self._on_change: list[Callable[[], None]] = []
+        self._on_change: Callbacks[()] = Callbacks("credentials changed", level=logging.WARNING)
 
     def on_change(self, callback: Callable[[], None]) -> None:
         """Register a callback fired after any credential write (set/clear) — so a
         consumer can invalidate what it cached under the old key, without a restart."""
-        self._on_change.append(callback)
-
-    def _fire_change(self) -> None:
-        for callback in self._on_change:
-            try:
-                callback()
-            except Exception:
-                logger.warning("credentials: on_change callback failed", exc_info=True)
+        self._on_change.add(callback)
 
     async def status(self, owner_id: str) -> dict[str, bool]:
         """``service id`` → whether a key is stored (no decryption — just presence)."""
@@ -108,7 +100,7 @@ class CredentialStore:
             session.flush()
 
         await in_session(self._engine, work)
-        self._fire_change()
+        self._on_change.fire()
 
     async def clear_key(self, owner_id: str, service: str) -> None:
         if service not in _SERVICES:
@@ -125,7 +117,7 @@ class CredentialStore:
                 session.delete(row)
 
         await in_session(self._engine, work)
-        self._fire_change()
+        self._on_change.fire()
 
     async def get_secret(self, owner_id: str, service: str) -> str | None:
         """The decrypted key for a service, or ``None`` when unset **or the vault is

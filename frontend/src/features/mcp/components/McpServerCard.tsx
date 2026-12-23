@@ -2,43 +2,32 @@ import { createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   Button,
-  ExpandableText,
   Icon,
   InfoHint,
-  ListRow,
   Menu,
   Panel,
   Row,
   Stack,
   StatusFlag,
   Text,
-  Toggle,
   Tooltip,
   type Status,
 } from "~/ui";
-import { parseInstant } from "~/lib/format";
-import { TRANSPORT_HINT, TRUST_HINT } from "../hints";
+import { dateTime, plural } from "~/lib/format";
+import { ToolPolicyRow } from "./ToolPolicyRow";
 import type { McpServer, McpStatus } from "../model";
+
+const TRANSPORT_HINT =
+  "STDIO runs the server as a local subprocess and talks over stdin/stdout — best for tools on this machine. HTTP connects to a server over the network at a URL — use it for remote or shared servers. SSE is the older network transport, for servers that predate Streamable HTTP.";
+
+const TRUST_HINT =
+  "An external tool's effects aren't knowable to Hephaestus, so every call pauses for your approval by default. Trust one you've vetted to let it run without asking — one tool at a time, and revocable at any moment.";
 
 const mcpStatusFlag: Record<McpStatus, Status> = {
   connected: "nominal",
   error: "alert",
   disconnected: "idle",
 };
-
-/** Format an ISO timestamp to a short readable label. */
-function formatErrorTime(iso: string): string {
-  try {
-    return new Date(parseInstant(iso)).toLocaleString(undefined, {
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  } catch {
-    return iso;
-  }
-}
 
 export interface McpServerCardProps {
   server: McpServer;
@@ -54,9 +43,8 @@ export interface McpServerCardProps {
   onDelete: (server: McpServer) => void;
 }
 
-/** One registered server: how it is reached, whether it answered, and the tools
- *  it exposes with their two per-tool decisions. Presentational — every action is
- *  the caller's, and every verdict shown here is the backend's. */
+/** One registered server: how it is reached, whether it answered, and the tools it
+ *  exposes with their two per-tool decisions. */
 export function McpServerCard(props: McpServerCardProps): JSX.Element {
   const [expanded, setExpanded] = createSignal(false);
   const enabledCount = () => props.server.tools.filter((t) => t.enabled).length;
@@ -64,13 +52,13 @@ export function McpServerCard(props: McpServerCardProps): JSX.Element {
   const hasTools = () => props.server.tools.length > 0;
 
   const isError = () => props.server.status === "error";
-  const isDisconnected = () => props.server.status === "disconnected";
-  const needsAttention = () => isError() || isDisconnected();
+  const needsAttention = () =>
+    isError() || props.server.status === "disconnected";
 
   const errorTooltip = () => {
     const msg = props.server.errorMessage ?? "Unknown error";
     const at = props.server.errorAt
-      ? ` — ${formatErrorTime(props.server.errorAt)}`
+      ? ` — ${dateTime(props.server.errorAt)}`
       : "";
     return `${msg}${at}`;
   };
@@ -80,17 +68,16 @@ export function McpServerCard(props: McpServerCardProps): JSX.Element {
       label={props.server.name}
       state={isError() ? "alert" : "default"}
       meta={
-        <Row gap={2} align="center">
+        <Row gap={2} align="center" class="min-w-0 flex-wrap justify-end">
           <Show when={props.server.authRequired}>
             <StatusFlag status="info">Auth</StatusFlag>
           </Show>
 
-          {/* Error status with tooltip showing diagnostics */}
           <Show
             when={isError()}
             fallback={
               <StatusFlag status={mcpStatusFlag[props.server.status]}>
-                {props.server.status.toUpperCase()}
+                {props.server.status}
               </StatusFlag>
             }
           >
@@ -99,7 +86,6 @@ export function McpServerCard(props: McpServerCardProps): JSX.Element {
             </Tooltip>
           </Show>
 
-          {/* Retry button for error or disconnected servers */}
           <Show when={needsAttention()}>
             <Button
               size="sm"
@@ -112,7 +98,6 @@ export function McpServerCard(props: McpServerCardProps): JSX.Element {
             </Button>
           </Show>
 
-          {/* Configure auth button for auth-required servers */}
           <Show when={props.server.authRequired}>
             <Button
               size="sm"
@@ -127,11 +112,14 @@ export function McpServerCard(props: McpServerCardProps): JSX.Element {
           <Show
             when={hasTools()}
             fallback={
-              <Tooltip label="This server exposes no tools to the agent.">
-                <Button size="sm" variant="ghost" disabled>
-                  0 tools
-                </Button>
-              </Tooltip>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled
+                disabledReason="This server exposes no tools to Talos."
+              >
+                0 tools
+              </Button>
             }
           >
             <Button
@@ -140,7 +128,7 @@ export function McpServerCard(props: McpServerCardProps): JSX.Element {
               trailing={expanded() ? "chevron-down" : "chevron-right"}
               onClick={() => setExpanded((v) => !v)}
             >
-              {props.server.tools.length} TOOLS
+              {plural(props.server.tools.length, "tool")}
             </Button>
           </Show>
 
@@ -152,7 +140,7 @@ export function McpServerCard(props: McpServerCardProps): JSX.Element {
             }
             items={[
               {
-                label: "Delete server",
+                label: "Delete",
                 icon: "trash",
                 danger: true,
                 onSelect: () => props.onDelete(props.server),
@@ -176,13 +164,13 @@ export function McpServerCard(props: McpServerCardProps): JSX.Element {
           </Row>
           <Row gap={2} align="center">
             <Text variant="micro" tone="dim">
-              Endpoint
+              Address
             </Text>
-            <Text variant="micro" tone="bright">
+            <Text variant="micro" tone="bright" class="min-w-0 break-all">
               {props.server.url}
             </Text>
           </Row>
-          <Row gap={2} align="center">
+          <Row gap={2} align="center" class="flex-wrap">
             <Text variant="micro" tone="dim">
               Tools enabled
             </Text>
@@ -201,13 +189,12 @@ export function McpServerCard(props: McpServerCardProps): JSX.Element {
             <InfoHint label={TRUST_HINT} size={12} />
           </Row>
 
-          {/* Inline error detail for error-state servers */}
           <Show when={isError() && props.server.errorMessage}>
             <Row gap={2} align="center">
               <Text variant="micro" tone="dim">
                 Last error
               </Text>
-              <Text variant="micro" tone="alert">
+              <Text variant="micro" tone="alert" class="min-w-0 break-words">
                 {props.server.errorMessage}
               </Text>
             </Row>
@@ -216,64 +203,24 @@ export function McpServerCard(props: McpServerCardProps): JSX.Element {
       </Show>
 
       <Show when={expanded() && hasTools()}>
-        <For each={props.server.tools}>
+        <For each={props.server.tools} keyed={(tool) => tool.name}>
           {(tool) => (
-            <ListRow
-              label={tool.name}
-              leading="code"
-              right={
-                <Row gap={3} align="center">
-                  <ExpandableText
-                    text={tool.description}
-                    limit={120}
-                    variant="caption"
-                    tone="dim"
-                    class="max-w-xs"
-                  />
-                  <Tooltip label={TRUST_HINT} side="left">
-                    <Row gap={2} align="center">
-                      <Text
-                        variant="micro"
-                        tone={tool.trusted ? "bright" : "dim"}
-                      >
-                        {tool.trusted ? "Trusted" : "Asks first"}
-                      </Text>
-                      <Toggle
-                        checked={tool.trusted}
-                        disabled={!tool.enabled}
-                        onChange={(v) =>
-                          props.onSetToolPolicy(props.server.id, tool.name, {
-                            trusted: v,
-                          })
-                        }
-                      />
-                    </Row>
-                  </Tooltip>
-                  <Tooltip
-                    label="Whether this tool is offered to the agent at all."
-                    side="left"
-                  >
-                    <Row gap={2} align="center">
-                      <Text variant="micro" tone="dim">
-                        Enabled
-                      </Text>
-                      <Toggle
-                        checked={tool.enabled}
-                        onChange={(v) =>
-                          props.onSetToolPolicy(props.server.id, tool.name, {
-                            enabled: v,
-                          })
-                        }
-                      />
-                    </Row>
-                  </Tooltip>
-                </Row>
+            <ToolPolicyRow
+              name={tool().name}
+              icon="code"
+              description={tool().description}
+              enabled={tool().enabled}
+              trusted={tool().trusted}
+              trustHint={TRUST_HINT}
+              offeredHint="Whether this tool is offered to Talos at all."
+              onChange={(patch) =>
+                props.onSetToolPolicy(props.server.id, tool().name, patch)
               }
             />
           )}
         </For>
         <div class="px-3 py-2">
-          <Row gap={2} align="center">
+          <Row gap={2} align="center" class="flex-wrap">
             <Text variant="micro" tone="dim">
               Transport
             </Text>
@@ -284,7 +231,7 @@ export function McpServerCard(props: McpServerCardProps): JSX.Element {
             <Text variant="micro" tone="mark">
               ·
             </Text>
-            <Text variant="micro" tone="bright">
+            <Text variant="micro" tone="bright" class="min-w-0 break-all">
               {props.server.url}
             </Text>
           </Row>

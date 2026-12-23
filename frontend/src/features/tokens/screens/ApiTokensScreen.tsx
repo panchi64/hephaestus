@@ -3,32 +3,41 @@ import type { JSX } from "@solidjs/web";
 import {
   Button,
   confirmThen,
+  discardThen,
+  errorText,
   Input,
   LoadingText,
   Modal,
   Panel,
   Resource,
   Row,
+  SavingFields,
   Stack,
   StatusFlag,
   Text,
   toast,
+  useUnsavedGuard,
 } from "~/ui";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
-import { clearCredential, setCredential, useCredentials } from "../data";
+import { createFormSave } from "~/lib/createFormSave";
+import {
+  clearCredential,
+  refreshCredentials,
+  setCredential,
+  useCredentials,
+} from "../data";
 import type { ServiceCredential } from "../model";
 
-/** Service Keys — the operator's keys for the outbound services the system calls;
- *  today, the mail OAuth clients. One row per service the backend declares; the key is
- *  write-only (the API reports only whether one is set), sealed at rest. This is
- *  configuration, not inbound auth — the tokens clients call *this* API with are the
- *  Access Tokens section (`features/access-tokens`). */
+/** The operator's keys for the outbound services the system calls, one row per service
+ *  the backend declares. Keys are write-only. */
 export function ApiTokensScreen(): JSX.Element {
   const credentials = useCredentials();
 
   const [editing, setEditing] = createSignal<ServiceCredential | null>(null);
   const [apiKey, setApiKey] = createSignal("");
-  const [saving, setSaving] = createSignal(false);
+  const saves = createFormSave(editing);
+  const dirty = (): boolean => editing() !== null && apiKey().trim() !== "";
+  useUnsavedGuard(dirty);
 
   const openSet = (credential: ServiceCredential) => {
     setEditing(credential);
@@ -37,20 +46,21 @@ export function ApiTokensScreen(): JSX.Element {
   const close = () => {
     setEditing(null);
     setApiKey("");
-    setSaving(false);
   };
 
   const save = async () => {
     const target = editing();
-    if (!target || !apiKey().trim() || saving()) return;
-    setSaving(true);
+    if (!target || !apiKey().trim()) return;
+    const sent = saves.start();
+    if (!sent) return;
     try {
       await setCredential(target.service, apiKey().trim());
       toast.success(`${target.label} key saved`);
-      close();
-    } catch {
-      toast.error(`Unable to save the ${target.label} key.`);
-      setSaving(false);
+      if (sent.here()) close();
+    } catch (err) {
+      toast.error(`Couldn't save the ${target.label} key. ${errorText(err)}`);
+    } finally {
+      sent.done();
     }
   };
 
@@ -58,12 +68,13 @@ export function ApiTokensScreen(): JSX.Element {
     confirmThen({
       title: `Remove the ${credential.label} key?`,
       detail:
-        "Features using this service fall back to their default (or degrade) until a new key is set.",
+        "Features using this service fall back to their default, or stop working, until a new key is set.",
       confirmLabel: "Remove",
       tone: "alert",
       run: () => clearCredential(credential.service),
       success: `${credential.label} key removed`,
-      failure: `Unable to remove the ${credential.label} key.`,
+      failure: (err) =>
+        `Couldn't remove the ${credential.label} key. ${errorText(err)}`,
     });
 
   return (
@@ -73,6 +84,8 @@ export function ApiTokensScreen(): JSX.Element {
       <Panel label="Service credentials" flush>
         <Resource
           data={credentials}
+          errorMessage="Couldn't read the service keys"
+          onRetry={refreshCredentials}
           loading={
             <div class="p-3">
               <LoadingText />
@@ -82,8 +95,13 @@ export function ApiTokensScreen(): JSX.Element {
           {(rows) => (
             <For each={rows()}>
               {(credential) => (
-                <Row align="center" justify="between" gap={3} class="px-3 py-3">
-                  <Stack gap={1} class="min-w-0">
+                <Row
+                  align="center"
+                  justify="between"
+                  gap={3}
+                  class="flex-wrap px-3 py-3"
+                >
+                  <Stack gap={1} class="min-w-0 flex-1 basis-60">
                     <Row gap={2} align="center">
                       <Text variant="label" tone="bright">
                         {credential.label}
@@ -122,9 +140,9 @@ export function ApiTokensScreen(): JSX.Element {
                         variant="ghost"
                         size="sm"
                         leading="trash"
-                        onClick={() => remove(credential)}
+                        onClick={() => void remove(credential)}
                       >
-                        Clear
+                        Remove
                       </Button>
                     </Show>
                   </span>
@@ -138,35 +156,42 @@ export function ApiTokensScreen(): JSX.Element {
       <Modal
         open={editing() !== null}
         onClose={close}
-        title={editing() ? `${editing()!.label} — API KEY` : ""}
+        dirty={dirty()}
+        onSubmit={() => void save()}
+        title={editing() ? `${editing()!.label}: API key` : ""}
         class="max-w-lg"
       >
         <Stack gap={3}>
           <Text variant="micro" tone="dim">
             {editing()?.purpose}
           </Text>
-          <Input
-            label={
-              editing()?.hasKey
-                ? "API KEY (replaces the stored key)"
-                : "API key"
-            }
-            type="password"
-            value={apiKey()}
-            onInput={(e) => setApiKey(e.currentTarget.value)}
-            placeholder="••••••••"
-            hint="Sealed at rest and never shown again after saving."
-          />
+          <SavingFields saving={saves.saving()}>
+            <Input
+              label={
+                editing()?.hasKey
+                  ? "API key (replaces the stored one)"
+                  : "API key"
+              }
+              type="password"
+              value={apiKey()}
+              onInput={(e) => setApiKey(e.currentTarget.value)}
+              placeholder="••••••••"
+              hint="Sealed at rest and never shown again after saving."
+            />
+          </SavingFields>
           <div class="flex justify-end gap-2">
-            <Button variant="ghost" onClick={close}>
+            <Button
+              variant="ghost"
+              onClick={() => void discardThen(dirty(), close)}
+            >
               Cancel
             </Button>
             <Button
               variant="primary"
-              disabled={!apiKey().trim() || saving()}
+              disabled={!apiKey().trim() || saves.saving()}
               onClick={save}
             >
-              {saving() ? "Saving…" : "Save"}
+              {saves.saving() ? "Saving…" : "Save"}
             </Button>
           </div>
         </Stack>

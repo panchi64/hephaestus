@@ -1,15 +1,8 @@
-"""Reshaping a message list before it is handed to a model, or reading a fact back out of
-one, before either reaches the store.
+"""Reshaping a message list before a model or the store gets it, and reading facts off one.
 
-Surgeries the chat engine performs on ``list[ModelMessage]``, none of which needs a Run, a
-store, or anything else the orchestrators carry. They are here rather than inline because
-each encodes a fact about how the library or a provider behaves — a dangling tool call is
-a provider error, adjacent requests get merged at wire-prep, a revealed tool is remembered
-only by the history that reveals it — and those facts are worth finding in one place when
-one of them changes.
-
-Every one returns new objects. The store's in-memory tree hands out its messages by
-reference, so mutating one in place would corrupt the durable history of every later read.
+Each function encodes how the library or a provider treats a history, and needs no Run or
+store. Every one returns new objects: the store's in-memory tree hands out its messages by
+reference, so mutating one would corrupt the durable history of every later read.
 """
 
 from __future__ import annotations
@@ -26,6 +19,8 @@ from pydantic_ai import (
     ModelResponse,
     ModelSettingsDeltaPart,
     SystemPromptPart,
+    TextPart,
+    ThinkingPart,
     ToolCallPart,
     ToolReturnPart,
     UserPromptPart,
@@ -33,6 +28,9 @@ from pydantic_ai import (
 from pydantic_ai.messages import (
     CapabilityPart,
     ModelRequestPart,
+    ModelResponsePart,
+    NativeToolCallPart,
+    NativeToolReturnPart,
     NativeToolSearchReturnPart,
     StatePart,
     ToolAvailabilityDeltaPart,
@@ -54,15 +52,10 @@ RECORDED_ON_SEND = (
 
 
 def drop_dangling_tool_calls(messages: list[ModelMessage]) -> list[ModelMessage]:
-    """Strip a trailing tool call that never received its result.
+    """Strip the final response's tool calls, and the response if nothing else remains.
 
-    A turn stopped at a bound (usage limit, loop guard, timeout) can leave history ending
-    on a ``ModelResponse`` whose ``ToolCallPart`` has no matching ``ToolReturnPart`` — the
-    call was requested but the bound tripped before it ran. Persisting that and replaying it
-    on the next turn is a provider error (an assistant tool call with no following tool
-    result → HTTP 400), which would break every later turn in the thread. Since this is the
-    final message, any tool call in it is necessarily unanswered: drop those parts, and the
-    whole message if nothing else remains."""
+    Providers answer 400 to a call with no result after it, which would break every later
+    turn in the thread."""
     if not messages or not isinstance(messages[-1], ModelResponse):
         return messages
     last = messages[-1]
@@ -72,6 +65,51 @@ def drop_dangling_tool_calls(messages: list[ModelMessage]) -> list[ModelMessage]
     if kept:
         return [*messages[:-1], replace(last, parts=kept)]
     return messages[:-1]
+
+
+#: Providers (``provider_name``) that verify a signature on the reasoning sent back to them.
+SIGNED_REASONING = frozenset({"anthropic"})
+
+
+def stopped_history(
+    messages: list[ModelMessage], in_flight: ModelResponse | None
+) -> list[ModelMessage]:
+    """``messages`` as a stopped turn records them, ending on what can be replayed of the
+    response that was cut off: ``in_flight`` while it streams, or the ``interrupted`` tail
+    the library commits once an error has unwound the stream."""
+    tail = messages[-1] if messages else None
+    if not isinstance(tail, ModelResponse):
+        settled, partial = messages, in_flight
+    elif tail.state == "interrupted":
+        settled, partial = messages[:-1], tail
+    else:
+        return messages
+    kept = _replayable(partial) if partial is not None else None
+    return [*settled, kept] if kept is not None else settled
+
+
+def _replayable(partial: ModelResponse) -> ModelResponse | None:
+    """What of a cut-off response a provider takes back, or None when that is nothing.
+
+    Every tool call goes, finished arguments or not: none was run, and an answer from
+    :func:`close_tool_calls` would say it may have been. It ends on text because providers
+    reject reasoning that nothing follows."""
+    returned = {p.tool_call_id for p in partial.parts if isinstance(p, NativeToolReturnPart)}
+
+    def replays(part: ModelResponsePart) -> bool:
+        if isinstance(part, TextPart):
+            return bool(part.content.strip())
+        if isinstance(part, ThinkingPart):
+            provider = part.provider_name or partial.provider_name
+            return bool(part.signature) or provider not in SIGNED_REASONING
+        if isinstance(part, NativeToolCallPart):
+            return part.tool_call_id in returned
+        return not isinstance(part, ToolCallPart)
+
+    kept = [part for part in partial.parts if replays(part)]
+    while kept and not isinstance(kept[-1], TextPart):
+        _ = kept.pop()
+    return replace(partial, parts=kept, state="interrupted") if kept else None
 
 
 #: What a stopped turn's call that never reported back returns, so the next turn checks
@@ -156,33 +194,16 @@ def with_turn_context(
 
 
 def merge_consecutive_requests(messages: list[ModelMessage]) -> list[ModelMessage]:
-    """Collapse adjacent ``ModelRequest``s the way Pydantic AI will anyway, **before**
-    ``start`` is measured against the list.
+    """Collapse adjacent ``ModelRequest``s before :class:`TurnStart` is measured against the
+    list.
 
-    ``finalize`` persists ``result.all_messages()[start:]`` with ``start`` the length of
-    the history we handed in. That only holds while the library gives the history back at
-    the length we supplied it — and it does not: preparing the wire format merges
-    consecutive requests (most chat APIs cannot carry two user messages in a row), so
-    ``all_messages()`` comes back *shorter* than what went in and ``start`` silently points
-    one message too far, dropping the operator's own message from the turn it persists.
+    The library merges them while preparing a request, so ``all_messages()`` would come back
+    shorter than the history it was given and the boundary would drop the operator's own
+    message. A checkpoint followed by a prompt, and :func:`split_injected_requests`' output,
+    both replay as adjacent requests.
 
-    Two things produce adjacent requests here, and both are load-bearing: a compaction
-    checkpoint followed by the user prompt of the turn after it, and
-    :func:`split_injected_requests`' own output replayed on the *next* turn. Normalizing
-    up front costs nothing (the library was going to do exactly this) and makes the index
-    honest in both cases. New objects throughout — the store's in-memory tree shares these
-    messages, so nothing here may mutate one in place.
-
-    **Why not use the library's own boundary.** ``AgentRunResult.new_messages()`` slices at
-    an index Pydantic AI maintains for exactly this hazard, and it is correct — for one
-    agent run. Ours is not one agent run. A single operator-facing turn can span several:
-    a continuation after the operator queued more text mid-answer, an approval resume, a
-    verifier correction. Each re-enters with a rebuilt history, so the library's index
-    marks the start of the *last* run's new messages, not of the turn — on a corrective
-    re-attempt it points two messages into a turn that began at zero. On top of that, four
-    of the five things measured against ``start`` (the timeout flush, the cancel flush, the
-    error flush, the park) happen where no result exists to ask. So ``start`` stays ours,
-    and this keeps it honest."""
+    ``AgentRunResult.new_messages()`` can't stand in for the boundary: a turn can span
+    several agent runs, and the flush and park paths have no result to ask."""
     out: list[ModelMessage] = []
     for message in messages:
         if isinstance(message, ModelRequest) and out and isinstance(out[-1], ModelRequest):
@@ -196,30 +217,17 @@ def merge_consecutive_requests(messages: list[ModelMessage]) -> list[ModelMessag
 class TurnStart:
     """Where *this turn's own* content begins in the replayed history.
 
-    An index alone is not enough. A history rebuilt mid-turn — an overflow fold hoisting a
-    checkpoint in front of a turn that opens on the operator's prompt — has two consecutive
-    requests at the boundary, and both the library and :func:`merge_consecutive_requests`
-    collapse those into **one** message that belongs half to the history and half to the
-    turn. Slicing at a message index there either re-persists the checkpoint (and, once the
-    library writes its history-processor output back, the whole reinjected brief) as new
-    operator messages, or drops the operator's own prompt from the turn it records.
+    A message index plus how many of that message's leading parts belong to the history
+    (:func:`history_part_count`): an overflow fold puts a checkpoint in front of the prompt,
+    and the two requests merge into one message. Parts are counted from the front because the
+    library and steering both append; system parts are left out because the library prepends
+    them. ``history_parts`` is zero for a turn that never folded. Mutable, because an in-turn
+    fold moves it and every reader holds this one object.
 
-    So the boundary is a message index *and* how many of that message's leading parts
-    belong to the history (:func:`history_part_count`). They are counted from the
-    **front**, because the library and steering both append to the request being sent.
-    System parts are left out of the count: the library prepends them to a replay that
-    opens without one, and they are never the turn's own. ``history_parts`` is zero for
-    every turn that never folded (nearly all of them) and :meth:`slice` is then the plain
-    list slice. Mutable, because an in-turn fold moves it and every reader holds this one
-    object.
-
-    ``prompt_message_id`` is the store's id for the operator's prompt when the turn wrote it
-    down as it started — the first message :meth:`slice` yields is then already persisted,
-    and everything that records the turn records only what follows it
-    (:func:`split_recorded_opening`). It rides the boundary rather than the persistence
-    context because the two are one fact: *where the turn begins* and *how much of it is
-    already on record* are both questions about its opening message. A regenerate sets it to
-    the re-answered request. ``None`` for a turn with nowhere to persist.
+    ``prompt_message_id`` is the store's id for the prompt the turn wrote down as it started,
+    or for the request a regenerate re-answers: the first message :meth:`slice` yields is
+    then already persisted (:func:`split_recorded_opening`). ``None`` for a turn with nowhere
+    to persist.
     """
 
     index: int = 0
@@ -322,27 +330,13 @@ def _in_sent_order(parts: Sequence[ModelRequestPart]) -> list[ModelRequest]:
 
 
 def revealed_tools(messages: Sequence[ModelMessage]) -> tuple[str, ...]:
-    """Every tool the model was *shown* across ``messages``, in first-appearance order.
+    """Every tool the model was shown across ``messages``, in first-appearance order.
 
-    A dormant group is not a setting the chassis remembers; it is a fact the history
-    carries. Pydantic AI re-derives the revealed set from the outgoing messages on every
-    single request, so a tool the model loaded stays loaded exactly as long as the messages
-    that loaded it are still being replayed — and vanishes the moment they aren't. That is
-    what makes this a *reader* rather than a piece of state: the only honest answer to "what
-    is revealed" is the one read off the same messages the library will read.
-
-    Three shapes say it, because the library records the reveal wherever the provider put
-    it — a local ``search_tools`` return, a native server-side search return, or a bare
-    availability delta (which is also the shape we carry a reveal across a compaction fold
-    in, since the fold takes the exchange that revealed it away). Order is
-    first-appearance rather than a set: a reveal replayed in a stable order keeps the
-    provider's tool array byte-stable, and a shuffled one would cost the cache it exists to
-    protect.
-
-    Deliberately name-only and unvalidated against any catalog. A name the current
-    installation has no definition for cannot be revealed, and the library drops it for
-    exactly that reason on the way out — re-checking here would need a catalog this layer
-    has no business holding."""
+    Read off the messages because Pydantic AI re-derives the revealed set from them on every
+    request: a tool stays loaded only while the messages that loaded it are replayed. A
+    reveal is a local or native search return, or the availability delta that carries it
+    across a fold. The order is stable so the provider's cached tool array is too. Names are
+    not checked against a catalog: the library drops one it has no definition for."""
     names: dict[str, None] = {}
     for message in messages:
         for part in message.parts:

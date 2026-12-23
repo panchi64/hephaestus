@@ -24,6 +24,9 @@ from typing import BinaryIO
 
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 _MAX_COPY_DEPTH = 128
+#: What a folder is renamed to while it is moved out. One left by a crash mid-copy may be
+#: the only complete copy.
+PARKED_PREFIX = ".hephaestus-moving-"
 
 
 class LinkRefused(PermissionError):
@@ -277,7 +280,7 @@ def move_out(root: Path, rel: str, target: Path, *, restore_on_failure: bool = T
     being moved out (a repository git would run) then stays under the parked name."""
     with _leaf(root, rel) as (folder, name):
         _ = os.stat(name, dir_fd=folder, follow_symlinks=False)
-        parked = f".hephaestus-moving-{uuid.uuid4().hex}"
+        parked = f"{PARKED_PREFIX}{uuid.uuid4().hex}"
         os.rename(name, parked, src_dir_fd=folder, dst_dir_fd=folder)
         target.parent.mkdir(parents=True, exist_ok=True)
         try:

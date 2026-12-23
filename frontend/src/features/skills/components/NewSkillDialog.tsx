@@ -1,7 +1,17 @@
 import { createEffect, createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Button, Modal, Stack, Text } from "~/ui";
-import { createSkill, skillErrorField, skillErrorMessage } from "../data";
+import {
+  Button,
+  Modal,
+  Stack,
+  Text,
+  discardThen,
+  errorText,
+  toast,
+} from "~/ui";
+import { createFormSave } from "~/lib/createFormSave";
+import { failureText } from "~/features/library/model";
+import { createSkill, skillErrorField } from "../data";
 import {
   SkillIdentityFields,
   type SkillFieldErrors,
@@ -19,7 +29,7 @@ export function NewSkillDialog(props: {
   const [description, setDescription] = createSignal("");
   const [errors, setErrors] = createSignal<SkillFieldErrors>({});
   const [formError, setFormError] = createSignal("");
-  const [busy, setBusy] = createSignal(false);
+  const saves = createFormSave(() => props.open);
 
   // Reset each time the dialog opens, so a previous rejection doesn't linger.
   createEffect(
@@ -34,37 +44,46 @@ export function NewSkillDialog(props: {
   );
 
   const canSubmit = () =>
-    name().trim() !== "" && description().trim() !== "" && !busy();
+    name().trim() !== "" && description().trim() !== "" && !saves.saving();
+
+  const dirty = () => name() !== "" || description() !== "";
+  const cancel = () => void discardThen(dirty(), props.onClose);
 
   async function submit(): Promise<void> {
     if (!canSubmit()) return;
-    setBusy(true);
     setErrors({});
     setFormError("");
+    const label = name().trim();
+    const sent = saves.start();
+    if (!sent) return;
     try {
-      const skill = await createSkill(name().trim(), description().trim());
-      props.onCreated(skill.id);
+      const skill = await createSkill(label, description().trim());
+      if (sent.here()) props.onCreated(skill.id);
+      else toast.success(`Created "${label}" as a draft`);
     } catch (err) {
-      const message = skillErrorMessage(err, "Could not create the skill.");
+      const reason = failureText("Couldn't create the skill", err);
       const field = skillErrorField(err);
-      if (field === "name" || field === "description") {
-        setErrors({ [field]: message });
+      if (!sent.here()) toast.error(reason);
+      else if (field === "name" || field === "description") {
+        setErrors({ [field]: errorText(err) });
       } else {
-        setFormError(message);
+        setFormError(reason);
       }
     } finally {
-      setBusy(false);
+      sent.done();
     }
   }
 
   return (
     <Modal
       open={props.open}
+      dirty={dirty()}
       onClose={props.onClose}
+      onSubmit={() => void submit()}
       title="New skill"
       footer={
         <>
-          <Button variant="ghost" onClick={props.onClose}>
+          <Button variant="ghost" onClick={cancel}>
             Cancel
           </Button>
           <Button
@@ -80,8 +99,8 @@ export function NewSkillDialog(props: {
     >
       <Stack gap={3}>
         <Text variant="caption" tone="dim">
-          The agent matches on DESCRIPTION — say what the skill does and when to
-          reach for it. A new skill starts as a draft.
+          Talos matches on the description, so say what the skill does and when
+          to reach for it. A new skill starts as a draft.
         </Text>
         <SkillIdentityFields
           name={name()}
@@ -89,10 +108,9 @@ export function NewSkillDialog(props: {
           onNameInput={setName}
           onDescriptionInput={setDescription}
           errors={errors()}
-          disabled={busy()}
+          disabled={saves.saving()}
           autofocus
         />
-        {/* A rejection that named no field — shown verbatim, same as the rest. */}
         <Show when={formError()}>
           <Text variant="caption" tone="alert">
             {formError()}

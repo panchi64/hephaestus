@@ -57,7 +57,7 @@ export function toStats(dto: RunMetricsDTO): ConversationStats {
 export function deriveTitle(dto: ConversationSummaryDTO): string {
   if (dto.title) return dto.title;
   if (dto.preview) return dto.preview.slice(0, 60);
-  return "Untitled conversation";
+  return "New thread";
 }
 
 export function toSummary(dto: ConversationSummaryDTO): ChatSummary {

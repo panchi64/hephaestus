@@ -5,17 +5,18 @@
  * need a bearer header and a `Last-Event-ID` *request* header — neither of which
  * `EventSource` supports. Frames are parsed from the `text/event-stream` body;
  * the last seen `seq` drives reconnect-with-replay if the transport drops before
- * a terminal event. Resolves when the run ends, the caller aborts, or reconnects
- * are exhausted.
+ * a terminal event. Resolves when the run ends or the caller aborts. Throws a
+ * `StreamDetachedError` once reconnects are exhausted, and the `ApiError` of a 403.
  *
  * A hidden page holds no connection, because the backend holds a run's notices while its
  * stream is open; the reader lets go on hide and reconnects from the last seq on show.
  */
 import { API_BASE } from "~/lib/config";
 import { getToken } from "~/lib/api/token";
-import { handleAuthFailure } from "~/lib/api/client";
+import { handleAuthFailure, isApiError, toApiError } from "~/lib/api/client";
 import { setBackendReachable } from "~/lib/stores/connectivity";
 import { isTerminal, type RunEvent } from "./events";
+import { createFrameSplitter, parseFrame } from "./frame";
 
 export interface RunStreamOptions {
   onEvent: (event: RunEvent) => void;
@@ -86,21 +87,6 @@ function visibility(
   return { reached, stop };
 }
 
-/** Parse one SSE frame (the lines between blank lines) into an event. */
-function parseFrame(frame: string): RunEvent | null {
-  const data = frame
-    .split("\n")
-    .filter((line) => line.startsWith("data:"))
-    .map((line) => line.slice(5).trimStart())
-    .join("\n");
-  if (!data) return null;
-  try {
-    return JSON.parse(data) as RunEvent;
-  } catch {
-    return null;
-  }
-}
-
 export async function streamRun(
   runId: string,
   { onEvent, signal, fromSeq }: RunStreamOptions,
@@ -142,12 +128,12 @@ export async function streamRun(
         return;
       }
       if (res.status === 404) return; // run is gone — nothing to stream
+      if (res.status === 403) throw await toApiError(res);
       if (!res.ok || !res.body) throw new Error(`stream HTTP ${res.status}`);
       setBackendReachable(true); // a live connection — the backend is reachable
 
       const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
+      const framesOf = createFrameSplitter();
       for (;;) {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const result = await Promise.race([
@@ -168,15 +154,11 @@ export async function streamRun(
           endedCleanly = true;
           break;
         }
-        buffer += decoder.decode(value, { stream: true });
-        let sep: number;
-        while ((sep = buffer.indexOf("\n\n")) >= 0) {
-          const frame = buffer.slice(0, sep);
-          buffer = buffer.slice(sep + 2);
+        for (const frame of framesOf(value)) {
           // A chunk can already be read when the signal fires (a thread switch):
           // delivering its frames would fold the old run into whatever is bound now.
           if (signal?.aborted) return;
-          const event = parseFrame(frame);
+          const event = parseFrame<RunEvent>(frame)?.data;
           if (!event) continue;
           // A real frame ends the outage: the budget bounds one, not the run's lifetime.
           failures = 0;
@@ -188,8 +170,9 @@ export async function streamRun(
       }
       // Body ended without a terminal event → the connection dropped; reconnect
       // from lastSeq to replay anything missed.
-    } catch {
+    } catch (err) {
       if (signal?.aborted) return;
+      if (isApiError(err)) throw err; // refused: asking again gets the same answer
       const backoff = backoffFor(failures);
       failures += 1;
       totalDelayMs += backoff;

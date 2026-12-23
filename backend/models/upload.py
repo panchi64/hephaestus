@@ -28,6 +28,7 @@ from sqlalchemy import UniqueConstraint
 from sqlmodel import Field, col, select
 from sqlmodel.sql.expression import SelectOfScalar
 
+from models._backup import BackupSpec
 from models._fields import new_id, utcnow
 from models._table import Table, TableArgs
 
@@ -52,6 +53,15 @@ class Upload(Table, table=True):
     # needs no separate index.
     __table_args__: ClassVar[TableArgs] = (
         UniqueConstraint("owner_id", "sha256", name="uq_uploads_owner_sha256"),
+    )
+    # A section of its own, since the bytes can make a backup very large. An extraction in
+    # progress on the exporting host starts over.
+    __backup__: ClassVar[BackupSpec] = BackupSpec(
+        section="uploads",
+        natural_key=("sha256",),
+        private_flag="private",
+        size_column="size_bytes",
+        restore_as={"status": {"extracting": "queued"}},
     )
 
     id: str = Field(default_factory=new_id, primary_key=True)

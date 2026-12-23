@@ -106,7 +106,9 @@ class Rewinder:
         def plan_work(session: Session) -> tuple[RewindPlan, list[_Action]]:
             plan, actions = self._plan(session, owner_id, conversation_id, prompt_ids, roots)
             if plan.preview_token != preview_token:
-                raise StaleRewindError("the files changed since the rewind was previewed")
+                raise StaleRewindError(
+                    "The files changed since the rewind was previewed. Review it again."
+                )
             return plan, actions
 
         plan, actions = await self._store.run(plan_work)
@@ -187,7 +189,7 @@ class Rewinder:
                 entries.append(["unrestorable", project_id, rel, disk, None])
                 continue
             if disk != last.current_sha:
-                reason = "it has changed since this conversation last wrote it"
+                reason = "it has changed since this thread last wrote it"
                 plan.conflicts.append(RewindConflict(project_id, rel, reason))
                 entries.append(["conflict", project_id, rel, disk, first.original_sha])
                 continue

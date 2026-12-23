@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Button, Composer, cx, MetClock, Tabs, Text, type TabItem } from "~/ui";
 import { AllowHostContext, type AllowHost } from "../allowHostContext";
@@ -10,10 +10,13 @@ import {
   type Subagent,
 } from "../data";
 import { allowDomain } from "../data/egress";
+import { provideComposer, returnDraft } from "../returnedDrafts";
 import { createStickToBottom } from "../stickToBottom";
 import { asksOperator, fullness, stateSpec } from "../subagentRoster";
 import { useSubagentTranscript } from "../subagentTranscript";
-import { taskSummary } from "../taskItems";
+import { agentDraftKey } from "../threadDrafts";
+import { taskSummary, tasksAt } from "../taskItems";
+import { withdrawQueued } from "../withdrawQueued";
 import { AgentAsk } from "./AgentAskDock";
 import { InboxRows } from "./InboxRows";
 import { SubagentChanges, SubagentReports } from "./SubagentSections";
@@ -32,8 +35,8 @@ export function SubagentDetail(props: {
   agent: Subagent;
   /** Every sub-agent of the thread, for going from one to the next. */
   roster: Subagent[];
-  /** What the agent that launched it is called. */
-  parent: string;
+  /** What the agent that launched one of them is called. */
+  parentOf: (agent: Subagent) => string;
   /** Whether this view is showing. Its ask is drawn over the chat's composer otherwise. */
   onScreen: boolean;
   fontStep: number;
@@ -44,9 +47,22 @@ export function SubagentDetail(props: {
   onChanged: () => void;
 }): JSX.Element {
   const agent = () => props.agent;
+  const parent = (): string => props.parentOf(agent());
   const transcript = useSubagentTranscript(agent, () => props.onChanged());
   const { stream } = transcript;
-  const state = () => stateSpec(agent(), props.parent);
+  const draftKey = (): string => agentDraftKey(agent().conversationId);
+  onCleanup(
+    provideComposer({
+      key: draftKey,
+      receive: (text) => stream.stashDraft(text),
+    }),
+  );
+  /** Gives text back to this agent's draft, whether or not its panel is still up. */
+  const returnTo = (): ((text: string) => void) => {
+    const initialKey = draftKey();
+    return (text) => returnDraft(initialKey, text);
+  };
+  const state = () => stateSpec(agent(), parent());
   const [section, setSection] = createSignal<Section>("transcript");
 
   const sections = createMemo<TabItem[]>(() => {
@@ -108,7 +124,7 @@ export function SubagentDetail(props: {
             <button
               type="button"
               title={subagentName(each())}
-              aria-label={`${subagentName(each())}, ${stateSpec(each(), props.parent).word}`}
+              aria-label={`${subagentName(each())}, ${stateSpec(each(), props.parentOf(each())).word}`}
               aria-current={each().id === agent().id ? "true" : undefined}
               onClick={() => props.onSelect(each().id)}
               class={cx(
@@ -189,7 +205,7 @@ export function SubagentDetail(props: {
       </Show>
       <Show when={shown() === "tasks"}>
         <Scroll>
-          <TaskRows items={() => agent().tasks} all />
+          <TaskRows items={() => tasksAt(agent().tasks, isLive(agent()))} all />
         </Scroll>
       </Show>
       <Show when={shown() === "report"}>
@@ -201,7 +217,7 @@ export function SubagentDetail(props: {
         <div class="min-h-0 flex-1">
           <SubagentChanges
             agent={agent()}
-            parent={props.parent}
+            parent={parent()}
             fontStep={props.fontStep}
             softWrap={props.softWrap}
           />
@@ -216,7 +232,16 @@ export function SubagentDetail(props: {
         <InboxRows
           inbox={stream.inbox()}
           onEdit={(id, text) => void stream.editQueued(id, text)}
-          onWithdraw={(id) => void stream.withdrawQueued(id)}
+          returnTo={returnTo}
+          onWithdraw={(id) => {
+            const thread = agent().conversationId;
+            void withdrawQueued(id, {
+              items: stream.inbox().items,
+              withdraw: (each) => stream.withdrawQueued(each, thread),
+              takesFiles: false,
+              giveBack: returnTo(),
+            });
+          }}
           onHold={(id, held) => void stream.holdQueued(id, held)}
         />
       </Transcript>
@@ -234,14 +259,14 @@ export function SubagentDetail(props: {
             bare
             label={`Message ${subagentName(agent())}`}
             placeholder={`Message ${subagentShortName(agent())}…`}
-            storageKey={`agent:${agent().conversationId}`}
+            storageKey={draftKey()}
             prefill={stream.undeliveredDraft()}
             onPrefillConsumed={stream.clearUndeliveredDraft}
             onSend={send}
           />
         </div>
         <Text variant="micro" tone="dim" class="block px-3 pb-2">
-          {props.parent} hears only what {subagentShortName(agent())} reports.
+          {parent()} hears only what {subagentShortName(agent())} reports.
         </Text>
       </div>
     </div>

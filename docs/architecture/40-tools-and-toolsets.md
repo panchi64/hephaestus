@@ -34,13 +34,13 @@ Each tool's description is its manual: when to use it, its limits, what it refus
 ```python
 prefixed = [TolerantTools(ts).prefixed(name) for name, ts in categories.items()]
 stack = (CombinedToolset(prefixed)
-         .filtered(_enabled_gate)     # operator-disabled tools, and the run's agent's tool access
+         .prepared(_enabled_gate)     # drop what `tools/offered.py:is_offered` withholds
          .prepared(_approval_gate)    # mark what this level asks about, so Pydantic AI defers it
          .prepared(_describe))        # restate in catalog names, offer narration
 return [RecoveringToolset(stack, call_timeout_s=...)]   # a raise is a result the model reads
 ```
 
-Names are `category_tool`. Every built-in tool loads from the first request; `search_tools` reveals the operator's external connectors only. Plan withholds the tools that change things (`services/tool_policy.py`), so a Plan turn doesn't carry their schemas.
+Names are `category_tool`. A category a manifest declares dormant (only `plugins`) is withheld until `search_tools` loads it; every other tool, the operator's external tools included, loads from the first request. Plan withholds the tools that change things (`services/tool_policy.py`), so a Plan turn doesn't carry their schemas.
 
 | Category | Tools | Backing |
 |---|---|---|
@@ -169,7 +169,7 @@ A call the level asks about is deferred by Pydantic AI before it runs. `agent/ga
 
 `agents_spawn` starts an agent on a self-contained task and returns at once; its report arrives as a wake, so a parent never blocks on its child. The roster in its description is built per run from built-ins, the project's agent files (`.claude/agents/`, `.agents/`) and the published agents. A spawned agent works in its parent's files by default; `worktree=true` gives it its own branch, which the parent merges with `agents_merge` or drops with `agents_discard`. Its model is, first match wins: the agent's pin, the model the spawner chose from the operator's choosable list, the `subagent` role, the spawner's own (`services/subagents/models.py`).
 
-A filed `subagent_report` ends the agent's turn: no model request follows it (`agent/turn.py`). Where a request still runs with a report already filed (a verifier re-attempt), it is offered the same tools, so its prefix and capability catalog don't change, and every call in it fails (`agent/code_mode.py`). A stopped agent reaches its parent as a stop, saying who or what stopped it, whether it filed a report first, and where a worktree agent's work was left (`harness/manifests/_subagent_wake.py`). Every report ends by naming the parent's agents still working, and `agents_list` marks a queued, running or blocked agent as one whose report will arrive, so there is nothing to poll.
+A filed `subagent_report` ends the agent's turn: no model request follows it (`agent/turn.py`). Where a request still runs with a report already filed (a verifier re-attempt), it is offered the same tools, so its prefix and capability catalog don't change, and every call in it fails (`agent/code_mode.py`). A stopped agent reaches its parent as a stop, saying who or what stopped it, whether it filed a report first (`harness/manifests/_report_text.py`), and where a worktree agent's work was left (`harness/manifests/_worktree_parking.py`). Every report ends by naming the parent's agents still working, and `agents_list` marks a queued, running or blocked agent as one whose report will arrive, so there is nothing to poll.
 
 A delegation call names the agent it reached: `services/subagents/links.py` reads the handle off the call's own result, and `tool.completed` and a reloaded tool call carry it as `agent`. The model sees nothing extra, and transcripts written before the field existed have it too. `GET /conversations/{id}/subagents` says whom a blocked agent waits on (`waiting_on`: the operator's approval, the operator's answer, or its parent) and names the thread's newest run, which is how an open chat finds a turn a report woke. `GET /conversations/{id}/agent/changes` reads a worktree agent's diff, uncommitted work included, without touching its index.
 

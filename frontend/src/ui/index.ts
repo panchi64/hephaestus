@@ -87,6 +87,7 @@ export { Panel, type PanelProps, type PanelState } from "./components/Panel";
 export { Field, type FieldProps } from "./components/Field";
 export { Readout, type ReadoutProps } from "./components/Readout";
 export {
+  countStatus,
   StatusFlag,
   type StatusFlagProps,
   type Status,
@@ -172,6 +173,10 @@ export {
   type ButtonSize,
 } from "./components/Button";
 export { Input, type InputProps } from "./components/Input";
+export {
+  SavingFields,
+  type SavingFieldsProps,
+} from "./components/SavingFields";
 export { PathInput, type PathInputProps } from "./components/PathInput";
 export { Textarea, type TextareaProps } from "./components/Textarea";
 export { Composer } from "./components/composer/Composer";
@@ -182,7 +187,15 @@ export type {
   ComposerRecallApi,
   PickMode,
 } from "./components/composer/types";
-export { moveDraft, saveDraft } from "./components/composer/composerDraft";
+export {
+  keepDraftsInMemory,
+  loadDraft,
+  moveDraft,
+  saveDraft,
+  setDraftHome,
+  storedDraftKeys,
+  type DraftHome,
+} from "./components/composer/composerDraft";
 export {
   ComposerMenu,
   type ComposerMenuProps,
@@ -298,7 +311,7 @@ export {
   ErrorBoundary,
   type ErrorBoundaryProps,
 } from "./components/ErrorBoundary";
-export { Resource, type ResourceProps } from "./components/Resource";
+export { Resource, errorText, type ResourceProps } from "./components/Resource";
 export {
   DirectoryScreen,
   type DirectoryEmpty,
@@ -314,16 +327,20 @@ export {
   type ToastAction,
   type ToastOptions,
 } from "./components/Toast";
+export { ConfirmHost } from "./components/Confirm";
 export {
   confirm,
   choose,
-  ConfirmHost,
   type ConfirmChoice,
   type ChooseOptions,
   type ConfirmTone,
   type ConfirmOptions,
-} from "./components/Confirm";
+} from "./components/confirmState";
 export { confirmThen, type ConfirmThenOptions } from "./components/confirmThen";
+export { isOverlayOpen } from "./overlayStack";
+export { useOverlay } from "./useOverlay";
+export { discardThen } from "./discard";
+export { useUnsavedGuard } from "./useUnsavedGuard";
 export {
   ForbiddenView,
   type ForbiddenViewProps,
@@ -338,6 +355,7 @@ export {
   type RevealProps,
   type RevealMotion,
 } from "./components/Reveal";
+export { playSequence, type SequenceItem } from "./sequence";
 export { Collapse, type CollapseProps } from "./components/Collapse";
 export { Divider, type DividerProps } from "./components/Divider";
 export {

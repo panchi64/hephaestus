@@ -13,8 +13,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 
+from core.exceptions import gone
 from routes import deps
 from routes.camel import CamelModel
 from routes.deps import OPERATOR_ID
@@ -60,10 +61,10 @@ class PutBackOut(CamelModel):
 
 async def _turn(request: Request, conversation_id: str, message_id: str) -> Turn:
     if not await deps.store(request).exists(conversation_id, OPERATOR_ID):
-        raise HTTPException(status_code=404, detail="conversation not found")
+        raise gone("thread")
     prompts = await deps.store(request).turn_prompt_ids(conversation_id, message_id)
     if not prompts:
-        raise HTTPException(status_code=404, detail="message not found")
+        raise gone("message")
     return Turn(conversation_id, prompts[0])
 
 

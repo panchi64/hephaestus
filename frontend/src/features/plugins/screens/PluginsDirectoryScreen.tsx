@@ -6,7 +6,8 @@ import {
   compareByUpdated,
   LibraryDirectory,
 } from "~/features/library";
-import { importPlugin, pluginErrorMessage, usePlugins } from "../data";
+import { failureText } from "~/features/library/model";
+import { importPlugin, refreshPlugins, usePlugins } from "../data";
 import { contributionParts, hasPendingDraft } from "../model";
 import { deleteWithConfirm, exportWithToast } from "../actions";
 import { PluginDraftsSection } from "../components/PluginDraftsSection";
@@ -24,10 +25,14 @@ export function PluginsDirectoryScreen(props: {
     try {
       const plugin = await importPlugin(file);
       toast.success(`Imported "${plugin.name}" as a draft`, {
-        action: { label: "Open", onClick: () => props.onOpen(plugin.id) },
+        action: {
+          label: "Open",
+          onClick: () => props.onOpen(plugin.id),
+          outlivesLock: true,
+        },
       });
     } catch (err) {
-      toast.error(pluginErrorMessage(err, "Could not import the plugin."));
+      toast.error(failureText("Couldn't import the plugin", err));
     } finally {
       setImporting(false);
     }
@@ -42,6 +47,7 @@ export function PluginsDirectoryScreen(props: {
       nouns="plugins"
       icon="plug"
       items={plugins()}
+      onRetry={refreshPlugins}
       sorts={{
         name: { label: "Name", compare: compareByName },
         updated: { label: "Updated", compare: compareByUpdated },
@@ -56,7 +62,7 @@ export function PluginsDirectoryScreen(props: {
         },
       ]}
       importHint="Accepts a plugin zip. It lands as a draft so you can read it before publishing."
-      draftHint="Nothing in a draft is used. Publishing is what lets agents use it — review the hosts, secrets, tools, agents and skills it adds first."
+      draftHint="Nothing in a draft is used. Publishing is what lets agents use it, so review the hosts, secrets, tools, agents and skills it adds first."
       importAccept=".zip"
       importing={importing()}
       onImport={(file) => void handleImport(file)}

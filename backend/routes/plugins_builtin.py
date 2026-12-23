@@ -46,6 +46,6 @@ async def switch_builtin(
 ) -> BuiltinPluginOut:
     plugins = deps.service(request, BuiltinPlugins)
     if not plugins.is_plugin(name):
-        raise HTTPException(status_code=404, detail="no built-in plugin by that name")
+        raise HTTPException(status_code=404, detail="There's no built-in plugin by that name.")
     await plugins.set_enabled(name, body.enabled)
     return next(_out(view) for view in plugins.views() if view.name == name)

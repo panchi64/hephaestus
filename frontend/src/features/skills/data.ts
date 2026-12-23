@@ -409,13 +409,6 @@ export async function discardSkillDraft(name: string): Promise<void> {
 
 /* ── Errors ───────────────────────────────────────────────────────────────── */
 
-/** The backend's message for a failure, verbatim — it decides what's wrong and
- *  how to say it. `fallback` covers a transport failure, which produced no
- *  message at all. */
-export function skillErrorMessage(err: unknown, fallback: string): string {
-  return isApiError(err) ? err.detail : fallback;
-}
-
 /** The input a 422 blamed, when it named one, so a form can attach the message
  *  to that control instead of only toasting it. */
 export function skillErrorField(err: unknown): string | null {

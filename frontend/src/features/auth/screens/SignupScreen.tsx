@@ -32,15 +32,15 @@ export function SignupScreen(): JSX.Element {
     setError("");
     setLoading(true);
     try {
-      // Setup flips the session to "unlocked" and the auth gate swaps this screen
-      // for the app in the same tick. There is no navigation to do — which is the
-      // point: routing here is what used to leave the operator staring at the form.
+      // The auth gate swaps this screen for the app, so there is nothing to navigate.
       await session.setup(password());
     } catch (err) {
       setError(
-        isApiError(err) && err.status === 409
-          ? "The workspace is already initialized."
-          : "Unable to complete setup. Check the backend connection.",
+        !isApiError(err)
+          ? "Couldn't complete setup. Check the backend connection."
+          : err.status === 409
+            ? "The workspace is already initialized."
+            : `Couldn't complete setup. ${err.detail}`,
       );
     } finally {
       setLoading(false);
@@ -56,7 +56,7 @@ export function SignupScreen(): JSX.Element {
           </StatusFlag>
           <Text variant="micro" tone="dim">
             Choose the operator password. It derives the encryption key for all
-            stored data and is never recoverable — store it safely.
+            stored data and is never recoverable, so store it safely.
           </Text>
         </Stack>
         <Input

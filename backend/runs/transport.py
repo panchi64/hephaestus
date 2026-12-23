@@ -29,15 +29,13 @@ def sse_response(
     after_seq: int = 0,
     *,
     watching: bool = True,
-    allowed: Callable[[], bool] | None = None,
+    guard: Callable[[AsyncIterator[Event]], AsyncIterator[Event]] | None = None,
 ) -> StreamingResponse:
-    """The run's events as SSE. ``allowed`` is asked before each event; the stream ends at
-    the first refusal, so access lost mid-stream stops it."""
+    """The run's events as SSE. ``guard`` relays them, and may end the stream early when
+    the client loses access."""
 
-    async def events() -> AsyncIterator[Event]:
-        async for event in run.stream.subscribe(after_seq, watching=watching):
-            if allowed is not None and not allowed():
-                return
-            yield event
+    def events() -> AsyncIterator[Event]:
+        source = run.stream.subscribe(after_seq, watching=watching)
+        return source if guard is None else guard(source)
 
     return sse_stream(events, lambda event: event.sse())

@@ -19,6 +19,7 @@ export interface EmptyStateProps {
 export function EmptyState(props: EmptyStateProps): JSX.Element {
   return (
     <div
+      data-read="empty"
       class={cx(
         "flex flex-col items-center justify-center gap-2 px-4 py-8 text-center",
         props.class,

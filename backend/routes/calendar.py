@@ -10,12 +10,13 @@ Two shapes are worth knowing before reading the handlers:
   stored events (a recurring series is *one*), while ``/calendar/occurrences`` returns the
   expanded instances between two moments — what a calendar grid renders. Only the second
   requires a window, because that window is what bounds an open-ended rule.
-- **Deleting is two operations.** ``DELETE /calendar/events/{id}`` drops the series;
-  ``DELETE /calendar/events/{id}/occurrences?start=…`` cancels one instance and leaves the
-  rule intact.
+- **One date and the whole series are two things to change or delete.** ``/calendar/events/{id}``
+  is the series; ``/calendar/events/{id}/occurrences?originalStart=…`` is one instance of it,
+  named by the ``originalStart`` its occurrence came with, which it keeps when it is moved.
 
-The domain layer raises ``NotFoundError`` and plain ``ValueError`` for malformed input;
-both are mapped here (404 / 422) rather than anywhere below.
+The domain layer raises ``ValueError`` for malformed input and `DavError` or `SSRFError` for a
+calendar's server; both are mapped here (422 / 502) rather than anywhere below. An edit of a
+series that would lose dates changed on their own is a 428 until it says it may.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response, UploadFile
+from fastapi.responses import JSONResponse
 
 from core.exceptions import DegradedCapabilityError, SSRFError
 from models.calendar import DEFAULT_TIMEZONE
@@ -34,9 +36,16 @@ from routes import deps
 from routes.camel import CamelModel
 from routes.deps import OPERATOR_ID
 from services.calendar import CalendarView, EventView, OccurrenceView
-from services.calendar.caldav import CalDavSync
-from services.calendar.ics import ICS_MEDIA_TYPE, export_calendar, import_into
+from services.calendar.caldav import CalDavSync, SyncResult
+from services.calendar.dav import DavError
+from services.calendar.exclusive import CalendarBusy
+from services.calendar.ics import ICS_MEDIA_TYPE
+from services.calendar.ics_files import export_calendar, import_into
+from services.calendar.limits import calendar_instant
 from services.calendar.nl import EventDraft
+from services.calendar.occurrences import changed_dates, lone_date
+from services.calendar.overrides import ChangedDatesLost
+from services.calendar.remote import failure_reason
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +114,8 @@ class EventOut(CamelModel):
     location: str | None = None
     rrule: str | None = None
     exdates: list[str] = []
+    #: The dates of the series that were changed on their own, by original start.
+    changed_dates: list[datetime] = []
 
 
 class EventListOut(CamelModel):
@@ -112,8 +123,9 @@ class EventListOut(CamelModel):
 
 
 class OccurrenceOut(CamelModel):
-    """One dated instance — what a calendar grid renders. ``occurrenceId`` addresses this
-    instance so a caller can cancel exactly it out of a series."""
+    """One dated instance — what a calendar grid renders. ``originalStart`` addresses this
+    instance of a series, to change or cancel exactly it, and ``changed`` says that it was
+    changed on its own; ``rrule`` is still the series'."""
 
     occurrence_id: str
     event_id: str
@@ -127,10 +139,25 @@ class OccurrenceOut(CamelModel):
     description: str | None = None
     location: str | None = None
     rrule: str | None = None
+    original_start: datetime
+    changed: bool
 
 
 class OccurrenceListOut(CamelModel):
     items: list[OccurrenceOut]
+
+
+class OccurrenceUpdate(CamelModel):
+    """The changed fields of one date; ``null`` leaves a field alone, and an empty
+    ``description`` or ``location`` clears it."""
+
+    title: str | None = None
+    start: datetime | None = None
+    end: datetime | None = None
+    timezone: str | None = None
+    all_day: bool | None = None
+    description: str | None = None
+    location: str | None = None
 
 
 class EventCreate(CamelModel):
@@ -158,6 +185,24 @@ class EventUpdate(CamelModel):
     # Explicit, because ``rrule: null`` already means "leave it alone" in a partial patch —
     # this is the only way to turn a series back into a single event.
     clear_rrule: bool = False
+    # The dates changed on their own, by original start, that may go when the new schedule has
+    # no place for them.
+    drop_changed_dates: list[datetime] = []
+
+
+class LostDateOut(CamelModel):
+    """A date changed on its own that an edit would lose, and where it shows now."""
+
+    original_start: datetime
+    start: datetime
+    all_day: bool
+
+
+class ChangedDatesLostOut(CamelModel):
+    """The body of the 428 for an edit of a series that would lose changed dates."""
+
+    detail: str
+    changed_dates: list[LostDateOut]
 
 
 class SyncOut(CamelModel):
@@ -169,18 +214,25 @@ class SyncOut(CamelModel):
     last_synced_at: datetime | None = None
 
 
+class SyncFailureOut(CamelModel):
+    """A calendar that couldn't be synced. ``reason`` holds no credential."""
+
+    id: str
+    name: str
+    reason: str
+
+
 class SyncAllOut(CamelModel):
     """The result of reconciling every remote-bound calendar at once.
 
     ``calendars`` is how many were bound to a server (0 ⇒ there was nothing to sync, which
     is a different thing to say than "no changes"), ``changed`` the total number of events
-    that moved in either direction, and ``failed`` the calendars whose server refused —
-    a caller can report all three without deciding anything itself.
+    that moved in either direction, and ``failed`` the calendars that didn't sync and why.
     """
 
     calendars: int
     changed: int
-    failed: list[str] = []
+    failed: list[SyncFailureOut] = []
 
 
 class ImportOut(CamelModel):
@@ -236,8 +288,9 @@ async def create_calendar(body: CalendarCreate, request: Request) -> CalendarOut
 @router.patch("/calendars/{calendar_id}", response_model=CalendarOut)
 async def update_calendar(calendar_id: str, body: CalendarUpdate, request: Request) -> CalendarOut:
     service = deps.calendar(request)
-    with _mapped():
-        updated = await service.update_calendar(
+
+    async def work() -> CalendarView:
+        return await service.update_calendar(
             OPERATOR_ID,
             calendar_id,
             name=body.name,
@@ -247,15 +300,33 @@ async def update_calendar(calendar_id: str, body: CalendarUpdate, request: Reque
             caldav_password=body.caldav_password,
             read_only=body.read_only,
         )
-    return _calendar_out(updated)
+
+    with _mapped():
+        return _calendar_out(await service.writes.run([calendar_id], work))
 
 
 @router.delete("/calendars/{calendar_id}", status_code=204)
 async def delete_calendar(calendar_id: str, request: Request) -> Response:
     service = deps.calendar(request)
     with _mapped():
-        await service.delete_calendar(OPERATOR_ID, calendar_id)
+        await service.writes.run(
+            [calendar_id], lambda: service.delete_calendar(OPERATOR_ID, calendar_id)
+        )
     return Response(status_code=204)
+
+
+async def _sync(syncer: CalDavSync, calendar_id: str) -> SyncResult | str:
+    """Sync one calendar, or say why its server couldn't be used."""
+    try:
+        return await syncer.sync(OPERATOR_ID, calendar_id)
+    except (DavError, SSRFError) as exc:
+        # No traceback: it can quote the server's URL as saved, password included.
+        reason = failure_reason(exc)
+        logger.warning("calendar sync failed for %s: %s", calendar_id, reason)
+        return reason
+    except Exception as exc:
+        logger.warning("calendar sync failed for %s", calendar_id, exc_info=True)
+        return failure_reason(exc)
 
 
 @router.post("/calendars/{calendar_id}/sync", response_model=SyncOut)
@@ -267,14 +338,11 @@ async def sync_calendar(calendar_id: str, request: Request) -> SyncOut:
     rather than a bad call.
     """
     service = deps.calendar(request)
-    try:
-        result = await CalDavSync(service).sync(OPERATOR_ID, calendar_id)
-    except SSRFError as exc:
-        raise HTTPException(status_code=502, detail=f"refused to reach that server: {exc}") from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except Exception as exc:  # any transport failure is an upstream error
-        raise HTTPException(status_code=502, detail=f"calendar sync failed: {exc}") from exc
+    if not (await service.get_calendar(OPERATOR_ID, calendar_id)).synced:
+        raise HTTPException(status_code=422, detail="This calendar isn't linked to a server.")
+    result = await _sync(CalDavSync(service), calendar_id)
+    if isinstance(result, str):
+        raise HTTPException(status_code=502, detail=result)
 
     calendar = await service.get_calendar(OPERATOR_ID, calendar_id)
     return SyncOut(
@@ -304,13 +372,11 @@ async def sync_all_calendars(request: Request) -> SyncAllOut:
     remote = [row for row in await service.list_calendars(OPERATOR_ID) if row.synced]
 
     changed = 0
-    failed: list[str] = []
+    failed: list[SyncFailureOut] = []
     for calendar in remote:
-        try:
-            result = await syncer.sync(OPERATOR_ID, calendar.id)
-        except Exception:  # one bad binding must not sink the others
-            logger.warning("calendar sync failed for %s", calendar.id, exc_info=True)
-            failed.append(calendar.name)
+        result = await _sync(syncer, calendar.id)
+        if isinstance(result, str):
+            failed.append(SyncFailureOut(id=calendar.id, name=calendar.name, reason=result))
             continue
         changed += (
             result.pulled_created + result.pulled_updated + result.pushed + result.removed_locally
@@ -337,10 +403,12 @@ async def export_ics_file(calendar_id: str, request: Request) -> Response:
 async def import_ics_file(calendar_id: str, request: Request, file: UploadFile) -> ImportOut:
     raw = await file.read()
     if len(raw) > _MAX_ICS_BYTES:
-        raise HTTPException(status_code=413, detail="calendar file is too large")
+        raise HTTPException(status_code=413, detail="That calendar file is too large.")
     service = deps.calendar(request)
     with _mapped():
-        result = await import_into(service, OPERATOR_ID, calendar_id, raw)
+        result = await service.writes.run(
+            [calendar_id], lambda: import_into(service, OPERATOR_ID, calendar_id, raw)
+        )
     return ImportOut(created=result.created, updated=result.updated, skipped=result.skipped)
 
 
@@ -373,10 +441,10 @@ async def list_occurrences(
     window_start = start or (now - _DEFAULT_WINDOW)
     window_end = end or (now + _DEFAULT_WINDOW)
     if window_end < window_start:
-        raise HTTPException(status_code=422, detail="end must not precede start")
+        raise HTTPException(status_code=422, detail="The end can't be before the start.")
     if window_end - window_start > _MAX_WINDOW:
         raise HTTPException(
-            status_code=422, detail=f"window must not exceed {_MAX_WINDOW.days} days"
+            status_code=422, detail=f"Pick a range of {_MAX_WINDOW.days} days or fewer."
         )
 
     service = deps.calendar(request)
@@ -416,14 +484,77 @@ async def get_event(event_id: str, request: Request) -> EventOut:
         return _event_out(await service.get_event(OPERATOR_ID, event_id))
 
 
-@router.patch("/events/{event_id}", response_model=EventOut)
-async def update_event(event_id: str, body: EventUpdate, request: Request) -> EventOut:
-    service = deps.calendar(request)
+@router.patch(
+    "/events/{event_id}",
+    response_model=EventOut,
+    responses={428: {"model": ChangedDatesLostOut}},
+)
+async def update_event(
+    event_id: str, body: EventUpdate, request: Request
+) -> EventOut | JSONResponse:
+    """Edit an event, or move it to another calendar, here and on its calendar's server. A
+    server that can't do it is a 502, whose detail says what was saved. A new schedule with no
+    place for some of the dates changed on their own is a 428 with all of them, and nothing is
+    saved, unless ``dropChangedDates`` names each."""
+    syncer = CalDavSync(deps.calendar(request))
     with _mapped():
-        updated = await service.update_event(
+        try:
+            updated = await syncer.update_event(
+                OPERATOR_ID,
+                event_id,
+                calendar_id=body.calendar_id,
+                title=body.title,
+                starts_at=body.start,
+                ends_at=body.end,
+                timezone=body.timezone,
+                all_day=body.all_day,
+                description=body.description,
+                location=body.location,
+                rrule=body.rrule,
+                clear_rrule=body.clear_rrule,
+                drop_changed_dates=[calendar_instant(at) for at in body.drop_changed_dates],
+            )
+        except ChangedDatesLost as exc:
+            refusal = ChangedDatesLostOut(
+                detail=str(exc),
+                changed_dates=[
+                    LostDateOut(
+                        original_start=each.original_start,
+                        start=each.starts_at,
+                        all_day=each.all_day,
+                    )
+                    for each in exc.dates
+                ],
+            )
+            return JSONResponse(refusal.model_dump(mode="json", by_alias=True), status_code=428)
+    return _event_out(updated)
+
+
+@router.delete("/events/{event_id}", status_code=204)
+async def delete_event(event_id: str, request: Request) -> Response:
+    """Delete the event, the whole series when it recurs, here and on its calendar's server.
+    A server that can't do it is a 502, and the event stays."""
+    with _mapped():
+        await CalDavSync(deps.calendar(request)).delete_event(OPERATOR_ID, event_id)
+    return Response(status_code=204)
+
+
+@router.patch("/events/{event_id}/occurrences", response_model=OccurrenceOut)
+async def change_occurrence(
+    event_id: str,
+    body: OccurrenceUpdate,
+    request: Request,
+    original_start: Annotated[datetime, Query(alias="originalStart")],
+) -> OccurrenceOut:
+    """Change one instance of a series, here and on its calendar's server. It stays part of the
+    series, and changing it again changes it further. A server that can't do it is a 502, whose
+    detail says so when it isn't known whether the change was made."""
+    syncer = CalDavSync(deps.calendar(request))
+    with _mapped():
+        changed = await syncer.change_occurrence(
             OPERATOR_ID,
             event_id,
-            calendar_id=body.calendar_id,
+            original_start,
             title=body.title,
             starts_at=body.start,
             ends_at=body.end,
@@ -431,29 +562,30 @@ async def update_event(event_id: str, body: EventUpdate, request: Request) -> Ev
             all_day=body.all_day,
             description=body.description,
             location=body.location,
-            rrule=body.rrule,
-            clear_rrule=body.clear_rrule,
         )
-    return _event_out(updated)
-
-
-@router.delete("/events/{event_id}", status_code=204)
-async def delete_event(event_id: str, request: Request) -> Response:
-    """Delete the event — the whole series when it recurs."""
-    service = deps.calendar(request)
-    with _mapped():
-        await service.delete_event(OPERATOR_ID, event_id)
-    return Response(status_code=204)
+    return _occurrence_out(changed)
 
 
 @router.delete("/events/{event_id}/occurrences", response_model=EventOut)
 async def cancel_occurrence(
-    event_id: str, request: Request, start: Annotated[datetime, Query()]
+    event_id: str,
+    request: Request,
+    original_start: Annotated[datetime | None, Query(alias="originalStart")] = None,
+    start: Annotated[datetime | None, Query()] = None,
 ) -> EventOut:
-    """Cancel one instance of a series, leaving the rule intact."""
-    service = deps.calendar(request)
+    """Cancel one instance of a series, here and on its calendar's server, leaving the rule
+    intact. ``start`` names it by where it shows, which is refused where two dates do. A server
+    that can't do it is a 502, and the occurrence stays."""
+    named = original_start or start
+    if named is None:
+        raise HTTPException(status_code=422, detail="Say which date to delete.")
+    syncer = CalDavSync(deps.calendar(request))
     with _mapped():
-        return _event_out(await service.cancel_occurrence(OPERATOR_ID, event_id, start))
+        return _event_out(
+            await syncer.cancel_occurrence(
+                OPERATOR_ID, event_id, named, shown=original_start is None
+            )
+        )
 
 
 # --- natural language (`CAL-3`) -------------------------------------------
@@ -479,12 +611,15 @@ async def parse_phrase(body: ParseIn, request: Request) -> DraftOut:
 
 @contextmanager
 def _mapped() -> Generator[None]:
-    """Map the two domain errors this surface can raise onto HTTP in one place, rather
-    than repeating the same pair of ``except`` clauses on a dozen handlers — an unknown id
-    is a 404 and malformed input (a bad zone, an unparseable rule, an empty title) is a
-    422, on every route here."""
+    """Map malformed input (a bad zone, an unparseable rule, an empty title) to a 422, a
+    calendar that a sync or another change holds to a 409, and a calendar server that failed or
+    refused to a 502. An unknown id is a 404 already (`core/http_errors.py`)."""
     try:
         yield
+    except CalendarBusy as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (DavError, SSRFError) as exc:
+        raise HTTPException(status_code=502, detail=failure_reason(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -502,19 +637,21 @@ def _calendar_out(view: CalendarView) -> CalendarOut:
 
 
 def _event_out(view: EventView) -> EventOut:
+    shown = lone_date(view) or view
     return EventOut(
         id=view.id,
         calendar_id=view.calendar_id,
         uid=view.uid,
-        title=view.title,
-        start=view.starts_at,
-        end=view.ends_at,
-        timezone=view.timezone,
-        all_day=view.all_day,
-        description=view.description,
-        location=view.location,
+        title=shown.title,
+        start=shown.starts_at,
+        end=shown.ends_at,
+        timezone=shown.timezone,
+        all_day=shown.all_day,
+        description=shown.description,
+        location=shown.location,
         rrule=view.rrule,
         exdates=view.exdates,
+        changed_dates=[] if shown is not view else changed_dates(view),
     )
 
 
@@ -532,6 +669,8 @@ def _occurrence_out(view: OccurrenceView) -> OccurrenceOut:
         description=view.description,
         location=view.location,
         rrule=view.rrule,
+        original_start=view.original_start,
+        changed=view.changed,
     )
 
 

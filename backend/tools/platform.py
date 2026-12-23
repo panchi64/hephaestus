@@ -22,7 +22,7 @@ from typing import cast
 from pydantic_ai import FunctionToolset, ModelRetry, RunContext
 from pydantic_ai.tools import ToolDefinition
 
-from core.citations import Citation
+from core.citations import STORED_RESULTS, Citation
 from core.declarations import DeclaredTable
 from core.diagnostics import render_tool_error, suggest
 from core.untrusted import new_nonce, unfence, untrusted_fence, untrusted_preamble
@@ -139,6 +139,14 @@ class PlatformDocument:
                 engagement="read",
             )
         ]
+
+
+STORED_RESULTS.declare(
+    {
+        "platform_search": (PlatformResults, CorpusPassages),
+        "platform_read": (PlatformDocument,),
+    }
+)
 
 
 def _since(value: str | None) -> datetime | None:
@@ -305,7 +313,7 @@ def platform_toolset() -> FunctionToolset[RunDeps]:
 
         by_ref = {hit.ref: hit for hits in lists for hit in hits}
         fused = ranking.rrf_lists([[hit.ref for hit in hits] for hits in lists])
-        ranked = sorted(fused.items(), key=lambda kv: kv[1], reverse=True)[:limit]
+        ranked = ranking.top(fused, limit)
         found = [by_ref[ref] for ref, _ in ranked]
         fenced = any(hit.source not in _CATALOGS for hit in found)
         return PlatformResults(instruction=untrusted_preamble(nonce) if fenced else "", hits=found)

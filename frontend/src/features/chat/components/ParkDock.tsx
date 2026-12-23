@@ -36,10 +36,11 @@ export function ParkDock(props: {
   park: Park;
   draft: ParkDraft;
   onDraft: (next: Partial<ParkDraft>) => void;
+  /** Resolves whether it was accepted; a failure has already been reported. */
   onSubmit: (settlement: {
     decisions?: ApprovalDecision[];
     answers?: QuestionAnswer[];
-  }) => void | Promise<void>;
+  }) => Promise<boolean>;
   onStop: () => void;
   /** Listed here: the dock holds its usual slot, and it lands on the same resume. */
   inbox?: InboxState;
@@ -100,17 +101,17 @@ export function ParkDock(props: {
   const sendBlocked = (): string | null =>
     ready()
       ? null
-      : "This request settles in one go — answer the rest of it first.";
+      : "Everything asked here is sent together. Answer the rest first.";
 
   /** `note` rides on every call the operator asked to revise. */
   async function submit(
     note?: string,
     settled?: ApprovalDecision[],
-  ): Promise<void> {
-    if ((!settled && !ready()) || submitting()) return;
+  ): Promise<boolean> {
+    if ((!settled && !ready()) || submitting()) return false;
     setSubmitting(true);
     try {
-      await props.onSubmit({
+      return await props.onSubmit({
         decisions:
           props.park.approvals.length > 0
             ? (settled ?? props.draft.decisions).map((d) =>
@@ -130,7 +131,7 @@ export function ParkDock(props: {
   const ask = (): string => {
     if (props.park.stale) return "Answered elsewhere";
     if (page()?.kind === "question")
-      return props.who ? "Question" : "Question · agent is waiting";
+      return props.who ? "Question" : "Question · waiting for your answer";
     const approvals = props.park.approvals;
     if (approvals.length === 1)
       return approvals[0].name === PLAN_SUBMIT_TOOL
@@ -141,7 +142,7 @@ export function ParkDock(props: {
 
   const secondary = (): ActionButtonSpec[] => [
     // The operator's only interrupt while the dock holds the composer's slot.
-    { label: props.who ? "Stop agent" : "Stop", onClick: props.onStop },
+    { label: props.who ? "Stop sub-agent" : "Stop", onClick: props.onStop },
     ...(props.next ? [props.next] : []),
     ...(index() > 0
       ? [{ label: "Back", onClick: () => props.onDraft({ page: index() - 1 }) }]
@@ -164,8 +165,8 @@ export function ParkDock(props: {
           when={!props.park.stale}
           fallback={
             <Text as="p" variant="body" tone="dim" class="px-3 py-3">
-              This was settled from another session; the transcript will catch
-              up shortly.
+              This was answered in another window. This thread will catch up
+              shortly.
             </Text>
           }
         >
@@ -227,7 +228,7 @@ export function ParkDock(props: {
                 sendLabel="Revise"
                 placeholder="What should change about this plan?"
                 sendBlocked={sendBlocked()}
-                onSend={(text) => void submit(text)}
+                onSend={(text) => submit(text)}
               />
             </div>
           </Show>

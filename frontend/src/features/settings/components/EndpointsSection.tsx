@@ -7,9 +7,14 @@ import {
   Resource,
   Stack,
   confirmThen,
+  errorText,
   toast,
 } from "~/ui";
-import { providersListing, type ModelEndpoint } from "~/lib/stores/models";
+import {
+  providerById,
+  refreshEndpoints,
+  type ModelEndpoint,
+} from "~/lib/stores/models";
 import {
   deleteEndpoint,
   setEndpointEnabled,
@@ -33,11 +38,8 @@ export function EndpointsSection(): JSX.Element {
   };
 
   const providerName = (id: string): string =>
-    (providersListing() ?? []).find((p) => p.id === id)?.displayName ?? id;
+    providerById(id)?.displayName ?? id;
 
-  /* TEST probes the endpoint now (the backend persists the verdict, which the
-     re-read reflects on the row) and surfaces the backend's verbatim detail. The
-     toggle PATCHes `enabled`; disabling drops the endpoint from the picker. */
   const [testing, setTesting] = createSignal<string | null>(null);
   const runTest = async (ep: ModelEndpoint) => {
     if (testing()) return;
@@ -45,10 +47,10 @@ export function EndpointsSection(): JSX.Element {
     try {
       const verdict = await testEndpoint(ep.id);
       if (verdict.status === "ok")
-        toast.success(`"${ep.name}" — ${verdict.errorDetail}`);
-      else toast.error(`"${ep.name}" — ${verdict.errorDetail}`);
-    } catch {
-      toast.error(`Unable to test "${ep.name}".`);
+        toast.success(`"${ep.name}": ${verdict.errorDetail}`);
+      else toast.error(`"${ep.name}": ${verdict.errorDetail}`);
+    } catch (err) {
+      toast.error(`Couldn't test "${ep.name}". ${errorText(err)}`);
     } finally {
       setTesting(null);
     }
@@ -57,21 +59,20 @@ export function EndpointsSection(): JSX.Element {
   const toggleEnabled = async (ep: ModelEndpoint) => {
     try {
       await setEndpointEnabled(ep.id, !ep.enabled);
-      toast.success(ep.enabled ? "Endpoint disabled" : "Endpoint enabled");
-    } catch {
-      toast.error("Unable to update the endpoint.");
+    } catch (err) {
+      toast.error(`Couldn't update "${ep.name}". ${errorText(err)}`);
     }
   };
 
   const remove = (ep: ModelEndpoint): Promise<boolean> =>
     confirmThen({
       title: `Delete endpoint "${ep.name}"?`,
-      detail: "Any role bound to it will fall back to its remaining chain.",
+      detail: "A model role using it falls back to the rest of its chain.",
       confirmLabel: "Delete",
       tone: "alert",
       run: () => deleteEndpoint(ep.id),
       success: "Endpoint deleted",
-      failure: "Unable to delete the endpoint.",
+      failure: (err) => `Couldn't delete the endpoint. ${errorText(err)}`,
     });
 
   return (
@@ -91,12 +92,14 @@ export function EndpointsSection(): JSX.Element {
       >
         <Resource
           data={endpoints}
+          errorMessage="Couldn't read the endpoints"
+          onRetry={refreshEndpoints}
           isEmpty={(list) => (list ?? []).length === 0}
           empty={
             <EmptyState
               icon="cpu"
               message="No endpoints"
-              hint="Add an OpenAI-compatible endpoint to pick its models from the top bar."
+              hint="Add an OpenAI-compatible endpoint to pick its models in the composer."
             />
           }
         >

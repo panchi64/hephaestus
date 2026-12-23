@@ -13,8 +13,7 @@ export interface ServiceHealthDTO {
   status: HealthStatus;
   detail: string;
   critical: boolean;
-  remediation_href: string | null;
-  remediation_label: string | null;
+  remediation_section: string | null;
   checked_at: string | null;
 }
 
@@ -36,18 +35,7 @@ export interface RuntimeDTO {
   tracing: boolean;
 }
 
-/** Backend remediation paths → the settings section that fixes them. The paths predate
- *  the settings dialog; one with no section here would only open the 404 page, so it
- *  is dropped. */
-const REMEDIATION_SECTIONS: Record<string, string> = {
-  "/models": "models",
-  "/models/embedding": "models",
-};
-
 export function toServiceHealth(dto: ServiceHealthDTO): ServiceHealth {
-  const section = dto.remediation_href
-    ? REMEDIATION_SECTIONS[dto.remediation_href]
-    : undefined;
   return {
     key: dto.key,
     kind: dto.kind,
@@ -55,10 +43,7 @@ export function toServiceHealth(dto: ServiceHealthDTO): ServiceHealth {
     status: dto.status,
     detail: dto.detail,
     critical: dto.critical,
-    remediation:
-      section && dto.remediation_label
-        ? { label: dto.remediation_label, section }
-        : undefined,
+    remediationSection: dto.remediation_section ?? undefined,
     checkedAt: dto.checked_at ?? undefined,
   };
 }

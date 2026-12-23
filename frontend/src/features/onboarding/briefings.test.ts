@@ -22,7 +22,7 @@ import type { LocalModel, LocalServer } from "./model";
 
 const ENDPOINT_PURPOSE = "An endpoint is where I reach a model";
 const CHAT_PURPOSE = "The chat model answers you";
-const ROLES_PURPOSE = "Helper models take the side jobs";
+const ROLES_PURPOSE = "Other models take the side jobs";
 
 const MAX_PARAGRAPHS = 2;
 const MAX_LENGTH = 320;
@@ -196,10 +196,10 @@ describe("endpointBriefing", () => {
     expectClean(text);
   });
 
-  test("nothing available asks to be pointed at a server or provider", () => {
+  test("nothing available asks to be pointed at a server or hosted service", () => {
     const text = endpointBriefing(states[5]!);
     expect(text).toContain("Nothing is running on this machine");
-    expect(text).toContain("provider");
+    expect(text).toContain("hosted service");
     expectClean(text);
   });
 

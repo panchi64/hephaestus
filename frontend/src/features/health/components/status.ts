@@ -12,6 +12,28 @@ export const healthFlag: Record<HealthStatus, Status> = {
 
 export type OverallHealth = ReturnType<typeof overallStatus>;
 
+export interface ServiceCount {
+  nominal: number;
+  /** Services set up and switched on, which `off` ones are not. */
+  active: number;
+  alerts: number;
+  warnings: number;
+}
+
+/** The one count of services, for Home and Health. Pass capabilities only, never endpoints. */
+export function serviceCount(
+  capabilities: readonly { status: HealthStatus }[],
+): ServiceCount {
+  const count = (status: HealthStatus): number =>
+    capabilities.filter((c) => c.status === status).length;
+  return {
+    nominal: count("nominal"),
+    active: capabilities.length - count("off"),
+    alerts: count("alert"),
+    warnings: count("warn"),
+  };
+}
+
 /** Capabilities roll up as on the dashboard. An endpoint row is only its last stored
  *  test, possibly stale or on a spare endpoint, so a failed one is at most a warning. */
 export function overallHealth(rows: readonly ServiceHealth[]): OverallHealth {

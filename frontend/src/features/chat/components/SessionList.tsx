@@ -4,6 +4,7 @@ import {
   Button,
   Disclosure,
   EmptyState,
+  ErrorState,
   Icon,
   ListGroupHeader,
   LoadingText,
@@ -13,9 +14,13 @@ import {
   Tooltip,
   cx,
   type ContextMenuApi,
+  type ErrorStateProps,
   type MenuItem,
+  type TextTone,
 } from "~/ui";
+import { plural } from "~/lib/format";
 import { createListView } from "~/lib/list";
+import { useNow } from "~/lib/useNow";
 import type { ChatSummary } from "../model";
 import {
   orderSessions,
@@ -23,8 +28,10 @@ import {
   setWorkspaceOpen,
   workspaceOpen,
 } from "../data";
+import type { FolderStatus } from "../railProjects";
 import {
   groupSessions,
+  nestSessions,
   splitPrivate,
   type DirectoryGroup,
   type RecencyGroup,
@@ -34,72 +41,46 @@ import {
 import { PrivateSection, type PrivateSectionProps } from "./PrivateSection";
 import { SessionRows } from "./SessionRows";
 
-/** What a directory's heading reports about the repository under it. Resolved by the
- *  caller from the live project listing — this component renders it and reads nothing. */
-export interface WorkspaceStatus {
-  /** The directory is not a git repository. A worktree cannot be cut here, so this
-   *  outranks everything else the heading could say. */
-  notARepo?: boolean;
-  /** Uncommitted work in the operator's own checkout, which a worktree cut from the
-   *  base ref will not see. */
-  uncommitted?: number;
-}
+/** A read the list couldn't do without, and how to try it again. */
+export type ListFailure = Pick<ErrorStateProps, "hint"> &
+  Required<Pick<ErrorStateProps, "message" | "onRetry">>;
 
 export interface SessionListProps {
-  /** Resource accessor for the session summaries (undefined while loading). */
+  /** Undefined while loading. */
   sessions: () => ChatSummary[] | undefined;
+  /** Shown above whatever did load. */
+  failure?: ListFailure;
   currentId: string | null;
-  /** The rail's one menu instance, shared by every row. Owned upstream because these
-   *  are the rail's actions on a thread; the list arranges rows and does not decide
-   *  what can be done to one. */
+  /** The rail's one menu instance, shared by every row. */
   menu: ContextMenuApi;
   onSelect: (id: string) => void;
-  /** The directories project threads file under, or undefined while the listing is
-   *  still in flight. **Undefined is not the same as empty**: a filed thread whose
-   *  directory this list does not carry is left out (see `groupSessions`), so rendering
-   *  an empty list against a loaded set of threads would blank the rail for the width of
-   *  a fetch. Held back as a loading state instead. */
+  /** Undefined while loading, never empty: `groupSessions` drops threads of unlisted
+   *  projects, so an empty list would blank the rail for the width of a fetch. */
   directories: readonly WorkspaceDirectory[] | undefined;
-  /** What each directory's heading reports, by project id. */
-  status?: (projectId: string) => WorkspaceStatus | undefined;
-  /** Start a thread in this directory. */
-  onNewThread?: (projectId: string) => void;
-  /** The per-directory menu, built by the caller — archiving and deleting a project are
-   *  its business, not this list's. */
+  /** What each project's heading reports about its folder, by project id. */
+  status?: (projectId: string) => FolderStatus | undefined;
+  /** Start a thread in this project, or in none. */
+  onNewThread: (projectId?: string) => void;
+  /** The per-project menu, built by the caller. */
   actions?: (projectId: string) => MenuItem[];
-  /** The project a staged (not yet sent) thread will be scoped to. Its heading opens and
+  /** The project a staged (not yet sent) thread will be filed under. Its heading opens and
    *  takes the selected paint, so a click in the rail is answered in the rail. */
   stagedProjectId?: string | null;
-  /** What the rail's search cell holds. The field lives in the rail's command strip,
-   *  above this list; the filtering is still this list's. */
+  /** What the rail's search cell holds. */
   query: () => string;
+  onClearQuery: () => void;
   /** Whether a thread has something the operator has not seen. */
   unread?: (id: string) => boolean;
   /** The Private area's lock and controls. Its threads are drawn only in its own section,
    *  last; omitted, they are not drawn at all. */
   privateArea?: Pick<
     PrivateSectionProps,
-    "unlocked" | "onUnlock" | "onLock" | "onNewThread"
+    "unlocked" | "loading" | "failure" | "onUnlock" | "onLock" | "onNewThread"
   >;
 }
 
-/** Searchable, pinnable thread list shared by the desktop rail and mobile
- *  drawer. Pinned threads sort first; the rest stay newest-first.
- *
- *  The arrangement follows what a thread has (`sessionGroups.ts`), and so does what a
- *  heading *is*. A thread with a project gets one collapsible section per working
- *  directory — including the directories holding nothing yet, because the directory is
- *  where work *starts* — and those headings are places, with controls. A thread with no
- *  project has no directory to file under, so it gets recency captions instead: `Today`,
- *  `Yesterday`, and so on, which say once per run what a per-row stamp used to repeat on
- *  every row.
- *
- *  A search collapses the difference — while a query is active the directory sections
- *  stay but every one of them opens, because a match the operator cannot see is the
- *  same as no match. Captions have nothing to open.
- *
- *  Every row carries the same actions menu regardless of which heading it sits under,
- *  reached by right-click or by its own "···". */
+/** The rail's thread list, grouped by `sessionGroups.ts`. A project's heading shows even with
+ *  no threads, because it is where work starts. */
 export function SessionList(props: SessionListProps): JSX.Element {
   const view = createListView<ChatSummary>({
     source: () => props.sessions(),
@@ -111,20 +92,21 @@ export function SessionList(props: SessionListProps): JSX.Element {
       view.setQuery(q);
     },
   );
-  /** The grouping, or undefined while the directories are still loading. One value
-   *  rather than a second flag the render has to keep in step with the first — see
-   *  `directories` above for why the wait matters. */
   const split = createMemo(() => splitPrivate(view.items()));
+  const privateNesting = createMemo(() => nestSessions(split().privateRows));
+  const now = useNow(60_000);
+  /** Midnight, so the recency headings move on with the date and not with every minute. */
+  const today = createMemo(() => new Date(now()).setHours(0, 0, 0, 0));
+  /** Undefined while the projects are still loading. */
   const grouped = createMemo(() => {
     const dirs = props.directories;
     if (!dirs) return undefined;
     const all = groupSessions(orderSessions(split().ordinary), {
       directories: dirs,
       pinned: pinnedIds(),
+      now: new Date(today()),
     });
-    // A search asks "where is this thread", and a directory with no match is not an
-    // answer — it is a heading in the way of one. Seeded-but-empty sections are the
-    // resting state's business.
+    // To a search, a project with no match is a heading in the way of an answer.
     return {
       all,
       shown: view.isFiltered() ? all.filter((g) => g.sessions.length) : all,
@@ -136,119 +118,143 @@ export function SessionList(props: SessionListProps): JSX.Element {
   const groupByKey = createMemo(
     () => new Map(groups().map((g) => [groupKey(g), g] as const)),
   );
-  /** The directory section that opens itself when the operator has expressed no
-   *  preference: the first one, which is the most recently touched directory.
-   *
-   *  Read off the **unfiltered** run, or it would move as the operator types — and a
-   *  section's resting state must not be a function of a query it is about to clear. */
+  /** The project that opens itself when the operator has expressed no preference: the most
+   *  recently touched. Read off the unfiltered run, or it would move as they type. */
   const leadId = createMemo(
     () => grouped()?.all.find((g) => g.kind === "directory")?.id,
   );
-  const total = createMemo(() =>
-    groups().reduce((n, group) => n + group.sessions.length, 0),
-  );
-  /** Nothing at all to show — no threads *and* no directory to start one in. */
-  const barren = createMemo(() => total() === 0 && groups().length === 0);
+  const ready = () => props.sessions() !== undefined && grouped() !== undefined;
 
-  return (
-    <Show
-      when={props.sessions() && grouped()}
-      fallback={
-        <div class="p-3">
-          <LoadingText />
-        </div>
-      }
-    >
+  /** What an empty list says. Nothing under an error, where "none" would be a guess, and
+   *  nothing when a search matched only private threads. */
+  const none = (): JSX.Element => (
+    <Show when={!props.failure}>
       <Show
-        when={!barren()}
+        when={view.isFiltered()}
         fallback={
           <EmptyState
-            message={view.isFiltered() ? "No matches" : "No threads"}
+            message="No threads"
+            action={
+              <Button size="sm" onClick={() => props.onNewThread()}>
+                New thread
+              </Button>
+            }
           />
         }
       >
-        {/* Keyed by kind and id, because each read of the list regroups it into new
-            objects and a reference-keyed list would remount every section, and every
-            row in it, on each refetch. The kind is part of the key, so only one of the
-            two arms below ever renders for a section. */}
-        <For each={groupKeys()}>
-          {(key) => (
-            <Show when={groupByKey().get(key)}>
-              {(group) => {
-                const directory = () => {
-                  const g = group();
-                  return g.kind === "directory" ? g : undefined;
-                };
-                const recency = () => {
-                  const g = group();
-                  return g.kind === "recency" ? g : undefined;
-                };
-                return (
-                  <>
-                    <Show when={directory()}>
-                      {(d) => (
-                        <DirectorySection
-                          group={d()}
-                          currentId={props.currentId}
-                          menu={props.menu}
-                          forceOpen={view.isFiltered()}
-                          lead={d().id === leadId()}
-                          staged={d().projectId === props.stagedProjectId}
-                          status={props.status?.(d().projectId)}
-                          actions={props.actions?.(d().projectId)}
-                          onNewThread={props.onNewThread}
-                          onSelect={props.onSelect}
-                          unread={props.unread}
-                        />
-                      )}
-                    </Show>
-                    <Show when={recency()}>
-                      {(r) => (
-                        <RecencySection
-                          group={r()}
-                          currentId={props.currentId}
-                          menu={props.menu}
-                          onSelect={props.onSelect}
-                          unread={props.unread}
-                        />
-                      )}
-                    </Show>
-                  </>
-                );
-              }}
-            </Show>
-          )}
-        </For>
-      </Show>
-      <Show when={props.privateArea}>
-        {(area) => (
-          <PrivateSection
-            unlocked={area().unlocked}
-            onUnlock={area().onUnlock}
-            onLock={area().onLock}
-            onNewThread={area().onNewThread}
-            sessions={split().privateRows}
-            currentId={props.currentId}
-            menu={props.menu}
-            onSelect={props.onSelect}
-            unread={props.unread}
+        <Show when={split().privateRows.length === 0}>
+          <EmptyState
+            message="No matches"
+            action={
+              <Button size="sm" onClick={() => props.onClearQuery()}>
+                Clear search
+              </Button>
+            }
           />
-        )}
+        </Show>
       </Show>
     </Show>
   );
+
+  return (
+    <>
+      <Show when={props.failure}>
+        {(failure) => (
+          <ErrorState
+            message={failure().message}
+            hint={failure().hint}
+            onRetry={() => failure().onRetry()}
+          />
+        )}
+      </Show>
+      <Show
+        when={ready()}
+        fallback={
+          <Show when={!props.failure}>
+            <div class="p-3">
+              <LoadingText />
+            </div>
+          </Show>
+        }
+      >
+        <Show when={groups().length > 0} fallback={none()}>
+          {/* Keyed by string: each read regroups into new objects, and a reference-keyed
+              list would remount every row. */}
+          <For each={groupKeys()}>
+            {(key) => (
+              <Show when={groupByKey().get(key)}>
+                {(group) => {
+                  const directory = () => {
+                    const g = group();
+                    return g.kind === "directory" ? g : undefined;
+                  };
+                  const recency = () => {
+                    const g = group();
+                    return g.kind === "recency" ? g : undefined;
+                  };
+                  return (
+                    <div class="pb-1" data-section={key}>
+                      <Show when={directory()}>
+                        {(d) => (
+                          <DirectorySection
+                            group={d()}
+                            currentId={props.currentId}
+                            menu={props.menu}
+                            forceOpen={view.isFiltered()}
+                            lead={d().id === leadId()}
+                            staged={d().projectId === props.stagedProjectId}
+                            status={props.status?.(d().projectId)}
+                            actions={props.actions?.(d().projectId)}
+                            onNewThread={props.onNewThread}
+                            onSelect={props.onSelect}
+                            unread={props.unread}
+                          />
+                        )}
+                      </Show>
+                      <Show when={recency()}>
+                        {(r) => (
+                          <RecencySection
+                            group={r()}
+                            currentId={props.currentId}
+                            menu={props.menu}
+                            onSelect={props.onSelect}
+                            unread={props.unread}
+                          />
+                        )}
+                      </Show>
+                    </div>
+                  );
+                }}
+              </Show>
+            )}
+          </For>
+        </Show>
+        <Show when={props.privateArea}>
+          {(area) => (
+            <PrivateSection
+              unlocked={area().unlocked}
+              loading={area().loading}
+              failure={area().failure}
+              filtered={view.isFiltered()}
+              onUnlock={area().onUnlock}
+              onLock={area().onLock}
+              onNewThread={area().onNewThread}
+              sessions={split().privateRows}
+              nesting={privateNesting()}
+              currentId={props.currentId}
+              menu={props.menu}
+              onSelect={props.onSelect}
+              unread={props.unread}
+            />
+          )}
+        </Show>
+      </Show>
+    </>
+  );
 }
 
-/**
- * A run of threads under a plain caption — the recency buckets of threads with no
- * project.
- *
- * No disclosure, and that is the whole difference from a directory section. A bucket is
- * not somewhere the operator goes, so there is nothing to navigate to and nothing to
- * start a thread in; and folding would put it under the stored open/closed rule, which
- * defaults every section but one to shut — on `Today` that hides the list the operator
- * just asked for.
- */
+/** A run of threads with no project, under a recency caption. It never collapses: a
+ *  section's default is closed, which on `Today` would hide the list. */
 function RecencySection(props: {
   group: RecencyGroup;
   currentId: string | null;
@@ -257,74 +263,48 @@ function RecencySection(props: {
   unread?: (id: string) => boolean;
 }): JSX.Element {
   return (
-    <div class="pb-1">
+    <>
       <ListGroupHeader
         variant="plate"
         label={props.group.label}
         count={props.group.sessions.length}
       />
       <SessionRows
-        sessions={props.group.sessions}
+        nesting={props.group.nesting}
         currentId={props.currentId}
         menu={props.menu}
         onSelect={props.onSelect}
         unread={props.unread}
       />
-    </div>
+    </>
   );
 }
 
-/** One run of rows, with a disclosure header when the group has a name.
- *
- *  The header is a chevron, not the plus/minus the rail's area headers use: nothing
- *  here navigates, so a chevron cannot be misread as "go there" — and the row now
- *  carries a real plus meaning *start a thread in this directory*, which is exactly
- *  what a plus/minus marker beside it would be confused with.
- *
- *  The toggle is a whole-width trigger with its controls beside it (`Disclosure`'s
- *  `actions`), because a button inside a button is invalid HTML. */
+/** A chevron, not the plus/minus of the rail's areas: this row's own plus means "start a
+ *  thread here". */
 function DirectorySection(props: {
   group: DirectoryGroup;
   currentId: string | null;
   menu: ContextMenuApi;
   forceOpen: boolean;
-  /** The first directory in the list — the most recently touched. */
+  /** The first project in the list, the most recently touched. */
   lead: boolean;
   staged: boolean;
-  status?: WorkspaceStatus;
+  status?: FolderStatus;
   actions?: MenuItem[];
-  onNewThread?: (projectId: string) => void;
+  onNewThread: (projectId?: string) => void;
   onSelect: (id: string) => void;
   unread?: (id: string) => boolean;
 }): JSX.Element {
-  // Stored-then-derived: an explicit open or close by the operator wins and outlives
-  // the reload, and a section they have never touched decides for itself. Without the
-  // derived half, opening a thread from a search and then clearing the query would hide
-  // the thread you are looking at; without the stored half, a rail of a dozen
-  // directories re-collapses itself every time the app is opened.
-  //
-  // The default is deliberately narrow: this section holds the open thread, or is where
-  // the staged one will go, or is the first directory in the listing (the most recently
-  // opened — the one place work is likeliest to continue). Everything else starts shut,
-  // because a cold load that opened all twelve would be a screen of headings with the
-  // threads pushed off the bottom.
-  // Keyed by the group's own id, which is the project id.
+  // The operator's own open or close wins and outlives a reload.
   const stored = () => workspaceOpen(props.group.id);
   const holdsCurrent = () =>
     props.group.sessions.some((s) => s.id === props.currentId);
-  // Memoized, because the header reads this four times over (the aria state, the
-  // toggle's next value, the glyph, the body) and the rail re-renders every three
-  // seconds while a run is live — so the scan through the section's rows was being
-  // paid four times a tick, per section.
   const derived = createMemo(
     () => stored() ?? (holdsCurrent() || props.staged || props.lead),
   );
-  // While a query holds every matching section open, the chevron is still a control and
-  // still has to move when pressed — but what it moves is *this search*, not the
-  // section's resting state. Written to the store instead, a click here would appear
-  // inert (the query still forces the section open) and then take effect minutes later
-  // when the query cleared. Reset whenever the search itself starts or ends, so a
-  // collapse never outlives the query that prompted it.
+  // During a search the chevron moves this search, not the section's resting state, which
+  // would only change once the query cleared.
   const [searchClosed, setSearchClosed] = createSignal(false);
   createEffect(
     () => props.forceOpen,
@@ -343,89 +323,77 @@ function DirectorySection(props: {
   const label = () => props.group.label;
 
   return (
-    <div class="pb-1">
-      <Disclosure
-        label={label()}
-        marker="chevron"
-        open={open()}
-        onToggle={toggle}
-        labelNode={<WorkspaceLabel label={label()} />}
-        // A staged thread has no row of its own — it is not saved yet — so the
-        // heading is what says where it will land, in the same raised fill a
-        // selected row takes. On the whole row rather than the trigger, or the
-        // fill would stop short of the controls and mark half a heading.
-        rowClass={cx("hover:bg-raised", props.staged && "bg-raised")}
-        // No gap of its own: `cx` is a plain joiner, so a second `gap-*` here
-        // would leave the winner to stylesheet order rather than to intent.
-        triggerClass="px-3 py-1.5"
-        // The rows are the body — no top margin between them and the header.
-        class=""
-        trailing={
-          <>
-            <WorkspaceStatusMark status={props.status} />
-            {/* The count is what makes a closed section worth leaving closed —
-                    it says how much is in there without opening it. */}
-            <Text variant="micro" tone="dim" class="ml-auto pl-2">
-              {props.group.sessions.length}
-            </Text>
-          </>
-        }
-        actions={
-          <>
-            <Tooltip label={`New thread in ${label()}`} side="right">
-              <Button
-                variant="ghost"
-                size="sm"
-                leading="plus"
-                aria-label={`New thread in ${label()}`}
-                class="size-7 shrink-0"
-                onClick={() => props.onNewThread?.(props.group.projectId)}
+    <Disclosure
+      label={label()}
+      marker="chevron"
+      open={open()}
+      onToggle={toggle}
+      labelNode={<WorkspaceLabel label={label()} />}
+      // A staged thread has no row of its own yet, so the heading says where it will land.
+      rowClass={cx(
+        "heph-rail-heading hover:bg-raised",
+        props.staged && "bg-raised",
+      )}
+      triggerClass="px-3 py-1.5"
+      // The rows are the body: no top margin between them and the header.
+      class=""
+      trailing={
+        <>
+          <Show when={props.status}>
+            {(status) => <FolderStatusMark status={status()} />}
+          </Show>
+          <Text variant="micro" tone="dim" class="ml-auto pl-2">
+            {props.group.sessions.length}
+          </Text>
+        </>
+      }
+      actions={
+        <>
+          <Tooltip label={`New thread in ${label()}`} side="right">
+            <Button
+              variant="ghost"
+              size="sm"
+              leading="plus"
+              aria-label={`New thread in ${label()}`}
+              class="size-7 shrink-0"
+              onClick={() => props.onNewThread(props.group.projectId)}
+            />
+          </Tooltip>
+          <Show when={props.actions}>
+            {(items) => (
+              <Menu
+                items={items()}
+                trigger={
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`${label()} actions`}
+                    // Quiet at rest: the plus is the one control this row is for.
+                    class={cx("size-7 shrink-0", REVEAL_ON_GROUP_HOVER)}
+                  >
+                    <Icon name="more" size={14} />
+                  </Button>
+                }
               />
-            </Tooltip>
-            <Show when={props.actions}>
-              {(items) => (
-                <Menu
-                  items={items()}
-                  trigger={
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-label={`${label()} actions`}
-                      // Quiet at rest — the plus is the one control this row is
-                      // for. Keyboard focus and touch still reach it.
-                      class={cx("size-7 shrink-0", REVEAL_ON_GROUP_HOVER)}
-                    >
-                      <Icon name="more" size={14} />
-                    </Button>
-                  }
-                />
-              )}
-            </Show>
-          </>
-        }
-      >
-        <SessionRows
-          sessions={props.group.sessions}
-          currentId={props.currentId}
-          menu={props.menu}
-          onSelect={props.onSelect}
-          unread={props.unread}
-        />
-      </Disclosure>
-    </div>
+            )}
+          </Show>
+        </>
+      }
+    >
+      <SessionRows
+        nesting={props.group.nesting}
+        currentId={props.currentId}
+        menu={props.menu}
+        onSelect={props.onSelect}
+        unread={props.unread}
+      />
+    </Disclosure>
   );
 }
 
-/** `parent/name`, with the parent giving way first.
- *
- *  The name is the half that identifies the directory, so it never truncates — the
- *  operator has more than one `frontend`, and a heading clipped to `client-a/front…`
- *  would have spent the width on the part they already knew. */
+/** `parent/name`. The parent gives way first: the name is what identifies the folder. */
 function WorkspaceLabel(props: { label: string }): JSX.Element {
-  // Split once, at the LAST separator. Taking the first segment and the last instead
-  // reads a three-part name as its two ends — `acme/web/frontend` rendering as
-  // `acme/frontend`, which names a directory that does not exist and can collide with
-  // one that does.
+  // At the last separator, or `acme/web/frontend` would read as `acme/frontend`.
   const cut = createMemo(() => props.label.lastIndexOf("/"));
   const head = createMemo(() =>
     cut() > 0 ? props.label.slice(0, cut() + 1) : "",
@@ -447,38 +415,40 @@ function WorkspaceLabel(props: { label: string }): JSX.Element {
   );
 }
 
-/** What the heading says about the repository — the durable form of the warning the
- *  chooser gives once and then loses. Nothing at all for the ordinary case: a clean
- *  git repository is what a directory is supposed to be here. */
-function WorkspaceStatusMark(props: { status?: WorkspaceStatus }): JSX.Element {
+function describeFolder(status: FolderStatus): {
+  mark: string;
+  tone: TextTone;
+  tip: string;
+} {
+  switch (status.kind) {
+    case "missing":
+      return {
+        mark: "missing",
+        tone: "alert",
+        tip: "This folder isn't there any more",
+      };
+    case "not-a-repo":
+      return {
+        mark: "no repo",
+        tone: "dim",
+        tip: "Not a git repository. A worktree needs one, and Talos offers to create it.",
+      };
+    case "uncommitted":
+      return {
+        mark: `±${status.changes}`,
+        tone: "warn",
+        tip: `${plural(status.changes, "uncommitted change")} here. Talos doesn't see them from a worktree.`,
+      };
+  }
+}
+
+function FolderStatusMark(props: { status: FolderStatus }): JSX.Element {
+  const said = createMemo(() => describeFolder(props.status));
   return (
-    <Show when={props.status}>
-      {(status) => (
-        <Show
-          when={status().notARepo}
-          fallback={
-            <Show when={status().uncommitted}>
-              {(n) => (
-                <Tooltip
-                  side="right"
-                  label={`${n()} uncommitted change${n() === 1 ? "" : "s"} here won't be visible to the agent`}
-                >
-                  <Text variant="micro" tone="warn" class="shrink-0 pl-2">
-                    ±{n()}
-                  </Text>
-                </Tooltip>
-              )}
-            </Show>
-          }
-        >
-          <Tooltip
-            side="right"
-            label="Not a git repository — a worktree can't be cut here"
-          >
-            <Icon name="warning" size={12} class="shrink-0 text-warn" />
-          </Tooltip>
-        </Show>
-      )}
-    </Show>
+    <Tooltip side="right" label={said().tip}>
+      <Text variant="micro" tone={said().tone} class="shrink-0 pl-2">
+        {said().mark}
+      </Text>
+    </Tooltip>
   );
 }

@@ -17,6 +17,8 @@ import { STATUS_CELL_ACTION_CLASS, STATUS_CELL_CLASS } from "./StatusBar";
 export interface SelectOption {
   value: string;
   label: string;
+  /** What a `cell` trigger reads in the narrowest composer, where the label has no room. */
+  short?: string;
   /** A dim line under the label, in the menu only — the trigger stays one line. */
   description?: string;
   /** A background class (`bg-warn`, …) for a small square before the label, on the
@@ -198,7 +200,24 @@ export function Select(props: SelectProps): JSX.Element {
             <Show
               when={!props.cell}
               fallback={
-                <span class="min-w-0 flex-1 truncate">{triggerLabel()}</span>
+                <>
+                  <span
+                    class={cx(
+                      "min-w-0 flex-1 truncate",
+                      selected()?.short &&
+                        "@max-composer-narrow/composer:hidden",
+                    )}
+                  >
+                    {triggerLabel()}
+                  </span>
+                  <Show when={selected()?.short}>
+                    {(short) => (
+                      <span class="hidden min-w-0 flex-1 truncate @max-composer-narrow/composer:block">
+                        {short()}
+                      </span>
+                    )}
+                  </Show>
+                </>
               }
             >
               <Text

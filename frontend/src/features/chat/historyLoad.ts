@@ -9,14 +9,16 @@ import {
   createSignal,
   type Accessor,
 } from "solid-js";
-import { usePoll } from "~/lib/usePoll";
-import { useChatSessionSettled } from "./data/conversations";
+import { errorText } from "~/ui";
+import { useChatSession } from "./data/conversations";
 import { refreshSessions, useChatSessions } from "./data/sessions";
-import { historyStatus, type HistoryStatus } from "./historyStatus";
+import {
+  historyFailure,
+  historyStatus,
+  type HistoryFailure,
+  type HistoryStatus,
+} from "./historyStatus";
 import type { ChatSession } from "./model";
-
-/** How often an open, idle thread looks at the list for a run started out of sight. */
-const IDLE_LIST_POLL_MS = 20_000;
 
 export interface HistoryLoad {
   /** Only the open thread's history: the read keeps the previous thread's value across a
@@ -25,18 +27,60 @@ export interface HistoryLoad {
   /** A `loaded` field, withheld in lockstep with it. */
   fromLoaded: <T>(pick: (s: ChatSession) => T) => () => T | undefined;
   history: Accessor<HistoryStatus>;
+  /** Why the latest read of the open thread failed, or undefined. */
+  historyError: Accessor<string | undefined>;
   reloadHistory: () => void;
 }
 
+/** `unread` names a thread whose transcript is still being written by its first run here,
+ *  which has nothing to read until that run ends. */
 export function createHistoryLoad(
   currentId: Accessor<string | null>,
+  unread: Accessor<string | null>,
 ): HistoryLoad {
   // A revision bump makes the read ask again for the same source.
   const [reloads, setReloads] = createSignal(0);
-  const session = useChatSessionSettled(currentId, reloads);
+  const source = createMemo(() => {
+    const id = currentId();
+    return id === unread() ? null : id;
+  });
+  const read = useChatSession(source, reloads);
+  const [held, setHeld] = createSignal<ChatSession | undefined>();
+  // How the latest attempt ended; a fresh object each time, so a repeat failure counts.
+  const [ended, setEnded] = createSignal<{
+    why: HistoryFailure | null;
+    reason?: string;
+  }>({ why: null });
+  // Tagged with its thread, so a switch reads as loading.
+  const [failure, setFailure] = createSignal<{
+    id: string | null;
+    why: HistoryFailure;
+    reason?: string;
+  } | null>(null);
+  // A same-thread reload stays "ready", so this blocks a second concurrent read.
+  let reloading = false;
+  createEffect(read, {
+    effect: (session) => {
+      setEnded({ why: null });
+      setHeld(() => session);
+    },
+    error: (err) => {
+      setEnded({ why: historyFailure(err), reason: errorText(err) });
+    },
+  });
+  createEffect(
+    () => ({ last: ended(), id: source() }),
+    ({ last, id }, prev) => {
+      if (last === prev?.last) return;
+      reloading = false;
+      setFailure(
+        last.why === null ? null : { id, why: last.why, reason: last.reason },
+      );
+    },
+  );
   const loaded = (): ChatSession | undefined => {
-    const read = session.value();
-    return read?.id === currentId() ? read : undefined;
+    const session = held();
+    return session?.id === currentId() ? session : undefined;
   };
   const fromLoaded =
     <T>(pick: (s: ChatSession) => T) =>
@@ -44,37 +88,25 @@ export function createHistoryLoad(
       const s = loaded();
       return s ? pick(s) : undefined;
     };
-  // `failed` stays set until a later read succeeds, so it counts only for the thread
-  // and attempt it landed on; a switch or a retry reads as loading.
-  const [failedFor, setFailedFor] = createSignal<string | null>(null);
-  // A same-thread reload stays "ready", so this blocks a second concurrent read.
-  let reloading = false;
-  createEffect(
-    () => ({
-      landed: session.landed(),
-      failed: session.failed(),
-      id: currentId(),
-    }),
-    ({ landed, failed, id }, prev) => {
-      if (prev && landed === prev.landed) return;
-      reloading = false;
-      setFailedFor(failed ? id : null);
-    },
-  );
+  const failed = () => {
+    const last = failure();
+    return last?.id === source() ? last : null;
+  };
   const history = createMemo(() =>
     historyStatus({
-      id: currentId(),
-      failed: failedFor() !== null && failedFor() === currentId(),
+      id: source(),
+      failure: failed()?.why ?? null,
       holdsThisThread: loaded() !== undefined,
     }),
   );
+  const historyError = () => failed()?.reason;
   const reloadHistory = (): void => {
     if (reloading) return;
     reloading = true;
-    setFailedFor(null);
+    setFailure(null);
     setReloads((n) => n + 1);
   };
-  return { loaded, fromLoaded, history, reloadHistory };
+  return { loaded, fromLoaded, history, historyError, reloadHistory };
 }
 
 /** Catch up on turns a sub-agent report opens, which this room hears no event for. Keys on
@@ -124,6 +156,9 @@ export function watchLateRuns(w: LateRunWatch): void {
   // A run started elsewhere shows in the list's server-derived activity; a re-read gives the
   // reattach its `active_run`. Acts only on a new list, or each read would trigger the next.
   const sessions = useChatSessions();
+  // A list that lands during the history read can name a run that read began too early to
+  // see. Asking for the list again gives the room time to attach to one it did see.
+  let listedWhileLoading = false;
   createEffect(
     () => ({
       list: sessions(),
@@ -132,15 +167,19 @@ export function watchLateRuns(w: LateRunWatch): void {
       attached: w.sending() || w.activeRunId() !== null,
     }),
     ({ list, id, ready, attached }, prev) => {
-      if (!prev || list === prev.list) return;
-      if (!id || !list || !ready || attached) return;
-      if (!list.find((s) => s.id === id)?.activity) return;
-      w.reloadHistory();
+      if (!prev) return;
+      if (id !== prev.id) listedWhileLoading = false;
+      const fresh = list !== prev.list;
+      if (!ready) {
+        listedWhileLoading ||= fresh;
+        return;
+      }
+      const missed = listedWhileLoading;
+      listedWhileLoading = false;
+      if ((!fresh && !missed) || attached) return;
+      if (!list?.find((s) => s.id === id)?.activity) return;
+      if (fresh) w.reloadHistory();
+      else refreshSessions();
     },
   );
-  // The rail polls only while something shows running, so poll slowly here to notice.
-  usePoll(refreshSessions, IDLE_LIST_POLL_MS, {
-    while: () => !!w.currentId() && w.history() === "ready" && !w.sending(),
-    visibleOnly: true,
-  });
 }

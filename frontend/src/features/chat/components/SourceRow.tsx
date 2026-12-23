@@ -10,6 +10,7 @@ import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Chip, Text } from "~/ui";
 import { hostLabel, relativeTime } from "~/lib/format";
+import { isRawId, originName, passageName } from "../sources";
 import type { SourceItem } from "../viewport/sourceItems";
 import { Sep, createAdoptedOpen } from "./ProcessRow";
 import { SurfaceCard } from "./surfaceChrome";
@@ -21,12 +22,12 @@ export function SourceRow(props: { item: SourceItem }): JSX.Element {
   const { open, toggle } = createAdoptedOpen({});
   const hasBody = () =>
     Boolean(s().snippet) || Boolean(s().url) || Boolean(s().ref);
-  /** The row's name. A page's title, else its host; a passage's locator, else its
-   *  source. Never the bare url — a row of full urls is a column nobody can scan. */
-  const name = () =>
-    s().title ||
-    (s().url ? hostLabel(s().url!) : (s().ref ?? s().origin)) ||
-    "Untitled";
+  /** The row's name. A page's title, else its host, never the bare url: a row of full
+   *  urls is a column nobody can scan. */
+  const name = () => {
+    if (s().kind === "corpus") return passageName(s().title, s().origin);
+    return s().title || (s().url ? hostLabel(s().url!) : "Untitled");
+  };
 
   return (
     <SurfaceCard
@@ -104,13 +105,17 @@ function SourceDates(props: { item: SourceItem }): JSX.Element {
  *  own disk. The same rule the transcript's Sources row follows. */
 function SourceAddress(props: { item: SourceItem }): JSX.Element {
   const s = () => props.item;
+  const locator = () => {
+    const ref = s().ref;
+    return ref && !isRawId(ref) ? ref : undefined;
+  };
   return (
     <div class="flex flex-wrap items-center gap-2">
       <Show
         when={s().url}
         fallback={
-          <Show when={s().ref}>
-            <Chip leading="library">{s().ref}</Chip>
+          <Show when={locator()}>
+            <Chip leading="library">{locator()}</Chip>
           </Show>
         }
       >
@@ -118,11 +123,9 @@ function SourceAddress(props: { item: SourceItem }): JSX.Element {
           {hostLabel(s().url!)}
         </Chip>
       </Show>
-      <Show
-        when={s().kind === "corpus" && s().origin && s().origin !== s().ref}
-      >
+      <Show when={s().kind === "corpus"}>
         <Text variant="micro" tone="dim" class="min-w-0 truncate">
-          {s().origin}
+          {originName(s().origin)}
         </Text>
       </Show>
     </div>

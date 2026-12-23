@@ -8,10 +8,11 @@ import {
   Resource,
   Text,
   confirm,
-  toast,
   type TextTone,
 } from "~/ui";
-import { isApiError } from "~/lib/api";
+import { plural } from "~/lib/format";
+import { couldnt } from "../couldnt";
+import { putBackDetail } from "../putBack";
 import {
   fetchChangeDiff,
   revertChanges,
@@ -19,6 +20,7 @@ import {
   type ProjectChanges,
   type RevertReport,
 } from "../data";
+import { threadToast, whileShown } from "../whileShown";
 
 /**
  * What the thread changed in the operator's own project folders, and the way to put it
@@ -35,12 +37,13 @@ const STATUS: Record<ChangedFile["status"], { word: string; tone: TextTone }> =
 
 const NOT_READ = { path: "", patch: null };
 
-function toastReport(report: RevertReport): void {
+function toastReport(thread: string, report: RevertReport): void {
+  const say = threadToast(thread);
   const back = report.reverted.length;
-  if (back) toast.success(`Put back ${back} file${back === 1 ? "" : "s"}.`);
+  if (back) say.success(`Put back ${plural(back, "file")}`);
   for (const skipped of report.skipped) {
     // The backend's reason, verbatim: it names why this one file was left alone.
-    toast.error(`${skipped.path} was left as it is: ${skipped.reason}.`);
+    say.error(`${skipped.path} was left as it is: ${skipped.reason}.`);
   }
 }
 
@@ -48,7 +51,7 @@ function ChangeRow(props: {
   conversationId: string;
   file: ChangedFile;
   busy: boolean;
-  onRevert: (ids: string[]) => void;
+  onRevert: () => void;
   fontStep?: number;
   softWrap?: boolean;
 }): JSX.Element {
@@ -99,8 +102,8 @@ function ChangeRow(props: {
             <Button
               variant="ghost"
               disabled={props.busy}
-              onClick={() => props.onRevert([props.file.id])}
-              aria-label={`Put ${props.file.path} back as it was`}
+              onClick={() => props.onRevert()}
+              aria-label={`Put back ${props.file.path}`}
             >
               Put back
             </Button>
@@ -112,7 +115,7 @@ function ChangeRow(props: {
           <Resource
             data={diff}
             loadingLabel="Reading…"
-            errorMessage="Could not read this change."
+            errorMessage="Couldn't read this change"
             onRetry={() => void refresh(diff)}
           >
             {(read) => (
@@ -156,29 +159,46 @@ export function ProjectChangesList(props: {
       p.files.filter((f) => !f.reverted && f.revertible),
     );
 
-  const revert = async (ids?: string[]): Promise<void> => {
+  const revert = async (thread: string, ids?: string[]): Promise<void> => {
     setBusy(true);
     try {
-      toastReport(await revertChanges(props.conversationId, ids));
+      toastReport(thread, await revertChanges(thread, ids));
       props.onChanged();
     } catch (err) {
-      toast.error(
-        isApiError(err) ? err.detail : "Unable to put the files back.",
+      threadToast(thread).error(
+        couldnt(
+          ids?.length === 1 ? "put the file back" : "put the files back",
+          err,
+        ),
       );
     } finally {
       setBusy(false);
     }
   };
 
-  const revertAll = async (): Promise<void> => {
+  // Both read the thread before they ask: the page can move to another behind the question.
+  const revertOne = async (file: ChangedFile): Promise<void> => {
+    const thread = props.conversationId;
     const ok = await confirm({
-      title: "Put every file back?",
-      detail:
-        "Each file this conversation changed in your projects goes back to how it was before. A file changed again since is left as it is.",
+      title: `Put back ${file.path}?`,
+      during: whileShown(thread),
+      detail: putBackDetail(file.status),
       confirmLabel: "Put back",
       tone: "alert",
     });
-    if (ok) await revert();
+    if (ok) await revert(thread, [file.id]);
+  };
+
+  const revertAll = async (): Promise<void> => {
+    const thread = props.conversationId;
+    const ok = await confirm({
+      title: `Put back ${plural(pending().length, "file")}?`,
+      detail:
+        "Each file this thread changed in your projects is overwritten with how it was before, and files it created are deleted. A file changed again since is left as it is.",
+      confirmLabel: "Put all back",
+      tone: "alert",
+    });
+    if (ok) await revert(thread);
   };
 
   return (
@@ -196,22 +216,23 @@ export function ProjectChangesList(props: {
           Put all back
         </Button>
       </div>
-      <For each={props.projects}>
+      {/* Keyed by id: a re-read must not close the diffs that are open. */}
+      <For each={props.projects} keyed={(project) => project.projectId}>
         {(project) => (
           <>
             <div class="flex items-baseline gap-2 border-y border-line bg-raised px-3 py-1">
-              <Text variant="plate">{project.name}</Text>
+              <Text variant="plate">{project().name}</Text>
               <Text variant="micro" tone="dim" class="min-w-0 truncate">
-                {project.homePath}
+                {project().homePath}
               </Text>
             </div>
-            <For each={project.files}>
+            <For each={project().files} keyed={(file) => file.id}>
               {(file) => (
                 <ChangeRow
                   conversationId={props.conversationId}
-                  file={file}
+                  file={file()}
                   busy={busy()}
-                  onRevert={(ids) => void revert(ids)}
+                  onRevert={() => void revertOne(file())}
                   fontStep={props.fontStep}
                   softWrap={props.softWrap}
                 />

@@ -1,22 +1,23 @@
 import type { Component } from "solid-js";
 import type { NavItem } from "~/app/nav/types";
+import type {
+  SectionId,
+  SettingsSection,
+} from "~/app/settings-dialog/sections";
 import type { EnvelopeLabel } from "~/features/chat/envelopeLabels";
 import type { ToolEntry } from "~/features/chat/toolPresentation";
 import type { IconName } from "~/ui";
 
+/** The sections built-in plugins add, by the URL slug that opens each. */
+export type PluginSectionId = "discord";
+
 export interface PluginSettingsProps {
-  /** Switches the settings dialog to another section, by id. */
-  openSection: (id: string) => void;
+  /** Switches the settings dialog to another section. */
+  openSection: (id: SectionId) => void;
 }
 
 /** A section a plugin adds to the settings dialog, shown only while it is on. */
-export interface PluginSettingsSection {
-  /** A URL slug, unique across every settings section. */
-  id: string;
-  label: string;
-  icon: IconName;
-  description: string;
-  keywords?: string[];
+export interface PluginSettingsSection extends SettingsSection<PluginSectionId> {
   component: Component<PluginSettingsProps>;
 }
 

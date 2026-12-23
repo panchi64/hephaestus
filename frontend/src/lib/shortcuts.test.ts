@@ -1,5 +1,21 @@
 import { describe, expect, test } from "bun:test";
-import { SHORTCUT_GROUPS, formatChord } from "./shortcuts";
+import { SHORTCUT_GROUPS, formatChord, type ListedCombo } from "./shortcuts";
+
+type IsNone<T> = [T] extends [never] ? true : false;
+
+test("the type check takes a combo with a row in the list, and no other", () => {
+  const listed: ListedCombo[] = [
+    "mod+shift+o",
+    "mod+alt+arrowup",
+    "shift+?",
+    "3",
+    "[",
+    "escape",
+    "y",
+  ];
+  const refused: IsNone<Extract<"mod+j" | "mod+o" | "x", ListedCombo>> = true;
+  expect(listed.length > 0 && refused).toBe(true);
+});
 
 describe("formatChord", () => {
   test("prints glyphs with no separator on macOS", () => {

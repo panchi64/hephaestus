@@ -1,13 +1,20 @@
 import { createEffect, createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Button, Modal, Select, Stack, Text } from "~/ui";
-import { IdentityFields } from "~/features/library";
 import {
-  agentErrorField,
-  agentErrorMessage,
-  createAgent,
-  useAgentClassesSettled,
-} from "../data";
+  Button,
+  Modal,
+  Select,
+  SavingFields,
+  Stack,
+  Text,
+  discardThen,
+  errorText,
+  toast,
+} from "~/ui";
+import { createFormSave } from "~/lib/createFormSave";
+import { IdentityFields } from "~/features/library";
+import { failureText } from "~/features/library/model";
+import { agentErrorField, createAgent, useAgentClassesSettled } from "../data";
 import { AGENT_DESCRIPTION_MAX, AGENT_NAME_PATTERN } from "../model";
 import { ModelPicker, type ModelChoice } from "./ModelPicker";
 
@@ -29,7 +36,7 @@ export function NewAgentDialog(props: {
   const [model, setModel] = createSignal<ModelChoice>(NO_MODEL);
   const [errors, setErrors] = createSignal<Errors>({});
   const [formError, setFormError] = createSignal("");
-  const [busy, setBusy] = createSignal(false);
+  const saves = createFormSave(() => props.open);
   const classes = useAgentClassesSettled();
   const classOptions = () =>
     (classes.value()?.classes ?? [])
@@ -59,52 +66,64 @@ export function NewAgentDialog(props: {
     name().trim() !== "" &&
     description().trim() !== "" &&
     classOptions().length > 0 &&
-    !busy();
+    !saves.saving();
+  const dirty = () =>
+    name() !== "" ||
+    description() !== "" ||
+    agentClass() !== undefined ||
+    model().model !== null;
+  const cancel = () => void discardThen(dirty(), props.onClose);
   const classHint = (): string =>
     errors().agent_class ??
     (classes.failed()
-      ? "Could not load the agent classes."
+      ? "Couldn't load the agent classes."
       : "Fixes its role, how it reports, and the sound of its callsign.");
 
   async function submit(): Promise<void> {
     if (!canSubmit()) return;
-    setBusy(true);
     setErrors({});
     setFormError("");
+    const label = name().trim();
+    const sent = saves.start();
+    if (!sent) return;
     try {
       const agent = await createAgent({
-        name: name().trim(),
+        name: label,
         description: description().trim(),
         agent_class: shownClass(),
         endpoint_id: model().endpointId,
         model: model().model,
       });
-      props.onCreated(agent.id);
+      if (sent.here()) props.onCreated(agent.id);
+      else toast.success(`Created "${label}" as a draft`);
     } catch (err) {
-      const message = agentErrorMessage(err, "Could not create the agent.");
+      const reason = failureText("Couldn't create the agent", err);
       const field = agentErrorField(err);
-      if (
+      if (!sent.here()) toast.error(reason);
+      else if (
         field === "name" ||
         field === "description" ||
         field === "agent_class"
       ) {
-        setErrors({ [field]: message });
+        setErrors({ [field]: errorText(err) });
       } else {
-        setFormError(message);
+        setFormError(reason);
       }
     } finally {
-      setBusy(false);
+      sent.done();
     }
   }
 
   return (
     <Modal
       open={props.open}
+      dirty={dirty()}
       onClose={props.onClose}
+      onSubmit={() => void submit()}
       title="New agent"
       footer={
         <>
-          <Button variant="ghost" onClick={props.onClose}>
+          <Button variant="ghost" onClick={cancel}>
             Cancel
           </Button>
           <Button
@@ -123,37 +142,37 @@ export function NewAgentDialog(props: {
           A new agent starts as a draft. Publish it once its instructions and
           limits read right.
         </Text>
-        <IdentityFields
-          name={name()}
-          description={description()}
-          onNameInput={setName}
-          onDescriptionInput={setDescription}
-          namePattern={AGENT_NAME_PATTERN}
-          patternHint="lowercase letters, digits, hyphens and underscores only"
-          descriptionMax={AGENT_DESCRIPTION_MAX}
-          namePlaceholder="code-reviewer"
-          descriptionPlaceholder="What this agent is for and when to hand work to it."
-          errors={errors()}
-          disabled={busy()}
-          autofocus
-        />
-        <Select
-          label="Class"
-          options={classOptions()}
-          value={shownClass()}
-          onChange={setAgentClass}
-          invalid={Boolean(errors().agent_class || classes.failed())}
-          hint={classHint()}
-          disabled={busy()}
-        />
-        <Stack gap={1}>
-          <Text variant="caption">Model</Text>
-          <ModelPicker value={model()} onChange={setModel} />
-          <Text variant="caption" tone="dim">
-            What it runs on wherever it is launched. The default is the
-            sub-agent model, or the launching agent's own.
-          </Text>
-        </Stack>
+        <SavingFields saving={saves.saving()}>
+          <IdentityFields
+            name={name()}
+            description={description()}
+            onNameInput={setName}
+            onDescriptionInput={setDescription}
+            namePattern={AGENT_NAME_PATTERN}
+            patternHint="lowercase letters, digits, hyphens and underscores only"
+            descriptionMax={AGENT_DESCRIPTION_MAX}
+            namePlaceholder="code-reviewer"
+            descriptionPlaceholder="What this agent is for and when to hand work to it."
+            errors={errors()}
+            autofocus
+          />
+          <Select
+            label="Class"
+            options={classOptions()}
+            value={shownClass()}
+            onChange={setAgentClass}
+            invalid={Boolean(errors().agent_class || classes.failed())}
+            hint={classHint()}
+          />
+          <Stack gap={1}>
+            <Text variant="caption">Model</Text>
+            <ModelPicker value={model()} onChange={setModel} />
+            <Text variant="caption" tone="dim">
+              What it runs on wherever it is launched. The default is the
+              sub-agent model, or the launching agent's own.
+            </Text>
+          </Stack>
+        </SavingFields>
         <Show when={formError()}>
           <Text variant="caption" tone="alert">
             {formError()}

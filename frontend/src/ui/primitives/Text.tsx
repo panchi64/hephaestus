@@ -100,19 +100,30 @@ export interface TextProps extends Omit<
   tone?: TextTone;
   /** Element to render. Defaults to <span>. */
   as?: ValidComponent;
+  /** One line, ending in an ellipsis when the parent is too narrow for it. */
+  truncate?: boolean;
   class?: string;
   children: JSX.Element;
 }
 
 /** Typographic primitive — the type-scale authority for the whole system. */
 export function Text(props: TextProps): JSX.Element {
-  const rest = omit(props, "variant", "tone", "as", "class", "children");
+  const rest = omit(
+    props,
+    "variant",
+    "tone",
+    "as",
+    "truncate",
+    "class",
+    "children",
+  );
   return (
     <Dynamic
       component={props.as ?? "span"}
       class={cx(
         variantClass[props.variant ?? "body"],
         toneClass[props.tone ?? "default"],
+        props.truncate && "min-w-0 truncate",
         props.class,
       )}
       {...rest}

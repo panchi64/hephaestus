@@ -54,7 +54,11 @@ export function useAccessTokens(): Accessor<AccessToken[]> {
   return createMemo(() => getAccessTokens());
 }
 
-function refreshAccessTokens(): void {
+export function refreshTokenScopes(): void {
+  revalidate(getTokenScopes.key);
+}
+
+export function refreshAccessTokens(): void {
   revalidate(getAccessTokens.key);
 }
 

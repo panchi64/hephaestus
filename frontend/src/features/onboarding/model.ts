@@ -16,7 +16,7 @@ export interface Step {
 export const STEPS: Step[] = [
   { id: "endpoint", label: "Connect a model", required: true },
   { id: "chat", label: "Pick the chat model", required: true },
-  { id: "roles", label: "Helper models", required: false },
+  { id: "roles", label: "Other models", required: false },
   { id: "workspace", label: "Preferences", required: false },
   { id: "ready", label: "Review and enter", required: false },
 ];
@@ -82,11 +82,6 @@ export function resumeStep(
   return "roles";
 }
 
-/** `65536` → `64K`, `131072` → `128K`, `1000000` → `977K`. */
-export function formatTokens(n: number): string {
-  return n >= 1024 ? `${Math.round(n / 1024)}K` : String(n);
-}
-
 /** The scan's facts about `model` on the endpoint at `baseUrl`, when the scan saw it. */
 export function scannedModel(
   servers: LocalServer[],
@@ -147,9 +142,9 @@ export function preferredChoice(
   endpoints: ModelEndpoint[],
   servers: LocalServer[],
 ): ModelSelection | null {
-  const baseUrl = (id: string) => endpoints.find((e) => e.id === id)?.baseUrl;
+  const baseUrls = new Map(endpoints.map((e) => [e.id, e.baseUrl]));
   const loaded = choices.find((c) => {
-    const url = baseUrl(c.endpointId);
+    const url = baseUrls.get(c.endpointId);
     return url ? scannedModel(servers, url, c.model)?.loaded === true : false;
   });
   return loaded ?? choices[0] ?? null;

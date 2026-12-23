@@ -1,10 +1,12 @@
 import {
   createEffect,
   createSignal,
+  onFlush,
   type Accessor,
   type Setter,
 } from "solid-js";
 import { attachmentGate } from "~/lib/stores/sendGate";
+import { focusUncovered } from "../../overlayStack";
 import type { ComposerAttachment } from "../AttachmentChip";
 import { loadDraft, saveDraft } from "./composerDraft";
 import type { ComposerProps } from "./types";
@@ -17,7 +19,9 @@ export interface ComposerSend {
   canSend: () => boolean;
   submit: () => void;
   cancelAwaiting: () => void;
-  /** STOP, carrying the draft when there is one. */
+  /** STOP would carry the draft: there is one, and its files are ready. */
+  carries: () => boolean;
+  /** STOP, carrying the draft when it can. */
   stop: () => void;
 }
 
@@ -68,9 +72,14 @@ export function createComposerSend(deps: {
         setUploadFailed(true);
         return;
       }
-      // If the message can no longer go (a blocker appeared, the field emptied) the wait just ends.
-      if (canSend()) submit();
-      else setAwaiting(false);
+      // After the flush: sending reads the field and the files, and flushes itself.
+      onFlush(() => {
+        if (!awaiting()) return;
+        // If the message can no longer go (a blocker appeared, the field emptied) the wait
+        // just ends.
+        if (canSend()) submit();
+        else setAwaiting(false);
+      });
     },
   );
 
@@ -99,7 +108,7 @@ export function createComposerSend(deps: {
     if (key === props.storageKey) {
       setText(join);
       if (saved.length && !items().length) props.attachments?.restore(saved);
-      field()?.focus();
+      focusUncovered(field);
     } else if (key) saveDraft(key, join(loadDraft(key)));
     announce("Message not sent — restored");
   };
@@ -121,7 +130,9 @@ export function createComposerSend(deps: {
     const key = props.storageKey;
     const saved = props.attachments?.snapshot() ?? [];
     const result = props.onSend(draft.trim(), readyIds());
-    setText(""); // clears the persisted draft via the draft effect
+    setText("");
+    // Sending can unmount the composer before the draft effect has saved the empty field.
+    if (key) saveDraft(key, "");
     props.attachments?.clear();
     field()?.focus();
     if (result instanceof Promise)
@@ -134,17 +145,29 @@ export function createComposerSend(deps: {
       );
   }
 
+  const carries = (): boolean => Boolean(text().trim()) && gate() === "ready";
+
   const stop = (): void => {
     setAwaiting(false);
     // Nothing is generating, so the draft and its attachments stay in the field.
     if (!props.streaming) return props.onStop?.(undefined);
-    const correction = text().trim();
-    props.onStop?.(correction || undefined);
-    if (correction) {
+    if (carries()) {
+      props.onStop?.(text().trim(), readyIds());
       setText("");
       props.attachments?.clear();
-    } else field()?.focus();
+      return;
+    }
+    props.onStop?.(undefined);
+    field()?.focus();
   };
 
-  return { awaiting, uploadFailed, canSend, submit, cancelAwaiting, stop };
+  return {
+    awaiting,
+    uploadFailed,
+    canSend,
+    submit,
+    cancelAwaiting,
+    carries,
+    stop,
+  };
 }

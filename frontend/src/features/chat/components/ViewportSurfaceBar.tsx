@@ -33,7 +33,7 @@ export function ViewportSurfaceBar(props: {
           leading="agents"
           onClick={() => vp().toggleSurface("agents")}
         >
-          {busy() > 0 ? plural(busy(), "agent") : null}
+          {busy() > 0 ? plural(busy(), "sub-agent") : null}
           <Show when={agents().asking > 0}>
             <span class="text-warn">
               {busy() > 0 ? " · " : null}

@@ -1,19 +1,28 @@
-import { For, Match, Show, Switch, createSignal, onSettled } from "solid-js";
+import {
+  createMemo,
+  createSignal,
+  For,
+  Match,
+  onSettled,
+  Show,
+  Switch,
+} from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   Button,
   Chip,
   Icon,
   Markdown,
+  SavingFields,
   ScrollFade,
   Stack,
   Text,
   Textarea,
   cx,
+  discardThen,
 } from "~/ui";
 import { openStatsDialog } from "~/features/observability";
 import { hostLabel, longTimestamp } from "~/lib/format";
-import { CONTEXT_OVERFLOW_DETAIL } from "~/lib/stream";
 import type {
   ApprovalDecision,
   ChatMessage,
@@ -21,10 +30,14 @@ import type {
   ContentPart,
 } from "../model";
 import { hasLayers as turnHasLayers } from "../blocks";
+import { passageName } from "../sources";
+import type { MessageEdit } from "../messageEdits";
 import { TURN_LOCK_HINT, useTurnLocked } from "../turnLock";
 import type { ViewItem } from "../viewport/viewItems";
+import { BlockedFooter } from "./BlockedFooter";
 import { TURN_GAP } from "./BlockRow";
 import { CompactionTurn } from "./CompactionTurn";
+import { DetachedNotice } from "./DetachedNotice";
 import { EnvelopeRow } from "./EnvelopeRow";
 import { SubagentReport } from "./SubagentReport";
 import { MessageActions, TURN_REVEAL_CLASS } from "./MessageActions";
@@ -41,6 +54,8 @@ export interface MessageItemProps {
   ) => void | Promise<void>;
   onRegenerate?: () => void;
   onEditMessage?: (id: string, text: string) => void | Promise<boolean>;
+  /** Where the edit of a message is kept while its row is off screen. */
+  editOf?: (id: string) => MessageEdit | undefined;
   /** Deletes this turn and everything after it. */
   onDelete?: () => void;
   /** Rewinds to and including this turn. */
@@ -120,6 +135,7 @@ export function MessageItem(props: MessageItemProps): JSX.Element {
             <UserTurn
               message={props.message}
               onEditMessage={props.onEditMessage}
+              editOf={props.editOf}
               onDelete={props.onDelete}
               onFork={props.onFork}
               onSwitchVersion={props.onSwitchVersion}
@@ -130,6 +146,24 @@ export function MessageItem(props: MessageItemProps): JSX.Element {
             />
           </Match>
         </Switch>
+        {/* A turn these rows opened, stopped with nothing written, has no other row to mark. */}
+        <Show
+          when={
+            props.message.blocked &&
+            (props.message.role === "subagent" ||
+              props.message.role === "notice")
+          }
+        >
+          <div class="px-2 py-1.5">
+            <BlockedFooter
+              messageId={props.message.id}
+              detail={props.message.blockedDetail}
+              onContinue={props.onContinue}
+              onCompactAndRetry={props.onCompactAndRetry}
+              compacting={props.compacting}
+            />
+          </div>
+        </Show>
       </div>
     </div>
   );
@@ -183,47 +217,6 @@ function PinMarker(props: { message: ChatMessage }): JSX.Element {
         <Icon name="pin" size={12} />
       </span>
     </Show>
-  );
-}
-
-/** Shown on whichever message carries the turn's `blocked_reason`. A request refused as too
- *  large, matched on the backend's exact detail string, also offers Compact and retry. */
-function BlockedFooter(props: {
-  detail: string | undefined;
-  onContinue?: () => void;
-  onCompactAndRetry?: () => void;
-  compacting?: boolean;
-}): JSX.Element {
-  const overflowed = () => props.detail === CONTEXT_OVERFLOW_DETAIL;
-  return (
-    <div class="flex flex-wrap items-center gap-2 text-warn">
-      <Icon name="warning" size={12} />
-      <Text variant="micro" tone="warn">
-        Stopped: {props.detail ?? "a run limit was reached"}
-      </Text>
-      <Show when={overflowed() && props.onCompactAndRetry}>
-        {/* Must show pending: a second press skips the fold and resends the oversized request. */}
-        <Button
-          variant="ghost"
-          size="sm"
-          leading="layers"
-          pending={props.compacting}
-          onClick={() => props.onCompactAndRetry?.()}
-        >
-          Compact and retry
-        </Button>
-      </Show>
-      <Show when={props.onContinue}>
-        <Button
-          variant="ghost"
-          size="sm"
-          leading="play"
-          onClick={() => props.onContinue?.()}
-        >
-          Continue
-        </Button>
-      </Show>
-    </div>
   );
 }
 
@@ -292,6 +285,7 @@ function UserText(props: { text: string; parts?: ContentPart[] }): JSX.Element {
 function UserTurn(props: {
   message: ChatMessage;
   onEditMessage?: MessageItemProps["onEditMessage"];
+  editOf?: MessageItemProps["editOf"];
   onDelete?: () => void;
   onFork?: () => void;
   onSwitchVersion?: (id: string, index: number) => void;
@@ -301,24 +295,33 @@ function UserTurn(props: {
   compacting?: boolean;
 }): JSX.Element {
   const m = () => props.message;
-  const [editing, setEditing] = createSignal(false);
-  const [draft, setDraft] = createSignal("");
-  const startEdit = (): void => {
-    setDraft(m().content);
-    setEditing(true);
+  const kept = createMemo(() => props.editOf?.(props.message.id));
+  /** What is typed over the message; null while it isn't being edited. */
+  const [typed, setTyped] = createSignal(() => kept()?.text ?? null);
+  const [saving, setSaving] = createSignal(false);
+  const editing = () => typed() !== null;
+  const draft = () => typed() ?? "";
+  const changed = () => editing() && draft().trim() !== m().content.trim();
+  const write = (text: string): void => {
+    setTyped(text);
+    // An editor with nothing changed in it is not worth opening again.
+    kept()?.keep(text.trim() === m().content.trim() ? null : text);
   };
-  const cancel = (): void => {
-    setEditing(false);
+  const close = (): void => {
+    setTyped(null);
+    kept()?.keep(null);
   };
+  const cancel = (): void => void discardThen(changed(), close);
   const save = async (): Promise<void> => {
-    const text = draft().trim();
-    if (!text) {
-      setEditing(false);
-      return;
-    }
+    const edit = kept();
+    setSaving(true);
     // Stays open with the draft when the edit was not submitted.
-    if ((await props.onEditMessage?.(m().id, text)) !== false)
-      setEditing(false);
+    const sent = await props.onEditMessage?.(m().id, draft().trim());
+    setSaving(false);
+    if (sent === false) return;
+    setTyped(null);
+    // The one it was typed in: the row can show another thread's message by now.
+    edit?.keep(null);
   };
 
   return (
@@ -333,7 +336,7 @@ function UserTurn(props: {
         {/* In the left margin: a shrink-to-fit block has no room for it. */}
         <time
           class={cx(
-            "pointer-events-none absolute top-2.5 right-full mr-2 font-mono text-[10px] leading-none whitespace-nowrap text-dim",
+            "pointer-events-none absolute top-2.5 right-full mr-2 font-mono text-[10px] leading-none whitespace-nowrap text-dim max-sm:hidden",
             TURN_REVEAL_CLASS,
             "group-focus-within:opacity-100",
           )}
@@ -345,7 +348,7 @@ function UserTurn(props: {
           <div class="absolute right-full bottom-0 mr-2">
             <MessageActions
               message={m()}
-              onEdit={startEdit}
+              onEdit={() => setTyped(m().content)}
               onFork={props.onFork}
               onDelete={props.onDelete}
               onTogglePin={props.onTogglePin}
@@ -370,12 +373,14 @@ function UserTurn(props: {
           }
         >
           <div class="px-3.5 pt-1.5 pb-[11px]">
-            <Textarea
-              value={draft()}
-              rows={3}
-              onInput={(e) => setDraft(e.currentTarget.value)}
-              aria-label="Edit message"
-            />
+            <SavingFields saving={saving()}>
+              <Textarea
+                value={draft()}
+                rows={3}
+                onInput={(e) => write(e.currentTarget.value)}
+                aria-label="Edit message"
+              />
+            </SavingFields>
             <div class="mt-1 flex justify-end gap-2">
               <Button variant="ghost" size="sm" onClick={cancel}>
                 Cancel
@@ -383,7 +388,8 @@ function UserTurn(props: {
               <Button
                 variant="primary"
                 size="sm"
-                disabled={!draft().trim()}
+                disabled={!draft().trim() || !changed()}
+                pending={saving()}
                 onClick={() => void save()}
               >
                 Save
@@ -400,9 +406,10 @@ function UserTurn(props: {
           <Show when={m().fileRefs?.length}>
             <MessageFileRefs paths={m().fileRefs!} />
           </Show>
-          {/* A bound that tripped before any response stamps the stop on the prompt itself. */}
+          {/* A turn stopped with nothing written carries its marker on the prompt. */}
           <Show when={m().blocked}>
             <BlockedFooter
+              messageId={m().id}
               detail={m().blockedDetail}
               onContinue={props.onContinue}
               onCompactAndRetry={props.onCompactAndRetry}
@@ -440,7 +447,8 @@ function SourcesRow(props: { citations: Citation[] }): JSX.Element {
               c.url ? [c.title, c.url].filter(Boolean).join("\n") : c.title
             }
           >
-            [{i() + 1}] {c.url ? hostLabel(c.url) : (c.ref ?? c.title ?? "")}
+            [{i() + 1}]{" "}
+            {c.url ? hostLabel(c.url) : passageName(c.title, c.sourceId)}
           </Chip>
         )}
       </For>
@@ -491,6 +499,7 @@ function AssistantTurn(props: {
           blocks={m().blocks}
           streaming={m().streaming}
           queued={m().queued}
+          retrying={m().retrying}
         />
         <TurnBlocks
           blocks={m().blocks}
@@ -514,6 +523,7 @@ function AssistantTurn(props: {
         </Show>
         <Show when={m().blocked}>
           <BlockedFooter
+            messageId={m().id}
             detail={m().blockedDetail}
             onContinue={props.onContinue}
             onCompactAndRetry={props.onCompactAndRetry}
@@ -521,19 +531,7 @@ function AssistantTurn(props: {
           />
         </Show>
         <Show when={m().detached}>
-          <div class="flex items-center gap-2 text-alert">
-            <Icon name="warning" size={12} />
-            <Text variant="micro" tone="alert">
-              Connection lost — the response may still be running.
-            </Text>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => props.onReattach?.()}
-            >
-              Reconnect
-            </Button>
-          </div>
+          <DetachedNotice onReconnect={() => props.onReattach?.()} />
         </Show>
       </Stack>
       {/* Out of flow so revealing moves nothing; it overlaps the next turn, hence the hover

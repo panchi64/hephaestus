@@ -29,9 +29,9 @@ failing, which is why reads fall back to empty and writes are dropped.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
+from contextlib import AbstractAsyncContextManager
 from typing import override
 
 from pydantic import TypeAdapter
@@ -42,6 +42,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session, select
 
 from core.db import in_session
+from core.keyed_locks import KeyedLocks
 from core.vault import Vault, VaultError, VaultLocked
 from models._fields import new_id, utcnow
 from models.task_list import ConversationTaskList
@@ -96,10 +97,10 @@ class ConversationTasks:
     def __init__(self, db_engine: Engine, vault: Vault) -> None:
         self._db: Engine = db_engine
         self._vault: Vault = vault
-        self._locks: dict[str, asyncio.Lock] = {}
+        self._locks: KeyedLocks[str] = KeyedLocks()
 
-    def lock_for(self, conversation_id: str) -> asyncio.Lock:
-        """The mutation lock for one conversation's task list.
+    def changing(self, conversation_id: str) -> AbstractAsyncContextManager[None]:
+        """Hold one conversation's task list for a change to it.
 
         Every write is a read-modify-write of the whole list across two awaits, and a
         model may emit several task calls in a single response that Pydantic AI then runs
@@ -107,10 +108,7 @@ class ConversationTasks:
         second silently discards the first. Per conversation rather than global so two
         threads working on different chats never wait on each other.
         """
-        lock = self._locks.get(conversation_id)
-        if lock is None:
-            lock = self._locks[conversation_id] = asyncio.Lock()
-        return lock
+        return self._locks.holding(conversation_id)
 
     async def items(self, owner_id: str, conversation_id: str) -> list[TaskItem]:
         def work(session: Session) -> str | None:
@@ -173,7 +171,7 @@ class ConversationTasks:
             row.reminded_open_enc = sealed
             session.add(row)
 
-        async with self.lock_for(conversation_id):
+        async with self.changing(conversation_id):
             await in_session(self._db, work)
 
     async def delete_for_conversation(self, owner_id: str, conversation_id: str) -> None:
@@ -194,7 +192,6 @@ class ConversationTasks:
                 session.delete(row)
 
         await in_session(self._db, work)
-        _ = self._locks.pop(conversation_id, None)
 
     async def replace(self, owner_id: str, conversation_id: str, items: list[TaskItem]) -> bool:
         """Store ``items``; ``False`` when the vault was locked and nothing was written.
@@ -247,7 +244,7 @@ class ConversationTasks:
             TaskItem(id=seeded_task_id(index), content=step, status=TaskStatus.pending)
             for index, step in enumerate(steps, start=1)
         ]
-        async with self.lock_for(conversation_id):
+        async with self.changing(conversation_id):
             stored = await self.replace(owner_id, conversation_id, items)
         if stored and run is not None:
             _ = run.emit(TasksUpdated(items=tasks_payload(items)))
@@ -274,10 +271,6 @@ class ConversationTaskStore(TaskStoreProtocol):
         self._owner_id: str = owner_id
         self._conversation_id: str = conversation_id
         self._run: Run | None = run
-        # Held across each read-modify-write below. It lives on the shared `tasks` handle,
-        # not here, because a fresh store object is built per run — a lock owned by this
-        # object would be a different lock for every caller and guard nothing.
-        self._lock: asyncio.Lock = tasks.lock_for(conversation_id)
 
     def bind_run(self, run: Run | None) -> None:
         """Point emissions at the run currently working this conversation.
@@ -297,7 +290,7 @@ class ConversationTaskStore(TaskStoreProtocol):
     async def set_items(self, items: list[TaskItem]) -> None:
         # A wholesale replace reads nothing first, so it needs no lock of its own — but it
         # still takes one so it can't land in the middle of another call's read-modify-write.
-        async with self._lock:
+        async with self._tasks.changing(self._conversation_id):
             await self._commit(list(items))
 
     @override
@@ -306,7 +299,7 @@ class ConversationTaskStore(TaskStoreProtocol):
 
     @override
     async def add_item(self, item: TaskItem) -> TaskItem:
-        async with self._lock:
+        async with self._tasks.changing(self._conversation_id):
             items = await self.get_items()
             if any(existing.id == item.id for existing in items):
                 # The protocol requires this: a duplicate id would shadow the original and
@@ -327,7 +320,7 @@ class ConversationTaskStore(TaskStoreProtocol):
         parent_id: str | None = None,
         depends_on: list[str] | None = None,
     ) -> TaskItem | None:
-        async with self._lock:
+        async with self._tasks.changing(self._conversation_id):
             items = await self.get_items()
             updated: TaskItem | None = None
             for index, item in enumerate(items):
@@ -355,7 +348,7 @@ class ConversationTaskStore(TaskStoreProtocol):
 
     @override
     async def remove_item(self, item_id: str) -> bool:
-        async with self._lock:
+        async with self._tasks.changing(self._conversation_id):
             items = await self.get_items()
             remaining = [i for i in items if i.id != item_id]
             if len(remaining) == len(items):

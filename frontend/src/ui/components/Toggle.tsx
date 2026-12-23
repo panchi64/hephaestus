@@ -7,6 +7,8 @@ export interface ToggleProps {
   checked?: boolean;
   onChange?: (checked: boolean) => void;
   label?: string;
+  /** Names the switch where the text beside it isn't its `label`. */
+  "aria-label"?: string;
   disabled?: boolean;
   class?: string;
 }
@@ -25,6 +27,7 @@ export function Toggle(props: ToggleProps): JSX.Element {
       <button
         type="button"
         role="switch"
+        aria-label={props["aria-label"]}
         aria-checked={props.checked ? "true" : "false"}
         disabled={props.disabled}
         onClick={() => props.onChange?.(!props.checked)}

@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { putBackRows, putBackSummary } from "./putBack";
+import { putBackDetail, putBackRows, putBackSummary } from "./putBack";
+
+test("putting one file back says what is lost", () => {
+  expect(putBackDetail("modified")).toContain("is overwritten");
+  expect(putBackDetail("added")).toContain("putting it back deletes it");
+});
 
 describe("putBackRows", () => {
   test("a file the turn made is deleted, the rest restored", () => {

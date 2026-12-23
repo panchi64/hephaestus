@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pydantic_ai_harness.shell._toolset as harness_shell
 import pytest
-from pydantic_ai import RunContext
+from pydantic_ai import ModelRetry, RunContext
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 from pydantic_ai.workspaces import Workspace
@@ -166,6 +166,31 @@ async def test_a_stopped_command_is_not_announced(tmp_path: Path):
 
     await shell.watch.sweep()
     assert shell.said == []
+
+
+@pytest.mark.usefixtures("vm")
+@pytest.mark.parametrize("tool", ["check_command", "stop_command"])
+async def test_a_command_whose_job_folder_is_gone_is_not_announced(tmp_path: Path, tool: str):
+    shell = _Shell(tmp_path)
+    command_id = await shell.start("sleep 30")
+    held = shell.watch.hold(shell.ctx.deps.workspace_key, command_id)
+    assert held is not None
+    # What a stop that was cut off before it returned leaves: no folder, and the watch kept.
+    _ = await shell.call("stop_command", {"command_id": command_id})
+    shell.watch.watch(
+        owner_id=held.owner_id,
+        conversation_id=held.conversation_id,
+        key=held.key,
+        root=held.root,
+        folder=held.folder,
+        command_id=command_id,
+        command=held.command,
+    )
+
+    with pytest.raises(ModelRetry, match="no background command has the ID"):
+        _ = await shell.call(tool, {"command_id": command_id})
+
+    assert shell.watch.hold(held.key, command_id) is None
 
 
 @pytest.mark.usefixtures("vm")

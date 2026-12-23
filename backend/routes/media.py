@@ -32,10 +32,8 @@ _IMAGE_HEADERS = {
     "Content-Security-Policy": "default-src 'none'; sandbox",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
-    # Same URL, same bytes: the remote image is immutable for our purposes, and a
-    # cache spares a re-fetch every time the transcript re-renders. Private — this is
-    # the operator's browser, not a shared cache.
-    "Cache-Control": "private, max-age=86400",
+    # The request names no thread, and the image may belong to a private one.
+    "Cache-Control": "no-store",
 }
 
 

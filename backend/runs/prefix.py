@@ -32,9 +32,10 @@ anybody's content.
 
 from __future__ import annotations
 
-from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Literal
+
+from core.bounded import BoundedDict
 
 #: How the head of a request moved since the last one. The head is the brief and the tool
 #: array — everything an engine sees *before* the first message — and on llama.cpp, vLLM and
@@ -194,16 +195,16 @@ class PrefixLedger:
     """
 
     limit: int = LEDGER_LIMIT
-    _seen: OrderedDict[str, PrefixDigest] = field(default_factory=OrderedDict)
+    _seen: BoundedDict[str, PrefixDigest] = field(init=False)
+
+    def __post_init__(self) -> None:
+        self._seen = BoundedDict(self.limit, refresh_on_read=True)
 
     def recall(self, conversation_id: str | None) -> PrefixDigest | None:
         """The last fingerprint recorded for this conversation, if it is still held."""
         if not conversation_id:
             return None
-        digest = self._seen.get(conversation_id)
-        if digest is not None:
-            self._seen.move_to_end(conversation_id)
-        return digest
+        return self._seen.get(conversation_id)
 
     def remember(self, conversation_id: str | None, digest: PrefixDigest) -> None:
         """Record this request as the one the next turn will be compared against.
@@ -216,6 +217,3 @@ class PrefixLedger:
         if not conversation_id:
             return
         self._seen[conversation_id] = digest
-        self._seen.move_to_end(conversation_id)
-        while len(self._seen) > self.limit:
-            _ = self._seen.popitem(last=False)

@@ -14,11 +14,12 @@ agree; ``kind`` is a coarse rendering hint the UI keys on.
 from __future__ import annotations
 
 import mimetypes
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import Engine
-from sqlmodel import Session
+from sqlalchemy import Engine, delete
+from sqlmodel import Session, col
 
 from core.db import in_session
 from core.exceptions import NotFoundError
@@ -101,6 +102,30 @@ class ArtifactStore:
             session.add(artifact)
             session.flush()
             return self._to_view(artifact)
+
+        return await in_session(self._engine, work)
+
+    async def delete_for_conversations(
+        self, owner_id: str, conversation_ids: Collection[str]
+    ) -> None:
+        """Drop everything these threads published."""
+
+        def work(session: Session) -> None:
+            _ = session.exec(
+                delete(Artifact).where(
+                    col(Artifact.owner_id) == owner_id,
+                    col(Artifact.conversation_id).in_(conversation_ids),
+                )
+            )
+
+        await in_session(self._engine, work)
+
+    async def conversation_of(self, owner_id: str, artifact_id: str) -> str | None:
+        """The thread an artifact belongs to, or None if it isn't the owner's."""
+
+        def work(session: Session) -> str | None:
+            row = session.get(Artifact, artifact_id)
+            return None if row is None or row.owner_id != owner_id else row.conversation_id
 
         return await in_session(self._engine, work)
 

@@ -1,6 +1,7 @@
 import type { JSX } from "@solidjs/web";
 import {
   encodeModelValue,
+  endpointById,
   modelGroups,
   type ModelSelection,
 } from "~/lib/stores/models";
@@ -9,12 +10,7 @@ import {
   type AssignableRole,
 } from "~/features/settings/useModelAssignments";
 import { modelReason, rolesBriefing } from "../briefings";
-import {
-  chatChoices,
-  embeddingChoices,
-  scannedModel,
-  type LocalServer,
-} from "../model";
+import { embeddingChoices, scannedModel, type LocalServer } from "../model";
 import { ChoiceRow, DEFAULT_PICK, type RowOption } from "./ChoiceRow";
 import { StepShell } from "./StepShell";
 
@@ -22,6 +18,7 @@ import { StepShell } from "./StepShell";
  *  its current pick. Nothing is bound here unless the operator picks it. */
 export function RolesStep(props: {
   servers: LocalServer[];
+  chatModels: ModelSelection[];
   onBack: () => void;
   onContinue: () => void;
 }): JSX.Element {
@@ -29,11 +26,11 @@ export function RolesStep(props: {
   const endpoints = () => a.endpoints() ?? [];
 
   const scanned = (sel: ModelSelection) => {
-    const ep = endpoints().find((e) => e.id === sel.endpointId);
+    const ep = endpointById(sel.endpointId);
     return ep ? scannedModel(props.servers, ep.baseUrl, sel.model) : undefined;
   };
   const endpointName = (sel: ModelSelection) =>
-    endpoints().find((e) => e.id === sel.endpointId)?.name ?? "";
+    endpointById(sel.endpointId)?.name ?? "";
 
   const toOptions = (
     list: ModelSelection[],
@@ -49,8 +46,6 @@ export function RolesStep(props: {
         .join(" · "),
     }));
 
-  const chatModels = () =>
-    chatChoices(modelGroups(), endpoints(), props.servers);
   const embedders = () =>
     embeddingChoices(modelGroups(), endpoints(), props.servers);
   const scannedEmbedder = () =>
@@ -60,18 +55,13 @@ export function RolesStep(props: {
     a.roleValue(role) || DEFAULT_PICK;
 
   const pick =
-    (role: AssignableRole, name: string) =>
-    async (id: string): Promise<void> => {
-      if (id === DEFAULT_PICK) await a.clearRole(role, name);
-      else if (role === "utility") await a.pickOrInherit(role, id);
-      else await a.bindPicked(role, name, id);
-    };
+    (role: AssignableRole) =>
+    (id: string): Promise<void> =>
+      id === DEFAULT_PICK ? a.clearRole(role) : a.bindPicked(role, id);
 
   const briefing = (): string => {
     const found = scannedEmbedder();
-    const server = found
-      ? endpoints().find((e) => e.id === found.endpointId)?.name
-      : undefined;
+    const server = found ? endpointById(found.endpointId)?.name : undefined;
     return rolesBriefing(
       found && server ? { server, model: found.model } : undefined,
     );
@@ -80,14 +70,14 @@ export function RolesStep(props: {
   const recallPurpose = (): string => {
     const found = scannedEmbedder();
     return found && current("embedding") === DEFAULT_PICK
-      ? `Recall across past conversations · ${found.model} available`
-      : "Recall across past conversations and memories.";
+      ? `Recall across past threads · ${found.model} available`
+      : "Recall across past threads and memories.";
   };
 
   return (
     <StepShell
       briefing={briefing()}
-      title="Helper models"
+      title="Other models"
       aside="Optional"
       buttons={[
         { label: "Back", onClick: props.onBack },
@@ -101,16 +91,18 @@ export function RolesStep(props: {
     >
       <div class="divide-y divide-line">
         <ChoiceRow
-          label="Background"
+          label="Background model"
           purpose="Titles, summaries, and checks on replies."
           defaultTitle="Same as chat model"
           defaultMeaning="No extra model; background work shares the chat model."
           value={current("utility")}
-          options={toOptions(chatModels(), (sel) => modelReason(scanned(sel)))}
-          onPick={pick("utility", "Background model")}
+          options={toOptions(props.chatModels, (sel) =>
+            modelReason(scanned(sel)),
+          )}
+          onPick={pick("utility")}
         />
         <ChoiceRow
-          label="Search & memory"
+          label="Search & memory model"
           purpose={recallPurpose()}
           defaultTitle="Keyword recall"
           defaultMeaning="Recall matches words, not meaning. Picking a model re-indexes."
@@ -119,11 +111,11 @@ export function RolesStep(props: {
             embedders(),
             (sel) =>
               scanned(sel)?.kind === "embeddings"
-                ? "An embedding model: recall by meaning."
-                : "Must be an embedding model.",
+                ? "Made for search: recall by meaning."
+                : "Must return embeddings.",
             (sel) => scanned(sel)?.kind === "embeddings",
           )}
-          onPick={pick("embedding", "Search & memory model")}
+          onPick={pick("embedding")}
         />
       </div>
     </StepShell>

@@ -17,8 +17,10 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
+from sqlalchemy import Engine
 
 from core.container import ServiceContainer
+from core.vault import Vault
 from routes.deps import app_state
 from runs import Run, RunStream
 from services.conversations import ConversationStore
@@ -36,7 +38,7 @@ from tools.platform import PlatformDocument, PlatformResults, platform_toolset
 
 from ._helpers import client_app, collect_sse_events, patch_model_resolution
 from ._json import b, json_body, json_list, obj, s
-from .test_conversation_search import DegradedEmbedder, setup_search
+from .test_conversation_search import DegradedEmbedder, FakeEmbedder, setup_search
 from .test_uploads_extraction import NoVisionOCR
 
 OWNER = "operator"
@@ -52,6 +54,8 @@ class Env:
     index: CorpusIndex
     area: PrivateArea
     privacy: UploadPrivacy
+    engine: Engine
+    vault: Vault
 
     def ctx(self, conversation_id: str) -> RunContext[RunDeps]:
         run = Run(id="r1", kind="chat", owner_id=OWNER, stream=RunStream())
@@ -122,7 +126,7 @@ async def env() -> AsyncIterator[Env]:
     await uploads.start()
     area = PrivateArea(vault, SettingsStore(engine), store)
     await area.set_pin(OWNER, PIN)
-    yield Env(store, uploads, adapter, index, area, UploadPrivacy(uploads, store))
+    yield Env(store, uploads, adapter, index, area, UploadPrivacy(uploads, store), engine, vault)
     await uploads.stop()
     await adapter.stop()
     await store.stop()
@@ -135,6 +139,34 @@ async def test_a_file_sent_only_in_private_chats_is_private(env: Env):
     upload = await env.upload()
     _ = await env.chat(upload, private=True)
     assert await env.is_private(upload)
+
+
+async def test_source_counts_leave_private_files_out(env: Env):
+    _ = await env.upload(private=True)
+
+    [locked] = await env.index.list_sources(OWNER)
+    assert (locked.doc_count, locked.status) == (0, "empty")
+    [opened] = await env.index.list_sources(OWNER, include_private=True)
+    assert (opened.doc_count, opened.status) == (1, "indexed")
+
+    chunks = CorpusChunkStore(env.engine, env.vault, FakeEmbedder())
+    assert await chunks.count_all(OWNER) == 0
+    assert await chunks.count_all(OWNER, include_private=True) == 1
+
+
+@pytest.mark.parametrize(("include_private", "counted"), [(False, 1), (True, 2)])
+async def test_a_reindex_counts_private_files_only_when_asked(
+    env: Env, include_private: bool, counted: int
+):
+    _ = await env.upload()
+    _ = await env.uploads.create(OWNER, "p.txt", "text/plain", b"private words", private=True)
+    await env.uploads.flush()
+    await env.adapter.flush()
+    chunks = CorpusChunkStore(env.engine, env.vault, FakeEmbedder())
+    adapter = UploadsAdapter(env.engine, chunks, env.vault.unlocked_event)
+
+    assert await adapter.reindex(OWNER, include_private=include_private) == counted
+    assert await adapter.reindex(OWNER, include_private=True) == 0
 
 
 async def test_sending_a_private_file_in_an_ordinary_chat_makes_it_ordinary(env: Env):

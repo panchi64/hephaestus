@@ -324,7 +324,7 @@ def read_bundle(data: bytes) -> ImportedBundle:
             roots = {info.filename.split("/")[0] for info in entries}
             if len(roots) != 1:
                 raise SkillValidationError(
-                    "bundle", "a skill zip must contain exactly one top-level directory"
+                    "bundle", "a skill zip must contain exactly one top-level folder"
                 )
             root = roots.pop()
             if f"{root}/{SKILL_FILE}" not in names:
@@ -341,7 +341,7 @@ def read_bundle(data: bytes) -> ImportedBundle:
         if root and normalize_dir_name(root) != skill.name:
             raise SkillValidationError(
                 "name",
-                f"the bundle directory {root!r} does not match the skill name {skill.name!r}",
+                f"the bundle folder {root!r} does not match the skill name {skill.name!r}",
             )
 
         files: list[tuple[str, bytes]] = []

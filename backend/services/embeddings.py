@@ -13,12 +13,14 @@ which the memory store catches to fall back to keyword recall (`MEM-2`).
 
 from __future__ import annotations
 
-import json
+import base64
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
 import numpy as np
+from numpy.typing import NDArray
 from openai import APIConnectionError, AsyncOpenAI
 from pydantic import TypeAdapter
 from sqlalchemy import Engine
@@ -32,6 +34,9 @@ from services.endpoint_spec import EndpointSpec
 logger = logging.getLogger(__name__)
 
 _VECTOR = TypeAdapter(list[float])
+#: Marks a sealed value holding little-endian float32 bytes. ``:`` is outside base64, so no
+#: sealed JSON vector starts with it.
+PACKED_PREFIX = "f4:"
 
 
 class EmbeddedRow(Protocol):
@@ -136,14 +141,23 @@ async def embed_query(
     return np.asarray(batch.vectors[0], dtype=np.float64), batch.model
 
 
-def encode_vector(vault: Vault, vector: list[float]) -> str:
+def encode_vector(vault: Vault, vector: Sequence[float] | NDArray[np.float32]) -> str:
     """Seal a float vector for storage (the inverse of :func:`decode_vector`)."""
-    return vault.encrypt_str(json.dumps(vector))
+    sealed = vault.encrypt_bytes(np.asarray(vector, dtype="<f4").tobytes())
+    return PACKED_PREFIX + base64.b64encode(sealed).decode()
 
 
-def decode_vector(vault: Vault, embedding_enc: str) -> list[float]:
-    """Open a sealed embedding back into its float vector."""
-    return _VECTOR.validate_json(vault.decrypt_str(embedding_enc))
+def decode_vector(vault: Vault, embedding_enc: str) -> NDArray[np.float32]:
+    """Open a sealed embedding, packed or JSON, back into its float32 vector.
+
+    Raises:
+        ValueError: the value decrypts but is not a vector.
+    """
+    if not embedding_enc.startswith(PACKED_PREFIX):
+        values = _VECTOR.validate_json(vault.decrypt_str(embedding_enc))
+        return np.asarray(values, dtype=np.float32)
+    sealed = base64.b64decode(embedding_enc.removeprefix(PACKED_PREFIX), validate=True)
+    return np.frombuffer(vault.decrypt_bytes(sealed), dtype="<f4").astype(np.float32)
 
 
 async def embed_and_seal_rows(
@@ -155,6 +169,7 @@ async def embed_and_seal_rows(
     model_cls: type[EmbeddedRow],
     pending: list[tuple[str, str]],
     batch_size: int = 64,
+    uncounted: list[tuple[str, str]] | None = None,
 ) -> int:
     """Embed ``(row_id, text)`` pairs in batches and seal each vector back onto its
     row's ``embedding_enc``/``embedding_model``/``embedding_dim`` columns. ``model_cls``
@@ -162,7 +177,19 @@ async def embed_and_seal_rows(
 
     The one (re-)indexing loop shared by memory and conversations, so the
     embed→seal→write step lives once. Best-effort: a degraded or failing embedder
-    stops the run and leaves the rest for next time. Returns how many rows were sealed."""
+    stops the run and leaves the rest for next time. Returns how many rows of ``pending``
+    were sealed. ``uncounted`` rows are sealed too but never show in that number, which is
+    what keeps a caller from learning that private rows exist."""
+    if uncounted:
+        _ = await embed_and_seal_rows(
+            engine=engine,
+            vault=vault,
+            embedder=embedder,
+            owner_id=owner_id,
+            model_cls=model_cls,
+            pending=uncounted,
+            batch_size=batch_size,
+        )
     embedded = 0
     for start in range(0, len(pending), batch_size):
         chunk = pending[start : start + batch_size]

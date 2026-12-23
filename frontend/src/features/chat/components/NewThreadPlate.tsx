@@ -1,6 +1,6 @@
 import { For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Text } from "~/ui";
+import { ErrorState, Text } from "~/ui";
 import type { Command } from "../commands/model";
 
 /** How many commands the plate offers; the rest are a `/` away in the composer. */
@@ -9,12 +9,14 @@ const COMMAND_LIMIT = 4;
 export interface NewThreadPlateProps {
   /** Who the first message goes to. */
   speaker: string;
-  /** The directory the thread will work in, when one is staged. */
+  /** The folder the thread will work in, when one is staged. */
   project?: string;
   model: string;
   /** The permission level's label. */
   level: string;
   private: boolean;
+  /** Facts that could not be read, which would otherwise read as none being set. */
+  unread?: { message: string; reason?: string; onRetry: () => void };
   commands: readonly Command[];
   /** Put a command in the composer. */
   onCommand: (name: string) => void;
@@ -47,16 +49,29 @@ export function NewThreadPlate(props: NewThreadPlateProps): JSX.Element {
       <Text variant="body" tone="bright" as="h2" class="mt-1 font-medium">
         Message {props.speaker}
       </Text>
-      <div class="mt-3 border-t border-line">
-        <Fact label="Project">{props.project ?? "No project"}</Fact>
-        <Show when={props.model}>
-          <Fact label="Model">{props.model}</Fact>
-        </Show>
-        <Fact label="Level">{props.level}</Fact>
-        <Show when={props.private}>
-          <Fact label="Private">Kept in the PIN-locked area</Fact>
-        </Show>
-      </div>
+      <Show
+        when={props.unread}
+        fallback={
+          <div class="mt-3 border-t border-line">
+            <Fact label="Project">{props.project ?? "No project"}</Fact>
+            <Show when={props.model}>
+              <Fact label="Model">{props.model}</Fact>
+            </Show>
+            <Fact label="Level">{props.level}</Fact>
+            <Show when={props.private}>
+              <Fact label="Private">Kept in the PIN-locked area</Fact>
+            </Show>
+          </div>
+        }
+      >
+        {(unread) => (
+          <ErrorState
+            message={unread().message}
+            hint={unread().reason}
+            onRetry={unread().onRetry}
+          />
+        )}
+      </Show>
       <Show when={offered().length > 0}>
         <Text variant="plate" tone="dim" class="mt-4 mb-1">
           Commands

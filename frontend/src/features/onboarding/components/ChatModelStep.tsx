@@ -1,25 +1,28 @@
 import { createEffect, createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { isApiError } from "~/lib/api";
-import { ChoiceList, Input, Text, toast, type ChoiceOption } from "~/ui";
+import { contextWindow } from "~/lib/format";
+import {
+  ChoiceList,
+  errorText,
+  Input,
+  SavingFields,
+  Text,
+  toast,
+  type ChoiceOption,
+} from "~/ui";
 import {
   effectiveSelection,
   encodeModelValue,
-  modelGroups,
+  endpointById,
   refreshRoles,
+  sameSelection,
   sendBlockedReason,
   type ModelSelection,
 } from "~/lib/stores/models";
 import { updateEndpoint } from "~/features/settings/data";
+import { wholeNumber } from "~/features/settings/model";
 import { useModelAssignments } from "~/features/settings/useModelAssignments";
-import {
-  chatChoices,
-  chatReady,
-  formatTokens,
-  preferredChoice,
-  scannedModel,
-  type LocalServer,
-} from "../model";
+import { chatReady, scannedModel, type LocalServer } from "../model";
 import { chatBriefing, modelReason } from "../briefings";
 import { OptionLabel } from "./OptionLabel";
 import { StatusBlock } from "./StatusBlock";
@@ -29,6 +32,8 @@ import { StepShell } from "./StepShell";
  *  operator. A pick is written at once; Continue waits for a binding with a window. */
 export function ChatModelStep(props: {
   servers: LocalServer[];
+  choices: ModelSelection[];
+  recommended: ModelSelection | null;
   onBack: () => void;
   onContinue: () => void;
 }): JSX.Element {
@@ -38,33 +43,25 @@ export function ChatModelStep(props: {
 
   const endpoints = () => a.endpoints() ?? [];
   const main = () => a.roles()?.main;
-  const choices = (): ModelSelection[] =>
-    chatChoices(modelGroups(), endpoints(), props.servers);
-
-  const endpointOf = (id: string) => endpoints().find((e) => e.id === id);
 
   const scannedFor = (sel: ModelSelection) => {
-    const ep = endpointOf(sel.endpointId);
+    const ep = endpointById(sel.endpointId);
     return ep ? scannedModel(props.servers, ep.baseUrl, sel.model) : undefined;
-  };
-  const recommended = (): string | null => {
-    const pick = preferredChoice(choices(), endpoints(), props.servers);
-    return pick ? encodeModelValue(pick) : null;
   };
 
   const hint = (sel: ModelSelection): string => {
     const scanned = scannedFor(sel);
     const parts = [
-      encodeModelValue(sel) === recommended() ? "RECOMMENDED" : "",
-      endpointOf(sel.endpointId)?.name ?? "",
+      sameSelection(sel, props.recommended) ? "RECOMMENDED" : "",
+      endpointById(sel.endpointId)?.name ?? "",
     ];
     if (scanned?.contextWindow)
-      parts.push(`${formatTokens(scanned.contextWindow)} CTX`);
+      parts.push(`${contextWindow(scanned.contextWindow)} CTX`);
     return parts.filter(Boolean).join(" · ");
   };
 
   const options = (): ChoiceOption[] =>
-    choices().map((c) => ({
+    props.choices.map((c) => ({
       id: encodeModelValue(c),
       label: (
         <OptionLabel title={c.model} reason={modelReason(scannedFor(c))} />
@@ -82,8 +79,11 @@ export function ChatModelStep(props: {
     const window =
       scanned?.contextWindow ??
       (bound && bound.model === sel?.model ? bound.contextWindow : null);
+    // After a refused automatic pick the selection falls back to the unchosen default,
+    // which nobody picked.
+    const unpicked = refused() !== null && main()?.implicit !== false;
     return chatBriefing({
-      picked: choices().length > 0 ? sel?.model : undefined,
+      picked: props.choices.length > 0 && !unpicked ? sel?.model : undefined,
       pickedWindow: window,
       pickedLoaded: scanned?.loaded === true,
       needsWindow: needsWindow(),
@@ -95,13 +95,17 @@ export function ChatModelStep(props: {
     return sel && !main()?.implicit ? encodeModelValue(sel) : null;
   };
 
-  const pick = async (id: string | null): Promise<void> => {
-    const sel = choices().find((c) => encodeModelValue(c) === id);
-    if (!sel) return;
+  // A plain flag, read where nothing should subscribe to it.
+  let picking = false;
+  // The recommendation whose automatic pick was refused, until a pick lands.
+  const [refused, setRefused] = createSignal<string | null>(null);
+  const pick = async (sel: ModelSelection): Promise<boolean> => {
+    picking = true;
     setBusy(true);
     try {
-      await a.pickChat(sel);
+      return await a.pickChat(sel);
     } finally {
+      picking = false;
       setBusy(false);
     }
   };
@@ -109,13 +113,32 @@ export function ChatModelStep(props: {
   // An unchosen chat model is chosen for the operator once the list is known; Talos says
   // so, and any row overrides it.
   createEffect(
-    () => ({ list: choices(), roles: a.roles() }),
-    ({ list, roles }) => {
-      if (busy() || !roles || roles.main?.implicit === false) return;
-      const preferred = preferredChoice(list, endpoints(), props.servers);
-      if (preferred) void pick(encodeModelValue(preferred));
+    () => {
+      const preferred = props.recommended;
+      const roles = a.roles();
+      if (!roles || roles.main?.implicit === false) return null;
+      // One refused pick is not tried again on its own: each try raises a toast.
+      if (!preferred || encodeModelValue(preferred) === refused()) return null;
+      // A fresh object each run, so a pick skipped while another was in flight is tried
+      // when the bindings land again.
+      return { ...preferred };
+    },
+    (preferred) => {
+      if (!preferred || picking) return;
+      // Deferred: the store's pick reads signals, which an effect's apply half must not.
+      queueMicrotask(
+        () =>
+          void pick(preferred).then((ok) => {
+            if (!ok) setRefused(encodeModelValue(preferred));
+          }),
+      );
     },
   );
+
+  const pickById = (id: string | null): void => {
+    const sel = props.choices.find((c) => encodeModelValue(c) === id);
+    if (sel) void pick(sel);
+  };
 
   const needsWindow = (): boolean =>
     !!main() && !main()?.implicit && main()?.contextWindow === null;
@@ -123,20 +146,21 @@ export function ChatModelStep(props: {
   const ready = (): boolean => chatReady(main(), endpoints());
 
   const saveWindow = async (): Promise<void> => {
-    const n = Number(windowDraft().trim());
+    const n = wholeNumber(windowDraft());
     const id = main()?.endpointIds[0];
     if (!id) return;
-    if (!Number.isInteger(n) || n <= 0) {
+    if (n === null) {
       toast.error("Enter the window as a whole number of tokens, like 32768.");
       return;
     }
+    setBusy(true);
     try {
       await updateEndpoint(id, { contextWindow: n });
       refreshRoles();
     } catch (e) {
-      toast.error(
-        isApiError(e) ? e.detail : "Unable to set the context window.",
-      );
+      toast.error(`Couldn't set the context window. ${errorText(e)}`);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -147,7 +171,7 @@ export function ChatModelStep(props: {
       {
         label: effectiveSelection()?.model ?? "Chat model",
         value: m.contextWindow
-          ? `${formatTokens(m.contextWindow)} CTX`
+          ? `${contextWindow(m.contextWindow)} CTX`
           : "No context window",
         tone: m.contextWindow ? ("nominal" as const) : ("alert" as const),
       },
@@ -158,6 +182,7 @@ export function ChatModelStep(props: {
     <StepShell
       status={<StatusBlock label="Chat model" lines={status()} />}
       briefing={briefing()}
+      unsaved={needsWindow() && windowDraft().trim() !== ""}
       title="Pick the chat model"
       aside="Required"
     >
@@ -169,14 +194,16 @@ export function ChatModelStep(props: {
             void saveWindow();
           }}
         >
-          <Input
-            label="Context window"
-            value={windowDraft()}
-            onInput={(e) => setWindowDraft(e.currentTarget.value)}
-            placeholder="32768"
-            inputmode="numeric"
-            hint={sendBlockedReason() ?? undefined}
-          />
+          <SavingFields saving={busy()}>
+            <Input
+              label="Context window"
+              value={windowDraft()}
+              onInput={(e) => setWindowDraft(e.currentTarget.value)}
+              placeholder="32768"
+              inputmode="numeric"
+              hint={sendBlockedReason() ?? undefined}
+            />
+          </SavingFields>
         </form>
       </Show>
       <Show
@@ -191,7 +218,7 @@ export function ChatModelStep(props: {
         <ChoiceList
           options={options()}
           value={pickedValue()}
-          onChange={(id) => void pick(id)}
+          onChange={pickById}
           onSubmit={() => {
             if (needsWindow() && windowDraft().trim()) void saveWindow();
             else if (ready()) props.onContinue();

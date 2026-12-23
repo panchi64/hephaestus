@@ -1,17 +1,19 @@
-import { Errored, For, Loading, Show } from "solid-js";
+import { For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   Disclosure,
   Markdown,
   Panel,
+  Resource,
   StatusFlag,
   Text,
   Toggle,
   toast,
 } from "~/ui";
+import { failureText } from "~/features/library/model";
 import {
+  refreshBuiltInSkills,
   setBuiltInSkillEnabled,
-  skillErrorMessage,
   useBuiltInSkills,
 } from "../data";
 import { SHADOWED_HINT, type BuiltInSkill } from "../model";
@@ -22,9 +24,9 @@ async function handleToggle(skill: BuiltInSkill): Promise<void> {
     await setBuiltInSkillEnabled(skill.name, next);
   } catch (err) {
     toast.error(
-      skillErrorMessage(
+      failureText(
+        `Couldn't ${next ? "enable" : "disable"} "${skill.name}"`,
         err,
-        `Could not ${next ? "enable" : "disable"} "${skill.name}"`,
       ),
     );
   }
@@ -35,13 +37,15 @@ async function handleToggle(skill: BuiltInSkill): Promise<void> {
 export function BuiltInSkillsSection(): JSX.Element {
   const skills = useBuiltInSkills();
 
-  // A failed load leaves the section out rather than tripping the route's boundary.
   return (
-    <Errored fallback={<></>}>
-      <Loading>
-        <BuiltInPanel skills={skills()} />
-      </Loading>
-    </Errored>
+    <Resource
+      data={skills}
+      loading={<></>}
+      errorMessage="Couldn't load the built-in skills"
+      onRetry={refreshBuiltInSkills}
+    >
+      {(rows) => <BuiltInPanel skills={rows()} />}
+    </Resource>
   );
 }
 
@@ -59,11 +63,11 @@ function BuiltInPanel(props: { skills: BuiltInSkill[] }): JSX.Element {
         }
         flush
       >
-        <For each={skills()}>
+        <For each={skills()} keyed={(skill) => skill.name}>
           {(skill) => (
             <div class="px-4 py-2">
               <Disclosure
-                label={skill.name}
+                label={skill().name}
                 labelNode={
                   <span class="flex min-w-0 flex-1 flex-col items-start overflow-hidden">
                     <Text
@@ -71,16 +75,16 @@ function BuiltInPanel(props: { skills: BuiltInSkill[] }): JSX.Element {
                       tone="bright"
                       class="block w-full truncate"
                     >
-                      {skill.name}
+                      {skill().name}
                     </Text>
                     <Text
                       variant="label"
                       tone="dim"
                       class="block w-full truncate"
                     >
-                      {skill.description}
+                      {skill().description}
                     </Text>
-                    <Show when={skill.shadowed}>
+                    <Show when={skill().shadowed}>
                       <Text
                         variant="micro"
                         tone="dim"
@@ -92,21 +96,21 @@ function BuiltInPanel(props: { skills: BuiltInSkill[] }): JSX.Element {
                   </span>
                 }
                 trailing={
-                  <Show when={skill.shadowed}>
+                  <Show when={skill().shadowed}>
                     <StatusFlag status="idle">SHADOWED</StatusFlag>
                   </Show>
                 }
                 actions={
                   <Toggle
-                    checked={skill.enabled}
-                    onChange={() => void handleToggle(skill)}
+                    checked={skill().enabled}
+                    onChange={() => void handleToggle(skill())}
                   />
                 }
                 rowClass="gap-3"
                 class="mt-2"
               >
                 <div class="scrollbar-thin max-h-[28rem] overflow-auto">
-                  <Markdown dense>{skill.body}</Markdown>
+                  <Markdown dense>{skill().body}</Markdown>
                 </div>
               </Disclosure>
             </div>

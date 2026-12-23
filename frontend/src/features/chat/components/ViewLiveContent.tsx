@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { api } from "~/lib/api";
 import { apiUrl } from "~/lib/config";
+import { clockTimeSeconds } from "~/lib/format";
 import { usePoll } from "~/lib/usePoll";
 import { EmptyState, Text } from "~/ui";
 import type { ViewLiveRef } from "../model";
@@ -11,16 +12,6 @@ import { SandboxedFrame } from "./SandboxedFrame";
  *  is visible. Well under the sandbox's own idle window, so a warm foregrounded
  *  tab notices a reap in a bounded time rather than only on its next reload. */
 const STATUS_POLL_MS = 5_000;
-
-/** `HH:MM:SS` (24h, local) for the "last checked" strip. */
-function nowLabel(): string {
-  return new Date().toLocaleTimeString([], {
-    hour12: false,
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
-}
 
 /** The `token` segment of a live head's proxied URL (`/previews/{token}/…`) — the
  *  one thing `/views/live/status` needs to ask whether it's still running. */
@@ -74,7 +65,7 @@ export function ViewLiveContent(props: {
       // A transient/backend hiccup isn't a verdict — keep the iframe up, surface
       // a dim strip, and retry on the next tick rather than flashing a false
       // "stopped" state.
-      if (asked === token()) setUnreachable(nowLabel());
+      if (asked === token()) setUnreachable(clockTimeSeconds(new Date()));
     }
   };
 
@@ -103,7 +94,7 @@ export function ViewLiveContent(props: {
         <EmptyState
           icon="warning"
           message="Live preview stopped"
-          hint="Live preview stopped (sandbox went idle) — ask Talos to serve it again."
+          hint="Its server shut down after sitting idle. Ask Talos to serve it again."
         />
       }
     >
@@ -112,7 +103,7 @@ export function ViewLiveContent(props: {
           {(t) => (
             <div class="shrink-0 px-2 py-1">
               <Text variant="micro" tone="dim">
-                Live preview unreachable — last checked {t()}
+                Couldn't reach the live preview. Last checked {t()}
               </Text>
             </div>
           )}

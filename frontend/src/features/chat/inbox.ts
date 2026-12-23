@@ -66,7 +66,7 @@ export function waitingLabel(item: InboxItem, sender?: string): string {
     case "subagent":
       return `Report from ${from ?? "a sub-agent"}`;
     case "agent":
-      return `Message from ${from ?? "an agent"}`;
+      return `Message from ${from ?? "a sub-agent"}`;
     case "system": {
       const notice = (item.notice ?? "notice").replace(/[-_]+/g, " ");
       return notice.charAt(0).toUpperCase() + notice.slice(1);

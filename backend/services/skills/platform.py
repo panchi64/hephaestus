@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 
+from core.callbacks import Callbacks
 from core.exceptions import NotFoundError
 from core.serde import parse_json
 from services.settings_store import SettingsStore
@@ -26,11 +27,11 @@ class PlatformSkills:
     ) -> None:
         self._settings: SettingsStore = settings
         self._skills: Callable[[], tuple[DiskSkill, ...]] = skills
-        self._listeners: list[Callable[[str], None]] = []
+        self._listeners: Callbacks[str] = Callbacks("platform skills changed")
 
     def on_change(self, listener: Callable[[str], None]) -> None:
         """Call ``listener`` with the owner when one of the platform's skills is switched."""
-        self._listeners.append(listener)
+        self._listeners.add(listener)
 
     def all(self) -> tuple[DiskSkill, ...]:
         return self._skills()
@@ -58,5 +59,4 @@ class PlatformSkills:
         else:
             off.add(name)
         await self._settings.set(owner_id, DISABLED_KEY, json.dumps(sorted(off)))
-        for listener in self._listeners:
-            listener(owner_id)
+        self._listeners.fire(owner_id)

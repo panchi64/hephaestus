@@ -155,7 +155,7 @@ class EndpointGate:
         except asyncio.CancelledError:
             if waiter.granted.done() and not waiter.granted.cancelled():
                 self._release(endpoint.id)
-            else:
+            elif waiter in queue.waiters:
                 queue.waiters.remove(waiter)
                 self._announce(queue)
             raise
@@ -166,13 +166,16 @@ class EndpointGate:
         self._grant(queue)
 
     def _grant(self, queue: _Queue) -> None:
-        granted = False
+        moved = False
         while queue.waiters and queue.has_room():
             waiter = queue.waiters.pop(0)
+            moved = True
+            # A cancelled waiter stays in line until its task next runs.
+            if waiter.granted.done():
+                continue
             queue.running += 1
             waiter.granted.set_result(None)
-            granted = True
-        if granted:
+        if moved:
             self._announce(queue)
 
     @staticmethod

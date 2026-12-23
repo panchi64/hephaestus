@@ -5,14 +5,15 @@
  */
 
 import type { RunEvent } from "~/lib/stream";
+import { toCitation } from "../../data/citations";
 import {
   toVersionChipBlock,
   toViewSnapshotRef,
 } from "../../data/viewSnapshots";
 import { refreshSessions } from "../../data/sessions";
 import { revealTitle } from "../../data/titleReveals";
-import { ENGAGEMENT_ORDER, permissionLevel } from "../../model";
-import type { Citation } from "../../model";
+import { permissionLevel } from "../../model";
+import { foldSighting } from "../../sources";
 import { appendDelta, nextId, retractDelta } from "../patch";
 import type { FoldContext } from "./types";
 
@@ -141,20 +142,10 @@ export function foldMeta(ev: RunEvent, c: FoldContext): boolean {
       return true;
     }
     case "conversation.titled":
-      // Conversation-level, not message-level: hand it to the typewriter reveal
-      // rather than folding onto the assistant message.
       revealTitle(ev.conversation_id, ev.title);
-      // And pull the list now rather than at the end of the turn: the thread exists,
-      // it has a name, and the rail claiming otherwise for the length of a long run is
-      // a lie about state the backend has already settled. It is also
-      // what the header's static title falls back to once the reveal finishes.
+      // Now rather than at the end of the turn: the rail names the thread from the list, and
+      // so does the header once the reveal finishes.
       refreshSessions();
-      // The throbber answers "is the backend naming this thread", and it has just
-      // stopped being true. It used to be left to the run's `finally`, because the
-      // reveal could not render until the room adopted the new id — so clearing it
-      // here would have shown a bare "New conversation" for the rest of the turn.
-      // The surfaces resolve against the live id now, so the name arrives in the
-      // same beat the throbber goes.
       deps.setTitlePending(false);
       return true;
     case "browser.opened":
@@ -166,29 +157,11 @@ export function foldMeta(ev: RunEvent, c: FoldContext): boolean {
     case "citation.added":
       patchById(assistantId, (m) => {
         const citations = m.citations ?? (m.citations = []);
-        // One source can arrive several times — listed by a search, then read by a
-        // fetch — and the backend says which sighting is the stronger claim. So this
-        // replaces rather than skips: keep the row's position (it is the display
-        // number) and take the higher rung's detail.
-        const next: Citation = {
-          url: ev.url,
-          title: ev.title ?? undefined,
-          key: ev.key,
-          kind: ev.kind,
-          engagement: ev.engagement,
-          snippet: ev.snippet ?? undefined,
-          published: ev.published ?? undefined,
-          retrievedAt: ev.retrieved_at ?? undefined,
-          sourceId: ev.source_id ?? undefined,
-          ref: ev.ref ?? undefined,
-        };
-        const at = citations.findIndex((x) => (x.key ?? x.url) === ev.key);
+        // A repeat sighting keeps its row's position, which is the display number.
+        const next = toCitation(ev);
+        const at = citations.findIndex((x) => x.key === next.key);
         if (at < 0) citations.push(next);
-        else if (
-          ENGAGEMENT_ORDER[ev.engagement] >
-          ENGAGEMENT_ORDER[citations[at].engagement ?? "listed"]
-        )
-          citations[at] = next;
+        else citations[at] = foldSighting(citations[at], next);
       });
       return true;
     default:

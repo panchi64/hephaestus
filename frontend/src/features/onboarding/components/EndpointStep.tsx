@@ -1,10 +1,21 @@
 import { createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { isApiError } from "~/lib/api";
-import { ChoiceList, MetaAction, toast, type ChoiceOption } from "~/ui";
+import { createFormSave } from "~/lib/createFormSave";
+import { contextWindow } from "~/lib/format";
 import {
+  ChoiceList,
+  discardThen,
+  errorText,
+  MetaAction,
+  SavingFields,
+  toast,
+  type ChoiceOption,
+} from "~/ui";
+import {
+  endpointById,
   endpointsListing,
   modelGroups,
+  providerById,
   providersListing,
   type ModelEndpoint,
 } from "~/lib/stores/models";
@@ -14,12 +25,7 @@ import { createEndpoint, testEndpoint } from "~/features/settings/data";
 import { EndpointForm } from "~/features/settings/components/EndpointForm";
 import { saveEndpointWithToast } from "~/features/settings/components/saveEndpoint";
 import { useEndpointEditor } from "~/features/settings/useEndpointEditor";
-import {
-  endpointReady,
-  formatTokens,
-  unclaimedServers,
-  type LocalServer,
-} from "../model";
+import { endpointReady, unclaimedServers, type LocalServer } from "../model";
 import { StatusBlock, type StatusLine } from "./StatusBlock";
 import { StepShell } from "./StepShell";
 
@@ -32,7 +38,7 @@ function serverHint(server: LocalServer): string {
     .map((m) => m.contextWindow)
     .filter((w): w is number => w !== null);
   const ctx = windows.length
-    ? ` · ${formatTokens(Math.max(...windows))} CTX`
+    ? ` · ${contextWindow(Math.max(...windows))} CTX`
     : "";
   return `:${port} · ${server.models.length} MODELS${ctx}`;
 }
@@ -50,9 +56,11 @@ export function EndpointStep(props: {
   const [form, setForm] = createSignal(false);
   const [testing, setTesting] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
-  const [saving, setSaving] = createSignal(false);
+  const saves = createFormSave(form);
   /** The endpoint the briefing talks about: the one last added, edited or tested. */
   const [latestId, setLatestId] = createSignal<string | null>(null);
+  const leaveForm = (): void =>
+    void discardThen(editor.dirty(), () => setForm(false));
 
   const list = (): ModelEndpoint[] => endpoints() ?? [];
   const groupSize = (id: string): number =>
@@ -90,7 +98,7 @@ export function EndpointStep(props: {
     try {
       await testEndpoint(id);
     } catch (e) {
-      toast.error(isApiError(e) ? e.detail : "Unable to test the endpoint.");
+      toast.error(`Couldn't test the endpoint. ${errorText(e)}`);
     } finally {
       setTesting(null);
     }
@@ -110,9 +118,7 @@ export function EndpointStep(props: {
         thinking: false,
       });
     } catch (e) {
-      toast.error(
-        isApiError(e) ? e.detail : `Unable to connect ${server.label}.`,
-      );
+      toast.error(`Couldn't connect ${server.label}. ${errorText(e)}`);
       return;
     }
     await test(id);
@@ -130,9 +136,7 @@ export function EndpointStep(props: {
         const server = available().find((s) => LOCAL + s.baseUrl === id);
         if (server) await connectLocal(server);
       } else {
-        const provider = (providersListing() ?? []).find(
-          (p) => PROVIDER + p.id === id,
-        );
+        const provider = providerById(id.slice(PROVIDER.length));
         if (!provider) return;
         editor.seed(null, {
           name: provider.displayName,
@@ -148,17 +152,17 @@ export function EndpointStep(props: {
   };
 
   const saveForm = async (): Promise<void> => {
-    if (!editor.valid() || saving()) return;
-    setSaving(true);
+    if (!editor.valid()) return;
+    const sent = saves.start();
+    if (!sent) return;
     let id: string | null;
     try {
       id = await saveEndpointWithToast(editor.target(), editor.values());
+      if (id !== null && sent.here()) setForm(false);
     } finally {
-      setSaving(false);
+      sent.done();
     }
-    if (id === null) return;
-    setForm(false);
-    await test(id);
+    if (id !== null) await test(id);
   };
 
   const editEndpoint = (ep: ModelEndpoint): void => {
@@ -194,10 +198,8 @@ export function EndpointStep(props: {
   };
 
   const briefing = (): string => {
-    const latest = list().find((e) => e.id === latestId());
-    const provider = (providersListing() ?? []).find(
-      (p) => p.id === editor.values().provider,
-    );
+    const latest = endpointById(latestId());
+    const provider = providerById(editor.values().provider);
     return endpointBriefing({
       scanning: props.scanning,
       available: available(),
@@ -245,15 +247,16 @@ export function EndpointStep(props: {
       <StepShell
         status={<StatusBlock label="Connections" lines={statusLines()} />}
         briefing={briefing()}
+        unsaved={editor.dirty()}
         title={editor.values().name || "Endpoint"}
         aside="Required"
         buttons={[
-          { label: "Back", kbd: "esc", onClick: () => setForm(false) },
+          { label: "Back", kbd: "esc", onClick: leaveForm },
           {
-            label: saving() ? "Saving…" : "Save & test",
+            label: saves.saving() ? "Saving…" : "Save & test",
             kbd: "↵",
             primary: true,
-            disabled: !editor.valid() || saving(),
+            disabled: !editor.valid() || saves.saving(),
             onClick: () => void saveForm(),
           },
         ]}
@@ -265,15 +268,21 @@ export function EndpointStep(props: {
             void saveForm();
           }}
           onKeyDown={(e) => {
-            if (e.key === "Escape") setForm(false);
+            if (e.key !== "Escape" || e.defaultPrevented) return;
+            // Or the question this opens would take the same key as its answer.
+            e.preventDefault();
+            leaveForm();
           }}
         >
-          <EndpointForm
-            essentials
-            values={editor.values()}
-            keyHint={editor.keyHint()}
-            onChange={editor.onChange}
-          />
+          <SavingFields saving={saves.saving()}>
+            <EndpointForm
+              essentials
+              values={editor.values()}
+              keyHint={editor.keyHint()}
+              requiresKey={editor.requiresKey()}
+              onChange={editor.onChange}
+            />
+          </SavingFields>
         </form>
       </StepShell>
     </Show>

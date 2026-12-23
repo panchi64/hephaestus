@@ -37,6 +37,10 @@ export function useBuiltinPlugins(): Accessor<BuiltinPluginOut[]> {
   return createMemo(() => getBuiltinPlugins());
 }
 
+export function refreshBuiltinPlugins(): void {
+  void revalidate(getBuiltinPlugins.key);
+}
+
 /** Read the switches once at boot, so a switched-off plugin's pages leave the rail. */
 export async function loadBuiltinPluginSwitches(): Promise<void> {
   await fetchBuiltinPlugins();

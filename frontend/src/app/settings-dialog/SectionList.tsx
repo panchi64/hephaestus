@@ -10,18 +10,19 @@ import {
   cx,
 } from "~/ui";
 import { readLS, writeLS } from "~/lib/storage";
-import { settingsGroups, type SettingsSection } from "./sections";
+import {
+  settingsGroups,
+  type SectionId,
+  type SettingsSection,
+} from "./sections";
 import { searchSettingsSections } from "./sections-search";
 
-/** Which groups the operator has folded away, at module scope so the column
- *  looks the way they left it the next time the dialog opens. Not persisted:
- *  it is a view state, not a preference, and the backend owns preferences. */
+/** The collapsed groups: view state, not persisted. */
 const [collapsed, setCollapsed] = createSignal<ReadonlySet<string>>(new Set());
 
 const NAV_COLLAPSED_KEY = "heph.settings.navCollapsed";
 
-/** Whether the column is folded to its icon rail. Remembered across opens, and
- *  across reloads where storage allows; unreadable storage reads as expanded. */
+/** Whether the column is down to its icon rail; unreadable storage reads as expanded. */
 const [navCollapsed, setNavCollapsed] = createSignal(
   readLS(NAV_COLLAPSED_KEY) === "1",
 );
@@ -65,44 +66,24 @@ function unfoldGroup(id: string): void {
   });
 }
 
-/**
- * The dialog's left column: a search field over every configuration surface,
- * and beneath it the surfaces themselves, grouped under collapsible headings.
- *
- * **Rows are surfaces, not categories.** The column used to list six umbrellas
- * and hide sixteen panes inside them, which meant knowing that "offline mode"
- * was filed under GENERAL before you could find it. Now the thing you came to
- * change is the thing you click, the headings only sort them, and the field at
- * the top skips the sorting entirely — type three letters and the hierarchy
- * stops mattering.
- *
- * A search result list is **flat and ranked** (label ▸ keyword ▸ description)
- * rather than grouped: once the operator has told us what they want, group
- * headers are furniture between them and it, so each row carries its group as
- * dim meta instead.
- *
- * Selection is the same raised fill the rail uses (§10 States), not a rule down
- * the side: this column already sits beside the pane, and a second vertical line
- * a few pixels from that edge reads as a mistake.
- */
+/** A search field over every section, with the sections grouped under collapsible
+ *  headings, or flat and ranked while searching. */
 export function SectionList(props: {
-  active: SettingsSection;
-  onSelect: (id: string) => void;
+  active?: SettingsSection;
+  onSelect: (id: SectionId) => void;
+  /** The list is the whole dialog: it takes the width and has no icon rail. */
+  fill?: boolean;
 }): JSX.Element {
   const [query, setQuery] = createSignal("");
   const hits = () => searchSettingsSections(query());
   const searching = () => query().trim() !== "";
+  const iconsOnly = () => !props.fill && navCollapsed();
 
-  // A deep link can land on a section inside a group the
-  // operator folded away — the row has to be visible where it says it is, so the
-  // group unfolds rather than the selection hiding inside it.
-  //
-  // Tracks the active section and its group ALONE, and the difference is load-bearing:
-  // tracking `collapsed` too would unfold the group you just folded while standing
-  // in it. This reacts to arriving somewhere, not to the fold state changing under it.
+  // Expands the group of a section arrived at. It must not track `collapsed`, or
+  // collapsing the group you are in would expand it again.
   const arrival = createMemo(
     () => {
-      const id = props.active.id;
+      const id = props.active?.id;
       const group = settingsGroups().find((g) =>
         g.sections.some((s) => s.id === id),
       )?.id;
@@ -110,10 +91,24 @@ export function SectionList(props: {
     },
     { equals: (a, b) => a.id === b.id && a.group === b.group },
   );
+  let nav: HTMLElement | undefined;
   createEffect(
     () => arrival().group,
     (group) => {
       if (group) unfoldGroup(group);
+    },
+  );
+  createEffect(
+    // A plugin's sections join once its switch has been read, and push the rest down.
+    () => [arrival(), iconsOnly(), settingsGroups()],
+    () => {
+      // A frame later the row is drawn, its group open again if it was collapsed.
+      const frame = requestAnimationFrame(() =>
+        nav?.querySelector("[aria-current]")?.scrollIntoView({
+          block: "nearest",
+        }),
+      );
+      return () => cancelAnimationFrame(frame);
     },
   );
 
@@ -127,7 +122,7 @@ export function SectionList(props: {
       <ListRow
         label={section.label}
         leading={section.icon}
-        selected={section.id === props.active.id}
+        selected={section.id === props.active?.id}
         right={
           meta ? (
             <Text variant="micro" tone="dim">
@@ -142,13 +137,20 @@ export function SectionList(props: {
 
   return (
     <nav
+      ref={(el) => {
+        nav = el;
+      }}
       class={cx(
-        "scrollbar-thin flex shrink-0 flex-col gap-2 overflow-y-auto p-2",
-        navCollapsed() ? "w-12 items-center" : "w-56",
+        "scrollbar-thin flex flex-col gap-2 overflow-y-auto p-2",
+        props.fill
+          ? "min-h-0 flex-1"
+          : iconsOnly()
+            ? "w-12 shrink-0 items-center"
+            : "w-56 shrink-0",
       )}
       aria-label="Settings sections"
     >
-      <Show when={navCollapsed()}>
+      <Show when={iconsOnly()}>
         <NavToggle />
         <RailIconButton
           icon="search"
@@ -163,7 +165,7 @@ export function SectionList(props: {
                   <RailIconButton
                     icon={section.icon}
                     label={section.label}
-                    active={section.id === props.active.id}
+                    active={section.id === props.active?.id}
                     onClick={() => props.onSelect(section.id)}
                   />
                 )}
@@ -172,7 +174,7 @@ export function SectionList(props: {
           )}
         </For>
       </Show>
-      <Show when={!navCollapsed()}>
+      <Show when={!iconsOnly()}>
         <div class="flex items-center gap-1 px-1 pt-1">
           <div class="min-w-0 flex-1">
             <Input
@@ -182,15 +184,12 @@ export function SectionList(props: {
               value={query()}
               onInput={(e) => setQuery(e.currentTarget.value)}
               onKeyDown={(e) => {
-                // Enter takes the top hit — the field is the fastest path to a pane,
-                // and making the operator leave the keyboard to click would undo that.
                 if (e.key === "Enter") {
                   const first = hits()[0];
                   if (first) props.onSelect(first.section.id);
                   return;
                 }
-                // Escape clears the query before it closes the dialog: a typed
-                // search is the thing on screen, so it is the thing Escape undoes.
+                // Escape clears a typed query before it reaches the dialog.
                 if (e.key === "Escape" && searching()) {
                   e.stopPropagation();
                   setQuery("");
@@ -198,7 +197,9 @@ export function SectionList(props: {
               }}
             />
           </div>
-          <NavToggle />
+          <Show when={!props.fill}>
+            <NavToggle />
+          </Show>
         </div>
 
         <Show

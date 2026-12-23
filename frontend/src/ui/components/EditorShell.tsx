@@ -1,5 +1,6 @@
-import { createSignal, onSettled, Show } from "solid-js";
+import { createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
+import { useUnsavedGuard } from "../useUnsavedGuard";
 import { Button } from "./Button";
 import { Drawer } from "./Drawer";
 import { Text } from "../primitives/Text";
@@ -16,8 +17,8 @@ export interface EditorShellProps {
   backLabel: string;
   /** Title shown in the header. */
   title: string;
-  /** Unsaved indicator — shows a dot and arms the beforeunload guard. */
-  dirty?: boolean;
+  /** Shows the unsaved dot and arms `useUnsavedGuard`. */
+  dirty: boolean;
   /** Sub-line under the title (e.g. word count / updated time). */
   meta?: JSX.Element;
   /** Status chip(s), right side of the header. */
@@ -35,35 +36,24 @@ export interface EditorShellProps {
 
 /** Shared full-height editor skeleton: back link, header (title + dirty dot +
  *  status + actions), a main editing column, and a tools aside (desktop column /
- *  mobile drawer). Also arms the unsaved-changes guard from `dirty`. The Document
- *  and Skill editors both compose this, so the two surfaces stay identical. */
+ *  mobile drawer). While `dirty`, every way out asks first. */
 export function EditorShell(props: EditorShellProps): JSX.Element {
   const [asideOpen, setAsideOpen] = createSignal(false);
   const asideLabel = () => props.asideLabel ?? "Tools";
 
-  // Unsaved-changes guard — owned here so every editor gets it for free.
-  onSettled(() => {
-    function beforeUnload(e: BeforeUnloadEvent): void {
-      if (props.dirty) {
-        e.preventDefault();
-        e.returnValue = "";
-      }
-    }
-    window.addEventListener("beforeunload", beforeUnload);
-    return () => window.removeEventListener("beforeunload", beforeUnload);
-  });
+  const leave = useUnsavedGuard(() => props.dirty);
 
   return (
     <div class="flex h-full min-h-0 gap-4">
-      {/* Editor column */}
       <section class="flex min-w-0 flex-1 flex-col gap-3">
-        {/* Persistent return path to the parent list. */}
         <Button
           variant="ghost"
           size="sm"
           leading="chevron-left"
           href={props.onBack ? undefined : props.backHref}
-          onClick={props.onBack}
+          onClick={() => {
+            if (props.onBack) void leave(props.onBack);
+          }}
           class="self-start"
         >
           {props.backLabel}
@@ -110,6 +100,7 @@ export function EditorShell(props: EditorShellProps): JSX.Element {
         {/* Tools aside — mobile drawer */}
         <Drawer
           open={asideOpen()}
+          dirty={false}
           onClose={() => setAsideOpen(false)}
           title={asideLabel()}
           side="right"

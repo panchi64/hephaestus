@@ -47,17 +47,17 @@ def _window(request: Request, token: str) -> WindowSession:
     window = deps.service(request, WindowSessions).bridge(token)
     if window is None:
         # 410, not 404: the host reopens the window on it, and an unknown method is a 404.
-        raise HTTPException(status_code=410, detail="this window is closed; open it again")
+        raise HTTPException(status_code=410, detail="This window is closed. Open it again.")
     return window
 
 
 def _capability(window: WindowSession, method: str) -> BridgeCapability:
     capability = load_capabilities().get(method)
     if capability is None:
-        raise NotFoundError(f"there is no bridge method {method!r}")
+        raise NotFoundError(f"There's no bridge method called {method!r}.")
     if capability.permission not in window.permissions:
         raise PermissionDeniedError(
-            f"{window.plugin} does not declare the {capability.permission!r} permission"
+            f"The {window.plugin} plugin doesn't declare the {capability.permission!r} permission."
         )
     return capability
 
@@ -99,7 +99,7 @@ async def confirm_call(
     gate = deps.service(request, BridgeGate)
     pending = gate.take(window, confirmation_id)
     if pending is None:
-        raise NotFoundError("that request has expired; try again from the window")
+        raise NotFoundError("That request has expired. Try again from the window.")
     capability = _capability(window, pending.method)
     if body.always:
         await gate.remember(window, pending.confirmation.grant)

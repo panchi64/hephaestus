@@ -33,7 +33,7 @@ from fastapi import (
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from core.config import get_settings
-from core.exceptions import NotFoundError, PrivateAreaLocked, RateLimitedError
+from core.exceptions import NotFoundError, PrivateAreaLocked, RateLimitedError, gone
 from routes import deps
 from routes.camel import CamelModel
 from routes.deps import OPERATOR_ID
@@ -164,18 +164,18 @@ async def create_upload(
         retry_after = exc.retry_after_s if math.isfinite(exc.retry_after_s) else 60.0
         raise HTTPException(
             status_code=429,
-            detail="too many uploads; slow down",
+            detail="Too many uploads at once. Try again shortly.",
             headers={"Retry-After": str(int(retry_after) + 1)},
         ) from None
 
     content = await file.read()
     if not content:
-        raise HTTPException(status_code=422, detail="file is empty")
+        raise HTTPException(status_code=422, detail="That file is empty.")
     settings = get_settings()
     if len(content) > settings.upload_max_bytes:
         raise HTTPException(
             status_code=413,
-            detail=f"file exceeds the {settings.upload_max_bytes}-byte limit",
+            detail=f"That file is over the {settings.upload_max_bytes / 1_000_000:g} MB limit.",
         )
     visible = deps.private_visible(request)
     if private and not visible:
@@ -197,7 +197,7 @@ async def get_upload(upload_id: str, request: Request) -> UploadOut:
     try:
         view = await deps.uploads(request).get(OPERATOR_ID, upload_id)
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="upload not found") from None
+        raise gone("upload") from None
     return _out(view)
 
 
@@ -211,7 +211,7 @@ async def download_upload(upload_id: str, request: Request) -> Response:
     try:
         blob = await deps.uploads(request).content(OPERATOR_ID, upload_id)
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="upload not found") from None
+        raise gone("upload") from None
     return Response(
         content=blob.content,
         media_type=blob.mime,
@@ -235,20 +235,25 @@ async def thumbnail_upload(
     original per tile would be wasteful). The ETag is content-addressed (the upload's
     clear ``sha256`` + the requested size), so a conditional re-request is answered ``304``
     **without** unsealing the bytes — the per-request decrypt + decode is paid only on a
-    cold load. Falls back to the original bytes for an image Pillow can't open."""
+    cold load. A private upload is never cached, so it gets no ETag and no 304. Falls
+    back to the original bytes for an image Pillow can't open."""
     if size not in _THUMB_SIZES:
         size = _DEFAULT_THUMB
     store = deps.uploads(request)
     head = await store.head(OPERATOR_ID, upload_id)
     if head is None:
-        raise HTTPException(status_code=404, detail="upload not found")
+        raise gone("upload")
     if not head.mime.startswith("image/"):
-        raise HTTPException(status_code=415, detail="not an image")
+        raise HTTPException(status_code=415, detail="This upload isn't an image.")
 
     etag = f'"{head.sha256}.t{size}"'
-    cache = "private, max-age=86400"
-    if if_none_match == etag:
-        return Response(status_code=304, headers={"ETag": etag, "Cache-Control": cache})
+    cache = (
+        {"Cache-Control": "no-store"}
+        if head.private
+        else {"Cache-Control": "private, max-age=86400", "ETag": etag}
+    )
+    if not head.private and if_none_match == etag:
+        return Response(status_code=304, headers=cache)
 
     blob = await store.content(OPERATOR_ID, upload_id)
     try:
@@ -262,11 +267,7 @@ async def thumbnail_upload(
     return Response(
         content=thumb,
         media_type=media_type,
-        headers={
-            "ETag": etag,
-            "Cache-Control": cache,
-            "X-Content-Type-Options": "nosniff",
-        },
+        headers={**cache, "X-Content-Type-Options": "nosniff"},
     )
 
 
@@ -305,7 +306,7 @@ async def patch_upload(upload_id: str, body: UploadPatch, request: Request) -> U
         if view is None:
             view = await store.get(OPERATOR_ID, upload_id)
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="upload not found") from None
+        raise gone("upload") from None
     return _out(view)
 
 
@@ -314,7 +315,7 @@ async def retry_upload(upload_id: str, request: Request) -> UploadOut:
     try:
         view = await deps.uploads(request).retry(OPERATOR_ID, upload_id)
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="upload not found") from None
+        raise gone("upload") from None
     return _out(view)
 
 
@@ -323,7 +324,7 @@ async def delete_upload(upload_id: str, request: Request) -> None:
     try:
         await deps.uploads(request).delete(OPERATOR_ID, upload_id)
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="upload not found") from None
+        raise gone("upload") from None
     # The upload may also be a chat attachment; drop the now-dangling reference from any
     # message that listed it, so the conversation never points at bytes that are gone.
     await deps.store(request).detach_uploads(OPERATOR_ID, [upload_id])

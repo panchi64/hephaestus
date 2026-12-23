@@ -27,7 +27,8 @@ from core.exceptions import NotFoundError
 from core.vault import Vault
 from models._fields import utcnow
 
-from ..models import MailMessage
+from ..models import MailDraft, MailMessage
+from .drafts import KIND_SUGGESTED
 from .models import MailAddress, MailBody, MailHeader
 from .quoting import split_body
 
@@ -186,10 +187,18 @@ class MailCache:
         await in_session(self._engine, work)
 
     async def forget(self, message_id: str) -> None:
+        """Drop a message with the replies suggested for it. A reply the operator wrote stays."""
+
         def work(session: Session) -> None:
             row = session.get(MailMessage, message_id)
-            if row is not None:
-                session.delete(row)
+            if row is None:
+                return
+            suggested = select(MailDraft).where(
+                MailDraft.in_reply_to_id == message_id, MailDraft.kind == KIND_SUGGESTED
+            )
+            for draft in session.exec(suggested).all():
+                session.delete(draft)
+            session.delete(row)
 
         await in_session(self._engine, work)
 

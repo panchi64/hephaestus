@@ -80,33 +80,33 @@ class ApiScope:
 
 
 SCOPE_DEFS: tuple[ScopeDef, ...] = (
-    ScopeDef("chat", "Chat", "Start conversations, stream runs, and read the View."),
+    ScopeDef("chat", "Chat", "Start threads, stream runs, and read the View."),
     ScopeDef("memory", "Memory", "Read and write the assistant's long-term memory."),
     ScopeDef(
         "knowledge",
         "Knowledge",
         "Documents, uploads, images, skills, and the retrieval corpus.",
     ),
-    # Claims no prefix and grants no reach: research happens in ordinary chats. Kept in
+    # Claims no prefix and grants no reach: research happens in ordinary threads. Kept in
     # the vocabulary because tokens the operator already issued carry it, and an id no
     # scope table knows fails validation and would break a working token.
     ScopeDef(
         "research",
         "Research",
-        "Retired. Research happens in ordinary chats; this grants no reach.",
+        "Retired. Research happens in ordinary threads; this grants no reach.",
     ),
     ScopeDef("search", "Search", "Query the web through the managed search provider."),
     ScopeDef(
         "tasks",
-        "Tasks & notifications",
-        "Scheduled tasks, their run history, and the notification stream.",
+        "Routines & notifications",
+        "Routines, their run history, and the notification stream.",
     ),
     ScopeDef("models", "Models", "Read the model registry, endpoints, and role bindings."),
     ScopeDef("status", "Status", "Read-only system status and the home overview."),
     ScopeDef(
         "projects",
         "Projects",
-        "List the operator's working directories and switch the active one.",
+        "List your projects and switch the active one.",
     ),
 )
 

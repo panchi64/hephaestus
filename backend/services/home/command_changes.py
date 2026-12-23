@@ -12,12 +12,14 @@ check, so its changes show on the check that finds them.
 
 from __future__ import annotations
 
+import builtins
 import hashlib
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from services.revisions import unified_patch
+from services.workspace import split_workspace_key
 
 from .backend import Mount
 from .changes import ChangeLog
@@ -65,6 +67,9 @@ class CommandBaselines:
     """Each workspace's snapshot from before its background commands' unread changes."""
 
     _baselines: dict[str, Baseline] = field(default_factory=dict[str, Baseline])
+    #: Start calls in flight, and the started commands whose end has not been read.
+    _starting: dict[str, int] = field(default_factory=dict[str, int])
+    _unread: dict[str, builtins.set[str]] = field(default_factory=dict[str, builtins.set[str]])
 
     def get(self, key: str) -> Baseline | None:
         return self._baselines.get(key)
@@ -74,6 +79,39 @@ class CommandBaselines:
 
     def drop(self, key: str) -> None:
         _ = self._baselines.pop(key, None)
+        _ = self._starting.pop(key, None)
+        _ = self._unread.pop(key, None)
+
+    def starting(self, key: str) -> None:
+        self._starting[key] = self._starting.get(key, 0) + 1
+
+    def started(self, key: str, command_id: str | None) -> None:
+        """A start call is over; ``command_id`` is None when it started nothing."""
+        self._starting[key] = self._starting.get(key, 1) - 1
+        if command_id is not None:
+            self._unread.setdefault(key, builtins.set()).add(command_id)
+        self._drop_if_idle(key)
+
+    def is_unread(self, key: str, command_id: str) -> bool:
+        """Whether this command was started here and its end has not been read."""
+        return command_id in self._unread.get(key, ())
+
+    def ended(self, key: str, command_id: str) -> None:
+        """A command's end and the changes it left have been read."""
+        if key in self._unread:
+            self._unread[key].discard(command_id)
+        self._drop_if_idle(key)
+
+    async def threads_deleted(
+        self, _owner_id: str, thread_ids: Collection[str], _private: frozenset[str]
+    ) -> None:
+        held = {*self._baselines, *self._starting, *self._unread}
+        for key in [k for k in held if split_workspace_key(k)[0] in thread_ids]:
+            self.drop(key)
+
+    def _drop_if_idle(self, key: str) -> None:
+        if not self._starting.get(key) and not self._unread.get(key):
+            self.drop(key)
 
 
 def store_key(store: Checkpoints, mount: Mount) -> str:

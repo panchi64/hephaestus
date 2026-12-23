@@ -2,7 +2,8 @@
  * Binding the `@` menu to the room.
  *
  * Simpler than its `/` counterpart, because there is only one kind of row: picking a file
- * completes the token and stages a reference that rides the next send. Nothing acts.
+ * completes the token, and a message that names a picked file carries a reference to it.
+ * Nothing acts.
  *
  * **Only where there is a filesystem to browse.** A thread with no project works in a
  * container with nothing in it the operator has ever seen, so `@` means nothing there and
@@ -25,10 +26,24 @@ export interface ComposerFileRefs {
    *  listing. Never null: that means "the row acted" to the Composer, which clears the
    *  field on it, and no file row ever acts. */
   onPick: (item: ComposerMenuItem) => string | undefined;
-  /** The references still named by `text`, for the send. Clears the staging. */
-  consume: (text: string) => string[];
-  clear: () => void;
+  /** The picked files `text` names, for the send. */
+  refsIn: (text: string) => string[];
 }
+
+/** The files picked in each project, for this page's life: a refused or withdrawn message
+ *  comes back as text, and sending it again has to carry the same references. */
+const picked = new Map<string, Set<string>>();
+
+export function notePicked(projectId: string, path: string): void {
+  const paths = picked.get(projectId) ?? new Set<string>();
+  picked.set(projectId, paths.add(path));
+}
+
+/** The text is the turn of record: a file picked and then deleted from it doesn't count. */
+export const pickedIn = (projectId: string | null, text: string): string[] =>
+  [...((projectId && picked.get(projectId)) || [])].filter((path) =>
+    namesPath(text, path),
+  );
 
 /** Row id: the path, which is unique within a listing by construction. */
 const rowId = (path: string): string => `file-${path}`;
@@ -38,17 +53,9 @@ const PATH_RUN = /^[^\s"'`,;:)\]}>]*/;
 
 /** `text` names `@path` as a whole token rather than as the head of a longer one.
  *
- *  A plain `includes` is not this rule: `@src/a.ts` is a substring of `@src/a.tsx`, so a
- *  reference the operator has typed *past* would ride the send naming a file the message
- *  does not. The backend applies the same rule when carrying references through an edit
- *  (`routes/chat._names_path`), and the two have to agree — they are the same question
- *  asked at two moments.
- *
- *  **A trailing dot is punctuation, not an extension.** "please read @src/a.ts." is an
- *  ordinary sentence and the commonest way a path is written in one, so a rule that only
- *  asked "is the next character path-shaped" would drop the reference on a full stop while
- *  correctly dropping it on `.bak`. The two are told apart by what comes *after* the dots:
- *  nothing more of the path means the sentence ended. */
+ *  A sentence's closing `.`, `?` or `!` ends the path, while `.bak` continues it. The backend
+ *  asks the same when an edit carries references over (`turn_stamps._names_path`), and the
+ *  two have to agree. */
 export function namesPath(text: string, path: string): boolean {
   const token = `@${path}`;
   for (
@@ -57,7 +64,7 @@ export function namesPath(text: string, path: string): boolean {
     start = text.indexOf(token, start + 1)
   ) {
     const run = PATH_RUN.exec(text.slice(start + token.length))![0];
-    if (run === "" || /^\.+$/.test(run)) return true;
+    if (/^[.?!]*$/.test(run)) return true;
   }
   return false;
 }
@@ -76,7 +83,6 @@ export function createComposerFileRefs(
   conversationId: () => string | null,
 ): ComposerFileRefs {
   const [query, setQuery] = createSignal<string | null>(null);
-  const [staged, setStaged] = createSignal<string[]>([]);
   const files = createSettled(
     useProjectFiles(projectId, conversationId, query),
   ).value;
@@ -113,19 +119,10 @@ export function createComposerFileRefs(
     },
     onPick: (item) => {
       const path = pickedPath(files()?.entries ?? [], item.id);
-      if (!path) return undefined;
-      setStaged((current) =>
-        current.includes(path) ? current : [...current, path],
-      );
+      const project = projectId();
+      if (path && project) notePicked(project, path);
       return path;
     },
-    consume: (text) => {
-      const all = staged();
-      setStaged([]);
-      // The **text is the turn of record**, so a reference only counts while the message
-      // still names it — the operator may have picked a file and then deleted the token.
-      return all.filter((path) => namesPath(text, path));
-    },
-    clear: () => setStaged([]),
+    refsIn: (text) => pickedIn(projectId(), text),
   };
 }

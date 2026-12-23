@@ -5,6 +5,9 @@ import { LoadingText, Reveal, Stack, Text } from "~/ui";
 
 const [holds, setHolds] = createSignal(0);
 
+/** Whether the splash covers the screen. False from the moment it begins to lift. */
+export const splashHeld = (): boolean => holds() > 0;
+
 /** Holds the splash up while mounted. A fallback handing over to the next one
  *  releases and takes the hold in the same update, so the splash never drops. */
 export function SplashHold(): JSX.Element {
@@ -26,7 +29,7 @@ export function SplashHold(): JSX.Element {
  */
 export function SplashHost(): JSX.Element {
   const session = useSession();
-  const held = createMemo(() => holds() > 0);
+  const held = createMemo(splashHeld);
   // Raised by any hold; only the fade-out's end lowers it.
   const [up, setUp] = createSignal<boolean>((prev) => held() || prev === true);
   const [lifted, setLifted] = createSignal(false);

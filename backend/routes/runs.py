@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
+from functools import partial
 from typing import Annotated, Literal, NoReturn
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -19,7 +20,9 @@ from agent.gating import GrantApproved
 from agent.recompose import RecomposeError, recompose
 from core.auth import via_api_token
 from core.diagnostics import render_denial, render_revision
+from core.exceptions import gone
 from routes import deps
+from routes.private_stream import while_visible
 from runs import (
     AnsweredQuestionOut,
     ApprovalDecided,
@@ -110,7 +113,7 @@ def _view(run: Run, title: str | None) -> RunView:
 def _require_run(request: Request, run_id: str) -> Run:
     run = deps.registry(request).get(run_id)
     if run is None:
-        raise HTTPException(status_code=404, detail="run not found")
+        raise gone("run")
     return run
 
 
@@ -162,13 +165,12 @@ async def stream_run_events(
     on an API token tails the run without counting as the operator watching it."""
     run = await _require_open_run(request, run_id)
     after = parse_last_event_id(request.headers.get("last-event-id"), last_event_id)
-    area = deps.private_area(request)
-    private = run.conversation_id is not None and await area.is_private(run.conversation_id)
+    thread = run.conversation_id
     return sse_response(
         run,
         after,
         watching=not via_api_token(request.state),
-        allowed=area.is_unlocked if private else None,
+        guard=None if thread is None else partial(while_visible, request, thread),
     )
 
 
@@ -197,8 +199,8 @@ async def cancel_run(
             held[0].undo_stop(held[1])
         run = registry.get(run_id)
         if run is None:
-            raise HTTPException(status_code=404, detail="run not found")
-        raise HTTPException(status_code=409, detail=f"run already {run.status.value}")
+            raise gone("run")
+        raise HTTPException(status_code=409, detail="This run has already ended.")
     stopper = deps.capabilities(request).get_optional(SubtreeStopper)
     if run is not None and run.conversation_id and stopper is not None:
         # The stopped agents' reports must not start a turn on the thread just stopped.
@@ -296,9 +298,8 @@ async def approve_run(run_id: str, body: ApprovalDecisions, request: Request) ->
         raise HTTPException(
             status_code=400,
             detail=(
-                "decisions must cover exactly the pending approvals "
-                f"({sorted(pending)}) and answers exactly the pending questions "
-                f"({sorted(asked)})"
+                "These answers don't match what the run is waiting for. Expected approvals "
+                f"{sorted(pending)} and answers to questions {sorted(asked)}."
             ),
         )
 
@@ -359,11 +360,7 @@ async def approve_run(run_id: str, body: ApprovalDecisions, request: Request) ->
             covered = call is not None and covered_by_grant(
                 call.tool_name, parked.requests.metadata.get(call_id), active
             )
-            decisions[call_id] = (
-                ToolApproved()
-                if covered
-                else ToolDenied(message=LAPSED_GRANT)
-            )
+            decisions[call_id] = ToolApproved() if covered else ToolDenied(message=LAPSED_GRANT)
         else:
             decisions[call_id] = outcome
 

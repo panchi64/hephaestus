@@ -9,15 +9,16 @@ import { activityLabel, type RosterCounts } from "../subagentRoster";
 export interface ComposerHeaderStatusProps {
   /** The thread's name, or null for one not yet created. */
   title: () => string | null;
-  /** The room's stream is driving a run — a turn, or a hand-started fold. */
+  /** The room's stream is driving a run: a turn, or a compaction started by hand. */
   streaming: () => boolean;
-  /** That run is a fold rather than a turn. */
+  /** Stop was pressed and the run has not let go yet. */
+  stopping: () => boolean;
   compacting: () => boolean;
+  /** The run's model request failed and is being sent again. */
+  retrying: () => boolean;
   /** The live run's transport gave up reconnecting. */
   detached: () => boolean;
-  /** The run's own start instant and newest step, as the stream reported them. */
   runClock: () => RunClock | null;
-  /** Where the run waits for its model endpoint, when it is waiting. */
   runQueue: () => RunQueue | null;
   /** The backend's status for this thread's live run, when it has one. */
   activity: () => ChatActivity | undefined;
@@ -27,7 +28,6 @@ export interface ComposerHeaderStatusProps {
   lastOutcome: () => ChatOutcome | undefined;
   /** The thread's live sub-agents, which go on after its own turn has ended. */
   agents: () => RosterCounts;
-  /** Show them. */
   onAgents: () => void;
 }
 
@@ -44,23 +44,8 @@ const STATUS_CLASS: Record<Status, string> = {
 };
 
 /**
- * The left of the composer's plate: what the thread is doing, said where the operator
- * is about to type. At rest it names the thread — `New thread · ready` before one
- * exists — so the unit says which conversation the next message goes into.
- *
- * **Precedence, highest first**, and each rung says why it outranks the next:
- * - `Disconnected` — a run whose transport gave up is still guarded as in flight, so the
- *   plate would otherwise go on claiming a run nothing is listening to.
- * - A run waiting in line for its model endpoint: `waiting for <endpoint> · #<place>`,
- *   until `run.started` ends the wait.
- * - The live run: `Streaming` (or `Folding` for a hand-started fold, which is a run of
- *   its own), the step it is on once the stream has reported one, and its sub-agents.
- * - Sub-agents still at it after the turn has ended, so the thread never reads `ready`
- *   while work goes on in it.
- * - The resolved run state from the same `runState.ts` table the rail reads — except
- *   `done`, which is the ordinary ending and says nothing `ready` does not. So a
- *   failed, blocked or cancelled run, and one the backend reports live that this room
- *   is not driving, are named in their own tone beside the thread's name.
+ * The thread's state, or its name at rest. The order of the cases is precedence:
+ * `Disconnected` outranks the run, which is still guarded as in flight with nothing listening.
  */
 export function ComposerHeaderStatus(
   props: ComposerHeaderStatusProps,
@@ -88,6 +73,7 @@ export function ComposerHeaderStatus(
 
   return (
     <Switch fallback={<Named name={name()}>ready</Named>}>
+      <Match when={props.stopping()}>Stopping</Match>
       <Match when={props.detached()}>
         <span class="text-alert">Disconnected</span>
       </Match>
@@ -97,7 +83,11 @@ export function ComposerHeaderStatus(
         )}
       </Match>
       <Match when={props.streaming()}>
-        {props.compacting() ? "Folding" : "Streaming"}
+        {props.retrying()
+          ? "Retrying"
+          : props.compacting()
+            ? "Compacting"
+            : "Streaming"}
         <Show when={props.runClock()?.step}>
           {(step) => <>{` · step ${step()}`}</>}
         </Show>
@@ -139,11 +129,7 @@ export interface ComposerHeaderAsideProps {
   branch: () => string | undefined;
 }
 
-/**
- * The right of the composer's plate: the run's clock while one streams (from the
- * backend's own `run.started` instant — never estimated), queued messages waiting on
- * the operator's say-so, and otherwise the branch a worktree thread writes to.
- */
+/** The clock runs from the backend's `run.started` instant and is never estimated. */
 export function ComposerHeaderAside(
   props: ComposerHeaderAsideProps,
 ): JSX.Element {

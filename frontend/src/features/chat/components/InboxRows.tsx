@@ -1,6 +1,6 @@
 import { For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Button, Text, Textarea, cx } from "~/ui";
+import { Button, Text, Textarea, cx, discardThen } from "~/ui";
 import { useAgentName } from "../agentDirectory";
 import {
   idleReason,
@@ -17,13 +17,14 @@ export function InboxRows(
   props: { inbox: InboxState } & InboxActions,
 ): JSX.Element {
   return (
-    <For each={props.inbox.items}>
+    // By id: every read of the inbox hands back new items, and a row can hold an editor.
+    <For each={props.inbox.items} keyed={(item) => item.id}>
       {(item) => (
         <Show
-          when={isOperatorItem(item)}
-          fallback={<WaitingLine inbox={props.inbox} item={item} />}
+          when={isOperatorItem(item())}
+          fallback={<WaitingLine inbox={props.inbox} item={item()} />}
         >
-          <QueuedBubble inbox={props.inbox} item={item} actions={props} />
+          <QueuedBubble inbox={props.inbox} item={item()} actions={props} />
         </Show>
       )}
     </For>
@@ -62,6 +63,7 @@ function QueuedBubble(props: {
     initial: () => props.item.text,
     onHold: (held) => props.actions.onHold?.(props.item.id, held),
     onSave: (text) => props.actions.onEdit?.(props.item.id, text),
+    returnTo: () => props.actions.returnTo?.() ?? (() => {}),
   });
   return (
     <div class="flex flex-col items-end gap-1 px-4 py-3">
@@ -130,7 +132,11 @@ function QueuedBubble(props: {
               aria-label="Edit queued message"
             />
             <div class="mt-1 flex justify-end gap-2">
-              <Button variant="ghost" size="sm" onClick={edit.cancel}>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => void discardThen(edit.changed(), edit.cancel)}
+              >
                 Cancel
               </Button>
               <Button

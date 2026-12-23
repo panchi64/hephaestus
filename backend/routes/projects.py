@@ -24,7 +24,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
-from core.exceptions import InvalidInputError, NotFoundError
+from core.exceptions import InvalidInputError, NotFoundError, gone
 from routes import deps
 from routes.camel import CamelModel
 from routes.deps import OPERATOR_ID
@@ -157,7 +157,7 @@ async def get_project(request: Request, project_id: str) -> ProjectOut:
     try:
         return _out(await deps.projects(request).get(OPERATOR_ID, project_id))
     except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise gone("project") from exc
 
 
 @router.get("/{project_id}/files", response_model=FilesOut)
@@ -191,7 +191,7 @@ async def list_project_files(
     # for the two pickers it is a keystroke, and an empty menu is the right answer.
     found = await deps.composer_tree(request, project_id, conversation_id)
     if found is None:
-        raise HTTPException(status_code=404, detail="project not found")
+        raise gone("project")
     listing = await list_files(
         found.tree, repo_root=found.project_root, query=query, limit=max(1, min(limit, 500))
     )
@@ -236,10 +236,10 @@ async def read_project_file(
     """
     root = await deps.composer_root(request, project_id, conversation_id)
     if root is None:
-        raise HTTPException(status_code=404, detail="project not found")
+        raise gone("project")
     content = await read_file(root, path, max_bytes=_FILE_MAX_BYTES)
     if content is None:
-        raise HTTPException(status_code=404, detail="file not found")
+        raise gone("file")
     name = path.rsplit("/", 1)[-1]
     headers = {
         "Content-Security-Policy": (
@@ -273,7 +273,7 @@ async def update_project(request: Request, project_id: str, body: ProjectUpdate)
             )
         )
     except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise gone("project") from exc
 
 
 @router.delete("/{project_id}", status_code=204)
@@ -281,7 +281,7 @@ async def delete_project(request: Request, project_id: str) -> None:
     try:
         await deps.projects(request).delete(OPERATOR_ID, project_id)
     except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise gone("project") from exc
 
 
 @router.post("/{project_id}/init-repo", response_model=ProjectOut)
@@ -298,7 +298,7 @@ async def init_repo(request: Request, project_id: str) -> ProjectOut:
         project = await store.get(OPERATOR_ID, project_id)
         created = await deps.worktrees(request).ensure_repo(Path(project.root_path), confirmed=True)
     except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise gone("project") from exc
     except (InvalidInputError, WorktreeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if created:
@@ -315,7 +315,7 @@ async def activate_project(request: Request, project_id: str) -> ProjectsOut:
     try:
         await store.activate(OPERATOR_ID, project_id)
     except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise gone("project") from exc
     return await list_projects(request)
 
 

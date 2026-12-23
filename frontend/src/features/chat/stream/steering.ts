@@ -18,6 +18,8 @@
 import { createSignal, type Accessor } from "solid-js";
 import { api, isApiError } from "~/lib/api";
 import { toast } from "~/ui";
+import { couldnt } from "../couldnt";
+import { threadToast } from "../whileShown";
 import type { InboxDTO } from "../data/wire";
 import {
   editItem,
@@ -36,6 +38,9 @@ export interface SteeringDeps {
    *  release lets the queue move): go find it. `due` is whether something was released
    *  for certain, so a turn that already ran to its end still gets shown. */
   afterRelease: (due: boolean) => void;
+  /** An edit was refused, and the operator has since left the thread it was made in: put
+   *  its text back in that thread's draft. Without this it goes through `stash`. */
+  onEditReturned?: (conversationId: string, text: string) => void;
 }
 
 export interface SteeringOps {
@@ -51,7 +56,13 @@ export interface SteeringOps {
   settle: () => Promise<InboxDTO | null>;
   /** Back to an empty inbox — the thread changed. */
   reset: () => void;
-  withdraw: (messageId: string) => Promise<void>;
+  /** Takes a message back from the open thread, or from the one named: the operator can
+   *  leave while they are asked. Resolves whether it came back; a failure has already been
+   *  reported. */
+  withdraw: (
+    messageId: string,
+    conversationId?: string | null,
+  ) => Promise<boolean>;
   edit: (messageId: string, text: string) => Promise<void>;
   /** Ask the inbox to hold a message back, or to stop holding it. Taken while the
    *  operator has it open in an editor, released when they save or give up. */
@@ -116,26 +127,27 @@ export function createSteeringOps(deps: SteeringDeps): SteeringOps {
   }
 
   const tooLate = (what: string): void => {
-    toast.warn(`Too late to ${what} — the message already reached the model.`);
+    toast.warn(`Too late to ${what}. The message already reached the model.`);
   };
 
-  async function withdraw(messageId: string): Promise<void> {
-    const id = deps.conversationId();
-    if (id === null) return;
+  async function withdraw(
+    messageId: string,
+    id: string | null = deps.conversationId(),
+  ): Promise<boolean> {
+    if (id === null) return false;
     try {
       await api.del(`/conversations/${id}/inbox/${messageId}`);
       setInbox(removeItem(current, messageId));
       if (id === deps.conversationId()) deps.afterRelease(false);
+      return true;
     } catch (err) {
       if (isApiError(err) && err.status === 404) {
         tooLate("withdraw");
         void refresh();
       } else {
-        toast.error(
-          (err as { detail?: string })?.detail ??
-            "Unable to withdraw the message.",
-        );
+        threadToast(id).error(couldnt("withdraw the message", err));
       }
+      return false;
     }
   }
 
@@ -146,16 +158,14 @@ export function createSteeringOps(deps: SteeringDeps): SteeringOps {
       await api.patch(`/conversations/${id}/inbox/${messageId}`, { text });
       setInbox(editItem(current, messageId, text));
     } catch (err) {
-      if (isApiError(err) && err.status === 404) {
-        tooLate("edit");
-        // What they typed has no message to land on any more.
-        stash(text);
-        void refresh();
-      } else {
-        toast.error(
-          (err as { detail?: string })?.detail ?? "Unable to edit the message.",
-        );
-      }
+      const late = isApiError(err) && err.status === 404;
+      if (late) tooLate("edit");
+      else threadToast(id).error(couldnt("edit the message", err));
+      // The editor has closed, so what they typed has nowhere else to be.
+      if (deps.onEditReturned && id !== deps.conversationId())
+        return deps.onEditReturned(id, text);
+      stash(text);
+      if (late) void refresh();
     }
   }
 
@@ -185,8 +195,8 @@ export function createSteeringOps(deps: SteeringDeps): SteeringOps {
         tooLate("edit");
         void refresh();
       } else {
-        toast.error(
-          (err as { detail?: string })?.detail ?? "Unable to hold the message.",
+        threadToast(id).error(
+          couldnt("hold the message while you edit it", err),
         );
       }
     }
@@ -199,9 +209,7 @@ export function createSteeringOps(deps: SteeringDeps): SteeringOps {
       adopt(id, await api.post<InboxDTO>(`/conversations/${id}/inbox/resume`));
       if (id === deps.conversationId()) deps.afterRelease(true);
     } catch (err) {
-      toast.error(
-        (err as { detail?: string })?.detail ?? "Unable to resume the queue.",
-      );
+      threadToast(id).error(couldnt("resume the queue", err));
     }
   }
 

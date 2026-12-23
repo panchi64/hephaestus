@@ -162,7 +162,7 @@ class IntegrationService:
             raise NotFoundError(f"unknown connector preset {preset_id!r}")
         label = (name or found.name).strip()
         if not label:
-            raise InvalidInputError("a connector name is required")
+            raise InvalidInputError("Give the connector a name.")
         row = Integration(
             owner_id=owner_id,
             preset=preset_id,
@@ -369,7 +369,7 @@ class IntegrationService:
             candidate = f"{base}_{suffix}"
             if candidate not in taken:
                 return candidate
-        raise InvalidInputError(f"too many connectors named like {label!r}")
+        raise InvalidInputError(f"Too many connectors have names like {label!r}.")
 
     async def _rows(self, owner_id: str) -> list[Integration]:
         def work(session: Session) -> list[Integration]:

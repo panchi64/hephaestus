@@ -1,5 +1,7 @@
-/** The projects seam. The store already owns the wire types and every call, so this
- *  re-exports rather than restating them — a second declaration of `Project` here
- *  would be a second source of truth for a shape the backend defines. */
+/** The projects seam. The store owns the wire types and every call. */
 
 export type { Project, ProjectRepo } from "~/lib/stores/projects";
+
+/** What deleting a project does, for every place that confirms it. */
+export const DELETE_PROJECT_DETAIL =
+  "The folder on disk isn't touched. Its threads, tasks and indexed folders are kept, with no project. Its worktrees are forgotten, and changes Talos made in the folder can no longer be put back.";

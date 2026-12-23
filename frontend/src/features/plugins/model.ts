@@ -1,11 +1,5 @@
-/** Plugin data contracts and the pure rules around them.
- *
- *  A plugin is a set of Python tools that run in the conversation's VM, and may also
- *  contribute agents and skills. An agent's
- *  work is a draft; the operator reviews it and publishes it, which makes its
- *  tools callable and its agents and skills available. The helpers here shape what the screens show — the backend
- *  owns every validation rule.
- */
+/** A plugin's Python tools run in the conversation's VM. What an agent writes stays a draft
+ *  until the operator publishes it. The backend owns every validation rule. */
 
 import { plural } from "~/lib/format";
 import type { Status } from "~/ui";
@@ -70,8 +64,6 @@ export interface PluginSecret {
   isSet: boolean;
 }
 
-/* ── Directory ────────────────────────────────────────────────────────────── */
-
 export type PluginState = "published" | "disabled" | "draft";
 
 /** Never published is a draft; published once and switched off is disabled. */
@@ -113,20 +105,38 @@ export function toolCount(plugin: Plugin): number {
   return currentManifest(plugin)?.tools.length ?? 0;
 }
 
-/** What the plugin contributes, as short labels: "2 tools", "1 agent". Zero
- *  counts are left out unless nothing is contributed. */
+/**
+ * How much there is of each kind, as short labels: "2 tools", "1 alert channel". Kinds with
+ * nothing in them are left out.
+ *
+ * @param contributions Items by the backend's key for their kind, a plural such as
+ *   `alert_channels`, or `background`.
+ */
+export function contributionCounts(
+  contributions: Record<string, readonly unknown[]>,
+): string[] {
+  return Object.entries(contributions)
+    .filter(([, items]) => items.length > 0)
+    .map(([kind, items]) =>
+      plural(
+        items.length,
+        kind === "background"
+          ? "background job"
+          : kind.replaceAll("_", " ").replace(/s$/, ""),
+      ),
+    );
+}
+
+/** What the plugin contributes, or "0 tools" when that is nothing. */
 export function contributionParts(plugin: Plugin): string[] {
   const m = currentManifest(plugin);
-  const counts: [number, string, string][] = [
-    [m?.tools.length ?? 0, "tool", "tools"],
-    [m?.agents.length ?? 0, "agent", "agents"],
-    [m?.skills.length ?? 0, "skill", "skills"],
-    [m?.routines.length ?? 0, "routine", "routines"],
-    [m?.windows.length ?? 0, "window", "windows"],
-  ];
-  const parts = counts
-    .filter(([n]) => n > 0)
-    .map(([n, one, many]) => plural(n, one, many));
+  const parts = contributionCounts({
+    tools: m?.tools ?? [],
+    agents: m?.agents ?? [],
+    skills: m?.skills ?? [],
+    routines: m?.routines ?? [],
+    windows: m?.windows ?? [],
+  });
   return parts.length ? parts : ["0 tools"];
 }
 
@@ -140,8 +150,6 @@ export function canPublish(plugin: Plugin): boolean {
   return plugin.draft !== null || (!plugin.published && plugin.active !== null);
 }
 
-/* ── Sensitivity ──────────────────────────────────────────────────────────── */
-
 const SENSITIVITY_RANK: Record<Sensitivity, number> = {
   read: 0,
   workspace_write: 1,
@@ -153,7 +161,7 @@ export function sensitivityLabel(s: Sensitivity): string {
     case "read":
       return "READ";
     case "workspace_write":
-      return "WORKSPACE WRITE";
+      return "PROJECT WRITE";
     case "external_effect":
       return "EXTERNAL EFFECT";
   }
@@ -169,8 +177,6 @@ export function sensitivityFlag(s: Sensitivity): Status {
       return "alert";
   }
 }
-
-/* ── What publishing changes ──────────────────────────────────────────────── */
 
 export interface SecretUse {
   name: string;
@@ -348,8 +354,6 @@ export function accessSummary(manifest: PluginManifest): string[] {
   if (!lines.length) lines.push("It declares no hosts or secrets.");
   return lines;
 }
-
-/* ── Secrets ──────────────────────────────────────────────────────────────── */
 
 export interface SecretRow {
   name: string;

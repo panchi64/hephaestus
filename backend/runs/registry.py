@@ -9,15 +9,18 @@ every orchestrator inherits them. No run has an elapsed-time bound.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
-from collections.abc import Awaitable, Callable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from contextlib import suppress
 from enum import Enum
 from functools import partial
 from typing import Literal
 from uuid import uuid4
 
+from core.callbacks import Callbacks
 from core.diagnostics import plain_error
+from core.exceptions import DegradedCapabilityError
 from core.tasks import STOP_TIMEOUT_S
 from core.untrusted import wrap_untrusted
 
@@ -72,6 +75,14 @@ class ConversationBusyError(Exception):
         self.conversation_id: str = conversation_id
 
 
+class ShuttingDownError(DegradedCapabilityError):
+    """Raised by ``submit`` once shutdown has begun: it has already stopped the live runs, so
+    nothing would stop a new one."""
+
+    def __init__(self) -> None:
+        super().__init__("Hephaestus is shutting down, so nothing new can start")
+
+
 type TimeoutKind = Literal["inactivity"]
 
 
@@ -118,6 +129,15 @@ def _queued(run: Run, position: int) -> None:
         _ = run.emit(RunQueued(position=position, endpoint=run.endpoint.name))
 
 
+def _thread_key(run: Run) -> tuple[str, str] | None:
+    return None if run.conversation_id is None else (run.owner_id, run.conversation_id)
+
+
+def _unstarted(task: asyncio.Task[None]) -> bool:
+    coro = task.get_coro()
+    return inspect.iscoroutine(coro) and inspect.getcoroutinestate(coro) == inspect.CORO_CREATED
+
+
 class RunRegistry:
     def __init__(
         self,
@@ -129,6 +149,8 @@ class RunRegistry:
         on_terminal: Callable[[Run], None] | None = None,
     ) -> None:
         self._runs: dict[str, Run] = {}
+        # (owner_id, conversation_id) -> its held runs, in `_runs` order.
+        self._threads: dict[tuple[str, str], dict[str, Run]] = {}
         self._lanes: LaneGate = LaneGate(lanes)
         self._endpoints: EndpointGate = endpoints or EndpointGate()
         self._inactivity: float | None = inactivity_timeout_s
@@ -140,6 +162,9 @@ class RunRegistry:
         # `runs/` needn't import `services/` (app.py composes the emit policy). Synchronous
         # and best-effort: see `_fire_terminal`.
         self._on_terminal: Callable[[Run], None] | None = on_terminal
+        self._status_listeners: Callbacks[Run] = Callbacks(
+            "runs: a new status", describe=lambda run: f"run {run.id}"
+        )
         # One inbox per (owner, conversation), outliving every run on it.
         self._inboxes: dict[tuple[str, str], ConversationInbox] = {}
         self._journal: InboxJournal = NO_JOURNAL
@@ -167,6 +192,11 @@ class RunRegistry:
     @property
     def endpoints(self) -> EndpointGate:
         return self._endpoints
+
+    def on_status(self, listener: Callable[[Run], None]) -> None:
+        """Call ``listener`` with each run as it is taken on and as it moves to another
+        status, and again once an ended one is complete."""
+        self._status_listeners.add(listener)
 
     # --- inboxes --------------------------------------------------------------
     def attach_journal(self, journal: InboxJournal) -> None:
@@ -317,17 +347,21 @@ class RunRegistry:
         runs = self._runs_of(conversation_id, owner_id)
         return max(runs, key=lambda r: r.created_at, default=None)
 
-    def _runs_of(self, conversation_id: str, owner_id: str) -> Iterator[Run]:
-        return (
-            r
-            for r in self._runs.values()
-            if r.owner_id == owner_id and r.conversation_id == conversation_id
-        )
+    def _runs_of(self, conversation_id: str, owner_id: str) -> Iterable[Run]:
+        return self._threads.get((owner_id, conversation_id), {}).values()
 
     def busy(self, owner_id: str) -> bool:
         """Whether any of the owner's runs is live or about to start."""
         return any(key[0] == owner_id for key in self._claims) or any(
             r.owner_id == owner_id and not r.is_terminal for r in self._runs.values()
+        )
+
+    def working(self, owner_id: str) -> bool:
+        """As :meth:`busy`, but a run parked on the operator doesn't count: it can stay that
+        way across restarts, and background work mustn't wait on an answer."""
+        return any(key[0] == owner_id for key in self._claims) or any(
+            r.owner_id == owner_id and not r.is_terminal and not r.is_parked
+            for r in self._runs.values()
         )
 
     # --- claim (pre-submit / pre-mutation mutual exclusion) --------------------
@@ -364,7 +398,34 @@ class RunRegistry:
     # --- launch ---------------------------------------------------------------
     def register(self, run: Run) -> None:
         """Track an already-built run without launching a task for it."""
+        self._index(run)
+        run.on_status = self._status_listeners.fire
+        self._status_listeners.fire(run)
+
+    def _index(self, run: Run) -> None:
+        replaced = self._runs.get(run.id)
         self._runs[run.id] = run
+        key = _thread_key(run)
+        moved = False
+        if replaced is not None and _thread_key(replaced) != key:
+            moved = True
+            self._unindex(replaced)
+        if key is None:
+            return
+        if moved:
+            # The id keeps its place in `_runs`, so appending it would misorder the bucket.
+            self._threads[key] = {i: r for i, r in self._runs.items() if _thread_key(r) == key}
+        else:
+            self._threads.setdefault(key, {})[run.id] = run
+
+    def _unindex(self, run: Run) -> None:
+        key = _thread_key(run)
+        if key is None:
+            return
+        held = self._threads.get(key, {})
+        _ = held.pop(run.id, None)
+        if not held:
+            _ = self._threads.pop(key, None)
 
     def submit(
         self,
@@ -378,6 +439,8 @@ class RunRegistry:
         inactivity_timeout_s: float | None | Unset = UNSET,
         takes_messages: bool = True,
     ) -> Run:
+        if self._closing:
+            raise ShuttingDownError
         # No ``await`` between this check and registering, closing the race a caller's own
         # pre-submit guard can't: two requests that saw no active run can both reach here.
         if conversation_id is not None and (
@@ -426,7 +489,7 @@ class RunRegistry:
             # on resume, so flush first (`_flush_park_cancel`) or the prompt and completed
             # tool calls are dropped.
             run.cancel_requested = True
-            run.status = RunStatus.cancelled
+            run.move_to(RunStatus.cancelled)
             self._flush_park_cancel(run)
             self._forget_park(run.id)
             _ = run.emit(RunEnded(outcome="cancelled"))
@@ -443,7 +506,9 @@ class RunRegistry:
             return True
         run.cancel_requested = True
         self._flush_cancel(run)
-        if run.task is not None:
+        # A task cancelled before its first step never runs, so `_execute` could not end the
+        # run; left alone, it sees the request as it starts.
+        if run.task is not None and not _unstarted(run.task):
             _ = run.task.cancel()
         return True
 
@@ -495,10 +560,7 @@ class RunRegistry:
     ) -> None:
         """Wait, at most ``timeout_s``, for work this conversation's runs left running."""
         afterwork = [
-            task
-            for run in self._runs.values()
-            if run.owner_id == owner_id and run.conversation_id == conversation_id
-            for task in run.afterwork
+            task for run in self._runs_of(conversation_id, owner_id) for task in run.afterwork
         ]
         if afterwork:
             _ = await asyncio.wait(afterwork, timeout=timeout_s)
@@ -521,7 +583,7 @@ class RunRegistry:
                 await run.task
         if run.status is not RunStatus.awaiting_input:
             return None  # cancelled (or already resumed) while we waited
-        run.status = RunStatus.queued
+        run.move_to(RunStatus.queued)
         self._forget_park(run.id)
         idle = self._inactivity if inactivity_timeout_s is UNSET else inactivity_timeout_s
         run.task = asyncio.create_task(
@@ -542,6 +604,8 @@ class RunRegistry:
         # Never reset: this coroutine is the task's whole body, so the value ends with it.
         _ = current_run.set(run)
         try:
+            if run.cancel_requested:
+                raise asyncio.CancelledError
             # Waits ``queued`` in the run's own lane, so a saturated lane never holds up
             # another, then for its model endpoint (`runs/endpoint_gate.py`).
             async with (
@@ -550,7 +614,7 @@ class RunRegistry:
                     run.endpoint, run.kind, on_position=lambda position: _queued(run, position)
                 ),
             ):
-                run.status = RunStatus.running
+                run.move_to(RunStatus.running)
                 run.touch()
                 if not resuming:
                     run.started_at = now_utc()
@@ -561,7 +625,7 @@ class RunRegistry:
                     _ = self._journal_park(run)
                     return
                 if not run.is_terminal:
-                    run.status = RunStatus.done
+                    run.move_to(RunStatus.done)
                 self._emit_metrics(run)
                 self._emit(run, _ended(run))
         except RunTimeout as timeout:
@@ -584,13 +648,13 @@ class RunRegistry:
             self._emit(run, _ended(run))
         except asyncio.CancelledError:
             # Recorded as a terminal state rather than propagated, on purpose.
-            run.status = RunStatus.cancelled
+            run.move_to(RunStatus.cancelled)
             self._emit_metrics(run)
             self._emit(run, RunEnded(outcome="cancelled"))
         except Exception as exc:  # orchestrator failures are terminal, not fatal
             logger.warning("run %s failed", run.id, exc_info=True)
-            run.status = RunStatus.error
             run.error = str(exc)
+            run.move_to(RunStatus.error)
             run.stop_cause = run.stop_cause or StopCause.error
             self._emit_metrics(run)
             self._emit(run, RunError(message=str(exc), kind=type(exc).__name__))
@@ -700,6 +764,7 @@ class RunRegistry:
         """Invoke ``on_terminal`` once, synchronously, before the stream closes so it reads an
         accurate ``run.stream.watcher_count`` (see that property). Exceptions are logged
         and swallowed: they must not affect the already-decided outcome."""
+        self._status_listeners.fire(run)
         self._note_stop(run)
         if self._on_terminal is None:
             return
@@ -735,3 +800,4 @@ class RunRegistry:
         terminal.sort(key=lambda r: r.ended_at or r.created_at)
         for run in terminal[:overflow]:
             _ = self._runs.pop(run.id, None)
+            self._unindex(run)

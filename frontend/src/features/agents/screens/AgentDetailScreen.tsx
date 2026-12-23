@@ -1,32 +1,28 @@
-import { createSignal, Errored, Loading, Show } from "solid-js";
+import { createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   RevisionHistory,
   refreshRevisions,
   revisionsBase,
 } from "~/features/revisions";
-import {
-  Button,
-  EmptyState,
-  LoadingText,
-  Text,
-  confirmThen,
-  toast,
-} from "~/ui";
+import { Text, toast } from "~/ui";
 import {
   LibraryDetail,
+  LibraryDetailResource,
   type LibraryFileSource,
   type LibraryProperty,
 } from "~/features/library";
+import { failureText } from "~/features/library/model";
 import {
-  agentErrorMessage,
-  deleteAgent,
-  exportAgent,
+  deleteAgentWithConfirm,
+  exportAgentWithToast,
+  setAgentPublishedWithToast,
+} from "../actions";
+import {
   getAgentDocument,
   putAgentDocument,
   refreshAgentDetail,
   setAgentModel,
-  setAgentPublished,
   updateAgent,
   useAgentClassesSettled,
   useAgentDetail,
@@ -115,7 +111,7 @@ export function AgentDetailScreen(props: {
             />
           ) : (
             // An agent nobody launches runs only as a thread's own, on the chat model.
-            (a.model ?? (a.delegable ? "Sub-agent default" : "Chat model"))
+            (a.model ?? (a.delegable ? "Sub-agent model" : "Chat model"))
           ),
       },
       {
@@ -125,28 +121,8 @@ export function AgentDetailScreen(props: {
       { label: "Denied tools", value: list(a.denyTools) },
       { label: "Required tools", value: list(a.required) },
       { label: "Permission ceiling", value: a.permissionCeiling ?? "None" },
-      { label: "Workspace", value: a.workspace },
+      { label: "Folder", value: a.workspace },
     ];
-  }
-
-  async function togglePublished(a: Agent): Promise<void> {
-    const next = !a.published;
-    try {
-      await setAgentPublished(a.id, next);
-      refreshRevisions();
-      toast.success(
-        next
-          ? "Published — threads can run as this agent now."
-          : "Unpublished — back to draft.",
-      );
-    } catch (err) {
-      toast.error(
-        agentErrorMessage(
-          err,
-          `Could not ${next ? "publish" : "unpublish"} the agent.`,
-        ),
-      );
-    }
   }
 
   async function pinModel(a: Agent, choice: ModelChoice): Promise<void> {
@@ -155,28 +131,13 @@ export function AgentDetailScreen(props: {
         endpoint_id: choice.endpointId,
         model: choice.model,
       });
-      toast.success(
-        choice.model
-          ? `${agentDisplayName(a.name)} now runs on ${choice.model}.`
-          : `${agentDisplayName(a.name)} runs on the sub-agent default.`,
-      );
     } catch (err) {
-      toast.error(agentErrorMessage(err, "Could not set the agent's model."));
+      toast.error(failureText("Couldn't set the agent's model", err));
     }
   }
 
   async function remove(a: Agent): Promise<void> {
-    const deleted = await confirmThen({
-      title: `Delete "${a.name}"?`,
-      detail:
-        "The agent is permanently removed. Export it first if you want a copy.",
-      confirmLabel: "Delete",
-      tone: "alert",
-      run: () => deleteAgent(a.id),
-      success: `Deleted "${a.name}"`,
-      failure: (err) => agentErrorMessage(err, `Could not delete "${a.name}"`),
-    });
-    if (deleted) props.onBack();
+    if (await deleteAgentWithConfirm(a)) props.onBack();
   }
 
   async function saveDocument(a: Agent, text: string): Promise<void> {
@@ -184,110 +145,104 @@ export function AgentDetailScreen(props: {
     refreshRevisions();
   }
 
-  async function saveModel(a: Agent): Promise<void> {
-    const d = modelDraft();
-    if (d) {
+  async function saveModel(a: Agent): Promise<boolean> {
+    const sent = modelDraft();
+    if (sent) {
       await updateAgent(a.id, {
-        endpoint_id: d.endpointId,
-        model: d.model,
+        endpoint_id: sent.endpointId,
+        model: sent.model,
       });
     }
+    if (modelDraft() !== sent) return false;
     setModelDraft(null);
-  }
-
-  async function exportIt(a: Agent): Promise<void> {
-    try {
-      await exportAgent(a.id, a.name);
-    } catch (err) {
-      toast.error(agentErrorMessage(err, "Could not export the agent."));
-    }
+    return true;
   }
 
   const filesOf = (a: Agent): LibraryFileSource[] => [
     { path: `${a.name}.md`, load: () => getAgentDocument(a.id) },
   ];
 
-  const unavailable = (loadError: string | null): JSX.Element => (
-    <EmptyState
-      icon="layers"
-      message={loadError ? "Agent unavailable" : "Agent not found"}
-      hint={loadError ?? "The requested agent does not exist."}
-      action={
-        <Button variant="default" leading="chevron-left" onClick={props.onBack}>
-          Back to agents
-        </Button>
-      }
-    />
-  );
-
   return (
-    <Errored
-      fallback={(err) =>
-        unavailable(agentErrorMessage(err(), "Could not load this agent."))
-      }
+    <LibraryDetailResource
+      data={agent}
+      noun="agent"
+      nouns="agents"
+      icon="agents"
+      onBack={props.onBack}
+      onRetry={refreshAgentDetail}
     >
-      <Loading fallback={<LoadingText label="Loading agent" />}>
-        <Show when={agent()} fallback={unavailable(null)}>
-          {(a) => (
-            <LibraryDetail
-              backLabel="Agents"
-              onBack={props.onBack}
-              icon="layers"
-              name={agentDisplayName(a().name)}
-              meta={metaOf(a())}
-              flags={
-                <>
-                  <AgentStateFlags agent={a()} awaiting />
-                  <Show when={!a().editable}>
-                    <Text variant="micro" tone="dim">
-                      READ-ONLY
-                    </Text>
-                  </Show>
-                </>
-              }
-              published={a().published}
-              onTogglePublished={
-                a().editable ? () => void togglePublished(a()) : undefined
-              }
-              onExport={() => void exportIt(a())}
-              canEdit={a().editable}
-              startEditing={props.editing}
-              menuItems={
-                a().editable
-                  ? [
-                      {
-                        label: a().published ? "Unpublish" : "Publish",
-                        icon: "check",
-                        onSelect: () => void togglePublished(a()),
-                      },
-                      {
-                        label: "Delete",
-                        icon: "trash",
-                        danger: true,
-                        onSelect: () => void remove(a()),
-                      },
-                    ]
-                  : []
-              }
-              description={a().description}
-              properties={(editing) => propertiesOf(a(), editing)}
-              files={filesOf(a())}
-              saveFile={(_path, text) => saveDocument(a(), text)}
-              history={
-                a().editable ? (
+      {(a) => (
+        <LibraryDetail
+          backLabel="Agents"
+          onBack={props.onBack}
+          icon="agents"
+          name={agentDisplayName(a().name)}
+          meta={metaOf(a())}
+          flags={
+            <>
+              <AgentStateFlags agent={a()} awaiting />
+              <Show when={!a().editable}>
+                <Text variant="micro" tone="dim">
+                  READ-ONLY
+                </Text>
+              </Show>
+            </>
+          }
+          published={a().published}
+          onTogglePublished={
+            a().editable
+              ? () =>
+                  void setAgentPublishedWithToast(a(), !a().published, false)
+              : undefined
+          }
+          onExport={() => void exportAgentWithToast(a())}
+          canEdit={a().editable}
+          startEditing={props.editing}
+          menuItems={
+            a().editable
+              ? [
+                  {
+                    label: a().published ? "Unpublish" : "Publish",
+                    icon: "check",
+                    onSelect: () =>
+                      void setAgentPublishedWithToast(
+                        a(),
+                        !a().published,
+                        true,
+                      ),
+                  },
+                  {
+                    label: "Delete",
+                    icon: "trash",
+                    danger: true,
+                    onSelect: () => void remove(a()),
+                  },
+                ]
+              : []
+          }
+          description={a().description}
+          properties={(editing) => propertiesOf(a(), editing)}
+          files={filesOf(a())}
+          saveFile={(_path, text) => saveDocument(a(), text)}
+          history={
+            a().editable
+              ? (edits) => (
                   <RevisionHistory
                     base={revisionsBase("agents", a().id)}
-                    onRestored={refreshAgentDetail}
+                    unsaved={edits.dirty()}
+                    onRestored={() => {
+                      edits.discard();
+                      refreshAgentDetail();
+                    }}
                   />
-                ) : undefined
-              }
-              extraDirty={modelDirty(a())}
-              saveExtra={() => saveModel(a())}
-              resetExtra={() => setModelDraft(null)}
-            />
-          )}
-        </Show>
-      </Loading>
-    </Errored>
+                )
+              : undefined
+          }
+          extraDirty={modelDirty(a())}
+          saveExtra={() => saveModel(a())}
+          resetExtra={() => setModelDraft(null)}
+        />
+      )}
+    </LibraryDetailResource>
   );
 }

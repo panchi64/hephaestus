@@ -1,4 +1,5 @@
 import { createEffect, type Accessor, type Setter } from "solid-js";
+import { focusUncovered } from "../../overlayStack";
 import { loadDraft, saveDraft } from "./composerDraft";
 import type { ComposerProps } from "./types";
 
@@ -44,7 +45,7 @@ export function createComposerDraft(
     () => ({ key: props.storageKey, autofocus: props.autofocus }),
     ({ key, autofocus }, prev) => {
       if (prev && prev.key === key) return;
-      if (autofocus) field()?.focus();
+      if (autofocus) focusUncovered(field);
     },
   );
 
@@ -55,7 +56,8 @@ export function createComposerDraft(
   createEffect(
     () => ({ disabled: props.disabled ?? false, autofocus: props.autofocus }),
     ({ disabled, autofocus }, was) => {
-      if (was?.disabled === true && !disabled && autofocus) field()?.focus();
+      if (was?.disabled === true && !disabled && autofocus)
+        focusUncovered(field);
     },
   );
 
@@ -67,7 +69,7 @@ export function createComposerDraft(
       if (!incoming) return;
       setText((current) => (current ? `${current}\n${incoming}` : incoming));
       props.onPrefillConsumed?.();
-      field()?.focus();
+      focusUncovered(field);
     },
   );
 }

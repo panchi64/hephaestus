@@ -1,48 +1,43 @@
-import { createSignal } from "solid-js";
+import { createMemo, createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Button, DirectoryScreen, StatusFlag, Text, toast } from "~/ui";
+import {
+  Button,
+  countStatus,
+  DirectoryScreen,
+  errorText,
+  StatusFlag,
+  Text,
+  toast,
+} from "~/ui";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
 import { createInFlight } from "~/lib/inFlight";
 import { createSettled } from "~/lib/settled";
 import {
   connectMcpServer,
   deleteMcpServer,
-  mcpErrorMessage,
   refreshMcpServers,
-  setMcpCredentials,
   setMcpToolPolicy,
   useMcpServers,
 } from "../data";
 import { McpAuthDrawer } from "../components/McpAuthDrawer";
 import { McpServerCard } from "../components/McpServerCard";
 import { RegisterServerDialog } from "../components/RegisterServerDialog";
-import type { McpAuthCredentials, McpServer } from "../model";
+import type { McpServer } from "../model";
 
-/** Above this many servers the list stops being scannable and earns a search
- *  field; below it, a toolbar over three cards is chrome asking to be read. */
+/** Above this many servers the list earns a search field. */
 const TOOLBAR_THRESHOLD = 5;
 
-/**
- * MCP connections — the external tool servers the agent can reach, and the two
- * decisions the operator makes about each of their tools (offered at all, and
- * allowed to run without asking).
- *
- * **A settings section, not a page.** It used to be a rail pin, which put a
- * permanent row beside the work for a surface you visit when you add a server
- * and then don't visit again. Registering a server is configuration, so it sits
- * with the other connections in the dialog.
- *
- * Orchestration only: the card, the register dialog, and the auth drawer each own
- * their own presentation, and every verdict rendered — connected or not, what a
- * failure was — is the backend's, relayed verbatim.
- */
+/** The external tool servers Talos can reach, and per tool whether it is offered and
+ *  whether it may run without asking. */
 export function McpScreen(): JSX.Element {
   const servers = useMcpServers();
   const settledServers = createSettled(servers);
+  // The directory lists ids, so a refetch keeps each card and what is open in it.
+  const serverIds = createMemo(() => servers().map((s) => s.id));
+  const byId = (id: string): McpServer | undefined =>
+    servers().find((s) => s.id === id);
+  const nameOf = (id: string): string => byId(id)?.name ?? "";
   const [registerOpen, setRegisterOpen] = createSignal(false);
-  // Keyed by server, because dialling is per-server and the screen outlives any one
-  // attempt: a single id slot let the first server's cleanup clear the second's
-  // "Connecting…" and re-offer its Retry while it was still mid-handshake.
   const connecting = createInFlight();
   const [authTarget, setAuthTarget] = createSignal<McpServer | null>(null);
 
@@ -53,23 +48,15 @@ export function McpScreen(): JSX.Element {
   ) {
     try {
       await setMcpToolPolicy(serverId, toolName, patch);
-      if (patch.trusted !== undefined) {
-        toast.success(
-          patch.trusted
-            ? `"${toolName}" will run without asking.`
-            : `"${toolName}" will ask for approval again.`,
-        );
-      }
     } catch (err) {
-      toast.error(mcpErrorMessage(err, `Could not update "${toolName}".`));
+      toast.error(`Couldn't update "${toolName}": ${errorText(err)}`);
     }
   }
 
   async function retryConnection(server: McpServer) {
     await connecting.run(server.id, async () => {
       try {
-        // A refused connection is a 200 carrying the reason, not a thrown error —
-        // so the outcome is read off the server that comes back.
+        // A refused connection is a 200 carrying the reason, not a thrown error.
         const updated = await connectMcpServer(server.id);
         if (updated.status === "connected") {
           toast.success(
@@ -77,27 +64,27 @@ export function McpScreen(): JSX.Element {
           );
         } else {
           toast.error(
-            updated.errorMessage ?? `Could not connect to "${updated.name}".`,
+            `Couldn't connect to "${updated.name}": ${updated.errorMessage ?? "it didn't answer"}`,
           );
         }
       } catch (err) {
-        toast.error(mcpErrorMessage(err, `Could not reach "${server.name}".`));
+        toast.error(`Couldn't connect to "${server.name}": ${errorText(err)}`);
       }
     });
   }
 
-  async function saveCredentials(serverId: string, creds: McpAuthCredentials) {
-    try {
-      const updated = await setMcpCredentials(serverId, creds);
-      toast.success(`Auth configured for "${updated.name}".`);
-    } catch (err) {
-      toast.error(mcpErrorMessage(err, "Could not save the credentials."));
-    }
-  }
+  const connectedCount = (list: McpServer[]) =>
+    list.filter((s) => s.status === "connected").length;
 
-  const connectedCount = () =>
-    (settledServers.value() ?? []).filter((s) => s.status === "connected")
-      .length;
+  const registerButton = (variant: "default" | "primary") => (
+    <Button
+      variant={variant}
+      leading="plus"
+      onClick={() => setRegisterOpen(true)}
+    >
+      Register server
+    </Button>
+  );
 
   return (
     <DirectoryScreen
@@ -105,56 +92,49 @@ export function McpScreen(): JSX.Element {
         <SettingsPageHeader
           section="mcp"
           status={
-            <StatusFlag
-              status="nominal"
-              dot
-            >{`${connectedCount()} CONNECTED`}</StatusFlag>
+            <Show when={!settledServers.failed() && settledServers.value()}>
+              {(list) => (
+                <StatusFlag
+                  status={countStatus(connectedCount(list()))}
+                  dot
+                >{`${connectedCount(list())} connected`}</StatusFlag>
+              )}
+            </Show>
           }
-          actions={
-            <Button
-              variant="default"
-              leading="plus"
-              onClick={() => setRegisterOpen(true)}
-            >
-              Register
-            </Button>
-          }
+          actions={registerButton("default")}
         />
       }
-      items={servers}
+      items={serverIds}
       onRetry={refreshMcpServers}
       loadingLabel="Loading servers"
       framed={false}
       toolbarThreshold={TOOLBAR_THRESHOLD}
       intro={
         <Text variant="caption" tone="dim">
-          MCP servers expose tools the agent can call. Every one of them asks
-          for your approval before it runs until you trust it — one tool at a
-          time, never a whole server.
+          MCP servers expose tools Talos can call. Every one of them asks for
+          your approval before it runs until you trust it — one tool at a time,
+          never a whole server.
         </Text>
       }
       searchPlaceholder="Search servers…"
-      search={(s) => s.name}
+      search={nameOf}
       sorts={{
         name: {
           label: "Name",
-          compare: (a, b) => a.name.localeCompare(b.name),
+          compare: (a, b) => nameOf(a).localeCompare(nameOf(b)),
         },
         status: {
           label: "Status",
-          compare: (a, b) => a.status.localeCompare(b.status),
+          compare: (a, b) =>
+            (byId(a)?.status ?? "").localeCompare(byId(b)?.status ?? ""),
         },
       }}
       initialSort="name"
       empty={{
         icon: "plug",
         message: "No servers",
-        hint: "Model Context Protocol (MCP) lets the agent call external tools — file access, search, custom APIs — exposed by a server. Register one to get started.",
-        action: (
-          <Button onClick={() => setRegisterOpen(true)} leading="plus">
-            Register server
-          </Button>
-        ),
+        hint: "Model Context Protocol (MCP) lets Talos call external tools — file access, search, custom APIs — exposed by a server. Register one to get started.",
+        action: registerButton("default"),
       }}
       noMatch={{
         icon: "search",
@@ -162,44 +142,48 @@ export function McpScreen(): JSX.Element {
         hint: "No servers match your search.",
       }}
       remove={{
-        confirm: (server) => ({
-          title: `Delete server "${server.name}"?`,
+        confirm: (id) => ({
+          title: `Delete server "${nameOf(id)}"?`,
           detail:
-            "The agent will lose access to its tools. This cannot be undone.",
+            "Talos loses access to its tools, and its stored credentials are deleted. This can't be undone.",
           confirmLabel: "Delete",
-          cancelLabel: "Cancel",
           tone: "alert",
         }),
-        run: (server) => deleteMcpServer(server.id),
-        success: (server) => `"${server.name}" removed.`,
-        failure: (err, server) =>
-          mcpErrorMessage(err, `Could not remove "${server.name}".`),
+        run: (id) => deleteMcpServer(id),
+        success: (id) => `Deleted "${nameOf(id)}"`,
+        failure: (err, id) =>
+          `Couldn't delete "${nameOf(id)}": ${errorText(err)}`,
       }}
       dialogs={
         <>
-          <RegisterServerDialog
-            open={registerOpen()}
-            onClose={() => setRegisterOpen(false)}
-          />
-
-          <McpAuthDrawer
-            server={authTarget()}
-            onClose={() => setAuthTarget(null)}
-            onSave={(id, creds) => void saveCredentials(id, creds)}
-          />
+          <Show when={registerOpen()}>
+            <RegisterServerDialog onClose={() => setRegisterOpen(false)} />
+          </Show>
+          <Show when={authTarget()}>
+            {(server) => (
+              <McpAuthDrawer
+                server={server()}
+                onClose={() => setAuthTarget(null)}
+              />
+            )}
+          </Show>
         </>
       }
     >
-      {(srv, actions) => (
-        <McpServerCard
-          server={srv}
-          busy={connecting.has(srv.id)}
-          onSetToolPolicy={setToolPolicy}
-          onRetry={(s) => void retryConnection(s)}
-          onConfigureAuth={(s) => setAuthTarget(s)}
-          onDelete={(s) => actions.remove(s)}
-        />
-      )}
+      {(id, actions) => {
+        // A deleted server's card holds its last reading until the row goes.
+        const server = createMemo<McpServer>((last) => byId(id) ?? last!);
+        return (
+          <McpServerCard
+            server={server()}
+            busy={connecting.has(id)}
+            onSetToolPolicy={setToolPolicy}
+            onRetry={(s) => void retryConnection(s)}
+            onConfigureAuth={(s) => setAuthTarget(s)}
+            onDelete={(s) => actions.remove(s.id)}
+          />
+        );
+      }}
     </DirectoryScreen>
   );
 }

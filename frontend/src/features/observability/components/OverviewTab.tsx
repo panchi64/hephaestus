@@ -28,6 +28,7 @@ export function OverviewTab(props: {
   turns: TurnSummary[];
   grantsRevalidate: () => unknown;
   onOpenTurn: (runId: string) => void;
+  turnsFailed: boolean;
 }): JSX.Element {
   const backgroundUsd = createMemo(() => {
     const extra = props.turns.reduce(
@@ -62,7 +63,7 @@ export function OverviewTab(props: {
                     ? `saved ${usd(s().savedUsd!)} by caching`
                     : undefined
                 }
-                hint="This thread's chat requests at list price. Only shown for endpoints with a published price; a local server has none."
+                hint="This thread's replies at list price. Only shown for endpoints with a published price; a local server has none."
               />
               <Figure
                 label="TOKENS"
@@ -147,6 +148,12 @@ export function OverviewTab(props: {
               />
             </Show>
 
+            <Show when={props.turnsFailed}>
+              <Text variant="micro" tone="alert">
+                Couldn't load the cost per turn. The Turns tab says why.
+              </Text>
+            </Show>
+
             <Show when={props.turns.some((t) => t.costUsd !== null)}>
               <section class="flex flex-col gap-2">
                 <div class="flex items-center justify-between">
@@ -184,7 +191,7 @@ export function OverviewTab(props: {
       <Show when={props.conversationId() !== null}>
         <section class="flex flex-col gap-1">
           <Text variant="meta" tone="dim">
-            THIS CONVERSATION
+            THIS THREAD
           </Text>
           <ConversationGrants
             conversationId={props.conversationId}

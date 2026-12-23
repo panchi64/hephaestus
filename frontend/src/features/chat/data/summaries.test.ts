@@ -1,6 +1,25 @@
 import { describe, expect, it } from "bun:test";
-import { toStats } from "./summaries";
-import type { RunMetricsDTO } from "./wire";
+import { deriveTitle, toStats } from "./summaries";
+import type { ConversationSummaryDTO, RunMetricsDTO } from "./wire";
+
+describe("deriveTitle", () => {
+  const thread = (title: string | null, preview: string | null) =>
+    deriveTitle({
+      id: "c1",
+      title,
+      preview,
+      created_at: "",
+      updated_at: "",
+      message_count: 0,
+      model: null,
+    } satisfies ConversationSummaryDTO);
+
+  it("prefers the title, then the opening words, then says it is new", () => {
+    expect(thread("Roof", "Mend it")).toBe("Roof");
+    expect(thread(null, "Mend it")).toBe("Mend it");
+    expect(thread(null, null)).toBe("New thread");
+  });
+});
 
 function metrics(over: Partial<RunMetricsDTO> = {}): RunMetricsDTO {
   return {

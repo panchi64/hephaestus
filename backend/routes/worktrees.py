@@ -20,7 +20,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from core.exceptions import NotFoundError
+from core.exceptions import NotFoundError, gone
 from routes import deps
 from routes.camel import CamelModel
 from routes.deps import OPERATOR_ID
@@ -78,6 +78,7 @@ class BranchOut(CamelModel):
     conversation_id: str
     project_id: str
     branch: str
+    #: The branch a merge lands on, by name where the project follows whatever is checked out.
     base_ref: str
     files_changed: int
     insertions: int
@@ -110,11 +111,11 @@ async def _resolve(request: Request, conversation_id: str) -> tuple[ProjectView,
     """The thread's project and its root path, or a 4xx explaining which half is missing."""
     binding = await deps.store(request).binding(conversation_id)
     if not binding.worktree or not binding.project_id:
-        raise HTTPException(status_code=404, detail="not a worktree conversation")
+        raise HTTPException(status_code=404, detail="This isn't a worktree thread.")
     try:
         project = await deps.projects(request).get(OPERATOR_ID, binding.project_id)
     except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise gone("project") from exc
     return project, Path(project.root_path)
 
 
@@ -134,11 +135,12 @@ async def read_branch(request: Request, conversation_id: str) -> BranchOut:
         # directory that has moved out from under us. An empty diff is the honest answer
         # for both, and far better than a 500 on every render of the chat header.
         diff = None
+    checked_out = project.probe.current_branch if project.base_ref == "HEAD" else None
     return BranchOut(
         conversation_id=conversation_id,
         project_id=project.id,
         branch=branch_for(conversation_id),
-        base_ref=project.base_ref,
+        base_ref=checked_out or project.base_ref,
         files_changed=diff.files_changed if diff else 0,
         insertions=diff.insertions if diff else 0,
         deletions=diff.deletions if diff else 0,

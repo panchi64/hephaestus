@@ -4,7 +4,6 @@ owner memo, the write-behind queue, and the thread lifecycle (create, delete).
 
 from __future__ import annotations
 
-import asyncio
 from collections import Counter, OrderedDict
 from collections.abc import Callable
 from typing import TYPE_CHECKING
@@ -13,7 +12,10 @@ from sqlalchemy import Engine, delete
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, col, select
 
+from core.bounded import BoundedDict
+from core.callbacks import Callbacks
 from core.db import in_session, read_blocking
+from core.keyed_locks import KeyedLocks
 from core.vault import Vault, VaultLocked
 from core.worker import WriteBehindWorker
 from models.approval_grant import ApprovalGrant
@@ -23,10 +25,12 @@ from services.embeddings import Embedder
 from services.permissions import DEFAULT_PERMISSION, permission_level
 from services.sealing import open_sealed
 
-from .projection import MESSAGE
-from .records import ConversationBinding, ConversationSummaryView, ModelChoice
-from .rows import HydratedRow, PersistJob, defer_fk
+from .reading import path_tip
+from .records import ConversationBinding, ConversationSummaryView, ListedChange, ModelChoice
+from .rows import EmbedJob, HydratedRow, PersistJob, defer_fk
+from .sealed import SealedMessage
 from .tree import Node, Tree
+from .usage import forget_priced
 
 # How many conversation trees stay decrypted in memory; a miss costs one rehydrate.
 _DEFAULT_MAX_CACHED_CONVERSATIONS = 64
@@ -44,12 +48,16 @@ class ConversationUnavailableError(RuntimeError):
         self.conversation_id: str = conversation_id
 
 
-def _load_rows(session: Session, conversation_id: str) -> tuple[list[HydratedRow], str | None]:
+def _load_rows(
+    session: Session, conversation_id: str
+) -> tuple[list[HydratedRow], str | None] | None:
+    """A thread's rows and its active leaf, or None when there is no such thread."""
+    conversation = session.get(Conversation, conversation_id)
+    if conversation is None:
+        return None
     rows = session.exec(
         select(Message).where(Message.conversation_id == conversation_id).order_by(col(Message.seq))
     ).all()
-    conversation = session.get(Conversation, conversation_id)
-    active = conversation.active_leaf_id if conversation is not None else None
     return [
         HydratedRow(
             id=r.id,
@@ -66,7 +74,7 @@ def _load_rows(session: Session, conversation_id: str) -> tuple[list[HydratedRow
             tool_ms=r.tool_ms,
         )
         for r in rows
-    ], active
+    ], conversation.active_leaf_id
 
 
 class StoreCore:
@@ -74,6 +82,7 @@ class StoreCore:
         # Implemented by sibling mixins; declared here so mixins can call across.
         async def _persist(self, _job: PersistJob, /) -> None: ...
         def _on_drop(self, _job: PersistJob, _exc: Exception, /) -> None: ...
+        async def _embed_stored(self, _job: EmbedJob, /) -> None: ...
         def _open_work_summary(self, _conversation: Conversation, /) -> str | None: ...
         async def get_summary(
             self, _conversation_id: str, _owner_id: str, /
@@ -90,13 +99,16 @@ class StoreCore:
     ) -> None:
         self._engine: Engine = engine
         self._vault: Vault = vault
-        #: Called with a conversation and its new level whenever the level is set.
-        self._level_listeners: list[Callable[[str, str], None]] = []
+        #: Called with a conversation and its new level whenever the level is set. These and the
+        #: two below reraise: a listener that failed left something open or unfiled.
+        self._level_listeners: Callbacks[str, str] = Callbacks(
+            "conversations: a new permission level", reraise=True
+        )
         # Embeds each persisted turn for cross-chat semantic search. Best-effort: without
         # one, messages persist without a vector and recall falls back to keyword.
         self._embedder: Embedder | None = embedder
-        # Least-recently-used first. Each entry is a fully decrypted tree, inline image
-        # bytes included, so the cache is bounded; eviction costs one rehydrate.
+        # Least-recently-used first. Each entry holds the messages read so far decrypted,
+        # inline image bytes included, so the cache is bounded; eviction costs one rehydrate.
         self._cache: OrderedDict[str, Tree] = OrderedDict()
         self._max_cached: int = max_cached_conversations
         # Conversations with durable work still queued. `record()` extends the cached
@@ -108,31 +120,80 @@ class StoreCore:
         self._pinned: set[str] = set()
         # conversation id -> owner. Immutable, so memoized off the write-behind path, and
         # bounded because the drainer touches every conversation ever persisted.
-        self._owners: OrderedDict[str, str] = OrderedDict()
-        self._max_memoized_owners: int = max_cached_conversations * _OWNER_MEMO_MULTIPLE
-        self._locks: dict[str, asyncio.Lock] = {}
-        self._privacy_listeners: list[Callable[[set[str], bool], None]] = []
+        self._owners: BoundedDict[str, str] = BoundedDict(
+            max_cached_conversations * _OWNER_MEMO_MULTIPLE, refresh_on_read=True
+        )
+        self._locks: KeyedLocks[str] = KeyedLocks()
+        self._privacy_listeners: Callbacks[set[str], bool] = Callbacks(
+            "conversations: threads filed in or out of the Private area", reraise=True
+        )
+        self._attached_listeners: Callbacks[str, set[str]] = Callbacks(
+            "conversations: uploads attached", reraise=True
+        )
+        self._listed_listeners: Callbacks[ListedChange] = Callbacks(
+            "conversations: the thread list changed"
+        )
+        # Private threads deleted by this process, and their owners. What still names one in
+        # memory (a run's events, a queued notice) must not read as an ordinary thread's.
+        self._deleted_private: dict[str, str] = {}
         self._worker: WriteBehindWorker[PersistJob] = WriteBehindWorker(
             self._persist,
             name="persistence-drainer",
             unlocked=vault.unlocked_event,
             on_drop=self._on_drop,
         )
+        # Apart from the writes, so a model server that hangs holds up no turn.
+        self._vectors: WriteBehindWorker[EmbedJob] = WriteBehindWorker(
+            self._embed_stored, name="message-embedder", unlocked=vault.unlocked_event
+        )
 
     async def start(self) -> None:
         await self._worker.start()
+        await self._vectors.start()
 
     def on_privacy(self, listener: Callable[[set[str], bool], None]) -> None:
         """Call ``listener`` with the threads filed in (True) or out of the Private area,
         and with each thread that starts out private."""
-        self._privacy_listeners.append(listener)
+        self._privacy_listeners.add(listener)
+
+    def refile(self, conversation_ids: set[str], private: bool) -> None:
+        """Tell the privacy listeners which side these threads are on, as their rows already
+        say. For rows written around the store, as a restored backup's are."""
+        if conversation_ids:
+            self._moved(conversation_ids, private)
 
     def _privacy_changed(self, conversation_ids: set[str], private: bool) -> None:
-        for listener in self._privacy_listeners:
-            listener(conversation_ids, private)
+        self._privacy_listeners.fire(conversation_ids, private)
+
+    def _moved(self, conversation_ids: set[str], private: bool) -> None:
+        # Announced on each side of the move: whoever sees only one side lost or gained rows.
+        change = ListedChange(frozenset(conversation_ids))
+        self._listed_listeners.fire(change)
+        try:
+            self._privacy_changed(conversation_ids, private)
+        finally:
+            self._listed_listeners.fire(change)
+
+    def on_listed(self, listener: Callable[[ListedChange], None]) -> None:
+        """Call ``listener`` whenever something the listing shows of a thread changed, once a
+        listing would show it."""
+        self._listed_listeners.add(listener)
+
+    def _listed(self, conversation_id: str) -> None:
+        self._listed_listeners.fire(ListedChange(frozenset((conversation_id,))))
+
+    def on_attached(self, listener: Callable[[str, set[str]], None]) -> None:
+        """Call ``listener`` with a thread and the uploads its messages were just recorded
+        with, whichever write recorded them. It runs inside that write, so it can't await."""
+        self._attached_listeners.add(listener)
 
     async def stop(self) -> None:
+        """Drain the queued writes and forget everything decrypted."""
         await self._worker.stop()
+        await self._vectors.stop()
+        self._cache.clear()
+        self._deleted_private.clear()
+        forget_priced()
 
     @property
     def engine(self) -> Engine:
@@ -153,12 +214,20 @@ class StoreCore:
         return self._vault
 
     async def flush(self) -> None:
-        """Wait until the write-behind queue has drained."""
+        """Wait until every queued write is stored and embedded."""
+        await self.written()
+        await self._vectors.join()
+
+    async def written(self) -> None:
+        """Wait until every queued write is stored, whether or not it is embedded yet."""
         await self._worker.join()
 
     def evict_cache(self) -> None:
-        """Drop every cached tree so the next read rehydrates from the database."""
-        self._cache.clear()
+        """Drop the cached trees so the next read rehydrates from the database, except those
+        with a write still queued or a redo under way."""
+        for conversation_id, tree in list(self._cache.items()):
+            if not (self._pending[conversation_id] or tree.redo):
+                del self._cache[conversation_id]
 
     @property
     def cached_ids(self) -> list[str]:
@@ -175,16 +244,22 @@ class StoreCore:
         return list(self._owners)
 
     @property
+    def deleted_private_ids(self) -> set[str]:
+        """Private threads deleted since the store started."""
+        return set(self._deleted_private)
+
+    @property
     def max_memoized_owners(self) -> int:
         """The owner memo's ceiling."""
-        return self._max_memoized_owners
+        return self._owners.maxsize
 
     # --- cache residency -----------------------------------------------------------
     def _cache_put(self, conversation_id: str, tree: Tree) -> Tree:
-        """Install a tree as the most-recently-used entry and trim back to the cap."""
+        """Install a tree as the most-recently-used entry and trim the others back to the cap:
+        its caller is about to extend it, so it stays even when every other entry is held."""
         self._cache[conversation_id] = tree
         self._cache.move_to_end(conversation_id)
-        self._trim_cache()
+        self._trim_cache(keep=conversation_id)
         return tree
 
     def pin(self, conversation_id: str) -> None:
@@ -207,28 +282,28 @@ class StoreCore:
             self._cache.move_to_end(conversation_id)
         return tree
 
-    def _trim_cache(self) -> None:
+    def _trim_cache(self, keep: str | None = None) -> None:
         """Drop least-recently-used trees until the cache is back within its cap.
 
-        Entries with queued durable work or a parked run are skipped: evicting one mid-turn
-        would make the next `record` rehydrate rows lacking the new slice, and a parked
-        run's finish should not need a blocking reload. If every entry is held the cache
-        runs over the cap until the writes land and the parks end.
+        Entries with queued durable work, a parked run or a redo under way are skipped:
+        evicting one mid-turn would make the next `record` rehydrate rows lacking the new
+        slice or the moved leaf, and a parked run's finish should not need a blocking reload.
+        If every entry is held the cache runs over the cap until they settle.
         """
         if len(self._cache) <= self._max_cached:
             return
-        for conversation_id in list(self._cache):
+        for conversation_id, tree in list(self._cache.items()):
             if len(self._cache) <= self._max_cached:
                 break
-            if self._pending[conversation_id] or conversation_id in self._pinned:
+            if conversation_id == keep or conversation_id in self._pinned:
+                continue
+            if self._pending[conversation_id] or tree.redo:
                 continue
             # A held lock means a rehydrate is in flight; dropping it would let a second
             # one clobber the tree the first is about to install.
-            lock = self._locks.get(conversation_id)
-            if lock is not None and lock.locked():
+            if self._locks.locked(conversation_id):
                 continue
             del self._cache[conversation_id]
-            _ = self._locks.pop(conversation_id, None)
 
     async def create_conversation(
         self,
@@ -261,6 +336,7 @@ class StoreCore:
                 owner_id=owner_id,
                 title_enc=self._seal_title(title),
                 ephemeral=ephemeral,
+                message_count=0,
                 project_id=project_id,
                 agent_name=agent_name,
                 parent_id=parent_id,
@@ -278,9 +354,12 @@ class StoreCore:
 
         conversation_id, is_private = await in_session(self._engine, work)
         _ = self._cache_put(conversation_id, Tree())
-        self._remember_owner(conversation_id, owner_id)
+        self._owners[conversation_id] = owner_id
         if is_private:
             self._privacy_changed({conversation_id}, True)
+        self._listed_listeners.fire(
+            ListedChange(frozenset((conversation_id,)), "created", private=is_private)
+        )
         return conversation_id
 
     async def exists(self, conversation_id: str, owner_id: str) -> bool:
@@ -293,14 +372,15 @@ class StoreCore:
         return await in_session(self._engine, work)
 
     async def tree(self, conversation_id: str) -> Tree:
-        """The conversation's tree — from the cache, or rehydrated once from the DB."""
+        """The conversation's tree, from the cache or rehydrated once from the DB. A thread that
+        isn't there reads as empty and is not cached: a backup import may bring it back."""
         cached = self.cache_get(conversation_id)
         if cached is not None:
             return cached
 
         # Per-conversation lock with a re-check, so a stale DB snapshot cannot clobber a
         # concurrent record()/history().
-        async with self._locks.setdefault(conversation_id, asyncio.Lock()):
+        async with self._locks.holding(conversation_id):
             cached = self.cache_get(conversation_id)
             if cached is not None:
                 return cached
@@ -312,12 +392,15 @@ class StoreCore:
             cached = self._cache.get(conversation_id)
             if cached is not None:
                 return cached
+            if loaded is None:
+                return Tree()
             return self._cache_put(conversation_id, self._build_tree(*loaded))
 
     def hydrate_blocking(self, conversation_id: str) -> Tree:
         """The conversation's tree read from the database on the calling thread and cached,
         for ``record()``, which cannot await. A thread with rows is never recorded into an
         empty tree, since its new nodes would reuse the sequence numbers of the stored ones.
+        One that is gone gives an empty tree that is not cached, like :meth:`tree`.
 
         Raises :class:`ConversationUnavailableError` when the rows cannot be read or opened
         (a locked vault, a database that stays busy)."""
@@ -325,20 +408,23 @@ class StoreCore:
             loaded = read_blocking(
                 self._engine, lambda session: _load_rows(session, conversation_id)
             )
+            if loaded is None:
+                return Tree()
             return self._cache_put(conversation_id, self._build_tree(*loaded))
         except (VaultLocked, OperationalError) as exc:
             raise ConversationUnavailableError(conversation_id) from exc
 
     def _build_tree(self, rows: list[HydratedRow], active: str | None) -> Tree:
+        """The tree of these rows, its messages still sealed except at the active path's tip:
+        a locked vault or an unreadable newest answer fails the load."""
         tree = Tree()
         for row in rows:  # pre-sorted by seq
-            message = MESSAGE.validate_json(self._vault.decrypt_str(row.blob))
             tree.add(
                 Node(
                     id=row.id,
                     parent_id=row.parent_id,
                     seq=row.seq,
-                    message=message,
+                    body=SealedMessage(row.blob, self._vault),
                     pinned=row.pinned,
                     attachment_ids=row.attachment_ids,
                     blocked_reason=row.blocked_reason,
@@ -350,6 +436,7 @@ class StoreCore:
                 )
             )
         tree.active_leaf_id = active if active in tree.nodes else tree.fallback_leaf()
+        _ = path_tip(tree.active_path())
         return tree
 
     def _seal_title(self, title: str | None) -> str | None:
@@ -364,6 +451,16 @@ class StoreCore:
     async def delete_conversation(self, conversation_id: str) -> None:
         """Drop a conversation and its messages from the durable record, and evict
         the in-memory tree."""
+
+        def owner_if_private(session: Session) -> str | None:
+            conversation = session.get(Conversation, conversation_id)
+            if conversation is None or not conversation.private:
+                return None
+            return conversation.owner_id
+
+        # Noted before the row goes, so the thread never reads as ordinary in between.
+        if (owner_id := await in_session(self._engine, owner_if_private)) is not None:
+            self._deleted_private[conversation_id] = owner_id
 
         def work(session: Session) -> None:
             conversation = session.get(Conversation, conversation_id)
@@ -380,17 +477,19 @@ class StoreCore:
             if conversation is not None:
                 session.delete(conversation)
 
-        await in_session(self._engine, work)
-        _ = self._cache.pop(conversation_id, None)
-        _ = self._locks.pop(conversation_id, None)
+        # Under the rehydrate's lock, or one that read the rows before they went would cache
+        # them afterwards.
+        async with self._locks.holding(conversation_id):
+            await in_session(self._engine, work)
+            _ = self._cache.pop(conversation_id, None)
         _ = self._owners.pop(conversation_id, None)
+        self._listed_listeners.fire(ListedChange(frozenset((conversation_id,)), "deleted"))
 
     async def owner_of(self, conversation_id: str) -> str | None:
         """The conversation's owner, memoized: it never changes and this is on the
         write-behind path."""
         cached = self._owners.get(conversation_id)
         if cached is not None:
-            self._owners.move_to_end(conversation_id)
             return cached
 
         def work(session: Session) -> str | None:
@@ -399,21 +498,37 @@ class StoreCore:
 
         owner_id = await in_session(self._engine, work)
         if owner_id is not None:
-            self._remember_owner(conversation_id, owner_id)
+            self._owners[conversation_id] = owner_id
         return owner_id
-
-    def _remember_owner(self, conversation_id: str, owner_id: str) -> None:
-        """Memoize an owner as the most-recently-used row, dropping the oldest past the cap."""
-        self._owners[conversation_id] = owner_id
-        self._owners.move_to_end(conversation_id)
-        while len(self._owners) > self._max_memoized_owners:
-            _ = self._owners.popitem(last=False)
 
     def _submit(self, job: PersistJob) -> None:
         """Queue durable work and pin its conversation in the cache until it lands; until
-        then the cached tree is the only place the turn's structure exists."""
+        then the cached tree is the only place the turn's structure exists. A thread with no
+        cached tree is gone (:meth:`hydrate_blocking`), so there is nothing to write."""
+        job.tree = self._cache.get(job.conversation_id)
+        if job.tree is None:
+            return
         self._pending[job.conversation_id] += 1
         self._worker.submit(job)
+        if job.moves_listing:
+            self._listed(job.conversation_id)
+        if attached := {uid for row in job.rows for uid in row.attachment_ids}:
+            self._attached_listeners.fire(job.conversation_id, attached)
+
+    def _move_leaf(self, conversation_id: str, leaf_id: str | None) -> None:
+        """Queue an active-leaf move; the denormalized model rides along because the new
+        path may have run on a different one. Called before the leaf moves in memory, so a
+        branch that can't be opened (:func:`path_tip`) leaves the thread where it stood."""
+        tree = self._cache.get(conversation_id)
+        model = path_tip(tree.path_to(leaf_id)).model if tree is not None else None
+        self._submit(
+            PersistJob(
+                kind="active_leaf",
+                conversation_id=conversation_id,
+                active_leaf_id=leaf_id,
+                model=model,
+            )
+        )
 
     def _release(self, job: PersistJob) -> None:
         """Drop this job's pin once it has reached a terminal disposition."""

@@ -1,46 +1,34 @@
-/**
- * The chat seam — everything outside this folder reaches the backend through here.
- *
- * A barrel rather than a module: the parts behind it each have their own reason to change
- * (what the wire looks like, what a payload means, how a conversation is read, how the
- * thread list is ordered, how a run is driven), and they used to share one 2700-line file
- * where none of that was visible. What the rest of the app imports has not moved, which is
- * the point — the split is internal, so a component still says `from "../data"` and gets
- * the same names.
- */
+/** The chat seam: everything outside this folder reaches the backend, and opens threads,
+ *  through here. */
 
 export { CONTINUE_PROMPT } from "./constants";
 
 export {
-  entrySessionId,
   isPinned,
-  isWarm,
   orderSessions,
   pinnedIds,
   refreshSessions,
-  RESUME_WINDOW_MS,
   togglePin,
   useChatSessions,
+  useChatSessionsError,
+  useChatSessionsFailed,
   useSessionArrivals,
 } from "./sessions";
+
+export { useSessionsFreshness } from "./sessionsFreshness";
 
 export { setWorkspaceOpen, workspaceOpen } from "./workspaceCollapse";
 
 export { REVEAL_SPEED_MS, titleReveals } from "./titleReveals";
 
-export {
-  consumePendingDraft,
-  consumeRequestedSession,
-  entryIntentRevision,
-  openConversation,
-  startConversation,
-} from "./entry";
+export type { FirstMessage } from "./entry";
 
 export { formatArgs } from "./messages";
 
 export {
   conversationGrantsRevision,
   deleteConversation,
+  dropGoneDrafts,
   fetchAutoCompactOverride,
   fetchGrants,
   fetchPlan,
@@ -50,7 +38,7 @@ export {
   revokeGrant,
   setAutoCompactOverride,
   setConversationPrivate,
-  useChatSessionSettled,
+  useChatSession,
 } from "./conversations";
 
 export {
@@ -113,4 +101,12 @@ export {
 
 export { createChatStream, type ChatStreamOptions } from "../stream/chatStream";
 
-export { chatDraftKey, mainChat, type MainChat } from "../mainChat";
+export { mainChat, type MainChat } from "../mainChat";
+
+export {
+  closeThread,
+  newThread,
+  openThread,
+  openThreadId,
+  type NewThreadOptions,
+} from "../threadNavigation";

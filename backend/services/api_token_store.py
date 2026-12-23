@@ -119,12 +119,12 @@ class ApiTokenStore:
         """Mint a token, persist only its hash, and return the plaintext once."""
         label = label.strip()
         if not label:
-            raise ValueError("a token needs a label")
+            raise ValueError("Give the token a label.")
         unknown = self._scope_table.unknown_scopes(scopes)
         if unknown:
-            raise ValueError(f"unknown scope(s): {', '.join(unknown)}")
+            raise ValueError(f"Hephaestus doesn't know these scopes: {', '.join(unknown)}.")
         if not scopes:
-            raise ValueError("a token needs at least one scope")
+            raise ValueError("Pick at least one scope for the token.")
 
         prefix = secrets.token_hex(_PREFIX_BYTES)
         secret = secrets.token_urlsafe(_SECRET_BYTES)

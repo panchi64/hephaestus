@@ -6,15 +6,14 @@ import { Icon, StatusCell, Tooltip } from "~/ui";
 const DETAIL =
   "The backend is not answering. Requests are retried when you act; this clears on the first reply.";
 
-/** Says the backend is unreachable, and draws nothing while it answers. */
-export function OfflineCell(props: {
-  variant: "cell" | "square";
-}): JSX.Element {
+/** Says the backend is unreachable, and draws nothing while it answers: a line of the
+ *  rail's footer, or a square of the collapsed rail. */
+export function OfflineCell(props: { variant: "row" | "square" }): JSX.Element {
   return (
     <Show when={!backendReachable()}>
       <Tooltip label={DETAIL} side="right" class="block">
         <Show
-          when={props.variant === "cell"}
+          when={props.variant === "row"}
           fallback={
             <span
               role="status"
@@ -25,9 +24,8 @@ export function OfflineCell(props: {
             </span>
           }
         >
-          <span role="status">
-            {/* `!`: the receded strip sets its cells' colour with more specificity. */}
-            <StatusCell class="text-alert!">
+          <span role="status" class="block border-t border-line">
+            <StatusCell class="px-3 text-alert">
               <Icon name="warning" size={16} />
               offline
             </StatusCell>

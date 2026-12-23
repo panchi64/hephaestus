@@ -18,7 +18,7 @@ export interface SurfaceSpec {
 export const SURFACES = [
   { id: "tasks", label: "Tasks", icon: "tasks" },
   { id: "plan", label: "Plan", icon: "route" },
-  { id: "agents", label: "Agents", icon: "agents" },
+  { id: "agents", label: "Sub-agents", icon: "agents" },
   { id: "commands", label: "Commands", icon: "terminal" },
   { id: "diff", label: "Changes", icon: "diff" },
   { id: "view", label: "View", icon: "artifact" },

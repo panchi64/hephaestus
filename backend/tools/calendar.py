@@ -10,29 +10,31 @@ If the calendar isn't wired into the run, each tool fails as unavailable.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import UTC, datetime, timedelta
 
-from pydantic_ai import FunctionToolset, ModelRetry, RunContext
+from pydantic_ai import FunctionToolset, ModelRetry, RunContext, ToolFailed
 from pydantic_ai.exceptions import ApprovalRequired
 
 from core.diagnostics import render_tool_error
-from core.exceptions import NotFoundError
-from core.text import clip
+from core.exceptions import NotFoundError, SSRFError
 from core.untrusted import new_nonce, untrusted_fence, untrusted_preamble, wrap_untrusted
 from models.calendar import DEFAULT_TIMEZONE
 from services.calendar import CalendarService, EventView, OccurrenceView
-from services.calendar.recurrence import parse_zone
+from services.calendar.caldav import CalDavSync
+from services.calendar.dav import DavError, OutcomeUnknown
+from services.calendar.limits import calendar_instant
+from services.calendar.occurrences import lone_date
+from services.calendar.remote import failure_reason
+from services.calendar.schedule import new_schedule
 from services.permissions import asks
 
+from . import calendar_cards as cards
 from .deps import RunDeps
-from .failures import unavailable
+from .failures import failed, unavailable
 
 _UNAVAILABLE = "the calendar is unavailable in this run"
-# How far ahead `agenda` looks when the caller names no end — a fortnight answers "what's
-# coming up" without expanding a decade of a daily rule.
 _DEFAULT_AGENDA_DAYS = 14
 _MAX_AGENDA_DAYS = 366
-_TITLE_CHARS = 80
 
 
 def calendar_toolset() -> FunctionToolset[RunDeps]:
@@ -71,7 +73,12 @@ def calendar_toolset() -> FunctionToolset[RunDeps]:
                     hints=["ask for a shorter window and page through the rest"],
                 )
             )
-        found = await service.occurrences(ctx.deps.owner_id, window_start, window_end)
+        try:
+            found = await service.occurrences(ctx.deps.owner_id, window_start, window_end)
+        except ValueError as exc:
+            raise ModelRetry(
+                render_tool_error("that window can't be searched", cause=str(exc))
+            ) from exc
         calendars = await service.list_calendars(ctx.deps.owner_id)
         # An invitation's title and place are the sender's words: one preamble for
         # the batch, one fence per event sharing its nonce.
@@ -86,7 +93,7 @@ def calendar_toolset() -> FunctionToolset[RunDeps]:
             ],
         }
 
-    @toolset.tool
+    @toolset.tool(args_validator=_name_the_change)
     async def save(
         ctx: RunContext[RunDeps],
         title: str | None = None,
@@ -137,7 +144,14 @@ def calendar_toolset() -> FunctionToolset[RunDeps]:
         if service is None:
             raise unavailable(_UNAVAILABLE)
         if event_id is not None and occurrence_start is not None:
-            return await _move_occurrence(
+            if rrule is not None:
+                raise ModelRetry(
+                    render_tool_error(
+                        "one date of a series can't repeat by a rule of its own",
+                        hints=["leave out `rrule`, or `occurrence_start` to change the series"],
+                    )
+                )
+            return await _change_occurrence(
                 ctx,
                 service,
                 event_id,
@@ -145,6 +159,7 @@ def calendar_toolset() -> FunctionToolset[RunDeps]:
                 title=title,
                 start=start,
                 end=end,
+                timezone=timezone,
                 location=location,
                 description=description,
             )
@@ -221,15 +236,18 @@ def calendar_toolset() -> FunctionToolset[RunDeps]:
         service = ctx.deps.caps.get_optional(CalendarService)
         if service is None:
             raise unavailable(_UNAVAILABLE)
+        syncer = CalDavSync(service)
         try:
             if occurrence_start:
-                _ = await service.cancel_occurrence(
-                    ctx.deps.owner_id, event_id, _moment(occurrence_start)
+                _ = await syncer.cancel_occurrence(
+                    ctx.deps.owner_id, event_id, _moment(occurrence_start), shown=True
                 )
                 return "Cancelled that occurrence; the rest of the series is unchanged."
-            await service.delete_event(ctx.deps.owner_id, event_id)
+            await syncer.delete_event(ctx.deps.owner_id, event_id)
         except NotFoundError as exc:
             raise _no_such_event(exc) from exc
+        except (DavError, SSRFError) as exc:
+            raise _server_failed("the deletion did not go through", exc) from exc
         except ValueError as exc:
             raise ModelRetry(
                 render_tool_error("the deletion could not be applied", cause=str(exc))
@@ -253,7 +271,7 @@ async def _update(
     rrule: str | None,
 ) -> dict[str, object]:
     try:
-        updated = await service.update_event(
+        updated = await CalDavSync(service).update_event(
             ctx.deps.owner_id,
             event_id,
             title=title,
@@ -266,6 +284,8 @@ async def _update(
         )
     except NotFoundError as exc:
         raise _no_such_event(exc) from exc
+    except (DavError, SSRFError) as exc:
+        raise _server_failed("the event was not changed", exc) from exc
     except ValueError as exc:
         raise ModelRetry(
             render_tool_error("the change could not be applied", cause=str(exc))
@@ -273,7 +293,7 @@ async def _update(
     return _event(updated)
 
 
-async def _move_occurrence(
+async def _change_occurrence(
     ctx: RunContext[RunDeps],
     service: CalendarService,
     event_id: str,
@@ -282,37 +302,38 @@ async def _move_occurrence(
     title: str | None,
     start: str | None,
     end: str | None,
+    timezone: str | None,
     location: str | None,
     description: str | None,
 ) -> dict[str, object]:
-    """One occurrence of a series changed: cancelled in the series and created again as a
-    one-off with the changes, keeping the series' length where no new end is given."""
-    owner_id = ctx.deps.owner_id
     try:
-        series = await service.get_event(owner_id, event_id)
-        was = _moment(occurrence_start)
-        starts_at = _moment(start) if start else was
-        ends_at = _moment(end) if end else starts_at + (series.ends_at - series.starts_at)
-        _ = await service.cancel_occurrence(owner_id, event_id, was)
-        created = await service.create_event(
-            owner_id,
-            series.calendar_id,
-            title=title or series.title,
-            starts_at=starts_at,
-            ends_at=ends_at,
-            timezone=series.timezone,
-            all_day=series.all_day,
-            location=location if location is not None else series.location,
-            description=description if description is not None else series.description,
-            rrule=None,
+        changed = await CalDavSync(service).change_occurrence(
+            ctx.deps.owner_id,
+            event_id,
+            _moment(occurrence_start),
+            shown=True,
+            title=title,
+            starts_at=_moment(start) if start else None,
+            ends_at=_moment(end) if end else None,
+            timezone=timezone,
+            location=location,
+            description=description,
         )
     except NotFoundError as exc:
         raise _no_such_event(exc) from exc
+    except (DavError, SSRFError) as exc:
+        raise _server_failed("the occurrence was not changed", exc) from exc
     except ValueError as exc:
         raise ModelRetry(
             render_tool_error("the occurrence could not be changed", cause=str(exc))
         ) from exc
-    return _event(created)
+    return _changed_date(changed)
+
+
+def _server_failed(what: str, exc: DavError | SSRFError) -> ToolFailed:
+    if isinstance(exc, OutcomeUnknown):
+        what = "it isn't known whether the calendar's server made the change"
+    return failed(what, cause=failure_reason(exc))
 
 
 def _no_such_event(exc: NotFoundError) -> ModelRetry:
@@ -339,47 +360,109 @@ async def _name_the_deletion(
         raise unavailable(_UNAVAILABLE)
     try:
         event = await service.get_event(ctx.deps.owner_id, event_id)
+        calendar = await service.get_calendar(ctx.deps.owner_id, event.calendar_id)
     except NotFoundError as exc:
         raise _no_such_event(exc) from exc
-    occurrence = _moment(occurrence_start) if occurrence_start else None
-    raise ApprovalRequired(metadata={"explanation": _deletion_line(event, occurrence)})
+    date = _date_named(event, occurrence_start) if occurrence_start else None
+    raise ApprovalRequired(metadata={"explanation": cards.deletion(calendar, event, date)})
 
 
-def _deletion_line(event: EventView, occurrence: datetime | None) -> str:
-    """One line naming the event a delete removes; the title is quoted on one line so it
-    reads as the event's words, not the card's."""
-    title = f"“{clip(' '.join(event.title.split()), _TITLE_CHARS)}”"
-    if occurrence is not None:
-        when = _when(event, occurrence, occurrence + (event.ends_at - event.starts_at))
-        return f"Cancels the {when} occurrence of {title}; the rest of the series stays."
-    when = _when(event, event.starts_at, event.ends_at)
-    if event.rrule:
-        return f"Deletes every occurrence of {title}, a series starting {when}."
-    return f"Deletes {title}, {when}."
-
-
-def _when(event: EventView, start: datetime, end: datetime) -> str:
-    if event.all_day:
-        day = start.astimezone(UTC)
-        return f"{day:%a} {day.day} {day:%b %Y}, all day"
-    zone: tzinfo
+async def _name_the_change(
+    ctx: RunContext[RunDeps],
+    title: str | None = None,
+    start: str | None = None,
+    end: str | None = None,
+    event_id: str | None = None,
+    occurrence_start: str | None = None,
+    calendar_id: str | None = None,
+    timezone: str | None = None,
+    all_day: bool = False,
+    location: str | None = None,
+    description: str | None = None,
+    rrule: str | None = None,
+) -> None:
+    """At a level that asks, say on the operator's card what a save adds or changes. A new event
+    the save would refuse asks with the level's own words, and the model is told why after."""
+    _ = location, description
+    if ctx.tool_call_approved or not asks(ctx.deps.permission, ctx.tool_name or ""):
+        return
+    service = ctx.deps.caps.get_optional(CalendarService)
+    if service is None:
+        return
+    if event_id is None:
+        line = await _addition(
+            ctx,
+            service,
+            title=title,
+            start=start,
+            end=end,
+            calendar_id=calendar_id,
+            timezone=timezone,
+            all_day=all_day,
+            rrule=rrule,
+        )
+        if line is None:
+            return
+        raise ApprovalRequired(metadata={"explanation": line})
     try:
-        zone = parse_zone(event.timezone)
-    except ValueError:
-        zone = UTC
-    local_start, local_end = start.astimezone(zone), end.astimezone(zone)
-    day = f"{local_start:%a} {local_start.day} {local_start:%b %Y}"
-    if local_end.date() == local_start.date():
-        span = f"{local_start:%H:%M}–{local_end:%H:%M}"
-    else:
-        span = f"{local_start:%H:%M} to {local_end:%a} {local_end.day} {local_end:%b %H:%M}"
-    return f"{day} {span} ({zone})"
+        event = await service.get_event(ctx.deps.owner_id, event_id)
+        calendar = await service.get_calendar(ctx.deps.owner_id, event.calendar_id)
+    except NotFoundError as exc:
+        raise _no_such_event(exc) from exc
+    date = _date_named(event, occurrence_start) if occurrence_start is not None else None
+    raise ApprovalRequired(metadata={"explanation": cards.change(calendar, event, date)})
+
+
+async def _addition(
+    ctx: RunContext[RunDeps],
+    service: CalendarService,
+    *,
+    title: str | None,
+    start: str | None,
+    end: str | None,
+    calendar_id: str | None,
+    timezone: str | None,
+    all_day: bool,
+    rrule: str | None,
+) -> str | None:
+    """The card's line for a new event, or ``None`` for one that the save would refuse."""
+    target = calendar_id or await _default_calendar(ctx)
+    calendars = await service.list_calendars(ctx.deps.owner_id)
+    calendar = next((row for row in calendars if row.id == target), None)
+    if title is None or not title.strip() or start is None:
+        return None
+    if calendar is None or calendar.read_only:
+        return None
+    try:
+        begins, ends, zone, rule = new_schedule(
+            _moment(start),
+            _moment(end) if end else None,
+            timezone or DEFAULT_TIMEZONE,
+            all_day,
+            rrule,
+        )
+    except ModelRetry, ValueError:
+        return None
+    return cards.addition(
+        title,
+        cards.NewTimes(begins, ends, zone, all_day),
+        rule,
+        calendar.name if len(calendars) > 1 else None,
+    )
+
+
+def _date_named(event: EventView, occurrence_start: str) -> cards.NamedDate:
+    shown_at = _moment(occurrence_start)
+    try:
+        return cards.date_at(event, shown_at)
+    except ValueError as exc:
+        raise ModelRetry(
+            render_tool_error("that occurrence can't be told from another", cause=str(exc))
+        ) from exc
 
 
 async def _default_calendar(ctx: RunContext[RunDeps]) -> str | None:
-    """The calendar a new event lands on when the model named none — the operator's first
-    writable one. Chosen here rather than in the service: "where does this go by default"
-    is a convenience for the *agent*, not a rule of the capability."""
+    """The calendar for a new event when the model named none: the operator's first writable one."""
     service = ctx.deps.caps.get_optional(CalendarService)
     assert service is not None
     calendars = await service.list_calendars(ctx.deps.owner_id)
@@ -388,14 +471,14 @@ async def _default_calendar(ctx: RunContext[RunDeps]) -> str | None:
 
 
 def _moment(raw: str) -> datetime:
-    """Parse an ISO-8601 timestamp the model produced. A bad one is a ``ModelRetry`` — the
-    model can fix its own formatting, which is exactly what that signal is for."""
+    """Parse an ISO 8601 timestamp the model wrote. Raises `ModelRetry` for a bad one."""
     try:
         parsed = datetime.fromisoformat(raw)
+        _ = calendar_instant(parsed)
     except (TypeError, ValueError) as exc:
         raise ModelRetry(
             render_tool_error(
-                f"{raw!r} is not an ISO 8601 timestamp",
+                f"{raw!r} is not an ISO 8601 timestamp the calendar can hold",
                 hints=["write it like `2026-06-12T13:00:00+02:00`, with the offset"],
             )
         ) from exc
@@ -415,15 +498,29 @@ def _occurrence(view: OccurrenceView, nonce: str) -> dict[str, object]:
     }
 
 
-def _event(view: EventView) -> dict[str, object]:
+def _changed_date(view: OccurrenceView) -> dict[str, object]:
     return {
-        "event_id": view.id,
+        "event_id": view.event_id,
+        "occurrence_start": view.starts_at.isoformat(),
         "calendar_id": view.calendar_id,
-        # An invitation's title is its sender's, even after the operator edits the event.
         "title": wrap_untrusted(view.title, source="calendar event title"),
         "start": view.starts_at.isoformat(),
         "end": view.ends_at.isoformat(),
         "timezone": view.timezone,
         "all_day": view.all_day,
+    }
+
+
+def _event(view: EventView) -> dict[str, object]:
+    shown = lone_date(view) or view
+    return {
+        "event_id": view.id,
+        "calendar_id": view.calendar_id,
+        # An invitation's title is its sender's, even after the operator edits the event.
+        "title": wrap_untrusted(shown.title, source="calendar event title"),
+        "start": shown.starts_at.isoformat(),
+        "end": shown.ends_at.isoformat(),
+        "timezone": shown.timezone,
+        "all_day": shown.all_day,
         "rrule": view.rrule,
     }

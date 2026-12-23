@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from core.keyed_locks import KeyedLocks
 from services.sandbox.gitenv import COMMIT_EMAIL, COMMIT_NAME, GIT_ARG_PINS
 
 from .backend import Mount
@@ -178,7 +179,7 @@ class Checkpoints:
         self._private: PrivateStores | None = private
         #: Conversations forgotten while the Private area was closed, in memory only.
         self._pending_forgets: set[str] = set()
-        self._locks: dict[str, asyncio.Lock] = {}
+        self._locks: KeyedLocks[str] = KeyedLocks()
         self._begun: dict[str, set[_Begun]] = {}
         #: Runs that have ended with their ``after`` snapshots not yet all taken.
         self._ended: set[str] = set()
@@ -194,7 +195,7 @@ class Checkpoints:
         runs = self._begun.setdefault(run_id, set())
         if begun in runs:
             return
-        async with self._lock(project_id):
+        async with self._locks.holding(project_id):
             store = await self._store(project_id)
             if await self._resolve(store, root, turn.ref("before")) is None:
                 commit = await self._snapshot(store, root, turn)
@@ -208,17 +209,32 @@ class Checkpoints:
             self._ended.add(run_id)
 
     async def finish(self, run_id: str) -> None:
-        """Take the ``after`` snapshot of everything ``run_id`` began that no reader took."""
+        """Take the ``after`` snapshot of everything ``run_id`` began that no reader took.
+
+        Raises:
+            CheckpointError: A snapshot failed. The rest are still taken; the failed one is
+                never retried, as a later one would hold edits made since the run.
+        """
         pending = self._begun.get(run_id, set())
+        failure: CheckpointError | OSError | None = None
         try:
             for begun in list(pending):
-                async with self._lock(begun.project_id):
-                    if begun in pending:
-                        pending.discard(begun)
-                        await self._take_after(await self._store(begun.project_id), begun)
+                try:
+                    async with self._locks.holding(begun.project_id):
+                        if begun in pending:
+                            # Before the attempt, so no reader retries one that fails.
+                            pending.discard(begun)
+                            await self._take_after(await self._store(begun.project_id), begun)
+                except (CheckpointError, OSError) as exc:
+                    failure = exc
         finally:
-            _ = self._begun.pop(run_id, None)
-            self._ended.discard(run_id)
+            self._drop_run(run_id)
+        if failure is not None:
+            raise failure
+
+    def _drop_run(self, run_id: str) -> None:
+        _ = self._begun.pop(run_id, None)
+        self._ended.discard(run_id)
 
     async def _take_after(self, store: Path, begun: _Begun) -> None:
         commit = await self._snapshot(store, begun.root, begun.turn)
@@ -233,15 +249,17 @@ class Checkpoints:
                 if run_id not in self._ended:
                     running = True
                     continue
-                pending.discard(begun)
                 await self._take_after(store, begun)
+                pending.discard(begun)
+            if not pending and run_id in self._ended:
+                self._drop_run(run_id)
         return running
 
     async def changes(self, turn: Turn, project_id: str, root: Path) -> list[TurnChange]:
         """What ``turn`` changed in the project, by path."""
         if not (self._path(project_id) / "HEAD").is_file():
             return []
-        async with self._lock(project_id):
+        async with self._locks.holding(project_id):
             store = await self._store(project_id)
             _ = await self._settle(store, turn, project_id)
             pair = await self._pair(store, root, turn)
@@ -257,7 +275,7 @@ class Checkpoints:
         report = RevertReport()
         if not (self._path(project_id) / "HEAD").is_file():
             return report
-        async with self._lock(project_id):
+        async with self._locks.holding(project_id):
             store = await self._store(project_id)
             if await self._settle(store, turn, project_id):
                 report.skipped.append(("*", "this turn is still running"))
@@ -293,15 +311,15 @@ class Checkpoints:
             self._pending_forgets.add(conversation_id)
         for store in self._all_stores(private=private_open):
             await self._forget_in(store, conversation_id)
-        if private_open and self._pending_forgets:
-            pending, self._pending_forgets = self._pending_forgets, set()
-            for store in self._private_stores():
-                for held in pending:
+        if private_open:
+            for held in list(self._pending_forgets):
+                for store in self._private_stores():
                     await self._forget_in(store, held)
+                self._pending_forgets.discard(held)
 
     async def _forget_in(self, store: Path, conversation_id: str) -> None:
         prefix = f"refs/turns/{_REF_UNSAFE.sub('_', conversation_id)}/"
-        async with self._lock(store.stem):
+        async with self._locks.holding(store.stem):
             out = await self._git(store, None, "for-each-ref", "--format=%(refname)", prefix)
             refs = out.decode().split()
             for ref in refs:
@@ -318,9 +336,6 @@ class Checkpoints:
             return []
         folder = self._private.volume / "checkpoints"
         return list(folder.glob("*.git")) if folder.is_dir() else []
-
-    def _lock(self, project_id: str) -> asyncio.Lock:
-        return self._locks.setdefault(project_id, asyncio.Lock())
 
     def _path(self, project_id: str) -> Path:
         name = f"{_REF_UNSAFE.sub('_', project_id)}.git"
@@ -357,7 +372,7 @@ class Checkpoints:
         """``root`` as it is now, as a tree in the store keyed ``store_key``, with no ref
         kept to it: the point a command's changes are read from."""
         fresh = not (self._path(store_key) / "HEAD").is_file()
-        async with self._lock(store_key):
+        async with self._locks.holding(store_key):
             store = await self._store(store_key)
             # Places only: a project's folder can be missing for a while (a drive not
             # mounted) without its history being anyone's to drop.
@@ -383,14 +398,14 @@ class Checkpoints:
                 continue
             if root.exists():
                 continue
-            async with self._lock(store.stem):
+            async with self._locks.holding(store.stem):
                 await asyncio.to_thread(shutil.rmtree, store, True)
 
     async def changes_between(
         self, store_key: str, root: Path, before: str, after: str
     ) -> list[FileChange]:
         """Each file that differs between two of :meth:`tree`'s snapshots, with both sides."""
-        async with self._lock(store_key):
+        async with self._locks.holding(store_key):
             store = await self._store(store_key)
             changes: list[FileChange] = []
             for path, status, old, new in await self._diff(store, root, before, after):

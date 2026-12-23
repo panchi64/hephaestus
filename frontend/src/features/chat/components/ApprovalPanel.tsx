@@ -40,7 +40,7 @@ export function ApprovalPanel(props: {
   /** The surrounding frame already names the single call. */
   named?: boolean;
   /** For a lone call: a verdict settles at once. Not called for a request for changes. */
-  onSettle?: (decisions: ApprovalDecision[]) => void | Promise<void>;
+  onSettle?: (decisions: ApprovalDecision[]) => Promise<unknown>;
   /** Bind Y / N. Off where a second panel may be on screen; one key can't answer two. */
   keys?: boolean;
 }): JSX.Element {
@@ -75,7 +75,7 @@ export function ApprovalPanel(props: {
     if (props.onSettle && settlesImmediately(answer)) {
       settled = true;
       // Released when the submission ends so a failed delivery can be answered again.
-      void Promise.resolve(props.onSettle(decisionsOf(next))).finally(() => {
+      void props.onSettle(decisionsOf(next)).finally(() => {
         settled = false;
       });
     }

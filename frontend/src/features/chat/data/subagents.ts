@@ -10,6 +10,7 @@
  */
 
 import { api, isApiError } from "~/lib/api";
+import type { SubagentRunStatus } from "~/lib/runState";
 import type { TaskItem } from "~/lib/stream/events";
 import type { BranchState } from "./branch";
 
@@ -98,14 +99,7 @@ export interface ReportFindings {
 /** `queued` waits for a free slot, `blocked` for an answer (`waitingOn`). `stopped` is
  *  partial work, cut off by a time or turn limit or a restart, that its parent may
  *  continue. */
-export type SubagentStatus =
-  | "running"
-  | "queued"
-  | "blocked"
-  | "done"
-  | "failed"
-  | "cancelled"
-  | "stopped";
+export type SubagentStatus = SubagentRunStatus;
 
 /** `pin` is the operator's model on the agent; `spawn`, one the launching agent picked
  *  from the operator's list; `role`, the sub-agent model; `parent`, the launcher's own. */
@@ -286,30 +280,14 @@ export async function stopThreadAgents(
 }
 
 /** Stop one agent and everything below it, by its own thread: one waiting on its agents
- *  has no run to cancel. Resolves false when the backend refused it. */
-export async function stopSubagent(conversationId: string): Promise<boolean> {
-  try {
-    await api.post(`/conversations/${conversationId}/agent/stop`, {});
-    return true;
-  } catch (err) {
-    console.warn("sub-agent could not be stopped", err);
-    return false;
-  }
+ *  has no run to cancel. */
+export async function stopSubagent(conversationId: string): Promise<void> {
+  await api.post(`/conversations/${conversationId}/agent/stop`, {});
 }
 
-/** Open an agent's conversation as a thread of its own; the id to navigate to, or null
- *  when the backend refused it. */
+/** Open an agent's conversation as a thread of its own, under the id it already has. */
 export async function openSubagentThread(
   conversationId: string,
-): Promise<string | null> {
-  try {
-    const res = await api.post<{ id: string; parent_id: string }>(
-      `/conversations/${conversationId}/open`,
-      {},
-    );
-    return res.id;
-  } catch (err) {
-    console.warn("sub-agent could not be opened as a thread", err);
-    return null;
-  }
+): Promise<void> {
+  await api.post(`/conversations/${conversationId}/open`, {});
 }

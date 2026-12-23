@@ -7,88 +7,92 @@
 import { CONTEXT_OVERFLOW_AFTER_FOLD_DETAIL } from "~/lib/stream";
 import type { RunEvent } from "~/lib/stream";
 import { toast } from "~/ui";
+import { ERRORED_DETAIL } from "../../data/stopMarker";
 import { toStats } from "../../data/summaries";
+import {
+  plainFailure,
+  rememberFailure,
+  UNKNOWN_FAILURE,
+  type RunFailure,
+} from "../../runFailure";
 import { dropPreparing } from "../patch";
+import { markStopped } from "../stopped";
 import { dropLiveFolds, FOLD_RUN_KIND } from "./compaction";
 import type { FoldContext } from "./types";
+
+/** A compaction has no turn to show its details on, so its toast carries the reason. */
+function failureToast(failure: RunFailure, runKind: string | null): string {
+  const plain = plainFailure(failure);
+  if (runKind === FOLD_RUN_KIND)
+    return `Couldn't compact this thread. ${plain?.said ?? failure.message}`;
+  return plain
+    ? `${plain.said} ${plain.next}`
+    : `${UNKNOWN_FAILURE.said} ${failure.message}`.trim();
+}
+
+/** Names the control that answers it, which a turn already compacted isn't offered. */
+const contextToast = (detail: string | null | undefined): string =>
+  detail === CONTEXT_OVERFLOW_AFTER_FOLD_DETAIL
+    ? "This thread is still too long for the model after compacting. Edit or rewind an earlier message, or start a new thread."
+    : "This thread is too long for the model. Use Compact and retry on the stopped turn to go on.";
 
 /** Fold one lifecycle event; false when the event is not in this family. */
 export function foldLifecycle(ev: RunEvent, c: FoldContext): boolean {
   const { deps, assistantId, announce } = c;
   const { patchById, setMessages } = deps;
   switch (ev.type) {
-    case "run.error":
-      if (announce) toast.error(ev.message || "The run failed.");
+    case "run.error": {
+      const failure = { kind: ev.kind, message: ev.message };
+      if (announce) toast.error(failureToast(failure, deps.state.runKind));
       patchById(assistantId, (m) => {
         m.streaming = false;
-        dropPreparing(m);
+        m.retrying = false;
+      });
+      rememberFailure(assistantId, failure);
+      setMessages((list) => {
+        markStopped(list, assistantId, ERRORED_DETAIL, (id) =>
+          rememberFailure(id, failure),
+        );
       });
       deps.setErrored(true);
       deps.setRunQueue?.(null);
       return true;
+    }
     case "run.metrics":
-      // The backend derives the window's fullness; the meter just renders it.
-      // Authoritative either way: a null context (this turn ran on a windowless
-      // model, or reported no usage) clears a stale reading rather than keeping it.
-      // *Absent* is not null — a frame that carries no `context` field at all says
-      // nothing about the window, and reading it as a clear would drop the meter on
-      // a frame that merely was not about it.
+      // Null clears a stale reading (a windowless model, or no usage reported). A frame
+      // with no `context` field says nothing about the window.
       if (ev.context !== undefined) deps.setUsage(ev.context);
       deps.setStats(toStats(ev));
       return true;
     case "limit.notice":
-      // A bound on the turn. "verify" is a transient "re-attempting…" progress note,
-      // not a stop — leave it silent. "continue" says the turn went on past a bound by
-      // itself, which the operator should know about but not be alarmed by. The rest
-      // stopped the run, so surface why.
-      if (announce && ev.limit === "continue") {
-        toast.info(ev.message);
-        return true;
+      // "verify" notes a re-attempt and stops nothing. "continue" is a model request that
+      // failed and is being sent again. The rest stopped the run.
+      if (ev.limit === "continue") {
+        patchById(assistantId, (m) => {
+          m.retrying = true;
+        });
+        if (announce) toast.info(ev.message);
+      } else if (announce && ev.limit === "context") {
+        toast.error(contextToast(ev.detail));
+      } else if (announce && ev.limit !== "verify") {
+        toast.error(ev.message);
       }
-      //
-      // "context" gets a sentence of our own on the end, and it is the only limit
-      // that does: the backend's message says what the model refused and what the
-      // chassis already tried, but the remedy the operator has *here* is a control on
-      // the stopped turn, and only the frontend knows what that control is called.
-      // Naming it in the toast is what connects the thing that just happened to the
-      // button that answers it — the toast is transient, the marker is not.
-      //
-      // Only where the control is actually offered, though. A turn that already folded
-      // and still overran carries the after-fold marker, `BlockedFooter` withholds the
-      // button, and a toast naming it would contradict the sentence it is appended to.
-      if (announce && ev.limit !== "verify")
-        toast.error(
-          ev.limit === "context" &&
-            ev.detail !== CONTEXT_OVERFLOW_AFTER_FOLD_DETAIL
-            ? `${ev.message} Compact and retry on the stopped turn to fold this thread and carry on.`
-            : ev.message,
-        );
       return true;
     case "run.ended":
-      patchById(assistantId, (m) => dropPreparing(m));
-      // A blocked outcome is a real stopping point, not a normal finish —
-      // leave a persistent marker on the turn (the limit.notice toast alone
-      // vanishes, and a reload would otherwise show a turn that just stops).
+      patchById(assistantId, (m) => {
+        m.retrying = false;
+        dropPreparing(m);
+      });
+      // Marked on the turn, since the limit.notice toast alone vanishes.
       if (ev.outcome === "blocked")
         patchById(assistantId, (m) => {
           m.blocked = true;
           m.blockedDetail = ev.detail ?? undefined;
         });
-      // A fold still in flight at the terminal never landed, so its turn goes: an
-      // unsettled fold is not a fold, and the raw working it was showing is not
-      // something to leave on screen as though it were the summary. Ordinarily there
-      // is nothing to drop — a fold inside a chat turn settled long before the turn
-      // ended — so this is the abandoned case, which is where the *reason* matters.
+      // A fold still in flight here never landed, and its raw working is not a summary.
       setMessages(dropLiveFolds);
-      // The backend's own sentence, which is the only place the distinction lives:
-      // "nothing new since the last fold", "the summarizer wrote nothing" and "the
-      // conversation moved under it" are three different things to have happened and
-      // lead to three different next moves.
-      //
-      // Guarded on the run's *kind*, not on whether a live turn was dropped. A fold
-      // that declines before it announces itself has nothing to abandon — and that is
-      // the single most likely way for this button to do nothing, so keying the report
-      // on the abandoned turn would go quiet in exactly the case that needs a sentence.
+      // On the run's kind, not on whether a live fold was dropped: one that declines before
+      // it announces itself has none, and still owes the operator its reason.
       if (
         announce &&
         deps.state.runKind === FOLD_RUN_KIND &&

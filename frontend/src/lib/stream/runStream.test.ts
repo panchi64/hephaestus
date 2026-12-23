@@ -1,16 +1,7 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import type { RunEvent } from "./events";
+import { FakeDocument } from "../../../test/fakePage";
 import { streamRun } from "./runStream";
-
-/** The slice of `document` the transport reads, with a visibility the test sets. */
-class FakeDocument extends EventTarget {
-  visibilityState: DocumentVisibilityState = "visible";
-
-  show(state: DocumentVisibilityState): void {
-    this.visibilityState = state;
-    this.dispatchEvent(new Event("visibilitychange"));
-  }
-}
 
 interface Connection {
   lastEventId: string | null;
@@ -156,6 +147,34 @@ describe("a run stream over a flaky transport", () => {
     await drain();
     expect(attempts).toBe(2);
     await done;
+  });
+
+  test("a refusal ends the stream at once, also after the backend cut it quietly", async () => {
+    const refusal = () =>
+      Response.json({ detail: "private_locked" }, { status: 403 });
+    for (const before of [0, 1]) {
+      let attempts = 0;
+      globalThis.fetch = ((_url: unknown) => {
+        attempts += 1;
+        return Promise.resolve(
+          attempts > before
+            ? refusal()
+            : new Response(frame(1, "answer.delta"), { status: 200 }),
+        );
+      }) as typeof fetch;
+
+      let thrown: unknown;
+      const done = streamRun("r1", { onEvent: () => {} }).catch(
+        (err: unknown) => (thrown = err),
+      );
+      for (let i = 0; i < 5; i++) {
+        await drain();
+        jest.advanceTimersByTime(500);
+      }
+      await done;
+      expect(thrown).toMatchObject({ status: 403, detail: "private_locked" });
+      expect(attempts).toBe(before + 1);
+    }
   });
 
   test("outages separated by real frames never add up to a detach", async () => {

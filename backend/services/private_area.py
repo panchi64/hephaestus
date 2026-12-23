@@ -12,12 +12,14 @@ password loses nothing. Their session folders sit in a container of their own
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from core import crypto
+from core.callbacks import AsyncCallbacks, Callbacks
 from core.exceptions import InvalidInputError, PermissionDeniedError, PrivateAreaLocked
 from core.vault import Vault
 from models._fields import utcnow
@@ -31,6 +33,9 @@ DEFAULT_RELOCK_MINUTES = 15
 RELOCK_MINUTES_MAX = 720
 #: Wrong PINs in a row that lock the whole vault, so a PIN can't be guessed past a session.
 MAX_FAILED_UNLOCKS = 5
+_BEFORE_RELOCK_S = 2.0
+
+logger = logging.getLogger(__name__)
 
 _PIN = re.compile(r"\d{4,12}")
 
@@ -69,14 +74,33 @@ class PrivateArea:
         self._locking_out: bool = False
         #: Guesses being checked right now.
         self._checking: int = 0
-        self._open_hooks: list[Callable[[], None]] = []
+        self._open_hooks: Callbacks[()] = Callbacks("private area opened")
+        self._lock_hooks: AsyncCallbacks[()] = AsyncCallbacks("private area about to lock")
+        self._closed_hooks: Callbacks[()] = Callbacks("private area closed")
+        #: Set from an opening until the closed hooks have heard of its end.
+        self._close_untold: bool = False
 
     def is_unlocked(self) -> bool:
         return self._unlocked_until is not None and self._clock() < self._unlocked_until
 
     def on_open(self, hook: Callable[[], None]) -> None:
         """Call ``hook`` each time the area opens, once its container is mounted."""
-        self._open_hooks.append(hook)
+        self._open_hooks.add(hook)
+
+    def before_relock(self, hook: Callable[[], Awaitable[object]]) -> None:
+        """Wait for ``hook`` before the operator's lock closes the area, for work that files
+        something in it. The lock waits only so long for all of them together."""
+        self._lock_hooks.add(hook)
+
+    def on_closed(self, hook: Callable[[], None]) -> None:
+        """Call ``hook`` once each time the area has closed: at once for a lock, and at the
+        next sweep when its window ran out."""
+        self._closed_hooks.add(hook)
+
+    def _tell_closed(self) -> None:
+        if self._close_untold and not self.is_unlocked():
+            self._close_untold = False
+            self._closed_hooks.fire()
 
     async def status(self, owner_id: str) -> PrivateStatus:
         unlocked = self.is_unlocked()
@@ -172,19 +196,28 @@ class PrivateArea:
             await self._container.open()
         self._window = timedelta(minutes=await self.relock_minutes(owner_id))
         self._unlocked_until = self._clock() + self._window
-        for hook in self._open_hooks:
-            hook()
+        self._close_untold = True
+        self._open_hooks.fire()
 
     def lock(self) -> None:
         """Close the area; its container unmounts at :meth:`relock` or the next sweep."""
         self._unlocked_until = None
+        self._tell_closed()
 
     async def relock(self) -> None:
-        self.lock()
+        try:
+            async with asyncio.timeout(_BEFORE_RELOCK_S):
+                await self._lock_hooks.fire()
+        except TimeoutError:
+            logger.exception("private area: locking without what had to come first")
+        finally:
+            self.lock()
         await self.sweep()
 
     async def sweep(self) -> None:
-        """Unmount the container of an area that closed, or whose window ran out."""
+        """Unmount the container of an area that closed, or whose window ran out, and tell of
+        the latter."""
+        self._tell_closed()
         if self._container is not None and not self.is_unlocked():
             await self._container.close()
 
@@ -274,7 +307,7 @@ class PrivateArea:
             PrivateAreaLocked: the area is locked.
         """
         if filing_in and await self._verifier(owner_id) is None:
-            raise InvalidInputError("Set a PIN before making a chat private.")
+            raise InvalidInputError("Set a PIN before making a thread private.")
         if not self.is_unlocked():
             raise PrivateAreaLocked
         self.touch()

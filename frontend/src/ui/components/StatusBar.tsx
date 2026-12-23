@@ -4,17 +4,14 @@ import { cx } from "../cx";
 import type { IconName } from "../icons/registry";
 import { Icon } from "../primitives/Icon";
 
-/** One cell's box, shared with every trigger that has to sit in a `StatusBar` as a
- *  cell of its own — `Select cell`, `Combobox cell`. Exported rather than restated so
- *  a picker in the bar and a plain cell beside it cannot drift a pixel apart: the bar
- *  reads as one ruled strip only while every cell has the same height and gutter.
- *
- *  Mono and snapping (§8): every cell is a value or a setting in the machine's own
- *  line, so the tone change on hover is a cut, not a fade. `lowercase` is the bar's
- *  voice — the text beneath the card is a line of telemetry, and a sentence-case
- *  label there ("Ask first", "Stats") reads as a heading over the row. */
+/** One cell's box, shared with the picker triggers that sit in a `StatusBar` so their
+ *  height and gutter match. Tone changes cut rather than fade (§8), and the text is
+ *  lowercase telemetry. */
 export const STATUS_CELL_CLASS =
-  "heph-status-cell flex h-6 items-center gap-1.5 px-2.5 font-mono text-meta lowercase whitespace-nowrap transition-none";
+  "heph-status-cell flex h-6 items-center gap-1.5 overflow-hidden px-2.5 font-mono text-meta lowercase whitespace-nowrap transition-none";
+
+/** Marks the cell that truncates before its neighbours do (a model id). */
+export const STATUS_CELL_FLEXIBLE_CLASS = "heph-status-flexible";
 
 /** A cell that acts: the text tone at rest, bright on a raised fill under the pointer.
  *  A disabled one drops to the mark tone — present, so the row doesn't reflow, and
@@ -46,28 +43,16 @@ export interface StatusBarProps {
    *  *behind* what it serves (the composer's, the rail's). Its rules are `line`
    *  hairlines rather than `line-strong`, and `block` draws one above and below. */
   variant?: "ruled" | "recede";
-  /** Keep the bar to one row: cells that can shrink (a truncating picker) give way
-   *  instead of the row wrapping. */
+  /** Keep the bar to one row: the start cells truncate instead of the row wrapping, the
+   *  flexible one (a picker) first. The end cells keep their width. */
   nowrap?: boolean;
   class?: string;
 }
 
 /**
- * **A ruled row of fixed cells** under a unit it reports on — the composer's
- * status bar. Cells sit edge to edge at one height, separated by `line` hairlines,
- * which is the one kind of border §7 keeps: a ruled strip of machine values, where the
- * rule is what makes a run of short readouts scan as a row of cells rather than as
- * words with odd gaps between them.
- *
- * It is not an `InstrumentBand` and deliberately so. A band is a readout —
- * label-over-value cells the operator reads; this is a control strip whose cells are
- * mostly things to press, one line tall, in the same mono as the readouts beside them.
- *
- * **It wraps rather than overflowing.** The start group keeps its place and its cells
- * wrap within it; the end group is pushed right with `ml-auto` and drops to its own
- * line still right-aligned when the two no longer fit side by side. A cell that holds
- * something long (a model id) should cap and truncate inside itself, so it gives way
- * before its neighbours are pushed onto a line of their own.
+ * A one-line strip of control and readout cells, such as the composer's status bar (§7).
+ * Cells never overlap: the end group wraps to its own right-aligned line, or with `nowrap`
+ * the start cells truncate.
  */
 export function StatusBar(props: StatusBarProps): JSX.Element {
   const wrap = () => (props.nowrap ? "flex-nowrap" : "flex-wrap");
@@ -107,7 +92,7 @@ export function StatusBar(props: StatusBarProps): JSX.Element {
         <Show when={hasStart()}>
           <div
             class={cx(
-              "flex min-w-0 items-stretch",
+              "heph-status-start flex min-w-0 items-stretch",
               wrap(),
               recede() ? "flex-1" : "[&>*]:border-r [&>*]:border-line",
             )}
@@ -201,11 +186,21 @@ export function StatusField(props: StatusFieldProps): JSX.Element {
  *  like one until it is pointed at. */
 export function StatusCell(props: StatusCellProps): JSX.Element {
   const rest = omit(props, "onClick", "active", "class", "children");
+  const resolved = children(() => props.children);
+  // Bare text is a flex item with no box of its own to end in an ellipsis.
+  const content = (): JSX.Element => {
+    const child = resolved();
+    return typeof child === "string" ? (
+      <span class="truncate">{child}</span>
+    ) : (
+      child
+    );
+  };
   return (
     <Show
       when={props.onClick}
       fallback={
-        <span class={cx(STATUS_CELL_CLASS, props.class)}>{props.children}</span>
+        <span class={cx(STATUS_CELL_CLASS, props.class)}>{content()}</span>
       }
     >
       <button
@@ -221,7 +216,7 @@ export function StatusCell(props: StatusCellProps): JSX.Element {
         onClick={(e) => props.onClick?.(e)}
         {...rest}
       >
-        {props.children}
+        {content()}
       </button>
     </Show>
   );

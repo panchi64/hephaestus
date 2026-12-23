@@ -189,10 +189,10 @@ class PluginsToolset(WrapperToolset[RunDeps]):
         """The static registry the settings catalog enumerates."""
         return registered_tools(self.wrapped)
 
+    # Every turn's stack holds the same registered instance, so the routes live on a per-run copy.
     @override
-    async def __aexit__(self, *args: object) -> bool | None:
-        self._routes = None
-        return await super().__aexit__(*args)
+    async def for_run(self, ctx: RunContext[RunDeps]) -> PluginsToolset:
+        return PluginsToolset(await self.wrapped.for_run(ctx))
 
     @override
     async def get_tools(self, ctx: RunContext[RunDeps]) -> dict[str, ToolsetTool[RunDeps]]:

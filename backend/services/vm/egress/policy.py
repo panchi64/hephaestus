@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from collections import OrderedDict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
+from core.bounded import BoundedDict
 from services.egress import domain_covers
 
-#: Conversations whose grants are held; the least recently used one is dropped past this.
+#: Conversations whose grants are held; the least recently granted one is dropped past this.
 _MAX_CONVERSATIONS = 512
 
 
@@ -55,16 +55,13 @@ class UploadGrants:
     restart asks again."""
 
     def __init__(self, max_conversations: int = _MAX_CONVERSATIONS) -> None:
-        self._grants: OrderedDict[str, _Grants] = OrderedDict()
-        self._max: int = max_conversations
+        self._grants: BoundedDict[str, _Grants] = BoundedDict(max_conversations)
 
     def grant(self, scratch_key: str, hosts: Iterable[str]) -> None:
         grants = self._grants.get(scratch_key)
         if grants is None:
-            grants = self._grants[scratch_key] = _Grants()
-            while len(self._grants) > self._max:
-                _ = self._grants.popitem(last=False)
-        self._grants.move_to_end(scratch_key)
+            grants = _Grants()
+        self._grants[scratch_key] = grants
         grants.hosts.update(hosts)
 
     def covers(self, scratch_key: str, host: str) -> bool:

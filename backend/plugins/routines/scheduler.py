@@ -61,7 +61,7 @@ _DB_LOCK_RETRY_MAX_S = 0.5
 
 # How long shutdown waits for in-flight executions to finalize their `TaskRun` rows, so
 # one wedged execution cannot stop the process from exiting.
-_SHUTDOWN_DRAIN_TIMEOUT_S = 30.0
+SHUTDOWN_DRAIN_TIMEOUT_S = 30.0
 
 
 def _is_transient_lock(exc: OperationalError) -> bool:
@@ -187,14 +187,14 @@ class SchedulerService:
             try:
                 _ = await asyncio.wait_for(
                     asyncio.gather(*list(self._running.values()), return_exceptions=True),
-                    timeout=_SHUTDOWN_DRAIN_TIMEOUT_S,
+                    timeout=SHUTDOWN_DRAIN_TIMEOUT_S,
                 )
             except TimeoutError:
                 logger.warning(
                     "scheduler: %d task execution(s) did not settle within %.0fs; "
                     + "their TaskRun rows stay unfinished",
                     len(self._running),
-                    _SHUTDOWN_DRAIN_TIMEOUT_S,
+                    SHUTDOWN_DRAIN_TIMEOUT_S,
                 )
 
     def wake(self) -> None:

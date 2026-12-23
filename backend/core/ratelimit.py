@@ -41,6 +41,16 @@ class RateLimiter:
         self._burst: float = float(burst)
         self._now: Callable[[], float] = now
         self._buckets: dict[str, _Bucket] = {}
+        #: How long an empty bucket takes to fill, which is also how often full ones are dropped.
+        self._refill_s: float = (
+            self._burst / rate_per_second if rate_per_second > 0 else float("inf")
+        )
+        self._swept: float = now()
+
+    @property
+    def tracked(self) -> int:
+        """How many keys hold a bucket."""
+        return len(self._buckets)
 
     def check(self, key: str) -> None:
         """Spend one token for ``key``; raise :class:`RateLimitedError` when dry.
@@ -49,6 +59,7 @@ class RateLimiter:
         ``burst``), so an idle key is always allowed and a hot one throttles to the
         configured rate."""
         now = self._now()
+        self._sweep(now)
         bucket = self._buckets.get(key)
         if bucket is None:
             bucket = _Bucket(tokens=self._burst, updated=now)
@@ -62,3 +73,14 @@ class RateLimiter:
             retry_after = deficit / self._rate if self._rate > 0 else float("inf")
             raise RateLimitedError(retry_after)
         bucket.tokens -= 1.0
+
+    def _sweep(self, now: float) -> None:
+        # A full bucket is what a new key gets, so dropping one changes no decision.
+        if now - self._swept < self._refill_s:
+            return
+        self._swept = now
+        self._buckets = {
+            key: bucket
+            for key, bucket in self._buckets.items()
+            if bucket.tokens + (now - bucket.updated) * self._rate < self._burst
+        }

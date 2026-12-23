@@ -23,7 +23,7 @@ single-threaded asyncio a drain can never interleave with an enqueue and lose a 
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Protocol, override
@@ -102,6 +102,10 @@ class QueuedMessage:
     notice: str | None = None
     #: Arrival order across the whole inbox; ties within a source rank break on it.
     seq: int = 0
+    #: The prompt of the turn an ``agent`` message was sent from, and the thread whose ledger
+    #: that prompt belongs to. Not journalled, so both are None after a restart.
+    ledger_prompt_message_id: str | None = None
+    ledger_thread: str | None = None
 
     @property
     def is_operators_words(self) -> bool:
@@ -111,6 +115,10 @@ class QueuedMessage:
     @property
     def is_turn(self) -> bool:
         return self.payload is not None
+
+
+def _delivery_order(message: QueuedMessage) -> tuple[int, int]:
+    return _RANK[message.source], message.seq
 
 
 class InboxJournal(Protocol):
@@ -230,18 +238,10 @@ class ConversationInbox:
     def deliverable(self) -> list[QueuedMessage]:
         """What a model request may take now, in delivery order: the operator's messages up
         to the first held or turn item, and every message from anyone else."""
-        operator: list[QueuedMessage] = []
-        for message in self._messages:
-            if message.source != "operator":
-                continue
-            if message.held or message.is_turn:
-                break
-            operator.append(message)
-        others = [m for m in self._messages if m.source != "operator"]
-        return sorted([*operator, *others], key=lambda m: (_RANK[m.source], m.seq))
+        return sorted(self._available(), key=_delivery_order)
 
     def has_deliverable(self) -> bool:
-        return bool(self.deliverable())
+        return any(True for _ in self._available())
 
     def next_turn_item(self) -> QueuedMessage | None:
         """The operator turn item at the front of the operator's queue, when nothing of
@@ -258,8 +258,18 @@ class ConversationInbox:
         turn = self.next_turn_item()
         if turn is not None:
             return turn
-        deliverable = self.deliverable()
-        return deliverable[0] if deliverable else None
+        return min(self._available(), key=_delivery_order, default=None)
+
+    def _available(self) -> Iterator[QueuedMessage]:
+        """What :meth:`deliverable` sorts, in queue order."""
+        blocked = False
+        for message in self._messages:
+            if message.source != "operator":
+                yield message
+                continue
+            blocked = blocked or message.held or message.is_turn
+            if not blocked:
+                yield message
 
     # -- writing ------------------------------------------------------------------------
 
@@ -294,6 +304,8 @@ class ConversationInbox:
         payload: TurnPayload | None = None,
         notice: str | None = None,
         ahead: bool = False,
+        ledger_prompt_message_id: str | None = None,
+        ledger_thread: str | None = None,
     ) -> QueuedMessage:
         """Queue a message. ``ahead`` puts it before everything already queued: the
         operator's first word after a Stop leads what waited behind the Stop."""
@@ -313,6 +325,8 @@ class ConversationInbox:
             payload=payload,
             notice=notice,
             seq=seq,
+            ledger_prompt_message_id=ledger_prompt_message_id,
+            ledger_thread=ledger_thread,
         )
         self._messages.append(message)
         self._messages.sort(key=lambda m: m.seq)

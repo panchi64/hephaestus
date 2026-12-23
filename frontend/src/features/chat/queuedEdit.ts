@@ -1,23 +1,10 @@
 /**
- * Editing a message that is still queued on a live run — the rule, without the markup.
- *
- * Three surfaces edit the same thing: the queued bubble at the foot of the thread, the
- * row the dock lists, and the composer's recall. They look nothing alike, so they are not
- * one component with a variant. What they must not differ on is the *protocol*, which is
- * two rules and easy to half-implement:
- *
- *   1. **Take the hold before the first keystroke.** The race is with the inbox's next
- *      delivery, not with the operator's typing: by the time they have written anything
- *      the message may already have been injected and the edit lost.
- *   2. **Release it on every way out** — saved, cancelled, or the surface unmounted under
- *      them. The hold stops delivery, so a forgotten one stalls the queue with nothing on
- *      screen to explain the stall.
- *
- * It is state only: no fetch, no timer, no DOM. What `onEdit`/`onHold` actually do is the
- * consuming layer's business.
+ * Editing a still-queued message. Take the hold before the first keystroke, or the next
+ * delivery can inject it, and release it on every way out, or the queue silently stalls.
  */
 
 import { createSignal, onCleanup, type Accessor } from "solid-js";
+import { beingWithdrawn, handToWithdrawal } from "./queuedWithdrawals";
 
 export interface QueuedEditDeps {
   /** The backend id of the queued message, or `undefined` for a message that is not
@@ -32,11 +19,16 @@ export interface QueuedEditDeps {
   onSave: (text: string) => void;
   /** Ask the run to hold this message back, or to stop. */
   onHold?: (held: boolean) => void;
+  /** Called as the editor opens, for where its text goes if it is taken off screen with
+   *  changes in it: the thread can be another one by then. */
+  returnTo?: () => (text: string) => void;
 }
 
 export interface QueuedEdit {
   editing: Accessor<boolean>;
   draft: Accessor<string>;
+  /** Something other than what the message says is typed. */
+  changed: Accessor<boolean>;
   /** A keystroke. */
   write: (text: string) => void;
   start: () => void;
@@ -48,36 +40,70 @@ export interface QueuedEdit {
 export function createQueuedEdit(deps: QueuedEditDeps): QueuedEdit {
   const [editing, setEditing] = createSignal(false);
   const [draft, setDraft] = createSignal("");
+  // A plain copy, since a save can come in the same tick as the keystroke before it.
+  let written = "";
+  const [opened, setOpened] = createSignal("");
+  let from = "";
+  // Read as the editor opens, since the message can be gone by the time it closes.
+  let editingId: string | undefined;
+  let giveBack: ((text: string) => void) | undefined;
+  let holding = false;
 
   const write = (text: string): void => {
+    written = text;
     setDraft(text);
   };
 
+  // Owed for every hold taken, even once the message has left this client's inbox: that is
+  // also what a switch of thread looks like, and there the backend still holds it.
   const release = (): void => {
-    if (deps.messageId() && deps.queued()) deps.onHold?.(false);
+    if (!holding) return;
+    holding = false;
+    deps.onHold?.(false);
   };
 
   const close = (): void => {
     setEditing(false);
+    giveBack = undefined;
     release();
   };
 
   const start = (): void => {
-    write(deps.initial());
+    from = deps.initial();
+    setOpened(from);
+    write(from);
+    giveBack = deps.returnTo?.();
+    editingId = deps.messageId();
     setEditing(true);
-    if (deps.queued()) deps.onHold?.(true);
+    if (!editingId || !deps.queued() || beingWithdrawn(editingId)) return;
+    holding = true;
+    deps.onHold?.(true);
   };
 
   const save = (): void => {
-    const text = draft().trim();
-    if (text) deps.onSave(text);
+    const text = written.trim();
+    if (text && !handToWithdrawal(editingId, text)) deps.onSave(text);
     close();
   };
 
   // Disposal may not write the editor's own signals, and nothing reads them after it.
   onCleanup(() => {
-    if (editing()) release();
+    release();
+    const typed = written.trim();
+    const back = giveBack;
+    if (!back || !typed || typed === from.trim()) return;
+    if (handToWithdrawal(editingId, typed)) return;
+    // A microtask later the composer going with this editor has let go of its draft.
+    queueMicrotask(() => back(typed));
   });
 
-  return { editing, draft, write, start, cancel: close, save };
+  return {
+    editing,
+    draft,
+    changed: () => editing() && draft().trim() !== opened().trim(),
+    write,
+    start,
+    cancel: close,
+    save,
+  };
 }

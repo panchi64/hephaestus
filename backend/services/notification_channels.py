@@ -104,7 +104,7 @@ class PushChannel:
     """
 
     key: str = CHANNEL_PUSH
-    label: str = "PUSH ALERTS"
+    label: str = "Push alerts"
 
     def __init__(
         self,

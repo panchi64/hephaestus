@@ -9,7 +9,6 @@ import {
   chatReady,
   embeddingChoices,
   endpointReady,
-  formatTokens,
   preferredChoice,
   resumeStep,
   scannedModel,
@@ -169,17 +168,6 @@ describe("resumeStep", () => {
   });
 });
 
-describe("formatTokens", () => {
-  test("rounds powers of 1024 to a K figure", () => {
-    expect(formatTokens(65536)).toBe("64K");
-    expect(formatTokens(131072)).toBe("128K");
-  });
-
-  test("leaves counts under 1024 as plain numbers", () => {
-    expect(formatTokens(512)).toBe("512");
-  });
-});
-
 describe("scannedModel", () => {
   const servers = [
     server("http://localhost:1234/v1", [localModel("a"), localModel("b")]),
@@ -288,6 +276,41 @@ describe("preferredChoice", () => {
 
   test("no choices yields null", () => {
     expect(preferredChoice([], [endpoint()], [server(url)])).toBeNull();
+  });
+});
+
+describe("the recommended chat model over a mixed workspace", () => {
+  const endpoints = [
+    endpoint({ id: "down", lastStatus: "error", baseUrl: "http://down/v1" }),
+    endpoint({ id: "hosted", baseUrl: "https://api.example.com/v1" }),
+    endpoint({ id: "local" }),
+  ];
+  const groups = [
+    group("down", ["dead"]),
+    group("hosted", ["big", "small"]),
+    group("local", ["embed", "idle", "warm"]),
+  ];
+  const servers = [
+    server("http://down/v1", [localModel("dead", { loaded: true })]),
+    server("http://localhost:1234/v1/", [
+      localModel("embed", { kind: "embeddings", loaded: true }),
+      localModel("idle", { loaded: false }),
+      localModel("warm", { kind: "llm", loaded: true }),
+    ]),
+  ];
+
+  test("offers working endpoints' chat models and recommends the loaded one", () => {
+    const choices = chatChoices(groups, endpoints, servers);
+    expect(choices).toEqual([
+      { endpointId: "hosted", model: "big" },
+      { endpointId: "hosted", model: "small" },
+      { endpointId: "local", model: "idle" },
+      { endpointId: "local", model: "warm" },
+    ]);
+    expect(preferredChoice(choices, endpoints, servers)).toEqual({
+      endpointId: "local",
+      model: "warm",
+    });
   });
 });
 

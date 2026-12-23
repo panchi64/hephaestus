@@ -12,7 +12,8 @@ export interface HomePlateProps {
   /** `HEPH <version> · <date>`; absent until the overview has loaded. */
   eyebrow?: string;
   greeting: string;
-  digest: string;
+  /** Absent until the threads have loaded: "Nothing is running" would be a guess. */
+  digest?: string;
   /** Shown only for a warning or an alert: a screen at rest carries no hue (§5). */
   status?: { tone: Exclude<Status, "nominal">; label: string; reason?: string };
 }
@@ -27,15 +28,15 @@ export function HomePlate(props: HomePlateProps): JSX.Element {
           vertically, sitting above the eyebrow and below the digest. */}
       <div class="flex items-end justify-between gap-6 px-4 py-5">
         <div class="flex min-w-0 flex-col gap-2">
-          {/* The line is reserved while it loads, so the greeting never shifts. */}
+          {/* Both lines are reserved while they load, so nothing shifts. */}
           <Text variant="meta" tone="dim" class="min-h-4">
             {props.eyebrow ?? ""}
           </Text>
           <Text variant="readout-lg" tone="bright" as="h1">
             {props.greeting}
           </Text>
-          <Text variant="body" tone="dim">
-            {props.digest}
+          <Text variant="body" tone="dim" class="min-h-5">
+            {props.digest ?? ""}
           </Text>
         </div>
         <Show when={props.status}>

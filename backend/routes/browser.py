@@ -18,6 +18,7 @@ from pydantic import BaseModel
 
 from core.sse import sse_stream
 from routes import deps
+from routes.private_stream import while_visible
 from services.browser.view import ViewInput, dispatch, frames
 
 logger = logging.getLogger(__name__)
@@ -26,7 +27,7 @@ router = APIRouter(prefix="/browser", tags=["browser"], dependencies=[Depends(de
 
 #: Shown verbatim in a toast.
 _UNAVAILABLE = "The browser is not available: the services VM or web fetch is not running."
-_NO_SESSION = "This conversation has no open browser."
+_NO_SESSION = "This thread has no open browser."
 
 
 class BrowserSessionInfo(BaseModel):
@@ -75,7 +76,7 @@ async def view(request: Request, conversation_id: str):
     def alive() -> bool:
         return sessions.existing(conversation_id) is live
 
-    return sse_stream(lambda: frames(live, alive), _frame)
+    return sse_stream(lambda: while_visible(request, conversation_id, frames(live, alive)), _frame)
 
 
 @router.post("/session/{conversation_id}/input", status_code=204)

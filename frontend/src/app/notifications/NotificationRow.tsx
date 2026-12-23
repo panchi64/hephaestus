@@ -10,6 +10,7 @@ import {
   type IconName,
 } from "~/ui";
 import { relativeTime } from "~/lib/format";
+import { canDismiss, isUnread } from "~/lib/stores/notifications";
 import type {
   Notification,
   NotificationKind,
@@ -17,6 +18,7 @@ import type {
 
 const KIND_ICON: Record<NotificationKind, IconName> = {
   approval_needed: "warning",
+  private_waiting: "lock",
   run_failed: "close",
   run_restore_failed: "close",
   save_failed: "warning",
@@ -29,6 +31,7 @@ const KIND_ICON: Record<NotificationKind, IconName> = {
 
 const KIND_TONE: Record<NotificationKind, string> = {
   approval_needed: "text-warn",
+  private_waiting: "text-warn",
   run_failed: "text-alert",
   run_restore_failed: "text-alert",
   save_failed: "text-alert",
@@ -49,7 +52,7 @@ export function NotificationRow(props: {
   onDismiss: (n: Notification) => void;
 }): JSX.Element {
   const n = () => props.notification;
-  const unread = () => !n().readAt;
+  const unread = () => isUnread(n());
   const tone = () => (n().resolvedAt ? "text-dim" : KIND_TONE[n().kind]);
   return (
     <div
@@ -121,16 +124,18 @@ export function NotificationRow(props: {
             props.onToggleRead(n());
           }}
         />
-        <Button
-          variant="ghost"
-          size="sm"
-          leading="close"
-          aria-label="Dismiss notification"
-          onClick={(e) => {
-            e.stopPropagation();
-            props.onDismiss(n());
-          }}
-        />
+        <Show when={canDismiss(n())}>
+          <Button
+            variant="ghost"
+            size="sm"
+            leading="close"
+            aria-label="Dismiss notification"
+            onClick={(e) => {
+              e.stopPropagation();
+              props.onDismiss(n());
+            }}
+          />
+        </Show>
       </div>
     </div>
   );

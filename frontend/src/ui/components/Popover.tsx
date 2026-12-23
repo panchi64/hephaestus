@@ -1,6 +1,7 @@
 import { Show, createEffect, createSignal, onSettled, untrack } from "solid-js";
 import { Portal, type JSX } from "@solidjs/web";
 import { cx } from "../cx";
+import { useOverlay } from "../useOverlay";
 import {
   computePlacement,
   type Placement,
@@ -33,24 +34,16 @@ export interface PopoverProps {
   block?: boolean;
   /** Extra classes for the panel (width, max-height, layout). */
   panelClass?: string;
-  /** Drop the panel's own surface — no fill, no radius, no elevation — leaving only
-   *  the positioning. For a panel that brings its own container (the framed, frosted
-   *  region a `ConstructionReveal` draws): a card *around* that frame is the
-   *  box-in-a-box the frame exists to avoid, and its shadow would sit on the glass. */
+  /** Positioning only, for a panel that brings its own frame (`ConstructionReveal`): a card
+   *  around it would box the frame and put its shadow on the glass. */
   bare?: boolean;
-  /** The panel's own surface. `console` is the square, ruled menu of the console
-   *  register — a `line-strong` frame and no radius — for a menu opened from a ruled
-   *  strip (the composer's pickers), so it reads as the strip's own. It keeps the
-   *  shadow: it floats. */
+  /** `console` is the square, ruled menu for a menu opened from a ruled strip. */
   variant?: PanelVariant;
   /** Fired on the closed→open edge only, so a caller can refresh what the panel is
    *  about to show. Not fired on close, and never twice for one opening. */
   onOpen?: () => void;
   class?: string;
 }
-
-/** Open, Escape-dismissable panels, innermost last. */
-const escapeStack: object[] = [];
 
 /** Whether two placements would paint identically — the panel is positioned entirely
  *  from these four numbers. */
@@ -66,20 +59,13 @@ function samePlacement(a: Placement | null, b: Placement): boolean {
 }
 
 export interface FloatingPanelProps {
-  /** Whether the panel is showing. Owned by the caller rather than here, because the
-   *  two callers keep it in different places: `Popover` has its own signal, a context
-   *  menu derives it from whether it has an anchor at all. */
+  /** Owned by the caller: `Popover` keeps a signal, a context menu derives it from its
+   *  anchor. */
   open: () => boolean;
   /** Dismissal. Backdrop click and Escape both route through this. */
   onClose: () => void;
-  /** The rect to place against, in viewport coordinates, **re-read on every pass** —
-   *  that is what keeps a panel anchored to an element pinned to it through a scroll.
-   *  Null means there is nothing to measure against yet and the pass is skipped.
-   *
-   *  Taking a rect rather than reading a trigger element is the one thing that makes
-   *  this reusable: a *point* is a legal anchor. A zero-size rect at the cursor flips
-   *  and clamps through exactly the same geometry as a button-sized one, so a context
-   *  menu needs no arithmetic of its own. */
+  /** The viewport rect to place against, re-read on every pass so the panel follows it
+   *  through a scroll; null skips the pass. A zero-size rect (a cursor point) is legal. */
   anchor: () => Rect | null;
   /** The panel's contents, built lazily — a closed panel must not construct (or run
    *  the effects of) anything it isn't showing. */
@@ -93,22 +79,10 @@ export interface FloatingPanelProps {
    *  dropdowns want; a context menu passes a handler that closes, so the operator's
    *  next right-click reaches the row underneath instead of the backdrop. */
   onBackdropContextMenu?: (e: MouseEvent) => void;
-  /** Place the panel and nothing else: **no backdrop, no Escape listener**. The caller
-   *  owns dismissal entirely.
-   *
-   *  For a panel anchored to something the operator is still *typing into* — the
-   *  composer's `/` and `@` menus. Both defaults are actively wrong there and in ways
-   *  that read as flakiness rather than as a bug:
-   *
-   *  - The backdrop is a full-screen `fixed inset-0`, so while the menu is open every
-   *    click on the field underneath hits it instead. The caret cannot be repositioned,
-   *    and mousedown on a non-focusable div blurs the field mid-sentence.
-   *  - The Escape listener is a bare `document` keydown with no editable-target check
-   *    (unlike `~/lib/keymap`), so one Escape would close the menu *and* whatever else
-   *    is listening behind it.
-   *
-   *  Dismissal is not lost, it moves: a menu that lives off the field's own content
-   *  closes when the token does, and the field handles its own Escape. */
+  /** Place the panel and nothing else: no backdrop, and not on the overlay stack. The
+   *  caller owns dismissal. For a panel over a field still being typed into (the
+   *  composer's `/` and `@` menus), where a backdrop would take the field's clicks and
+   *  blur it, and where the field handles its own Escape. */
   passive?: boolean;
   /** Hold the panel to the anchor's width rather than letting its content set it —
    *  see `Placement.maxWidth`. For a panel that reads as an extension of a full-width
@@ -180,33 +154,22 @@ export function FloatingPanel(props: FloatingPanelProps): JSX.Element {
     },
   );
 
-  // Escape closes while open (the backdrop handles outside clicks). Both are skipped
-  // for a `passive` panel, whose caller owns dismissal — see the prop. Only the most
-  // recently opened panel answers, so a select nested in a menu closes alone.
-  createEffect(
-    () => props.open() && !props.passive,
-    (listening) => {
-      if (!listening) return;
-      const token = {};
-      escapeStack.push(token);
-      const onKey = (e: KeyboardEvent) => {
-        if (e.key === "Escape" && escapeStack.at(-1) === token) props.onClose();
-      };
-      document.addEventListener("keydown", onKey);
-      return () => {
-        document.removeEventListener("keydown", onKey);
-        escapeStack.splice(escapeStack.indexOf(token), 1);
-      };
-    },
-  );
+  const overlay = useOverlay({
+    open: () => props.open() && !props.passive,
+    dialog: false,
+    root: () => panelRef,
+    onDismiss: () => props.onClose(),
+  });
 
   return (
     <Show when={props.open()}>
       <Portal>
         <Show when={!props.passive}>
+          {/* Level with the dialogs, so a menu opened inside one closes on a click
+              anywhere in it instead of letting the click through. */}
           <div
-            class="fixed inset-0 z-40"
-            onClick={() => props.onClose()}
+            class="fixed inset-0 z-50"
+            {...overlay.backdrop}
             onContextMenu={(e) => props.onBackdropContextMenu?.(e)}
           />
         </Show>
@@ -227,25 +190,20 @@ export function FloatingPanel(props: FloatingPanelProps): JSX.Element {
   );
 }
 
-/** The dropdown shell shared by Menu, Select and Combobox: an anchored trigger plus a
- *  `FloatingPanel`. Owns nothing but the open state and the trigger box — everything
- *  about the floating half (portal, backdrop, Escape, placement) lives above, so a
- *  caller anchoring to something other than a trigger gets identical behavior. */
+/** The dropdown shell shared by Menu, Select and Combobox: a trigger, its open state and a
+ *  `FloatingPanel`. */
 export function Popover(props: PopoverProps): JSX.Element {
-  const [open, setOpen] = createSignal(false);
+  const [open, showPanel] = createSignal(false);
+  // A plain copy, since a second call can come before the signal's write is read.
+  let shown = false;
+  const setOpen = (next: boolean): void => {
+    const opening = next && !shown;
+    shown = next;
+    showPanel(next);
+    // Called from the event and not an effect, so that it may read what it refreshes.
+    if (opening) props.onOpen?.();
+  };
   const close = () => setOpen(false);
-
-  // The open edge, fired from the state change rather than the trigger's click
-  // handler — the trigger is only one of the ways this opens, and a caller asking
-  // "refresh when the panel appears" means whenever it appears.
-  let wasOpen = false;
-  createEffect(
-    () => open(),
-    (isOpen) => {
-      if (isOpen && !wasOpen) props.onOpen?.();
-      wasOpen = isOpen;
-    },
-  );
 
   let triggerRef: HTMLDivElement | undefined;
 
@@ -273,12 +231,8 @@ export function Popover(props: PopoverProps): JSX.Element {
   );
 }
 
-/** Split out so `onSettled` fires once the panel element exists — the first measure
- *  runs without a height (nothing is rendered yet) and this is what corrects it,
- *  before paint, so the panel never visibly jumps.
- *
- *  It is also where the panel's own size is watched, for the same reason: the element
- *  is only here. */
+/** Split out so `onSettled` fires once the panel element exists: the first measure runs
+ *  without a height, and this one corrects it before paint. */
 function PopoverPanel(props: {
   ref: (el: HTMLDivElement) => void;
   placement: Placement | null;
@@ -291,10 +245,6 @@ function PopoverPanel(props: {
   let el: HTMLDivElement | undefined;
   onSettled(() => {
     props.onMeasure();
-    // Re-place on every size change the panel makes for itself. Observing the panel
-    // rather than listening for a caller's "I grew" keeps the rule in one place: any
-    // panel whose content can change while open is covered, and none of them has to
-    // know it.
     const ro = new ResizeObserver(() => props.onMeasure());
     if (el) ro.observe(el);
     return () => ro.disconnect();
@@ -324,19 +274,13 @@ function PopoverPanel(props: {
           props.placement?.clampHeight != null
             ? `${props.placement.clampHeight}px`
             : undefined,
-        // A floor, not a fixed width: a `block` panel spans its field but grows to
-        // fit its own options rather than truncating them (see `Placement.minWidth`).
-        // Safe to measure through — unlike the max-height above, a min-width can only
-        // widen the natural size, so re-measuring never feeds a shrinking value back.
+        // A floor, not a fixed width (see `Placement.minWidth`). It can only widen the
+        // natural size, so it is safe to measure through, unlike max-height.
         "min-width": props.placement?.minWidth
           ? `${props.placement.minWidth}px`
           : undefined,
-        // Also safe to measure through, and for a sturdier reason than the min-width
-        // above: it is derived from the anchor and the viewport, never from the panel,
-        // so a pass cannot feed its own result back the way the max-height could. What
-        // it does change is the measured *height* — a narrower panel wraps taller — and
-        // that is the height the flip and the clamp should be deciding against, because
-        // it is the height the panel will actually have.
+        // Safe to measure through: it comes from the anchor and viewport, never the panel,
+        // and the flip and clamp need the height at this width.
         "max-width": props.placement
           ? `${props.placement.maxWidth}px`
           : undefined,

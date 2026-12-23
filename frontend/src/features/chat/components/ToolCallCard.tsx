@@ -208,7 +208,7 @@ export function ToolCallCard(props: {
               as="div"
               variant="micro"
               tone="dim"
-              class="max-h-24 overflow-y-auto break-words"
+              class="max-h-24 overflow-y-auto break-words whitespace-pre-wrap"
             >
               <span class="text-text">{props.tool.name}</span>
               {props.tool.args ? ` ${props.tool.args}` : ""}

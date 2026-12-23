@@ -14,11 +14,11 @@ from pydantic_ai.models.test import TestModel
 from pydantic_ai.tools import Tool
 from pydantic_ai.usage import RunUsage
 from sqlalchemy import Engine
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from core.container import ServiceContainer
 from core.vault import Vault
-from models.conversation import Conversation
+from models.conversation import Conversation, Message
 from models.subagent import SubagentRecord
 from plugins.routines.models import ScheduledTask, TaskRun
 from plugins.routines.services.corpus import routine_runs_adapter
@@ -42,7 +42,12 @@ from tools.deps import RunDeps
 from tools.platform import PlatformDocument, PlatformResults, platform_toolset
 
 from ._plugin_helpers import bundle
-from .test_conversation_search import DegradedEmbedder, record_conversation, setup_search
+from .test_conversation_search import (
+    DegradedEmbedder,
+    FakeEmbedder,
+    record_conversation,
+    setup_search,
+)
 
 OWNER = "operator"
 
@@ -124,7 +129,7 @@ async def make_platform() -> Platform:
     index = CorpusIndex(embedder, ModelRegistry.__new__(ModelRegistry), chunks, folder)
     index.register(folder)
     index.register(MemoryAdapter(memory))
-    index.register(ConversationAdapter(search))
+    index.register(ConversationAdapter(search, store))
     for adapter in record_adapters(engine, vault):
         index.register(adapter)
     index.register(routine_runs_adapter(engine, vault))
@@ -297,6 +302,92 @@ async def test_searching_files_without_the_corpus_fails_as_unavailable(platform:
     ctx.deps.caps = ServiceContainer()
     with pytest.raises(ToolFailed, match=r"error\[unavailable\]: the knowledge corpus"):
         _ = cast(object, await platform.tools["search"].function(ctx, "q", files=["upload-1"]))
+
+
+async def _counts(platform: Platform, *, include_private: bool = False) -> dict[str, int]:
+    rows = await platform.index.list_sources(OWNER, include_private=include_private)
+    return {row.source_id: row.doc_count for row in rows}
+
+
+async def test_source_counts_leave_private_threads_out(platform: Platform):
+    empty = await platform.index.list_sources(OWNER)
+    assert {(row.doc_count, row.status) for row in empty} == {(0, "empty")}
+
+    now = datetime.now(UTC)
+    _ = await record_conversation(platform.store, OWNER, ("hello", "hi"))
+    hidden = await record_conversation(platform.store, OWNER, ("secret", "kept"))
+    _ = await record_conversation(platform.store, OWNER, ("scratch", "pane"), ephemeral=True)
+    with Session(platform.engine) as session:
+        convo = session.get(Conversation, hidden)
+        assert convo is not None
+        convo.private = True
+        convo.work_summary_enc = platform.vault.encrypt_str("Something private.")
+        convo.work_summary_at = now
+        session.add(convo)
+        session.commit()
+
+    locked = await _counts(platform)
+    assert locked["surf-conversations"] == 1
+    assert locked["surf-summaries"] == 0
+    opened = await _counts(platform, include_private=True)
+    assert opened["surf-conversations"] == 2
+    assert opened["surf-summaries"] == 0
+
+
+async def test_a_private_threads_routine_output_is_neither_counted_nor_found(platform: Platform):
+    vault = platform.vault
+    thread = await record_conversation(platform.store, OWNER, ("hello", "hi"))
+    with Session(platform.engine) as session:
+        convo = session.get(Conversation, thread)
+        assert convo is not None
+        convo.private = True
+        session.add(convo)
+        task = ScheduledTask(
+            owner_id=OWNER,
+            kind="agent",
+            title_enc=vault.encrypt_str("Audit"),
+            prompt_enc=vault.encrypt_str("audit"),
+            schedule_type="once",
+            output="chat",
+            pre_authorized=[],
+        )
+        session.add(task)
+        session.flush()
+        session.add(
+            TaskRun(
+                task_id=task.id,
+                conversation_id=thread,
+                finished_at=datetime.now(UTC),
+                outcome="ok",
+                summary_enc=vault.encrypt_str("Three advisories."),
+            )
+        )
+        session.commit()
+
+    assert (await _counts(platform, include_private=True))["surf-routines"] == 0
+    assert (await platform.search("advisories", sources=["routines"])).hits == []
+
+
+async def test_only_sources_that_hold_vectors_offer_a_reindex(platform: Platform):
+    rows = await platform.index.list_sources(OWNER)
+    assert {row.source_id for row in rows if not row.reindexable} == {
+        "surf-summaries",
+        "surf-reports",
+        "surf-routines",
+    }
+
+
+async def test_reindexing_threads_embeds_the_messages_without_a_vector():
+    engine, _vault, store, search = await setup_search(DegradedEmbedder())
+    _ = await record_conversation(store, OWNER, ("hello", "hi"))
+    store.embedder = FakeEmbedder()
+    adapter = ConversationAdapter(search, store)
+
+    assert await adapter.reindex(OWNER) == 2
+    assert await adapter.reindex(OWNER) == 0
+    with Session(engine) as session:
+        assert all(row.embedding_enc for row in session.exec(select(Message)).all())
+    await store.stop()
 
 
 def test_stitching_drops_the_overlap_between_chunks():

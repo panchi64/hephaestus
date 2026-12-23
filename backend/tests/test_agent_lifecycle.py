@@ -17,6 +17,7 @@ from pydantic_ai import ModelMessage, ModelRequest, ModelResponse, TextPart, Too
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
 from core.parts import COMMAND_FINISHED_TOPIC
+from harness.manifest import HarnessContext
 from harness.manifests._inbox_dispatch import InboxDispatcher
 from harness.manifests._subagent_wake import SubagentWake
 from harness.run_terminal import RunTerminalDispatcher
@@ -28,13 +29,16 @@ from runs import Run
 from runs.stop import StopCause
 from services.agents import AgentDefinition, builtin_roster
 from services.registry import ModelRegistry
-from services.subagents import ROOT_HANDLE, LaunchedSubagent, SubagentParent
+from services.subagents import ROOT_HANDLE, LaunchedSubagent, SubagentParent, SubtreeStopper
 from tests._helpers import client_app, register_stub_provider, sent_texts, stub_resolution
 from tests._json import arr, json_body
 from tests.test_subagents_launch import launcher_of, records_of, settle_run
 
 OWNER = "operator"
 EXPLORER = builtin_roster()["explorer"]
+
+#: What parks a finished agent's worktree, where the wake looks it up.
+PARK = "harness.manifests._subagent_wake.park_worktree"
 
 #: What a scripted thread does next, from its first message and what its latest request says.
 type Script = Callable[[str, str], str | dict[str, object]]
@@ -451,11 +455,11 @@ async def test_of_agents_finishing_together_the_last_names_nobody_as_working(
     model.install(monkeypatch)
     together = asyncio.Barrier(2)
 
-    async def at_once(_self: SubagentWake, _row: SubagentRecord) -> None:
+    async def at_once(_ctx: HarnessContext, _row: SubagentRecord) -> None:
         async with asyncio.timeout(5):
             _ = await together.wait()
 
-    monkeypatch.setattr(SubagentWake, "park", at_once)
+    monkeypatch.setattr(PARK, at_once)
     async with client_app() as (_client, app):
         root = await _root(app)
         _ = await _spawn(app, EXPLORER, GATED, "reader", root)
@@ -555,7 +559,7 @@ async def test_a_shutdown_lets_a_report_on_its_way_arrive():
         delivered.append("wrote it")
 
     dispatcher = RunTerminalDispatcher()
-    dispatcher.tasks.add(asyncio.create_task(deliver()))
+    dispatcher.tasks.adopt(asyncio.create_task(deliver()))
     await dispatcher.drain()
     assert delivered == ["wrote it"]
 
@@ -735,12 +739,12 @@ async def test_a_report_filed_before_a_slow_shutdown_arrives_after_it(
     model.install(monkeypatch)
     parking = asyncio.Event()
 
-    async def stuck(_self: SubagentWake, _row: SubagentRecord) -> None:
+    async def stuck(_ctx: HarnessContext, _row: SubagentRecord) -> None:
         parking.set()
         _ = await asyncio.Event().wait()
 
     with monkeypatch.context() as slow:
-        slow.setattr(SubagentWake, "park", stuck)
+        slow.setattr(PARK, stuck)
         async with client_app(home=tmp_path) as (_client, app):
             root = await _root(app)
             writer = await _spawn(app, EXPLORER, WRITER, "writer", root)
@@ -757,6 +761,104 @@ async def test_a_report_filed_before_a_slow_shutdown_arrives_after_it(
         view = await launcher_of(app).read(OWNER, root, "writer")
         assert (view.status, view.summary, view.earlier_reports) == ("done", "the findings", ())
         assert (await _row(app, writer)).filed_status is None
+
+
+async def test_a_report_arrives_though_its_worktree_could_not_be_parked(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    model = _Model(lambda first, _: _report("done", "wrote it") if first == WRITER else "ok")
+    model.install(monkeypatch)
+
+    async def broken(_ctx: HarnessContext, _row: SubagentRecord) -> None:
+        raise OSError("no such disk")
+
+    monkeypatch.setattr(PARK, broken)
+    async with client_app() as (_client, app):
+        root = await _root(app)
+        writer = await _spawn(app, EXPLORER, WRITER, "writer", root)
+        await _quiet(app)
+
+        (heard,) = _reports_to_root(model)
+        assert "wrote it" in heard
+        assert (await _row(app, writer)).status == "done"
+
+
+async def test_stopping_a_finished_agent_leaves_its_report_standing(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    model = _Model(lambda first, _: _report("done", "wrote it") if first == WRITER else "ok")
+    model.install(monkeypatch)
+    async with client_app() as (_client, app):
+        root = await _root(app)
+        writer = await _spawn(app, EXPLORER, WRITER, "writer", root)
+        await _quiet(app)
+
+        assert (await launcher_of(app).stop(OWNER, root, "writer")).handles == []
+        assert (await _row(app, writer)).status == "done"
+        _ = await launcher_of(app).message(OWNER, root, "writer", "once more")
+        await _quiet(app)
+        assert len(_reports_to_root(model)) == 2
+
+
+@pytest.mark.parametrize("by_operator", [False, True])
+async def test_an_agent_stopped_while_its_report_is_on_its_way_is_told_once_as_a_stop(
+    monkeypatch: pytest.MonkeyPatch, by_operator: bool
+):
+    model = _Model(lambda first, _: _report("done", "wrote it") if first == WRITER else "ok")
+    model.install(monkeypatch)
+    parking, parked = asyncio.Event(), asyncio.Event()
+
+    async def slow(_ctx: HarnessContext, _row: SubagentRecord) -> None:
+        parking.set()
+        _ = await parked.wait()
+
+    monkeypatch.setattr(PARK, slow)
+    async with client_app() as (_client, app):
+        root = await _root(app)
+        writer = await _spawn(app, EXPLORER, WRITER, "writer", root)
+        async with asyncio.timeout(5):
+            _ = await parking.wait()
+
+        if by_operator:
+            stopper = app_state(app).capabilities.get(SubtreeStopper)
+            stopped = await stopper.stop_agent(OWNER, writer.conversation_id)
+        else:
+            stopped = (await launcher_of(app).stop(OWNER, root, "writer")).handles
+        parked.set()
+        await _quiet(app)
+
+        assert stopped == ["writer"]
+        (heard,) = _reports_to_root(model)
+        who = "the operator" if by_operator else "its parent"
+        assert f"stopped by {who}, after filing a done report" in heard
+        assert (await _row(app, writer)).status == "cancelled"
+
+
+async def test_a_limit_stop_reported_before_a_restart_is_still_one_after_it(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    model = _Model(lambda _first, _latest: "ok")
+    model.install(monkeypatch)
+    async with client_app() as (_client, app):
+        root = await _root(app)
+        reader = await _spawn(app, EXPLORER, GATED, "reader", root)
+        await _until(lambda: bool(model.heard_by(GATED)))
+        await _strand(app, reader)
+        await records_of(app).hold_report(
+            (await _row(app, reader)).id,
+            status="blocked",
+            summary="half the files read",
+            cause=StopCause.turn_limit,
+        )
+
+        await _wake(app).restarted(before=_later())
+        await _quiet(app)
+
+        (heard,) = _reports_to_root(model)
+        assert "stopped at its turn limit, after filing a blocked report" in heard
+        assert "half the files read" in heard
+        row = await _row(app, reader)
+        assert (row.status, row.filed_status, row.filed_cause) == ("stopped", None, None)
 
 
 async def test_a_report_landing_as_the_operator_takes_an_agent_up_again_is_kept(
@@ -818,7 +920,7 @@ async def test_one_agent_failing_at_startup_does_not_silence_the_others(
     model.holds = lambda first, _latest: first == WRITER
     model.install(monkeypatch)
 
-    async def broken(_self: SubagentWake, row: SubagentRecord) -> None:
+    async def broken(_ctx: HarnessContext, row: SubagentRecord) -> None:
         if row.handle == "reader":
             raise OSError("no such disk")
 
@@ -828,7 +930,7 @@ async def test_one_agent_failing_at_startup_does_not_silence_the_others(
         writer = await _spawn(app, EXPLORER, WRITER, "writer", root)
         await _until(lambda: bool(model.heard_by(GATED) and model.heard_by(WRITER)))
         await _strand(app, reader, writer)
-        monkeypatch.setattr(SubagentWake, "park", broken)
+        monkeypatch.setattr(PARK, broken)
 
         await _wake(app).restarted(before=_later())
         await _quiet(app)

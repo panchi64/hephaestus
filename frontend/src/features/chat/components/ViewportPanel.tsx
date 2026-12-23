@@ -94,7 +94,7 @@ export function ViewportPanel(props: {
           <EmptyState
             icon="artifact"
             message="Nothing to show yet"
-            hint="Pages, charts, files, and live servers from this conversation appear here."
+            hint="Pages, charts, files, and live servers from this thread appear here."
           />
         }
       >

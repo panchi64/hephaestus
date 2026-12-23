@@ -24,9 +24,10 @@ tool the operator left enabled is still withheld while offline.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
+from core.exceptions import gone
 from routes import deps
 from services.tool_policy import get_disabled_tools, set_tool_enabled
 from tools.catalog import ToolInfo, approval_scopes, tool_catalog
@@ -102,7 +103,7 @@ async def list_approval_scopes(request: Request) -> list[ApprovalScopeOut]:
 async def update_tool(name: str, body: ToolUpdate, request: Request) -> ToolOut:
     info = next((t for t in assembled_catalog(request) if t.name == name), None)
     if info is None:
-        raise HTTPException(status_code=404, detail=f"tool {name!r} not found")
+        raise gone("tool")
     disabled = await set_tool_enabled(
         deps.settings_store(request), deps.OPERATOR_ID, name, body.enabled
     )

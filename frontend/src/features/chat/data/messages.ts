@@ -1,16 +1,15 @@
 /**
- * A persisted turn, read as the transcript's own vocabulary.
- *
- * The cold conversation load's half of the pair — `toMessage` rebuilds an assistant
- * turn's blocks from the order the backend recorded them in (`segments`), the same order
- * the live stream handed them over in. Everything it reaches for (a host command, a
- * version chip, a citation) comes from the module that owns that shape, so the two
- * readers of a payload cannot disagree about what it means.
- *
- * Pure: nothing here touches a store, a resource or the network. Ordering, deduping and
- * placement beyond a single turn belong to whoever is folding.
+ * A persisted turn as the transcript's own types: the cold load's counterpart of the live
+ * fold. `toMessage` rebuilds an assistant turn's blocks in the order the backend recorded
+ * them (`segments`), which is the order they streamed in.
  */
 
+import {
+  answeredText,
+  askedInFull,
+  askedLine,
+  isAskTool,
+} from "../askedQuestions";
 import { asCompactionReason } from "../compactionReason";
 import {
   NARRATION_ARG,
@@ -21,7 +20,6 @@ import {
 import type {
   AssistantBlock,
   ChatMessage,
-  Citation,
   ContentPart,
   ToolImage,
   ToolInvocation,
@@ -34,7 +32,7 @@ import type {
   ToolCallDTO,
   ToolImageDTO,
 } from "./wire";
-import { citationsFromToolResult } from "./citations";
+import { toCitation } from "./citations";
 import { commandBoundary, toHostCommand } from "./hostCommands";
 import { toVersionChipBlock } from "./viewSnapshots";
 
@@ -83,11 +81,12 @@ export function startedTool(
       : Object.fromEntries(
           Object.entries(args).filter(([k]) => k !== scriptKey),
         );
+  const asks = isAskTool(name);
   return {
     id,
     name,
-    args: formatArgs(shown),
-    detail: describeToolArgs(name, args),
+    args: asks ? askedInFull(args) : formatArgs(shown),
+    detail: asks ? askedLine(args) : describeToolArgs(name, args),
     narration: toolNarration(args),
     script,
     status: "running",
@@ -117,18 +116,34 @@ export function toContentParts(
   }));
 }
 
+/** What a call came back with, for a live `tool.completed` and a persisted row alike. */
+export function toolOutcome(
+  name: string,
+  result: unknown,
+  parts?: ContentPartDTO[] | null,
+): Pick<ToolInvocation, "result" | "resultParts" | "outcome"> {
+  const answered = isAskTool(name) ? answeredText(result) : undefined;
+  if (answered !== undefined) return { result: answered };
+  return {
+    result: stringifyResult(result),
+    resultParts: toContentParts(parts),
+    outcome: describeToolResult(name, result),
+  };
+}
+
 export function toTool(dto: ToolCallDTO): ToolInvocation {
+  const { outcome, ...returned } = toolOutcome(
+    dto.name,
+    dto.result,
+    dto.result_parts,
+  );
   return {
     ...startedTool(dto.id, dto.name, dto.args),
     status: dto.status,
+    ...returned,
     // Only a call that succeeded has an outcome to report; a failure's story is
     // its error, which the card shows in full.
-    outcome:
-      dto.status === "ok"
-        ? describeToolResult(dto.name, dto.result)
-        : undefined,
-    result: stringifyResult(dto.result),
-    resultParts: toContentParts(dto.result_parts),
+    outcome: dto.status === "ok" ? outcome : undefined,
     diff: dto.diff ?? undefined,
     error: dto.error ?? undefined,
     platform: dto.platform || undefined,
@@ -174,15 +189,15 @@ export function toMessage(dto: MessageDTO): ChatMessage {
     tokensBefore: dto.tokens_before ?? undefined,
     tokensAfter: dto.tokens_after ?? undefined,
     compactionReason: asCompactionReason(dto.compaction_reason),
-    // Length, not `??`: the backend defaults this to `[]` on *every* row, and an empty
-    // array is not nullish — so `?? undefined` would hang a useless empty list off every
-    // user and assistant turn. Absent-not-empty, the same rule the fields above follow.
+    // Length, not `??`: the backend sends `[]` on every row.
     summarySections: dto.sections?.length ? dto.sections : undefined,
     restored: dto.restored?.length ? dto.restored : undefined,
+    // On the prompt when the turn stopped with nothing written, else on the answer.
+    blocked: dto.blocked_reason != null,
+    blockedDetail: dto.blocked_reason ?? undefined,
   };
   if (dto.role !== "assistant") return base;
   const blocks: AssistantBlock[] = [];
-  const citations: Citation[] = [];
   const toolBlockId = (callId: string) => `${dto.id}-${callId}`;
   // Each version chip keyed by the `show` that minted it, so it can follow that call as
   // it did live. Placing a chip removes it, which is what lets the sweep at the end
@@ -244,9 +259,6 @@ export function toMessage(dto: MessageDTO): ChatMessage {
           })),
         },
       });
-    for (const c of citationsFromToolResult(t.name, t.result))
-      if (!citations.some((existing) => existing.url === c.url))
-        citations.push(c);
     placeVersions(t.id);
     for (const child of childrenOf.get(t.id) ?? []) placeCall(child);
   };
@@ -275,9 +287,9 @@ export function toMessage(dto: MessageDTO): ChatMessage {
     ...base,
     content: "",
     blocks,
-    citations: citations.length ? citations : undefined,
-    blocked: dto.blocked_reason != null,
-    blockedDetail: dto.blocked_reason ?? undefined,
+    citations: dto.citations?.length
+      ? dto.citations.map(toCitation)
+      : undefined,
     model: dto.model ?? undefined,
   };
 }

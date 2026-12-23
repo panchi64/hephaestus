@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal } from "solid-js";
+import { For, Show, createMemo, createSignal, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { ACTION_TONES, Collapse, Icon, Text, cx } from "~/ui";
 import { useSessionArrivals } from "../data";
@@ -52,7 +52,8 @@ export function ThreadLog(props: {
       <div class={props.nested ? undefined : "pl-0.5"}>
         <For each={ids()}>
           {(id, index) => {
-            const trace = arrivals().has(id);
+            // Read once, as the row is made: whether it arrived is not to change under it.
+            const trace = untrack(() => arrivals().has(id));
             return (
               <Show when={byId().get(id)}>
                 {(thread) => (

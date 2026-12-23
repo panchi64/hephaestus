@@ -35,6 +35,7 @@ from sqlmodel import Session, col, select
 
 from core.db import in_session
 from core.exceptions import NotFoundError
+from core.keyed_locks import KeyedLocks
 from core.tasks import STOP_TIMEOUT_S, cancel_and_wait
 from core.vault import Vault
 from core.worker import WriteBehindWorker
@@ -152,7 +153,7 @@ class MailService:
         self._cache_ttl_s: float = cache_ttl_s
         self._sync_interval_s: float = sync_interval_s
         self._transports: dict[str, LiveTransport] = {}
-        self._transport_locks: dict[str, asyncio.Lock] = {}
+        self._transport_locks: KeyedLocks[str] = KeyedLocks()
         self._refreshed: dict[tuple[str, str], float] = {}
         # Sync opens sealed credentials and seals message content, so it parks while the
         # vault is locked rather than failing — the upload-extraction discipline.
@@ -599,7 +600,10 @@ class MailService:
         # concurrent refreshes of one account both spend the same refresh token. Against a
         # provider that rotates them (Google does) the loser re-seals a bundle the
         # provider has already invalidated, and the account needs a manual reconnect.
-        async with self._transport_locks.setdefault(account.id, asyncio.Lock()):
+        async with self._transport_locks.holding(account.id):
+            # Read again under the lock: the caller's row predates whatever an earlier
+            # holder re-sealed. An account not stored yet is used as given.
+            account = await self._stored(account.id) or account
             password, access_token = await self._secrets.open_access(account)
             if not password and not access_token:
                 raise MailUnavailableError("this account has no stored credentials")
@@ -637,6 +641,9 @@ class MailService:
             return list(session.exec(query.order_by(col(MailAccount.created_at))).all())
 
         return await in_session(self._engine, work)
+
+    async def _stored(self, account_id: str) -> MailAccount | None:
+        return await in_session(self._engine, lambda session: session.get(MailAccount, account_id))
 
     async def row(self, owner_id: str, account_id: str) -> MailAccount:
         def work(session: Session) -> MailAccount | None:

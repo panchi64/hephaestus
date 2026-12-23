@@ -1,7 +1,5 @@
-/** Settings feature data contracts: endpoint registry (`/models/endpoints`), role
- * bindings (`/models/roles`) and search providers (`/search/providers`). The endpoint
- * read shape (`ModelEndpoint`) lives in `~/lib/stores/models`, shared with the chat
- * picker. */
+// The endpoint read shape, `ModelEndpoint`, lives in `~/lib/stores/models`, shared with
+// the chat picker.
 
 import type { ReindexState } from "~/lib/api/models-types";
 
@@ -27,10 +25,45 @@ export interface EndpointInput {
   enabled?: boolean;
 }
 
+/** A whole number within `[min, max]`, or null when the field can't supply one. A blank field
+ *  is none, although `Number("")` is 0. */
+export function wholeNumber(
+  raw: string,
+  { min = 1, max = Number.MAX_SAFE_INTEGER } = {},
+): number | null {
+  const n = Number(raw.trim());
+  if (raw.trim() === "" || !Number.isInteger(n) || n < min || n > max)
+    return null;
+  return n;
+}
+
+/** Whether an optional number field can be saved as it is. */
+export const isBlankOrWhole = (raw: string): boolean =>
+  raw.trim() === "" || wholeNumber(raw) !== null;
+
 /** Roles that resolve against an ordered fallback chain (ordered in
  *  `FallbackChainsSection`). `main` is absent: it is single-endpoint. The binding shape
  *  (`RoleBinding`/`RoleBindings`) lives in `~/lib/stores/models`. */
 export const BINDABLE_ROLES = ["utility", "subagent", "embedding"] as const;
+
+/** The jobs a model can be given, by the backend's role id, as the operator reads them. */
+export const MODEL_ROLE_NAMES = {
+  main: "Chat model",
+  utility: "Background model",
+  subagent: "Sub-agent model",
+  embedding: "Search & memory model",
+} as const;
+
+/** The first sentence of a tool's model-facing description, passing over an opening one
+ *  that only says whose browser it is or that it asks first. */
+export function toolSummary(description: string): string {
+  const paragraph = description.split("\n")[0];
+  const sentences = paragraph.split(/(?<=[.!?])\s+(?=[A-Z`])/);
+  return (
+    sentences.find((s) => !/asks them first\.$|signed in\.$/.test(s)) ??
+    sentences[0]
+  );
+}
 
 /** The longest note the backend keeps on a choosable model. */
 export const CHOOSABLE_NOTE_MAX = 200;
@@ -45,6 +78,41 @@ export interface ChoosableModel {
   id: string;
   available: boolean;
   local: boolean;
+}
+
+/** `chain` with one endpoint swapped with its neighbor, or as it is where there is none. */
+export function moved(
+  chain: readonly string[],
+  id: string,
+  by: -1 | 1,
+): string[] {
+  const at = chain.indexOf(id);
+  const neighbor = chain[at + by];
+  return at < 0 || neighbor === undefined
+    ? [...chain]
+    : chain.with(at, neighbor).with(at + by, id);
+}
+
+/** What the backend stores of a choosable model. */
+export type ChoosableEntry = Pick<
+  ChoosableModel,
+  "endpointId" | "model" | "note"
+>;
+
+/** What makes two listings of a choosable model the same entry. */
+export const choosableKey = (entry: ChoosableEntry): string =>
+  `${entry.endpointId}/${entry.model}`;
+
+/** `list` with a removed entry back where it was, unless it is there again already. */
+export function withRestored<T>(
+  list: readonly T[],
+  entry: T,
+  at: number,
+  key: (entry: T) => string,
+): T[] {
+  return list.some((e) => key(e) === key(entry))
+    ? [...list]
+    : list.toSpliced(at, 0, entry);
 }
 
 /** Progress of the background re-embed of every memory and chat message after the
@@ -73,13 +141,18 @@ export interface WebSearchReadout {
 }
 
 /** What web search runs on. An enabled operator instance overrides the built-in
- *  SearXNG; a non-nominal health shows the backend's reason (starting, offline…). */
+ *  SearXNG; a non-nominal health shows the backend's reason (starting, offline…).
+ *  `failed` says the health couldn't be read. */
 export function webSearchReadout(
   health: CapabilityHealth | null,
   ownEnabled: number,
+  failed = false,
 ): WebSearchReadout {
   const source = ownEnabled > 0 ? "own" : "built-in";
-  if (!health) return { source, label: "Checking", tone: "dim" };
+  if (!health)
+    return failed
+      ? { source, label: "Status unavailable", tone: "warn" }
+      : { source, label: "Checking", tone: "dim" };
   if (health.status !== "nominal")
     return { source, label: health.detail, tone: "warn" };
   return {
@@ -115,16 +188,9 @@ export interface SearchProviderInput {
   apiKey?: string;
 }
 
-/** Operator-tunable chat preferences.
- *  `autoCompactThreshold` is the fraction (0-1, as the context meter reports) of the
- *  window that triggers folding earlier turns into a utility-model summary.
- *  `inactivityTimeoutS` is how long (seconds) a run may emit nothing before the watchdog
- *  stops it.
- *  `contextWarnThreshold`/`contextAlertThreshold` are the fractions where the composer's
- *  context gauge turns amber and red; `warn` is strictly below `alert` (the backend
- *  refuses otherwise).
- *  `subagentMaxConcurrent` caps how many sub-agents the agent may have; `null` means the
- *  backend default of 8. Host-side execution concurrency is bounded separately. */
+/** The thresholds are fractions (0-1) of the context window: past `autoCompact` earlier turns
+ *  are summarized, and the backend refuses a `contextWarn` not below `contextAlert`.
+ *  `subagentMaxConcurrent` null means the backend default of 8. */
 export interface ChatSettings {
   autoCompactEnabled: boolean;
   autoCompactThreshold: number;

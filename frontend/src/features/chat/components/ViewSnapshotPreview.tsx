@@ -39,7 +39,7 @@ export function ViewSnapshotPreview(props: {
       data={props.files}
       onRetry={props.onRetryFiles}
       loadingLabel="Loading preview"
-      errorMessage="Could not load this version."
+      errorMessage="Couldn't load this version"
     >
       {(list) => (
         <Show
@@ -47,7 +47,7 @@ export function ViewSnapshotPreview(props: {
           fallback={
             <EmptyState
               message="No preview"
-              hint="This version has no HTML page — use CODE to browse its files."
+              hint="This version has no HTML page. Choose Code to browse its files."
             />
           }
         >
@@ -82,7 +82,7 @@ function EntryFrame(props: {
     api.getBlob(snapshotFilePath(props.snapshotId, props.entry)),
   );
   const downloadable = createSettled(entryBlob);
-  const armDownload = createDownloadSlot();
+  const armDownload = createDownloadSlot("view");
   // The settled blob is the previous entry's while the next one loads or after it
   // fails, so the button stands down rather than offer it under the new name.
   createEffect(
@@ -102,7 +102,7 @@ function EntryFrame(props: {
     <Resource
       data={renderUrl}
       loadingLabel="Loading preview"
-      errorMessage="Could not render this version."
+      errorMessage="Couldn't render this version"
     >
       {(url) => (
         <Show when={url()}>

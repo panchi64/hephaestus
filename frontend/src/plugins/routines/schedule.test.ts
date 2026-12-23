@@ -10,33 +10,37 @@ import {
 } from "./schedule";
 
 describe("humanizeSchedule", () => {
-  it("names the zone a cron is read in", () => {
-    expect(
-      humanizeSchedule({
-        type: "cron",
-        cron: "0 8 * * *",
-        timezone: "Europe/Paris",
-      }),
-    ).toBe("0 8 * * * (Europe/Paris)");
+  const cron = (cron: string, timezone: string, local = "Europe/Paris") =>
+    humanizeSchedule({ type: "cron", cron, timezone }, local);
+
+  it("names a cron's zone only when it isn't the browser's", () => {
+    expect(cron("0 8 * * *", "Europe/Paris")).toBe("Every day at 8:00 AM");
+    expect(cron("0 8 * * *", "Asia/Tokyo")).toBe(
+      "Every day at 8:00 AM (Asia/Tokyo)",
+    );
+    expect(cron("0 8 * * *", "Etc/UTC", "UTC")).toBe("Every day at 8:00 AM");
+    expect(cron("0 8 * * *", "")).toBe("Every day at 8:00 AM");
   });
 
-  it("falls back to the bare cron without a zone", () => {
-    expect(
-      humanizeSchedule({ type: "cron", cron: "0 8 * * *", timezone: "" }),
-    ).toBe("0 8 * * *");
+  it("shows a cron it can't word as written", () => {
+    expect(cron("*/7 * * * *", "Asia/Tokyo")).toBe("*/7 * * * * (Asia/Tokyo)");
   });
 
-  it("summarizes intervals and webhooks", () => {
+  it("words intervals, webhooks and one-off times", () => {
+    const every = (everySeconds: number) =>
+      humanizeSchedule({ type: "interval", everySeconds, timezone: "UTC" });
+    expect(every(7200)).toBe("Every 2 hours");
+    expect(every(3600)).toBe("Every hour");
+    expect(humanizeSchedule({ type: "webhook", timezone: "UTC" })).toBe(
+      "When its webhook is called",
+    );
     expect(
       humanizeSchedule({
-        type: "interval",
-        everySeconds: 7200,
+        type: "once",
+        runAt: "2026-12-22T09:00:00",
         timezone: "UTC",
       }),
-    ).toBe("every 2 hours");
-    expect(humanizeSchedule({ type: "webhook", timezone: "UTC" })).toBe(
-      "webhook",
-    );
+    ).toStartWith("Once on Dec 2");
   });
 });
 

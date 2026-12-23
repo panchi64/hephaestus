@@ -16,7 +16,7 @@ from datetime import datetime
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from core.exceptions import NotFoundError
+from core.exceptions import NotFoundError, gone
 from routes import deps
 from routes.deps import OPERATOR_ID
 from services.api_token_store import ApiTokenInfo
@@ -102,4 +102,4 @@ async def revoke_token(token_id: str, request: Request) -> TokenView:
     try:
         return _view(await deps.api_tokens(request).revoke(OPERATOR_ID, token_id))
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="unknown token") from None
+        raise gone("token") from None

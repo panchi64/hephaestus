@@ -7,8 +7,9 @@ from models._fields import new_id
 from .core import StoreCore
 from .paths import active_path_model, bounds_turn, is_user_prompt, opens_turn, turn_start_index
 from .projection import MESSAGE, project
+from .reading import path_tip
 from .rows import PersistJob, Row
-from .tree import Node, Tree
+from .tree import Node, Redo, Tree
 
 #: How long a forked thread's title may run before it is cut. The source's title is
 #: already a short summary, so this only bites on a hand-typed rename.
@@ -28,20 +29,6 @@ class NavigationMixin(StoreCore):
     # update. Regenerate/edit only reposition the leaf; the caller's next turn records the
     # new branch.
 
-    def _move_leaf(self, conversation_id: str, leaf_id: str | None) -> None:
-        """Queue an active-leaf move; the denormalized model rides along because the new
-        path may have run on a different one."""
-        tree = self._cache.get(conversation_id)
-        model = active_path_model(tree.active_path()) if tree is not None else None
-        self._submit(
-            PersistJob(
-                kind="active_leaf",
-                conversation_id=conversation_id,
-                active_leaf_id=leaf_id,
-                model=model,
-            )
-        )
-
     async def _reseat_to_parent(
         self, conversation_id: str, message_id: str, *, require_parent: bool
     ) -> bool:
@@ -58,9 +45,30 @@ class NavigationMixin(StoreCore):
         node = tree.nodes.get(message_id)
         if node is None or (require_parent and node.parent_id is None):
             return False
-        tree.active_leaf_id = node.parent_id
+        _ = path_tip(tree.path_to(node.parent_id))
+        # The stored leaf stays: this only marks the thread as active now.
         self._move_leaf(conversation_id, tree.active_leaf_id)
+        tree.redo = Redo(message_id, tree.active_leaf_id, edit=not require_parent)
+        tree.active_leaf_id = node.parent_id
         return True
+
+    def store_parked_leaf(self, conversation_id: str, *, parked: bool) -> None:
+        """Store where a parked regenerate or edit moved the leaf to, since the run comes back
+        after a restart and carries on from there, or once it resumes, the way back again."""
+        tree = self._cache.get(conversation_id)
+        if tree is not None and tree.redo is not None:
+            leaf_id = tree.active_leaf_id if parked else tree.stored_leaf_id
+            self._move_leaf(conversation_id, leaf_id)
+
+    def abandon_redo(self, conversation_id: str) -> None:
+        """Undo :meth:`regenerate_point` or :meth:`edit_point` for a turn that never
+        started."""
+        tree = self._cache.get(conversation_id)
+        if tree is None or tree.redo is None:
+            return
+        redo, tree.redo = tree.redo, None
+        tree.active_leaf_id = redo.leaf_id
+        self._move_leaf(conversation_id, tree.active_leaf_id)
 
     async def is_reseat_point(
         self, conversation_id: str, message_id: str, *, regenerate: bool
@@ -97,8 +105,12 @@ class NavigationMixin(StoreCore):
         siblings = tree.siblings(message_id)
         if not 0 <= target_index < len(siblings):
             return False
-        tree.active_leaf_id = tree.descend_to_leaf(siblings[target_index])
-        self._move_leaf(conversation_id, tree.active_leaf_id)
+        leaf_id = tree.descend_to_leaf(siblings[target_index])
+        # The whole branch is shown next, so one that can't be opened is not switched to.
+        for node in tree.path_to(leaf_id):
+            _ = node.message
+        self._move_leaf(conversation_id, leaf_id)
+        tree.active_leaf_id = leaf_id
         return True
 
     async def fork(self, conversation_id: str, message_id: str, owner_id: str) -> str | None:
@@ -128,7 +140,8 @@ class NavigationMixin(StoreCore):
         if not bounds_turn(path[idx]):
             while idx + 1 < len(path) and not bounds_turn(path[idx + 1]):
                 idx += 1
-        copied = path[: idx + 1]
+        # Opened before the new thread exists: a message that can't be starts no thread.
+        copied = [(node, node.message) for node in path[: idx + 1]]
 
         source = await self.get_summary(conversation_id, owner_id)
         binding = await self.binding(conversation_id)
@@ -145,7 +158,7 @@ class NavigationMixin(StoreCore):
         forked = self.cache_get(new_id_) or self._cache_put(new_id_, Tree())
         rows: list[Row] = []
         parent: str | None = None
-        for seq, node in enumerate(copied):
+        for seq, (node, message) in enumerate(copied):
             # `compacted_through` is not copied: it names a node id in the source tree and
             # would dangle for `model_history`. The checkpoint then reads as covering
             # everything before it, which is true.
@@ -153,14 +166,14 @@ class NavigationMixin(StoreCore):
                 id=new_id(),
                 parent_id=parent,
                 seq=seq,
-                message=node.message,
+                body=message,
                 # Not `pinned`: a bookmark belongs to the thread it was placed in.
                 attachment_ids=list(node.attachment_ids),
                 blocked_reason=node.blocked_reason,
                 compacted=node.compacted,
             )
             forked.add(fresh)
-            kind, text = project(fresh.message)
+            kind, text = project(message)
             rows.append(
                 Row(
                     id=fresh.id,
@@ -168,7 +181,7 @@ class NavigationMixin(StoreCore):
                     seq=fresh.seq,
                     kind=kind,
                     text=text,
-                    blob=MESSAGE.dump_json(fresh.message).decode(),
+                    blob=MESSAGE.dump_json(message).decode(),
                     attachment_ids=fresh.attachment_ids,
                     blocked_reason=fresh.blocked_reason,
                     compacted=fresh.compacted,
@@ -205,8 +218,8 @@ class NavigationMixin(StoreCore):
         if not target.compacted and not is_user_prompt(target.message):
             while idx + 1 < len(path) and not opens_turn(path[idx + 1]):
                 idx += 1
+        self._move_leaf(conversation_id, path[idx].id)
         tree.active_leaf_id = path[idx].id
-        self._move_leaf(conversation_id, tree.active_leaf_id)
         return True
 
     async def turn_prompt_ids(self, conversation_id: str, message_id: str) -> list[str] | None:
@@ -245,16 +258,19 @@ class NavigationMixin(StoreCore):
             new_leaf = node.parent_id
             while new_leaf is not None and new_leaf in gone:
                 new_leaf = tree.nodes[new_leaf].parent_id
+        if new_leaf is not None and new_leaf not in tree.nodes:
+            new_leaf = tree.fallback_leaf(without=gone)
+        # Read while the turn is still there, so a path that can't be opened deletes nothing.
+        model = path_tip(tree.path_to(new_leaf)).model
         tree.remove(doomed)
-        keep = new_leaf is None or new_leaf in tree.nodes
-        tree.active_leaf_id = new_leaf if keep else tree.fallback_leaf()
+        tree.active_leaf_id = new_leaf
         self._submit(
             PersistJob(
                 kind="delete",
                 conversation_id=conversation_id,
                 active_leaf_id=tree.active_leaf_id,
                 deleted_ids=doomed,
-                model=active_path_model(tree.active_path()),
+                model=model,
             )
         )
         return True

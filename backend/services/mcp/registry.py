@@ -143,7 +143,7 @@ class McpRegistry:
         discovered tools (or the reason there are none) from the one action (`MCP-1`)."""
         name = name.strip()
         if not name:
-            raise InvalidInputError("a server name is required")
+            raise InvalidInputError("Give the server a name.")
         self._validate_shape(transport, command, url)
         slug = await self._unique_slug(owner_id, name)
         row = McpServer(
@@ -311,12 +311,12 @@ class McpRegistry:
     def _validate_shape(transport: str, command: str | None, url: str | None) -> None:
         if transport not in TRANSPORTS:
             raise InvalidInputError(
-                f"unknown transport {transport!r} (expected one of {', '.join(TRANSPORTS)})"
+                f"There's no {transport!r} transport. Use one of {', '.join(TRANSPORTS)}."
             )
         if transport == "stdio" and not command:
-            raise InvalidInputError("a stdio server needs a command to run")
+            raise InvalidInputError("A stdio server needs a command to run.")
         if transport != "stdio" and not url:
-            raise InvalidInputError(f"an {transport} server needs a URL")
+            raise InvalidInputError(f"An {transport} server needs a URL.")
 
     async def _unique_slug(self, owner_id: str, name: str) -> str:
         """A slug no other of this owner's servers holds — two servers both called
@@ -329,7 +329,7 @@ class McpRegistry:
             candidate = f"{base}_{suffix}"
             if candidate not in taken:
                 return candidate
-        raise InvalidInputError(f"too many servers named like {name!r}")
+        raise InvalidInputError(f"Too many servers have names like {name!r}.")
 
     async def _rows(self, owner_id: str) -> list[McpServer]:
         def work(session: Session) -> list[McpServer]:

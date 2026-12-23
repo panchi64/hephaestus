@@ -21,6 +21,7 @@ from core.config import Settings
 from core.container import ServiceContainer
 from core.exceptions import DegradedCapabilityError, NotFoundError, PermissionDeniedError
 from core.ratelimit import RateLimiter
+from core.tasks import TaskSet
 from core.vault import Vault
 from core.workspace import Workspace
 from observability import SpanSink
@@ -68,6 +69,7 @@ from services.skills.drafts import SkillDrafts
 from services.skills.platform import PlatformSkills
 from services.subagent_store import SubagentStore
 from services.task_list import ConversationTasks
+from services.thread_list_signal import ThreadListSignal
 from services.tool_policy import CategoryAvailability, effective_disabled_tools
 from services.traces import TraceStore
 from services.uploads import UploadStore
@@ -113,6 +115,7 @@ class AppState(State):
         self.instruction_providers: tuple[InstructionProvider, ...]
         self.prompt_context_providers: tuple[PromptContextProvider, ...]
         self.conversations: ConversationStore
+        self.thread_list: ThreadListSignal
         self.conversation_search: ConversationSearch
         self.corpus: CorpusIndex
         self.models: ModelRegistry
@@ -163,7 +166,7 @@ class AppState(State):
         self.secret_vault: SecretVaultService
         self.backup: BackupService
         self.api_tokens: ApiTokenStore | None
-        self.run_terminal_tasks: set[asyncio.Task[None]]
+        self.run_terminal_tasks: TaskSet
         self.settings: Settings
         self.api_scope_table: ScopeTable
         self.preview_client: httpx2.AsyncClient
@@ -291,7 +294,7 @@ def prompt_context_providers(request: Source) -> tuple[PromptContextProvider, ..
     return app_state(request).prompt_context_providers
 
 
-CONVERSATION_BUSY_DETAIL = "A response is already in progress in this conversation"
+CONVERSATION_BUSY_DETAIL = "A response is already in progress in this thread."
 
 
 #: How long a request that changes a thread waits for the stored parks to be put back.
@@ -612,13 +615,46 @@ async def require_private_open(request: Request, conversation_id: str) -> None:
 
 
 async def private_gate(request: Request) -> None:
-    """Route dependency refusing a private thread named by a ``conversation_id`` path or
-    query parameter to a caller who may not see it."""
-    conversation_id = request.path_params.get("conversation_id") or request.query_params.get(
+    """Route dependency refusing a private thread's material to a caller who may not see it:
+    the thread named by ``conversation_id``, or the one that owns the ``snapshot_id`` (and
+    the ``base`` it is compared with) or ``artifact_id`` the request names."""
+    named = request.path_params.get("conversation_id") or request.query_params.get(
         "conversation_id"
     )
-    if isinstance(conversation_id, str) and conversation_id:
-        await require_private_open(request, conversation_id)
+    if named:
+        await require_private_open(request, named)
+    for thread in await _owning_threads(request):
+        await require_private_open(request, thread)
+        # Deleting a thread drops what it owned, so a leftover was missed by a deletion and
+        # nothing says whether its thread was private.
+        if not await store(request).exists(thread, OPERATOR_ID):
+            area = private_area(request)
+            area.require_visible(
+                (await area.status(OPERATOR_ID)).pin_set,
+                by_operator=not via_api_token(request.state),
+            )
+
+
+async def _owning_threads(request: Request) -> list[str]:
+    path = request.path_params
+    threads: list[str | None] = []
+    if snapshot_id := path.get("snapshot_id"):
+        history = workspace_history(request)
+        for named in (snapshot_id, request.query_params.get("base")):
+            if named:
+                threads.append(await history.conversation_of(OPERATOR_ID, named))
+    artifact_id = path.get("artifact_id")
+    if isinstance(artifact_id, str):
+        threads.append(await artifacts(request).conversation_of(OPERATOR_ID, artifact_id))
+    return [thread for thread in threads if thread]
+
+
+async def hidden_threads(request: Request) -> frozenset[str]:
+    """The threads this caller may not see right now: every private one, unless the area is
+    open to them."""
+    if private_visible(request):
+        return frozenset()
+    return await store(request).private_ids(OPERATOR_ID)
 
 
 async def private_upload_gate(request: Request) -> None:
@@ -661,9 +697,7 @@ def require_operator(request: Request) -> None:
         request.headers.get("authorization"), request.cookies.get(SESSION_COOKIE)
     )
     if not auth_manager(request).verify(presented):
-        raise PermissionDeniedError(
-            "only the operator can answer this call; an API token cannot approve it"
-        )
+        raise PermissionDeniedError("Only you can answer this call. An API token can't approve it.")
 
 
 def workspace_db_intact(request: Request) -> bool:
@@ -733,12 +767,6 @@ def api_tokens(request: Request) -> ApiTokenStore:
     if tokens is None:
         raise RuntimeError("the API token store is not wired yet")
     return tokens
-
-
-def run_terminal_tasks(request: Request) -> set[asyncio.Task[None]]:
-    """The shared bucket of in-flight terminal-transition tasks; anything spawning one adds
-    it here so shutdown drains it before the DB engine and vault go."""
-    return app_state(request).run_terminal_tasks
 
 
 def settings(request: Request) -> Settings:

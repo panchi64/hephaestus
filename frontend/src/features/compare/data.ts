@@ -23,6 +23,7 @@ import { createChatStream } from "~/features/chat";
 import {
   effectiveSelection,
   modelGroups,
+  sameSelection,
   type ModelSelection,
 } from "~/lib/stores/models";
 
@@ -62,13 +63,6 @@ function flatChoices(): ModelSelection[] {
   return modelGroups().flatMap((g) =>
     g.choices.map((c) => ({ endpointId: c.endpointId, model: c.model })),
   );
-}
-
-function sameSelection(
-  a: ModelSelection | null,
-  b: ModelSelection | null,
-): boolean {
-  return !!a && !!b && a.endpointId === b.endpointId && a.model === b.model;
 }
 
 /** One pane: a locally-owned model pick plus a chat stream bound to a fresh

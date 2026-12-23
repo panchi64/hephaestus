@@ -1,20 +1,11 @@
 /**
- * The composer as the third surface that edits a queued message.
- *
  * ArrowUp in an empty composer opens the newest queued operator message in the field
- * itself — the way a shell recalls its last command — so correcting what was just sent
- * does not mean reaching for the bubble up-thread. It is the same act the bubble and
- * the dock's list offer, so it follows the same protocol: one `createQueuedEdit`, whose
- * target is swapped as the arrows walk the queue. The hold is taken before the first
- * keystroke and released on every way out, exactly as on the other two surfaces — none
- * of it restated here.
- *
- * What this adds is only what is particular to a field that is *borrowed*: which message
- * the arrows land on (`queuedRecall.ts`), and leaving when that message stops being
- * queued underneath the operator.
+ * itself, the way a shell recalls its last command. One `createQueuedEdit`, whose rules on
+ * holding the message apply here too, with its target swapped as the arrows walk the queue
+ * (`queuedRecall.ts`).
  */
 
-import { createEffect, createSignal } from "solid-js";
+import { createEffect, createSignal, flush, onFlush } from "solid-js";
 import type { ComposerRecallApi } from "~/ui";
 import { isOperatorItem, type InboxItem } from "./inbox";
 import { createQueuedEdit } from "./queuedEdit";
@@ -34,9 +25,12 @@ export interface ComposerRecallDeps {
 const operatorIds = (items: readonly InboxItem[]): string[] =>
   items.filter(isOperatorItem).map((i) => i.id);
 
-export function createComposerRecall(
-  deps: ComposerRecallDeps,
-): ComposerRecallApi {
+export interface ComposerRecall extends ComposerRecallApi {
+  /** The message open in the field. */
+  target: () => string | null;
+}
+
+export function createComposerRecall(deps: ComposerRecallDeps): ComposerRecall {
   const [target, setTarget] = createSignal<string | null>(null);
   // The text the open edit started from, kept because the item itself can be gone by the
   // time the arrows are asked what changed.
@@ -69,6 +63,8 @@ export function createComposerRecall(
 
   const open = (id: string): void => {
     setTarget(id);
+    // Everything the edit opens on is read through the target.
+    flush();
     opened = item()?.text ?? "";
     edit.start();
   };
@@ -94,12 +90,13 @@ export function createComposerRecall(
   // withdrawn from another surface, or turned into a turn. Whatever was typed over it
   // has no message to land on, so it goes into the composer's own draft.
   createEffect(
-    () => edit.editing() && !item(),
-    (orphaned) => {
-      if (!orphaned) return;
-      const typed = edit.draft().trim();
-      cancel();
-      if (typed && typed !== opened.trim()) deps.stash(typed);
+    () => (edit.editing() && !item() ? edit.draft().trim() : null),
+    (typed) => {
+      if (typed === null) return;
+      onFlush(() => {
+        cancel();
+        if (typed && typed !== opened.trim()) deps.stash(typed);
+      });
     },
   );
 
@@ -108,6 +105,7 @@ export function createComposerRecall(
   // closing an edit on no message, and the hold would outlive the room.
 
   return {
+    target,
     draft: () => (edit.editing() ? edit.draft() : null),
     label: "Editing queued message",
     step,

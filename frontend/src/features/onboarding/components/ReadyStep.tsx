@@ -3,11 +3,13 @@ import type { JSX } from "@solidjs/web";
 import { MetaAction, Text } from "~/ui";
 import {
   effectiveSelection,
+  endpointById,
   endpointsListing,
   rolesListing,
 } from "~/lib/stores/models";
 import { readyBriefing } from "../briefings";
-import { formatTokens, workingEndpoints, type StepId } from "../model";
+import { contextWindow } from "~/lib/format";
+import { workingEndpoints, type StepId } from "../model";
 import { StepShell } from "./StepShell";
 
 interface SummaryRow {
@@ -31,7 +33,7 @@ export function ReadyStep(props: {
     const binding = roles()?.[role];
     if (!binding || binding.endpointIds.length === 0)
       return `Default · ${fallback}`;
-    const ep = (endpoints() ?? []).find((e) => e.id === binding.endpointIds[0]);
+    const ep = endpointById(binding.endpointIds[0]);
     return binding.model ?? ep?.model ?? ep?.name ?? "Set";
   };
 
@@ -48,19 +50,19 @@ export function ReadyStep(props: {
         label: "Chat model",
         value: [
           effectiveSelection()?.model ?? "None",
-          window ? `${formatTokens(window)} CTX` : "",
+          window ? `${contextWindow(window)} CTX` : "",
         ]
           .filter(Boolean)
           .join(" · "),
         step: "chat",
       },
       {
-        label: "Background",
+        label: "Background model",
         value: roleModel("utility", "chat model"),
         step: "roles",
       },
       {
-        label: "Search & memory",
+        label: "Search & memory model",
         value: roleModel("embedding", "keyword recall"),
         step: "roles",
       },

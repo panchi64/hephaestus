@@ -11,6 +11,7 @@ from fastapi import FastAPI
 from agent.injected import injected_part
 from core.parts import AgentMessage
 from harness.manifests._inbox_dispatch import InboxDispatcher
+from harness.manifests._report_text import report_text
 from harness.manifests._subagent_wake import SubagentWake
 from routes.deps import app_state
 from runs import QueuedMessage, RunRegistry
@@ -417,34 +418,24 @@ class TestASpecAsksRatherThanGrants:
 
 class TestHowAReportNamesItself:
     def test_it_is_named_by_the_handle_with_the_spec_beside_it(self):
-        from harness.manifests._subagent_wake import report_text
-
         text = report_text("done", "helper-function-finder", "explorer", "found it", None, None)
         assert text.startswith("`helper-function-finder` (explorer): done.")
 
     def test_a_sub_agent_named_after_its_spec_is_not_named_twice(self):
-        from harness.manifests._subagent_wake import report_text
-
         text = report_text("done", "explorer", "explorer", "found it", None, None)
         assert text.startswith("`explorer`: done.")
 
     def test_finished_work_carries_no_recovery_hints(self):
-        from harness.manifests._subagent_wake import report_text
-
         text = report_text("done", "explorer", "explorer", "found it", None, None)
         assert "help:" not in text
 
     def test_a_blocked_agent_tells_the_parent_how_to_answer_it(self):
-        from harness.manifests._subagent_wake import report_text
-
         text = report_text("blocked", "migrate", "worker", "Which schema?", None, None)
         assert text.startswith("`migrate` (worker): blocked.")
         assert "Which schema?" in text
         assert "  help: answer it with `agents_message` to `migrate`" in text
 
     def test_a_failed_agent_leads_with_what_broke_then_how_to_recover(self):
-        from harness.manifests._subagent_wake import report_text
-
         text = report_text(
             "failed", "migrate", "worker", "got halfway", "it ended without reporting", None
         )

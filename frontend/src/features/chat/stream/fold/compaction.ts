@@ -37,19 +37,9 @@ export function foldCompaction(ev: RunEvent, c: FoldContext): boolean {
   const { setMessages } = deps;
   switch (ev.type) {
     case "compaction.started": {
-      // The thread has stopped to fold its own history, and that takes tens of seconds
-      // on a local endpoint — so it becomes a turn in the transcript *now*, the way an
-      // assistant turn opens on its first delta rather than once the answer is whole.
-      //
-      // A turn rather than a row on the assistant's rail, which is where this used to
-      // live. Two things were wrong with that at once: a fold the operator started by
-      // hand has no assistant turn to hang off, so that path drew nothing anywhere; and
-      // where there *was* one, the same fold appeared twice — once as a rail row and
-      // again as the divider it settled into.
-      //
-      // Keyed by `seq`, the only per-event id stable across a replay. One turn can
-      // legitimately fold twice (the threshold before it ran, then an overflow retry
-      // inside it), and those are two pauses rather than one repeated.
+      // Shown from the start, as a fold can take tens of seconds, and as a turn of its own:
+      // one started by hand has no assistant turn to hang off. Keyed by `seq`, the only id
+      // stable across a replay, since one turn can fold twice.
       const live: ChatMessage = {
         id: liveFoldId(ev.seq),
         role: "compaction",
@@ -93,7 +83,7 @@ export function foldCompaction(ev: RunEvent, c: FoldContext): boolean {
       if (announce)
         toast.error(
           ev.message ||
-            `Compaction (${ev.reason}) failed — the conversation was not changed.`,
+            "Couldn't compact this thread. Nothing in it was changed.",
         );
       return true;
     case "conversation.compacted": {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { TaskItem } from "~/lib/stream";
-import { taskLabel, taskSummary } from "./taskItems";
+import { taskLabel, tasksAt, taskSummary } from "./taskItems";
 
 const item = (over: Partial<TaskItem>): TaskItem => ({
   id: "t1",
@@ -44,5 +44,13 @@ describe("taskSummary", () => {
         item({ id: "t3", status: "cancelled" }),
       ]),
     ).toEqual({ done: 1, total: 2, active: running });
+  });
+
+  test("nothing is active once the thread has stopped", () => {
+    const left = item({ status: "in_progress", active_form: "Writing" });
+    expect(taskSummary(tasksAt([left], true)).active).toBe(left);
+    const [settled] = tasksAt([left], false);
+    expect(taskSummary([settled]).active).toBeUndefined();
+    expect(taskLabel(settled)).toBe("Write the report");
   });
 });

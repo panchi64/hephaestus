@@ -25,12 +25,16 @@ from typing import ClassVar
 
 from sqlmodel import Field
 
+from models._backup import BackupRef, BackupSpec
 from models._fields import new_id, utcnow
 from models._table import Table
 
 
 class ConversationPlan(Table, table=True):
     __tablename__: ClassVar[str] = "conversation_plans"
+    __backup__: ClassVar[BackupSpec] = BackupSpec(
+        section="threads", order=2, part_of=BackupRef("conversation_id", "Conversation")
+    )
 
     id: str = Field(default_factory=new_id, primary_key=True)
     owner_id: str = Field(index=True)

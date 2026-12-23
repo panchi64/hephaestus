@@ -12,9 +12,10 @@
 import { createSignal, type Accessor } from "solid-js";
 import { toast } from "~/ui";
 import { usePathPicker } from "~/lib/hostPicker";
-import { pathLabel } from "~/lib/format";
+import { pathLabel, plural } from "~/lib/format";
 import { ensureProjectForPath, type Project } from "~/lib/stores/projects";
 import { setStagedProjectId } from "~/lib/stores/stagedProject";
+import { couldnt } from "./couldnt";
 
 /** What to call a directory, wherever it is named.
  *
@@ -51,7 +52,7 @@ export function useAddDirectory(): AddDirectory {
       // No native chooser on this host. The projects section still takes a typed path,
       // so say where to go rather than leaving a dead button.
       toast.error(
-        "No folder chooser on this host — add the directory under projects",
+        "This computer has no folder chooser. Add the folder in Settings → Projects.",
       );
       return null;
     }
@@ -59,7 +60,7 @@ export function useAddDirectory(): AddDirectory {
     try {
       const path = await pick({
         mode: "directory",
-        title: "Choose a directory",
+        title: "Choose a folder",
       });
       if (!path) return null;
       const project = await ensureProjectForPath(path);
@@ -70,20 +71,16 @@ export function useAddDirectory(): AddDirectory {
       // same two facts as a marker, since a toast is gone in seconds and this is a
       // property of the directory rather than of the moment it was added.
       if (!project.repo.isGitRepo)
-        toast.error(
-          `${project.name} isn't a git repository yet — create one under projects before the agent can use a worktree there`,
+        toast.info(
+          `${project.name} isn't a git repository, so Talos can't use a worktree there. Create one in Settings → Projects.`,
         );
       else if ((project.repo.uncommittedChanges ?? 0) > 0)
         toast.info(
-          `${project.repo.uncommittedChanges} uncommitted change${
-            project.repo.uncommittedChanges === 1 ? "" : "s"
-          } in ${project.name} won't be visible to the agent`,
+          `Talos won't see ${plural(project.repo.uncommittedChanges ?? 0, "uncommitted change")} in ${project.name} when it works in a worktree.`,
         );
       return project;
     } catch (err) {
-      toast.error(
-        (err as { detail?: string })?.detail ?? "Couldn't open that directory",
-      );
+      toast.error(couldnt("open that folder", err));
       return null;
     } finally {
       setBusy(false);

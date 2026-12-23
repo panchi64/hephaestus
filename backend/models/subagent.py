@@ -8,7 +8,9 @@ ended. Kept in memory it would die with the process, leaving unreachable convers
 It is also the single source for the cap (how many are live), the parent's wake (where to
 deliver a report) and the panel, so no copy can go stale.
 
-No ``__backup__``: a sub-agent's work is session history, exported if at all with its thread.
+A backup carries it with its thread. The run it was on stays behind, so one that was working or
+waiting on an answer is restored with the status it last reported, or as stopped, and what names
+its workspace is left out (``services/backup/lineage.py``).
 """
 
 from __future__ import annotations
@@ -18,12 +20,21 @@ from typing import ClassVar
 
 from sqlmodel import Field
 
+from models._backup import BackupRef, BackupSpec
 from models._fields import new_id, utcnow
 from models._table import Table
 
 
 class SubagentRecord(Table, table=True):
     __tablename__: ClassVar[str] = "subagent_records"
+    __backup__: ClassVar[BackupSpec] = BackupSpec(
+        section="threads",
+        order=2,
+        part_of=BackupRef("parent_conversation_id", "Conversation"),
+        omit=("workspace_key", "delegation_id", "base_ref", "parent_run_id"),
+        refs=(BackupRef("project_id", "Project"),),
+        restore_as={"status": {"running": "stopped", "blocked": "stopped"}},
+    )
 
     #: Rides the wire as ``subagent_id`` and keys a panel card. The model addresses a
     #: sub-agent by ``handle`` instead.
@@ -80,6 +91,9 @@ class SubagentRecord(Table, table=True):
     #: The status ``summary_enc`` was filed with while it is still on its way to the parent;
     #: null once it is there. Set at startup, the process ended before handing it over.
     filed_status: str | None = Field(default=None)
+    #: The limit that had cut the agent off before it filed that report (a
+    #: ``runs.stop.StopCause``), which makes it ``stopped`` once the report is there.
+    filed_cause: str | None = Field(default=None)
     #: The status it had ended with, while its current turn owes no report (a message its
     #: parent did not send woke it). A turn that dies with the process goes back to this.
     standing_status: str | None = Field(default=None)

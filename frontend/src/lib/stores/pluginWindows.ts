@@ -14,6 +14,8 @@ export interface WindowSpec {
   minWidth: number;
   minHeight: number;
   resizable: boolean;
+  /** Its title must not be stored, as for one a private thread's run opened. */
+  untold?: boolean;
 }
 
 export interface PluginWindowState extends WindowSpec {
@@ -21,6 +23,13 @@ export interface PluginWindowState extends WindowSpec {
   x: number;
   y: number;
 }
+
+/** The windows as they may be stored: one whose title can't be goes by its plugin's name,
+ *  and is called that after a reload. */
+export const storable = (
+  list: readonly PluginWindowState[],
+): PluginWindowState[] =>
+  list.map(({ untold, ...w }) => (untold ? { ...w, title: w.plugin } : w));
 
 export interface Viewport {
   width: number;

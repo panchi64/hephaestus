@@ -1,5 +1,5 @@
-import { useSearchParams } from "@solidjs/router";
 import type { Accessor } from "solid-js";
+import { useSearchParam } from "./useSearchParam";
 
 /** A tab/filter selection held in the URL instead of a local signal, so the view
  *  is linkable and the back button undoes a switch. The default is kept out of
@@ -10,14 +10,8 @@ export function useTabParam<T extends string>(
   values: readonly T[],
   fallback: T,
 ): [Accessor<T>, (next: T) => void] {
-  const [params, setParams] = useSearchParams();
-  const value = () => {
-    const raw = params[key];
-    return typeof raw === "string" &&
-      (values as readonly string[]).includes(raw)
-      ? (raw as T)
-      : fallback;
-  };
+  const [raw, setParams] = useSearchParam(key);
+  const value = () => values.find((v) => v === raw()) ?? fallback;
   const set = (next: T) =>
     setParams(
       { [key]: next === fallback ? undefined : next },

@@ -123,7 +123,7 @@ export function ViewSnapshotCode(props: {
   // The currently selected file downloads from the entry on stage (this
   // component's own snapshot — independent of whichever TO/FROM is active in
   // the compare selectors above).
-  const armDownload = createDownloadSlot();
+  const armDownload = createDownloadSlot("view");
   createEffect(
     () => ({ path: props.selectedPath, snapshotId: id() }),
     ({ path, snapshotId }) => {
@@ -206,7 +206,7 @@ export function ViewSnapshotCode(props: {
                       <Resource
                         data={text}
                         loadingLabel="Loading file"
-                        errorMessage="Could not load this file."
+                        errorMessage="Couldn't load this file"
                         onRetry={() => void refresh(text)}
                       >
                         {(code) => (
@@ -226,7 +226,7 @@ export function ViewSnapshotCode(props: {
                       <Resource
                         data={diffs}
                         loadingLabel="Loading diff"
-                        errorMessage="Could not load this diff."
+                        errorMessage="Couldn't load this diff"
                         onRetry={() => void refresh(diffs)}
                       >
                         {(list) => {

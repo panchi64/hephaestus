@@ -7,7 +7,7 @@ import {
   Stack,
   type ActionButtonSpec,
 } from "~/ui";
-import { useBriefingSlot } from "./briefingSlot";
+import { useStepSlot } from "./stepSlot";
 
 /** One step under Talos's briefing: the machine's status block, then the single live
  *  question frame. The briefing goes to the screen's one `TalosBriefing` rather than
@@ -15,17 +15,25 @@ import { useBriefingSlot } from "./briefingSlot";
  *  own (a `ChoiceList`). */
 export function StepShell(props: {
   briefing: string;
+  /** Typed text that leaving the step would lose, which the walkthrough asks about. */
+  unsaved?: boolean;
   status?: JSX.Element;
   title: string;
   aside?: JSX.Element;
   buttons?: ActionButtonSpec[];
   children: JSX.Element;
 }): JSX.Element {
-  const setBriefing = useBriefingSlot();
+  const { setBriefing, setUnsaved } = useStepSlot();
   createEffect(
     () => props.briefing,
     (briefing) => {
       setBriefing(briefing);
+    },
+  );
+  createEffect(
+    () => props.unsaved ?? false,
+    (unsaved) => {
+      setUnsaved(unsaved);
     },
   );
 

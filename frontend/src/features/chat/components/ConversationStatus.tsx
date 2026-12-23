@@ -1,6 +1,6 @@
 import { createMemo, createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { StatusCell } from "~/ui";
+import { cx, StatusCell } from "~/ui";
 import type { TaskItem } from "~/lib/stream";
 import type { ContextUsage, ConversationStats } from "../model";
 import {
@@ -9,7 +9,7 @@ import {
   statsDialog,
 } from "~/features/observability";
 import { ContextBar } from "./ContextBar";
-import { taskSummary } from "../taskItems";
+import { taskSummary, tasksAt } from "../taskItems";
 import { TaskRows } from "./TaskRows";
 
 export interface ConversationStatusProps {
@@ -18,6 +18,8 @@ export interface ConversationStatusProps {
   usage: () => ContextUsage | null;
   /** The agent's task list for this thread (backend-owned, read-only). */
   tasks: () => TaskItem[];
+  /** The thread's turn is running, so a task marked as running is being worked on. */
+  live: () => boolean;
   /** The run streaming into this thread, or null. */
   liveRunId: () => string | null;
   /** Ticks when a grant may have changed, so the stats dialog's grants row refetches. */
@@ -25,92 +27,82 @@ export interface ConversationStatusProps {
 }
 
 export interface ConversationStatus {
-  /** The status bar's trailing cells: `Tasks x/y` · `Stats` · the context bar. Each is one `StatusCell`, so the caller can drop them into any
-   *  `StatusBar` group. */
+  /** The status bar's trailing cells: `Tasks x/y` · `Stats` · the context bar. */
   items: () => JSX.Element;
+  /** The cells the bar drops at its narrowest, for the menu behind `more`. */
+  narrowItems: () => JSX.Element;
   /** The task rows `Tasks` discloses, for the top of the composer's dock. */
   taskRows: () => JSX.Element;
 }
 
-/** **What this conversation is doing, at a glance**, as the end of the composer's
- *  status row.
- *
- *  Two render functions rather than one component, because the pieces land in two
- *  places that share one piece of state: the `Tasks` toggle sits in the Composer's
- *  `trailing` slot, and the rows it opens sit at the top of the dock, outside it. The
- *  open state is the one thing both need, so it lives here and each half reads it. A
- *  function rather than a node for each, so either can be mounted afresh — the row goes
- *  with the Composer while a run is parked and comes back with it.
- *
- *  **It does not report what the stream is doing.** A transport word — Streaming, Idle,
- *  Resyncing — restated what the transcript already shows by animating, in the place
- *  the operator is looking. The one that survived, `Disconnected`, moved to the
- *  composer's header line: a dead stream is the one state the transcript can't show by
- *  moving, and it belongs where the run's own marker and clock would otherwise go on
- *  claiming a run that nothing is listening to.
- *
- *  **What remains on the row is what changes turn to turn.** The task count, and the
- *  context bar (the one figure with a ceiling). Every tally — turns, time, speed,
- *  cache, tokens — the per-turn traces and the thread's two settings live in the
- *  dialog `Stats` opens: together on the row they buried the input they sat under.
- *
- *  Every piece is a `StatusCell` of the composer's status bar: the same mono line as
- *  the readouts beside it, with only the hover saying which cells act. */
+/** In the bar until the composer is at its narrowest. */
+const BAR_ONLY = "@max-composer-narrow/composer:hidden";
+/** Out of the bar at every width. The menu is drawn outside the composer, so its copy never
+ *  matches this query and shows. */
+const MENU_ONLY = "@min-[0px]/composer:hidden";
+
+/** Returns functions, not nodes: the status row unmounts with the Composer while a run is
+ *  parked and is mounted afresh afterwards. */
 export function createConversationStatus(
   props: ConversationStatusProps,
 ): ConversationStatus {
   const [tasksOpen, setTasksOpen] = createSignal(false);
-  const summary = createMemo(() => taskSummary(props.tasks()));
+  const tasks = createMemo(() => tasksAt(props.tasks(), props.live()));
+  const summary = createMemo(() => taskSummary(tasks()));
   const hasTasks = () => props.tasks().length > 0;
+
+  const tasksCell = (visibility: string): JSX.Element => (
+    <Show when={hasTasks()}>
+      <StatusCell
+        active={tasksOpen()}
+        aria-expanded={tasksOpen() ? "true" : "false"}
+        aria-label={tasksOpen() ? "Hide the tasks" : "Show the tasks"}
+        onClick={() => setTasksOpen((v) => !v)}
+        class={cx("tabular-nums", visibility)}
+      >
+        {/* A narrow composer keeps the count, tinted info while a task runs. */}
+        <span class="@max-composer-tight/composer:hidden">Tasks</span>
+        <span
+          class={
+            summary().active
+              ? "@max-composer-tight/composer:text-info"
+              : undefined
+          }
+        >
+          {summary().done}/{summary().total}
+        </span>
+        {/* Info blue, not warn amber: a running task is live data. */}
+        <Show when={summary().active}>
+          <span class="text-info @max-composer-tight/composer:hidden">
+            · active
+          </span>
+        </Show>
+      </StatusCell>
+    </Show>
+  );
+
+  // Offered once there is anything behind it: figures, or a saved thread whose settings and
+  // turns the dialog holds.
+  const statsCell = (visibility: string): JSX.Element => (
+    <Show
+      when={props.conversationId() !== null || (props.stats()?.steps ?? 0) > 0}
+    >
+      <StatusCell
+        active={statsDialog() !== null}
+        aria-haspopup="dialog"
+        aria-label="Thread stats, traces and settings"
+        onClick={() => openStatsDialog("overview")}
+        class={visibility}
+      >
+        Stats
+      </StatusCell>
+    </Show>
+  );
 
   const items = (): JSX.Element => (
     <>
-      {/* The count and the active flag answer "how far along" on their own; the task
-          text is what the operator opens when the answer is "not far". */}
-      <Show when={hasTasks()}>
-        <StatusCell
-          active={tasksOpen()}
-          aria-expanded={tasksOpen() ? "true" : "false"}
-          aria-label={tasksOpen() ? "Hide the tasks" : "Show the tasks"}
-          onClick={() => setTasksOpen((v) => !v)}
-          class="tabular-nums"
-        >
-          {/* A narrow composer keeps the count, tinted info while a task runs. */}
-          <span class="@max-composer-tight/composer:hidden">Tasks</span>
-          <span
-            class={
-              summary().active
-                ? "@max-composer-tight/composer:text-info"
-                : undefined
-            }
-          >
-            {summary().done}/{summary().total}
-          </span>
-          {/* Info blue, not warn amber: a running task is live data. */}
-          <Show when={summary().active}>
-            <span class="text-info @max-composer-tight/composer:hidden">
-              · active
-            </span>
-          </Show>
-        </StatusCell>
-      </Show>
-
-      {/* Offered once there is anything behind it: figures, or a saved thread whose
-          settings and turns the dialog holds. */}
-      <Show
-        when={
-          props.conversationId() !== null || (props.stats()?.steps ?? 0) > 0
-        }
-      >
-        <StatusCell
-          active={statsDialog() !== null}
-          aria-haspopup="dialog"
-          aria-label="Conversation stats, traces and settings"
-          onClick={() => openStatsDialog("overview")}
-        >
-          Stats
-        </StatusCell>
-      </Show>
+      {tasksCell(BAR_ONLY)}
+      {statsCell(BAR_ONLY)}
       <StatsDialog
         conversationId={props.conversationId}
         stats={props.stats}
@@ -118,16 +110,14 @@ export function createConversationStatus(
         grantsRevalidate={props.grantsRevalidate}
       />
 
-      {/* Only once a run has reported. The gauge used to be unconditional and paint an
-          alert-toned "context window unknown" whenever it had nothing — which on a
-          brand-new thread is simply *before the first turn*, so a fresh chat opened on
-          a red gauge announcing a fault that had not been established. The
-          genuinely-unknown case is the send gate's, which blocks SEND and explains. */}
+      {/* Only once a run has reported: an unknown window is the send gate's to explain. */}
       <Show when={props.usage()}>
         {(usage) => (
           <ContextBar
             usage={usage()}
             lastRequest={props.stats()?.lastRequest}
+            // A phone's strip has no room for it beside Queue and Stop & correct.
+            class={props.live() ? "@max-sm/composer:hidden" : undefined}
           />
         )}
       </Show>
@@ -139,10 +129,17 @@ export function createConversationStatus(
   const taskRows = (): JSX.Element => (
     <Show when={tasksOpen() && hasTasks()}>
       <div class="pb-2">
-        <TaskRows items={props.tasks} />
+        <TaskRows items={tasks} />
       </div>
     </Show>
   );
 
-  return { items, taskRows };
+  const narrowItems = (): JSX.Element => (
+    <>
+      {tasksCell(MENU_ONLY)}
+      {statsCell(MENU_ONLY)}
+    </>
+  );
+
+  return { items, narrowItems, taskRows };
 }

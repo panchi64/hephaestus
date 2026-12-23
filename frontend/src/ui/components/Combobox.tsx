@@ -12,10 +12,15 @@ import { cx } from "../cx";
 import { Text } from "../primitives/Text";
 import { Icon } from "../primitives/Icon";
 import { type IconName } from "../icons/registry";
+import { Button } from "./Button";
 import { cursorStep } from "./listCursor";
 import { Popover } from "./Popover";
 import { ListGroupHeader } from "./ListGroupHeader";
-import { STATUS_CELL_ACTION_CLASS, STATUS_CELL_CLASS } from "./StatusBar";
+import {
+  STATUS_CELL_ACTION_CLASS,
+  STATUS_CELL_CLASS,
+  STATUS_CELL_FLEXIBLE_CLASS,
+} from "./StatusBar";
 
 export interface ComboboxOption {
   value: string;
@@ -44,6 +49,8 @@ export interface ComboboxProps {
   align?: "left" | "right";
   /** Message when discovery returned nothing. */
   emptyHint?: string;
+  /** What to do about it, under the hint. The list closes first. */
+  emptyAction?: { label: string; onClick: () => void };
   /** Drop the trigger's fill and its minimum width, so it reads as a line of text
    *  with a chevron rather than a control.
    *
@@ -190,9 +197,7 @@ export function Combobox(props: ComboboxProps): JSX.Element {
               ? cx(
                   STATUS_CELL_CLASS,
                   STATUS_CELL_ACTION_CLASS,
-                  // `min-w-0`: a cell sizes to its content, but this one holds a model
-                  // id that may run to forty characters, and it must truncate inside a
-                  // capped wrapper rather than push the bar wider.
+                  STATUS_CELL_FLEXIBLE_CLASS,
                   "w-full min-w-0 text-text",
                 )
               : cx(
@@ -278,12 +283,25 @@ export function Combobox(props: ComboboxProps): JSX.Element {
               <Show
                 when={filtered().length > 0}
                 fallback={
-                  <div class="px-3 py-2">
+                  <div class="flex flex-col items-start gap-2 px-3 py-2">
                     <Text variant="caption" tone="dim">
                       {props.groups.length === 0
                         ? (props.emptyHint ?? "No options")
                         : "No matches"}
                     </Text>
+                    <Show when={props.groups.length === 0 && props.emptyAction}>
+                      {(action) => (
+                        <Button
+                          size="sm"
+                          onClick={() => {
+                            close();
+                            action().onClick();
+                          }}
+                        >
+                          {action().label}
+                        </Button>
+                      )}
+                    </Show>
                   </div>
                 }
               >

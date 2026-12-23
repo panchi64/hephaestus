@@ -11,55 +11,35 @@ import {
   StatusFlag,
   Text,
   Textarea,
+  errorText,
   toast,
 } from "~/ui";
-import { timestamp } from "~/lib/format";
+import { fieldsAfterSave } from "~/lib/createDraft";
+import { dateTime } from "~/lib/format";
+import { failureText } from "~/features/library/model";
+import { setWorkflowShownWithToast } from "../actions";
 import {
   refreshWorkflows,
   updateWorkflow,
   useWorkflows,
   workflowErrorField,
-  workflowErrorMessage,
 } from "../data";
 import {
   charCount,
+  draftOf,
+  hasDraftChanges,
   workflowStatusFlag,
   workflowStatusLabel,
   WORKFLOW_BODY_MAX,
   type Workflow,
+  type WorkflowDraft,
 } from "../model";
 import {
   WorkflowFields,
   type WorkflowFieldErrors,
 } from "../components/WorkflowFields";
 
-interface WorkflowDraft {
-  name: string;
-  title: string;
-  description: string;
-  argumentHint: string;
-  body: string;
-}
-
-function draftOf(workflow: Workflow): WorkflowDraft {
-  return {
-    name: workflow.name,
-    title: workflow.title,
-    description: workflow.description,
-    argumentHint: workflow.argumentHint ?? "",
-    body: workflow.body,
-  };
-}
-
-/**
- * The template in the main column, everything the picker shows in the aside.
- *
- * **Read out of the list rather than fetched on its own.** A workflow is four short
- * fields and a template; the list already ships all of it, so a `GET` per open would be
- * a second round trip for bytes this screen is holding. That is only true because there
- * is no summary/detail split to go stale — the moment one exists, this becomes a real
- * detail resource like the skill editor's.
- */
+/** The template in the main column, everything the picker shows in the aside. */
 export function WorkflowEditorScreen(props: {
   id: string;
   onBack: () => void;
@@ -89,71 +69,52 @@ function WorkflowEditor(props: {
     argumentHint: "",
     body: "",
   });
-  const [snapshot, setSnapshot] = createSignal("");
+  /** What the backend holds; null until the draft is seeded from it. */
+  const [stored, setStored] = createSignal<WorkflowDraft | null>(null);
   const [errors, setErrors] = createSignal<WorkflowFieldErrors>({});
-  const [showSaved, setShowSaved] = createSignal(false);
+  // One object per save, so each save restarts the countdown.
+  const [savedMark, setSavedMark] = createSignal<object | null>(null);
+  const showSaved = () => savedMark() !== null;
   const [busy, setBusy] = createSignal(false);
 
-  // Seed the draft once the workflow resolves. Reset when the id changes so a reused
-  // editor instance doesn't keep the previous one's draft.
-  //
-  // A **signal**, not a plain `let`, and that is load-bearing rather than tidy. Effects
-  // run after render, so this is still false when the SAVE button's `disabled` binding
-  // first evaluates — and `seeded && …` short-circuits, so that binding would subscribe
-  // to nothing at all and never re-run, leaving SAVE disabled no matter what is typed.
-  // Reading a signal registers the dependency even when the rest is short-circuited past.
-  const [seeded, setSeeded] = createSignal(false);
+  createEffect(savedMark, (mark) => {
+    if (!mark) return;
+    const id = setTimeout(() => setSavedMark(null), 2000);
+    return () => clearTimeout(id);
+  });
+
   createEffect(
-    () => props.id,
-    () => {
-      setSeeded(false);
-      setSnapshot("");
-      setErrors({});
-    },
-    { defer: true },
-  );
-  createEffect(
-    () => (seeded() ? undefined : workflow()),
+    () => (stored() ? undefined : workflow()),
     (w) => {
       if (!w) return;
       const init = draftOf(w);
       setDraft(() => init);
-      setSnapshot(JSON.stringify(init));
-      setSeeded(true);
+      setStored(init);
     },
   );
 
-  // A plain thunk, deliberately **not** a `createMemo` — which is the obvious-looking
-  // change and breaks the SAVE button. Spreading a store inside a memo leaves it with no
-  // registered dependency to invalidate on, so it computes once, `isDirty()` stays false
-  // forever, and the button never re-enables no matter what is typed. Re-stringifying
-  // five short fields per read costs nothing; the skill editor next door does the same.
-  const currentJson = () => JSON.stringify({ ...draft });
-  const isDirty = () => seeded() && currentJson() !== snapshot();
+  const isDirty = () => hasDraftChanges(draft, stored());
 
   async function handleSave(): Promise<void> {
     if (!isDirty() || busy()) return;
     setBusy(true);
     setErrors({});
+    const sent: WorkflowDraft = {
+      name: draft.name,
+      title: draft.title,
+      description: draft.description,
+      argumentHint: draft.argumentHint,
+      body: draft.body,
+    };
     try {
-      const saved = await updateWorkflow(props.id, {
-        name: draft.name,
-        title: draft.title,
-        description: draft.description,
-        argumentHint: draft.argumentHint,
-        body: draft.body,
-      });
-      // Re-snapshot from what came back, so the editor is clean against what the backend
-      // actually stored rather than what was typed at it — a name is normalised on the
-      // way in, and the operator should see the normalised one.
+      const saved = await updateWorkflow(props.id, sent);
+      // From what came back: the backend normalises the name.
       const next = draftOf(saved);
-      setDraft(() => next);
-      setSnapshot(JSON.stringify(next));
-      setShowSaved(true);
+      setDraft((d) => fieldsAfterSave(d, sent, next));
+      setStored(next);
+      setSavedMark({});
       toast.success("Workflow saved");
-      setTimeout(() => setShowSaved(false), 2000);
     } catch (err) {
-      const message = workflowErrorMessage(err, "Could not save the workflow.");
       const field = workflowErrorField(err);
       if (
         field === "name" ||
@@ -162,34 +123,18 @@ function WorkflowEditor(props: {
         field === "argument hint" ||
         field === "body"
       ) {
-        setErrors({ [field]: message });
+        setErrors({ [field]: errorText(err) });
       } else {
-        toast.error(message);
+        toast.error(failureText("Couldn't save the workflow", err));
       }
     } finally {
       setBusy(false);
     }
   }
 
-  async function handleEnabledToggle(): Promise<void> {
+  function toggleShown(): void {
     const current = workflow();
-    if (!current) return;
-    const next = !current.enabled;
-    try {
-      await updateWorkflow(props.id, { enabled: next });
-      toast.success(
-        next
-          ? "Back in the menu."
-          : "Out of the menu — still here, not offered.",
-      );
-    } catch (err) {
-      toast.error(
-        workflowErrorMessage(
-          err,
-          `Could not turn this workflow ${next ? "on" : "off"}.`,
-        ),
-      );
-    }
+    if (current) void setWorkflowShownWithToast(current, !current.enabled);
   }
 
   const toolsPanel = () => (
@@ -231,11 +176,9 @@ function WorkflowEditor(props: {
           size="sm"
           leading="check"
           block
-          onClick={() => void handleEnabledToggle()}
+          onClick={toggleShown}
         >
-          {workflow()?.enabled
-            ? "Take out of the menu"
-            : "Put back in the menu"}
+          {workflow()?.enabled ? "Hide from menu" : "Show in menu"}
         </Button>
       </Panel>
     </>
@@ -247,8 +190,8 @@ function WorkflowEditor(props: {
       fallback={
         <EmptyState
           icon="terminal"
-          message="Workflow not found"
-          hint="The requested workflow does not exist."
+          message="That workflow wasn't found"
+          hint="It may have been deleted."
           action={
             <Button
               variant="default"
@@ -270,7 +213,7 @@ function WorkflowEditor(props: {
           meta={
             <Text variant="micro" tone="dim">
               {charCount(draft.body, WORKFLOW_BODY_MAX)} · UPDATED{" "}
-              {timestamp(w().updatedAt)}
+              {dateTime(w().updatedAt)}
             </Text>
           }
           status={
@@ -280,13 +223,13 @@ function WorkflowEditor(props: {
           }
           actions={
             <Button
-              variant={showSaved() ? "default" : "primary"}
-              leading={showSaved() ? "check" : "download"}
+              variant={showSaved() && !isDirty() ? "default" : "primary"}
+              leading={showSaved() && !isDirty() ? "check" : "download"}
               size="sm"
               disabled={!isDirty() || busy()}
               onClick={() => void handleSave()}
             >
-              {showSaved() ? "Saved" : "Save"}
+              {showSaved() && !isDirty() ? "Saved" : "Save"}
             </Button>
           }
           aside={toolsPanel}
@@ -294,8 +237,8 @@ function WorkflowEditor(props: {
           <Stack gap={2} class="h-full">
             <Text variant="micro" tone="dim">
               This goes in front of the model for the turn it is invoked on, and
-              is not kept in the conversation afterwards — so editing it changes
-              what the next invocation does rather than rewriting history.
+              is not kept in the thread afterwards, so editing it changes what
+              the next invocation does rather than rewriting history.
             </Text>
             <Textarea
               value={draft.body}

@@ -23,6 +23,7 @@ import hashlib
 from collections.abc import Collection, Hashable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import batched
 from typing import override
 
 import numpy as np
@@ -32,11 +33,12 @@ from sqlmodel import Session, col, delete, select, update
 from core.db import in_session
 from core.vault import Vault
 from models.corpus import CorpusChunk
+from models.upload import select_private_ids
 from services.chunking import Chunk
 from services.corpus.adapter import CorpusHit
 from services.embeddings import Embedder, decode_vector, embed_and_seal_rows
+from services.recall_index import ID_BATCH, Doc, Loaded, Query, RecallIndex
 from services.recall_index import Collection as RecallCollection
-from services.recall_index import Doc, Loaded, Query, RecallIndex
 
 
 def content_hash(text: str) -> str:
@@ -51,12 +53,6 @@ def item_of(external_ref: str) -> str:
     and the only thing two crawls can compare. Split on the **last** ``#`` so a path that
     itself contains one stays intact."""
     return external_ref.rsplit("#", 1)[0]
-
-
-# How many ids one delete statement binds. A wide re-crawl (a whole subtree removed) can
-# doom more rows than SQLite will accept parameters for in a single statement, so the
-# prune goes out in batches rather than betting on the driver's limit.
-_DELETE_BATCH = 500
 
 
 @dataclass(frozen=True)
@@ -263,12 +259,8 @@ class CorpusChunkStore:
                 keep = live_hashes.get(item)
                 if item not in live or (keep is not None and chash not in keep):
                     doomed.append(row_id)
-            for start in range(0, len(doomed), _DELETE_BATCH):
-                _ = session.exec(
-                    delete(CorpusChunk).where(
-                        col(CorpusChunk.id).in_(doomed[start : start + _DELETE_BATCH])
-                    )
-                )
+            for some in batched(doomed, ID_BATCH, strict=False):
+                _ = session.exec(delete(CorpusChunk).where(col(CorpusChunk.id).in_(some)))
             return len(doomed)
 
         return await in_session(self._engine, work)
@@ -314,15 +306,17 @@ class CorpusChunkStore:
         source_kind: str | None = None,
         current_model: str | None = None,
         batch_size: int = 64,
+        include_private: bool = True,
     ) -> int:
         """Embed chunks whose vector is missing, or was produced by a model other than
         ``current_model`` (the EMB-2 heal path after an embedding-model change). Scoped
         to one ``source_id`` or one ``source_kind`` when given, else the owner's whole
         chunk store (the global heal). A per-surface heal passes its ``source_kind`` so
         it touches only its own chunks, not every other surface's. Reuses the one shared
-        embed→seal loop. Returns how many chunks were embedded."""
+        embed→seal loop. Returns how many chunks were embedded; without
+        ``include_private`` private uploads are embedded all the same but not counted."""
 
-        def pending(session: Session) -> list[tuple[str, str]]:
+        def pending(session: Session) -> list[tuple[str, str, str]]:
             query = select(CorpusChunk).where(CorpusChunk.owner_id == owner_id)
             if source_id is not None:
                 query = query.where(CorpusChunk.source_id == source_id)
@@ -338,10 +332,18 @@ class CorpusChunkStore:
                     )
                 )
             rows = session.exec(query).all()
-            return [(row.id, self._vault.decrypt_str(row.text_enc)) for row in rows]
+            return [(row.id, self._vault.decrypt_str(row.text_enc), row.source_id) for row in rows]
+
+        def private_uploads(session: Session) -> set[str]:
+            return set(session.exec(select_private_ids(owner_id)).all())
 
         rows = await in_session(self._engine, pending)
-        items = [(rid, text) for rid, text in rows if text.strip()]
+        private = set[str]() if include_private else await in_session(self._engine, private_uploads)
+        items: list[tuple[str, str]] = []
+        uncounted: list[tuple[str, str]] = []
+        for rid, text, source in rows:
+            if text.strip():
+                (uncounted if source in private else items).append((rid, text))
         return await embed_and_seal_rows(
             engine=self._engine,
             vault=self._vault,
@@ -350,6 +352,7 @@ class CorpusChunkStore:
             model_cls=CorpusChunk,
             pending=items,
             batch_size=batch_size,
+            uncounted=uncounted,
         )
 
     # --- read path --------------------------------------------------------
@@ -414,15 +417,18 @@ class CorpusChunkStore:
 
         return await in_session(self._engine, work)
 
-    async def count_all(self, owner_id: str) -> int:
+    async def count_all(self, owner_id: str, *, include_private: bool = False) -> int:
         """Total chunks across every chunked source (the corpus-stats readout)."""
 
         def work(session: Session) -> int:
-            return session.exec(
+            query = (
                 select(func.count())
                 .select_from(CorpusChunk)
                 .where(CorpusChunk.owner_id == owner_id)
-            ).one()
+            )
+            if not include_private:
+                query = query.where(col(CorpusChunk.source_id).not_in(select_private_ids(owner_id)))
+            return session.exec(query).one()
 
         return await in_session(self._engine, work)
 
@@ -477,8 +483,11 @@ class CorpusChunkStore:
         ids = [hit.doc.id for hit in ranked]
 
         def work(session: Session) -> list[CorpusHit]:
-            rows = session.exec(select(CorpusChunk).where(col(CorpusChunk.id).in_(ids))).all()
-            text = {row.id: self._vault.decrypt_str(row.text_enc) for row in rows}
+            text = {
+                row.id: self._vault.decrypt_str(row.text_enc)
+                for some in batched(ids, ID_BATCH, strict=False)
+                for row in session.exec(select(CorpusChunk).where(col(CorpusChunk.id).in_(some)))
+            }
             return [
                 CorpusHit(
                     gid=f"{hit.doc.meta.source_id}:{hit.doc.meta.external_ref}",

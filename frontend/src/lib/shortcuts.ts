@@ -1,11 +1,11 @@
 /** Every keyboard shortcut the app answers, as the operator reads them in
- *  Settings → Keyboard. The bindings themselves live with the surfaces that own them
- *  (`useKeymap` callers and the composer's key handler); a binding added there needs
- *  its row here. */
+ *  Settings → Keyboard. The bindings themselves live with the surfaces that own them.
+ *  `useKeymap` takes only a combo listed here; a key the composer handles itself isn't
+ *  checked, and needs its row all the same. */
 
 export interface Shortcut {
   /** Keys pressed together, in order. `mod` prints as ⌘ on macOS and Ctrl elsewhere. */
-  keys: string[];
+  keys: readonly string[];
   action: string;
 }
 
@@ -13,18 +13,19 @@ export interface ShortcutGroup {
   label: string;
   /** Where the group's keys apply, when that is not everywhere. */
   scope?: string;
-  shortcuts: Shortcut[];
+  shortcuts: readonly Shortcut[];
 }
 
-export const SHORTCUT_GROUPS: ShortcutGroup[] = [
+const GROUPS = [
   {
     label: "Anywhere",
+    scope: "Except while a dialog is open",
     shortcuts: [
       { keys: ["mod", "shift", "O"], action: "New thread" },
       { keys: ["mod", "alt", "↑"], action: "Open the thread above" },
       { keys: ["mod", "alt", "↓"], action: "Open the thread below" },
       { keys: ["/"], action: "Search threads" },
-      { keys: ["mod", "B"], action: "Fold or unfold the rail" },
+      { keys: ["mod", "B"], action: "Collapse or expand the rail" },
       { keys: ["?"], action: "Show this list" },
     ],
   },
@@ -72,7 +73,38 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       },
     ],
   },
-];
+] as const satisfies readonly ShortcutGroup[];
+
+export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = GROUPS;
+
+/** How a binding spells a key the list prints differently. */
+interface Spelling {
+  "↑": "arrowup";
+  "↓": "arrowdown";
+  "↵": "enter";
+  esc: "escape";
+  // `?` is Shift+/ on most layouts.
+  "?": "?" | "shift+?";
+  "1–9": `${number}`;
+  "↑ ↓": "arrowup" | "arrowdown";
+  "[ ]": "[" | "]";
+}
+type Spelled<Key extends string> = Key extends keyof Spelling
+  ? Spelling[Key]
+  : Lowercase<Key>;
+type Combo<Keys extends readonly string[]> = Keys extends readonly [
+  infer First extends string,
+  ...infer Rest extends string[],
+]
+  ? Rest extends []
+    ? Spelled<First>
+    : `${Spelled<First>}+${Combo<Rest>}`
+  : never;
+
+/** The combos a binding may answer: those with a row in the list. */
+export type ListedCombo = Combo<
+  (typeof GROUPS)[number]["shortcuts"][number]["keys"]
+>;
 
 const MAC_GLYPH: Record<string, string> = {
   mod: "⌘",
@@ -86,7 +118,7 @@ const OTHER_WORD: Record<string, string> = {
 };
 
 /** A chord as it is printed: `⌘⇧O` on macOS, `Ctrl+Shift+O` elsewhere. */
-export function formatChord(keys: string[], mac: boolean): string {
+export function formatChord(keys: readonly string[], mac: boolean): string {
   return mac
     ? keys.map((k) => MAC_GLYPH[k] ?? k).join("")
     : keys.map((k) => OTHER_WORD[k] ?? k).join("+");

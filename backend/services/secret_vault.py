@@ -136,9 +136,9 @@ class SecretVaultService:
         unlocked — mirroring ``core.vault.Vault.setup``, with an independent salt so this
         passphrase derives nothing the login password does (and vice versa)."""
         if not passphrase:
-            raise ValueError("passphrase must not be empty")
+            raise ValueError("Enter a passphrase.")
         if await self._config(owner_id) is not None:
-            raise SecretVaultAlreadyConfigured("the password vault is already configured")
+            raise SecretVaultAlreadyConfigured("The password vault is already set up.")
 
         key = crypto.generate_dek()
         salt = crypto.generate_salt()
@@ -166,7 +166,7 @@ class SecretVaultService:
         wrapped key reads as a failed unlock rather than a crash."""
         config = await self._config(owner_id)
         if config is None:
-            raise SecretVaultNotConfigured("the password vault has not been set up")
+            raise SecretVaultNotConfigured("The password vault isn't set up yet.")
         if not await asyncio.to_thread(crypto.verify_password, config.verifier, passphrase):
             return False
         kek = await asyncio.to_thread(
@@ -221,7 +221,7 @@ class SecretVaultService:
     ) -> SecretEntryView:
         key = self._require_key(owner_id)
         if not name.strip():
-            raise ValueError("name must not be empty")
+            raise ValueError("Give the entry a name.")
         row = SecretEntry(
             owner_id=owner_id,
             name_enc=self._seal(key, name),
@@ -251,7 +251,7 @@ class SecretVaultService:
         row = await self._row(owner_id, entry_id)
         if name is not None:
             if not name.strip():
-                raise ValueError("name must not be empty")
+                raise ValueError("Give the entry a name.")
             row.name_enc = self._seal(key, name)
         if username is not None:
             row.username_enc = self._seal(key, username)

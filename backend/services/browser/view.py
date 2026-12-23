@@ -18,6 +18,7 @@ from typing import Annotated, Literal, cast
 from playwright.async_api import Page
 from pydantic import BaseModel, Field
 
+from core.tasks import TaskSet
 from services.shapes import as_dict
 
 from .live import CdpSession, LiveBrowser
@@ -91,18 +92,14 @@ async def frames(live: LiveBrowser, alive: Callable[[], bool]) -> AsyncIterator[
     """Screencast frames of the session's current page while ``alive()``, following the
     agent from tab to tab; a ``closed`` event when the session ends."""
     newest: asyncio.Queue[dict[str, object]] = asyncio.Queue(maxsize=1)
-    acks: set[asyncio.Task[object]] = set()
+    acks = TaskSet("browser view acks")
     page: Page | None = None
     cdp: CdpSession | None = None
     title = ""
 
     def on_frame(session: CdpSession, params: dict[str, object]) -> None:
         # Acknowledged on the session it came from, which may still be starting.
-        ack = asyncio.ensure_future(
-            session.send("Page.screencastFrameAck", {"sessionId": params["sessionId"]})
-        )
-        acks.add(ack)
-        ack.add_done_callback(_settled(acks))
+        _ = acks.spawn(_ack(session, params["sessionId"]))
         meta = as_dict(params.get("metadata", {})) or {}
         frame: dict[str, object] = {
             "type": "frame",
@@ -135,8 +132,13 @@ async def frames(live: LiveBrowser, alive: Callable[[], bool]) -> AsyncIterator[
         yield {"type": "closed"}
     finally:
         await _stop(cdp)
-        for ack in acks:
-            _ = ack.cancel()
+        acks.cancel()
+
+
+async def _ack(session: CdpSession, frame_id: object) -> None:
+    # A closing page refuses the ack, which nothing can act on.
+    with contextlib.suppress(Exception):
+        _ = await session.send("Page.screencastFrameAck", {"sessionId": frame_id})
 
 
 def _current_page(live: LiveBrowser) -> Page | None:
@@ -170,15 +172,6 @@ async def _stop(cdp: CdpSession | None) -> None:
         _ = await cdp.send("Page.stopScreencast")
     with contextlib.suppress(Exception):
         await cdp.detach()
-
-
-def _settled(tasks: set[asyncio.Task[object]]) -> Callable[[asyncio.Task[object]], None]:
-    def done(task: asyncio.Task[object]) -> None:
-        tasks.discard(task)
-        if not task.cancelled():
-            _ = task.exception()
-
-    return done
 
 
 async def dispatch(live: LiveBrowser, event: ViewInput) -> None:

@@ -28,6 +28,11 @@ class NotFoundError(HephaestusError):
     """A requested resource does not exist."""
 
 
+def gone(what: str) -> NotFoundError:
+    """The wording for a thing that isn't there; ``what`` is the operator's word for it."""
+    return NotFoundError(f"This {what} no longer exists.")
+
+
 class InvalidInputError(HephaestusError):
     """The caller supplied something well-formed but unacceptable: a blank name, a path that
     isn't a model of the expected shape, a launch flag the engine can't use.
@@ -134,7 +139,9 @@ class RateLimitedError(HephaestusError):
     can surface a ``Retry-After``."""
 
     def __init__(self, retry_after_s: float) -> None:
-        super().__init__(f"rate limit exceeded; retry in {retry_after_s:.1f}s")
+        # A limiter that never refills gives an infinite wait.
+        wait = f"in {max(1.0, retry_after_s):.0f}s" if retry_after_s < float("inf") else "later"
+        super().__init__(f"Too many attempts. Try again {wait}.")
         self.retry_after_s: float = retry_after_s
 
 

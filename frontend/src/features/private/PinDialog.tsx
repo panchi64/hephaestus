@@ -1,38 +1,45 @@
-import { Match, Show, Switch, createSignal } from "solid-js";
+import { createEffect, createSignal, Match, Show, Switch } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { isApiError } from "~/lib/api";
 import {
   ASSET_IDS,
   Button,
+  discardThen,
   FramedOverlay,
   Input,
   Reveal,
   Row,
+  SavingFields,
   Stack,
   StatusFlag,
   Text,
 } from "~/ui";
 import { setPrivatePin, unlockPrivate } from "./actions";
-import { pinRequest, privateStatus, settlePin, type PinMode } from "./store";
+import {
+  pinRequest,
+  privateStatus,
+  settlePin,
+  type PinMode,
+  type PinRequest,
+} from "./store";
 
 const TITLE_ID = "private-pin-title";
 const PIN_PATTERN = /^\d{4,12}$/;
 
-/** The one PIN prompt, mounted once at the app root and opened through `requestPin`.
- *
- *  The unlock plate's register (the login and setup plates of the design system's
- *  construction reveal) on the framed overlay,
- *  because it is the same act: a place opened with a secret. */
+/** The one PIN prompt, mounted once at the app root and opened through `requestPin`. */
 export function PinDialogHost(): JSX.Element {
+  // Only a half-made new PIN is worth asking about; an unlock attempt is not.
+  const [dirty, setDirty] = createSignal(false);
   return (
     <FramedOverlay
       open={pinRequest() !== null}
       onClose={() => settlePin(false)}
+      dirty={pinRequest() !== null && dirty()}
       labelledBy={TITLE_ID}
       class="max-w-sm"
     >
       <Show when={pinRequest()} keyed>
-        {(request) => <PinForm initial={request.mode} />}
+        {(request) => <PinForm request={request} onDirty={setDirty} />}
       </Show>
     </FramedOverlay>
   );
@@ -41,8 +48,11 @@ export function PinDialogHost(): JSX.Element {
 /** `reset` is `change` proved with the account password instead of the old PIN. */
 type FormMode = PinMode | "reset";
 
-function PinForm(props: { initial: PinMode }): JSX.Element {
-  const [mode, setMode] = createSignal<FormMode>(props.initial);
+function PinForm(props: {
+  request: PinRequest;
+  onDirty: (dirty: boolean) => void;
+}): JSX.Element {
+  const [mode, setMode] = createSignal<FormMode>(() => props.request.mode);
   const [pin, setPin] = createSignal("");
   const [confirmPin, setConfirmPin] = createSignal("");
   const [proof, setProof] = createSignal("");
@@ -51,6 +61,11 @@ function PinForm(props: { initial: PinMode }): JSX.Element {
 
   const choosing = () => mode() !== "unlock";
   const minutes = () => privateStatus()?.relock_minutes ?? 15;
+  const dirty = (): boolean =>
+    choosing() && (pin() + confirmPin() + proof()).length > 0;
+  createEffect(dirty, (value) => {
+    props.onDirty(value);
+  });
 
   const switchTo = (next: FormMode): void => {
     setMode(next);
@@ -79,6 +94,7 @@ function PinForm(props: { initial: PinMode }): JSX.Element {
     }
     setError("");
     setPending(true);
+    const { request } = props;
     try {
       const current = mode();
       if (current === "unlock") await unlockPrivate(pin());
@@ -86,7 +102,7 @@ function PinForm(props: { initial: PinMode }): JSX.Element {
       else if (current === "change")
         await setPrivatePin(pin(), { currentPin: proof() });
       else await setPrivatePin(pin(), { password: proof() });
-      settlePin(true);
+      settlePin(true, request);
     } catch (err) {
       setError(describe(err, mode()));
     } finally {
@@ -101,7 +117,7 @@ function PinForm(props: { initial: PinMode }): JSX.Element {
           <Switch>
             <Match when={mode() === "unlock"}>
               <StatusFlag status="idle" dot>
-                Private chats locked
+                Private threads locked
               </StatusFlag>
             </Match>
             <Match when={mode() === "set"}>
@@ -119,11 +135,11 @@ function PinForm(props: { initial: PinMode }): JSX.Element {
         <Text variant="caption" tone="dim">
           <Switch>
             <Match when={mode() === "unlock"}>
-              Enter your PIN to open private chats. They lock again after{" "}
+              Enter your PIN to open private threads. They lock again after{" "}
               {minutes()} idle minutes.
             </Match>
             <Match when={mode() === "set"}>
-              Private chats are hidden from other sessions, and every read of
+              Private threads are hidden from other threads, and every read of
               one asks you first. Choose a 4 to 12 digit PIN to open them.
             </Match>
             <Match when={mode() === "change"}>
@@ -136,47 +152,49 @@ function PinForm(props: { initial: PinMode }): JSX.Element {
         </Text>
       </Stack>
 
-      <Show when={mode() === "change" || mode() === "reset"}>
+      <SavingFields saving={pending()}>
+        <Show when={mode() === "change" || mode() === "reset"}>
+          <Input
+            label={mode() === "reset" ? "Password" : "Current PIN"}
+            type="password"
+            inputmode={mode() === "reset" ? "text" : "numeric"}
+            autocomplete={mode() === "reset" ? "current-password" : "off"}
+            value={proof()}
+            onInput={(e) => {
+              setProof(e.currentTarget.value);
+              setError("");
+            }}
+          />
+        </Show>
         <Input
-          label={mode() === "reset" ? "Password" : "Current PIN"}
-          type="password"
-          inputmode={mode() === "reset" ? "text" : "numeric"}
-          autocomplete={mode() === "reset" ? "current-password" : "off"}
-          value={proof()}
-          onInput={(e) => {
-            setProof(e.currentTarget.value);
-            setError("");
-          }}
-        />
-      </Show>
-      <Input
-        label={choosing() ? "New PIN" : "PIN"}
-        type="password"
-        inputmode="numeric"
-        autocomplete="off"
-        autofocus
-        maxlength={12}
-        placeholder="••••"
-        value={pin()}
-        onInput={(e) => {
-          setPin(e.currentTarget.value);
-          setError("");
-        }}
-      />
-      <Show when={choosing()}>
-        <Input
-          label="Confirm PIN"
+          label={choosing() ? "New PIN" : "PIN"}
           type="password"
           inputmode="numeric"
           autocomplete="off"
+          autofocus
           maxlength={12}
-          value={confirmPin()}
+          placeholder="••••"
+          value={pin()}
           onInput={(e) => {
-            setConfirmPin(e.currentTarget.value);
+            setPin(e.currentTarget.value);
             setError("");
           }}
         />
-      </Show>
+        <Show when={choosing()}>
+          <Input
+            label="Confirm PIN"
+            type="password"
+            inputmode="numeric"
+            autocomplete="off"
+            maxlength={12}
+            value={confirmPin()}
+            onInput={(e) => {
+              setConfirmPin(e.currentTarget.value);
+              setError("");
+            }}
+          />
+        </Show>
+      </SavingFields>
       <Show when={error()}>
         <Reveal>
           <Text variant="caption" tone="alert">
@@ -196,7 +214,11 @@ function PinForm(props: { initial: PinMode }): JSX.Element {
             Forgot PIN
           </Button>
         </Show>
-        <Button variant="ghost" type="button" onClick={() => settlePin(false)}>
+        <Button
+          variant="ghost"
+          type="button"
+          onClick={() => void discardThen(dirty(), () => settlePin(false))}
+        >
           Cancel
         </Button>
         <Button
@@ -216,7 +238,7 @@ function PinForm(props: { initial: PinMode }): JSX.Element {
 }
 
 function describe(err: unknown, mode: FormMode): string {
-  if (!isApiError(err)) return "Unable to reach the backend.";
+  if (!isApiError(err)) return "Couldn't reach the backend.";
   if (err.status === 429) return "Too many attempts. Wait a moment.";
   if (err.status === 403)
     return mode === "unlock"

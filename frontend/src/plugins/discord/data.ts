@@ -2,6 +2,7 @@ import { query, revalidate } from "@solidjs/router";
 import { createMemo, type Accessor } from "solid-js";
 import { api } from "~/lib/api";
 import type { ChannelLink, DiscordConfig, DiscordStatus } from "./model";
+import { createSerialEdits } from "~/lib/serialEdits";
 
 interface StatusDto {
   configured: boolean;
@@ -33,10 +34,11 @@ function toStatus(dto: StatusDto): DiscordStatus {
   };
 }
 
-const getStatus = query(
-  async () => toStatus(await api.get<StatusDto>("/discord/status")),
-  "discord-status",
-);
+async function fetchStatus(): Promise<DiscordStatus> {
+  return toStatus(await api.get<StatusDto>("/discord/status"));
+}
+
+const getStatus = query(fetchStatus, "discord-status");
 
 const getLinks = query(async (): Promise<ChannelLink[]> => {
   const rows = await api.get<LinkDto[]>("/channels/links");
@@ -59,14 +61,18 @@ export function refreshDiscordStatus(): void {
   void revalidate(getStatus.key);
 }
 
-export async function saveDiscordConfig(config: DiscordConfig): Promise<void> {
-  await api.put("/discord/config", {
-    allowed_users: config.allowedUsers,
-    allowed_channels: config.allowedChannels,
-    approvals_to_dm: config.approvalsToDm,
-  });
-  refreshDiscordStatus();
-}
+/** Applies one change to the stored settings, which the backend only replaces whole. */
+export const changeDiscordConfig = createSerialEdits<DiscordConfig>(
+  fetchStatus,
+  async (config) => {
+    await api.put("/discord/config", {
+      allowed_users: config.allowedUsers,
+      allowed_channels: config.allowedChannels,
+      approvals_to_dm: config.approvalsToDm,
+    });
+    refreshDiscordStatus();
+  },
+);
 
 export function useDiscordLinks(): Accessor<ChannelLink[]> {
   return createMemo(() => getLinks());

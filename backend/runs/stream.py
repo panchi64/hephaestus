@@ -3,34 +3,25 @@
 One :class:`RunStream` per Run owns the sequence-numbered event buffer and the live
 subscribers. The buffer keeps every event in ``seq`` order for the run's lifetime so a
 reconnecting client can replay what it missed; each emit also fans out to every
-subscriber's queue.
+subscriber (``core/broadcast.py``).
 
 The buffer dies with the process. A run parked on the operator is the exception: it is
 rebuilt with a stream seeded past its last id and the events it waits on replayed
 (``RunRegistry.restore_parked``).
 
-``emit`` is synchronous and ``subscribe`` registers then snapshots with no ``await``
-between, which is atomic under single-threaded asyncio: every event lands in exactly one
-of backlog or live queue, with no gap or duplicate.
-
-Each subscriber queue is bounded; a consumer that stops draining is dropped, and can
-reconnect with ``Last-Event-ID`` and replay the gap, so nothing is lost.
+A consumer that stops draining is dropped, and can reconnect with ``Last-Event-ID`` and
+replay the gap, so nothing is lost.
 """
 
 from __future__ import annotations
 
-import asyncio
-import logging
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, Callable
 
-from core.shutdown import STOPPED, get_unless_shutdown, is_shutting_down
+from core.broadcast import SUBSCRIBER_QUEUE_MAX, Broadcast
+from core.callbacks import Callbacks
+from core.shutdown import is_shutting_down
 
 from .events import AnswerDelta, Event, EventBody, ThinkingDelta, now_utc
-
-logger = logging.getLogger(__name__)
-
-# Backlog past which a subscriber is treated as wedged and dropped.
-SUBSCRIBER_QUEUE_MAX = 1024
 
 
 def coalesce_deltas(events: list[Event]) -> list[Event]:
@@ -73,11 +64,10 @@ class RunStream:
         events number above anything a reconnecting client may already have seen."""
         self._buffer: list[Event] = []
         self._seq: int = last_seq
-        self._subscribers: set[asyncio.Queue[Event | None]] = set()
+        self._feed: Broadcast[Event] = Broadcast(queue_max=SUBSCRIBER_QUEUE_MAX)
         # The subscribers that are the operator looking at the run, not a client tailing it.
-        self._watchers: set[asyncio.Queue[Event | None]] = set()
-        self._closed: bool = False
-        self._unwatched: list[Callable[[], None]] = []
+        self._watchers: int = 0
+        self._unwatched: Callbacks[()] = Callbacks("run stream unwatched")
 
     @property
     def last_seq(self) -> int:
@@ -85,12 +75,12 @@ class RunStream:
 
     @property
     def closed(self) -> bool:
-        return self._closed
+        return self._feed.closed
 
     @property
     def subscriber_count(self) -> int:
         """Live subscribers attached now, watching or not."""
-        return len(self._subscribers)
+        return self._feed.subscriber_count
 
     @property
     def watcher_count(self) -> int:
@@ -98,56 +88,40 @@ class RunStream:
         (``RunRegistry``'s ``on_terminal`` hook). Read before ``close()``: each subscriber's
         generator removes itself only after waking to the sentinel, so a later count races
         that cleanup."""
-        return len(self._watchers)
+        return self._watchers
 
     def when_unwatched(self, callback: Callable[[], None]) -> None:
         """Call ``callback`` once, the next time the last watcher detaches from the open
         stream. A close or an app shutdown emptying it never counts, and drops the callback."""
-        self._unwatched.append(callback)
+        self._unwatched.add(callback)
 
-    def _detach(self, queue: asyncio.Queue[Event | None]) -> None:
-        self._subscribers.discard(queue)
-        if queue not in self._watchers:
+    def _watch(self) -> None:
+        self._watchers += 1
+
+    def _unwatch(self) -> None:
+        self._watchers -= 1
+        if self._watchers or self.closed or is_shutting_down():
             return
-        self._watchers.discard(queue)
-        if self._watchers or self._closed or is_shutting_down():
-            return
-        callbacks, self._unwatched = self._unwatched, []
-        for callback in callbacks:
-            try:
-                callback()
-            except Exception:
-                logger.exception("run stream: an unwatched callback failed")
+        self._unwatched.fire_once()
 
     def emit(self, body: EventBody) -> Event:
         """Stamp, buffer, and fan out an event. Synchronous and atomic."""
-        if self._closed:
+        if self.closed:
             raise RuntimeError("emit on a closed RunStream")
         self._seq += 1
         event = Event(seq=self._seq, ts=now_utc(), body=body)
         self._buffer.append(event)
-        for queue in list(self._subscribers):
-            try:
-                queue.put_nowait(event)
-            except asyncio.QueueFull:
-                self._drop_slow(queue)
+        self._feed.publish(event)
         return event
-
-    def _drop_slow(self, queue: asyncio.Queue[Event | None]) -> None:
-        """Evict a subscriber that isn't keeping up. Its connection ends; the
-        client can reconnect and replay the missed events from the buffer."""
-        self._subscribers.discard(queue)
-        while not queue.empty():  # make room for the close sentinel
-            _ = queue.get_nowait()
-        queue.put_nowait(None)
 
     def replay(self, after_seq: int = 0) -> list[Event]:
         """Buffered events with ``seq > after_seq`` (all of them if 0)."""
-        if after_seq <= 0:
-            return list(self._buffer)
-        return [e for e in self._buffer if e.seq > after_seq]
+        if not self._buffer:
+            return []
+        # ``emit`` alone appends, one seq at a time, so a seq is an offset from the first.
+        return self._buffer[max(0, after_seq - self._buffer[0].seq + 1) :]
 
-    async def subscribe(self, after_seq: int = 0, *, watching: bool = True) -> AsyncIterator[Event]:
+    def subscribe(self, after_seq: int = 0, *, watching: bool = True) -> AsyncGenerator[Event]:
         """Replay missed events (``seq > after_seq``, adjacent text deltas merged by
         :func:`coalesce_deltas`) then stream live ones, one frame per event.
 
@@ -159,35 +133,15 @@ class RunStream:
         ``watching`` is false for a client that tails the run without being the operator
         in front of it, so it never counts toward ``watcher_count``.
         """
-        queue: asyncio.Queue[Event | None] = asyncio.Queue(maxsize=SUBSCRIBER_QUEUE_MAX)
-        # --- atomic: register before snapshot, no await between ---
-        self._subscribers.add(queue)
-        if watching:
-            self._watchers.add(queue)
-        backlog = coalesce_deltas(self.replay(after_seq))
-        already_closed = self._closed
-        # ----------------------------------------------------------
-        try:
-            for event in backlog:
-                yield event
-            if already_closed:
-                return
-            while True:
-                event = await get_unless_shutdown(queue)
-                if event is None or event is STOPPED:  # run closed, or the app is stopping
-                    return
-                yield event
-        finally:
-            self._detach(queue)
+        return self._feed.subscribe(
+            lambda: coalesce_deltas(self.replay(after_seq)),
+            on_attach=self._watch if watching else None,
+            on_detach=self._unwatch if watching else None,
+        )
 
     def close(self) -> None:
         """Mark terminal and signal every live subscriber to finish."""
-        if self._closed:
+        if self.closed:
             return
-        self._closed = True
         self._unwatched.clear()
-        for queue in list(self._subscribers):
-            if queue.full():  # a wedged consumer — drain to make room for the sentinel
-                self._drop_slow(queue)
-            else:
-                queue.put_nowait(None)
+        self._feed.close()

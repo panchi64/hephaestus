@@ -1,4 +1,4 @@
-import { createEffect, createSignal } from "solid-js";
+import { createEffect, createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { subagentName, type Subagent } from "../data";
 import { agentState, type AgentState } from "../subagentRoster";
@@ -17,7 +17,8 @@ export function AgentAnnouncer(props: {
   conversationId: string | null;
   agents: Subagent[];
 }): JSX.Element {
-  const [message, setMessage] = createSignal("");
+  // An object, so the same words again are a new message: only a new node is spoken.
+  const [message, setMessage] = createSignal<{ text: string } | null>(null);
   createEffect(
     () => ({
       thread: props.conversationId,
@@ -35,12 +36,14 @@ export function AgentAnnouncer(props: {
         const spoken = SPOKEN[state];
         return was && was !== state && spoken ? [`${name} ${spoken}.`] : [];
       });
-      if (said.length > 0) setMessage(said.join(" "));
+      if (said.length > 0) setMessage({ text: said.join(" ") });
     },
   );
   return (
     <div role="status" aria-live="polite" class="sr-only">
-      {message()}
+      <Show when={message()} keyed>
+        {(said) => <span>{said.text}</span>}
+      </Show>
     </div>
   );
 }

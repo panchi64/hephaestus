@@ -4,27 +4,42 @@ The whole point of ADAPTER-UNIFIED: ``MemoryStore`` and ``ConversationSearch`` a
 do hybrid recall over their own encrypted tables, so they enroll into the corpus
 **untouched, zero migration** — a thin wrapper translates their hit shape to
 :class:`CorpusHit` and their counts to :class:`SourceStatus`. They embed on their own
-write path, so ``reindex`` delegates to their existing re-embed (memory) or is a no-op
-(the conversation index re-embeds via its own coordinator).
-
-There was a stub adapter here too — a placeholder that listed a planned surface with no
-content, so the ``/rag`` list could show the whole picture before every extraction
-pipeline existed. Its last holder was deep research, which is now a *conversation* and so
-is already covered by the conversation adapter above; a placeholder with nothing left to
-hold is just a source the operator can never index, so it went with it.
+write path, so ``reindex`` delegates to each store's existing re-embed.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import override
+from typing import Protocol, override
 
 import numpy as np
 
 from core.exceptions import NotFoundError
+from core.settings_sections import SettingsSection
 from services.conversation_search import ConversationSearch
-from services.corpus.adapter import CorpusDocument, CorpusHit, SourceAdapter, SourceStatus
+from services.corpus.adapter import (
+    CorpusDocument,
+    CorpusHit,
+    SourceAdapter,
+    SourceStatus,
+    resting_status,
+)
 from services.memory import MemoryStore
+
+
+class ThreadStore(Protocol):
+    """The slice of the conversation store the threads source reads and heals."""
+
+    async def count_conversations(self, owner_id: str, *, include_private: bool = True) -> int: ...
+
+    async def reindex_embeddings(
+        self,
+        owner_id: str,
+        *,
+        current_model: str | None = None,
+        batch_size: int = 64,
+        include_private: bool = True,
+    ) -> int: ...
 
 
 class MemoryAdapter(SourceAdapter):
@@ -78,20 +93,23 @@ class MemoryAdapter(SourceAdapter):
         return CorpusDocument(title="Memory", text=memory.content, at=memory.created_at)
 
     @override
-    async def status(self, owner_id: str) -> SourceStatus:
+    async def status(self, owner_id: str, *, include_private: bool = False) -> SourceStatus:
         count = await self._store.count(owner_id)
         return SourceStatus(
             source_id=self.SOURCE_ID,
             kind="surface",
             label="Memory",
             doc_count=count,
-            status="indexed",
+            status=resting_status(count),
             last_indexed_at=None,
-            href="/memory",
+            settings_section=SettingsSection.MEMORY,
         )
 
     @override
-    async def reindex(self, owner_id: str, *, current_model: str | None = None) -> int:
+    async def reindex(
+        self, owner_id: str, *, current_model: str | None = None, include_private: bool = False
+    ) -> int:
+        del include_private  # memories have no private rows
         return await self._store.reembed(owner_id, current_model=current_model)
 
 
@@ -101,8 +119,9 @@ class ConversationAdapter(SourceAdapter):
     source_kind: str = "conversations"
     SOURCE_ID: str = "surf-conversations"
 
-    def __init__(self, search: ConversationSearch) -> None:
+    def __init__(self, search: ConversationSearch, store: ThreadStore) -> None:
         self._search: ConversationSearch = search
+        self._store: ThreadStore = store
 
     @override
     async def retrieve(
@@ -131,7 +150,7 @@ class ConversationAdapter(SourceAdapter):
                 score=hit.score,
                 matched_by=hit.matched_by,
                 at=hit.updated_at,
-                title=hit.title or "(untitled conversation)",
+                title=hit.title or "(untitled thread)",
                 private=hit.private,
             )
             for hit in hits
@@ -144,18 +163,25 @@ class ConversationAdapter(SourceAdapter):
         transcript = await self._search.read(owner_id, ref, include_private=include_private)
         if transcript is None:
             return None
-        return CorpusDocument(
-            title=transcript.title or "(untitled conversation)", text=transcript.text
-        )
+        return CorpusDocument(title=transcript.title or "(untitled thread)", text=transcript.text)
 
     @override
-    async def status(self, owner_id: str) -> SourceStatus:
+    async def status(self, owner_id: str, *, include_private: bool = False) -> SourceStatus:
+        count = await self._store.count_conversations(owner_id, include_private=include_private)
         return SourceStatus(
             source_id=self.SOURCE_ID,
             kind="surface",
-            label="Conversations",
-            doc_count=0,
-            status="indexed",
+            label="Threads",
+            doc_count=count,
+            status=resting_status(count),
             last_indexed_at=None,
             href="/chat",
+        )
+
+    @override
+    async def reindex(
+        self, owner_id: str, *, current_model: str | None = None, include_private: bool = False
+    ) -> int:
+        return await self._store.reindex_embeddings(
+            owner_id, current_model=current_model, include_private=include_private
         )

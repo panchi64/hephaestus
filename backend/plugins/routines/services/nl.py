@@ -45,7 +45,7 @@ class ScheduleNaturalLanguage:
         available or the call fails."""
         text = phrase.strip()
         if not text:
-            raise InvalidInputError("phrase must not be empty")
+            raise InvalidInputError("Type a schedule first.")
         zone = parse_zone(timezone)
         moment = (now or datetime.now(UTC)).astimezone(zone)
         try:
@@ -53,7 +53,7 @@ class ScheduleNaturalLanguage:
         # An unbound or degraded role is not this parser's error.
         except Exception as exc:
             raise DegradedCapabilityError(
-                "natural-language schedules need a utility model to be configured"
+                "Reading a schedule from words needs a Background model."
             ) from exc
 
         agent = Agent(
@@ -74,15 +74,15 @@ class ScheduleNaturalLanguage:
         # A timeout or model error degrades; it never guesses.
         except Exception as exc:
             logger.warning("routines: schedule parse failed: %s", exc)
-            raise DegradedCapabilityError(f"could not read {text!r} as a schedule") from exc
+            raise DegradedCapabilityError(f"Couldn't read {text!r} as a schedule.") from exc
 
         schedule = _to_schedule(result.output, timezone)
         try:
             check_schedule(schedule)
         except RoutineValidationError as exc:
-            raise InvalidInputError(f"could not read {text!r} as a schedule: {exc}") from None
+            raise InvalidInputError(f"Couldn't read {text!r} as a schedule: {exc}") from None
         if schedule.run_at is not None and schedule.run_at <= moment:
-            raise InvalidInputError(f"{text!r} reads as a moment that has already passed")
+            raise InvalidInputError(f"{text!r} reads as a moment that has already passed.")
         return schedule
 
 

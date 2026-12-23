@@ -453,25 +453,21 @@ between them; both drop down the sides as the sides close; and the glass surface
 resolves inside the frame that has just been described. Closing runs the gesture
 in reverse, so the region is taken apart rather than switched off.
 
-Eight surfaces use it, and the list is meant to stay short: the chat **View**,
+Seven surfaces use it, and the list is meant to stay short: the chat **View**,
 the **settings dialog**, the **park dock** (the approval/question dock that takes
 the composer's slot), the **404** plate, the **unlock plates** (login and setup, and
 the Private area's PIN prompt, which is the same plate on a `FramedOverlay`),
 the **first-run walkthrough's column**
-(a place prepared for the operator before the workspace exists), and the two panels behind the
-composer's status bar — the **context breakdown** (behind the context bar) and the
-conversation's **stats panel** (behind `stats`). Both of those go through one
-shell, `RevealPopover`, so the frame, the glass and the padding inside it cannot
-drift between them. It is the arrival of a place, so
-it belongs to things that are places. A menu, a toast, a confirm and a form
+(a place prepared for the operator before the workspace exists), and the composer's
+**context breakdown** (behind the context bar, through `RevealPopover`). It is the
+arrival of a place, so it belongs to things that are places. A menu, a toast, a confirm and a form
 dialog all keep the ordinary reveal — being *built* would be theatre at that
 size, and the gesture stops meaning anything if everything performs it.
 
-The two composer panels are the ones that look like popovers, and what puts them on
-the list is what they're *for*, not their size. The operator opens one to read at their
-own pace — what the context window is full of, and which of those answers calls for
-which action; what the thread has spent and what each figure means — and points at
-it while they do. That is a place they went to.
+The context breakdown is the one that looks like a popover, and what puts it on the
+list is what it's *for*, not its size. The operator opens it to read at their own
+pace, what the context window is full of and which of those answers calls for which
+action, and points at it while they do. That is a place they went to.
 A menu is the opposite act: a choice made on the way to something else, dismissed
 the moment it's made. So the composer's level picker and model picker, which share
 the bar with the context gauge, stay menus. Two things side by side arriving differently is the
@@ -515,6 +511,15 @@ Bouncing, springs, overshoot, staggered cascades, eased *decorative* spinners, p
 **One stated exception to the 240ms ceiling: the answer's per-character reveal (320ms).** The ceiling governs anything the operator is *waiting on* — a control answering a click, an overlay opening — where a long duration reads as lag. Nothing waits on this one: it is paced to a stream that already takes seconds, and a character is legible well before it finishes settling. Under the ceiling the resolve is over before the eye reaches it. If a second case ever wants this exemption, it has to clear the same bar — nothing is waiting.
 
 **And the reveal's stagger is paced to the arrival rate, not fixed.** A fixed per-character step cannot serve both ends of the range: fast enough for 300 characters a second and it is invisible at 30; slow enough to see at 30 and each run is still resolving when the next three have landed, which puts later characters ahead of earlier ones and scrambles the order outright. Each run is instead spread over roughly the measured gap until the next one, so the reveal front travels at whatever speed the model is producing and looks the same at any of them. A burst too large to stagger inside that gap resolves its overflow together, which bounds how far the reveal can trail the text — the caret sits at the true end, and a reveal that lagged would strand it ahead of anything visible.
+
+**One stated exception to the ban on staggered cascades: the rail's thread list arriving.** The threads appear one after another, top to bottom, as if the console were reading them out. A heading's words cut on and its hairline draws across; then each row's square cuts on bright and drops to its own colour (machine), its title resolves out of the blur fade as it settles (human), and its readout cuts on last. A list is the one place where order is itself the information, and nothing waits on this one. The limits are what make it allowed:
+
+- 24ms between rows, and the last row in view starts within `--motion-stage` (320ms) however many there are, so a long list tightens its step. Rows below the fold start with the last one in view.
+- It plays once for each thread: when the list first appears, when the Private area opens (that section alone), when a thread comes back from the lock, and for a new thread, alone. A re-read of the list, a reorder, a search, a project switched back to, a page change and a lock play nothing.
+- It changes paint only. Every row holds its place and takes clicks and keys from the first frame.
+- It plays nothing on a hidden tab or under reduced motion.
+
+`playSequence` (`ui/sequence.ts`) paces it and `features/chat/railArrivals.ts` decides what is arriving. No other list does this: a second one would make it decoration.
 
 ### Reduced motion
 
@@ -578,7 +583,7 @@ The rule generalizes: **a card is a claim on attention.** Anything ambient — t
 
 **A view that opens itself takes a closed panel, never an open one.** A plan to approve, the first View and a browser the agent started open the panel when it is shut. When it is open, the tab is marked and the view being read stays.
 
-**The header has one panel button.** Beside it stand signals that open the tab they are about, each present only while it is true: `3 agents`, `1 needs you`, `Plan to review`, `2 new`.
+**The header has one panel button.** Beside it stand signals that open the tab they are about, each present only while it is true: `3 sub-agents`, `1 needs you`, `Plan to review`, `2 new`.
 
 ### 10.3 Instrument band
 
@@ -626,7 +631,9 @@ Row states:
 
 **The launch row** (`AgentLaunchRow`) goes on following the agent after the call has returned: square, name, state word and clock, then what it is on. It is always two lines, because the roster is re-read every few seconds and a row that grew would push the text being read. It never folds into the work log. Once the agent has reported, the row links to the report, which stays where it arrived.
 
-**The composer's plate** counts them, `3 agents working · 1 needs you`, whether or not the main agent is running, and opens the Agents tab.
+**The composer's plate** counts them, `3 sub-agents running · 1 needs you`, whether or not Talos is running, and opens the Sub-agents tab.
+
+**The state words** are the shared ones (§13), except where the operator is asked for something: `Needs your approval`, `Has a question for you`, and `Waiting for <name>` for one that waits on the agent that launched it.
 
 **The agent's view** (`SubagentDetail`) takes the roster's place in the tab: a row of callsigns to move between agents, the header, then its transcript, brief, tasks, report and changes, each a tab present only when it has content. The message box stays at the foot whichever is open, and says under it that the parent hears only what the agent reports.
 
@@ -681,39 +688,45 @@ Below the answer, the **Sources row** lists the pages the turn's tools actually 
 
 ### 10.12 The composer
 
-**One component, one layout, two sizes.** The docked input bar and the home page's hero field are the same unit — `size` changes padding (and the hero keeps its width), and nothing else. They used to be separate branches (a bordered field nested inside a bordered bar; a 2px box), then a rounded card with a loose row of controls floating under it.
+**One component, one layout, two sizes.** The docked input bar and the home page's hero field are the same unit: `size` changes padding (and the hero keeps its width), and nothing else.
 
-**One ruled unit, square** (the console restyle). A single `line-strong` frame on a `surface` fill — no radius, no shadow — holds, top to bottom: the **plate** (a 7px square, then mono uppercase dim: `<thread> · ready`, the branch on the right; while a run streams it turns `info`, the square blinks, the activity reads `Streaming · step n` and the run clock sits on the right; while the thread waits on the operator it is *replaced* by the action tier's amber strip, `Waiting on you · Jump ↑`), the **field** (full width, one line at rest, a line at a time up to 10 lines, then it scrolls), square mono **attachment chips** (type tag, name, ×), and the **receded strip** (`StatusBar variant="recede"`): `surface-sunken`, a hairline, no dividers, dim mono at 28px, brightening only on hover/focus-within — `+`, model, level (its coloured square), mode | `↵ new line · ⌘↵ send`, the thread's tasks/stats, a 64px context bar with its fold tick and %, and **Send** — outlined, dim while empty, bright-outlined with text, filled on hover; Stop while streaming (alert square, `STOP esc`) beside Queue. Its pickers open square ruled menus (`Popover variant="console"`: colour square, label, number key, one-line description). `/` and `@` tokens are a sigil cell welded to a raised name cell — a command's sigil solid inverse in a bright border, a file's outlined with its directory dim. The paragraphs below describe the earlier card + status-bar arrangement; where they disagree, this one is right. `bare` keeps the frame and drops the fill.
+**One ruled unit, square.** A single `line-strong` frame on a `surface` fill, with no radius or shadow, holds top to bottom the **plate**, the **field**, the **attachment chips** (square, mono) and the **strip**. `bare` keeps the frame and drops the fill. `/` and `@` tokens are a sigil cell welded to a raised name cell: a command's sigil solid inverse in a bright border, a file's outlined with its folder dim.
 
-The card — `surface`, **only the writing**, top to bottom:
+**The plate** is a 7px square and one line of mono uppercase, dim at rest: what the thread is doing on the left, one aside on the right. The caller fills both (`headerStart`/`headerEnd`), and `title` is the left's fallback (the hero's `Talos · ready`). In chat the left reads, first match wins:
 
-1. **the header line** — one line of `plate` mono (10px, engraved tracking, dim): what the input is doing on the left, what is waiting on the operator on the right. The caller fills both (`headerStart`/`headerEnd`); `title` is the left's fallback (the hero's "New conversation"). In chat: `INPUT` at rest; while a run streams `● RUN` in info (`● FOLDING` for a hand-started fold), then `T+` the run's `MetClock` from `run.started`'s own `ts`, then `STEP n` from the newest `step.started` — each only once the stream has reported it. It is also where the thread's state is said now that the title carries none: `DISCONNECTED` in alert outranks everything (a detached run's clock would go on ticking over nothing), and at rest a run state other than `DONE` — `FAILED`, `BLOCKED`, `CANCELLED`, or a run the backend reports live that this room isn't driving — replaces `INPUT` as `● STATE` in the `runState.ts` table's own status tone, the same table the rail reads. On the right, an `N queued` chip while messages wait in the run; it toggles the inbox dock above the composer. The same items sit dimmed at the foot of the thread, where they will land: the operator's own as `QUEUED` bubbles, the rest as `Waiting · …` lines. After the operator's Stop the dock reads `Waiting for you` with Resume. With nothing queued, `DRAFT SAVED` while the field holds a draft persisted under `storageKey` (only on a composer that already has a header, so the first keystroke never grows a line);
-2. attachment chips;
-3. one row: the field — **transparent, borderless, no focus ring of its own** — with the commit keys at its right, bottom-aligned so they stay by the last line as the field grows.
+- `Stopping`;
+- `Disconnected` in alert, ahead of the run states, since a detached run's clock would go on ticking over nothing;
+- `waiting for <endpoint> · #n` while the run queues for capacity, in the queue tone with a still square;
+- while a run streams, `Streaming · step n` (`Retrying` while a failed model request is sent again, `Compacting` for a compaction started by hand), in `info` with the square blinking;
+- the thread's name and then its live sub-agents, its last run's ending in that state's tone when it is not Done (the `runState.ts` table the rail reads), or `ready`.
 
-**The commit keys are the machine's.** `Button size="console"`: mono, uppercase, 11px semibold, 28px tall, the chord after the word at half opacity. At rest `TRANSMIT ⌘↵` (primary slab). While a run streams `QUEUE ⌘↵` (the same key — the message waits for the run's next step) beside `STOP ESC`, which reads `STOP & CORRECT ESC` once the field holds text, in the `danger` outline: it is the one key on the unit with a consequence the operator can't take back. While recalling, `SAVE ⌘↵`.
+The right holds `N queued` while messages wait in the run (it toggles the inbox dock above the composer), else the run clock while it streams, else a worktree thread's branch. With nothing from the caller it says `Draft saved` while the field holds a draft persisted under `storageKey`, only on a composer that already has a plate, so the first keystroke never grows a line. Queued messages also sit dimmed at the foot of the thread, where they will land: the operator's own as `Queued` bubbles, the rest as `Waiting · …` lines. After the operator's Stop the dock reads `Waiting for you` with Resume.
 
-**The status bar** (`StatusBar`, `joined`) is a 24px ruled row of fixed cells: `line` hairlines between them, mono 11px lowercase in the `text` tone, hover raising a cell to `surface-raised`/`bright`. Left, what the message *is*: `+ file` (line-strong and inert while a run streams or a message is recalled — present, so nothing reflows), the level picker (`Select cell`, its colour square kept), the model (`Combobox cell`, capped and truncating first). Right, the state of the thread: `tasks 3/5 · active` (only when there are tasks), `stats`, and the **context bar** — `ctx`, an 80×6px track filled to the window fraction, and the figure. The figure takes the backend's `level`: text, then warn, then alert. A 1px warn tick crosses the track at this thread's fold point (`usage.fold`, the operator's threshold with the conversation's override applied) while folding is armed; with it off or unreported there is no tick. Clicking the gauge opens the context breakdown. The bar wraps at narrow widths — the end group drops to its own line still right-aligned — and draws nothing at all when both groups are empty (the compare bench, the dock's own composer).
+While the thread waits on the operator and the room isn't holding the ask, the plate is *replaced* by the action tier's strip (`Waiting on you · Jump ↑`, §10.18).
 
-**The card is for writing; the bar is for everything about the writing.** The controls used to sit inside the card in an action row, which made the resting card three lines tall for one line of text and put a toolbar between the operator and the field. Joined under it as a ruled strip they read as what they are — settings of the message and state of the thread — while staying part of the one object, rather than page furniture that happened to sit below it.
+**The strip is for everything about the writing** (`StatusBar variant="recede"`): `surface-sunken`, a hairline, no dividers, dim mono in a 28px row that brightens only on hover or focus-within. At its start, what the message *is*: `+` (attach), the model and the permission level (its coloured square), then effort, agent and project. At its end, the state of the thread: `Tasks 3/5 · active` (only when there are tasks), `Stats`, the **context bar** and the commit keys. `+` is disabled, not hidden, while a message is recalled, so nothing reflows. The pickers open square ruled menus (`Popover variant="console"`). The context bar is a 64×4px track filled to the window fraction, with the figure beside it in the tone of the backend's `level` (the strip's own, then warn, then alert). A 1px warn tick crosses the track where this thread compacts (`usage.fold`, the operator's threshold with the thread's override applied) while auto-compaction is on; with it off or unreported there is no tick. Clicking the gauge opens the context breakdown.
 
-**One row at rest, grows with its content.** The field rests at a single text row in both sizes; the card is the header, that line and the commit key. It grows as the operator writes, up to about 40% of the viewport, then scrolls — recomputed on resize, so a short window never loses the key off its bottom edge.
+**The strip never overlaps itself.** Its widths are the composer's own, not the window's. Below 864px effort, agent and project go behind `more`. Below 704px the cells shorten: the tasks cell is its count, the context bar its figure, and the keys lose their chords. Below 512px tasks and stats go behind `more` too. Below 384px the context figure is hidden while a turn runs, which leaves room for Queue beside Stop & correct. The level never shrinks: the model gives way first, down to nothing. Below 512px the level is its first word, `more` is its icon, and Stop & correct reads Correct.
+
+**The commit keys are the machine's** (`.heph-send`): mono, uppercase, 11px semibold, the chord after the word, outlined and filled only on hover. Send is dim while there is nothing to send and bright once there is. While a run streams it reads `Queue` (the message waits for the run's next step) beside `Stop esc`, which reads `Stop & correct` once the field holds text. Stop is outlined in alert with an alert square: it is the one key with a consequence the operator can't take back. It also joins Send while only the thread's sub-agents are running. While recalling, Send reads `Save`.
+
+**One row at rest, grows with its content.** The field (**transparent, borderless, no focus ring of its own**) rests at a single text row in both sizes. It grows as the operator writes, up to 10 lines or 40% of the viewport, whichever is smaller, then scrolls; this is recomputed on resize, so a short window never loses the keys off its bottom edge.
 
 **Enter is a newline; ⌘↵ (Ctrl↵ elsewhere) sends.** A multi-line field that sends on Enter punishes the operator for writing a paragraph; the commit key carries the chord as its hint, so the rule is on screen rather than remembered. Enter during IME composition is never a send.
 
-**↑ in an empty field recalls; the header says so.** With a `recall` controller wired (chat, for its queued messages), ArrowUp on an empty field lends the field to the newest recalled message, caret at its end; ↑ at the caret's very start walks older, ↓ at its very end walks newer and steps back out past the newest. Anywhere else the arrows move the caret as always. While recalling, the header line is taken over — never stacked under — by the pen glyph and what is being edited on the left and `⌘↵ SAVE · ESC CANCEL` on the right; the key reads **Save**, attaching is off, chips and `/`/`@` accents stand down, and the entry is announced in the composer's live region. The operator's own draft is never touched — it is not persisted over and comes back the moment the recall ends. Dim rather than accented: a mode of the input is a state, not a signal (§5).
+**↑ in an empty field recalls; the plate says so.** With a `recall` controller wired (chat, for its queued messages), ArrowUp on an empty field lends the field to the newest recalled message, caret at its end; ↑ at the caret's very start walks older, ↓ at its very end walks newer and steps back out past the newest. Anywhere else the arrows move the caret as always. While recalling, the plate is taken over — never stacked under — by the pen glyph and what is being edited on the left and `⌘↵ save · Esc cancel` on the right; the key reads **Save**, attaching is off, chips and `/`/`@` accents stand down, and the entry is announced in the composer's live region. The operator's own draft is never touched — it is not persisted over and comes back the moment the recall ends. Dim rather than accented: a mode of the input is a state, not a signal (§5).
 
-**The card is the control.** The field carries no chrome because the card around it already is the input; a bordered box inside a bordered box is two lines where one object exists.
+**The unit is the control.** The field carries no chrome because the frame around it already is the input; a bordered box inside a bordered box is two lines where one object exists.
 
 **The composer is always marked, at rest.** It *is* the operator's point of action, so "start typing" must be the obvious move the moment the screen appears — never gated on focus or hover (§6), because a cue that only arrives once you have committed to typing is telling you something you no longer need. The mark is structure, not light: the opaque `surface` fill, and the `line-strong` frame. Neutral at rest, not accented: luminance, not hue.
 
-**No glow, in either size.** The composer used to wear an ambient aura (`shadow-bloom`) on the launchpad and a lit strip along its top edge in a conversation (`edge="bloom" | "led"`). Both are removed, and so is the `edge` prop: the aura's ~90px of reach landed on the last thing the model said, and the frame already separates the input from the conversation (§6).
+**No glow, in either size.** No aura and no lit edge: the frame already separates the input from the thread (§6).
 
-**Docked, it floats.** No rule welded to the bottom edge and no ground of its own — the dock sits below the transcript's scroller, never over it, so the ambient field (§11.1) runs on beside and under the composer, and the transcript's text fades out over its last band (§10.17); the transcript keeps exactly that band as its bottom inset, so the last turn at rest clears the fade. Below the unit, only an 8px margin — the shell gives the chat route its bottom edge flush. **While the approval dock holds the slot**, the bar's trailing cells stand on their own under it as the same `StatusBar`, boxed on all four sides (`edge="box"`), with `DISCONNECTED` as its leading cell — the header line that says it the rest of the time has gone with the composer.
+**Docked, it floats.** No rule welded to the bottom edge and no ground of its own — the dock sits below the transcript's scroller, never over it, so the ambient field (§11.1) runs on beside and under the composer, and the transcript's text fades out over its last band (§10.17); the transcript keeps exactly that band as its bottom inset, so the last turn at rest clears the fade. Below the unit, only an 8px margin — the shell gives the chat route its bottom edge flush. **While the approval dock holds the slot**, the strip's thread cells stand on their own under it as a `StatusBar` boxed on all four sides (`edge="box"`), with `Disconnected` as its leading cell, since the plate that says it the rest of the time has gone with the composer.
 
 ### 10.12a The chat room's title
 
-The thread's name and nothing else on its side — the workspace hint under it for a staged worktree thread, the `Frames` throbber while the backend names it — with the branch chip, surface buttons and session menu at the other end. The model, the thread's age and the run state used to ride an eyebrow above it; the model is a control in the composer's status bar, and the state is said in the composer's header line. **The title carries no fill and is laid over the top of the transcript**, whose text is masked out beneath it and fades in over one band below it (§10.17); the transcript's top inset is the title block's measured height plus one band, so the first turn at rest starts clear of both. A thread recap pinned under the title is part of that measured block, so nothing scrolls visibly behind it either.
+The thread's name and nothing else on its side — the workspace hint under it for a staged worktree thread, the `Frames` throbber while the backend names it — with the branch chip, surface buttons and session menu at the other end. The model, the thread's age and the run state used to ride an eyebrow above it; the model is a control in the composer's strip, and the state is said in the composer's plate. **The title carries no fill and is laid over the top of the transcript**, whose text is masked out beneath it and fades in over one band below it (§10.17); the transcript's top inset is the title block's measured height plus one band, so the first turn at rest starts clear of both. A thread recap pinned under the title is part of that measured block, so nothing scrolls visibly behind it either.
 
 ### 10.13 The operator’s turn
 
@@ -739,13 +752,15 @@ One implementation note that is easy to get wrong: the entry animation runs with
 
 ### 10.13a The shell and the rail
 
-**There is no top bar.** The content region runs to the window's top edge. What a bar would hold lives in the rail's footer strip, a receded `StatusBar`: settings, the plugin launcher, the notification bell, lock. An `offline` cell in the alert tone joins them only while the backend is not answering; at rest the strip says nothing about the connection, because a status that never changes is not a status.
+**There is no top bar.** The content region runs to the window's top edge. What a bar would hold lives in the rail's footer strip, a receded `StatusBar`: settings, the plugin launcher, the notification bell, lock. While the backend is not answering, `offline` takes a line of its own above the strip, in the alert tone, so it never cuts the strip's words short; at rest the footer says nothing about the connection, because a status that never changes is not a status.
 
-**The rail folds** to a 48px strip (its own toggle, or ⌘B): new thread and search, then the threads that are open, live, waiting, failed or unread as their state squares, then every destination as a 32px icon button with its name in a tip to the right (`RailIconButton`). The squares take the same states as a full row, so a wait on the operator still shows from across the room.
+**The rail collapses** to a 48px strip (its own toggle, or ⌘B): new thread and search, then the threads that are open, live, waiting, failed or unread as their state squares, then every destination as a 32px icon button with its name in a tip to the right (`RailIconButton`). The squares take the same states as a full row, so a wait on the operator still shows from across the room.
+
+**Below 768px the strip is the resting state**, and the open rail lies over the page instead of beside it. There it is an overlay like any other: the page dims, Esc or a click outside closes it, and so does choosing something. The operator's own choice for a wide window is kept apart, and is back when the window widens.
 
 **A thread with nothing said yet** shows what the first message will run with (project, model, permission level) and a few commands that fill the composer, left-aligned on the turns' text edge. It replaces the generic empty state there because every value on it is live.
 
-**Keyboard shortcuts are listed in Settings → Keyboard**, grouped by where they apply, and `?` opens the list. A binding added to a surface needs its row in `lib/shortcuts.ts`. A key without ⌘, Ctrl or Alt never fires while a field has focus.
+**Keyboard shortcuts are listed in Settings → Keyboard**, grouped by where they apply, and `?` opens the list. A binding added to a surface needs its row in `lib/shortcuts.ts`. A key without ⌘, Ctrl or Alt never fires while a field has focus or a menu is open, and no page key fires under a dialog unless the dialog holds what it acts on (the rail, open over a narrow page).
 
 ### 10.14 Console group
 
@@ -769,7 +784,7 @@ A ruled matrix of one cell per capability (the annunciator grid) carried this be
 
 **It is a formatter over a backend timestamp and nothing else.** The frontend is given `created_at`/`started_at` and renders the difference; it does not decide when anything began. A clock is the easiest place in an interface to accidentally invent state, and this one must not.
 
-One is in use: the **run clock** on an in-flight run, from its `started_at`, in the composer's header line. The **session clock** that ran from the conversation's `created_at` beside the chat title was removed — how long ago a thread was opened is not a question the operator reads the room to answer. A clock is diegetic detail under §11 and stays within its budget — one per region, at the region's edge.
+One is in use: the **run clock** on an in-flight run, from its `started_at`, in the composer's plate. The **session clock** that ran from the conversation's `created_at` beside the chat title was removed — how long ago a thread was opened is not a question the operator reads the room to answer. A clock is diegetic detail under §11 and stays within its budget — one per region, at the region's edge.
 
 ### 10.17 Scroll fade
 
@@ -791,7 +806,7 @@ A coloured border alone is too quiet for the one moment the run cannot continue 
 - **`ActionButtons`** — a wrapping row of square cells with **joined borders** (each cell after the first drops its left rule): mono `meta` uppercase, `line-strong` outlines, and **one filled primary** (`text-bright` on the ground — luminance, not hue). A cell may print its key (`kbd`: `↵`, `esc`) after the label at reduced opacity; binding the key is the consumer's.
 - Focus inside the tier is a **2px outline in the tone**, not the halo — a halo is clipped by the neighbouring rows (§6 rule 1).
 
-**The echo.** An ask is visible from anywhere, not only where it was raised: the composer's plate is replaced by a strip ("N waiting · Jump ↑"), the thread's rail row takes an inset bar and a tag, and the launchpad's activity row says what is asked. Every echo takes **the ask's own tone**: amber for an approval, blue for a question, red for a decision (`ACTION_TONES` in `ActionFrame.tsx`; nothing parks on a decision yet, so the backend's `AwaitingKind` holds only the first two). The backend reports the kind (`awaiting_kind` on runs and conversations), so a thread that isn't open echoes the same tone as one that is.
+**The echo.** An ask is visible from anywhere, not only where it was raised: the composer's plate is replaced by a strip (`Waiting on you · Jump ↑`), the thread's rail row takes an inset bar and a tag, and the launchpad's activity row says what is asked. Every echo takes **the ask's own tone**: amber for an approval, blue for a question, red for a decision (`ACTION_TONES` in `ActionFrame.tsx`; nothing parks on a decision yet, so the backend's `AwaitingKind` holds only the first two). The backend reports the kind (`awaiting_kind` on runs and conversations), so a thread that isn't open echoes the same tone as one that is.
 
 **A sub-agent's ask** (`AgentAskDock`) is the same dock with the agent's name in the band. It sits above the composer rather than in its place, since the main agent isn't the one waiting; it never takes focus; and the thread's own ask comes first. Several are offered one at a time (`Next · 1 of 2`), and the one shown holds its place when another arrives. It has no `Y`/`N` keys, which work from anywhere on the page: asks replace each other unprompted, and a press meant for one would settle the next. While the agent's own view is on screen the ask is drawn there instead. One that can't be read says so with `Try again`, and still offers Stop and Next.
 
@@ -891,7 +906,47 @@ Everything above is texture the eye skips. The field behind every page is textur
 
 ---
 
-## 13. Token summary
+## 13. Consistency
+
+One thing has one name, one format and one way of behaving on every screen. Most of this is enforced by a check; the rest is marked *by review*. An exception is an entry in that check's own list with a reason, never an inline comment, and an entry that no longer matches anything fails too.
+
+### Words
+
+| Say | For | Not |
+|---|---|---|
+| Thread | one chat with Talos | conversation, chat, session ("Chat" is only the page's name and part of "Chat model") |
+| Talos | the main assistant | the agent |
+| Agent | a definition in Settings → Agents | |
+| Sub-agent | a running child | agent, automaton |
+| Task; routine | a checklist item; scheduled work | "task" for a routine |
+| Project; folder | the scoped unit; a path on disk | workspace, directory ("workspace" is only the whole install) |
+| Endpoint | a model server | provider, except the "Provider" type field and search providers |
+| Chat, Background, Sub-agent, Search & memory model | the four model roles | main, utility, helper, embedding |
+| Compact; collapse | a thread's context; the rail | fold |
+| Put back | reverting files | re-enabling something |
+| Delete; remove | destroy it; detach it and leave the original | both for one action |
+
+A run is Queued, Running, Waiting, Done, Failed, Stopped or Limit reached, and running is always `info`. *Checks: the word and status rows in `frontend/tooling/lint/bans.ts`, over the text `vocabulary.ts` reads; `backend/tests/test_operator_wording.py` for HTTP errors and the backend's own exceptions; `lib/runState` holds the status words. Text returned by an ordinary helper, ternaries of status words, task against routine, and delete against remove, by review.*
+
+### Behaviour
+
+- **Times and numbers** are local and 12-hour, through `~/lib/format`. *Check: `bans.ts` for `toLocale*String` and the other `to*String` date methods, `Intl.DateTimeFormat`, and reading hours or minutes. A sliced ISO string, by review.*
+- **Saving.** A toggle, select or picker saves at once, stays silent on success, and reverts with a toast on failure. Typed fields have a Save button that is enabled only when something changed, then a toast. Text typed while a save runs is never lost: a field that stays uses `createDraft`, and a form that closes or clears wraps its fields in `SavingFields`. Such a form starts its save with `createFormSave`, so a late answer can't close one opened since. *Check: `bans.ts` for `props.onClose` after an `await` or in a `.then` without `sent.here()`; otherwise by review.*
+- **Undo** reverses its own change on what is there now, and never restores an earlier copy of the whole. *By review.*
+- **Questions.** What a dialog acts on is fixed when it opens, since the page can move behind it. One that names something a lock can hide passes `during`. *By review.*
+- **Unsaved edits.** Closing or leaving asks "Discard your changes?" only when something was typed. *Check: `dirty` is a required prop of `Modal`, `Drawer` and `FramedOverlay`. A page calls `useUnsavedGuard`, by review.*
+- **Confirming.** Ask first when an action can't be undone or writes outside Hephaestus. If it can be undone, act at once and offer Undo. The confirm button repeats the trigger's verb. *By review.*
+- **Success toasts** appear only after the work succeeded. *Check: `bans.ts` for one in a `finally` block or `.finally()`; otherwise by review.*
+- **Errors** read "Couldn't …" and give the backend's reason. *Checks: `bans.ts` for `instanceof Error`, `(err as Error).message` and `String(err)`; the page walk for a failed read's reason. A reason dropped in a `catch`, by review.*
+- **Loading, empty, failed.** Use `Resource` or `DirectoryScreen`. A failed first read shows an error with Retry, never a spinner, an empty state or a zero. *Check: the page walk (`src/app/boot.smoke.test.ts`).* An empty state offers the control it mentions. *By review.*
+- **Copy** that names a button, page or setting uses its exact label. Settings paths read "Settings → Models". *By review.*
+- **Links and shortcuts.** Page paths and settings sections are types, so a wrong one doesn't compile, and a key bound through `lib/keymap` has to be listed in `lib/shortcuts.ts`. *Checks: the type check; `bans.ts` for a path written as plain text.*
+- **Layers.** Dialogs come from `~/ui`, so Esc closes the top one only. *Check: `bans.ts`.*
+- **Small screens.** Every page works at 420px: nothing scrolls sideways and no control covers another. *Check: the page walk, at 420, 900 and 1440px.*
+
+---
+
+## 14. Token summary
 
 ```css
 :root {

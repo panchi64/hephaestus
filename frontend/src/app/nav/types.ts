@@ -1,3 +1,4 @@
+import type { PagePath } from "~/routes";
 import type { IconName, Status } from "~/ui";
 
 /** Ambient activity on a nav item (unread mail, a degraded service). The shared
@@ -6,7 +7,7 @@ export type NavIndicator = Status;
 
 export interface NavItem {
   label: string;
-  href: string;
+  href: PagePath;
   icon: IconName;
   /** One-line capability description. Hover tooltip on the row, subtitle in the
    *  switcher, and matched by search — so a surface hidden behind its area is

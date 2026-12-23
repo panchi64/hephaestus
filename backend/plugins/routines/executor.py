@@ -14,6 +14,7 @@ from core import parts
 from core.exceptions import NotFoundError
 from core.parts import TurnOrigin
 from core.serde import as_utc
+from core.tasks import TaskSet
 from core.untrusted import wrap_untrusted
 from harness.turns import UnattendedTurns
 from runs import Run, RunRegistry, RunStatus
@@ -22,7 +23,13 @@ from services.conversations import ConversationStore
 from services.notifications import NotificationService
 
 from .models import TaskOutcome, TaskOutput
-from .scheduler import ScheduledTaskView, SchedulerService, TaskRunResult, TaskRunSuspended
+from .scheduler import (
+    SHUTDOWN_DRAIN_TIMEOUT_S,
+    ScheduledTaskView,
+    SchedulerService,
+    TaskRunResult,
+    TaskRunSuspended,
+)
 from .services import RoutineStore
 
 logger = logging.getLogger(__name__)
@@ -49,6 +56,7 @@ def _routine_turn(view: ScheduledTaskView) -> str:
         f"The operator's routine {view.title!r} started this turn on its schedule. Nobody "
         + f"is watching it live, and your final answer {lands}."
     )
+
 
 # `TaskRun.outcome` by the Run status it settled at.
 _TASK_OUTCOME_BY_RUN_STATUS = {
@@ -111,7 +119,7 @@ class RoutineFires:
         self._turns: UnattendedTurns = turns
         self._waiters: RunWaiters = waiters
         self._scheduler: SchedulerService | None = None
-        self._settling: set[asyncio.Task[None]] = set()
+        self._settling: TaskSet = TaskSet("restored routine runs")
 
     def attach(self, scheduler: SchedulerService) -> None:
         self._scheduler = scheduler
@@ -164,14 +172,19 @@ class RoutineFires:
 
     async def _context(self, view: ScheduledTaskView) -> list[TurnOrigin]:
         """What kind of turn this is, and how the routine's previous run ended, so runs
-        continue across threads."""
+        continue across threads. A private thread's run stays out: this one is ordinary."""
         started = parts.turn_origin(ROUTINE_TOPIC, _routine_turn(view))
         try:
             recent = await self._routines.runs(view.owner_id, view.id, limit=10)
         except NotFoundError:  # deleted since it fired
             return [started]
         previous = next(
-            (run for run in recent if run.finished_at is not None and run.summary), None
+            (
+                run
+                for run in recent
+                if run.finished_at is not None and run.summary and not run.private
+            ),
+            None,
         )
         if previous is None:
             return [started]
@@ -283,9 +296,7 @@ class RoutineFires:
         if self._waiters.resolve(run):
             return
         if run.kind == TASK_KIND:
-            settle = asyncio.create_task(self._settle_restored(run), name=f"task-settle:{run.id}")
-            self._settling.add(settle)
-            settle.add_done_callback(self._settling.discard)
+            _ = self._settling.spawn(self._settle_restored(run), name=f"task-settle:{run.id}")
 
     async def drain_settling(self) -> None:
-        _ = await asyncio.gather(*list(self._settling), return_exceptions=True)
+        await self._settling.stop(SHUTDOWN_DRAIN_TIMEOUT_S)

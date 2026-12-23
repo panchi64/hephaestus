@@ -36,7 +36,10 @@ class Memory(Table, table=True):
     # and is re-embedded on the importing host. An id is the memory's file name on the
     # exporting host, so an import takes a fresh one and is written out as a file there.
     __backup__: ClassVar[BackupSpec] = BackupSpec(
-        section="memories", natural_key=("content_enc",), fresh_ids=True
+        section="memories",
+        natural_key=("content_enc",),
+        omit=("embedding_enc", "embedding_model", "embedding_dim"),
+        fresh_ids=True,
     )
 
     # The memory's file name in the memory folder (``services/memory_files.py``); a row with
@@ -47,7 +50,7 @@ class Memory(Table, table=True):
     content_enc: str
     # AEAD ciphertext of the one-line catalog entry; None reads as the content's first line.
     description_enc: str | None = None
-    # AEAD ciphertext of the embedding (a JSON float array); None when the
+    # AEAD ciphertext of the embedding (`services.embeddings.encode_vector`); None when the
     # embedding capability was unavailable at write time (keyword-only recall).
     embedding_enc: str | None = None
     # Embedding provenance for EMB-2: which model/space produced the vector.

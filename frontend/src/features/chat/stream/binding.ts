@@ -45,6 +45,9 @@ import { reconcileTranscript } from "./patch";
 export interface BindingDeps {
   /** The thread to bind to — null for a new, unsaved conversation. */
   key: () => string | null;
+  /** Which new thread a null `key()` stands for. A change while the key stays null is a
+   *  switch to another new thread. */
+  visit?: () => unknown;
   /** Its persisted history, or undefined while the read is in flight. */
   initial: () => ChatMessage[] | undefined;
   messages: ChatMessage[];
@@ -96,10 +99,12 @@ interface ThreadSeeds {
 export function createThreadBinding(deps: BindingDeps): void {
   let lastKey: string | null | typeof INIT = INIT;
   let lastSource: ChatMessage[] | undefined | typeof INIT = INIT;
+  let lastVisit: unknown = INIT;
 
   createEffect(
     () => ({
       k: deps.key(),
+      visit: deps.visit?.(),
       source: deps.initial(),
       // Sampled, not tracked: the seed below writes the transcript, and re-running on
       // that write would only reach the no-change guard.
@@ -110,13 +115,15 @@ export function createThreadBinding(deps: BindingDeps): void {
         snapshots: deps.initialSnapshots?.() ?? [],
       },
     }),
-    ({ k, source, live, seeds }) => {
-      if (k === lastKey && source === lastSource) return;
+    ({ k, visit, source, live, seeds }) => {
+      const another = k === null && lastKey === null && visit !== lastVisit;
+      lastVisit = visit;
+      if (!another && k === lastKey && source === lastSource) return;
       // Recorded before the guard below, or a later transition back to the
       // pre-adoption key (compare's teardown reverting it to null) reads as no change.
       lastKey = k;
       lastSource = source;
-      if (k === deps.boundTo() && live) return;
+      if (!another && k === deps.boundTo() && live) return;
       deps.supersede();
       deps.setSending(false);
       // A new thread starts a fresh event sequence; drop the prior run's fold/resume

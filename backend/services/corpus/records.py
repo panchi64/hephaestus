@@ -16,13 +16,20 @@ from typing import override
 import numpy as np
 from sqlalchemy import ColumnElement, Engine, func, or_
 from sqlmodel import Session, col, select
+from sqlmodel.sql.expression import SelectOfScalar
 
 from core.db import in_session
 from core.vault import Vault
 from models.conversation import Conversation
 from models.subagent import SubagentRecord
 from services.conversation_search import snippet
-from services.corpus.adapter import CorpusDocument, CorpusHit, SourceAdapter, SourceStatus
+from services.corpus.adapter import (
+    CorpusDocument,
+    CorpusHit,
+    SourceAdapter,
+    SourceStatus,
+    resting_status,
+)
 from services.recall_index import Collection, Doc, Loaded, Query, RecallIndex
 from services.sealing import open_sealed
 
@@ -77,7 +84,7 @@ class SummaryCollection(Collection[RecordMeta]):
                     row.id,
                     row.work_summary_at,
                     RecordMeta(
-                        open_sealed(vault, row.title_enc, row.title) or "(untitled conversation)",
+                        open_sealed(vault, row.title_enc, row.title) or "(untitled thread)",
                         row.ephemeral,
                     ),
                 ),
@@ -138,6 +145,7 @@ class RecordAdapter(SourceAdapter):
         label: str,
         read_text: ReadText,
         private_ids: PrivateIds | None = None,
+        hidden_ids: PrivateIds | None = None,
     ) -> None:
         self._engine: Engine = engine
         self._vault: Vault = vault
@@ -146,6 +154,7 @@ class RecordAdapter(SourceAdapter):
         self._label: str = label
         self._read_text: ReadText = read_text
         self._private_ids: PrivateIds = private_ids or (lambda _session, _owner: frozenset())
+        self._hidden_ids: PrivateIds = hidden_ids or (lambda _session, _owner: frozenset())
         self.source_kind: str = source_kind
         self.SOURCE_ID: str = source_id
 
@@ -218,14 +227,21 @@ class RecordAdapter(SourceAdapter):
         return CorpusDocument(title=doc.meta.title, text=text, at=doc.at)
 
     @override
-    async def status(self, owner_id: str) -> SourceStatus:
-        docs = await self._index.docs(self._collection, owner_id)
+    async def status(self, owner_id: str, *, include_private: bool = False) -> SourceStatus:
+        del include_private  # private records are never searched, so never counted
+
+        def work(session: Session) -> int:
+            ids = self._collection.stamps(session, owner_id).keys()
+            unlisted = self._private_ids(session, owner_id) | self._hidden_ids(session, owner_id)
+            return len(ids - unlisted)
+
+        count = await in_session(self._engine, work)
         return SourceStatus(
             source_id=self.SOURCE_ID,
             kind="surface",
             label=self._label,
-            doc_count=len(docs),
-            status="indexed",
+            doc_count=count,
+            status=resting_status(count),
             last_indexed_at=None,
         )
 
@@ -246,21 +262,34 @@ def _report_text(session: Session, vault: Vault, owner_id: str, ref: str) -> str
     )
 
 
+def _private_thread_ids(owner_id: str) -> SelectOfScalar[str]:
+    return select(Conversation.id).where(
+        Conversation.owner_id == owner_id, col(Conversation.private).is_(True)
+    )
+
+
 def _private_threads(session: Session, owner_id: str) -> frozenset[str]:
+    return frozenset(session.exec(_private_thread_ids(owner_id)).all())
+
+
+def _ephemeral_threads(session: Session, owner_id: str) -> frozenset[str]:
     return frozenset(
         session.exec(
             select(Conversation.id).where(
-                Conversation.owner_id == owner_id, col(Conversation.private).is_(True)
+                Conversation.owner_id == owner_id, col(Conversation.ephemeral).is_(True)
             )
         ).all()
     )
 
 
 def _private_reports(session: Session, owner_id: str) -> frozenset[str]:
-    """Reports delivered to a private thread or written in one."""
-    threads = _private_threads(session, owner_id)
-    if not threads:
-        return frozenset()
+    """Reports delivered to a private thread or written in one, and any whose launching
+    thread is gone: deleting a thread drops its reports, so one left over failed to go, and
+    nothing says whether its thread was private."""
+    threads = _private_thread_ids(owner_id)
+    existing = select(Conversation.id).where(
+        col(Conversation.id) == col(SubagentRecord.parent_conversation_id)
+    )
     return frozenset(
         session.exec(
             select(SubagentRecord.id).where(
@@ -268,6 +297,7 @@ def _private_reports(session: Session, owner_id: str) -> frozenset[str]:
                 or_(
                     col(SubagentRecord.parent_conversation_id).in_(threads),
                     col(SubagentRecord.child_conversation_id).in_(threads),
+                    ~existing.exists(),
                 ),
             )
         ).all()
@@ -285,6 +315,7 @@ def record_adapters(engine: Engine, vault: Vault) -> list[RecordAdapter]:
             label="Work summaries",
             read_text=_summary_text,
             private_ids=_private_threads,
+            hidden_ids=_ephemeral_threads,
         ),
         RecordAdapter(
             engine,
@@ -292,7 +323,7 @@ def record_adapters(engine: Engine, vault: Vault) -> list[RecordAdapter]:
             ReportCollection(),
             source_kind="reports",
             source_id="surf-reports",
-            label="Agent reports",
+            label="Sub-agent reports",
             read_text=_report_text,
             private_ids=_private_reports,
         ),

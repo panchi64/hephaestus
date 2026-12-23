@@ -14,6 +14,7 @@ from sqlalchemy import event as sa_event
 from sqlalchemy.exc import OperationalError
 from sqlmodel import select
 
+from core.broadcast import SUBSCRIBER_QUEUE_MAX
 from core.db import in_session, init_db, make_engine
 from core.shutdown import begin_shutdown, reset_shutdown
 from core.vault import Vault
@@ -68,9 +69,6 @@ async def _collect(
     finally:
         await gen.aclose()
     return out
-
-
-# --- seq + backlog replay -----------------------------------------------------
 
 
 async def test_notify_assigns_monotonic_seq(tmp_path: Path):
@@ -130,9 +128,6 @@ async def test_fanout_to_multiple_subscribers(tmp_path: Path):
     await service.stop()
 
 
-# --- ring-buffer bounds --------------------------------------------------------
-
-
 async def test_ring_buffer_evicts_oldest_beyond_cap(tmp_path: Path):
     service = await _service(tmp_path, ring_buffer_max=3)
     for i in range(5):
@@ -146,8 +141,6 @@ async def test_ring_buffer_evicts_oldest_beyond_cap(tmp_path: Path):
 
 
 async def test_slow_subscriber_is_dropped_not_grown_unbounded(tmp_path: Path):
-    from services.notifications import SUBSCRIBER_QUEUE_MAX
-
     service = await _service(tmp_path)
 
     async def stalled():  # registers, then never reads
@@ -166,9 +159,6 @@ async def test_slow_subscriber_is_dropped_not_grown_unbounded(tmp_path: Path):
     with suppress(asyncio.CancelledError):
         await task
     await service.stop()
-
-
-# --- read / resolve transitions -------------------------------------------------
 
 
 async def test_mark_read_flags_and_reports_count(tmp_path: Path):
@@ -400,9 +390,6 @@ async def test_resolve_for_run_keeps_an_earlier_read_time(tmp_path: Path):
     [row] = await _stored(engine)
     assert row.read_at is not None and row.resolved_at is not None
     await service.stop()
-
-
-# --- durability: the lock-aware drainer ----------------------------------------
 
 
 async def test_drainer_parks_while_locked_and_drains_after_unlock(tmp_path: Path):

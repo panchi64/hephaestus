@@ -52,11 +52,11 @@ def _headers(request: Request, media_type: str) -> dict[str, str]:
 async def window_file(request: Request, token: str, path: str) -> Response:
     session = deps.service(request, WindowSessions).page(token)
     if session is None:
-        raise NotFoundError("this window is closed")
+        raise NotFoundError("This window is closed. Open it again.")
     if path == BRIDGE_SCRIPT:
         return Response(_sdk(), headers=_headers(request, "text/javascript; charset=utf-8"))
     blob = session.files.get(path)
     media_type = content_type(path)
     if blob is None or media_type is None:
-        raise NotFoundError("no such file in this window")
+        raise NotFoundError("There's no such file in this window.")
     return Response(blob, headers=_headers(request, media_type))

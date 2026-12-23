@@ -2,6 +2,7 @@ import { For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import type { SortDef, SortDir } from "~/lib/list";
 import { useTabParam } from "~/lib/useTabParam";
+import type { SectionId } from "~/app/settings-dialog/sections";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
 import {
   Button,
@@ -33,12 +34,14 @@ import {
 
 export interface LibraryDirectoryProps<T extends LibraryEntry> {
   /** The settings section this directory is the pane of; it titles the header. */
-  section: string;
+  section: SectionId;
   /** Singular and plural nouns for the empty states and the New button. */
   noun: string;
   nouns: string;
   icon: IconName;
   items: T[];
+  /** Revalidates the read behind `items` before Retry. */
+  onRetry: () => void;
   sorts: Record<string, SortDef<T>>;
   initialSort: string;
   initialDir: SortDir;
@@ -83,10 +86,12 @@ export function LibraryDirectory<T extends LibraryEntry>(
 
   const label = (item: T): string => props.rowLabel?.(item) ?? item.name;
 
-  const emptyHint = (): string =>
-    tab() === "all"
-      ? props.emptyCreateHint
-      : `No ${props.nouns} match the current filter.`;
+  const emptyHint = (): string => {
+    if (tab() === "all") return props.emptyCreateHint;
+    return tab() === "published"
+      ? "Publish a draft to see it here."
+      : `There are no drafts. ${props.onNew ? "New and imported" : "Imported"} ${props.nouns} start as one.`;
+  };
 
   return (
     <DirectoryScreen
@@ -124,6 +129,7 @@ export function LibraryDirectory<T extends LibraryEntry>(
         />
       }
       items={() => filterByTab(props.items, tab())}
+      onRetry={props.onRetry}
       band={() => {
         const published = () => props.items.filter((i) => i.published).length;
         return (
@@ -167,7 +173,10 @@ export function LibraryDirectory<T extends LibraryEntry>(
       initialDir={props.initialDir}
       empty={{
         icon: props.icon,
-        message: `No ${props.nouns}`,
+        message:
+          tab() === "all"
+            ? `No ${props.nouns}`
+            : `No ${tab() === "published" ? "published" : "draft"} ${props.nouns}`,
         hint: emptyHint(),
       }}
       noMatch={{ hint: `No ${props.nouns} match your search.` }}

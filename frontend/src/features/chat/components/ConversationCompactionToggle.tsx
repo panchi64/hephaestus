@@ -1,12 +1,14 @@
 import { createMemo, createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Segmented, toast } from "~/ui";
+import { Segmented } from "~/ui";
+import { threadToast } from "../whileShown";
 import { fetchAutoCompactOverride, setAutoCompactOverride } from "../data";
 import { createSettled } from "~/lib/settled";
+import { couldnt } from "../couldnt";
 import { StatRow } from "./StatRow";
 
 const HINT =
-  "When this conversation nears the model's context limit, fold its earlier turns into a summary and keep going. The full transcript stays here — only what the model re-reads is condensed.";
+  "When this thread nears the model's context limit, compact its earlier turns into a summary and keep going. The full thread stays here. Only what the model reads again is shortened.";
 
 /** The three choices, keyed by a string because a radiogroup's value is one. `default`
  *  is the absence of a pin — the thread inherits the global setting. */
@@ -64,8 +66,10 @@ export function ConversationCompactionToggle(props: {
     try {
       const result = await setAutoCompactOverride(id, next);
       setSaved({ id, ...result });
-    } catch {
-      toast.error("Unable to update auto-compaction for this chat.");
+    } catch (err) {
+      threadToast(id).error(
+        couldnt("change auto-compaction for this thread", err),
+      );
     }
   }
 
@@ -80,7 +84,7 @@ export function ConversationCompactionToggle(props: {
           hint={HINT}
         >
           <Segmented
-            aria-label="Auto-compaction for this conversation"
+            aria-label="Auto-compaction for this thread"
             value={toChoice(s().override)}
             onChange={(choice) => void apply(TO_OVERRIDE[choice])}
             options={[

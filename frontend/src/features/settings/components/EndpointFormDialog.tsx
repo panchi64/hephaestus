@@ -1,6 +1,14 @@
-import { createEffect, createSignal } from "solid-js";
+import { createEffect } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Button, Modal, Stack } from "~/ui";
+import {
+  Button,
+  discardThen,
+  Modal,
+  SavingFields,
+  Stack,
+  useUnsavedGuard,
+} from "~/ui";
+import { createFormSave } from "~/lib/createFormSave";
 import type { ModelEndpoint } from "~/lib/stores/models";
 import { useEndpointEditor } from "../useEndpointEditor";
 import { EndpointForm } from "./EndpointForm";
@@ -14,6 +22,8 @@ export function EndpointFormDialog(props: {
   onClose: () => void;
 }): JSX.Element {
   const editor = useEndpointEditor();
+  const dirty = (): boolean => props.open && editor.dirty();
+  useUnsavedGuard(dirty);
 
   // Seed the fields each time it opens, on whichever endpoint.
   createEffect(
@@ -23,15 +33,19 @@ export function EndpointFormDialog(props: {
     },
   );
 
-  const [saving, setSaving] = createSignal(false);
+  const saves = createFormSave(() => props.open);
+  // A new endpoint can be saved as seeded; an existing one only once changed.
+  const savable = (): boolean =>
+    editor.valid() && !saves.saving() && (!props.endpoint || editor.dirty());
   const save = async () => {
-    if (!editor.valid() || saving()) return;
-    setSaving(true);
+    if (!savable()) return;
+    const sent = saves.start();
+    if (!sent) return;
     try {
       const id = await saveEndpointWithToast(editor.target(), editor.values());
-      if (id !== null) props.onClose();
+      if (id !== null && sent.here()) props.onClose();
     } finally {
-      setSaving(false);
+      sent.done();
     }
   };
 
@@ -39,28 +53,32 @@ export function EndpointFormDialog(props: {
     <Modal
       open={props.open}
       onClose={props.onClose}
+      dirty={dirty()}
+      onSubmit={() => void save()}
       title={props.endpoint ? "Edit endpoint" : "Add endpoint"}
       class="max-w-lg"
     >
       <Stack gap={3}>
-        <EndpointForm
-          editing={!!props.endpoint}
-          values={editor.values()}
-          providerOptions={editor.providerOptions()}
-          keyHint={editor.keyHint()}
-          usesEffort={editor.usesEffort()}
-          onChange={editor.onChange}
-        />
+        <SavingFields saving={saves.saving()}>
+          <EndpointForm
+            editing={!!props.endpoint}
+            values={editor.values()}
+            providerOptions={editor.providerOptions()}
+            keyHint={editor.keyHint()}
+            requiresKey={editor.requiresKey()}
+            usesEffort={editor.usesEffort()}
+            onChange={editor.onChange}
+          />
+        </SavingFields>
         <div class="flex justify-end gap-2">
-          <Button variant="ghost" onClick={props.onClose}>
+          <Button
+            variant="ghost"
+            onClick={() => void discardThen(dirty(), props.onClose)}
+          >
             Cancel
           </Button>
-          <Button
-            variant="primary"
-            disabled={!editor.valid() || saving()}
-            onClick={save}
-          >
-            {saving() ? "Saving…" : "Save"}
+          <Button variant="primary" disabled={!savable()} onClick={save}>
+            {saves.saving() ? "Saving…" : "Save"}
           </Button>
         </div>
       </Stack>

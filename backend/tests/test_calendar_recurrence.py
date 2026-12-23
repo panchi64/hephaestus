@@ -18,7 +18,8 @@ from core.db import init_db, make_engine
 from core.exceptions import NotFoundError
 from core.vault import Vault
 from services.calendar import CalendarService
-from services.calendar.recurrence import expand, next_occurrence, normalize_rrule
+from services.calendar.recurrence import expand
+from services.calendar.rules import normalize_rrule
 
 OWNER = "operator"
 MADRID = ZoneInfo("Europe/Madrid")
@@ -198,7 +199,24 @@ def test_until_is_normalized_for_every_legal_form():
         window_start=datetime(2026, 6, 1, tzinfo=UTC),
         window_end=datetime(2026, 6, 30, tzinfo=UTC),
     )
-    assert len(occurrences) == 2
+    assert [occ.astimezone(madrid).day for occ, _ in occurrences] == [1, 2, 3]
+
+
+@pytest.mark.parametrize("hour", [0, 9, 23])
+@pytest.mark.parametrize(("month", "last"), [(3, 29), (10, 25)])
+def test_a_date_only_until_counts_its_whole_day_in(month: int, last: int, hour: int):
+    """On the days the clocks change in Madrid too, which are 23 and 25 hours long."""
+    start = datetime(2026, month, last - 2, hour, 30, tzinfo=MADRID)
+    occurrences = expand(
+        starts_at=start.astimezone(UTC),
+        ends_at=start.astimezone(UTC),
+        timezone="Europe/Madrid",
+        all_day=False,
+        rrule=f"FREQ=DAILY;UNTIL=2026{month:02d}{last}",
+        window_start=start,
+        window_end=start + timedelta(days=9),
+    )
+    assert [occ.astimezone(MADRID).day for occ, _ in occurrences] == [last - 2, last - 1, last]
 
 
 def test_expansion_is_capped():
@@ -208,35 +226,12 @@ def test_expansion_is_capped():
         ends_at=start + timedelta(minutes=1),
         timezone="UTC",
         all_day=False,
-        rrule="FREQ=MINUTELY",
+        rrule="FREQ=MINUTELY;COUNT=1000",
         window_start=start,
         window_end=start + timedelta(days=30),
         limit=25,
     )
     assert len(occurrences) == 25
-
-
-def test_next_occurrence_skips_the_past_and_bounds_its_search():
-    start = datetime(2026, 6, 1, 9, 0, tzinfo=UTC)
-    found = next_occurrence(
-        starts_at=start,
-        ends_at=start + timedelta(hours=1),
-        timezone="UTC",
-        all_day=False,
-        rrule="FREQ=WEEKLY",
-        after=datetime(2026, 6, 10, tzinfo=UTC),
-    )
-    assert found is not None and found[0] == datetime(2026, 6, 15, 9, 0, tzinfo=UTC)
-
-    spent = next_occurrence(
-        starts_at=start,
-        ends_at=start + timedelta(hours=1),
-        timezone="UTC",
-        all_day=False,
-        rrule="FREQ=DAILY;COUNT=2",
-        after=datetime(2026, 7, 1, tzinfo=UTC),
-    )
-    assert spent is None
 
 
 def test_unknown_time_zone_is_rejected():
@@ -431,6 +426,103 @@ async def test_changing_the_rule_clears_stale_cancellations():
     assert updated.exdates == []
 
 
+def _madrid(month: int, day: int, hour: int, minute: int = 0) -> datetime:
+    return datetime(2026, month, day, hour, minute, tzinfo=MADRID).astimezone(UTC)
+
+
+@pytest.mark.parametrize(
+    ("rrule", "start", "cancelled", "moved_to", "expected"),
+    [
+        # The clocks change on 2026-03-29, between the start and the cancelled date.
+        ("FREQ=DAILY", (3, 27, 9), (3, 30, 9), (3, 27, 11), (3, 30, 11)),
+        # 02:30 doesn't exist on the 29th, so that occurrence is stored as 03:30.
+        ("FREQ=DAILY", (3, 27, 2, 30), (3, 29, 3, 30), (3, 27, 4), (3, 29, 4)),
+        # Past midnight: each occurrence moves to the next day.
+        ("FREQ=DAILY", (6, 1, 23, 30), (6, 10, 23, 30), (6, 2, 0, 30), (6, 11, 0, 30)),
+        # Mondays become Tuesdays.
+        ("FREQ=WEEKLY", (6, 1, 9), (6, 8, 9), (6, 2, 9), (6, 9, 9)),
+        # The series starts later, and the cancelled date is still one of its dates.
+        ("FREQ=WEEKLY", (6, 1, 9), (6, 15, 9), (6, 8, 10), (6, 15, 10)),
+        (
+            "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
+            (6, 1, 9),
+            (6, 10, 9),
+            (6, 3, 9),
+            (6, 10, 9),
+        ),
+    ],
+)
+async def test_cancelled_dates_move_with_the_series(
+    rrule: str,
+    start: tuple[int, ...],
+    cancelled: tuple[int, ...],
+    moved_to: tuple[int, ...],
+    expected: tuple[int, ...],
+):
+    service = await _service()
+    calendar = await service.create_calendar(OWNER, "Work")
+    event = await service.create_event(
+        OWNER,
+        calendar.id,
+        title="Standup",
+        starts_at=_madrid(*start),
+        timezone="Europe/Madrid",
+        rrule=rrule,
+    )
+    _ = await service.cancel_occurrence(OWNER, event.id, _madrid(*cancelled))
+
+    at = _madrid(*moved_to)
+    moved = await service.update_event(
+        OWNER, event.id, starts_at=at, ends_at=at + timedelta(minutes=30)
+    )
+    assert moved.exdates == [_madrid(*expected).isoformat()]
+    starts = [
+        occurrence.starts_at
+        for occurrence in await service.occurrences(OWNER, at, at + timedelta(days=30))
+    ]
+    assert starts and _madrid(*expected) not in starts
+
+
+async def test_cancelled_dates_follow_a_new_zone_and_an_all_day_switch():
+    service = await _service()
+    calendar = await service.create_calendar(OWNER, "Work")
+    event = await service.create_event(
+        OWNER,
+        calendar.id,
+        title="Standup",
+        starts_at=_madrid(6, 1, 9),
+        timezone="Europe/Madrid",
+        rrule="FREQ=DAILY",
+    )
+    _ = await service.cancel_occurrence(OWNER, event.id, _madrid(6, 10, 9))
+
+    # The same instant read on another clock moves nothing.
+    zoned = await service.update_event(OWNER, event.id, timezone="America/Los_Angeles")
+    assert zoned.exdates == [_madrid(6, 10, 9).isoformat()]
+
+    day = datetime(2026, 6, 1, tzinfo=UTC)
+    all_day = await service.update_event(
+        OWNER, event.id, all_day=True, starts_at=day, ends_at=day + timedelta(days=1)
+    )
+    assert all_day.exdates == ["2026-06-10T00:00:00+00:00"]
+
+
+async def test_an_edit_that_leaves_the_start_alone_keeps_the_cancelled_dates():
+    service = await _service()
+    calendar = await service.create_calendar(OWNER, "Work")
+    event = await service.create_event(
+        OWNER,
+        calendar.id,
+        title="Standup",
+        starts_at=_madrid(6, 1, 9),
+        timezone="Europe/Madrid",
+        rrule="FREQ=DAILY",
+    )
+    cancelled = await service.cancel_occurrence(OWNER, event.id, _madrid(6, 3, 9))
+    edited = await service.update_event(OWNER, event.id, title="Daily")
+    assert edited.exdates == cancelled.exdates
+
+
 async def test_deleting_a_calendar_takes_its_events_with_it():
     service = await _service()
     calendar = await service.create_calendar(OWNER, "Scratch")
@@ -439,25 +531,6 @@ async def test_deleting_a_calendar_takes_its_events_with_it():
     )
     await service.delete_calendar(OWNER, calendar.id)
     assert await service.list_events(OWNER) == []
-
-
-async def test_upcoming_returns_one_next_hit_per_event_in_order():
-    service = await _service()
-    calendar = await service.create_calendar(OWNER, "Work")
-    _ = await service.create_event(
-        OWNER,
-        calendar.id,
-        title="Daily",
-        starts_at=datetime(2026, 6, 1, 9, tzinfo=UTC),
-        rrule="FREQ=DAILY",
-    )
-    _ = await service.create_event(
-        OWNER, calendar.id, title="One-off", starts_at=datetime(2026, 6, 1, 15, tzinfo=UTC)
-    )
-
-    found = await service.upcoming(OWNER, after=datetime(2026, 6, 1, 12, tzinfo=UTC), limit=5)
-    assert [occ.title for occ in found] == ["One-off", "Daily"]
-    assert found[1].starts_at == datetime(2026, 6, 2, 9, tzinfo=UTC)
 
 
 async def test_caldav_credentials_are_sealed_and_readable_back():

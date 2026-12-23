@@ -61,6 +61,13 @@ export function patchStats(patch: string): { added: number; removed: number } {
   return { added, removed };
 }
 
+/** What the restore confirmation says, naming the typed edits it would drop. */
+export function restoreDetail(unsaved: boolean): string {
+  const base =
+    "The current contents are replaced with this version. A published item records the restore as a new version.";
+  return unsaved ? `${base} Your unsaved changes are discarded.` : base;
+}
+
 /* ── Requests ─────────────────────────────────────────────────────────────── */
 
 /** `kind` is the collection the item lives in; `id` is the item's id. */

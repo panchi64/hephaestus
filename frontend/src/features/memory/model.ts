@@ -22,6 +22,25 @@ export interface DuplicateGroup {
   similarity: number;
 }
 
+export interface DuplicateCheck {
+  groups: DuplicateGroup[];
+  /** Memories with no embedding, which the check can't compare. */
+  unchecked: number;
+}
+
+/** The groups left once `deleted` ids are gone; one member on its own is no duplicate. */
+export function remainingGroups(
+  groups: DuplicateGroup[],
+  deleted: ReadonlySet<string>,
+): DuplicateGroup[] {
+  return groups
+    .map((g) => ({
+      ...g,
+      memories: g.memories.filter((m) => !deleted.has(m.id)),
+    }))
+    .filter((g) => g.memories.length > 1);
+}
+
 /** One hit from hybrid recall (`/memory/recall`). */
 export interface RecallHit {
   id: string;

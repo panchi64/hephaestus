@@ -1,4 +1,3 @@
-import { useNavigate } from "@solidjs/router";
 import {
   createMemo,
   createSignal,
@@ -12,9 +11,18 @@ import {
 import type { JSX } from "@solidjs/web";
 import { createSettled } from "~/lib/settled";
 import { SandboxedFrame } from "~/features/chat/components/SandboxedFrame";
-import { chatDraftKey } from "~/features/chat/data";
+import { newThread, openThread, openThreadId } from "~/features/chat/data";
+import { areaShut } from "~/features/chat/privateArea";
 import { openWindowSession } from "~/features/plugins/windows";
-import { Button, Icon, LoadingText, Text, cx, saveDraft } from "~/ui";
+import {
+  Button,
+  ErrorState,
+  Icon,
+  LoadingText,
+  Text,
+  cx,
+  errorText,
+} from "~/ui";
 import { connectBridge } from "./bridge/broker";
 import {
   windowActions,
@@ -63,7 +71,6 @@ export function PluginWindow(props: {
   top: boolean;
   onSettled: () => void;
 }): JSX.Element {
-  const navigate = useNavigate();
   const [reloadKey, setReloadKey] = createSignal(0);
   // Keyed by window and reload count: moving or resizing the window must not open a
   // new session, which would reload its page.
@@ -87,6 +94,10 @@ export function PluginWindow(props: {
   let bridgedSrc: string | undefined;
   onSettled(() => () => disconnect?.());
 
+  /** One a private thread's run opened can be named after what was said there, so while the
+   *  area is shut it goes by its plugin's name. */
+  const title = (): string =>
+    props.win.untold && areaShut() ? props.win.plugin : props.win.title;
   const close = (): void => windowActions.close(props.win.key);
   const focus = (): void => windowActions.focus(props.win.key);
   const reload = (): void => {
@@ -113,13 +124,18 @@ export function PluginWindow(props: {
     disconnect = connectBridge(frame, {
       plugin: props.win.plugin,
       window: props.win.window,
-      title: props.win.title,
+      get title() {
+        return title();
+      },
       bridgeToken: current.bridgeToken,
       permissions: current.permissions,
       close,
       openChat: (prompt) => {
-        if (prompt) saveDraft(chatDraftKey(null), prompt);
-        navigate("/chat");
+        const open = openThreadId();
+        if (prompt)
+          newThread({ message: { text: prompt, model: null, unsent: true } });
+        else if (open !== null) openThread(open);
+        else newThread();
       },
       reopen: reload,
     });
@@ -128,7 +144,7 @@ export function PluginWindow(props: {
   return (
     <section
       role="dialog"
-      aria-label={props.win.title}
+      aria-label={title()}
       class={cx(
         "pointer-events-auto absolute flex flex-col border bg-surface shadow-2",
         props.top ? "border-line-strong" : "border-line",
@@ -155,12 +171,12 @@ export function PluginWindow(props: {
         }}
       >
         <Text variant="micro" class="truncate">
-          {props.win.title.toUpperCase()}
+          {title().toUpperCase()}
         </Text>
         <div class="flex items-center gap-1">
           <button
             type="button"
-            aria-label={`Reload ${props.win.title}`}
+            aria-label={`Reload ${title()}`}
             class="p-1 text-dim hover:text-text"
             onClick={reload}
           >
@@ -168,7 +184,7 @@ export function PluginWindow(props: {
           </button>
           <button
             type="button"
-            aria-label={`Close ${props.win.title}`}
+            aria-label={`Close ${title()}`}
             class="p-1 text-dim hover:text-text"
             onClick={close}
           >
@@ -180,17 +196,21 @@ export function PluginWindow(props: {
         <Switch
           fallback={
             <Errored
-              fallback={
-                <Text variant="micro" tone="dim" class="p-3">
-                  This window could not be opened. The plugin may have been
-                  switched off or changed.
-                </Text>
-              }
+              fallback={(err, reset) => (
+                <ErrorState
+                  message="Couldn't open this window"
+                  hint={errorText(err())}
+                  onRetry={() => {
+                    reload();
+                    reset();
+                  }}
+                />
+              )}
             >
               <Loading fallback={<LoadingText label="Opening" />}>
                 <SandboxedFrame
                   src={session().src}
-                  title={props.win.title}
+                  title={title()}
                   policy="plugin"
                   onLoad={onFrameLoad}
                 />

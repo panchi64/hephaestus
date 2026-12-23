@@ -42,7 +42,7 @@ export function noticeLabel(
     };
   }
   if (kind === "files-changed")
-    return { label: "Files changed", detail: "since the agent read them" };
+    return { label: "Files changed", detail: "since they were last read" };
   if (kind === "reply-check")
     return { label: "Reply check", detail: "sent back to be completed" };
   if (kind === "report-due")

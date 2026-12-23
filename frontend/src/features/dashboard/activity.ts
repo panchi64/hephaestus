@@ -2,8 +2,8 @@
  *  thread list, the live runs and capability health. Nothing here fetches or ticks. */
 
 import type { ChatSummary } from "~/features/chat/model";
-import { resolveRunState, type RunState } from "~/features/chat/runState";
 import { parseInstant } from "~/lib/format";
+import { railActivity, resolveRunState, type RunState } from "~/lib/runState";
 import type { ActionTone, Status } from "~/ui";
 import type { ActiveRun, CapabilityHealth } from "./model";
 
@@ -20,8 +20,6 @@ export interface ActivityItem {
   awaitingKind?: ActionTone;
   /** The live run's start, for its clock. */
   startedAt?: string;
-  /** What the live run is doing or waiting on, in the backend's words. */
-  detail?: string;
   updatedAt?: string;
 }
 
@@ -78,6 +76,8 @@ export function buildActivity(
   );
   const threads: ActivityItem[] = sessions.map((s) => {
     const run = s.activity ? runFor.get(s.id) : undefined;
+    // As the rail marks it: a thread's sub-agents keep it live after its own run ends.
+    const { activity, awaitingKind } = railActivity(s);
     return {
       key: s.id,
       conversationId: s.id,
@@ -85,10 +85,9 @@ export function buildActivity(
       agentName: s.agentName,
       workspace: s.workspace,
       model: s.model,
-      state: resolveRunState(s.activity, s.lastOutcome),
-      awaitingKind: s.awaitingKind ?? run?.awaitingKind,
+      state: resolveRunState(activity, s.lastOutcome),
+      awaitingKind: awaitingKind ?? run?.awaitingKind,
       startedAt: run?.startedAt,
-      detail: run?.detail || undefined,
       updatedAt: s.updatedAt,
     };
   });
@@ -100,7 +99,6 @@ export function buildActivity(
       state: r.status,
       awaitingKind: r.awaitingKind,
       startedAt: r.startedAt,
-      detail: r.detail || undefined,
     }));
   const all = [...threads, ...stateless].sort(
     (a, b) =>

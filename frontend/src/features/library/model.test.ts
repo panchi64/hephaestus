@@ -5,6 +5,7 @@ import {
   composeMarkdownFile,
   compareByName,
   compareByUpdated,
+  failureText,
   filterByTab,
   frontmatterLineCount,
   isMarkdownPath,
@@ -12,6 +13,16 @@ import {
   searchText,
   stripFrontmatter,
 } from "./model";
+
+describe("failureText", () => {
+  it("adds the backend's reason when it gave one", () => {
+    const err = { status: 409, detail: "In use" };
+    expect(failureText("Couldn't delete", err)).toBe("Couldn't delete: In use");
+    expect(failureText("Couldn't delete", new Error("x"))).toBe(
+      "Couldn't delete.",
+    );
+  });
+});
 
 const items = [
   {

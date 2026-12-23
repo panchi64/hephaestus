@@ -4,12 +4,13 @@ and the active-path totals.
 
 from __future__ import annotations
 
-from collections import OrderedDict
+import weakref
 from dataclasses import dataclass, replace
 
 from pydantic_ai import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.usage import RequestUsage
 
+from core.bounded import BoundedDict
 from runs.events import LastRequestUsage
 from runs.overhead import TurnOverhead
 from services.conversation_view import estimate_footprint
@@ -99,23 +100,25 @@ def last_request_usage(messages: list[ModelMessage]) -> LastRequestUsage | None:
 
 
 #: Recently priced responses: the totals re-sum the whole path after every response.
-#: Each entry holds its response, so an id is never matched to a newer object.
-_PRICED: OrderedDict[int, tuple[ModelResponse, RequestUsage, Cost | None]] = OrderedDict()
-_PRICED_MAX = 4096
+#: The weak reference keeps no content alive and stops a reused id matching a newer object.
+_PRICED: BoundedDict[int, tuple[weakref.ref[ModelResponse], RequestUsage, Cost | None]] = (
+    BoundedDict(4096, refresh_on_read=True)
+)
+
+
+def forget_priced() -> None:
+    _PRICED.clear()
 
 
 def response_cost(response: ModelResponse) -> Cost | None:
     """``response``'s price as it stood when the response ran (see `price_usage`)."""
     held = _PRICED.get(id(response))
-    if held is not None and held[0] is response and held[1] == response.usage:
-        _PRICED.move_to_end(id(response))
+    if held is not None and held[0]() is response and held[1] == response.usage:
         return held[2]
     cost = price_usage(
         response.usage, response.model_name, response.provider_url, response.timestamp
     )
-    _PRICED[id(response)] = (response, replace(response.usage), cost)
-    if len(_PRICED) > _PRICED_MAX:
-        _ = _PRICED.popitem(last=False)
+    _PRICED[id(response)] = (weakref.ref(response), replace(response.usage), cost)
     return cost
 
 

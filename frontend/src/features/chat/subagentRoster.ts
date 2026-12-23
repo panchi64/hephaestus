@@ -1,6 +1,10 @@
 import type { TextTone } from "~/ui";
+import { runStateSpec, subagentRunState } from "~/lib/runState";
+import { plural } from "~/lib/format";
+import { buildTree } from "~/lib/tree";
 import type { Subagent } from "./data";
 import { markdownPreview } from "./markdownPreview";
+import { plainFailure } from "./runFailure";
 import { taskLabel } from "./taskItems";
 
 /** A sub-agent's status as the operator needs it told: a blocked one says who it waits
@@ -22,21 +26,29 @@ export const asksOperator = (
   return state === "approval" || state === "question";
 };
 
-/** How each state reads. No state is told by hue alone: each has its word beside it. */
-const STATE: Record<
-  AgentState,
-  { word: string; glyph: string; tone: TextTone }
-> = {
-  approval: { word: "Needs your approval", glyph: "bg-warn", tone: "warn" },
-  question: { word: "Has a question for you", glyph: "bg-info", tone: "info" },
-  parent: { word: "Waiting", glyph: "border border-warn", tone: "dim" },
-  running: { word: "Working", glyph: "bg-nominal heph-caret", tone: "default" },
-  queued: { word: "Queued", glyph: "border border-text", tone: "dim" },
-  done: { word: "Reported", glyph: "bg-text", tone: "dim" },
-  failed: { word: "Failed", glyph: "bg-alert", tone: "alert" },
-  cancelled: { word: "Stopped", glyph: "bg-mark", tone: "dim" },
-  stopped: { word: "Stopped early", glyph: "bg-mark", tone: "dim" },
+/** How each state looks. No state is told by hue alone: each has its word beside it. */
+const LOOK: Record<AgentState, { glyph: string; tone: TextTone }> = {
+  approval: { glyph: "bg-warn", tone: "warn" },
+  question: { glyph: "bg-info", tone: "info" },
+  parent: { glyph: "border border-warn", tone: "dim" },
+  running: { glyph: "bg-info heph-caret", tone: "info" },
+  queued: { glyph: "border border-text", tone: "dim" },
+  done: { glyph: "bg-text", tone: "dim" },
+  failed: { glyph: "bg-alert", tone: "alert" },
+  cancelled: { glyph: "bg-mark", tone: "dim" },
+  stopped: { glyph: "bg-mark", tone: "dim" },
 };
+
+function stateWord(
+  who: Pick<Subagent, "status" | "waitingOn">,
+  parent: string | undefined,
+): string {
+  const state = agentState(who);
+  if (state === "approval") return "Needs your approval";
+  if (state === "question") return "Has a question for you";
+  if (state === "parent" && parent) return `Waiting for ${parent}`;
+  return runStateSpec(subagentRunState(who.status)).word;
+}
 
 /** The word, the state square's classes and the text tone for a sub-agent. `parent` is
  *  what the agent that launched it is called. */
@@ -44,10 +56,7 @@ export function stateSpec(
   who: Pick<Subagent, "status" | "waitingOn">,
   parent?: string,
 ): { word: string; glyph: string; tone: TextTone } {
-  const state = agentState(who);
-  return state === "parent" && parent
-    ? { ...STATE.parent, word: `Waiting for ${parent}` }
-    : STATE[state];
+  return { word: stateWord(who, parent), ...LOOK[agentState(who)] };
 }
 
 /** Waiting on the operator first, then working, then whatever went wrong. Not
@@ -88,30 +97,11 @@ export interface Placed {
 /** Depth-first, each card directly beneath its parent. A card whose parent is not in
  *  the list (the viewed thread, or one filtered into the other roster) is top level. */
 export function arrange(cards: Subagent[]): Placed[] {
-  const owned = new Set(cards.map((c) => c.conversationId));
-  const children = new Map<string, Subagent[]>();
-  const top: Subagent[] = [];
-  for (const card of cards) {
-    const parent = card.parentConversationId;
-    if (owned.has(parent) && parent !== card.conversationId) {
-      const siblings = children.get(parent);
-      if (siblings) siblings.push(card);
-      else children.set(parent, [card]);
-    } else top.push(card);
-  }
-  const placed: Placed[] = [];
-  const seen = new Set<string>();
-  const walk = (card: Subagent, level: number) => {
-    if (seen.has(card.id)) return;
-    seen.add(card.id);
-    placed.push({ subagent: card, level });
-    for (const child of children.get(card.conversationId) ?? [])
-      walk(child, level + 1);
-  };
-  for (const card of top) walk(card, 0);
-  // A parent cycle leaves cards unreached from `top`; they still get a row.
-  for (const card of cards) walk(card, 0);
-  return placed;
+  return buildTree(
+    cards,
+    (card) => card.conversationId,
+    (card) => card.parentConversationId,
+  ).walk.map(({ item, depth }) => ({ subagent: item, level: depth }));
 }
 
 /** How full its context window is, 0–100. Null when nothing has measured it yet:
@@ -133,24 +123,13 @@ export function gaugeTone(
   return value >= 75 ? "warn" : "default";
 }
 
-/** Its latest answer while it runs, its report once done, and why for a failure. */
-export function latestLine(
-  subagent: Pick<Subagent, "status" | "summary" | "error">,
-): string {
-  if (subagent.status === "failed") return subagent.error ?? "failed";
-  if (subagent.summary) return subagent.summary;
-  if (subagent.status === "queued") return "waiting for a slot";
-  return subagent.status === "running" || subagent.status === "blocked"
-    ? "working…"
-    : "reported nothing";
-}
-
 /** What it is on right now, for the row that launched it: its running task or latest words
  *  while it works, the first line of what it handed back after, and its task until either. */
 export function nowLine(
   who: Pick<Subagent, "status" | "summary" | "error" | "task" | "tasks">,
 ): string {
-  if (who.status === "failed" && who.error) return who.error;
+  if (who.status === "failed" && who.error)
+    return plainFailure({ kind: null, message: who.error })?.said ?? who.error;
   const running =
     who.status === "running"
       ? who.tasks.find((task) => task.status === "in_progress")
@@ -194,29 +173,29 @@ export function rosterCounts(subagents: Subagent[]): RosterCounts {
 export const askingLabel = (asking: number): string =>
   `${asking} ${asking === 1 ? "needs" : "need"} you`;
 
-/** `3 agents working · 1 needs you` for the thread's status line, or "" with none live.
- *  Queued agents and ones waiting on another agent count as working here: what matters at
+/** `3 sub-agents running · 1 needs you` for the thread's status line, or "" with none live.
+ *  Queued agents and ones waiting on another agent count as running here: what matters at
  *  this distance is whether the thread is finished and whether the operator is needed. */
 export function activityLabel(counts: RosterCounts): string {
   const busy = counts.working + counts.queued + counts.waiting;
   return [
-    busy > 0 && `${busy} ${busy === 1 ? "agent" : "agents"} working`,
+    busy > 0 && `${plural(busy, "sub-agent")} running`,
     counts.asking > 0 &&
       (busy > 0
         ? askingLabel(counts.asking)
-        : `${counts.asking} ${counts.asking === 1 ? "agent needs" : "agents need"} you`),
+        : `${plural(counts.asking, "sub-agent")} ${counts.asking === 1 ? "needs" : "need"} you`),
   ]
     .filter(Boolean)
     .join(" · ");
 }
 
-/** `1 needs you · 1 waiting · 2 working · 1 queued · 1 failed`, zero terms dropped. With
+/** `1 needs you · 1 waiting · 2 running · 1 queued · 1 failed`, zero terms dropped. With
  *  nothing live or failed it is the total that finished; with no sub-agents, empty. */
 export function countLabel(counts: RosterCounts): string {
   const terms = [
     counts.asking > 0 && askingLabel(counts.asking),
     counts.waiting > 0 && `${counts.waiting} waiting`,
-    counts.working > 0 && `${counts.working} working`,
+    counts.working > 0 && `${counts.working} running`,
     counts.queued > 0 && `${counts.queued} queued`,
     counts.failed > 0 && `${counts.failed} failed`,
   ].filter(Boolean);

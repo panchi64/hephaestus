@@ -31,11 +31,12 @@ delegating the call alone would still act on the template. That is the whole tri
 
 from __future__ import annotations
 
-from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from typing import cast, override
 
 from pydantic_ai import AbstractToolset, RunContext, Tool, ToolsetTool
+
+from core.bounded import BoundedDict
 
 from .deps import RunDeps
 from .describe import registered_tools
@@ -55,9 +56,14 @@ class ReboundToolset(AbstractToolset[RunDeps]):
     def __init__(self, name: str, template: AbstractToolset[RunDeps]) -> None:
         self._id: str = name
         self._template: AbstractToolset[RunDeps] = template
-        self._bound: OrderedDict[str, AbstractToolset[RunDeps]] = OrderedDict()
+        self._bound: BoundedDict[str, AbstractToolset[RunDeps]] = BoundedDict(
+            _MAX_BOUND, refresh_on_read=True, on_evict=self._drop_tools
+        )
         # Resolved tools per bound toolset, keyed by object identity and evicted with it.
         self._tools: dict[int, dict[str, ToolsetTool[RunDeps]]] = {}
+
+    def _drop_tools(self, _key: str, evicted: AbstractToolset[RunDeps]) -> None:
+        _ = self._tools.pop(id(evicted), None)
 
     @property
     @override
@@ -123,11 +129,7 @@ class ReboundToolset(AbstractToolset[RunDeps]):
         self, key: str, build: Callable[[], AbstractToolset[RunDeps]]
     ) -> AbstractToolset[RunDeps]:
         """The bound toolset for ``key``, built on first use and kept most-recently-used."""
-        bound = self._bound.pop(key, None)
+        bound = self._bound.get(key)
         if bound is None:
-            bound = build()
-            if len(self._bound) >= _MAX_BOUND:
-                _, evicted = self._bound.popitem(last=False)
-                _ = self._tools.pop(id(evicted), None)
-        self._bound[key] = bound
+            bound = self._bound[key] = build()
         return bound

@@ -18,6 +18,7 @@ import { SourcesSurface } from "../components/SourcesSurface";
 import { SubagentsSurface } from "../components/SubagentsSurface";
 import { TasksSurface } from "../components/TasksSurface";
 import { ViewportPanel } from "../components/ViewportPanel";
+import { mainChat } from "../mainChat";
 import { countLabel, rosterCounts } from "../subagentRoster";
 import { flattenGroups, groupTasks } from "../taskGroups";
 import { taskSummary } from "../taskItems";
@@ -29,7 +30,14 @@ export const SURFACE_RENDERERS: Record<
   SurfaceId,
   (viewport: ChatViewport) => JSX.Element
 > = {
-  tasks: (vp) => <TasksSurface items={vp.tasks} subagents={vp.subagents} />,
+  tasks: (vp) => (
+    <TasksSurface
+      items={vp.tasks}
+      subagents={vp.subagents}
+      live={vp.sending()}
+      speaker={vp.speaker()}
+    />
+  ),
   plan: (vp) => <PlanSurface plan={vp.plan} speaker={vp.speaker()} />,
   agents: (vp) => <SubagentsSurface viewport={vp} />,
   commands: (vp) => (
@@ -52,6 +60,7 @@ export const SURFACE_RENDERERS: Record<
       conversationId={vp.conversationId}
       browser={vp.browser}
       speaker={vp.speaker()}
+      onLocked={mainChat().refusedByLock}
     />
   ),
   files: (vp) => (
@@ -110,7 +119,7 @@ export const SURFACE_COUNT: Record<
       counts.asking + counts.waiting + counts.working + counts.queued;
     return live > 0
       ? { text: String(live), spoken: countLabel(counts) }
-      : count(vp.subagents().length, "finished agent");
+      : count(vp.subagents().length, "finished sub-agent");
   },
   commands: (vp) => {
     const failed = failedCount(vp.commands());

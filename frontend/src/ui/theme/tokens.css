@@ -365,7 +365,7 @@
    Declared to Tailwind directly: a container query's condition cannot read a custom
    property, so these cannot be `var()`s mapped in tailwind-theme.css. Below `fold` the
    secondary controls go behind a menu; below `tight` the status cells and key hints
-   shorten; below `narrow` the agents' Stop is its square alone. Each is where the strip
+   shorten; below `narrow` the level, `more` and the Stop keys do too. Each is where the strip
    overflows with every cell present, Send and Stop included. */
 @theme {
   --container-composer-fold: 54rem;

@@ -217,7 +217,7 @@ export function SubagentChanges(props: {
       <Resource
         data={changes}
         loadingLabel="Reading the branch"
-        errorMessage="The branch could not be read"
+        errorMessage="Couldn't read the branch"
         onRetry={() => setRetries((n) => n + 1)}
       >
         {(read) => (
@@ -229,7 +229,7 @@ export function SubagentChanges(props: {
                   <EmptyState
                     icon="diff"
                     message="Nothing changed yet"
-                    hint="Files this agent changes on its branch appear here."
+                    hint="Files this sub-agent changes on its branch appear here."
                   />
                 }
               >

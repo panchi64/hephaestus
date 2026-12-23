@@ -11,14 +11,15 @@ import asyncio
 import logging
 import re
 import time
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from core.bounded import BoundedDict
 from core.periodic import PeriodicTask
 from core.serde import parse_json
-from core.tasks import STOP_TIMEOUT_S
+from core.tasks import STOP_TIMEOUT_S, TaskSet
 from services.home.within import read_within
 from services.shapes import as_dict, as_int
 
@@ -82,8 +83,13 @@ class CommandWatch:
         self._announce: Announce = announce
         self._machines: Machines | None = machines
         self._clock: Callable[[], float] = clock
-        self._pending: dict[tuple[str, str], WatchedCommand] = {}
-        self._delivering: set[asyncio.Task[None]] = set()
+        self._pending: BoundedDict[tuple[str, str], WatchedCommand] = BoundedDict(
+            MAX_WATCHED,
+            on_evict=lambda where, _: logger.info(
+                "command-watch: too many pending, no longer watching %s", where[1]
+            ),
+        )
+        self._delivering: TaskSet = TaskSet("command-watch")
         self._task: PeriodicTask = PeriodicTask(
             "command-watch",
             interval_s=_POLL_S,
@@ -101,28 +107,20 @@ class CommandWatch:
         """Tells each pending command's thread its computer is ending, waking none, within
         ``STOP_TIMEOUT_S``."""
         await self._task.stop()
-        pending, self._pending = list(self._pending.values()), {}
+        pending = list(self._pending.values())
+        self._pending.clear()
         for entry in pending:
-            _ = self._track(self._farewell(entry))
-        if not self._delivering:
-            return
-        _, late = await asyncio.wait(self._delivering, timeout=STOP_TIMEOUT_S)
-        for task in late:
-            _ = task.cancel()
-        if late:
-            logger.warning("command-watch: %d notices not delivered at shutdown", len(late))
+            _ = self._delivering.spawn(self._farewell(entry))
+        if not await self._delivering.wait(STOP_TIMEOUT_S):
+            late = len(self._delivering)
+            logger.warning("command-watch: %d notices not delivered at shutdown", late)
+            self._delivering.cancel()
 
     async def _farewell(self, entry: WatchedCommand) -> None:
         code = await asyncio.to_thread(_exit_code, entry)
         elapsed = self._clock() - entry.started
         if code is not None or elapsed < KEEPALIVE_S:
             await self._deliver(entry, code, elapsed, wake=False)
-
-    def _track(self, work: Coroutine[object, object, None]) -> asyncio.Task[None]:
-        task = asyncio.create_task(work)
-        self._delivering.add(task)
-        task.add_done_callback(self._delivering.discard)
-        return task
 
     async def _deliver(
         self, entry: WatchedCommand, code: int | None, elapsed: float, *, wake: bool
@@ -155,10 +153,6 @@ class CommandWatch:
             command,
             started=self._clock(),
         )
-        while len(self._pending) > MAX_WATCHED:
-            oldest = next(iter(self._pending))
-            logger.info("command-watch: too many pending, no longer watching %s", oldest[1])
-            del self._pending[oldest]
 
     def hold(self, key: str, command_id: str) -> WatchedCommand | None:
         entry = self._pending.get((key, command_id))
@@ -196,7 +190,8 @@ class CommandWatch:
             elapsed = self._clock() - entry.started
             wake = code is not None or elapsed < KEEPALIVE_S
             # Shielded so a stop mid-delivery waits for it rather than losing the notice.
-            await asyncio.shield(self._track(self._deliver(entry, code, elapsed, wake=wake)))
+            delivery = self._delivering.spawn(self._deliver(entry, code, elapsed, wake=wake))
+            await asyncio.shield(delivery)
 
 
 def _exit_code(entry: WatchedCommand) -> int | None:

@@ -1,24 +1,27 @@
-import { createSignal, For } from "solid-js";
+import { For } from "solid-js";
 import type { JSX } from "@solidjs/web";
+import { createDraft } from "~/lib/createDraft";
 import { Button, Chip, Input, Row, Stack, Text } from "~/ui";
 
 const SNOWFLAKE = /^\d+$/;
 
-/** An editable list of Discord ids; each change is handed to `onChange` whole. */
+/** An editable list of Discord ids, saved as each one is added or removed. */
 export function IdListField(props: {
   label: string;
   hint: string;
   ids: string[];
-  onChange: (ids: string[]) => void;
+  /** Resolves whether it saved, so a failed add keeps what was typed. */
+  onAdd: (id: string) => Promise<boolean>;
+  onRemove: (id: string) => void;
 }): JSX.Element {
-  const [draft, setDraft] = createSignal("");
-  const value = () => draft().trim();
+  const draft = createDraft(() => "");
+  const value = () => draft.value().trim();
   const valid = () => SNOWFLAKE.test(value()) && !props.ids.includes(value());
 
-  const add = () => {
+  const add = async () => {
     if (!valid()) return;
-    props.onChange([...props.ids, value()]);
-    setDraft("");
+    const sent = draft.value();
+    if (await props.onAdd(sent.trim())) draft.keep("", sent);
   };
 
   return (
@@ -43,7 +46,8 @@ export function IdListField(props: {
           {(id) => (
             <Chip
               leading="close"
-              onClick={() => props.onChange(props.ids.filter((x) => x !== id))}
+              title="Remove"
+              onClick={() => props.onRemove(id)}
             >
               {id}
             </Chip>
@@ -55,14 +59,19 @@ export function IdListField(props: {
           aria-label={`Add to ${props.label}`}
           placeholder="Numeric id"
           inputmode="numeric"
-          value={draft()}
+          value={draft.value()}
           invalid={value() !== "" && !valid()}
-          onInput={(e) => setDraft(e.currentTarget.value)}
+          onInput={(e) => draft.set(e.currentTarget.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") add();
+            if (e.key === "Enter") void add();
           }}
         />
-        <Button size="sm" leading="plus" disabled={!valid()} onClick={add}>
+        <Button
+          size="sm"
+          leading="plus"
+          disabled={!valid()}
+          onClick={() => void add()}
+        >
           Add
         </Button>
       </Row>

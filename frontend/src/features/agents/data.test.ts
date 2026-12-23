@@ -1,10 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import {
-  agentErrorField,
-  agentErrorMessage,
-  agentsPath,
-  toAgent,
-} from "./data";
+import { agentErrorField, agentsPath, toAgent } from "./data";
 import type { AgentOut } from "./data";
 
 const dto: AgentOut = {
@@ -53,11 +48,9 @@ describe("agentsPath", () => {
 });
 
 describe("errors", () => {
-  it("uses the backend's detail and field, else the fallback", () => {
+  it("names the field the backend blamed, when it named one", () => {
     const err = { status: 422, detail: "Name taken", field: "name" };
-    expect(agentErrorMessage(err, "fallback")).toBe("Name taken");
     expect(agentErrorField(err)).toBe("name");
-    expect(agentErrorMessage(new Error("x"), "fallback")).toBe("fallback");
     expect(agentErrorField(new Error("x"))).toBeNull();
   });
 });

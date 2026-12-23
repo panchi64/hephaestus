@@ -2,7 +2,7 @@ import { createMemo, createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { compactCount, duration, usd } from "~/lib/format";
 import { createSettled } from "~/lib/settled";
-import { cx, Text } from "~/ui";
+import { cx, Resource, Text } from "~/ui";
 import { fetchRunTrace } from "../data";
 import { liveSpans } from "../live";
 import { agentLabel, type TraceSpan } from "../model";
@@ -29,12 +29,11 @@ export function TraceWaterfall(props: {
 }): JSX.Element {
   // Read again when the run stops: its own agent span ends after its stream closes, so
   // it only ever arrives saved.
-  const saved = createSettled(
-    createMemo(() => {
-      void props.live;
-      return fetchRunTrace(props.runId);
-    }),
-  );
+  const read = createMemo(() => {
+    void props.live;
+    return fetchRunTrace(props.runId);
+  });
+  const saved = createSettled(read);
   const layout = createMemo(() =>
     layoutWaterfall(mergeSpans(saved.value() ?? [], liveSpans(props.runId))),
   );
@@ -59,13 +58,16 @@ export function TraceWaterfall(props: {
       <Show
         when={layout().rows.length > 0}
         fallback={
-          <Text variant="body" tone="dim">
-            {saved.failed()
-              ? "Couldn't load this turn's trace."
-              : saved.value() === undefined
-                ? "Loading the trace…"
-                : "No traced calls for this turn."}
-          </Text>
+          <Resource
+            data={read}
+            loadingLabel="Loading the trace"
+            errorMessage="Couldn't load this turn's trace."
+            // `isEmpty` is also what reads the trace inside this boundary.
+            isEmpty={(spans) => spans.length === 0}
+            emptyMessage="No traced calls for this turn."
+          >
+            {() => null}
+          </Resource>
         }
       >
         <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1">
@@ -103,7 +105,7 @@ export function TraceWaterfall(props: {
                     tone="dim"
                     class="w-8 shrink-0 uppercase"
                   >
-                    {row.span.kind === "run" ? "agent" : row.span.kind}
+                    {row.span.kind}
                   </Text>
                   <Text
                     variant="micro"
@@ -153,7 +155,7 @@ export function TraceWaterfall(props: {
 function SpanDetail(props: { span: TraceSpan }): JSX.Element {
   const fields = (): [string, string][] => {
     const s = props.span;
-    const out: [string, string][] = [["Agent", agentLabel(s.agentName)]];
+    const out: [string, string][] = [["Run by", agentLabel(s.agentName)]];
     if (s.model) out.push(["Model", s.model]);
     if (s.toolName) out.push(["Tool", s.toolName]);
     out.push(["Duration", duration(s.durationMs)]);

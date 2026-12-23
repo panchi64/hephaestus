@@ -4,14 +4,19 @@ import {
   createSignal,
   type Accessor,
 } from "solid-js";
-import { isLive, useChatSessionSettled, type Subagent } from "./data";
+import { createSettled } from "~/lib/settled";
+import { isLive, useChatSession, type Subagent } from "./data";
 import type { ChatMessage } from "./model";
+import { errorText } from "~/ui";
 import { createChatStream } from "./stream/chatStream";
+import { resumeOnReturn } from "./stream/resumeOnReturn";
 
 export interface SubagentTranscript {
   /** The transcript, or undefined until the first read lands. */
   messages: Accessor<ChatMessage[] | undefined>;
   failed: Accessor<boolean>;
+  /** Why, in the backend's words. */
+  failure: Accessor<string | undefined>;
   /** Read it again after a failure: nothing else does while the agent sits waiting. */
   retry: () => void;
   loading: Accessor<boolean>;
@@ -56,7 +61,9 @@ export function useSubagentTranscript(
   const id = createMemo(() => subagent().conversationId);
   const turn = createMemo(() => `${subagent().status}:${subagent().runId}`);
   const [retries, setRetries] = createSignal(0);
-  const session = useChatSessionSettled(id, () => `${turn()}:${retries()}`);
+  const session = createSettled(
+    useChatSession(id, () => `${turn()}:${retries()}`),
+  );
   // A read's failure stands until a later one succeeds, so a retry in flight hides it.
   const [retrying, setRetrying] = createSignal(false);
   createEffect(session.landed, () => void setRetrying(false));
@@ -69,9 +76,11 @@ export function useSubagentTranscript(
     onTurnComplete: () => onChanged?.(),
   });
   watchEndings(subagent, () => void stream.catchUp());
+  resumeOnReturn(stream);
   return {
     messages: () => (session.value() ? stream.messages : undefined),
     failed,
+    failure: () => (failed() ? errorText(session.error()) : undefined),
     retry: () => {
       setRetrying(true);
       setRetries((n) => n + 1);

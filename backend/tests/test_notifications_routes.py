@@ -139,6 +139,7 @@ async def test_notification_out_is_camel_case():
             "createdAt",
             "readAt",
             "resolvedAt",
+            "private",
         }
         assert item["conversationId"] == "conv-1"
         assert item["runId"] == "run-1"

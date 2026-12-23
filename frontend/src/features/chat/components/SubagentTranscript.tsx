@@ -1,9 +1,12 @@
 import { For, Match, Show, Switch, createMemo } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Button, LoadingText, Text } from "~/ui";
+import { resumeRun } from "../stream/resumeOnReturn";
 import type { SubagentTranscript as Transcript } from "../subagentTranscript";
+import { DetachedNotice } from "./DetachedNotice";
 import { SubagentReport } from "./SubagentReport";
 import { TurnBlocks } from "./TurnBlocks";
+import { TurnProgressRail } from "./TurnProgressRail";
 
 /** What a sub-agent did, live, drawn with the main room's own `TurnBlocks`. Without a
  *  turn's actions: rewinding or forking it would cut across the agent it works for. */
@@ -17,14 +20,15 @@ export function SubagentTranscript(props: {
         <Match when={props.transcript.failed()}>
           <div class="flex items-center gap-2">
             <Text variant="caption" tone="alert">
-              That sub-agent's transcript could not be read.
+              Couldn't read this sub-agent's transcript.{" "}
+              {props.transcript.failure()}
             </Text>
             <Button
               variant="ghost"
               size="sm"
               onClick={() => props.transcript.retry()}
             >
-              Try again
+              Retry
             </Button>
           </div>
         </Match>
@@ -53,10 +57,29 @@ export function SubagentTranscript(props: {
                         }
                       >
                         <Match when={message().role === "assistant"}>
+                          <TurnProgressRail
+                            blocks={message().blocks}
+                            streaming={message().streaming}
+                            queued={message().queued}
+                            retrying={message().retrying}
+                          />
                           <TurnBlocks
                             blocks={message().blocks}
                             streaming={message().streaming === true}
+                            onResolveHostCommands={(decisions) =>
+                              props.transcript.stream.resolveHostCommands(
+                                id,
+                                decisions,
+                              )
+                            }
                           />
+                          <Show when={message().detached}>
+                            <DetachedNotice
+                              onReconnect={() =>
+                                resumeRun(props.transcript.stream)
+                              }
+                            />
+                          </Show>
                         </Match>
                         {/* The first is the brief; any later one is the operator's. */}
                         <Match

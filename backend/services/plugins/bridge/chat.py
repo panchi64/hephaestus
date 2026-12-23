@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pydantic import JsonValue
 
-from core.exceptions import NotFoundError
+from core.exceptions import gone
 from services.conversations import ConversationStore
 from services.private_area import PrivateArea
 
@@ -38,19 +38,19 @@ async def _target(call: BridgeCall) -> str | None:
     if conversation_id is not None and await call.services.get(PrivateArea).is_private(
         conversation_id
     ):
-        raise NotFoundError("conversation not found")
+        raise gone("thread")
     return conversation_id
 
 
 async def _where(call: BridgeCall) -> str:
     conversation_id = await _target(call)
     if conversation_id is None:
-        return "a new chat"
+        return "a new thread"
     titles = await call.services.get(ConversationStore).titles(
         [conversation_id], call.window.owner_id, include_private=False
     )
     title = titles.get(conversation_id)
-    return f'the chat "{_clip(title)}"' if title else "an untitled chat"
+    return f'the thread "{_clip(title)}"' if title else "an untitled thread"
 
 
 def _clip(text: str) -> str:

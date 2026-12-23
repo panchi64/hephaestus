@@ -373,20 +373,28 @@ async def test_the_live_cap_evicts_the_least_recently_used():
 
 
 async def test_creation_locks_do_not_accumulate_forever():
-    # Every other map here is bounded or reaped; the per-conversation creation locks were
-    # the one structure that only ever grew — an entry per conversation that ever browsed.
-    manager = _manager(_FakeHost(cdp_url=None), idle_ttl_s=0.0)
+    # A lock per conversation that ever browsed would grow for the life of the process.
+    manager = _manager(_FakeHost(cdp_url=None))
     for key in ("c1", "c2", "c3"):
         _ = await manager.acquire(key)  # degrades (no browser), but takes a lock on the way
-    assert len(manager.creating) == 3
+    assert len(manager.creating) == 0
 
-    live = _live(manager, "c4")
-    _ = manager.creating.setdefault("c4", asyncio.Lock())
-    await manager.sweep()
 
-    # The three that hold nothing are gone; c4's went with its own reaped session.
-    assert manager.creating == {}
-    assert _fake(live).exited
+async def test_two_first_acquires_of_one_thread_attach_one_session(
+    attached: list[_FakeSession],
+):
+    class _SlowHost(_FakeHost):
+        @override
+        async def ensure(self) -> str | None:
+            await asyncio.sleep(0.01)
+            return self.fake_cdp_url
+
+    manager = _manager(_SlowHost())
+
+    first, second = await asyncio.gather(manager.acquire("c1"), manager.acquire("c1"))
+
+    assert first is not None and first is second
+    assert len(attached) == 1
 
 
 async def test_stop_tears_every_session_down():
@@ -687,9 +695,7 @@ async def test_only_navigate_may_reopen_after_a_close(attached: list[_FakeSessio
 
 
 async def test_a_thread_with_no_browser_is_told_nothing():
-    # The category is dormant because eighteen schemas on every request is the most
-    # expensive thing in the catalog; a page of prose about them on every thread that never
-    # browses would undo that.
+    # A page of prose about the browser on every thread that never browses is pure cost.
     caps = ServiceContainer()
     caps.add(_manager(_FakeHost()))
     assert await browse_instructions(_ctx(caps, "c1")) == ""

@@ -42,7 +42,12 @@ async def get_overview(request: Request) -> Overview:
         deps.memory(request).count(OPERATOR_ID),
         build_capabilities(request),
     )
-    active_runs = [r for r in deps.registry(request).list(OPERATOR_ID) if not r.is_terminal]
+    hidden = await deps.hidden_threads(request)
+    active_runs = [
+        r
+        for r in deps.registry(request).list(OPERATOR_ID)
+        if not r.is_terminal and r.conversation_id not in hidden
+    ]
     return Overview(
         version=get_settings().version,
         endpoint_count=len(endpoints),

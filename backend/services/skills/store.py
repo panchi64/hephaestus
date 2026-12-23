@@ -29,6 +29,7 @@ from pydantic import JsonValue
 from sqlalchemy import Engine, func
 from sqlmodel import Session, col, select
 
+from core.callbacks import Callbacks
 from core.db import in_session
 from core.exceptions import NotFoundError, SkillSpanError, SkillValidationError
 from core.serde import parse_json
@@ -129,7 +130,7 @@ class SkillStore:
         self._engine: Engine = engine
         self._vault: Vault = vault
         self.revisions: RevisionStore | None = revisions
-        self._listeners: list[Callable[[str], None]] = []
+        self._listeners: Callbacks[str] = Callbacks("skills changed")
 
     @property
     def engine(self) -> Engine:
@@ -138,11 +139,10 @@ class SkillStore:
     def on_change(self, listener: Callable[[str], None]) -> None:
         """Call ``listener`` with the owner whenever what a skill holds, or whether it is
         published, changes."""
-        self._listeners.append(listener)
+        self._listeners.add(listener)
 
     def _changed[T](self, owner_id: str, result: T) -> T:
-        for listener in self._listeners:
-            listener(owner_id)
+        self._listeners.fire(owner_id)
         return result
 
     # ── writes ───────────────────────────────────────────────────────────────────────────

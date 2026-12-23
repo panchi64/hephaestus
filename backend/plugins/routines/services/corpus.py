@@ -13,6 +13,7 @@ from services.corpus.records import RecordAdapter, RecordMeta
 from services.recall_index import Collection, Doc, Loaded
 
 from ..models import ScheduledTask, TaskRun
+from .store import private_runs
 
 SOURCE_KIND = "routines"
 SURFACE_ID = "surf-routines"
@@ -88,4 +89,5 @@ def routine_runs_adapter(engine: Engine, vault: Vault) -> RecordAdapter:
         source_id=SURFACE_ID,
         label="Routine outputs",
         read_text=_run_text,
+        private_ids=private_runs,
     )

@@ -1,7 +1,7 @@
 import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { pct } from "~/lib/format";
-import { RevealPopover, StatusCell } from "~/ui";
+import { cx, RevealPopover, StatusCell } from "~/ui";
 import type { ContextUsage, LastRequest } from "../model";
 import { ContextBreakdown } from "./ContextBreakdown";
 import { foldMarker } from "./contextRows";
@@ -17,6 +17,7 @@ export interface ContextBarProps {
    *  The bar itself never renders this: it is a second measurement of the same request
    *  the split describes, and it belongs where the operator is already reading one. */
   lastRequest?: LastRequest | null;
+  class?: string;
 }
 
 /** The backend's severity, as the figure's tone.
@@ -78,7 +79,7 @@ export function ContextBar(props: ContextBarProps): JSX.Element {
             fold() ? `, compacts at ${pct(fold()!.pct)}` : ""
           }`}
           onClick={() => setOpen(!open())}
-          class="gap-2"
+          class={cx("gap-2", props.class)}
         >
           {/* Presentation only: the fill and the tick are positions along the backend's
               own fractions. A narrow composer keeps just the figure. */}

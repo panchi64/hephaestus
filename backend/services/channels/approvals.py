@@ -17,7 +17,7 @@ APPROVAL_NEEDED = "approval_needed"
 
 class ChannelApprovals:
     key: str = "messaging"
-    label: str = "MESSAGING CHANNELS"
+    label: str = "Messaging channels"
 
     def __init__(self, hub: ChannelHub) -> None:
         self._hub: ChannelHub = hub
@@ -30,7 +30,7 @@ class ChannelApprovals:
             label=self.label,
             configured=bool(links),
             status="nominal" if links else "off",
-            detail=f"{len(links)} linked" if links else "no linked chats",
+            detail=f"{len(links)} linked" if links else "none linked",
         )
 
     async def deliver(self, view: NotificationView) -> None:

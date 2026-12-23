@@ -178,6 +178,8 @@ export function ComposerField(props: ComposerFieldProps): JSX.Element {
         }}
         onPaste={(e) => props.onPaste?.(e)}
         rows={1}
+        // Browsers keep a field's text on disk to restore a session unless told not to.
+        autocomplete="off"
         // No chord here: SEND already carries it, and at a docked width the longer
         // placeholder wrapped the resting field onto a second row.
         placeholder={props.placeholder ?? "Write a message…"}

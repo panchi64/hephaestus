@@ -76,7 +76,7 @@ class _FakeSession:
         self.page: _FakePage = _FakePage()
 
 
-class _FakeLive:
+class FakeLive:
     def __init__(self, token: str = "tok") -> None:
         self.token: str = token
         self.page_url: str = "https://example.com/app"
@@ -88,20 +88,20 @@ class _FakeLive:
         self.touched += 1
 
 
-class _FakeManager:
+class FakeManager:
     """Holds one conversation's browser, and records what was asked of it."""
 
-    def __init__(self, live: _FakeLive | None, *, key: str = "c1") -> None:
-        self._live: _FakeLive | None = live
+    def __init__(self, live: FakeLive | None, *, key: str = "c1") -> None:
+        self._live: FakeLive | None = live
         self._key: str = key
         self.acquired: list[str] = []
         self.ended: list[str] = []
         self.forgot: int = 0
 
-    def existing(self, key: str) -> _FakeLive | None:
+    def existing(self, key: str) -> FakeLive | None:
         return self._live if key == self._key else None
 
-    async def acquire(self, key: str) -> _FakeLive | None:
+    async def acquire(self, key: str) -> FakeLive | None:
         self.acquired.append(key)
         return self._live
 
@@ -113,7 +113,7 @@ class _FakeManager:
         self.forgot += 1
 
 
-def _app[M: _FakeManager | None](tmp_path: Path, manager: M) -> tuple[FastAPI, TestClient, M]:
+def _app[M: FakeManager | None](tmp_path: Path, manager: M) -> tuple[FastAPI, TestClient, M]:
     settings = Settings(
         db_url="sqlite:///:memory:",
         data_dir=tmp_path,
@@ -131,7 +131,7 @@ def _app[M: _FakeManager | None](tmp_path: Path, manager: M) -> tuple[FastAPI, T
 def test_a_conversation_reports_its_live_browser(tmp_path: Path):
     # What a freshly-loaded page reads: the run events that touched the browser are long
     # gone by then, and the manager is the source of truth for what is live right now.
-    app, client, manager = _app(tmp_path, _FakeManager(_FakeLive()))
+    app, client, manager = _app(tmp_path, FakeManager(FakeLive()))
     with client:
         app.state.browser_sessions = manager
         assert client.get("/browser/session/c1").json() == {
@@ -154,7 +154,7 @@ def test_no_browser_control_wired_is_not_an_error_for_a_conversation(tmp_path: P
 
 
 def test_opening_a_browser_attaches_it(tmp_path: Path):
-    app, client, manager = _app(tmp_path, _FakeManager(_FakeLive()))
+    app, client, manager = _app(tmp_path, FakeManager(FakeLive()))
     with client:
         app.state.browser_sessions = manager
         body = client.post("/browser/session/c1")
@@ -164,7 +164,7 @@ def test_opening_a_browser_attaches_it(tmp_path: Path):
 
 
 def test_a_browser_that_cannot_be_opened_is_a_503_with_a_reason(tmp_path: Path):
-    app, client, manager = _app(tmp_path, _FakeManager(None))
+    app, client, manager = _app(tmp_path, FakeManager(None))
     with client:
         app.state.browser_sessions = manager
         response = client.post("/browser/session/c1")
@@ -184,7 +184,7 @@ def test_opening_one_with_no_browser_control_wired_is_a_503(tmp_path: Path):
 
 
 def test_the_operator_can_end_a_conversations_browser(tmp_path: Path):
-    app, client, manager = _app(tmp_path, _FakeManager(_FakeLive()))
+    app, client, manager = _app(tmp_path, FakeManager(FakeLive()))
     with client:
         app.state.browser_sessions = manager
         assert client.delete("/browser/session/c1").status_code == 204
@@ -192,7 +192,7 @@ def test_the_operator_can_end_a_conversations_browser(tmp_path: Path):
 
 
 def test_forgetting_the_profile_reaches_the_manager(tmp_path: Path):
-    app, client, manager = _app(tmp_path, _FakeManager(None))
+    app, client, manager = _app(tmp_path, FakeManager(None))
     with client:
         app.state.browser_sessions = manager
         assert client.delete("/browser/profile").status_code == 204
@@ -203,7 +203,7 @@ def test_forgetting_the_profile_reaches_the_manager(tmp_path: Path):
 
 
 def test_input_without_a_browser_is_a_404(tmp_path: Path):
-    app, client, manager = _app(tmp_path, _FakeManager(None))
+    app, client, manager = _app(tmp_path, FakeManager(None))
     with client:
         app.state.browser_sessions = manager
         response = client.post("/browser/session/c1/input", json={"type": "text", "text": "hello"})
@@ -211,8 +211,8 @@ def test_input_without_a_browser_is_a_404(tmp_path: Path):
 
 
 def test_a_click_reaches_cdp_as_a_mouse_event(tmp_path: Path):
-    live = _FakeLive()
-    app, client, manager = _app(tmp_path, _FakeManager(live))
+    live = FakeLive()
+    app, client, manager = _app(tmp_path, FakeManager(live))
     with client:
         app.state.browser_sessions = manager
         response = client.post(
@@ -242,8 +242,8 @@ def test_a_click_reaches_cdp_as_a_mouse_event(tmp_path: Path):
 
 
 def test_a_typed_character_carries_its_text(tmp_path: Path):
-    live = _FakeLive()
-    app, client, manager = _app(tmp_path, _FakeManager(live))
+    live = FakeLive()
+    app, client, manager = _app(tmp_path, FakeManager(live))
     with client:
         app.state.browser_sessions = manager
         _ = client.post(
@@ -267,8 +267,8 @@ def test_a_typed_character_carries_its_text(tmp_path: Path):
 
 
 def test_the_address_bar_takes_only_web_urls(tmp_path: Path):
-    live = _FakeLive()
-    app, client, manager = _app(tmp_path, _FakeManager(live))
+    live = FakeLive()
+    app, client, manager = _app(tmp_path, FakeManager(live))
     with client:
         app.state.browser_sessions = manager
         refused = client.post(
@@ -283,15 +283,15 @@ def test_the_address_bar_takes_only_web_urls(tmp_path: Path):
 
 
 def test_the_view_without_a_browser_is_a_404(tmp_path: Path):
-    app, client, manager = _app(tmp_path, _FakeManager(None))
+    app, client, manager = _app(tmp_path, FakeManager(None))
     with client:
         app.state.browser_sessions = manager
         assert client.get("/browser/session/c1/view").status_code == 404
 
 
 def test_the_view_streams_frames_and_acknowledges_them(tmp_path: Path):
-    live = _FakeLive()
-    manager = _FakeManager(live)
+    live = FakeLive()
+    manager = FakeManager(live)
     # The session ends once its first frame is acknowledged, which ends the stream.
     live.session.page.context.cdp.on_ack = lambda: setattr(manager, "_live", None)
     app, client, _ = _app(tmp_path, manager)

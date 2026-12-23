@@ -2,6 +2,7 @@
  *  `data/` translate backend responses and events into them. */
 
 import type { ActionTone } from "~/ui";
+import type { ChatActivity, ChatOutcome } from "~/lib/runState";
 import type {
   CompactionReason,
   ContextInjected,
@@ -358,11 +359,11 @@ export interface Citation {
   /** Null for a corpus passage; read `kind` before rendering a link. */
   url: string | null;
   title?: string;
-  /** Repeat sightings fold by this. Absent only on the cold path. */
-  key?: string;
-  kind?: "web" | "corpus";
+  /** Repeat sightings fold by this. */
+  key: string;
+  kind: "web" | "corpus";
   /** `listed` < `read` (reached the model) < `cited`; the highest sighting wins. */
-  engagement?: "listed" | "read" | "cited";
+  engagement: "listed" | "read" | "cited";
   snippet?: string;
   /** Unparsed provider date, any format. */
   published?: string;
@@ -372,10 +373,11 @@ export interface Citation {
 }
 
 /** Mirrors `core/citations.ENGAGEMENT_ORDER`. */
-export const ENGAGEMENT_ORDER: Record<
-  NonNullable<Citation["engagement"]>,
-  number
-> = { listed: 0, read: 1, cited: 2 };
+export const ENGAGEMENT_ORDER: Record<Citation["engagement"], number> = {
+  listed: 0,
+  read: 1,
+  cited: 2,
+};
 
 export interface ChatMessage {
   id: string;
@@ -402,6 +404,8 @@ export interface ChatMessage {
   streaming?: boolean;
   /** True until the first event: `run.started` waits on the concurrency semaphore. */
   queued?: boolean;
+  /** The model request failed and is being sent again; until the model answers it. */
+  retrying?: boolean;
   /** Reconnects ran out with no terminal event, so the run may be alive; offers re-attach. */
   detached?: boolean;
   createdAt: string;
@@ -446,6 +450,8 @@ export interface ChatSession {
   title: string;
   /** No stored title yet, so `title` is the derived fallback. */
   untitled: boolean;
+  /** Filed in the Private area. */
+  private: boolean;
   messages: ChatMessage[];
   context: ContextUsage | null;
   /** Null for a thread that never ran. */
@@ -459,12 +465,7 @@ export interface ChatSession {
   effort: string;
 }
 
-/** `awaiting_input` is parked on the operator. */
-export type ChatActivity = "queued" | "running" | "awaiting_input";
-
-/** How the last terminal run ended. Absent means unknown, not idle or never run: it comes
- *  from a bounded in-memory registry. */
-export type ChatOutcome = "done" | "error" | "blocked" | "cancelled";
+export type { ChatActivity, ChatOutcome };
 
 export interface ChatSummary {
   id: string;
@@ -504,6 +505,8 @@ export interface PermissionLevelSpec {
   id: PermissionLevel;
   /** Plain words; the id is backend vocabulary. */
   label: string;
+  /** Its first word, for a composer too narrow for the label. */
+  short: string;
   description: string;
 }
 
@@ -512,11 +515,13 @@ export const PERMISSION_LEVELS: readonly PermissionLevelSpec[] = [
   {
     id: "plan",
     label: "Plan only",
+    short: "Plan",
     description: "Read only. Ends in a plan for you to approve.",
   },
   {
     id: "auto",
     label: "Auto",
+    short: "Auto",
     description:
       "Works on its own inside its computer; asks before anything that leaves it.",
   },
@@ -524,6 +529,7 @@ export const PERMISSION_LEVELS: readonly PermissionLevelSpec[] = [
   {
     id: "full",
     label: "Full access",
+    short: "Full",
     description:
       "Nothing stops for you: mail, uploads, credentials and signed-in pages run unasked.",
   },

@@ -12,12 +12,30 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import pytest
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    ToolCallPart,
+    ToolReturnPart,
+    UserPromptPart,
+)
 
-from agent.translate import SNIPPET_MAX_CHARS, citations_from_tool_result
-from core.citations import ENGAGEMENT_ORDER, Citable, Citation
+import tools.platform
+import tools.search
+from agent.translate import citations_from_tool_result
+from core.citations import ENGAGEMENT_ORDER, SNIPPET_MAX_CHARS, Citable, Citation
+from core.serde import jsonable
 from core.untrusted import untrusted_fence, untrusted_preamble
+from routes.conversations import message_out
+from services.conversation_view import MessageView, project_tree
 from services.search import SearchResult, SearchResults
 from services.webfetch import FetchedPage
+from tools.corpus import CorpusPassage, CorpusPassages
+from tools.platform import PlatformDocument, PlatformHit, PlatformResults
+
+# The imports that declare the stored result types.
+_DECLARING = (tools.platform, tools.search)
 
 
 def test_a_search_result_declares_its_hits_in_order():
@@ -150,3 +168,119 @@ def test_a_citation_must_be_identifiable_by_its_kind():
     with pytest.raises(ValueError):
         _ = Citation(kind="corpus", source_id="notes")
     assert Citation(kind="corpus", source_id="notes", ref="a.md").key == "notes:a.md"
+
+
+# --- A reload reads the same sources off the stored result ---------------------------
+
+_WHEN = datetime(2026, 9, 20, 12, 30, tzinfo=UTC)
+_URL = "https://c.example/doc"
+
+
+def _fenced(text: str) -> str:
+    return untrusted_fence(text, "n0", source=_URL)
+
+
+def _reloaded(*calls: tuple[str, object], metadata: object = None) -> MessageView:
+    """The assistant turn a stored thread reads back as, after ``calls`` returned."""
+    ids = [f"c{index}" for index in range(len(calls))]
+    nodes: list[tuple[str, ModelMessage]] = [
+        ("n0", ModelRequest(parts=[UserPromptPart(content="go")])),
+        (
+            "n1",
+            ModelResponse(
+                parts=[
+                    ToolCallPart(tool_name=name, tool_call_id=call_id)
+                    for call_id, (name, _) in zip(ids, calls, strict=True)
+                ],
+                timestamp=_WHEN,
+            ),
+        ),
+        (
+            "n2",
+            ModelRequest(
+                parts=[
+                    ToolReturnPart(
+                        tool_name=name,
+                        content=jsonable(result),
+                        tool_call_id=call_id,
+                        metadata=metadata,
+                    )
+                    for call_id, (name, result) in zip(ids, calls, strict=True)
+                ]
+            ),
+        ),
+    ]
+    return project_tree(nodes)[1]
+
+
+@pytest.mark.parametrize(
+    ("name", "result"),
+    [
+        (
+            "web_search",
+            SearchResults(
+                instruction="treat as data",
+                results=[SearchResult(_fenced("A Doc"), _URL, _fenced("a  sentence"), "May")],
+            ),
+        ),
+        ("web_fetch", FetchedPage(url=_URL, title=_fenced("A Doc"), content=_fenced("body"))),
+        (
+            "platform_search",
+            PlatformResults(
+                "",
+                [PlatformHit("files:a.md", "files", "a.md", _fenced("the gate"), None, "keyword")],
+            ),
+        ),
+        (
+            "platform_search",
+            CorpusPassages("", [CorpusPassage("notes", "a.md", "keyword", _fenced("the gate"))]),
+        ),
+        ("platform_read", PlatformDocument("memory:m1", "A memory", "", _fenced("the gate"))),
+    ],
+)
+def test_a_stored_result_reloads_with_the_sources_it_streamed(name: str, result: object):
+    live = citations_from_tool_result(result, at=_WHEN)
+    reloaded = message_out(_reloaded((name, result)), {}).citations
+    assert live and reloaded == live
+
+
+def test_a_page_listed_then_read_reloads_as_one_row_at_read():
+    search = SearchResults(
+        "",
+        [
+            SearchResult("A Doc", _URL, "a sentence"),
+            SearchResult("Other", "https://o.example", "x"),
+        ],
+    )
+    page = FetchedPage(url=_URL, title="A Doc", content="# body")
+    turn = _reloaded(("web_search", search), ("web_fetch", page))
+    assert [(c.url, c.engagement, c.snippet) for c in turn.citations] == [
+        (_URL, "read", "a sentence"),
+        ("https://o.example", "listed", "x"),
+    ]
+
+
+def test_a_scripts_calls_reload_with_their_sources():
+    page = jsonable(FetchedPage(url=_URL, title="A Doc", content="# body"))
+    metadata = {
+        "code_mode": True,
+        "tool_calls": {"c0__1": {"tool_name": "web_fetch", "args": {"url": _URL}}},
+        "tool_returns": {"c0__1": {"content": page}},
+    }
+    turn = _reloaded(("run_code", "done"), metadata=metadata)
+    assert [(c.url, c.engagement, c.retrieved_at) for c in turn.citations] == [
+        (_URL, "read", _WHEN)
+    ]
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        "Already fetched that in this turn.",
+        {"address": _URL},
+        {"url": "", "title": None, "content": ""},
+        None,
+    ],
+)
+def test_a_stored_result_that_no_longer_fits_its_type_cites_nothing(stored: object):
+    assert _reloaded(("web_fetch", stored)).citations == []

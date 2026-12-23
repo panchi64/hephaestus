@@ -18,6 +18,7 @@
         "@solidjs/compiler": "2.0.5",
         "@solidjs/diagnostics": "2.0.6",
         "@types/bun": "^1.5.0",
+        "@typescript-eslint/utils": "^8.77.0",
         "bun-plugin-tailwind": "^0.1.2",
         "eslint": "^10.17.0",
         "eslint-plugin-solid": "^0.20.1",

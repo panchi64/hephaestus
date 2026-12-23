@@ -1064,7 +1064,7 @@ async def test_a_fold_that_had_something_to_fold_and_failed_says_so(
 
         run = await _fold_now(client, app, cid)
         assert run.status is RunStatus.blocked
-        assert "did not land" in (run.detail or "")
+        assert "Compacting didn't work" in (run.detail or "")
         # The distinguishing half: this one got past the plan, so it announced itself and
         # then failed — where "nothing to fold" never announces at all.
         assert "compaction.started" in _emitted(run)
@@ -1270,7 +1270,7 @@ async def test_a_fold_that_raises_also_emits_compaction_failed(monkeypatch: pyte
         assert run.status is RunStatus.blocked
         failed = next(e.body for e in run.stream.replay(0) if e.body.type == "compaction.failed")
         assert failed.reason == "manual"
-        assert "did not land" in failed.message
+        assert "Compacting didn't work" in failed.message
 
 
 async def test_a_manual_fold_leaves_the_run_with_real_metrics_and_a_matching_reload(

@@ -15,7 +15,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 from pydantic_ai.settings import ThinkingEffort
 
-from core.exceptions import DegradedCapabilityError, NotFoundError
+from core.exceptions import DegradedCapabilityError, NotFoundError, gone
 from models.registry import ModelEndpoint
 from routes import deps
 from routes.deps import OPERATOR_ID
@@ -174,7 +174,7 @@ async def get_endpoint(endpoint_id: str, request: Request) -> EndpointView:
     try:
         endpoint = await deps.models(request).get_endpoint(OPERATOR_ID, endpoint_id)
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="endpoint not found") from None
+        raise gone("endpoint") from None
     return _view(endpoint)
 
 
@@ -190,7 +190,7 @@ async def list_endpoint_models(endpoint_id: str, request: Request) -> EndpointMo
     try:
         models = await deps.models(request).list_provider_models(OPERATOR_ID, endpoint_id)
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="endpoint not found") from None
+        raise gone("endpoint") from None
     except DegradedCapabilityError:
         return EndpointModels(models=[], supported=False)
     return EndpointModels(models=models, supported=True)
@@ -212,7 +212,7 @@ async def check_endpoint(endpoint_id: str, request: Request) -> EndpointHealth:
     try:
         health = await deps.models(request).test_endpoint(OPERATOR_ID, endpoint_id)
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="endpoint not found") from None
+        raise gone("endpoint") from None
     return EndpointHealth(
         status=health.status,
         error_category=health.error_category,
@@ -227,7 +227,7 @@ async def update_endpoint(endpoint_id: str, body: EndpointUpdate, request: Reque
     try:
         endpoint = await deps.models(request).update_endpoint(OPERATOR_ID, endpoint_id, **changes)
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="endpoint not found") from None
+        raise gone("endpoint") from None
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     return _view(endpoint)
@@ -238,7 +238,7 @@ async def delete_endpoint(endpoint_id: str, request: Request) -> None:
     try:
         await deps.models(request).delete_endpoint(OPERATOR_ID, endpoint_id)
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="endpoint not found") from None
+        raise gone("endpoint") from None
 
 
 class RoleView(BaseModel):
@@ -314,13 +314,13 @@ async def list_roles(request: Request) -> dict[str, RoleView]:
 @router.put("/roles/{role}", status_code=204)
 async def set_role(role: str, body: RoleBinding, request: Request) -> None:
     if role not in llm.ROLES:
-        raise HTTPException(status_code=422, detail=f"unknown role {role!r}")
+        raise HTTPException(status_code=422, detail=f"There's no model role called {role!r}.")
     models = deps.models(request)
     try:
         await models.check_role(OPERATOR_ID, role, body.endpoint_ids, model=body.model)
         await bind_role(models, deps.embedding_reindexer(request), OPERATOR_ID, role, body)
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="endpoint not found") from None
+        raise gone("endpoint") from None
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

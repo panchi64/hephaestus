@@ -1,85 +1,116 @@
 import { createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Button, Drawer, Input, Row, Select, Stack, Text, toast } from "~/ui";
+import {
+  Button,
+  discardThen,
+  Drawer,
+  errorText,
+  Input,
+  Row,
+  Select,
+  SavingFields,
+  Stack,
+  Text,
+  toast,
+} from "~/ui";
+import { createFormSave } from "~/lib/createFormSave";
+import { setMcpCredentials } from "../data";
 import type { McpAuthCredentials, McpServer } from "../model";
 
-export interface McpAuthDrawerProps {
-  /** The server being configured, or `null` when the drawer is closed. */
-  server: McpServer | null;
+/** The credentials an auth-required server is dialled with. They are write-only, so the
+ *  fields start blank and saving replaces what is stored. Mounted only while open. */
+export function McpAuthDrawer(props: {
+  server: McpServer;
   onClose: () => void;
-  onSave: (serverId: string, creds: McpAuthCredentials) => void;
-}
-
-/** The credentials an auth-required server is dialled with. The values are
- *  write-only — the backend stores them encrypted and never reads them back — so
- *  the fields always start blank and saving replaces what is stored. */
-export function McpAuthDrawer(props: McpAuthDrawerProps): JSX.Element {
+}): JSX.Element {
   const [method, setMethod] =
     createSignal<McpAuthCredentials["method"]>("api_key");
   const [token, setToken] = createSignal("");
   const [username, setUsername] = createSignal("");
   const [password, setPassword] = createSignal("");
+  const saves = createFormSave();
+  const [error, setError] = createSignal<string | null>(null);
 
-  const handleSave = () => {
-    if (!props.server) return;
+  const basic = () => method() === "basic";
+  const dirty = () => [token(), username(), password()].some((v) => v !== "");
+  const complete = () =>
+    basic()
+      ? username().trim() !== "" && password().trim() !== ""
+      : token().trim() !== "";
 
-    const creds: McpAuthCredentials = { method: method() };
-    if (method() === "api_key" || method() === "bearer") {
-      if (!token().trim()) {
-        toast.error("Token is required.");
-        return;
-      }
-      creds.token = token().trim();
-    } else {
-      if (!username().trim() || !password().trim()) {
-        toast.error("Username and password are required.");
-        return;
-      }
-      creds.username = username().trim();
-      creds.password = password().trim();
+  const save = async () => {
+    if (!complete()) return;
+    const creds: McpAuthCredentials = basic()
+      ? {
+          method: method(),
+          username: username().trim(),
+          password: password().trim(),
+        }
+      : { method: method(), token: token().trim() };
+    const { id, name } = props.server;
+    const sent = saves.start();
+    if (!sent) return;
+    setError(null);
+    try {
+      await setMcpCredentials(id, creds);
+      toast.success(`Saved the credentials for "${name}".`);
+      if (sent.here()) props.onClose();
+    } catch (err) {
+      const reason = `Couldn't save the credentials for "${name}": ${errorText(err)}`;
+      if (sent.here()) setError(reason);
+      else toast.error(reason);
+    } finally {
+      sent.done();
     }
-
-    props.onSave(props.server.id, creds);
-    props.onClose();
   };
 
   return (
     <Drawer
-      open={props.server !== null}
+      open
       onClose={props.onClose}
+      dirty={dirty()}
+      onSubmit={() => void save()}
       title="Configure auth"
       footer={
         <Row gap={2}>
-          <Button variant="ghost" onClick={props.onClose}>
+          <Button
+            variant="ghost"
+            onClick={() => void discardThen(dirty(), props.onClose)}
+          >
             Cancel
           </Button>
-          <Button variant="primary" onClick={handleSave}>
-            Save credentials
+          <Button
+            variant="primary"
+            disabled={!complete() || saves.saving()}
+            onClick={() => void save()}
+          >
+            {saves.saving() ? "Saving…" : "Save credentials"}
           </Button>
         </Row>
       }
     >
-      <Show when={props.server}>
-        {(srv) => (
-          <Stack gap={4}>
-            <Text variant="caption" tone="dim">
-              Credentials are stored encrypted at rest and never read back —
-              saving replaces what is stored. Server:{" "}
-              <span class="text-bright">{srv().name}</span>
-            </Text>
+      <Stack gap={4}>
+        <Text variant="caption" tone="dim">
+          Credentials are stored encrypted and never read back, so saving
+          replaces what is stored. Server:{" "}
+          <span class="text-bright">{props.server.name}</span>
+        </Text>
 
-            <Select
-              label="Auth method"
-              value={method()}
-              onChange={(v) => setMethod(v as McpAuthCredentials["method"])}
-              options={[
-                { value: "api_key", label: "API key" },
-                { value: "bearer", label: "Bearer token" },
-                { value: "basic", label: "Basic (user / pass)" },
-              ]}
-            />
+        <SavingFields saving={saves.saving()}>
+          <Select
+            label="Auth method"
+            value={method()}
+            onChange={(v) => setMethod(v as McpAuthCredentials["method"])}
+            options={[
+              { value: "api_key", label: "API key" },
+              { value: "bearer", label: "Bearer token" },
+              { value: "basic", label: "Basic (username and password)" },
+            ]}
+          />
 
-            <Show when={method() === "api_key" || method() === "bearer"}>
+          <Show
+            when={basic()}
+            fallback={
               <Input
                 label={method() === "api_key" ? "API key" : "Token"}
                 type="password"
@@ -87,26 +118,30 @@ export function McpAuthDrawer(props: McpAuthDrawerProps): JSX.Element {
                 onInput={(e) => setToken(e.currentTarget.value)}
                 placeholder="Paste your key here"
               />
-            </Show>
+            }
+          >
+            <Input
+              label="Username"
+              value={username()}
+              onInput={(e) => setUsername(e.currentTarget.value)}
+              placeholder="e.g. admin"
+            />
+            <Input
+              label="Password"
+              type="password"
+              value={password()}
+              onInput={(e) => setPassword(e.currentTarget.value)}
+              placeholder="••••••••"
+            />
+          </Show>
+        </SavingFields>
 
-            <Show when={method() === "basic"}>
-              <Input
-                label="Username"
-                value={username()}
-                onInput={(e) => setUsername(e.currentTarget.value)}
-                placeholder="e.g. admin"
-              />
-              <Input
-                label="Password"
-                type="password"
-                value={password()}
-                onInput={(e) => setPassword(e.currentTarget.value)}
-                placeholder="••••••••"
-              />
-            </Show>
-          </Stack>
-        )}
-      </Show>
+        <Show when={error()}>
+          <Text variant="caption" tone="alert">
+            {error()}
+          </Text>
+        </Show>
+      </Stack>
     </Drawer>
   );
 }

@@ -1,14 +1,16 @@
-import { createEffect, createMemo, createSignal, flush, Show } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  onSettled,
+  Show,
+} from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   ensureUnlocked,
   lockPrivate,
-  lockedByOperator,
   privateUnlocked,
-  requestPin,
-  setStagedPrivate,
 } from "~/features/private";
-import { useLocation, useNavigate } from "@solidjs/router";
 import {
   ContextMenu,
   Icon,
@@ -17,73 +19,95 @@ import {
   StatusCell,
   StatusField,
   Tooltip,
-  confirmThen,
   createContextMenu,
+  errorText,
   toast,
   type MenuItem,
 } from "~/ui";
 import { isMac, useKeymap } from "~/lib/keymap";
-import { useNotifications } from "~/lib/stores/notifications";
+import { isUnread, useNotifications } from "~/lib/stores/notifications";
 import {
   activeProjectId,
-  deleteProject,
+  isUnscoped,
+  projectsError,
   projectsFailed,
   projectsListing,
-  updateProject,
+  refreshProjects,
   type Project,
 } from "~/lib/stores/projects";
+import { useSession } from "~/lib/stores/session";
 import {
   setStagedProjectId,
   stagedProjectId,
 } from "~/lib/stores/stagedProject";
 import {
+  closeThread,
   isPinned,
   mainChat,
+  newThread,
+  openThread,
   refreshSessions,
   setConversationPrivate,
   togglePin,
   useChatSessions,
+  useChatSessionsError,
+  useChatSessionsFailed,
+  useSessionsFreshness,
 } from "../data";
+import { useThreadRoute, useThreadView } from "../useThreadRoute";
 import {
   deleteConversationFlow,
   retitleConversation,
 } from "../conversationActions";
 import { refreshUploads } from "~/features/uploads/data";
-import { railActivity } from "../runState";
+import { couldnt } from "../couldnt";
+import { projectMenu } from "../railProjectMenu";
+import { folderStatus, projectsInScope } from "../railProjects";
+import { useRailReveal } from "../useRailReveal";
 import { createRenameConversation } from "./RenameConversationModal";
 import { directoryLabel, useAddDirectory } from "../addDirectory";
-import { usePoll } from "~/lib/usePoll";
 import type { ChatActivity } from "../model";
 import { TURN_LOCK_HINT } from "../turnLock";
-import type { WorkspaceDirectory } from "../sessionGroups";
+import { withRow, type WorkspaceDirectory } from "../sessionGroups";
 import { CollapsedThreads } from "./CollapsedThreads";
-import { SessionList, type WorkspaceStatus } from "./SessionList";
+import { SessionList, type ListFailure } from "./SessionList";
 
-/** A run in a thread the operator left ends with nothing telling this client, so poll. */
-const ACTIVITY_POLL_MS = 3000;
-
-/** The conversation list that is the nav rail's body, on every route. It owns its chat wiring
- *  so none leaks into the shell. */
+/** The thread list that is the nav rail's body. It is mounted on every route, so it also
+ *  carries the thread route and what keeps the list current, and no chat wiring leaks into
+ *  the shell. */
 export function RecentsRail(props: {
   /** Supplied by the shell: the project scope is app-wide, not chat's. */
   filter?: JSX.Element;
-  /** Folds the list to the strip of state squares (`CollapsedThreads`). */
+  /** Draws the strip of state squares (`CollapsedThreads`) in place of the list. */
   collapsed?: boolean;
-  /** Asks the shell to unfold the rail, for an act that needs the full list. */
+  /** Whether something the shell drew, such as the splash, still covers the rail. */
+  covered?: boolean;
+  /** Asks the shell to expand the rail, for an act that needs the full list. */
   onExpand?: () => void;
+  /** A thread was picked or started here, even the one already on screen. */
+  onChosen?: () => void;
 }): JSX.Element {
+  const choose = (id: string) => {
+    openThread(id);
+    props.onChosen?.();
+  };
+  const start = (options?: { projectId?: string; private?: boolean }) => {
+    newThread(options);
+    props.onChosen?.();
+  };
   const sessions = useChatSessions();
-  const { currentId, openId, setCurrentId, stream } = mainChat();
-  const location = useLocation();
-  const navigate = useNavigate();
+  const sessionsFailed = useChatSessionsFailed();
+  const sessionsError = useChatSessionsError();
+  const { currentId, stream } = mainChat();
+  useThreadRoute();
+  const view = useThreadView();
   const addDirectory = useAddDirectory();
 
-  /** The list plus an echo of this client's own run: the refresh at turn start races the
-   *  backend recording it, and the poll below only runs once a row shows activity. */
+  /** The list plus an echo of this client's own run, which the list may not hold yet: the
+   *  refresh at turn start races the backend recording it. */
   const rows = createMemo(() => {
     const list = sessions();
-    // `openId`, not `currentId`, which isn't seated until a new thread's first turn ends.
-    const id = openId();
+    const id = currentId();
     if (!list || !id || !stream.sending()) return list;
     const awaitingKind = stream.awaitingKind() ?? undefined;
     const echo: ChatActivity = awaitingKind
@@ -96,14 +120,16 @@ export function RecentsRail(props: {
     );
   });
 
-  /** Undefined while loading. Scoped like the backend's conversation listing, so no heading
-   *  has its threads filtered away. */
+  /** Undefined while loading. A failed first read is no projects, so the threads without
+   *  one still show, under the error. */
   const visible = createMemo((): Project[] | undefined => {
-    const dto = projectsListing();
-    // A failed read is an empty list, or the rail would stay on LOADING forever.
-    if (!dto) return projectsFailed() ? [] : undefined;
-    const active = activeProjectId();
-    return active ? dto.projects.filter((p) => p.id === active) : dto.projects;
+    const listing = projectsListing();
+    if (!listing) return projectsFailed() ? [] : undefined;
+    return projectsInScope(listing.projects, {
+      all: isUnscoped(),
+      activeId: activeProjectId(),
+      stagedId: stagedProjectId(),
+    });
   });
 
   const directories = createMemo(
@@ -114,84 +140,99 @@ export function RecentsRail(props: {
   const byId = createMemo(
     () => new Map((visible() ?? []).map((p) => [p.id, p])),
   );
-  const status = (projectId: string): WorkspaceStatus | undefined => {
-    const repo = byId().get(projectId)?.repo;
-    if (!repo) return undefined;
-    if (!repo.isGitRepo) return { notARepo: true };
-    return repo.uncommittedChanges
-      ? { uncommitted: repo.uncommittedChanges }
-      : undefined;
-  };
 
-  // Read off `rows`, so the echo opens the poll too and the poll can then clear it.
-  const anyActive = createMemo(
-    () => rows()?.some((s) => railActivity(s).activity) ?? false,
-  );
-  usePoll(refreshSessions, ACTIVITY_POLL_MS, {
-    while: anyActive,
-    visibleOnly: true,
+  /** `rows` without the threads of an archived project, which "All projects" still sends. */
+  const listed = createMemo(() => {
+    const list = rows();
+    const dirs = directories();
+    return list && dirs ? withRow(list, dirs) : list;
   });
 
-  const toChat = () => {
-    if (location.pathname !== "/chat") navigate("/chat");
-  };
-  const select = (id: string) => {
-    setStagedPrivate(false);
-    setCurrentId(id);
-    toChat();
-  };
-  const startNew = (projectId?: string) => {
-    setStagedProjectId(projectId);
-    setStagedPrivate(false);
-    setCurrentId(null);
-    toChat();
-  };
-  const startPrivate = () => {
-    setStagedProjectId(undefined);
-    setStagedPrivate(true);
-    setCurrentId(null);
-    toChat();
-  };
-
-  // Private items are listed only while unlocked, so a lock change re-reads both lists. A
-  // private thread on screen is cleared and, unless the operator locked it, offered back.
-  const openPrivate = createMemo(() => {
-    const open = currentId();
-    return open !== null && rows()?.find((s) => s.id === open)?.private
-      ? open
-      : null;
+  /** A first read that failed. Later ones leave the last good list up. */
+  const failure = createMemo((): ListFailure | undefined => {
+    if (!sessions() && sessionsFailed())
+      return {
+        message: "Couldn't load your threads",
+        hint: errorText(sessionsError()),
+        onRetry: refreshSessions,
+      };
+    if (!projectsListing() && projectsFailed())
+      return {
+        message: "Couldn't load your projects",
+        hint: errorText(projectsError()),
+        onRetry: refreshProjects,
+      };
+    return undefined;
   });
+
+  const session = useSession();
+  useSessionsFreshness(() => session.isAuthenticated);
+
+  // Another window can archive, delete or switch projects, and nothing tells this one.
+  onSettled(() => {
+    const onFocus = (): void => refreshProjects();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  });
+
+  // A project that leaves the listing, archived or deleted wherever, can take no new thread.
+  // One staged a moment ago is not in it yet, so what counts is that it was.
   createEffect(
     () => ({
-      unlocked: privateUnlocked(),
-      open: openPrivate(),
-      byOperator: lockedByOperator(),
+      listed: new Set(projectsListing()?.projects.map((p) => p.id)),
+      staged: stagedProjectId(),
     }),
-    ({ unlocked, open, byOperator }, prev) => {
-      if (!prev || unlocked === prev.unlocked) return;
+    ({ listed: now, staged }, was) => {
+      if (staged && was?.listed.has(staged) && !now.has(staged))
+        setStagedProjectId(undefined);
+    },
+  );
+
+  // The backend answers for one project scope at a time.
+  createEffect(
+    () => (isUnscoped() ? "all" : activeProjectId()),
+    () => refreshSessions(),
+    { defer: true },
+  );
+
+  // Private items are listed only while unlocked, so a lock change re-reads both lists.
+  const unlocked = createMemo(() => privateUnlocked());
+  createEffect(
+    () => unlocked(),
+    () => {
       refreshSessions();
       refreshUploads();
-      if (unlocked || open === null) return;
-      setCurrentId(null);
-      if (byOperator) return;
-      void requestPin("unlock").then((opened) => {
-        if (opened && currentId() === null) setCurrentId(open);
-      });
+    },
+    { defer: true },
+  );
+
+  /** Whether the list was read since the area opened; until then it holds no private
+   *  threads, which is not the same as there being none. */
+  const privateRead = createMemo<{ open: boolean; at: unknown; read: boolean }>(
+    (was) => {
+      const open = unlocked();
+      const list = sessions();
+      if (!was) return { open, at: undefined, read: open && !!list };
+      if (open !== was.open) return { open, at: list, read: false };
+      return { ...was, read: open && (was.read || list !== was.at) };
     },
   );
 
   // One menu for every row, so the list doesn't mount a portal and listeners per thread.
   const threadMenu = createContextMenu();
 
-  // Captured on select: the menu closes first, so its open key is null at dialog time.
-  const [renameTarget, setRenameTarget] = createSignal<{
-    id: string;
-    title: string;
-  } | null>(null);
-  const rename = createRenameConversation({
-    conversationId: () => renameTarget()?.id ?? null,
-    currentTitle: () => renameTarget()?.title,
-  });
+  // The menu goes with its row: a lock or a delete elsewhere takes the thread away.
+  createEffect(
+    () => {
+      const key = threadMenu.openKey();
+      return key !== null && rows()?.every((s) => s.id !== key) === true;
+    },
+    (gone) => {
+      if (gone) threadMenu.close();
+    },
+  );
+
+  const rename = createRenameConversation();
 
   /** Only actions that work by id: copy, fork and compact need messages the rail lacks. */
   const threadActions = (): MenuItem[] => {
@@ -208,13 +249,9 @@ export function RecentsRail(props: {
         onSelect: () => togglePin(id),
       },
       {
-        label: "Rename conversation",
+        label: "Rename thread",
         icon: "edit",
-        onSelect: () => {
-          setRenameTarget({ id, title });
-          flush();
-          rename.open();
-        },
+        onSelect: () => rename.open({ id, title }),
       },
       {
         label: "Regenerate title",
@@ -225,13 +262,13 @@ export function RecentsRail(props: {
         label: staticRow?.private ? "Remove from Private" : "Move to Private",
         icon: "lock",
         onSelect: () => {
-          void setConversationPrivate(id, !staticRow?.private).catch(() =>
-            toast.error("Couldn't move the chat."),
+          void setConversationPrivate(id, !staticRow?.private).catch(
+            (err: unknown) => toast.error(couldnt("move the thread", err)),
           );
         },
       },
       {
-        label: "Delete conversation",
+        label: "Delete thread",
         icon: "trash",
         danger: true,
         // Deleting under a live run would leave it generating into nothing.
@@ -239,133 +276,106 @@ export function RecentsRail(props: {
         hint: TURN_LOCK_HINT,
         onSelect: () => {
           void deleteConversationFlow(id).then((deleted) => {
-            if (deleted && currentId() === id) setCurrentId(null);
+            if (deleted) closeThread(id);
           });
         },
       },
     ];
   };
 
-  const actions = (projectId: string): MenuItem[] => {
-    const project = byId().get(projectId);
-    const name = project?.name ?? "this directory";
-    return [
-      {
-        label: "Archive directory",
-        icon: "archive",
-        onSelect: () => void archive(projectId, name),
-      },
-      {
-        label: "Delete directory",
-        icon: "trash",
-        danger: true,
-        onSelect: () => void remove(projectId, name),
-      },
-    ];
-  };
-
-  /** Archiving hides the directory and its threads, which return with it. */
-  const archive = async (projectId: string, name: string) => {
-    const held = rows()?.filter((s) => s.projectId === projectId).length ?? 0;
-    await confirmThen({
-      title: `Archive ${name}?`,
-      detail: held
-        ? `Its ${held} thread${held === 1 ? "" : "s"} leave the rail with it. Nothing is deleted — adding the directory again brings both back.`
-        : "It leaves the rail. Adding the directory again brings it back.",
-      tone: "alert",
-      run: async () => {
-        await updateProject(projectId, { archived: true });
-        if (stagedProjectId() === projectId) setStagedProjectId(undefined);
-        // Leaving an archived thread open would strand it with no row in the rail.
-        const open = currentId();
-        if (open && rows()?.find((s) => s.id === open)?.projectId === projectId)
-          setCurrentId(null);
-      },
-      failure: (err) =>
-        (err as { detail?: string })?.detail ??
-        "Couldn't archive that directory",
-    });
-  };
-
-  /** Unlike archiving, deleting keeps the threads and unfiles them. */
-  const remove = async (projectId: string, name: string) => {
-    await confirmThen({
-      title: `Delete ${name}?`,
-      detail:
-        "The directory on disk is untouched. Its threads are kept, with no project.",
-      tone: "alert",
-      run: async () => {
-        await deleteProject(projectId);
-        if (stagedProjectId() === projectId) setStagedProjectId(undefined);
-        refreshSessions();
-      },
-      failure: (err) =>
-        (err as { detail?: string })?.detail ??
-        "Couldn't delete that directory",
-    });
-  };
-
   const [query, setQuery] = createSignal("");
   let searchField: HTMLInputElement | undefined;
   let list: HTMLDivElement | undefined;
+  let strip: HTMLDivElement | undefined;
+  /** What had focus when the search was asked for by its key. */
+  let searchedFrom: Element | null = null;
   const focusSearch = () => {
+    searchedFrom = document.activeElement;
     props.onExpand?.();
-    // After the unfold has rendered: a field inside a hidden column takes no focus.
+    // After the rail has expanded: a field inside a hidden column takes no focus.
     queueMicrotask(() => searchField?.focus());
   };
-  /** Steps through the rendered rows, so collapsed ones are skipped. */
+  /** Back to where the search was asked for, or to the rail itself while it is a dialog and
+   *  covers that. */
+  const leaveSearch = () => {
+    setQuery("");
+    searchField?.blur();
+    const back = searchField?.closest("[role=dialog]") ?? searchedFrom;
+    if (back instanceof HTMLElement && back.isConnected) back.focus();
+    searchedFrom = null;
+  };
+  /** Steps through the rendered rows, so rows under a closed heading are skipped. */
   const step = (delta: 1 | -1) => {
     const ids = Array.from(
       list?.querySelectorAll<HTMLElement>("[data-row-id]") ?? [],
       (el) => el.dataset.rowId!,
     );
     if (ids.length === 0) return;
-    const at = ids.indexOf(openId() ?? "");
+    const at = ids.indexOf(currentId() ?? "");
     const next =
       at === -1
         ? delta === 1
           ? 0
           : ids.length - 1
         : Math.min(ids.length - 1, Math.max(0, at + delta));
-    if (ids[next] !== openId()) select(ids[next]);
+    // At either end this is the open thread, which is worth going to only from another page.
+    if (ids[next] !== currentId() || view().kind === "elsewhere")
+      openThread(ids[next]);
   };
+  const roomOnScreen = () => view().kind === "thread" || view().kind === "new";
+  // On a narrow window the open rail is a dialog, and these stay live in it.
+  const surface = () => list;
   useKeymap(() => [
-    { combo: "/", run: focusSearch },
-    // On `/chat` the room's own binding answers, which keeps the open thread's project.
+    { combo: "/", surface, run: focusSearch },
+    // The room's own binding answers while it is up, and keeps the open thread's project.
+    // Under the rail as a dialog that one is out of reach, and this is the rail's own "new".
     {
       combo: "mod+shift+o",
-      when: () => location.pathname !== "/chat",
-      run: () => startNew(),
+      surface,
+      when: () =>
+        !roomOnScreen() || list?.closest("[role=dialog]") instanceof Element,
+      run: () => start(),
     },
-    { combo: "mod+alt+arrowup", run: () => step(-1) },
-    { combo: "mod+alt+arrowdown", run: () => step(1) },
+    { combo: "mod+alt+arrowup", surface, run: () => step(-1) },
+    { combo: "mod+alt+arrowdown", surface, run: () => step(1) },
   ]);
-
-  const count = () => rows()?.length ?? 0;
 
   const notifications = useNotifications();
   const unreadIds = createMemo(
     () =>
       new Set(
         notifications.items
-          .filter((n) => !n.readAt && n.conversationId)
+          .filter((n) => isUnread(n) && n.conversationId)
           .map((n) => n.conversationId!),
       ),
   );
+
+  useRailReveal({
+    shown: () => (visible() && !props.covered ? rows() : undefined),
+    unlocked,
+    privateRead: () => privateRead().read,
+    collapsed: () => props.collapsed ?? false,
+    list: () => list,
+    strip: () => strip,
+  });
 
   return (
     <div class="flex min-h-0 flex-1 flex-col">
       <Show when={props.collapsed}>
         <CollapsedThreads
-          sessions={rows()}
-          currentId={openId()}
+          ref={(el) => {
+            strip = el;
+          }}
+          sessions={listed()}
+          failure={failure()}
+          currentId={currentId()}
           unread={(id) => unreadIds().has(id)}
-          onSelect={select}
-          onNew={() => startNew()}
+          onSelect={openThread}
+          onNew={() => newThread()}
           onSearch={focusSearch}
         />
       </Show>
-      {/* Hidden rather than unmounted while folded: the thread shortcuts step
+      {/* Hidden rather than unmounted while collapsed: the thread shortcuts step
           through these rows, and the search keeps its query. */}
       <div class={props.collapsed ? "hidden" : "contents"}>
         <StatusBar
@@ -382,10 +392,7 @@ export function RecentsRail(props: {
               kbd="/"
               value={query()}
               onInput={setQuery}
-              onEscape={() => {
-                setQuery("");
-                searchField?.blur();
-              }}
+              onEscape={leaveSearch}
             />
           }
           end={
@@ -395,14 +402,14 @@ export function RecentsRail(props: {
                 side="bottom"
                 delay={600}
               >
-                <StatusCell onClick={() => startNew()} class="px-3">
+                <StatusCell onClick={() => start()} class="px-3">
                   <Icon name="plus" size={16} />
                   new
                 </StatusCell>
               </Tooltip>
-              <Tooltip label="Add directory" side="bottom" delay={600}>
+              <Tooltip label="Add project" side="bottom" delay={600}>
                 <StatusCell
-                  aria-label="Add directory"
+                  aria-label="Add project"
                   disabled={addDirectory.busy()}
                   onClick={() => void addDirectory.add()}
                   class="px-3"
@@ -416,7 +423,7 @@ export function RecentsRail(props: {
         <ListGroupHeader
           variant="section"
           label="Recents"
-          count={count()}
+          count={listed()?.length}
           aside={props.filter}
         />
         {/* No rule above the list (design §7): it would read as the first row's border. */}
@@ -427,32 +434,46 @@ export function RecentsRail(props: {
           class="scrollbar-thin min-h-0 flex-1 overflow-y-auto"
         >
           <SessionList
-            sessions={rows}
-            // `openId` highlights a thread the running turn has only just created.
-            currentId={openId()}
+            sessions={listed}
+            failure={failure()}
+            currentId={currentId()}
             menu={threadMenu}
-            onSelect={select}
+            onSelect={choose}
             directories={directories()}
-            status={status}
-            actions={actions}
-            onNewThread={startNew}
-            // `openId` again: a thread already created is not staged anywhere.
+            status={(projectId) => {
+              const project = byId().get(projectId);
+              return project && folderStatus(project.repo);
+            }}
+            actions={(projectId) => {
+              const project = byId().get(projectId);
+              return project ? projectMenu(project, rows() ?? []) : [];
+            }}
+            onNewThread={(projectId) => start({ projectId })}
             stagedProjectId={
-              openId() === null ? (stagedProjectId() ?? null) : null
+              currentId() === null ? (stagedProjectId() ?? null) : null
             }
             query={query}
+            onClearQuery={() => setQuery("")}
             unread={(id) => unreadIds().has(id)}
             privateArea={{
               unlocked: privateUnlocked(),
+              loading: !privateRead().read,
+              failure: sessionsFailed()
+                ? {
+                    message: "Couldn't load your private threads",
+                    hint: errorText(sessionsError()),
+                    onRetry: refreshSessions,
+                  }
+                : undefined,
               onUnlock: () =>
-                void ensureUnlocked().catch(() =>
-                  toast.error("Couldn't open private chats."),
+                void ensureUnlocked().catch((err: unknown) =>
+                  toast.error(couldnt("open the Private area", err)),
                 ),
               onLock: () =>
-                void lockPrivate().catch(() =>
-                  toast.error("Couldn't lock private chats."),
+                void lockPrivate().catch((err: unknown) =>
+                  toast.error(couldnt("lock the Private area", err)),
                 ),
-              onNewThread: startPrivate,
+              onNewThread: () => start({ private: true }),
             }}
           />
         </div>

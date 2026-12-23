@@ -127,6 +127,10 @@ export function usePlugins(): Accessor<Plugin[]> {
   return createMemo(() => getPlugins());
 }
 
+export function refreshPlugins(): void {
+  revalidate(getPlugins.key);
+}
+
 /* ── Detail ───────────────────────────────────────────────────────────────── */
 
 async function fetchPlugin(id: string): Promise<Plugin | undefined> {
@@ -280,7 +284,7 @@ const getPluginDrafts = query(
   "plugins:drafts",
 );
 
-function refreshDrafts(): void {
+export function refreshPluginDrafts(): void {
   revalidate(getPluginDrafts.key);
 }
 
@@ -297,18 +301,12 @@ export async function publishPluginDraft(
     `/plugins/drafts/${encodeURIComponent(name)}/publish`,
     { digest },
   );
-  refreshDrafts();
+  refreshPluginDrafts();
   refreshAll();
   return toPlugin(dto);
 }
 
 export async function discardPluginDraft(name: string): Promise<void> {
   await api.del(`/plugins/drafts/${encodeURIComponent(name)}`);
-  refreshDrafts();
-}
-
-/* ── Errors ───────────────────────────────────────────────────────────────── */
-
-export function pluginErrorMessage(err: unknown, fallback: string): string {
-  return isApiError(err) ? err.detail : fallback;
+  refreshPluginDrafts();
 }

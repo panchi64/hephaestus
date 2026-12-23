@@ -28,8 +28,8 @@ from services.parked_turns import SealedParkedStore, StoredPark
 logger = logging.getLogger(__name__)
 
 _LOST = "a run waiting for approval could not be restored after the restart"
-_BUSY = "its conversation already has a run in progress"
-_NO_PROMPT = "the message it was answering is no longer in its conversation"
+_BUSY = "its thread already has a run in progress"
+_NO_PROMPT = "the message it was answering is no longer in its thread"
 
 
 class _Journal(ParkedJournal):
@@ -60,6 +60,7 @@ class _Journal(ParkedJournal):
             )
         )
         self.hold(run.id, run.conversation_id)
+        self._conversations.store_parked_leaf(run.conversation_id, parked=True)
         return True
 
     def hold(self, run_id: str, conversation_id: str) -> None:
@@ -80,6 +81,8 @@ class _Journal(ParkedJournal):
     @override
     def forget(self, run_id: str) -> None:
         self._store.forget(run_id)
+        if (conversation_id := self._threads.get(run_id)) is not None:
+            self._conversations.store_parked_leaf(conversation_id, parked=False)
 
 
 def _rebuild(stored: StoredPark, conversations: ConversationStore) -> tuple[Run, ParkedTurn]:
@@ -178,7 +181,7 @@ async def _restore(
                 run.owner_id,
                 NotificationKind.RUN_RESTORE_FAILED,
                 "A run could not be restored",
-                body=reason,
+                body=f"{reason[:1].upper()}{reason[1:].rstrip('.')}.",
                 conversation_id=run.conversation_id,
             )
         except Exception:

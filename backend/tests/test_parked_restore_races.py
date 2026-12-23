@@ -175,7 +175,7 @@ async def test_a_park_beside_a_live_run_leaves_a_marker_a_notice_and_the_leaf_al
         rows, leaf = await _db(app, conversation_id)
         assert leaf == before[1]
         stamped = {row[0]: row[3] for row in rows}
-        assert stamped[s(prompt_id)] == "its conversation already has a run in progress"
+        assert stamped[s(prompt_id)] == "its thread already has a run in progress"
         assert len(rows) == len(before[0])
         assert (await _notified(app)).count("run_restore_failed") == 1
         await await_row(app, run_id, present=False)

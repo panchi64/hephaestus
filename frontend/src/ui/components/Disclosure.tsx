@@ -116,9 +116,8 @@ export function Disclosure(props: DisclosureProps): JSX.Element {
     if (props.open === undefined) setUncontrolled((v) => !v);
     props.onToggle?.();
   };
-  // Resolved once. A JSX prop compiles to a getter, so testing `props.labelNode` and
-  // then rendering it would build the node twice over and discard one — and this header
-  // re-renders on the rail's three-second activity poll.
+  // Resolved once. A JSX prop compiles to a getter, so testing `props.labelNode` and then
+  // rendering it would build the node twice, on every re-read of the rail's list.
   const label = children(() => props.labelNode);
 
   return (

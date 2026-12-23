@@ -1,14 +1,7 @@
 /**
- * The small mutations the fold performs on one assistant message.
- *
- * Every one of these takes a message and edits it in place — they are meant to be called
- * from inside a store setter's draft updater, where the draft is mutable. Keeping them
- * out of the fold's switch is what stops that switch from being an argument about *how* a
- * block is found or created while it is trying to say *which* block an event belongs to.
- *
- * The identity counter lives here too, because the same rule governs it: a live block and
- * a live message both need an id that no persisted row will ever collide with, and one
- * counter is the only way to be sure of that.
+ * The mutations the fold performs on one assistant message. Each edits the message in place,
+ * so it is called inside a store setter's draft updater. Live messages and blocks share one
+ * id counter, so none collides with another or with a persisted row.
  */
 
 import { createStore, flush, reconcile } from "solid-js";
@@ -48,19 +41,9 @@ export function createTranscript(): {
 export type PatchById = (id: string, fn: (m: ChatMessage) => void) => void;
 
 /**
- * Bind a `patchById` to one transcript store.
- *
- * A factory rather than a plain function because of the hint it keeps. Every
- * `answer.delta` and `thinking.delta` patches a message by id — once per *token* — and
- * resolving that id with a `findIndex` walks the array through Solid's store proxy,
- * materializing a wrapper per element on the way. The id is nearly always the bubble the
- * run is folding into, and it is nearly always in the same place it was a token ago, so
- * the last hit is remembered and checked first: the common case costs one comparison,
- * and anything that moves the message (an injected boundary, a withdraw, a reseat, the
- * server's ids being adopted) simply misses the hint and falls back to the scan.
- *
- * The fold and the controller both need this, over the same store — two copies of it
- * were two places to remember the scan was the expensive part.
+ * Bind a `patchById` to one transcript store. It remembers the last hit and checks it
+ * first: every streamed token patches by id, and a scan materializes a store proxy per
+ * message. A message that moved misses the hint and falls back to the scan.
  */
 export function createPatchById(
   messages: ChatMessage[],
@@ -91,6 +74,12 @@ export const reconcileTranscript =
 /** A client-minted id for something the stream produced but the backend hasn't named
  *  yet — a live block, or an assistant bubble a `message.injected` boundary opened. */
 export const nextId = (prefix: string) => `${prefix}-live-${++counter}`;
+export const isLiveId = (id: string): boolean => id.includes("-live-");
+
+/** The model has sent something, so a request being sent again got through. */
+export function answered(m: ChatMessage): void {
+  if (m.retrying) m.retrying = false;
+}
 
 /** Append a streamed delta onto the trailing block of `kind`, starting a new
  *  block whenever the kind changes. This is what turns the flat delta stream
@@ -101,6 +90,7 @@ export function appendDelta(
   kind: "thinking" | "text",
   text: string,
 ): void {
+  answered(m);
   const blocks = m.blocks ?? (m.blocks = []);
   const last = blocks[blocks.length - 1];
   if (last && last.kind === kind) last.text += text;
@@ -138,23 +128,20 @@ export function findTool(
 
 /** Remove the top-level block of a call still in `preparing` — all of them, or one id. */
 export function dropPreparing(m: ChatMessage, toolCallId?: string): void {
-  if (!m.blocks) return;
-  m.blocks = m.blocks.filter(
-    (b) =>
-      !(
-        b.kind === "tool" &&
-        b.tool.status === "preparing" &&
-        (toolCallId === undefined || b.tool.id === toolCallId)
-      ),
-  );
+  const blocks = m.blocks ?? [];
+  // Spliced in place: a new array would remount the blocks that stay.
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const b = blocks[i];
+    if (
+      b.kind === "tool" &&
+      b.tool.status === "preparing" &&
+      (toolCallId === undefined || b.tool.id === toolCallId)
+    )
+      blocks.splice(i, 1);
+  }
 }
 
-/** The terminal block for one call, keyed by tool_call_id.
- *
- *  `upsertHost` finds the same block to write to it; this is the read, for a frame that
- *  must **not** open one that isn't there. A progress delta belongs to whatever block
- *  already exists for the call, and which kind that is — a terminal or a generic tool
- *  card — is what decides whether the delta appends or replaces. */
+/** The terminal block for one call, for a frame that must not open one (see `upsertHost`). */
 export function findHost(
   m: ChatMessage,
   toolCallId: string,
@@ -199,11 +186,8 @@ export function clearPark(m: ChatMessage, toolCallId: string): void {
     (b) =>
       !(
         (b.kind === "approval" && b.approval.toolCallId === toolCallId) ||
-        // A question that carries its answers is no longer a park but is still a row in
-        // the transcript — what was asked and what was said, rendered as an exchange.
-        // Only one that has none is dropped, which is also the degrade path: an answer
-        // that never arrived leaves the block retired exactly as it always was, rather
-        // than stranding an unanswerable question on a settled turn.
+        // An answered question stays as a transcript row. An unanswered one is dropped, so
+        // a settled turn never strands a question nobody can answer.
         (b.kind === "question" &&
           b.question.toolCallId === toolCallId &&
           !isAnswered(b.question))
@@ -211,13 +195,8 @@ export function clearPark(m: ChatMessage, toolCallId: string): void {
   );
 }
 
-/** Upsert a terminal *block*, keyed by tool_call_id. A terminal call's
- *  `tool.started`, `approval.required`, and `tool.completed` events all land
- *  here, each filling in the part it carries onto the same block.
- *
- *  `name` rides along because more than one tool renders as a terminal and a
- *  conversation grant is recorded against a tool name — the card cannot assume which
- *  one it is holding. A new block lands at `at`, else at the end. */
+/** Upsert the terminal block for one call. `name` is kept because several tools render as
+ *  terminals and a grant is recorded per tool. A new block lands at `at`, else at the end. */
 export function upsertHost(
   m: ChatMessage,
   toolCallId: string,

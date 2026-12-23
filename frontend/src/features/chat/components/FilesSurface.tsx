@@ -43,27 +43,11 @@ const NO_TEXT: WorktreeFileText = {
 const SIDE_BY_SIDE = 560;
 
 /**
- * The workspace, browsable on its own.
+ * The thread's worktree as it is now, from the listing the composer's `@` picker reads. The
+ * View's Code tab is the one that compares captured versions. A row's change mark is the
+ * backend's, from `BranchState.files`, joined by path.
  *
- * **It reads the worktree, not a snapshot of one.** It used to list the newest View
- * version's files, which meant the panel was empty — and unavailable — until the agent
- * happened to call `view_show`. A worktree thread that edits ten files and never captures a
- * version is an ordinary worktree thread, and it showed nothing. The tree now comes from the
- * same listing the composer's `@` picker reads, resolved by the backend against this
- * thread's own worktree.
- *
- * **It is not the View's CODE tab, and that tab is unchanged.** CODE compares two
- * *captured* versions and owns the pickers for choosing them; there is no live equivalent
- * of a comparison between two moments that were never recorded. This is the workspace as
- * a place you go, which is what it is.
- *
- * **What changed is the branch's word, joined here by path.** The marker on a row comes
- * from `BranchState.files`, which the backend already ranked and classified; this puts
- * two server answers beside each other and renders both verbatim. It classifies nothing.
- *
- * **Narrow, it is one thing at a time.** A tree beside a file is the right layout when
- * there is room for both and an unreadable pair when there is not, so below
- * `SIDE_BY_SIDE` picking a file replaces the list and a back control returns to it.
+ * Below `SIDE_BY_SIDE`, picking a file replaces the list and a back control returns to it.
  */
 export function FilesSurface(props: {
   /** The thread's branch — the source of both the ids to read by and the change marks. */
@@ -71,10 +55,8 @@ export function FilesSurface(props: {
   fontStep?: number;
   softWrap?: boolean;
 }): JSX.Element {
-  // The listing re-reads when the branch tip moves. `diff` commits the worktree before
-  // it reads, so `lastCommitAt` is the backend's own statement of when these files last
-  // changed — a truer refresh trigger than a turn counter, and the reason this needs no
-  // filesystem watcher (there is none in the backend, by design).
+  // The backend commits the worktree before it reads the diff, so `lastCommitAt` says when
+  // these files last changed.
   const key = createMemo(() => {
     const b = props.branch();
     if (!b) return undefined;
@@ -91,7 +73,11 @@ export function FilesSurface(props: {
     return k ? fetchWorktreeFiles(k[0], k[1]) : NO_LISTING;
   });
   const listed = createSettled(listing);
-  const reread = (): void => void refresh(listing);
+  // The open file too: the operator may have changed it in their own editor.
+  const reread = (): void => {
+    void refresh(listing);
+    void refresh(text);
+  };
 
   const changes = createMemo(() => {
     const rows = props.branch()?.files ?? [];
@@ -103,15 +89,8 @@ export function FilesSurface(props: {
   const [width, setWidth] = createSignal(0);
   const sideBySide = (): boolean => width() >= SIDE_BY_SIDE;
 
-  // Default to the first file the operator is likely to want: the first *changed* one
-  // when the thread has changed anything, since that is what they came to look at.
-  //
-  // **Only where a file is on screen anyway.** Narrow, the pane shows the tree *or* a
-  // file, and clearing the selection is how the operator gets back to the tree — so an
-  // auto-select that fires whenever the selection is empty re-picks a file the instant
-  // the back control clears one, and the control does nothing. Side by side there is a
-  // viewer either way and a default is a courtesy; narrow, the list is the right
-  // landing and the operator opens what they want from it.
+  // Opens the first changed file, or the first. Only side by side: narrow, an empty selection
+  // is the tree, and this would undo the back control.
   createEffect(
     () => ({
       wide: sideBySide(),
@@ -126,9 +105,8 @@ export function FilesSurface(props: {
     },
   );
 
-  // A thread change invalidates the pick; a re-read of the *same* thread does not —
-  // reselecting on every turn would yank the file the operator is reading out from under
-  // them. `defer` so this does not fire on mount and fight the default-select above.
+  // A re-read of the same thread keeps the file being read. Deferred, or it would clear the
+  // default picked above on mount.
   createEffect(
     () => props.branch()?.conversationId,
     () => {
@@ -150,8 +128,7 @@ export function FilesSurface(props: {
     return k ? fetchWorktreeFileText(k[0], k[1], k[2]) : NO_TEXT;
   });
 
-  // Arm the panel's download with whatever file is on screen.
-  const armDownload = createDownloadSlot();
+  const armDownload = createDownloadSlot("files");
   createEffect(
     () => ({ b: props.branch(), path: selectedPath() }),
     ({ b, path }) => {
@@ -200,7 +177,7 @@ export function FilesSurface(props: {
         <Resource
           data={text}
           loadingLabel="Loading file"
-          errorMessage="Could not load this file."
+          errorMessage="Couldn't load this file"
           onRetry={() => void refresh(text)}
         >
           {(file) => (
@@ -262,7 +239,7 @@ export function FilesSurface(props: {
         fallback={
           <EmptyState
             icon="file"
-            message="No workspace yet"
+            message="No worktree yet"
             hint="A worktree thread's files appear here once it has a branch to work on."
           />
         }
@@ -287,7 +264,7 @@ export function FilesSurface(props: {
             size="sm"
             leading="refresh"
             onClick={reread}
-            aria-label="Re-read the workspace"
+            aria-label="Read the project's files again"
           />
         </PaneToolbar>
         <div class="flex min-h-0 flex-1">

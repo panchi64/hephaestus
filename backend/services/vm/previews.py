@@ -100,6 +100,10 @@ class Previews:
         self._machines.touch(key)
         return handle
 
+    def workspace_of(self, token: str) -> str | None:
+        """The workspace key the preview behind ``token`` was started in."""
+        return self._tokens.owner(token)
+
     def status(self, token: str) -> str:
         """``running``, ``stopped`` (torn down without being closed) or ``unknown``."""
         key = self._tokens.owner(token)

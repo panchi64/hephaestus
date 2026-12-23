@@ -1,7 +1,7 @@
 import { createMemo, Match, Show, Switch } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { createSettled } from "~/lib/settled";
-import { FramedOverlay, Icon, Panel, Tabs, Text } from "~/ui";
+import { FramedOverlay, Icon, Panel, Resource, Tabs, Text } from "~/ui";
 import type { ConversationStats } from "~/features/chat/model";
 import { fetchConversationTurns } from "../data";
 import type { TurnSummary } from "../model";
@@ -23,7 +23,7 @@ const TABS: { value: StatsTab; label: string }[] = [
   { value: "background", label: "Background" },
 ];
 
-/** The conversation's figures, each turn's call trace, and the workspace's background
+/** The thread's figures, each turn's call trace, and the workspace's background
  *  work, in one overlay. Mounted once beside the composer; `openStatsDialog` opens it
  *  from wherever the operator asked. */
 export function StatsDialog(props: {
@@ -36,13 +36,12 @@ export function StatsDialog(props: {
   // Open, not the whole dialog state, so switching tab or turn doesn't refetch.
   const open = createMemo(() => statsDialog() !== null);
   // Keyed on the stats too: a turn's rollup lands when its run reports its metrics.
-  const turnsRead = createSettled(
-    createMemo((): Promise<TurnSummary[]> | TurnSummary[] => {
-      const id = props.conversationId();
-      void props.stats();
-      return open() && id ? fetchConversationTurns(id) : [];
-    }),
-  );
+  const read = createMemo((): Promise<TurnSummary[]> | TurnSummary[] => {
+    const id = props.conversationId();
+    void props.stats();
+    return open() && id ? fetchConversationTurns(id) : [];
+  });
+  const turnsRead = createSettled(read);
   const turns = (): TurnSummary[] => turnsRead.value() ?? [];
   const tab = (): StatsTab => statsDialog()?.tab ?? "overview";
 
@@ -50,6 +49,7 @@ export function StatsDialog(props: {
     <FramedOverlay
       open={open()}
       onClose={closeStatsDialog}
+      dirty={false}
       labelledBy={TITLE_ID}
       class="h-[80vh] max-w-5xl"
     >
@@ -58,7 +58,7 @@ export function StatsDialog(props: {
           <header class="flex items-start justify-between gap-4 px-5 pt-4 pb-1">
             <span id={TITLE_ID}>
               <Text variant="meta" tone="dim">
-                STATS · THIS CONVERSATION
+                STATS · THIS THREAD
               </Text>
             </span>
             <button
@@ -87,6 +87,7 @@ export function StatsDialog(props: {
                   conversationId={props.conversationId}
                   stats={props.stats() ?? null}
                   turns={turns()}
+                  turnsFailed={turnsRead.failed()}
                   grantsRevalidate={props.grantsRevalidate}
                   onOpenTurn={(runId) => selectStatsTab("turns", runId)}
                 />
@@ -96,19 +97,23 @@ export function StatsDialog(props: {
                   when={props.conversationId()}
                   fallback={
                     <Text variant="body" tone="dim">
-                      Start the conversation to see its turns.
+                      Send a message to see this thread's turns.
                     </Text>
                   }
                 >
-                  <TurnsTab
-                    turns={turns()}
-                    liveRunId={props.liveRunId()}
-                    target={{
-                      runId: statsDialog()?.runId ?? null,
-                      at: statsDialog()?.at ?? null,
-                    }}
-                    onSelect={(runId) => selectStatsTab("turns", runId)}
-                  />
+                  <Resource data={read} errorMessage="Couldn't load the turns.">
+                    {(rows) => (
+                      <TurnsTab
+                        turns={rows()}
+                        liveRunId={props.liveRunId()}
+                        target={{
+                          runId: statsDialog()?.runId ?? null,
+                          at: statsDialog()?.at ?? null,
+                        }}
+                        onSelect={(runId) => selectStatsTab("turns", runId)}
+                      />
+                    )}
+                  </Resource>
                 </Show>
               </Match>
               <Match when={tab() === "background"}>

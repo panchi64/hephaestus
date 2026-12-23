@@ -1,5 +1,7 @@
 import { createEffect } from "solid-js";
 import { useLocation } from "@solidjs/router";
+import { threadTitle } from "~/lib/stores/threadTitle";
+import { CHAT } from "./nav/areas";
 import { itemForPath } from "./nav";
 
 const BRAND = "Hephaestus";
@@ -13,22 +15,21 @@ const STATIC_TITLES: Record<string, string> = {
   "/dev/onboarding": "Onboarding bench",
 };
 
-function titleFor(pathname: string): string {
+/** `thread` is what the chat page's thread is called, when it has a name to give. */
+export function titleFor(pathname: string, thread: string | null): string {
   if (STATIC_TITLES[pathname]) return STATIC_TITLES[pathname];
-  // The same longest-prefix resolution the rail uses, so a detail route
-  // (`/rag/src-007`) is titled by the surface it belongs to and the title can
-  // never disagree with the highlighted row.
-  return itemForPath(pathname)?.label ?? "Not Found";
+  // The rail's own longest-prefix rule, so a detail route is titled by its surface.
+  const item = itemForPath(pathname);
+  if (!item) return "Page not found";
+  return (item.href === CHAT.href && thread) || item.label;
 }
 
-/**
- * Keeps `document.title` in sync with the current route — centrally, from the
- * nav model — so no screen has to set its own title. Call once at the app root.
- */
+/** Keeps `document.title` on the current route, so no screen sets its own. Call once at
+ *  the app root. */
 export function usePageTitle(): void {
   const location = useLocation();
   createEffect(
-    () => titleFor(location.pathname),
+    () => titleFor(location.pathname, threadTitle()),
     (title) => {
       document.title = `${title} · ${BRAND}`;
     },

@@ -1,28 +1,26 @@
 import { createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { createSettled } from "~/lib/settled";
-import { StatusFlag, Text, confirmThen, toast } from "~/ui";
+import { StatusFlag, Text, toast } from "~/ui";
 import {
   compareByName,
   compareByUpdated,
   LibraryDirectory,
 } from "~/features/library";
+import { failureText } from "~/features/library/model";
 import { bytes, relativeTime } from "~/lib/format";
 import {
-  deleteSkill,
-  exportSkill,
-  importSkill,
-  setSkillPinned,
-  setSkillPublished,
-  skillErrorMessage,
-  useSkills,
-} from "../data";
+  deleteSkillWithConfirm,
+  exportSkillWithToast,
+  setSkillPinnedWithToast,
+  setSkillPublishedWithToast,
+} from "../actions";
+import { importSkill, refreshSkills, useSkills } from "../data";
 import {
   PIN_DRAFT_HINT,
   skillSourceFlag,
   skillStatusFlag,
   skillStatusLabel,
-  type SkillSummary,
 } from "../model";
 import { BuiltInSkillsSection } from "../components/BuiltInSkillsSection";
 import { NewSkillDialog } from "../components/NewSkillDialog";
@@ -41,8 +39,6 @@ export function SkillsDirectoryScreen(props: {
   const [newOpen, setNewOpen] = createSignal(false);
   const [importing, setImporting] = createSignal(false);
 
-  // ── import ──────────────────────────────────────────────────────────────
-
   async function handleImport(file: File | undefined): Promise<void> {
     if (!file || importing()) return;
     setImporting(true);
@@ -52,102 +48,18 @@ export function SkillsDirectoryScreen(props: {
         action: {
           label: "Open",
           onClick: () => props.onOpen(skill.id),
+          outlivesLock: true,
         },
       });
       // Everything the backend flagged about the bundle, verbatim — the operator
       // reads these before deciding to publish.
       for (const warning of warnings) toast.warn(warning);
     } catch (err) {
-      toast.error(skillErrorMessage(err, "Could not import the bundle."));
+      toast.error(failureText("Couldn't import the bundle", err));
     } finally {
       setImporting(false);
     }
   }
-
-  // ── row actions ─────────────────────────────────────────────────────────
-
-  const handleDelete = (skill: SkillSummary) =>
-    confirmThen({
-      title: `Delete "${skill.name}"?`,
-      detail:
-        "The skill and every file in its bundle are permanently removed. Export it first if you want a copy.",
-      confirmLabel: "Delete",
-      tone: "alert",
-      run: () => deleteSkill(skill.id),
-      success: `Deleted "${skill.name}"`,
-      failure: (err) =>
-        skillErrorMessage(err, `Could not delete "${skill.name}"`),
-    });
-
-  async function handlePublishToggle(skill: SkillSummary): Promise<void> {
-    const next = !skill.published;
-    try {
-      await setSkillPublished(skill.id, next);
-    } catch (err) {
-      toast.error(
-        skillErrorMessage(
-          err,
-          `Could not ${next ? "publish" : "unpublish"} "${skill.name}"`,
-        ),
-      );
-      return;
-    }
-    toast.success(
-      next
-        ? `"${skill.name}" published — the agent can see it now.`
-        : `"${skill.name}" unpublished — back to draft.`,
-      {
-        action: {
-          label: "Undo",
-          onClick: () => {
-            setSkillPublished(skill.id, !next).catch(() =>
-              toast.error("Could not undo"),
-            );
-          },
-        },
-      },
-    );
-  }
-
-  async function handlePinToggle(skill: SkillSummary): Promise<void> {
-    const next = !skill.pinned;
-    try {
-      await setSkillPinned(skill.id, next);
-    } catch (err) {
-      toast.error(
-        skillErrorMessage(
-          err,
-          `Could not ${next ? "pin" : "unpin"} "${skill.name}"`,
-        ),
-      );
-      return;
-    }
-    toast.success(
-      next
-        ? `"${skill.name}" pinned — named in every conversation.`
-        : `"${skill.name}" unpinned — found by search only.`,
-      {
-        action: {
-          label: "Undo",
-          onClick: () => {
-            setSkillPinned(skill.id, !next).catch(() =>
-              toast.error("Could not undo"),
-            );
-          },
-        },
-      },
-    );
-  }
-
-  async function handleExport(skill: SkillSummary): Promise<void> {
-    try {
-      await exportSkill(skill.id, skill.name);
-    } catch (err) {
-      toast.error(skillErrorMessage(err, `Could not export "${skill.name}"`));
-    }
-  }
-
-  // ── derived ─────────────────────────────────────────────────────────────
 
   const totalBytes = () =>
     (skillsRead.value() ?? []).reduce((sum, s) => sum + s.sizeBytes, 0);
@@ -157,8 +69,9 @@ export function SkillsDirectoryScreen(props: {
       section="skills"
       noun="skill"
       nouns="skills"
-      icon="layers"
+      icon="note"
       items={skills()}
+      onRetry={refreshSkills}
       sorts={{
         recent: { label: "Newest", compare: compareByUpdated },
         name: { label: "Name", compare: compareByName },
@@ -167,7 +80,7 @@ export function SkillsDirectoryScreen(props: {
       initialDir="desc"
       bandExtra={[{ label: "Bundles", value: bytes(totalBytes()) }]}
       importHint="Accepts an Agent Skills bundle (.zip) or a lone SKILL.md. The bundle keeps its supporting files, and anything unusual about it is reported as a warning."
-      draftHint="A draft is invisible to the agent. Publishing is what makes a skill's instructions something Talos will follow — imported bundles always land as drafts so you can read them first."
+      draftHint="Talos never sees a draft. Publishing is what makes a skill's instructions something Talos will follow. Imported bundles always land as drafts so you can read them first."
       importAccept=".zip,.md"
       importing={importing()}
       onImport={(file) => void handleImport(file)}
@@ -209,25 +122,27 @@ export function SkillsDirectoryScreen(props: {
         {
           label: "Export",
           icon: "download",
-          onSelect: () => void handleExport(skill),
+          onSelect: () => void exportSkillWithToast(skill),
         },
         {
           label: skill.published ? "Unpublish" : "Publish",
           icon: "check",
-          onSelect: () => void handlePublishToggle(skill),
+          onSelect: () =>
+            void setSkillPublishedWithToast(skill, !skill.published, true),
         },
         {
           label: skill.pinned ? "Unpin" : "Pin to brief",
           icon: "check",
           disabled: !skill.published,
           hint: PIN_DRAFT_HINT,
-          onSelect: () => void handlePinToggle(skill),
+          onSelect: () =>
+            void setSkillPinnedWithToast(skill, !skill.pinned, true),
         },
         {
           label: "Delete",
           icon: "trash",
           danger: true,
-          onSelect: () => void handleDelete(skill),
+          onSelect: () => void deleteSkillWithConfirm(skill),
         },
       ]}
     >

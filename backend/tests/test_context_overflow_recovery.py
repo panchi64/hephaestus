@@ -265,7 +265,7 @@ async def test_a_second_overflow_blocks_with_the_detail_the_client_keys_on():
         assert notice.detail == CONTEXT_OVERFLOW_AFTER_FOLD_DETAIL
         # Having already folded, the message must not send them round the same loop.
         assert "Compact now" not in notice.message
-        assert "folded into a summary" in notice.message
+        assert "compacted into a summary" in notice.message
 
 
 async def test_the_summary_is_written_by_the_turns_own_model_on_its_recorded_turns():
@@ -572,8 +572,8 @@ def test_the_stop_message_names_the_window_and_leads_with_what_to_do():
     fresh = context_limit_message(run)
     assert "128,000" in fresh
     assert "Compact now" in fresh
-    # "Start a new chat" is the one option that abandons the thread; it must not lead.
-    assert not fresh.startswith("Start a new chat")
+    # Starting a new thread abandons this one, so it must not lead.
+    assert not fresh.startswith("Start a new thread")
     after_fold = context_limit_message(run, compacted=True)
     assert "Compact now" not in after_fold
     assert "128,000" in after_fold

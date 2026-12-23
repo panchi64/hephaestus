@@ -142,7 +142,7 @@ async def pick(
     """
     helper = resolve()
     if helper is None:
-        raise RuntimeError(probe().reason or "no native file chooser on this host")
+        raise RuntimeError(probe().reason or "There's no file chooser on this machine.")
     argv = build_argv(helper, mode, title, start_dir, extensions)
     async with _dialog_lock():
         path = await _run(argv)
@@ -256,7 +256,7 @@ async def _run(argv: list[str]) -> str | None:
             stderr=asyncio.subprocess.PIPE,
         )
     except OSError as exc:
-        raise RuntimeError(f"could not open a file chooser: {exc}") from exc
+        raise RuntimeError(f"Couldn't open a file chooser. {exc}") from exc
     try:
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=_DIALOG_TIMEOUT_S)
     except TimeoutError:
@@ -276,5 +276,5 @@ async def _run(argv: list[str]) -> str | None:
         logger.warning(
             "host picker: the file chooser failed (exit %s): %s", proc.returncode, detail
         )
-        raise RuntimeError(f"the file chooser couldn't be opened{f': {detail}' if detail else ''}")
+        raise RuntimeError(f"The file chooser couldn't be opened{f': {detail}' if detail else '.'}")
     return stdout.decode(errors="replace").strip() or None

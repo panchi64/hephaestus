@@ -106,6 +106,32 @@ async def test_a_cancelled_waiter_leaves_the_line_and_a_granted_one_gives_its_sl
     assert gate.snapshot("ep") == (0, 0)
 
 
+async def test_a_slot_freed_as_the_head_waiter_is_cancelled_goes_to_the_next_in_line():
+    gate = EndpointGate()
+    order: list[str] = []
+    hold, go = asyncio.Event(), asyncio.Event()
+    holder = asyncio.create_task(_hold(gate, "chat", order, "holder", hold))
+    await _settle()
+    cancelled = asyncio.create_task(_hold(gate, "chat", order, "cancelled", go))
+    await _settle()
+    behind = asyncio.create_task(_hold(gate, "chat", order, "behind", go))
+    await _settle()
+    assert gate.snapshot("ep") == (1, 2)
+
+    # The holder is woken first, so it releases while the cancelled waiter is still in line.
+    hold.set()
+    _ = cancelled.cancel()
+    await _settle()
+    assert order == ["holder", "behind"]
+    assert gate.snapshot("ep") == (1, 0)
+
+    go.set()
+    results = await asyncio.gather(holder, cancelled, behind, return_exceptions=True)
+    assert results[0] is None
+    assert isinstance(results[1], asyncio.CancelledError)
+    assert gate.snapshot("ep") == (0, 0)
+
+
 async def test_an_unlimited_endpoint_never_queues_and_a_raised_capacity_admits_waiters():
     gate = EndpointGate()
     open_ended = Endpoint(id="ep", name="local", capacity=None)

@@ -266,10 +266,11 @@ async def import_skill(request: Request, file: Annotated[UploadFile, File()]) ->
     the operator has read it and published it."""
     content = await file.read()
     if not content:
-        raise HTTPException(status_code=422, detail="file is empty")
+        raise HTTPException(status_code=422, detail="That file is empty.")
     if len(content) > BUNDLE_MAX_BYTES:
         raise HTTPException(
-            status_code=413, detail=f"bundle exceeds the {BUNDLE_MAX_BYTES}-byte limit"
+            status_code=413,
+            detail=f"That bundle is over the {BUNDLE_MAX_BYTES // (1024 * 1024)} MB limit.",
         )
     try:
         view, warnings = await deps.skills(request).import_bundle(

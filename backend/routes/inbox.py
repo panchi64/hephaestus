@@ -12,6 +12,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
+from core.exceptions import gone
 from core.workspace_envelope import shown_text
 from routes import deps
 from routes.deps import OPERATOR_ID
@@ -69,7 +70,7 @@ def _out(message: QueuedMessage) -> InboxMessageOut:
 
 async def _inbox(request: Request, conversation_id: str) -> ConversationInbox:
     if not await deps.store(request).exists(conversation_id, OPERATOR_ID):
-        raise HTTPException(status_code=404, detail="conversation not found")
+        raise gone("thread")
     return deps.registry(request).inbox(conversation_id, OPERATOR_ID)
 
 
@@ -78,9 +79,9 @@ def _operators(inbox: ConversationInbox, message_id: str) -> QueuedMessage:
     the operator's to change."""
     message = inbox.get(message_id)
     if message is None:
-        raise HTTPException(status_code=404, detail="queued message not found")
+        raise gone("queued message")
     if message.source != "operator":
-        raise HTTPException(status_code=403, detail="only your own messages can be changed")
+        raise HTTPException(status_code=403, detail="You can only change your own messages.")
     return message
 
 
@@ -118,7 +119,7 @@ async def edit_queued(
     conversation_id: str, message_id: str, body: InboxEdit, request: Request
 ) -> InboxMessageOut:
     if not body.text.strip():
-        raise HTTPException(status_code=422, detail="text must not be empty")
+        raise HTTPException(status_code=422, detail="Write something in the message first.")
     inbox = await _inbox(request, conversation_id)
     _ = _operators(inbox, message_id)
     _ = inbox.edit(message_id, body.text)

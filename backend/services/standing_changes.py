@@ -14,7 +14,9 @@ from sqlalchemy import Engine, delete
 from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session, col, select
 
+from core.bounded import BoundedDict
 from core.db import in_session, upsert
+from core.keyed_locks import KeyedLocks
 from models._fields import utcnow
 from models.standing_change import StandingChange
 from services.vm.guest_writes import GuestWrites
@@ -57,10 +59,10 @@ class StandingChanges:
         self._approved: dict[Path, str] = {}
         # Versions whose row could not be stored, still set aside for this process's life.
         self._unstored: dict[Path, set[str]] = {}
-        # The last look at each workspace's files, oldest first; kept across turns, so a
-        # process a turn left running is still caught by the next one.
-        self._seen: dict[str, _Look] = {}
-        self._locks: dict[str, asyncio.Lock] = {}
+        # The last look at each workspace's files, kept across turns, so a process a turn left
+        # running is still caught by the next one. A dropped one starts from a new baseline.
+        self._seen: BoundedDict[str, _Look] = BoundedDict(_WORKSPACES_KEPT)
+        self._locks: KeyedLocks[str] = KeyedLocks()
 
     async def mark(self, host: Path, data: bytes) -> None:
         """``host`` now holds ``data``, which the agent left there unapproved.
@@ -143,14 +145,13 @@ class StandingChanges:
 
         Looks at one workspace take turns, each from its read to its baseline, so no two
         compare against the same baseline or leave an older one behind."""
-        async with self._locks.setdefault(workspace, asyncio.Lock()):
+        async with self._locks.holding(workspace):
             writes = self._writes
             # Taken before the read: a write landing during it falls in the next window too.
             start = writes.seq()
             found, now = await asyncio.to_thread(read)
-            before = self._seen.pop(workspace, None)
+            before = self._seen.get(workspace)
             self._seen[workspace] = _Look(dict(now), start)
-            self._forget_oldest()
             if before is None:
                 return found, []
             mine = before.signatures
@@ -171,12 +172,3 @@ class StandingChanges:
                 )
                 is not False
             ]
-
-    def _forget_oldest(self) -> None:
-        """Past the limit, the oldest workspace's next look becomes a fresh baseline."""
-        while len(self._seen) > _WORKSPACES_KEPT:
-            oldest = next(iter(self._seen))
-            del self._seen[oldest]
-            lock = self._locks.get(oldest)
-            if lock is not None and not lock.locked():
-                del self._locks[oldest]

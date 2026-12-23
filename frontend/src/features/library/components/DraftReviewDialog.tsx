@@ -14,6 +14,7 @@ export function DraftReviewDialog(props: {
   return (
     <Modal
       open={props.review !== null}
+      dirty={false}
       onClose={props.onClose}
       title={`Review ${props.noun} "${props.review?.name ?? ""}"`}
       class="max-w-2xl"

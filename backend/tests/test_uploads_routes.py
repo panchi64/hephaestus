@@ -93,5 +93,5 @@ async def test_uploads_surface_is_real_not_a_stub():
         sources = json_list(await client.get("/corpus/sources"))
         row = next(obj(src) for src in sources if obj(src)["id"] == "surf-uploads")
         assert row["kind"] == "surface"
-        assert row["status"] == "indexed"
-        assert row["href"] == "/uploads"
+        assert row["status"] == "empty"
+        assert row["href"] is None and row["settingsSection"] is None

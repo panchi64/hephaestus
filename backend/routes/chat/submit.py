@@ -203,6 +203,7 @@ async def submit_turn(
         prompt_part=parts.plugin_post(plugin, prompt) if plugin and prompt else None,
         # An address in a plugin's post was never seen by the operator.
         operator_prompt=plugin is None,
+        keep_unstarted=True,
     )
 
 
@@ -211,7 +212,7 @@ async def recompose_chat(source: deps.Source, facts: ParkedFacts) -> Recomposed:
     the :class:`TurnScope` a fresh turn would use, on the endpoint and model it held."""
     conversation_id = facts.conversation_id
     if conversation_id is None:
-        raise RecomposeError("this run had no conversation to resume in")
+        raise RecomposeError("this run had no thread to resume in")
     try:
         binding = await deps.store(source).binding(conversation_id)
         applied = await thread_agent(source, binding, conversation_id)

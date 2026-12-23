@@ -1,12 +1,8 @@
 """The attention surface's substrate — an in-memory index + ring-buffered live stream,
 backed by a lock-aware write-behind drainer for durability.
 
-Mirrors two existing disciplines rather than inventing a third:
-
-- **`runs/stream.py`'s live-fan-out discipline**, for the stream half: `_emit` is
-  synchronous and `subscribe` registers-then-snapshots with no `await` between, so a
-  subscriber can never observe a gap or a duplicate. Unlike a `RunStream` (buffered for
-  one run's lifetime, then closed), this stream is process-lifetime and its buffer is a
+- **The stream half** fans out through `core/broadcast.py`. Unlike a `RunStream` (buffered
+  for one run's lifetime, then closed), this stream is process-lifetime and its buffer is a
   true ring — bounded, oldest evicted — since it isn't scoped to one short-lived run.
 - **`services/conversations.py`'s memory-fast/DB-durable split**, for the record half:
   an in-memory index is the authoritative read path (what `list_notifications`,
@@ -35,22 +31,23 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import deque
-from collections.abc import AsyncIterator, Callable, Iterable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Literal
 
 from sqlalchemy import Engine
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
+from core.broadcast import SUBSCRIBER_QUEUE_MAX, Broadcast
 from core.db import in_session
 from core.serde import as_utc
-from core.shutdown import STOPPED, get_unless_shutdown
 from core.tasks import STOP_TIMEOUT_S, cancel_and_wait
 from core.vault import Vault
 from core.worker import WriteBehindWorker
 from models._fields import new_id, utcnow
-from models.notification import Notification
+from models.conversation import Conversation
+from models.notification import Notification, NotificationKind
 from services.notification_channels import (
     OUT_OF_BAND_KINDS,
     ChannelHealth,
@@ -60,15 +57,39 @@ from services.notification_view import NotificationView
 
 logger = logging.getLogger(__name__)
 
-# Per-subscriber backlog cap before a stalled consumer is dropped (mirrors
-# `runs/stream.py`'s `SUBSCRIBER_QUEUE_MAX`).
-SUBSCRIBER_QUEUE_MAX = 1024
-
 # The stream's ring-buffer depth. Unlike a per-run `RunStream` (buffered for the run's
 # whole lifetime), this surface lives as long as the process — a true ring keeps replay
 # bounded; a reconnect past the horizon simply misses the oldest events (the same
 # in-memory-only tradeoff `runs/stream.py` already licenses).
 _RING_BUFFER_MAX = 500
+
+#: The one row that stands for every hidden thread waiting on the operator. It is never
+#: stored, and neither its id nor its kind says how many wait or for what.
+PRIVATE_WAITING_ID = "private-waiting"
+PRIVATE_WAITING_KIND = "private_waiting"
+PRIVATE_WAITING_TITLE = "A private thread needs your attention"
+
+
+def private_waiting_row(
+    owner_id: str, created_at: datetime, read_at: datetime | None = None
+) -> NotificationView:
+    return NotificationView(
+        id=PRIVATE_WAITING_ID,
+        owner_id=owner_id,
+        kind=PRIVATE_WAITING_KIND,
+        title=PRIVATE_WAITING_TITLE,
+        body=None,
+        conversation_id=None,
+        run_id=None,
+        task_id=None,
+        created_at=created_at,
+        read_at=read_at,
+        resolved_at=None,
+    )
+
+
+def _waits(view: NotificationView) -> bool:
+    return view.kind == NotificationKind.APPROVAL_NEEDED and view.resolved_at is None
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,12 +151,13 @@ class NotificationService:
         self._engine: Engine = engine
         self._vault: Vault = vault
         self._channels: list[NotificationChannel] = channels or []
+        self._is_private: Callable[[str], Awaitable[bool]] | None = None
         self._cache: dict[str, NotificationView] = {}
         # Deleted ids whose DB delete is still queued; keeps `rehydrate` from re-reading them.
         self._pending_deletes: set[str] = set()
         self._buffer: deque[NotificationEvent] = deque(maxlen=ring_buffer_max)
         self._seq: int = 0
-        self._subscribers: set[asyncio.Queue[NotificationEvent | None]] = set()
+        self._live: Broadcast[NotificationEvent] = Broadcast(queue_max=SUBSCRIBER_QUEUE_MAX)
         self._worker: WriteBehindWorker[_Job] = WriteBehindWorker(
             self._persist,
             name="notifications-drainer",
@@ -154,7 +176,14 @@ class NotificationService:
         )
         self._rehydrate_task: asyncio.Task[None] | None = None
 
+    def _forget(self) -> None:
+        self._cache.clear()
+        self._buffer.clear()
+        self._live.disconnect()
+
     async def start(self) -> None:
+        # On lock rather than in `stop`, which leaves the record readable.
+        self._vault.register_on_lock(self._forget)
         await self._worker.start()
         await self._deliveries.start()
         # Best-effort, off the critical path: once unlocked, lift prior history into
@@ -170,9 +199,14 @@ class NotificationService:
         """Drop one notification from the in-memory cache; the database row stays."""
         _ = self._cache.pop(notification_id)
 
+    async def stop_deliveries(self) -> None:
+        """Send what is queued to the channels and stop sending. Notifications are still
+        recorded until :meth:`stop`."""
+        await self._deliveries.stop()
+
     async def stop(self) -> None:
         await cancel_and_wait(self._rehydrate_task, STOP_TIMEOUT_S)
-        await self._deliveries.stop()
+        await self.stop_deliveries()
         await self._worker.stop()
         # Channels last: the delivery drainer above may still have been using one. A
         # channel that owns an outbound client (push) closes it here; one that borrows
@@ -189,6 +223,11 @@ class NotificationService:
         return self._seq
 
     @property
+    def replayable_seq(self) -> int:
+        """The newest event a subscriber can be replayed, 0 when there is none."""
+        return self._buffer[-1].seq if self._buffer else 0
+
+    @property
     def channels(self) -> list[NotificationChannel]:
         """The delivery channels notifications fan out to."""
         return self._channels
@@ -196,6 +235,11 @@ class NotificationService:
     @channels.setter
     def channels(self, value: list[NotificationChannel]) -> None:
         self._channels = value
+
+    def set_private_check(self, is_private: Callable[[str], Awaitable[bool]]) -> None:
+        """How a delivery learns that its thread is private, so no title or text of one
+        leaves the machine."""
+        self._is_private = is_private
 
     def add_channel(self, channel: NotificationChannel) -> None:
         """Fan out to one more channel, for a feature that brings its own."""
@@ -210,7 +254,7 @@ class NotificationService:
     @property
     def subscriber_count(self) -> int:
         """How many live subscribers are attached right now."""
-        return len(self._subscribers)
+        return self._live.subscriber_count
 
     @property
     def rehydrate_task(self) -> asyncio.Task[None] | None:
@@ -273,32 +317,41 @@ class NotificationService:
         self._dispatch(view)
         return view
 
-    async def mark_read(self, owner_id: str, ids: list[str]) -> int:
+    async def mark_read(
+        self, owner_id: str, ids: list[str], *, hidden: Collection[str] = ()
+    ) -> int:
         """Mark specific notifications read. Ids that don't exist, aren't the owner's,
         or are already read are silently skipped — idempotent, never an error. Returns
         how many actually changed."""
-        return self._set_read(owner_id, ids, utcnow())
+        return self._set_read(owner_id, ids, utcnow(), hidden)
 
-    async def mark_all_read(self, owner_id: str) -> int:
+    async def mark_all_read(self, owner_id: str, *, hidden: Collection[str] = ()) -> int:
         """Mark every one of the owner's unread notifications read. Returns how many
         changed."""
-        return self._set_read(owner_id, None, utcnow())
+        return self._set_read(owner_id, None, utcnow(), hidden)
 
-    async def mark_unread(self, owner_id: str, ids: list[str]) -> int:
+    async def mark_unread(
+        self, owner_id: str, ids: list[str], *, hidden: Collection[str] = ()
+    ) -> int:
         """Mark specific read notifications unread. Unknown, unowned, or already-unread
         ids are skipped. Returns how many changed."""
-        return self._set_read(owner_id, ids, None)
+        return self._set_read(owner_id, ids, None, hidden)
 
-    async def delete(self, owner_id: str, ids: list[str]) -> int:
+    async def delete(self, owner_id: str, ids: list[str], *, hidden: Collection[str] = ()) -> int:
         """Delete specific notifications. Unknown or unowned ids are skipped. Returns
         how many were removed."""
         wanted = set(ids)
-        return self._delete(owner_id, lambda view: view.id in wanted)
+        return self._delete(
+            owner_id, lambda view: view.id in wanted and view.conversation_id not in hidden
+        )
 
-    async def delete_read(self, owner_id: str) -> int:
+    async def delete_read(self, owner_id: str, *, hidden: Collection[str] = ()) -> int:
         """Delete every one of the owner's read notifications. Returns how many were
         removed."""
-        return self._delete(owner_id, lambda view: view.read_at is not None)
+        return self._delete(
+            owner_id,
+            lambda view: view.read_at is not None and view.conversation_id not in hidden,
+        )
 
     async def delete_all(self, owner_id: str) -> int:
         """Delete every one of the owner's notifications. Returns how many were removed."""
@@ -308,6 +361,17 @@ class NotificationService:
         """Delete the owner's notifications about these conversations, which are gone and
         can no longer be opened. Returns how many were removed."""
         return self._delete(owner_id, lambda view: view.conversation_id in conversation_ids)
+
+    def holds(self, notification_id: str) -> bool:
+        """Whether the notification still exists; a replayed event can outlive its own."""
+        return notification_id in self._cache
+
+    def announce_again(self, conversation_ids: Collection[str]) -> None:
+        """Send subscribers these threads' notifications again, unchanged, since whether
+        the threads are private has."""
+        for view in list(self._cache.values()):
+            if view.conversation_id in conversation_ids:
+                _ = self._emit("updated", view)
 
     async def resolve_for_run(self, owner_id: str, run_id: str) -> list[NotificationView]:
         """Resolve every one of the run's not-yet-resolved notifications (in practice
@@ -337,15 +401,24 @@ class NotificationService:
         limit: int = 50,
         before: datetime | None = None,
         unread_only: bool = False,
+        hidden: Collection[str] = (),
     ) -> tuple[list[NotificationView], int]:
         """Newest-first page of the owner's notifications, plus their current unread
         count. Reads the in-memory index — the same authoritative state `notify` /
         `mark_read` / etc. just updated — rather than a DB round-trip that could lag
-        behind a write still sitting in the drainer's queue."""
+        behind a write still sitting in the drainer's queue. Notifications of a ``hidden``
+        thread are neither listed nor counted; :meth:`private_waiting` stands in for the
+        ones that wait on the operator."""
         # `before` arrives from a query string, so it is aware only when the client
         # sent an offset — normalize it onto the same scale as the cached values.
         before = as_utc(before)
-        owned = [v for v in self._cache.values() if v.owner_id == owner_id]
+        owned = [
+            v
+            for v in self._cache.values()
+            if v.owner_id == owner_id and v.conversation_id not in hidden
+        ]
+        if (waiting := self.private_waiting(owner_id, hidden)) is not None:
+            owned.append(waiting)
         unread_count = sum(1 for v in owned if v.read_at is None)
         if unread_only:
             owned = [v for v in owned if v.read_at is None]
@@ -354,49 +427,62 @@ class NotificationService:
         owned.sort(key=lambda v: v.created_at, reverse=True)
         return owned[:limit], unread_count
 
-    async def subscribe(self, after_seq: int = 0) -> AsyncIterator[NotificationEvent]:
-        """Replay ring-buffered events after ``after_seq`` then stream live ones. Never
-        ends on its own — this surface is process-lifetime, not tied to one run's
-        terminal state — so iteration only stops when the caller does (a client
-        disconnect cancelling the pump task, in the SSE route) or the app begins shutting down."""
-        queue: asyncio.Queue[NotificationEvent | None] = asyncio.Queue(maxsize=SUBSCRIBER_QUEUE_MAX)
-        # --- atomic: register before snapshot, no await between ---
-        self._subscribers.add(queue)
-        backlog = (
-            [e for e in self._buffer if e.seq > after_seq] if after_seq > 0 else list(self._buffer)
-        )
-        # ------------------------------------------------------------
-        try:
-            for event in backlog:
-                yield event
-            while True:
-                event = await get_unless_shutdown(queue)
-                if event is None or event is STOPPED:  # evicted as slow, or the app is stopping
-                    return
-                yield event
-        finally:
-            self._subscribers.discard(queue)
+    def private_waiting(self, owner_id: str, hidden: Collection[str]) -> NotificationView | None:
+        """The one row for every ``hidden`` thread waiting on the operator, or None when none
+        does. Unread while any of them is, and dated by the oldest unread one, so another
+        thread starting to wait changes nothing until the row has been read."""
+        waiting = [
+            v
+            for v in self._cache.values()
+            if v.owner_id == owner_id and v.conversation_id in hidden and _waits(v)
+        ]
+        if not waiting:
+            return None
+        unread = [v for v in waiting if v.read_at is None]
+        read_at = None if unread else max(v.read_at for v in waiting if v.read_at is not None)
+        return private_waiting_row(owner_id, min(v.created_at for v in unread or waiting), read_at)
+
+    def subscribe(self, after_seq: int = 0) -> AsyncGenerator[NotificationEvent]:
+        """Replay ring-buffered events after ``after_seq`` then stream live ones. This
+        surface is process-lifetime, not tied to one run's terminal state, so iteration stops
+        only when the caller does (a client disconnect cancelling the pump task, in the SSE
+        route), falls too far behind, the vault locks, or the app begins shutting down."""
+        return self._live.subscribe(lambda: [e for e in self._buffer if e.seq > after_seq])
 
     # --- internals --------------------------------------------------------
 
-    def _set_read(self, owner_id: str, ids: Iterable[str] | None, read_at: datetime | None) -> int:
+    def _set_read(
+        self,
+        owner_id: str,
+        ids: Iterable[str] | None,
+        read_at: datetime | None,
+        hidden: Collection[str],
+    ) -> int:
         """Move the owner's notifications to ``read_at`` (``None`` means unread). ``ids``
-        of ``None`` covers every cached row; rows already in that state are skipped."""
-        if ids is None:
-            candidates = list(self._cache.values())
-        else:
-            candidates = [v for i in set(ids) if (v := self._cache.get(i)) is not None]
+        of ``None`` covers every cached row; rows already in that state are skipped. A
+        ``hidden`` thread's are reached only through the row that stands for them."""
+        wanted = None if ids is None else set(ids)
         changed: list[NotificationView] = []
-        for view in candidates:
+        shown: set[str] = set()
+        for view in list(self._cache.values()):
             if view.owner_id != owner_id or (view.read_at is None) == (read_at is None):
+                continue
+            row_id = view.id
+            if view.conversation_id in hidden:
+                if not _waits(view):
+                    continue
+                row_id = PRIVATE_WAITING_ID
+            if wanted is not None and row_id not in wanted:
                 continue
             updated = replace(view, read_at=read_at)
             self._cache[view.id] = updated
             changed.append(updated)
+            shown.add(row_id)
         for view in changed:
             _ = self._emit("updated", view)
             self._queue_update(view)
-        return len(changed)
+        # Rows as the caller sees them: the count of hidden threads waiting is not theirs.
+        return len(shown)
 
     def _delete(self, owner_id: str, predicate: Callable[[NotificationView], bool]) -> int:
         removed = [
@@ -415,24 +501,12 @@ class NotificationService:
     ) -> NotificationEvent:
         """Stamp, ring-buffer, and fan out. Synchronous and atomic — no `await` between
         a mutation landing in the cache and this fan-out, so `subscribe` can never
-        observe a state between the two (mirrors `RunStream.emit`)."""
+        observe a state between the two."""
         self._seq += 1
         event = NotificationEvent(seq=self._seq, ts=utcnow(), kind=kind, notification=view)
         self._buffer.append(event)  # a bounded deque evicts the oldest on overflow
-        for queue in list(self._subscribers):
-            try:
-                queue.put_nowait(event)
-            except asyncio.QueueFull:
-                self._drop_slow(queue)
+        self._live.publish(event)
         return event
-
-    def _drop_slow(self, queue: asyncio.Queue[NotificationEvent | None]) -> None:
-        """Evict a subscriber that isn't keeping up — it can reconnect and replay from
-        the ring buffer (mirrors `RunStream._drop_slow`)."""
-        self._subscribers.discard(queue)
-        while not queue.empty():
-            _ = queue.get_nowait()
-        queue.put_nowait(None)
 
     def _queue_update(self, view: NotificationView) -> None:
         self._worker.submit(
@@ -443,7 +517,7 @@ class NotificationService:
         # A dropped delete keeps its ids in `_pending_deletes`, so `rehydrate` can't
         # bring the rows back for the rest of this process.
         logger.error(
-            "notifications: dropped a %s write for %s after retries: %s",
+            "notifications: dropped a %s write for %s: %s",
             job.op,
             ", ".join(job.ids) if job.op == "delete" else job.id,
             exc,
@@ -461,14 +535,23 @@ class NotificationService:
             self._deliveries.submit(_Delivery(channel=channel, view=view))
 
     async def _deliver(self, delivery: _Delivery) -> None:
-        await delivery.channel.deliver(delivery.view)
+        view = delivery.view
+        if not self.holds(view.id):
+            return  # deleted while it was queued, by itself or with its thread
+        if (
+            view.conversation_id is not None
+            and self._is_private is not None
+            and await self._is_private(view.conversation_id)
+        ):
+            view = replace(view, title=PRIVATE_WAITING_TITLE, body=None)
+        await delivery.channel.deliver(view)
 
     def _on_delivery_drop(self, delivery: _Delivery, exc: Exception) -> None:
         """A channel that gave up. Logged loudly rather than swallowed — the operator's
         in-app record still exists, so this is a degraded reach, not a lost notification
         (`XC-DEG-3`)."""
         logger.error(
-            "notifications: could not reach the operator over %s for %s after retries: %s",
+            "notifications: could not reach the operator over %s for %s: %s",
             delivery.channel.key,
             delivery.view.id,
             exc,
@@ -476,14 +559,24 @@ class NotificationService:
 
     async def rehydrate(self) -> None:
         _ = await self._vault.unlocked_event.wait()
+
+        def work(session: Session) -> tuple[list[Notification], set[str]]:
+            rows = session.exec(select(Notification)).all()
+            named = {row.conversation_id for row in rows if row.conversation_id is not None}
+            threads = select(Conversation.id).where(col(Conversation.id).in_(named))
+            return list(rows), named.difference(session.exec(threads).all())
+
         try:
-            rows = await in_session(
-                self._engine, lambda session: session.exec(select(Notification)).all()
-            )
+            rows, gone = await in_session(self._engine, work)
         except Exception:
             logger.exception("notifications: rehydrate from DB failed")
             return
+        # A deleted thread takes its notifications along, so one left over was missed. It
+        # opens nothing, and nothing says any more whether its thread was private, so its row
+        # is left out and kept.
         for row in rows:
+            if row.conversation_id in gone:
+                continue
             if row.id in self._pending_deletes:
                 continue
             if row.id in self._cache:  # a notify() since boot already cached it fresher

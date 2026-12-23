@@ -16,6 +16,7 @@ import difflib
 import hashlib
 import json
 import re
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -162,6 +163,15 @@ class WorkspaceHistoryStore:
 
         return await in_session(self._engine, work)
 
+    async def conversation_of(self, owner_id: str, snapshot_id: str) -> str | None:
+        """The thread a snapshot belongs to, or None if it isn't the owner's."""
+
+        def work(session: Session) -> str | None:
+            row = session.get(WorkspaceSnapshot, snapshot_id)
+            return None if row is None or row.owner_id != owner_id else row.conversation_id
+
+        return await in_session(self._engine, work)
+
     async def set_keeper(self, owner_id: str, snapshot_id: str, keeper: bool) -> bool:
         """Bookmark or unbookmark a version. Returns False if unknown/not owned."""
 
@@ -255,35 +265,39 @@ class WorkspaceHistoryStore:
 
     async def delete_for_conversation(self, owner_id: str, conversation_id: str) -> None:
         """Drop a conversation's snapshots and any blob no remaining snapshot needs."""
+        _ = await in_session(
+            self._engine, lambda session: self.delete_in(session, owner_id, [conversation_id])
+        )
 
-        def work(session: Session) -> None:
-            snapshots = session.exec(
-                select(WorkspaceSnapshot)
-                .where(WorkspaceSnapshot.owner_id == owner_id)
-                .where(WorkspaceSnapshot.conversation_id == conversation_id)
-            ).all()
-            if not snapshots:
-                return
-            freed: set[str] = set()
-            for snapshot in snapshots:
-                freed |= set(self._manifest(snapshot).values())
-                session.delete(snapshot)
-            session.flush()
-            still_used: set[str] = set()
-            remaining = session.exec(
-                select(WorkspaceSnapshot).where(WorkspaceSnapshot.owner_id == owner_id)
-            ).all()
-            for snapshot in remaining:
-                still_used |= set(self._manifest(snapshot).values())
-            orphans = freed - still_used
-            if orphans:
-                _ = session.exec(
-                    delete(WorkspaceBlob)
-                    .where(col(WorkspaceBlob.owner_id) == owner_id)
-                    .where(col(WorkspaceBlob.sha256).in_(orphans))
-                )
-
-        await in_session(self._engine, work)
+    def delete_in(self, session: Session, owner_id: str, conversation_ids: Collection[str]) -> int:
+        """:meth:`delete_for_conversation` for several at once, in the caller's transaction.
+        Returns how many snapshots went."""
+        snapshots = session.exec(
+            select(WorkspaceSnapshot)
+            .where(WorkspaceSnapshot.owner_id == owner_id)
+            .where(col(WorkspaceSnapshot.conversation_id).in_(conversation_ids))
+        ).all()
+        if not snapshots:
+            return 0
+        freed: set[str] = set()
+        for snapshot in snapshots:
+            freed |= set(self._manifest(snapshot).values())
+            session.delete(snapshot)
+        session.flush()
+        still_used: set[str] = set()
+        remaining = session.exec(
+            select(WorkspaceSnapshot).where(WorkspaceSnapshot.owner_id == owner_id)
+        ).all()
+        for snapshot in remaining:
+            still_used |= set(self._manifest(snapshot).values())
+        orphans = freed - still_used
+        if orphans:
+            _ = session.exec(
+                delete(WorkspaceBlob)
+                .where(col(WorkspaceBlob.owner_id) == owner_id)
+                .where(col(WorkspaceBlob.sha256).in_(orphans))
+            )
+        return len(snapshots)
 
     # -- internals ------------------------------------------------------------
     def _manifest(self, snapshot: WorkspaceSnapshot) -> dict[str, str]:

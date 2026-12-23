@@ -6,11 +6,10 @@ import asyncio
 from collections.abc import AsyncIterator
 
 import pytest
-from fastapi import HTTPException
 from pydantic_ai import ModelMessage
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-from core.exceptions import PermissionDeniedError
+from core.exceptions import NotFoundError, PermissionDeniedError
 from routes.chat.operator_send import answer_approval, operator_request, send_operator_message
 from routes.chat.schemas import ChatCreate, ChatCreated, ChatQueued
 from routes.deps import require_operator
@@ -58,9 +57,8 @@ async def test_a_message_from_outside_starts_a_turn_then_queues_behind_it(
 
 async def test_an_approval_from_outside_goes_through_the_route():
     async with client_app() as (_client, app):
-        with pytest.raises(HTTPException) as refused:
+        with pytest.raises(NotFoundError):
             _ = await answer_approval(app, "no-such-run", ApprovalDecisions())
-        assert refused.value.status_code == 404
 
 
 async def test_a_request_from_outside_is_not_the_operators_session():

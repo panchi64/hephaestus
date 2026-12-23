@@ -39,7 +39,7 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     dispatcher = ctx.services.get(InboxDispatcher)
     wake = SubagentWake(ctx, records, dispatcher)
     runs = ctx.services.get(RunRegistry)
-    stopper = SubagentStopper(records, wake, runs)
+    stopper = SubagentStopper(ctx, records, wake, runs)
     launcher = ConversationSubagents(ctx, records, wake, stopper)
     opened = datetime.now(UTC)
 
@@ -76,8 +76,8 @@ MANIFEST = FeatureManifest(
     # A thread property under `/conversations`, reached with the grant that reads the
     # thread, so no scope of its own.
     routers=(subagents_router,),
-    # Its own category so it stays out of the dormant `agents` group: a spawned agent always
-    # has the tool it finishes with.
+    # Its own category, apart from the spawner's `agents` tools: a spawned agent always has
+    # the tool it finishes with.
     toolsets=(("subagent", report_toolset),),
     # Launching composes a full interactive turn, so contributing features build first (as for
     # the scheduler's executor).

@@ -56,10 +56,10 @@ export function ChoiceRow(props: {
     <SettingRow
       label={props.label}
       description={props.purpose}
-      class="gap-4 px-3 py-3"
+      class="flex-wrap px-3 py-3"
     >
       <Select
-        class="w-64 shrink-0"
+        class="w-64 max-w-full shrink-0"
         aria-label={props.label}
         options={options()}
         value={props.value}

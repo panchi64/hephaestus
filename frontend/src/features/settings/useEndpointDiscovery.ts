@@ -32,10 +32,10 @@ export function useEndpointDiscovery(): (
       // `supported` distinguishes a working-but-empty models API from one that
       // couldn't be reached, so the operator knows where to look.
       const reason = d.supported
-        ? "the provider listed no models"
+        ? "the endpoint listed none"
         : "its models API was unavailable";
       toast.error(
-        `No models for "${d.endpointName}" — ${reason}. Set a default model or check the provider.`,
+        `No models for "${d.endpointName}": ${reason}. Set a default model or check the endpoint.`,
       );
     }
   });

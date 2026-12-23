@@ -1,8 +1,7 @@
 import { query, revalidate } from "@solidjs/router";
 import { createMemo, type Accessor } from "solid-js";
 import { api } from "~/lib/api";
-import { createSettled, type Settled } from "~/lib/settled";
-import type { DuplicateGroup, Memory, RecallHit } from "./model";
+import type { DuplicateCheck, Memory, RecallHit } from "./model";
 
 /* ── Backend DTOs → seam types ────────────────────────────────────────────── */
 
@@ -53,11 +52,6 @@ export function useMemories(): Accessor<Memory[]> {
   return createMemo(() => getMemories());
 }
 
-/** The list for derivations feeding controls already on screen (filters, audits); never waits. */
-export function useMemoriesSettled(): Settled<Memory[]> {
-  return createSettled(useMemories());
-}
-
 /** Invalidate the list after a mutation. */
 export function refreshMemories(): void {
   revalidate(getMemories.key);
@@ -102,16 +96,20 @@ export async function recall(query: string, limit = 5): Promise<RecallHit[]> {
   }));
 }
 
-/** Run the dedup audit and resolve each group's member ids to full memories. */
-export async function auditDuplicates(
-  memories: Memory[],
-): Promise<DuplicateGroup[]> {
+/** Run the duplicate check and resolve each group's member ids to full memories. Rejects
+ *  when either read fails, so a failure never looks like a clean result. */
+export async function auditDuplicates(): Promise<DuplicateCheck> {
   const groups = await api.post<DuplicateGroupOut[]>("/memory/audit");
+  // Read after the audit, which syncs memory files into the store first.
+  const memories = await fetchMemories();
   const byId = new Map(memories.map((m) => [m.id, m]));
-  return groups.map((g) => ({
-    similarity: g.similarity,
-    memories: g.memory_ids
-      .map((id) => byId.get(id))
-      .filter((m): m is Memory => m !== undefined),
-  }));
+  return {
+    groups: groups.map((g) => ({
+      similarity: g.similarity,
+      memories: g.memory_ids
+        .map((id) => byId.get(id))
+        .filter((m): m is Memory => m !== undefined),
+    })),
+    unchecked: memories.filter((m) => !m.hasEmbedding).length,
+  };
 }

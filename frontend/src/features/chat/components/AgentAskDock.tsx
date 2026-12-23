@@ -1,26 +1,33 @@
-import { createMemo, Show } from "solid-js";
+import { createMemo, Match, Show, Switch } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   ActionButtons,
   ActionFrame,
   LoadingText,
   Text,
-  toast,
   type ActionButtonSpec,
 } from "~/ui";
+import { roomThread, threadToast } from "../whileShown";
 import { createAskPicker } from "../askPicker";
+import { couldnt } from "../couldnt";
 import {
   refreshSessions,
   stopSubagent,
   subagentName,
+  subagentShortName,
   type Subagent,
 } from "../data";
+import type { AssistantBlock, HostCommandBlock } from "../model";
 import { agentState } from "../subagentRoster";
 import {
   useSubagentTranscript,
   type SubagentTranscript,
 } from "../subagentTranscript";
+import { HostCommandCard } from "./HostCommandCard";
 import { ParkDock } from "./ParkDock";
+
+const isPendingCommand = (block: AssistantBlock): block is HostCommandBlock =>
+  block.kind === "host_command" && block.command.phase === "pending";
 
 /**
  * What the thread's sub-agents need from the operator, over the composer: nobody is in
@@ -98,14 +105,38 @@ export function AgentAsk(props: {
 }): JSX.Element {
   const stream = () => props.transcript.stream;
   const stop = async (): Promise<void> => {
-    if (!(await stopSubagent(props.agent.conversationId)))
-      toast.error("That agent could not be stopped.");
+    const say = threadToast(roomThread());
+    try {
+      await stopSubagent(props.agent.conversationId);
+    } catch (err) {
+      say.error(couldnt(`stop ${subagentShortName(props.agent)}`, err));
+    }
     settled();
   };
+  /** Commands waiting for a yes, which the stream keeps as terminals and not as a park. */
+  const waitingCommands = createMemo(() => {
+    const asking = stream().messages.findLast((m) =>
+      m.blocks?.some(isPendingCommand),
+    );
+    if (!asking) return undefined;
+    return {
+      messageId: asking.id,
+      commands: (asking.blocks ?? []).flatMap((b) =>
+        isPendingCommand(b) ? [b.command] : [],
+      ),
+    };
+  });
   const settle = async (
     ...answer: Parameters<SubagentTranscript["stream"]["resolvePark"]>
+  ): Promise<boolean> => {
+    const accepted = await stream().resolvePark(...answer);
+    settled();
+    return accepted;
+  };
+  const settleCommands = async (
+    ...answer: Parameters<SubagentTranscript["stream"]["resolveHostCommands"]>
   ): Promise<void> => {
-    await stream().resolvePark(...answer);
+    await stream().resolveHostCommands(...answer);
     settled();
   };
   const settled = (): void => {
@@ -124,25 +155,37 @@ export function AgentAsk(props: {
           title={subagentName(props.agent)}
         >
           <div class="px-3 py-3">
-            <Show
-              when={props.transcript.failed()}
+            <Switch
               fallback={<LoadingText label="Reading what it is asking for" />}
             >
-              <Text variant="body" tone="alert">
-                What it is asking for could not be read.
-              </Text>
-            </Show>
+              <Match when={waitingCommands()}>
+                {(waiting) => (
+                  <HostCommandCard
+                    commands={waiting().commands}
+                    onSubmit={(decisions) =>
+                      settleCommands(waiting().messageId, decisions)
+                    }
+                  />
+                )}
+              </Match>
+              <Match when={props.transcript.failed()}>
+                <Text variant="body" tone="alert">
+                  Couldn't read what it is asking for.{" "}
+                  {props.transcript.failure()}
+                </Text>
+              </Match>
+            </Switch>
           </div>
           {/* Offered unread too, or one bad read would hold back every other ask. */}
           <div class="flex justify-end border-t border-line">
             <ActionButtons
               buttons={[
-                { label: "Stop agent", onClick: () => void stop() },
+                { label: "Stop sub-agent", onClick: () => void stop() },
                 ...(props.next ? [props.next] : []),
                 ...(props.transcript.failed()
                   ? [
                       {
-                        label: "Try again",
+                        label: "Retry",
                         primary: true,
                         onClick: () => props.transcript.retry(),
                       },

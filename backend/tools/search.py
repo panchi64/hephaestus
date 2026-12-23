@@ -34,6 +34,7 @@ from typing import Literal
 
 from pydantic_ai import FunctionToolset, RunContext
 
+from core.citations import STORED_RESULTS
 from core.exceptions import DegradedCapabilityError, SSRFError, WebFetchError
 from services.search import DedupeSets, SearchResults, SearchService
 from services.webfetch import BrowserFetcher, FetchedPage
@@ -42,6 +43,8 @@ from .code_mode_marks import script_call_of
 from .deps import RunDeps
 from .failures import failed, refused, unavailable
 from .provenance import require_seen
+
+STORED_RESULTS.declare({"web_search": (SearchResults,), "web_fetch": (FetchedPage,)})
 
 ALREADY_SEARCHED = (
     "Already searched that in this turn: its results are in your context, or went to the "

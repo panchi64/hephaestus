@@ -12,7 +12,7 @@ from datetime import datetime
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from core.exceptions import NotFoundError
+from core.exceptions import NotFoundError, gone
 from routes import deps
 from routes.deps import OPERATOR_ID
 from services.memory import DuplicateGroup, MemoryView, RecallHit
@@ -81,7 +81,7 @@ async def list_memories(request: Request) -> list[MemoryOut]:
 @router.post("", status_code=201, response_model=MemoryOut)
 async def create_memory(body: MemoryCreate, request: Request) -> MemoryOut:
     if not body.content.strip():
-        raise HTTPException(status_code=422, detail="content must not be empty")
+        raise HTTPException(status_code=422, detail="Write something for the memory first.")
     view = await deps.memory(request).remember(
         OPERATOR_ID, body.content, description=body.description, pinned=body.pinned
     )
@@ -112,7 +112,7 @@ async def get_memory(memory_id: str, request: Request) -> MemoryOut:
     try:
         view = await deps.memory(request).get(OPERATOR_ID, memory_id)
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="memory not found") from None
+        raise gone("memory") from None
     return _out(view)
 
 
@@ -127,7 +127,7 @@ async def update_memory(memory_id: str, body: MemoryUpdate, request: Request) ->
             pinned=body.pinned,
         )
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="memory not found") from None
+        raise gone("memory") from None
     return _out(view)
 
 
@@ -136,4 +136,4 @@ async def delete_memory(memory_id: str, request: Request) -> None:
     try:
         await deps.memory(request).delete(OPERATOR_ID, memory_id)
     except NotFoundError:
-        raise HTTPException(status_code=404, detail="memory not found") from None
+        raise gone("memory") from None

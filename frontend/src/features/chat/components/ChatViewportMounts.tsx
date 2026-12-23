@@ -38,19 +38,18 @@ export function ChatViewportMounts(props: {
 
       {/* The presentation is on a wrapper because the reveal's own is `relative`, and `cx`
           joins classes without resolving a conflict. The wrapper also makes the sheet
-          opaque: the frame's glass has a padding ring the transcript would show through. */}
-      <div class={cx(sheet() ? "fixed inset-0 z-50 bg-bg" : "contents")}>
+          opaque: the frame's glass has a padding ring the transcript would show through.
+          Over the plugin windows, and under the rail that opens over a narrow page. */}
+      <div class={cx(sheet() ? "fixed inset-0 z-[46] bg-bg" : "contents")}>
         <ConstructionReveal
           when={props.viewport.shown()}
           class="h-full shrink-0"
           contentClass="h-full"
         >
-          {/* `data-view-sheet` tells the room's Esc binding this dialog is its own. */}
           <div
             role={sheet() ? "dialog" : undefined}
             aria-modal={sheet() ? "true" : undefined}
             aria-labelledby={sheet() ? "view-sheet-title" : undefined}
-            data-view-sheet={sheet() ? "" : undefined}
             style={
               sheet() ? undefined : { width: `${props.viewport.liveWidth()}px` }
             }
@@ -67,7 +66,7 @@ export function ChatViewportMounts(props: {
                   leading="chevron-left"
                   onClick={props.viewport.closeSheet}
                 >
-                  Back to chat
+                  Back to the thread
                 </Button>
                 <span id="view-sheet-title" class="sr-only">
                   {sheetTitle()}

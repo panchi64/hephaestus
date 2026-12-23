@@ -11,6 +11,7 @@ import {
   Stack,
   Toggle,
 } from "~/ui";
+import { isBlankOrWhole } from "../model";
 
 /** The endpoint form's field state. Held by the parent so this stays a pure
  *  presentation control: it renders fields and relays changes, it owns no state
@@ -44,6 +45,8 @@ export interface EndpointFormProps {
   providerOptions?: SelectOption[];
   /** The chosen provider's key hint (e.g. "sk-ant-…"), shown on the key field. */
   keyHint?: string;
+  /** The chosen provider can't be reached without a key. */
+  requiresKey?: boolean;
   /** The chosen provider reads an effort level, so the form offers one in place of
    *  the Thinking toggle. */
   usesEffort?: boolean;
@@ -93,14 +96,18 @@ export function EndpointForm(props: EndpointFormProps): JSX.Element {
       value={v().model}
       onInput={(e) => props.onChange("model", e.currentTarget.value)}
       placeholder="qwen2.5-coder:32b"
-      hint="Models are discovered from the provider and picked in the composer. Set a default only as a fallback for providers without a models API."
+      hint="Models are discovered from the endpoint and picked in the composer. Set a default only as a fallback for endpoints without a models API."
     />
   );
 
   const apiKey = () => (
     <Input
       label={
-        props.editing ? "API KEY (blank = unchanged)" : "API KEY (optional)"
+        props.editing
+          ? "API key (blank keeps the stored one)"
+          : props.requiresKey
+            ? "API key"
+            : "API key (optional)"
       }
       type="password"
       value={v().apiKey}
@@ -116,6 +123,13 @@ export function EndpointForm(props: EndpointFormProps): JSX.Element {
         value={v().contextWindow}
         onInput={(e) => props.onChange("contextWindow", e.currentTarget.value)}
         placeholder="32768"
+        inputmode="numeric"
+        invalid={!isBlankOrWhole(v().contextWindow)}
+        hint={
+          isBlankOrWhole(v().contextWindow)
+            ? undefined
+            : "Enter a whole number of tokens, like 32768."
+        }
       />
       <Input
         label="Concurrent runs"
@@ -125,11 +139,17 @@ export function EndpointForm(props: EndpointFormProps): JSX.Element {
         }
         placeholder="auto"
         inputmode="numeric"
-        hint="How many runs may use this endpoint at once; others wait in line. Empty uses the server's slot count when it reports one, otherwise no limit."
+        invalid={!isBlankOrWhole(v().maxConcurrentRuns)}
+        hint={
+          isBlankOrWhole(v().maxConcurrentRuns)
+            ? "How many runs may use this endpoint at once; others wait in line. Empty uses the server's slot count when it reports one, otherwise no limit."
+            : "Enter a whole number (1 or more), or leave it empty."
+        }
       />
       <Row gap={4} align="center" justify="between">
         <Field label="Native tools" orientation="row" value="" />
         <Toggle
+          aria-label="Native tools"
           checked={v().nativeTools}
           onChange={(c) => props.onChange("nativeTools", c)}
         />
@@ -137,6 +157,7 @@ export function EndpointForm(props: EndpointFormProps): JSX.Element {
       <Row gap={4} align="center" justify="between">
         <Field label="Vision" orientation="row" value="" />
         <Toggle
+          aria-label="Vision"
           checked={v().vision}
           onChange={(c) => props.onChange("vision", c)}
         />
@@ -147,6 +168,7 @@ export function EndpointForm(props: EndpointFormProps): JSX.Element {
           <Row gap={4} align="center" justify="between">
             <Field label="Thinking" orientation="row" value="" />
             <Toggle
+              aria-label="Thinking"
               checked={v().thinking}
               onChange={(c) => props.onChange("thinking", c)}
             />
@@ -158,7 +180,7 @@ export function EndpointForm(props: EndpointFormProps): JSX.Element {
           value={v().effort}
           options={effortOptions(DEFAULT_EFFORT)}
           onChange={(level) => props.onChange("effort", level)}
-          hint="How hard the model thinks on chat turns; a thread can pick its own in the composer. Background work always runs at medium."
+          hint="How hard the model thinks in threads; a thread can pick its own in the composer. Background work always runs at medium."
         />
       </Show>
     </>

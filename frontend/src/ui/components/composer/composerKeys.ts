@@ -1,11 +1,7 @@
 import type { Accessor } from "solid-js";
+import { composing } from "../../composing";
 import type { ComposerMenuController } from "./composerMenuController";
 import type { ComposerProps } from "./types";
-
-/** An IME is mid-composition: its Enter commits a candidate, and acting on it would
- *  send (or pick) half a word. `keyCode` 229 is the only signal some engines give. */
-const composing = (e: KeyboardEvent): boolean =>
-  e.isComposing || e.keyCode === 229;
 
 /**
  * The field's keyboard rules, in the order they are taken: the `/` `@` menu, then the

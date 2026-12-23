@@ -21,6 +21,7 @@ export interface ErrorStateProps {
 export function ErrorState(props: ErrorStateProps): JSX.Element {
   return (
     <div
+      data-read="error"
       class={cx(
         "flex flex-col items-center justify-center gap-2 px-4 py-8 text-center",
         props.class,

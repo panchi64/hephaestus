@@ -7,9 +7,10 @@ the operator's decision, and a token holder is not the operator.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
+from core.exceptions import gone
 from routes import deps
 from routes.deps import OPERATOR_ID
 from services.workspace import scratch_key
@@ -36,7 +37,7 @@ async def allow_domain(conversation_id: str, body: AllowDomain, request: Request
     scratch it shares with the thread that launched it, which is where its commands run."""
     store = deps.store(request)
     if not await store.exists(conversation_id, OPERATOR_ID):
-        raise HTTPException(status_code=404, detail="conversation not found")
+        raise gone("thread")
     binding = await store.binding(conversation_id)
     key = scratch_key(binding.workspace_key or conversation_id)
     allowed = await deps.egress(request).allow(key, [body.domain])

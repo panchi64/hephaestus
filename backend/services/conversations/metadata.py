@@ -11,10 +11,11 @@ from typing import override
 from sqlmodel import Session, col, select
 
 from core.db import in_session
-from core.exceptions import NotFoundError
+from core.exceptions import NotFoundError, gone
 from models.conversation import Conversation
 from models.thread_worktree import ThreadWorktree
 from runs.overhead import TurnOverhead
+from services.delegation_tree import ThreadTree
 from services.permissions import PermissionLevel, permission_level
 from services.reasoning import parse_effort
 from services.sealing import open_sealed
@@ -67,6 +68,7 @@ class MetadataMixin(StoreCore):
                 conversation.updated_at = datetime.now(UTC)
 
         await in_session(self._engine, work)
+        self._listed(conversation_id)
 
     async def set_title_if_absent(self, conversation_id: str, title: str) -> bool:
         """Set the title only when the conversation has none yet; return whether it
@@ -88,7 +90,10 @@ class MetadataMixin(StoreCore):
             conversation.updated_at = datetime.now(UTC)
             return True
 
-        return await in_session(self._engine, work)
+        applied = await in_session(self._engine, work)
+        if applied:
+            self._listed(conversation_id)
+        return applied
 
     @override
     def _open_work_summary(self, conversation: Conversation) -> str | None:
@@ -123,6 +128,7 @@ class MetadataMixin(StoreCore):
                 conversation.work_summary_at = generated_at
 
         await in_session(self._engine, work)
+        self._listed(conversation_id)
 
     @override
     async def binding(self, conversation_id: str) -> ConversationBinding:
@@ -250,14 +256,13 @@ class MetadataMixin(StoreCore):
                 conversation.permission_level = resolved
 
         await in_session(self._engine, work)
-        for listener in self._level_listeners:
-            listener(conversation_id, resolved)
+        self._level_listeners.fire(conversation_id, resolved)
         return resolved
 
     def on_level_change(self, listener: Callable[[str, str], None]) -> None:
         """Call ``listener`` with a thread and its new level each time the level is set,
         for what was granted at the old level and is still running (the egress gate)."""
-        self._level_listeners.append(listener)
+        self._level_listeners.add(listener)
 
     async def set_effort(self, conversation_id: str, effort: str | None) -> None:
         """Run this thread's chat turns at ``effort`` from its next turn; None falls back to
@@ -280,23 +285,28 @@ class MetadataMixin(StoreCore):
                 conversation.agent_name = agent_name
 
         await in_session(self._engine, work)
+        self._listed(conversation_id)
 
     async def is_private(self, conversation_id: str) -> bool:
-        """Whether the thread is filed in the Private area; False for one that doesn't exist."""
+        """Whether the thread is filed in the Private area, or was when this process deleted
+        it. False for any other that doesn't exist."""
 
         def work(session: Session) -> bool:
             conversation = session.get(Conversation, conversation_id)
-            return conversation is not None and conversation.private
+            if conversation is None:
+                return conversation_id in self._deleted_private
+            return conversation.private
 
         return await in_session(self._engine, work)
 
     async def private_among(self, conversation_ids: list[str]) -> frozenset[str]:
-        """Which of these threads are filed in the Private area."""
+        """Which of these threads :meth:`is_private` holds for."""
         if not conversation_ids:
             return frozenset()
 
         def work(session: Session) -> frozenset[str]:
-            return frozenset(
+            deleted = self._deleted_private.keys() & set(conversation_ids)
+            return self._still_deleted(session, deleted) | frozenset(
                 session.exec(
                     select(Conversation.id).where(
                         col(Conversation.id).in_(conversation_ids),
@@ -322,14 +332,15 @@ class MetadataMixin(StoreCore):
             return {member.id for member in family}
 
         moved = await in_session(self._engine, work)
-        self._privacy_changed(moved, private)
+        self._moved(moved, private)
         return moved
 
     async def private_ids(self, owner_id: str) -> frozenset[str]:
-        """Every thread of ``owner_id``'s filed in the Private area."""
+        """Every thread of ``owner_id``'s that :meth:`is_private` holds for."""
 
         def work(session: Session) -> frozenset[str]:
-            return frozenset(
+            deleted = {cid for cid, owner in self._deleted_private.items() if owner == owner_id}
+            return self._still_deleted(session, deleted) | frozenset(
                 session.exec(
                     select(Conversation.id).where(
                         Conversation.owner_id == owner_id, col(Conversation.private).is_(True)
@@ -338,6 +349,16 @@ class MetadataMixin(StoreCore):
             )
 
         return await in_session(self._engine, work)
+
+    @staticmethod
+    def _still_deleted(session: Session, conversation_ids: set[str]) -> frozenset[str]:
+        """The ones with no row. A restored backup can bring a deleted thread back."""
+        if not conversation_ids:
+            return frozenset()
+        back = session.exec(
+            select(Conversation.id).where(col(Conversation.id).in_(conversation_ids))
+        ).all()
+        return frozenset(conversation_ids.difference(back))
 
     async def family_ids(self, conversation_id: str) -> set[str]:
         """The thread's whole spawn family, from its root down; empty if it doesn't exist."""
@@ -353,13 +374,15 @@ class MetadataMixin(StoreCore):
         def work(session: Session) -> str:
             conversation = session.get(Conversation, conversation_id)
             if conversation is None or conversation.owner_id != owner_id:
-                raise NotFoundError("conversation not found")
+                raise gone("thread")
             if conversation.parent_id is None:
-                raise NotFoundError("not a spawned agent's thread")
+                raise NotFoundError("This isn't a sub-agent's thread.")
             conversation.ephemeral = False
             return conversation.parent_id
 
-        return await in_session(self._engine, work)
+        parent_id = await in_session(self._engine, work)
+        self._listed(conversation_id)
+        return parent_id
 
     async def get_compaction_override(self, conversation_id: str) -> bool | None:
         """This conversation's auto-compaction override — ``None`` inherits the operator
@@ -418,25 +441,12 @@ class MetadataMixin(StoreCore):
 
 
 def _family(session: Session, conversation_id: str) -> list[Conversation]:
-    """The thread's spawn family: walk up to its root, then down every child."""
-    root = session.get(Conversation, conversation_id)
-    seen: set[str] = set()
-    while root is not None and root.parent_id is not None and root.id not in seen:
-        seen.add(root.id)
-        root = session.get(Conversation, root.parent_id)
-    if root is None:
+    """The thread's spawn family: its root and everything below it. A thread whose parent is
+    gone heads its own family, so it can still be filed. Empty when the thread is gone."""
+    links = dict(session.exec(select(Conversation.id, Conversation.parent_id)).all())
+    tree = ThreadTree.from_links(links)
+    root = tree.root_of(conversation_id)
+    if root not in links:
         return []
-    family = [root]
-    seen = {root.id}
-    frontier: list[str] = [root.id]
-    while frontier:
-        children = session.exec(
-            select(Conversation).where(col(Conversation.parent_id).in_(frontier))
-        ).all()
-        frontier = []
-        for child in children:
-            if child.id not in seen:
-                seen.add(child.id)
-                family.append(child)
-                frontier.append(child.id)
-    return family
+    family = [thread for thread in links if thread == root or tree.is_above(root, thread)]
+    return list(session.exec(select(Conversation).where(col(Conversation.id).in_(family))).all())

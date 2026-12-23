@@ -11,7 +11,7 @@ import asyncio
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from core.exceptions import DegradedCapabilityError, NotFoundError
+from core.exceptions import DegradedCapabilityError, NotFoundError, gone
 from routes import deps
 from routes.deps import OPERATOR_ID
 from services.agent_models import ChoosableModel
@@ -75,7 +75,7 @@ async def set_choosable(body: ChoosableList, request: Request) -> list[Choosable
                 override_model=entry.model,
             )
         except NotFoundError:
-            raise HTTPException(status_code=404, detail="endpoint not found") from None
+            raise gone("endpoint") from None
         except DegradedCapabilityError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     await settings.set_choosable(OPERATOR_ID, body.models)

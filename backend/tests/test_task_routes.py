@@ -397,6 +397,21 @@ async def test_agent_task_with_chat_output_does_not_fire_task_outcome(
         assert [n for n in items if n.kind == "task_outcome"] == []
 
 
+async def test_a_fire_that_reaches_its_run_after_shutdown_began_ends_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    patch_model_resolution(monkeypatch)
+    async with client_app() as (client, app):
+        created = await create_task(client)
+        await app_state(app).runs.shutdown()
+        run_now = await client.post(f"/tasks/{created['id']}/run_now")
+        row = await await_task_run_finalized(
+            client, s(created["id"]), s(json_body(run_now)["taskRunId"])
+        )
+        assert row["outcome"] == "error"
+        assert "shutting down" in s(row["summary"])
+
+
 async def test_delete_task_cascades_its_runs():
     async with client_app() as (client, app):
         created = await create_task(client)

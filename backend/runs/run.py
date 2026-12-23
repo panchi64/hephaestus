@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 
+from core.tasks import TaskSet
+
 from .endpoint_gate import Endpoint
 from .events import (
     DEFAULT_CONTEXT_THRESHOLDS,
@@ -97,9 +99,8 @@ class Run:
     # registry; ``keepalive`` reads it so the heartbeat can't drift slower than the bound.
     inactivity_timeout_s: float | None = None
     task: asyncio.Task[None] | None = None
-    # Work that may finish after the run ends (an auto-title). Held so the loop's weak
-    # reference is not the only one, and so the registry can wait on or stop it.
-    afterwork: set[asyncio.Task[None]] = field(default_factory=set)
+    # Work that may finish after the run ends (an auto-title); the registry waits on or stops it.
+    afterwork: TaskSet = field(default_factory=lambda: TaskSet("run afterwork"))
     cancel_requested: bool = False
     # False for a sub-agent's report-only turn: what arrives meanwhile waits for a turn
     # that can act on it.
@@ -158,6 +159,13 @@ class Run:
     # Told the stream's new last seq whenever an event is emitted into the run while it is
     # parked, so the stored row never trails what a client may already have seen.
     on_parked_emit: Callable[[int], None] | None = None
+    # Told of each move to another status, once the run reads as being in it.
+    on_status: Callable[[Run], None] | None = None
+
+    def move_to(self, status: RunStatus) -> None:
+        self.status = status
+        if self.on_status is not None:
+            self.on_status(self)
 
     def touch(self) -> None:
         """Mark activity now — feeds the inactivity watchdog."""
@@ -199,8 +207,8 @@ class Run:
 
     def block(self, detail: str | None = None) -> None:
         """Orchestrator declares it cannot proceed."""
-        self.status = RunStatus.blocked
         self.detail = detail
+        self.move_to(RunStatus.blocked)
 
     def park(self, payload: object | None = None) -> None:
         """Park awaiting operator input (approval); not a terminal state.
@@ -208,8 +216,8 @@ class Run:
         The orchestrator returns after parking; the registry leaves the stream
         open and the slot free until the run is resumed or cancelled.
         """
-        self.status = RunStatus.awaiting_input
         self.parked_payload = payload
+        self.move_to(RunStatus.awaiting_input)
 
     @property
     def messages(self) -> ConversationInbox:
@@ -257,13 +265,11 @@ class Run:
 
     def outlive(self, task: asyncio.Task[None]) -> None:
         """Let ``task`` run on past this run's end (see ``afterwork``)."""
-        self.afterwork.add(task)
-        task.add_done_callback(self.afterwork.discard)
+        self.afterwork.adopt(task)
 
     async def settle_afterwork(self, timeout_s: float | None = None) -> None:
         """Wait, at most ``timeout_s``, for the work this run left running."""
-        if self.afterwork:
-            _ = await asyncio.wait(list(self.afterwork), timeout=timeout_s)
+        _ = await self.afterwork.wait(timeout_s)
 
 
 # An orchestrator drives one Run: it emits events and may call ``run.block()``

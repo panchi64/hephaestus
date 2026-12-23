@@ -81,6 +81,23 @@ async def test_a_thread_with_a_queued_write_is_never_evicted_under_it(tmp_path: 
     assert store.pending_writes(pinned) == 1
 
 
+async def test_a_thread_recorded_into_while_every_other_one_is_held_is_kept(tmp_path: Path):
+    store = await _store(tmp_path, max_cached_conversations=1)
+    cold, held = await store.create_conversation(OWNER), await store.create_conversation(OWNER)
+    _ = store.record(held, _turn("q", "a"))
+    assert cold not in store.cached_ids
+
+    for prompt in ("first", "second"):
+        _ = store.record(cold, _turn(prompt, "a"))
+    await store.start()
+    try:
+        await store.flush()
+        store.evict_cache()
+        assert [m.content for m in await store.messages_view(cold)] == ["first", "a", "second", "a"]
+    finally:
+        await store.stop()
+
+
 async def test_the_owner_memo_is_bounded_too(tmp_path: Path):
     # The memo sits on the write-behind path, which touches every conversation the
     # process persists a turn for — it has to have a ceiling of its own, since it long

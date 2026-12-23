@@ -7,9 +7,9 @@ import {
   Divider,
   Panel,
   Row,
+  Segmented,
   Stack,
   Text,
-  ThemeToggle,
   accentOverrides,
   accentValue,
   hasAccentOverrides,
@@ -20,31 +20,44 @@ import {
   setAccent,
   toast,
   useTheme,
+  type AccentOverrides,
+  type AccentToken,
+  type SegmentedOption,
+  type ThemeMode,
+  type ThemePreference,
 } from "~/ui";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
 import { SettingRow } from "./SettingRow";
 
-/** Which palette the accent editor is writing. Named in the machine's voice
- *  because it is the *resolved* mode — a fact about the current state, not the
- *  operator's three-way preference. */
-const MODE_LABEL: Record<string, string> = {
+const THEMES: SegmentedOption<ThemePreference>[] = [
+  { value: "phosphor", label: "Phosphor" },
+  { value: "paper", label: "Paper" },
+  { value: "system", label: "System" },
+];
+
+const MODE_LABEL: Record<ThemeMode, string> = {
   phosphor: "Phosphor",
   paper: "Paper",
 };
 
 export function AppearanceSection(): JSX.Element {
   const theme = useTheme();
-  // The accents are per mode, and only the visible one is editable — choosing a
-  // colour you cannot see it applied to is guesswork. Switching the theme above
-  // switches which palette these five fields address, which is also the fastest
-  // way to reach the other one.
+  // Accents are per mode, and only the one on screen is editable.
   const mode = () => theme.resolved;
 
-  const resetAll = () => {
-    const previous = resetAllAccents();
-    toast.success("Accent colors reset", {
-      action: { label: "Undo", onClick: () => restoreAccents(previous) },
+  const offerUndo = (done: string, cleared: AccentOverrides) =>
+    toast.success(done, {
+      action: {
+        label: "Undo",
+        onClick: () => restoreAccents(cleared),
+        outlivesLock: true,
+      },
     });
+  const resetAll = () => offerUndo("Accent colors reset", resetAllAccents());
+  const resetOne = (token: AccentToken, label: string) => {
+    const cleared = { [mode()]: { [token]: accentValue(mode(), token) } };
+    resetAccent(mode(), token);
+    offerUndo(`${label} color reset`, cleared);
   };
 
   return (
@@ -53,26 +66,38 @@ export function AppearanceSection(): JSX.Element {
       <Panel>
         <SettingRow
           label="Theme"
-          description="Phosphor (dark), Paper (light), or follow system. Stored locally on this device."
+          description="Phosphor is dark, Paper is light. Stored locally on this device."
+          class="flex-wrap"
         >
-          <ThemeToggle />
+          <Segmented
+            aria-label="Theme"
+            fill={false}
+            options={THEMES}
+            value={theme.preference}
+            onChange={theme.set}
+          />
         </SettingRow>
       </Panel>
 
       <Panel label="Accent colors">
         <Stack gap={3}>
-          <Row align="center" justify="between">
-            <Stack gap={1}>
+          <Row gap={4} align="center" justify="between">
+            <Stack gap={1} class="min-w-0">
               <Text variant="caption" tone="dim">
-                Editing the {MODE_LABEL[mode()] ?? mode()} palette. Each mode
-                keeps its own colors — switch the theme above to edit the other.
-                Stored locally on this device.
+                Editing the {MODE_LABEL[mode()]} palette. Each mode keeps its
+                own colors; switch the theme above to edit the other. Stored
+                locally on this device.
               </Text>
             </Stack>
-            {/* Reads `accentOverrides()` so the control appears and disappears
-                with the state it acts on. */}
+            {/* `accentOverrides()` is the reactive read; `hasAccentOverrides` alone
+                wouldn't re-run. */}
             <Show when={accentOverrides() && hasAccentOverrides()}>
-              <Button variant="ghost" size="sm" onClick={resetAll}>
+              <Button
+                variant="ghost"
+                size="sm"
+                class="shrink-0"
+                onClick={resetAll}
+              >
                 Reset all
               </Button>
             </Show>
@@ -96,7 +121,7 @@ export function AppearanceSection(): JSX.Element {
                   onChange={(hex) => setAccent(mode(), spec.token, hex)}
                   onReset={
                     isAccentOverridden(mode(), spec.token)
-                      ? () => resetAccent(mode(), spec.token)
+                      ? () => resetOne(spec.token, spec.label)
                       : undefined
                   }
                 />

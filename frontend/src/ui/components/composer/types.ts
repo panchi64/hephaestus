@@ -22,6 +22,8 @@ export interface ComposerAttachmentsApi {
   snapshot: () => ComposerAttachment[];
   /** Put a snapshot back, resuming progress tracking for anything still in flight. */
   restore: (items: ComposerAttachment[]) => void;
+  /** Put a snapshot's chips after the ones already here. */
+  add: (items: ComposerAttachment[]) => void;
   /** Re-run a failed chip's upload or extraction. */
   retry: (id: string) => void;
 }
@@ -117,11 +119,11 @@ export interface ComposerProps {
    * stop and correction are one act (two controls leave a gap where the correction is
    * retyped or lost).
    *
-   * The composer only hands over the text and clears the field; whether it becomes the
-   * next turn is the caller's rule. `undefined` when the field was empty: a plain
-   * interrupt, and the field takes focus.
+   * The composer only hands over the text and its files and clears both; whether they become
+   * the next turn is the caller's rule. `undefined` for a plain interrupt: the field was
+   * empty, or holds a file that isn't ready, and keeps what it has.
    */
-  onStop?: (correction?: string) => void;
+  onStop?: (correction?: string, attachmentIds?: string[]) => void;
   /** What SEND is called. Defaults to "Send". For the approval dock, which borrows the
    *  composer to collect a request for changes, where "Send" would misdescribe the act. */
   sendLabel?: string;
@@ -133,7 +135,7 @@ export interface ComposerProps {
   placeholder?: string;
   /** `md` = docked input bar (default); `lg` = centered hero field. */
   size?: "md" | "lg";
-  /** The plate's left label when `headerStart` gives none, e.g. the hero's "New thread · ready". */
+  /** The plate's left label when `headerStart` gives none, e.g. the hero's "Talos · ready". */
   title?: string;
   /** The left of the plate: what the thread is doing (its name and `ready` at rest, the
    *  live run's activity while streaming). The caller's, since the design system can't
@@ -148,8 +150,8 @@ export interface ComposerProps {
    *  `Draft saved` there while the field holds a persisted draft. */
   headerEnd?: JSX.Element;
   /** Something the thread is waiting on the operator for: the plate is replaced by the
-   *  action tier's amber strip (`label`, e.g. "1 approval waiting") and `Jump ↑` takes
-   *  them to the ask. Null when nothing is. */
+   *  action tier's strip in the ask's tone, whose `Jump ↑` takes them to it. Null when
+   *  nothing is. */
   waiting?: { tone: ActionTone; onJump?: () => void } | null;
   autofocus?: boolean;
   /** Persists the unsent draft to localStorage under this key, reactively; switching
