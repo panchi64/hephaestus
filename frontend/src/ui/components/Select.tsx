@@ -47,31 +47,25 @@ export interface SelectProps {
   /** `sm` is the inline-strip trigger — 24px and label-sized, for a row of settings
    *  under something that matters more (the composer's controls). Default `md`. */
   size?: "sm" | "md";
-  /** Render the trigger as a `StatusBar` cell — no fill, no radius, the bar's mono
-   *  lowercase at the cell's height — so a picker in the composer's status bar is one
-   *  more cell of it rather than a control parked in the middle of one. Overrides
-   *  `size`; the menu is unchanged. */
+  /** Render the trigger as a `StatusBar` cell, for a picker inside a status bar.
+   *  Overrides `size`, and the menu becomes the ruled, numbered one. */
   cell?: boolean;
   /** Layout glue (width/height/margins) merged onto the field wrapper. */
   class?: string;
   "aria-label"?: string;
 }
 
-/** Dropdown select whose option list is rendered by the frontend (the shared
- *  Popover shell + Combobox-style rows), so the menu matches the design system
- *  instead of the OS-native control. Same value/onChange contract as before. */
+/** Dropdown select with a frontend-rendered menu, so it matches the design system rather
+ *  than the OS control. */
 export function Select(props: SelectProps): JSX.Element {
   const selected = createMemo(() =>
     props.options.find((o) => o.value === props.value),
   );
   const selectedLabel = () => selected()?.label;
-  /** What the trigger reads — one expression for both of its variants. */
   const triggerLabel = () => selectedLabel() ?? props.placeholder ?? "Select…";
 
-  /* The keyboard cursor. Focus stays on the trigger the whole time — the panel is
-     portalled to the body, so nothing in it could receive a key — and the trigger
-     points at the active row through `aria-activedescendant`, the same arrangement
-     the composer's menu uses. */
+  // Focus stays on the trigger, since the panel is portalled to the body; the trigger names
+  // the active row through `aria-activedescendant`.
   const baseId = createUniqueId();
   const optionId = (i: number) => `${baseId}-opt-${i}`;
   const [active, setActive] = createSignal(-1);
@@ -142,10 +136,7 @@ export function Select(props: SelectProps): JSX.Element {
       </Show>
       <Popover
         block
-        // A described row is two to three lines tall, so the cap that fits ~8 plain
-        // rows would scroll a five-row described menu; `Popover` still clamps to the
-        // viewport when even this doesn't fit.
-        // Opened from a ruled strip, a cell's menu is square and ruled like it.
+        // Described rows run two to three lines, hence the taller cap.
         variant={props.cell ? "console" : "default"}
         panelClass={cx(
           "overflow-y-auto",
@@ -183,9 +174,7 @@ export function Select(props: SelectProps): JSX.Element {
                     "w-full text-left text-text outline-none",
                   )
                 : cx(
-                    // Matches Input/Combobox: a filled control, no bright edge on
-                    // focus or open. Only `invalid` draws a border, because that is
-                    // the one state that has to interrupt.
+                    // Like Input: filled, and only `invalid` draws a border.
                     "flex w-full items-center border bg-raised text-left outline-none transition-colors disabled:cursor-not-allowed disabled:opacity-40",
                     props.size === "sm" ? "h-6 gap-1.5 px-2" : "h-8 gap-2 px-3",
                     props.invalid ? "border-alert" : "border-transparent",
@@ -195,8 +184,7 @@ export function Select(props: SelectProps): JSX.Element {
             <Show when={selected()?.swatch}>
               {(swatch) => <Swatch class={swatch()} />}
             </Show>
-            {/* A cell carries the bar's own type, not a `Text` variant: the label is
-                one more value in a line of telemetry there, not a field's content. */}
+            {/* A cell takes the bar's own type, not a `Text` variant. */}
             <Show
               when={!props.cell}
               fallback={
@@ -295,8 +283,6 @@ export function Select(props: SelectProps): JSX.Element {
                       type="button"
                       id={optionId(i())}
                       role="option"
-                      // Not focusable: the trigger keeps focus and names this row
-                      // through `aria-activedescendant`.
                       tabindex={-1}
                       aria-selected={
                         opt.value === props.value ? "true" : "false"
@@ -324,12 +310,7 @@ export function Select(props: SelectProps): JSX.Element {
                         <Show when={opt.swatch}>
                           {(swatch) => <Swatch class={swatch()} />}
                         </Show>
-                        {/* The option sets its own width — no `truncate`. The panel is
-                          floored at the field's width and grows to its contents, so
-                          an option clipped here would be clipped by nothing: the room
-                          to render it in full is always there for the asking. The
-                          trigger above still truncates, because that one *is* bounded
-                          by the field. */}
+                        {/* No `truncate`: the panel grows to fit its longest label. */}
                         <Text
                           variant="label"
                           tone={
@@ -340,10 +321,7 @@ export function Select(props: SelectProps): JSX.Element {
                           {opt.label}
                         </Text>
                       </span>
-                      {/* The description wraps where the label doesn't: it is a
-                        sentence, and letting it set the panel's width would stretch
-                        every menu to its longest one. Indented to sit under the
-                        label — past the check, and the swatch when there is one. */}
+                      {/* Capped so a long description wraps instead of widening the panel. */}
                       <Show when={opt.description}>
                         <span
                           class={cx(

@@ -78,12 +78,10 @@ export interface DirectoryScreenProps<T> {
 }
 
 /**
- * The shared skeleton of a directory screen: header, a searchable and sortable list under its own Loading/Errored boundary, the two empty states (nothing
- * yet, nothing matches) and the delete confirmation. Differences between screens are
- * props and slots; a screen supplies its rows and its copy.
+ * The shared skeleton of a directory screen: header, searchable and sortable list, empty
+ * states and delete confirmation.
  *
- * `search`, `sorts`, `initialSort` and `initialDir` seed the list view when the
- * boundary resolves.
+ * `search`, `sorts`, `initialSort` and `initialDir` are read when the list first resolves.
  */
 export function DirectoryScreen<T>(
   props: DirectoryScreenProps<T>,

@@ -23,9 +23,8 @@ import { SkillDraftsSection } from "../components/SkillDraftsSection";
 import { SkillStateFlags } from "../components/SkillStateFlags";
 
 export function SkillsDirectoryScreen(props: {
-  /** Open a skill's read view. The directory lives inside the settings dialog,
-   *  which owns that second level, so where "open" goes is the caller's
-   *  business rather than a route this component hard-codes. */
+  /** Where "open" goes is the caller's: the settings dialog owns that second level,
+   *  so there is no route to hard-code. */
   onOpen: (id: string) => void;
   /** Open a skill straight into editing. */
   onEdit: (id: string) => void;

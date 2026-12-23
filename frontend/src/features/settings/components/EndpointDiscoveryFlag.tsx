@@ -2,9 +2,8 @@ import type { JSX } from "@solidjs/web";
 import { StatusFlag } from "~/ui";
 import type { EndpointDiscovery } from "~/lib/stores/models";
 
-/** How many models an endpoint actually contributes: a live list, only its
- *  configured default, or nothing usable. Sibling of `EndpointHealthFlag` — the
- *  probe says whether the endpoint answers, this says whether it's any use. */
+/** How many models an endpoint contributes. `EndpointHealthFlag` says whether it answers;
+ *  this says whether it's any use. */
 export function EndpointDiscoveryFlag(props: {
   discovery: EndpointDiscovery;
 }): JSX.Element {

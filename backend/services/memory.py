@@ -492,17 +492,12 @@ class MemoryStore:
         batch_size: int = 64,
         on_progress: ProgressReport | None = None,
     ) -> int:
-        """Re-embed memories whose vector is missing, or was produced by a model
-        other than ``current_model`` — the heal path after the operator changes the
-        embedding model. EMB-2 segregates vectors by model, so a stale vector silently
-        falls back to keyword recall until this re-embeds it into the current space.
-        Best-effort: a degraded embedder stops the run and leaves the rest for next
-        time. Returns how many memories were re-embedded."""
+        """Re-embed memories with no vector, or one from a model other than
+        ``current_model``: until then they are found by keyword only. Best-effort. Returns
+        how many were re-embedded."""
         await self.sync(owner_id)
 
         def pending(session: Session) -> list[tuple[str, str]]:
-            # Filter stale rows in SQL so only those that need re-embedding are
-            # loaded and decrypted (not the whole table).
             rows = session.exec(
                 select(Memory).where(
                     Memory.owner_id == owner_id, needs_embedding(Memory, current_model)

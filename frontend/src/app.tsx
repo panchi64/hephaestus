@@ -14,15 +14,8 @@ import { useSession } from "~/lib/stores/session";
 import { useToastLock } from "~/features/private";
 import "./app.css";
 
-/**
- * Root: theme bootstrap + per-route document title + Loading + the ambient field
- * behind the quiet screens (§11.1). Per-section chrome (app shell vs bare auth) is applied
- * by the route-group layout files in src/routes, not here.
- *
- * The root Loading's fallback holds the splash while the route's lazy chunk and any
- * read outside AppShell's inner boundary load. The rail's own lists never hold it:
- * they read settled copies and fill in once they land.
- */
+/** The root Loading holds the splash for the route chunk and reads outside AppShell's inner
+ *  boundary; the rail's lists never hold it, since they read settled copies. */
 export default function App() {
   return (
     <Router>

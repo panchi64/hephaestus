@@ -1,9 +1,5 @@
-/**
- * The one place a view's id becomes a component, and the figures its tab and its bar show.
- *
- * Every value is a thunk: Solid evaluates JSX eagerly, so a map of elements would build
- * every view, and every resource behind it, the moment this module is read.
- */
+/** Every view is a thunk: Solid evaluates JSX eagerly, so a map of elements would build each
+ *  view, and its resources, when the module is read. */
 
 import { createMemo, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";

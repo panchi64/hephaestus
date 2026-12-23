@@ -10,9 +10,8 @@ export interface ChipProps {
   /** When set, the chip is a button that fires this on click (example queries,
    *  suggestion pills, removable tags). Omit for a static token. */
   onClick?: () => void;
-  /** When set, the chip is a link that opens in a new tab, so it can be
-   *  modifier-clicked and shows its address on hover. Wins over `onClick`. Only
-   *  `http`, `https` and `mailto` addresses are linked. */
+  /** Makes the chip a link that opens in a new tab; wins over `onClick`. Only `http`,
+   *  `https` and `mailto` addresses are linked. */
   href?: string;
   /** Hover text; for a link, where it goes. */
   title?: string;
@@ -22,18 +21,13 @@ export interface ChipProps {
 
 const INTERACTIVE = "text-left transition-colors hover:text-bright";
 
-/** The micro-pill base — the single source of truth for the chip look. Shared
- *  so richer chip-shaped components (e.g. `AttachmentChip`) inherit a design
- *  system change here instead of copying the string.
- *
- *  Filled rather than bordered (§7): a page can carry a dozen chips, and a
- *  dozen hairline rectangles is exactly the clutter this system dropped. */
+/** The chip look, shared with richer chip-shaped components such as `AttachmentChip`.
+ *  Filled, not bordered (§7). */
 export const CHIP_BASE =
   "inline-flex items-center gap-1 bg-raised px-2 py-1 text-label font-mono text-dim";
 
-/** Compact bordered token for short labels / selectable suggestions. Static by
- *  default; pass `onClick` to make it an interactive button. Centralizes the
- *  hand-rolled "bordered micro pill" that otherwise gets re-inlined per screen. */
+/** Compact token for short labels and selectable suggestions; static unless given
+ *  `onClick` or `href`. */
 export function Chip(props: ChipProps): JSX.Element {
   const body = (
     <>

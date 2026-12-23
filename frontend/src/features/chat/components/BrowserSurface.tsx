@@ -1,16 +1,6 @@
 /**
- * The thread's browser, live.
- *
- * The agent's browser is headless and runs in the services VM, so this pane is the only
- * way to see it and the only way to take the wheel: it paints the frames the backend
- * streams and sends back what the operator does to them. Logging in, dismissing a
- * banner or landing on a page before handing the thread on all happen here.
- *
- * **The view owns the keyboard while it has focus.** Keys, Tab and the paste chord go to
- * the page, and the app's own shortcuts and context menu stay out of the way; Escape is
- * the one key that is not the page's, and it hands focus back. The listeners are native
- * and on the element itself, so they run before the app's document-level keymap sees the
- * event at all.
+ * The agent's browser is headless in the services VM; this pane is the only way to see or drive it.
+ * Its listeners are native and on the view, so they run before the app's document-level keymap.
  */
 
 import { createEffect, createSignal, onSettled, Show } from "solid-js";

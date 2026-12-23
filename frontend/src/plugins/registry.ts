@@ -1,9 +1,5 @@
-/** Every built-in plugin's UI, merged into the shell's tables.
- *
- *  A built-in plugin is compiled in, so its UI is listed here once; everything the
- *  shell draws from it (nav rows, transcript rows, envelope labels) is derived from
- *  this list. Whether a plugin is switched on is runtime state, read separately
- *  (`~/lib/stores/builtinPlugins`). */
+/** Everything the shell draws for built-in plugins derives from this list. Whether one is
+ *  switched on is runtime state, read from `~/lib/stores/builtinPlugins`. */
 
 import type { EnvelopeLabel } from "~/features/chat/envelopeLabels";
 import type { ToolEntry } from "~/features/chat/toolPresentation";

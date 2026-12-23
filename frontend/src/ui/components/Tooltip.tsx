@@ -25,10 +25,8 @@ export interface TooltipProps extends HoverTipProps {
 const tipChrome =
   "pointer-events-none max-w-64 bg-raised px-2 py-1 text-label font-sans whitespace-normal break-words text-bright shadow-1";
 
-/** The tip's box beside an element, for as long as it is mounted.
- *
- *  Portaled to `document.body` and positioned `fixed`, so no scrolling or
- *  `overflow-hidden` ancestor clips it, then flipped and clamped to the viewport. */
+/** The tip's box beside an element while mounted, portaled and `fixed` so no scrolling or
+ *  `overflow-hidden` ancestor clips it. */
 export function Tip(
   props: TipProps & { anchor: () => HTMLElement | null | undefined },
 ): JSX.Element {

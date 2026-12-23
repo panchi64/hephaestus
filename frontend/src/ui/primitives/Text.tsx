@@ -33,9 +33,8 @@ export type TextTone =
    *  band. Never on the page's own ground, where it is invisible. */
   | "inverse";
 
-/* The only place the type scale and its two voices (§2) are written. Mono is the console:
-   its controls, legends, states and values, which change in hard cuts. Sans is for reading:
-   sentences, and content a person or a model wrote. */
+// The two voices (§2): mono for controls, legends, states and values, which change in hard
+// cuts; sans for sentences and content a person or a model wrote.
 const variantClass: Record<TextVariant, string> = {
   title:
     "text-title font-mono font-bold uppercase tracking-label transition-none",
@@ -72,9 +71,8 @@ const toneClass: Record<TextTone, string> = {
   inverse: "text-bg",
 };
 
-/** Element attributes pass through to the rendered element — an `id`, a `ref`, a
- *  scroll handler, an inline `style` for a size the caller computes (a viewer's zoom
- *  step). Colour and type still come from `variant`/`tone`. */
+/** Element attributes pass through to the rendered element; colour and type still come
+ *  from `variant` and `tone`. */
 export interface TextProps extends Omit<
   JSX.HTMLAttributes<HTMLElement>,
   "children" | "class"
@@ -89,7 +87,7 @@ export interface TextProps extends Omit<
   children: JSX.Element;
 }
 
-/** Typographic primitive — the type-scale authority for the whole system. */
+/** Typographic primitive: the type scale's only home. */
 export function Text(props: TextProps): JSX.Element {
   const rest = omit(
     props,

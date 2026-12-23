@@ -1,10 +1,8 @@
 import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
-/** The rail's chrome: frosted column, the wordmark plate on top, a body that owns the
- *  scroll, and a footer ruled off below. The app sidebar and the onboarding checklist
- *  both stand in it, so the walkthrough reads as the same instrument before the shell
- *  exists. */
+/** The rail's chrome, shared by the app sidebar and the onboarding checklist so the
+ *  walkthrough reads as the same instrument. The body owns the scroll. */
 export function RailFrame(props: {
   /** Makes the wordmark a link; omitted where there is nowhere to go yet. */
   brandHref?: string;

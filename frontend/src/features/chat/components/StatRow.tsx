@@ -2,17 +2,7 @@ import { children, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Text } from "~/ui";
 
-/** One labelled figure in the conversation's stats panel: what it is, its value, and a
- *  line saying what the value means.
- *
- *  **The explanation is printed, not hovered.** These figures used to be a line of
- *  terse segments under the composer, each carrying its meaning in a tooltip —
- *  `TTFT avg 20.5s` is four words the operator has to already know. A tooltip was the
- *  right weight for a readout that had to stay one line; in a panel the operator opened
- *  on purpose, a sentence they must point at to read is a sentence withheld.
- *
- *  Shared by the panel's settings rows (grants, auto-compaction) so a setting and a
- *  figure read as one list, with `children` for the control a setting carries. */
+/** A figure or setting in the stats panel. The explanation is printed, not left to a hover. */
 export function StatRow(props: {
   label: string;
   /** Absent for a row whose body is its control (`children`) rather than a figure. */

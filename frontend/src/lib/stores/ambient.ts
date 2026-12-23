@@ -1,8 +1,5 @@
-/**
- * What the ambient field (§11.1) is showing: the platform's load, its live sub-agents
- * and the lightning still flashing. State only; `~/app/ambient` decides what counts as
- * an event and where on the planet it strikes.
- */
+/** The ambient field's state (§11.1). `~/app/ambient` decides what counts as an event and
+ *  where on the planet it strikes. */
 import { createSignal, onSettled } from "solid-js";
 import { STRIKE_LIFE_MS, type Strike, type StrikeTone } from "~/ui";
 

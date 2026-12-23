@@ -30,9 +30,8 @@ interface DraftsPanelProps<T extends DraftRow> {
   errorMessage: (err: unknown, fallback: string) => string;
 }
 
-/** Drafts Talos wrote for the operator to read and publish. Publishing is what lets
- *  the agent use one; until then it is a file in its drafts folder and nothing more.
- *  Publish goes through a review, and publishes only the bytes that review showed. */
+/** Drafts Talos wrote; the agent can use one only once published. Publish goes through a
+ *  review and publishes only the bytes that review showed. */
 export function DraftsPanel<T extends DraftRow>(
   props: DraftsPanelProps<T>,
 ): JSX.Element {

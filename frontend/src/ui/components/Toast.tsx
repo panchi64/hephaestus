@@ -4,9 +4,8 @@ import { cx } from "../cx";
 import { Text } from "../primitives/Text";
 import { Icon } from "../primitives/Icon";
 
-/** Transient action feedback. The system's answer to "did that work?" — every
- *  action should resolve to a visible success/error toast. Not a spinner; it
- *  appears instantly and auto-dismisses (§6 states, §8 motion). */
+/** Transient action feedback: every action resolves to a success or error toast, which
+ *  appears instantly and auto-dismisses (§6, §8). */
 export type ToastTone = "nominal" | "alert" | "warn" | "info";
 
 export interface ToastAction {
@@ -50,9 +49,8 @@ function push(message: string, opts: ToastOptions = {}): number {
   return id;
 }
 
-/** Call from anywhere: `toast.success("Saved")`, `toast.error("Send failed")`,
- *  `toast.success("Removed", { action: { label: "Undo", onClick, outlivesLock: true } })`.
- *  Render <Toaster/> once at the app root. */
+/** Call from anywhere, such as `toast.success("Saved")`; needs one `<Toaster/>` at the
+ *  app root. */
 export const toast = {
   show: push,
   success: (m: string, o: ToastOptions = {}) =>

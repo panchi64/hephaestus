@@ -16,12 +16,8 @@ export type {
 export const railRows = (slot: "top" | "footer"): NavItem[] =>
   RAIL_ROWS.filter((r) => r.slot === slot).map((r) => r.item);
 
-/** Every page in the nav, area-owned or not — the map the shell and the titles
- *  read. A loose surface an area already owns is skipped: its page is here under
- *  its own label, and listing it twice would give a route two answers.
- *
- *  Note this reads the *surfaces*, never the rail rows. A page's existence does
- *  not depend on the rail drawing it. */
+/** Every page in the nav, read from the surfaces and never the rail rows. A loose surface an
+ *  area owns is skipped, so no route has two answers. */
 export function flattenNav(areas: NavArea[] = AREAS): NavMatch[] {
   const owned = areas.flatMap((area) =>
     area.items.map((item) => ({ item, area })),
@@ -39,9 +35,7 @@ function matchesHref(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-/** Longest match wins — without that rule `/admin/access-tokens` resolves
- *  through `/admin/tokens`, and every detail route lands on whichever item
- *  happened to be declared first. */
+/** Longest match wins, so a nested route doesn't land on whichever item is declared first. */
 function longestMatch(
   pathname: string,
   areas: NavArea[],
@@ -60,10 +54,8 @@ function longestMatch(
   return best;
 }
 
-/** The area a route belongs to, or `undefined` when no area owns it — `/`, a
- *  pinned page like `/chat`, and any unlisted route. The caller renders a neutral
- *  state rather than guessing: naming an area the operator isn't in is worse than
- *  naming none. */
+/** `undefined` when no area owns the route (`/`, `/chat`, unlisted ones): callers render a
+ *  neutral state, since naming the wrong area is worse than naming none. */
 export function areaForPath(
   pathname: string,
   areas: NavArea[] = AREAS,
@@ -83,9 +75,7 @@ export function itemForPath(
   return longestMatch(pathname, areas)?.item;
 }
 
-/** Whether a route is backed by the real backend. Drives the NOT CONNECTED
- *  overlay. `/` has no nav entry but is connected; a parent of connected
- *  children counts too. */
+/** Whether the real backend serves a route; drives the NOT CONNECTED overlay. */
 export function isConnectedRoute(
   pathname: string,
   areas: NavArea[] = AREAS,

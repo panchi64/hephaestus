@@ -23,9 +23,8 @@ const TABS: { value: StatsTab; label: string }[] = [
   { value: "background", label: "Background" },
 ];
 
-/** The thread's figures, each turn's call trace, and the workspace's background
- *  work, in one overlay. Mounted once beside the composer; `openStatsDialog` opens it
- *  from wherever the operator asked. */
+/** The thread's stats, call traces and background work. Mounted once beside the composer;
+ *  `openStatsDialog` opens it from anywhere. */
 export function StatsDialog(props: {
   conversationId: () => string | null;
   stats: () => ConversationStats | null | undefined;

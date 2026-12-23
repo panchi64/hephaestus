@@ -1,10 +1,5 @@
-/**
- * The overlays as the operator meets them: real focus, real key events, and the router
- * behind the unsaved-edits guard, none of which exist in `bun test`. The page is
- * `__fixtures__/overlays.tsx`, bundled here on its own.
- *
- * Excluded from `bun run test`; `bun run test:smoke` runs it.
- */
+// Real focus, key events and router, none of which exist in `bun test`; the page is
+// `__fixtures__/overlays.tsx`. Run with `bun run test:smoke`, not `bun run test`.
 import {
   afterAll,
   afterEach,

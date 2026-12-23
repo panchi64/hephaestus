@@ -54,14 +54,8 @@ function ResultParts(props: { parts: ContentPart[] | undefined }): JSX.Element {
   );
 }
 
-/** One tool call: `glyph · Label · what it was about · what came back`, with the registry
- *  name and every argument in the open card. Only a failure gets a word.
- *
- *  `open` puts the disclosure under expand-all/collapse-all; undefined leaves it to the
- *  card, which opens itself on a platform error.
- *
- *  The calls a `run_code` script made list under its row as this same card
- *  (`variant="nested"`), outside the disclosure: what a script did is the point of it. */
+/** A `run_code` script's calls list under its row as this card (`variant="nested"`), outside the
+ *  disclosure: what a script did is the point of it. */
 export function ToolCallCard(props: {
   tool: ToolInvocation;
   open?: boolean;

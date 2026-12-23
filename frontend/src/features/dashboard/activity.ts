@@ -60,9 +60,8 @@ function instant(iso: string | undefined): number {
   return Number.isNaN(t) ? 0 : t;
 }
 
-/** Live work first (awaiting you, then running, then queued), then threads by their
- *  last update. A stateless agent run has no thread, so it is its own row. A run whose
- *  thread is not in `sessions` (a sub-agent's hidden one) is neither shown nor counted. */
+/** Live work first, then by last update; a stateless run is its own row. A run whose thread
+ *  is not in `sessions` (a sub-agent's hidden one) is neither shown nor counted. */
 export function buildActivity(
   sessions: readonly ChatSummary[],
   runs: readonly ActiveRun[],
@@ -117,9 +116,8 @@ export function buildActivity(
   return { items: all.slice(0, limit), total: all.length, counts };
 }
 
-/** Overall status. Any down capability is an alert; a degraded *critical* one is a
- *  warning. The backend's `critical` flag is the severity policy, and this is the
- *  roll-up of it, not a second one. */
+/** A down capability is an alert, a degraded critical one a warning. The backend's `critical`
+ *  flag is the severity policy; this only rolls it up. */
 export function overallStatus(
   caps: readonly Pick<CapabilityHealth, "status" | "critical">[],
 ): Extract<Status, "nominal" | "warn" | "alert"> {

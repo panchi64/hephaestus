@@ -4,11 +4,8 @@ import { isApiError } from "~/lib/api";
 import { useSession } from "~/lib/stores/session";
 import { Button, Input, Reveal, Stack, StatusFlag, Text } from "~/ui";
 
-/**
- * First-run setup: choose the operator password. This derives the vault key and
- * unlocks the workspace — there is exactly one operator, so this runs once. The gate
- * then shows the first-run walkthrough.
- */
+/** First-run setup: the password derives the vault key and unlocks the workspace.
+ *  There is exactly one operator, so this runs once; the walkthrough follows. */
 export function SignupScreen(): JSX.Element {
   const session = useSession();
 

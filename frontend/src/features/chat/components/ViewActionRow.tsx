@@ -31,22 +31,15 @@ interface ViewAction {
   onSelect: () => void;
 }
 
-/** The viewer's actions — DOWNLOAD, the KEEPER pin, font size, soft-wrap, REFRESH and
- *  the fullscreen toggle — rendered into the pane header. A wide pane shows them as a
- *  row of ghost controls; below `@md/pane` they fold into one `···` menu, both built
- *  from the same list so the two forms cannot drift apart. Presentation-only: every
- *  control relays operator intent through props or the shared viewer-persistence seam;
- *  nothing here decides anything. */
+/** The wide row and the narrow `···` menu are built from one list, so they can't drift apart. */
 export function ViewActionRow(props: {
-  /** Rendered only when provided — P5 wires the backend keeper flip. */
   keeper?: boolean;
   onKeeper?: () => void;
   fontStep: number;
   onFontStep: (step: number) => void;
   softWrap: boolean;
   onToggleWrap: () => void;
-  /** Reuses the panel's existing reload nonce; absent hides the control (PREVIEW
-   *  only — CODE is an immutable snapshot tree, same as before). */
+  /** Absent hides the control: CODE is an immutable snapshot tree. */
   onRefresh?: () => void;
   fullscreen: boolean;
   onToggleFullscreen: () => void;
@@ -96,9 +89,7 @@ export function ViewActionRow(props: {
       visible: () => Boolean(props.onRefresh),
       onSelect: () => props.onRefresh?.(),
     },
-    // No collapse here: the pane's own frame carries the close, for every surface
-    // rather than for the one that grew a control of its own back when it *was* the
-    // panel. Two closes an inch apart is one too many.
+    // No close action: the pane's frame carries it for every surface.
     {
       label: () => (props.fullscreen ? "Exit full screen" : "Full screen"),
       text: "Expand",

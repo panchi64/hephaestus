@@ -71,9 +71,8 @@ export function liveSubagents(rows: readonly ChatSummary[]): number {
   return rows.filter((s) => s.parentId && s.activity).length;
 }
 
-/** The transitions between two reads of the thread list that strike lightning. Spawned
- *  threads never strike; they show as aurora. With no previous read there is nothing
- *  to compare, so the first list fires nothing. */
+/** The transitions between two thread list reads that strike lightning; the first read
+ *  fires nothing. Spawned threads never strike, they show as aurora. */
 export function diffActivity(
   prev: Snapshot | undefined,
   rows: readonly ChatSummary[],

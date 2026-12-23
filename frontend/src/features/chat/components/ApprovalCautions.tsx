@@ -18,11 +18,7 @@ export function AutoReason(props: { reason: string | undefined }): JSX.Element {
   );
 }
 
-/**
- * What makes this approval different from an ordinary one. The warn-accent `meta` label
- * is followed by a dim `micro` reason, since a bare word gives the operator nothing to act
- * on. Renders nothing when no caution is set.
- */
+/** Each caution carries a reason, since a bare word gives the operator nothing to act on. */
 export function ApprovalCautions(props: { cautions: Cautions }): JSX.Element {
   const lines = () => cautionLines(props.cautions);
   return (

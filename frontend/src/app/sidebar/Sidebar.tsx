@@ -45,14 +45,8 @@ function PinRow(props: { item: NavItem; active: boolean }): JSX.Element {
   );
 }
 
-/** The rail: the thread list as its body, with the few true destinations in the
- *  footer. Settings, alerts and lock are keys of the station bar under it.
- *
- *  COMMS sits in the footer because mail and a calendar are things you check, not the
- *  thing you are doing. It is collapsed unless the route is inside it.
- *
- *  Collapsed, the same rail is a 48px strip: the threads worth a glance as their state
- *  squares, and every destination as an icon. */
+/** The rail. COMMS sits in the footer because mail and a calendar are things you check,
+ *  not the thing you are doing. */
 export function Sidebar(): JSX.Element {
   const location = useLocation();
   const activeArea = () => areaForPath(location.pathname);
@@ -126,10 +120,8 @@ export function Sidebar(): JSX.Element {
         </Show>
       }
     >
-      {/* Mounted on every route, not only `/chat`, so the conversation list stays put
-          while you look at anything else. One instance in both shapes: its list
-          subscription, key bindings and private-lock handling must not stop when the rail
-          collapses. */}
+      {/* One instance on every route and in both rail shapes: its list subscription, key
+          bindings and private-lock handling must not stop when the rail collapses. */}
       <RecentsRail
         filter={<ProjectSwitcher />}
         collapsed={railCollapsed()}

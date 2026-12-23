@@ -26,14 +26,8 @@ const CONTROLS = 80;
 /** What a full strip of marks takes beyond the figure it replaces. */
 const MARKS = 60;
 
-/**
- * The side panel's views, named. A tab carries its view's figure and a square when
- * something in it waits on the operator, so the strip answers "what is here, and what
- * wants me" without opening anything.
- *
- * Where the labels don't fit, the unselected tabs keep their glyph and figure and name
- * themselves on hover; the strip never wraps or drops a tab.
- */
+/** Where labels don't fit, unselected tabs keep glyph and figure and name themselves on hover.
+ *  The strip never wraps or drops a tab. */
 export function ViewportTabs(props: { viewport: ChatViewport }): JSX.Element {
   const vp = () => props.viewport;
   let strip: HTMLDivElement | undefined;

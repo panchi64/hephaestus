@@ -1,12 +1,8 @@
 import type { JSX } from "@solidjs/web";
 import { Stack, Text } from "~/ui";
 
-/** Text that came from outside the workspace, set behind a hairline under a line saying
- *  where it was quoted from.
- *
- *  The border and the words both carry the distinction; colour never does alone (§12).
- *  `Stack` and not a bare div because `Text` is inline: the attribution has to sit above
- *  the quote rather than run into its first line. */
+/** Text from outside the workspace. A border and words mark it, never colour alone (design §12).
+ *  `Stack` because `Text` is inline and the attribution must sit above the quote. */
 export function QuotedBlock(props: {
   /** Where it came from — a URL, a filename, `email`. Omitted for tool output at large. */
   from?: string;

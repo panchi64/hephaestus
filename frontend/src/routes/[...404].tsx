@@ -1,7 +1,6 @@
 import { useAmbientField } from "~/lib/stores/ambient";
 import { ASSET_IDS, Button, Plate, Text } from "~/ui";
 
-/** A path with no route. */
 export default function NotFound() {
   useAmbientField();
   return (

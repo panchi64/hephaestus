@@ -12,9 +12,8 @@ import {
 import { liveLine, waitingFor } from "../liveLine";
 import type { AssistantBlock } from "../model";
 
-/** The turn's one worded status, for as long as it runs: the pattern of what it is doing and
- *  its words, or a still mark in the ask's colour while it waits on the operator. Closed by a
- *  `Collapse`, so what is below doesn't jump when the run ends. */
+/** The turn's one worded status while it runs. Closed by a `Collapse`, so what is below
+ *  doesn't jump when the run ends. */
 export function TurnProgressRail(props: {
   blocks: AssistantBlock[] | undefined;
   streaming?: boolean;

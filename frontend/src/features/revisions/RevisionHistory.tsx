@@ -71,8 +71,7 @@ function ChangeList(props: { changes: FileChange[] }): JSX.Element {
   );
 }
 
-/** Published versions of a skill or agent, the diff of each against the item as
- *  it is now, and the unpublished changes awaiting review. `base` is the item's
+/** A skill's or agent's published versions and unpublished changes. `base` is the item's
  *  revisions path (see `revisionsBase`). */
 export function RevisionHistory(props: {
   base: string;

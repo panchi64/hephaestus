@@ -29,8 +29,7 @@ export interface ComposerMenuGroup {
 export interface ComposerMenuProps {
   open: boolean;
   groups: ComposerMenuGroup[];
-  /** The field's own rect, re-read each pass. The menu docks to the field rather than
-   *  to the caret — see the component note. */
+  /** The field's own rect, re-read each pass. */
   anchor: () => Rect | null;
   /** Id of the row the keyboard is on. The caller owns it, because the caller owns the
    *  keys: focus never leaves the field, so the arrows arrive there. */
@@ -46,44 +45,20 @@ export interface ComposerMenuProps {
   loading?: boolean;
 }
 
-/**
- * The composer's `/` and `@` menu: a grouped, keyboard-driven list docked to the field.
- *
- * **It is render-only, and that is the whole design.** Focus stays in the textarea the
- * whole time the menu is up, so the panel can never receive a keystroke — it is portalled
- * to `document.body` (`FloatingPanel`), which puts it outside the field's subtree, so
- * nothing typed there bubbles here. Arrow keys, Enter, Tab and Escape are handled on the
- * *field*, and the menu is told which row is active through `activeId`. A container-level
- * keydown would simply never fire, because this owns no input of its own.
- *
- * **It docks to the field, not to the caret.** A caret-anchored menu needs the mirror-div
- * measurement trick — a hidden copy of the textarea, restyled and re-measured on every
- * keystroke — which is fiddly, untestable without a DOM, and buys nothing on a field that
- * is one to six rows tall. `block` floors the panel at the field's width so it reads as
- * an extension of it.
- *
- * Rows are `option`s under a `listbox`, with the field carrying `aria-activedescendant` —
- * the reason the ids have to be unique across groups rather than per group.
- */
+/** The composer's `/` and `@` menu. Render-only: focus stays in the textarea and the panel
+ *  is portalled away from it, so the field handles the keys and passes `activeId`. */
 export function ComposerMenu(props: ComposerMenuProps): JSX.Element {
   const empty = () => props.groups.every((group) => group.items.length === 0);
   return (
     <FloatingPanel
       open={() => props.open}
-      // Dismissal belongs to the field: the menu lives off what is typed in it, so it
-      // closes when the token does. Nothing to do here.
+      // Dismissal belongs to the field: the menu closes when the typed token does.
       onClose={() => {}}
       passive
       block
-      // The menu is the field continued downwards, so it is exactly the field's width.
-      // Without this its own rows size it: a name plus a sentence of description on one
-      // line made the panel 1366px in a 1024px window, running off the right edge and
-      // covering the nav rail on the left.
+      // Holds the field's width; otherwise long rows size the panel wider than the window.
       fit
-      // Above the field, always — the composer is docked to the bottom of the window, so
-      // "below" is the sliver left over and a menu that opens into it sits on the readout
-      // line under the input. Above, it grows into the transcript, which is the space
-      // that is actually free and the direction the eye already travels from the field.
+      // The composer is at the window's foot, where opening below would cover its readout line.
       prefer="above"
       anchor={props.anchor}
       // Square and ruled: it hangs off the composer, which is.
@@ -117,10 +92,8 @@ export function ComposerMenu(props: ComposerMenuProps): JSX.Element {
                         aria-selected={
                           item.id === props.activeId ? "true" : "false"
                         }
-                        // `onMouseDown` with the default prevented, never `onClick`:
-                        // a click would blur the textarea first, and a blur is what
-                        // dismisses the menu — so the row would be gone before its own
-                        // handler ran.
+                        // Not `onClick`: the textarea's blur would dismiss the menu before
+                        // the click fired.
                         onMouseDown={(e) => {
                           e.preventDefault();
                           props.onPick(item);

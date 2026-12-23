@@ -15,9 +15,8 @@ export interface WorkPatternProps {
   class?: string;
 }
 
-/** What is being done right now, as a small moving picture in hard cuts (§8). It carries no
- *  words, so a label always sits beside it. Where there is room for one character only, use
- *  `Frames`: at that size the pictures look alike. */
+/** The work being done, as a small moving picture (§8); a label always sits beside it.
+ *  With room for one character only, use `Frames`, as the pictures look alike that small. */
 export function WorkPattern(props: WorkPatternProps): JSX.Element {
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [now, setNow] = createSignal(performance.now());

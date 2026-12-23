@@ -466,13 +466,7 @@ async def fire_webhook(token: str, request: Request) -> None:
         return list(
             session.exec(
                 select(ScheduledTask).where(
-                    # Owner-scoped like every other query on this surface: this route
-                    # has no authenticated caller to derive an owner from, so the scan
-                    # is pinned to the operator explicitly. `fire_now` does no ownership
-                    # check of its own (its docstring assumes the route already did), so
-                    # an unscoped scan would let a token minted for one owner match — and
-                    # fire — another owner's row the moment the `owner_id` seam carries
-                    # more than one operator.
+                    # No caller to take an owner from, and `fire_now` checks none.
                     ScheduledTask.owner_id == OPERATOR_ID,
                     ScheduledTask.schedule_type == ScheduleType.WEBHOOK.value,
                 )

@@ -18,11 +18,8 @@ import type { TurnSummary } from "../model";
 import { CostColumns } from "./CostColumns";
 import { Figure } from "./Figure";
 
-/** The conversation at a glance: what it cost, how big it is, where the time went, and
- *  which turns were expensive.
- *
- *  Every figure is the backend's. Unmeasured values stay absent rather than zero: a
- *  `0%` cache hit would read as a broken cache rather than an unreported one. */
+/** Every figure is the backend's. Unmeasured values stay absent rather than zero: a `0%`
+ *  cache hit would read as a broken cache, not an unreported one. */
 export function OverviewTab(props: {
   conversationId: () => string | null;
   stats: ConversationStats | null;

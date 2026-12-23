@@ -38,7 +38,6 @@ const ACTIVITY_LIMIT = 8;
 
 const GREETING_KEY = "heph.home.greeting";
 
-/** The launchpad. */
 export function DashboardScreen(): JSX.Element {
   useAmbientField();
   const settledOverview = createSettled(useOverview());
@@ -99,12 +98,8 @@ export function DashboardScreen(): JSX.Element {
     return o ? `HEPH ${o.version} · ${today()}` : undefined;
   };
 
-  /**
-   * The launchpad's `/` menu. No `@` beside it: that browses a thread's own files, and
-   * there is no thread here yet. The route withholds `compact`, `fork` and `retitle`
-   * without a conversation; `level` is staged onto the handoff and applied as the
-   * thread is created.
-   */
+  // No `@` menu: it browses a thread's files. The route withholds `compact`, `fork` and
+  // `retitle` without a conversation; `level` is staged and applied as the thread is created.
   const commands = createComposerCommands(
     () => null,
     // The project staged for the next thread, so a repository's own `.claude/commands`
@@ -157,9 +152,8 @@ export function DashboardScreen(): JSX.Element {
           status={plateStatus()}
         />
 
-        {/* The focal point, and the only framed object on the page. It always opens a
-          new thread, so it carries no echo of an existing one's ask: those live in
-          the ledger below. */}
+        {/* Always opens a new thread, so it carries no echo of an existing one's ask:
+          those live in the ledger below. */}
         <div class="mt-6">
           <Composer
             size="lg"

@@ -38,13 +38,8 @@ const MODES: readonly {
   { value: "source", icon: "code", label: "Source" },
 ];
 
-/** The Contents tab: a file tree on the left, the selected file on the right as
- *  rendered markdown or raw text. The first file is the item's own markdown
- *  file; its preview drops the frontmatter, its source shows it.
- *
- *  While `editing`, source becomes an editor. The unsaved text of every file
- *  touched lives in `drafts`, owned by the caller, so switching files keeps
- *  each one's edits. */
+/** The first file is the item's own markdown file, and only its source shows the frontmatter.
+ *  Unsaved text lives in the caller's `drafts`, so switching files keeps edits. */
 export function LibraryFileBrowser(props: {
   files: LibraryFileSource[];
   mode: ViewMode;

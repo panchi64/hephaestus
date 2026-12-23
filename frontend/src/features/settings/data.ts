@@ -541,9 +541,8 @@ export function refreshChoosableModels(): void {
   revalidate(getChoosableModels.key);
 }
 
-/** Applies one change to the stored list, which the backend only replaces whole. A new
- *  entry on a non-tool-calling endpoint is a 422, on a missing one a 404; an entry already
- *  saved stays even while unavailable. */
+/** The backend only replaces the list whole. A new entry on a non-tool-calling endpoint is a
+ *  422, on a missing one a 404; an entry already saved stays even while unavailable. */
 export const changeChoosableModels = createSerialEdits<
   readonly ChoosableEntry[]
 >(readChoosableModels, async (entries) => {

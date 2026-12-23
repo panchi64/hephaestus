@@ -4,11 +4,8 @@ import { Frames, Icon, StatusCell, errorText, toast } from "~/ui";
 import { createInFlight } from "~/lib/inFlight";
 import { useSession } from "~/lib/stores/session";
 
-/** LOCK, as a strip's cell.
- *
- *  The call is a round trip, so the cell shows a throbber across it, and a failure is
- *  said out loud: "it didn't lock" is the one outcome no calm-looking screen may hide.
- *  It has no keyboard shortcut, on purpose: signing out is never a chord away. */
+/** A failed lock is said out loud: no calm-looking screen may hide it.
+ *  No keyboard shortcut, on purpose: signing out is never a chord away. */
 export function LockCell(props: {
   /** Say the word beside the glyph. */
   label: boolean;

@@ -1,18 +1,9 @@
-/* ==========================================================================
-   THE RAIL (direction C). Search and New sit in a receded strip over the list;
-   the list is square ruled rows whose
-   glyph column carries each thread's state, and a thread waiting on the
-   operator takes the action tier's echo — an inset amber edge, a tint, a tag.
-   ========================================================================== */
-/* The rail is a size container, so at its 208px minimum a part can shed a word
-   rather than overflow: the project filter collapses to its funnel and the strip's
-   key hints go. */
+/* A size container, so at its 208px minimum parts shed words rather than overflow. */
 .heph-rail {
   container-type: inline-size;
 }
-/* Frosted, so the ambient field (§11.1) reads through the rail as a blur. The
-   thread list owns the scroll, so the sticky bars never sit over rows and need
-   no fill of their own. */
+/* Frosted so the ambient field (§11.1) reads through. The sticky bars need no fill, as the
+   thread list owns the scroll and rows never pass under them. */
 .heph-rail-glass {
   background: var(--glass-bg);
   backdrop-filter: var(--glass-filter);
@@ -126,9 +117,7 @@
   height: calc(var(--space-1) * 8);
   padding: 0;
 }
-/* The console's selection edge: a 2px bright inset bar on the leading side (`-b`:
-   under the cell, for a tab), which costs no layout. Paired with a raised fill by
-   whoever wears it. */
+/* The selection edge (`-b`: under a tab) costs no layout; the wearer adds the raised fill. */
 .heph-selected-edge,
 .heph-rail-row[data-selected],
 .heph-rail-nav[data-selected] {
@@ -258,9 +247,7 @@
   display: none;
 }
 
-/* A destination in the rail's footer: a 16px icon, the label, its meta.
-   Selected is the raised fill plus the 2px bright inset edge the thread rows
-   use, so "you are here" reads the same everywhere in the rail. */
+/* A destination in the rail's footer. */
 .heph-rail-nav {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr) auto;

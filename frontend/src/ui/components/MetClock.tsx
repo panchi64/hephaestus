@@ -5,9 +5,8 @@ import { met, parseInstant } from "~/lib/format";
 import { useNow } from "~/lib/useNow";
 
 export interface MetClockProps {
-  /** ISO-8601 instant the thing started, from the backend. When absent the clock
-   *  reads `--:--:--` rather than zero: "not started" and "started one second ago"
-   *  are different facts and must not render the same. */
+  /** ISO-8601 instant the thing started, from the backend. Absent, the clock reads
+   *  `--:--:--`: "not started" must not render as zero. */
   startedAt?: string | null;
   /** Freeze at a fixed elapsed instead of ticking — for a run that has ended.
    *  ISO-8601; ignored without `startedAt`. */
@@ -24,28 +23,15 @@ export interface MetClockProps {
 
 const PLACEHOLDER = "--:--:--";
 
-/** Mission elapsed time (§10.16): `T+ 00:14:22`, ticking once a second.
- *
- *  **It is a formatter over a backend timestamp and nothing else.** The frontend is
- *  given `created_at`/`started_at` and renders the difference; it never decides when
- *  anything began, and it holds no start time of its own.
- *
- *  Squarely in the machine register (§8) — mono, no transition, hard cuts between
- *  values. The tick comes from the shared `useNow`, so every clock on screen advances
- *  on the same frame instead of drifting apart.
- *
- *  A finished run passes `endedAt` and stops: a run clock that kept counting after the
- *  run ended would be reporting the age of a record as though it were work in progress.
- */
+/** Mission elapsed time (§10.16), `T+ 00:14:22`, from backend timestamps only: the
+ *  frontend never decides when anything began. */
 export function MetClock(props: MetClockProps): JSX.Element {
-  // Subscribed unconditionally: a hook call behind a branch would unsubscribe and
-  // re-subscribe as a run ends, and the ref-counted ticker would be torn down and
-  // rebuilt under every other clock on the screen.
+  // Subscribed unconditionally: behind a branch, a run ending would tear down and rebuild
+  // the ref-counted ticker shared by every clock.
   const now = useNow();
 
-  // `parseInstant`, never `Date.parse`: the backend serializes some timestamps with no
-  // zone designator, and the bare parse reads those as local time — which on any host
-  // west of Greenwich puts a just-started run in the future and pins its clock at zero.
+  // `parseInstant`, never `Date.parse`: some backend timestamps carry no zone, which the
+  // bare parse reads as local time, pinning a fresh clock at zero west of Greenwich.
   const started = (): number | null => {
     if (!props.startedAt) return null;
     const t = parseInstant(props.startedAt);

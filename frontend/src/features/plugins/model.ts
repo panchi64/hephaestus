@@ -288,9 +288,8 @@ export function publishChanges(
   };
 }
 
-/** Whether publishing widens what the plugin can reach or do: a new host, a new
- *  or re-pointed secret, a new tool, a new agent, skill or routine (standing instructions the model acts
- *  under), or a tool that became more sensitive. */
+/** Whether publishing widens what the plugin can reach or do. New agents, skills and routines
+ *  count: they are standing instructions the model acts under. */
 export function widensAccess(changes: PublishChanges): boolean {
   return (
     changes.egress.added.length > 0 ||

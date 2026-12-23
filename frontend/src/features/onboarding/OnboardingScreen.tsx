@@ -51,9 +51,8 @@ import { WorkspaceStep } from "./components/WorkspaceStep";
 
 const RAIL_WIDTH = 260;
 
-/** The first-run walkthrough: Talos's preparation checklist on the left, one step at a
- *  time in the column. Opens where the workspace stands, so a reload or a reopen from
- *  Settings resumes at the first unmet requirement. */
+/** The first-run walkthrough. It opens where the workspace stands, so a reload or a reopen
+ *  from Settings resumes at the first unmet requirement. */
 export function OnboardingScreen(): JSX.Element {
   const endpoints = endpointsListing;
   const roles = rolesListing;

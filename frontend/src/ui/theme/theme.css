@@ -1,7 +1,5 @@
-/* Theme entry: the token -> utility mapping, resting defaults and every `.heph-*`
-   class of the console register. Each concern lives in its own partial under
-   ./styles/. Order is the cascade, so do not reorder: later partials rely on
-   winning (or losing) at equal specificity against earlier ones. */
+/* Do not reorder: later partials rely on winning (or losing) at equal specificity
+   against earlier ones. */
 @import "./styles/tailwind-theme.css";
 @import "./styles/base.css";
 @import "./styles/motion-registers.css";

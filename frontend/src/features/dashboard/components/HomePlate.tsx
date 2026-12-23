@@ -18,9 +18,8 @@ export interface HomePlateProps {
   status?: { tone: Exclude<Status, "nominal">; label: string; reason?: string };
 }
 
-/** The launchpad's opening plate: a real machine line, the greeting, and one sentence
- *  on the state of the workspace. The registration marks bracket this object and
- *  nothing wider (§9). */
+/** The launchpad's opening plate. The registration marks bracket this object and nothing
+ *  wider (§9). */
 export function HomePlate(props: HomePlateProps): JSX.Element {
   return (
     <RegistrationFrame>

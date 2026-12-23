@@ -51,18 +51,8 @@ export interface ComboboxProps {
   emptyHint?: string;
   /** What to do about it, under the hint. The list closes first. */
   emptyAction?: { label: string; onClick: () => void };
-  /** Drop the trigger's fill and its minimum width, so it reads as a line of text
-   *  with a chevron rather than a control.
-   *
-   *  For a trigger that already sits on a raised surface — the composer's action row
-   *  — where the default fill would be a fill on a fill (§7). The min-width goes with
-   *  it because a bare trigger has no box whose edges need to stay put: it is sized
-   *  by the model name it is showing.
-   *
-   *  The label drops to `dim` with the fill, for the same reason: with no box to
-   *  separate it, a `bright` value reads as a heading over whatever sits beneath it.
-   *  A bare trigger is a setting the operator glances at and rarely changes, not a
-   *  thing to announce. */
+  /** A dim line of text with a chevron, no fill or minimum width, for a trigger already
+   *  on a raised surface (§7). */
   bare?: boolean;
   /** `sm` is the inline-strip trigger (24px), matching `Select`'s. Default `md`. */
   size?: "sm" | "md";
@@ -105,10 +95,8 @@ export function Combobox(props: ComboboxProps): JSX.Element {
   const searchable = () => props.searchable !== false;
   let triggerKey: ((e: KeyboardEvent) => boolean) | undefined;
 
-  /* The keyboard cursor runs over the *filtered* rows as one flat list — the arrows
-     cross group headings without stopping on them. Focus stays on the search field
-     (or the trigger, when there is none), which names the active row through
-     `aria-activedescendant`. */
+  // The cursor runs over the filtered rows as one flat list. Focus stays on the search field
+  // or trigger, which names the active row through `aria-activedescendant`.
   const baseId = createUniqueId();
   const flat = createMemo(() => filtered().flatMap((g) => g.options));
   // Each row's position in the flat list, looked up once per filter rather than
@@ -121,9 +109,7 @@ export function Combobox(props: ComboboxProps): JSX.Element {
   const [active, setActive] = createSignal(-1);
   const activeValue = () => flat()[active()]?.value;
 
-  // A new query re-ranks the list, so the cursor goes back to its top — that is the
-  // row Enter picked before the arrows existed, and still the one it picks untouched.
-  // On open with no query it starts on the current value instead.
+  // A query puts the cursor on the first match; with none it starts on the current value.
   createEffect(
     () => ({ q: query(), rows: flat(), value: props.value }),
     ({ q, rows, value }) => {
@@ -203,12 +189,7 @@ export function Combobox(props: ComboboxProps): JSX.Element {
               : cx(
                   "flex max-w-56 items-center gap-1.5 transition-colors hover:text-bright",
                   props.size === "sm" ? "h-6" : "h-8",
-                  // A filled trigger's padding is inside a visible box, so it reads as
-                  // the control's shape. A bare one has no box, so the same padding just
-                  // reads as a gap — and then the real gap beside it lands on top,
-                  // pushing whatever follows visibly further away than the next item in
-                  // the row. Narrower padding keeps the bare trigger's edge close to its
-                  // text, which is what lets a uniform gap actually look uniform.
+                  // With no box, padding reads as extra gap, so a bare trigger takes less.
                   props.bare ? "min-w-0 px-1" : "min-w-32 bg-raised px-2",
                 )
           }

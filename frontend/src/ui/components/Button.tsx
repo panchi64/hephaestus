@@ -31,16 +31,14 @@ export interface ButtonProps extends Omit<
   /** Toggled state of a `ghost` button: brightness alone carries it. Pair with
    *  `aria-pressed`. No effect on other variants. */
   active?: boolean;
-  /** An action this button started is still running. Swaps the leading icon for the
-   *  throbber and disables the control: a second press during a slow action is at
-   *  best a wasted round trip, at worst a duplicate write. */
+  /** An action this button started is still running: shows the throbber and disables
+   *  the control, so a second press can't duplicate a write. */
   pending?: boolean;
   /** The label while `pending` ("Unlocking"), without an ellipsis: the stepped
    *  ellipsis replaces the throbber as the working indicator. */
   pendingLabel?: string;
-  /** Why the button is off, as a sentence. While `disabled`, it shows as a tooltip and
-   *  describes the button to a screen reader, and the button stays focusable so both can
-   *  be reached. Ignored while enabled or `pending`. */
+  /** Why the button is off, as a sentence: a tooltip and screen-reader description while
+   *  `disabled` (the button stays focusable). Ignored while enabled or `pending`. */
   disabledReason?: string;
 }
 
@@ -75,9 +73,7 @@ const variantClass: Record<ButtonVariant, string> = {
     "border border-alert/40 text-alert hover:bg-raised hover:border-alert",
 };
 
-/** `variant="ghost"` while `active` — the whole class string is swapped rather
- *  than appending `text-bright` alongside `text-dim`, so the two never fight
- *  over cascade order. */
+// Swapped in whole, so `text-bright` and `text-dim` never fight over cascade order.
 const GHOST_ACTIVE_CLASS = "bg-raised text-bright hover:text-bright";
 
 /* The type family lives here, not in the shared base: two `font-*` utilities on one
@@ -88,14 +84,12 @@ const sizeClass: Record<ButtonSize, string> = {
   lg: "h-10 px-4 gap-2 text-body font-mono font-medium",
 };
 
-// Icons scale with the button so a larger control reads as larger, not padded.
 const iconSize: Record<ButtonSize, number> = {
   sm: 12,
   md: 12,
   lg: 16,
 };
 
-/** Cosmetic differences are the `variant`/`size` props, never a forked component. */
 export function Button(props: ButtonProps): JSX.Element {
   const rest = omit(
     props,
@@ -119,9 +113,8 @@ export function Button(props: ButtonProps): JSX.Element {
   );
   const variant = () => props.variant ?? "default";
   const reasonId = createUniqueId();
-  // Pulled out of `rest` on purpose: `rest` is spread *after* these attributes, so a
-  // `disabled` left in it would overwrite the one `pending` derives — with `undefined`,
-  // re-enabling the control mid-action.
+  // `disabled` is omitted from `rest`, which is spread after these attributes and would
+  // otherwise overwrite the one `pending` derives, re-enabling the control mid-action.
   const disabled = () => props.pending || props.disabled || undefined;
   const reason = () =>
     props.disabled && !props.pending ? props.disabledReason : undefined;

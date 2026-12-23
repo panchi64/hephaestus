@@ -25,13 +25,11 @@ export interface ChoiceListProps {
   /** The picked option's id, or `null` when none is (free text is being typed).
    *  Ignored when `multiple` is set. */
   value: string | null;
-  /** A row was picked — by click, number key or arrow. `null` when typing into
-   *  the free-text row deselects the options. With `multiple`, a row was toggled:
-   *  the consumer flips it in its own `selected`. */
+  /** A row was picked, or `null` when typing free text deselects. With `multiple`, the
+   *  row was toggled and the consumer flips it in its own `selected`. */
   onChange: (id: string | null) => void;
-  /** Any number of rows may be on at once — a `group` of checkboxes rather than a
-   *  radiogroup. The arrows then move focus without toggling, and typing free text
-   *  keeps the ticked rows (the words qualify the picks rather than replacing one). */
+  /** A `group` of checkboxes instead of a radiogroup: arrows move focus without
+   *  toggling, and free text keeps the ticked rows. */
   multiple?: boolean;
   /** The ticked ids, with `multiple`. */
   selected?: string[];
@@ -61,18 +59,11 @@ export interface ChoiceListProps {
 }
 
 /**
- * A question's answers as a radiogroup of edge-to-edge ruled rows — never side by
- * side. Each row is a square keycap with its number, the answer, and its
- * consequence right-aligned on the same line; the picked row has a filled keycap
- * and a tinted row. An optional free-text row (dashed keycap) deselects the options
- * when typed into. One footer holds the key hints and a single filled ANSWER.
+ * A question's answers as stacked ruled rows with one footer. A number key picks a row,
+ * ↑/↓ move the pick, Enter submits. Holds no state of its own.
  *
- * Keyboard: a number key picks that row, ↑/↓ move the pick (roving tab stop, as a
- * radiogroup does), Enter submits.
- *
- * Presentation only: it reports picks, input and submit through callbacks and holds
- * no state of its own. Sits flush — it brings its own row padding, so it can be
- * placed straight inside an `ActionFrame` (whose tone it takes through `--action`).
+ * Brings its own row padding, so it sits flush in an `ActionFrame` and takes its tone
+ * through `--action`.
  */
 export function ChoiceList(props: ChoiceListProps): JSX.Element {
   const rows: HTMLButtonElement[] = [];
@@ -127,9 +118,7 @@ export function ChoiceList(props: ChoiceListProps): JSX.Element {
         <For each={props.options}>
           {(option, i) => {
             const checked = (): boolean => isChecked(option.id);
-            // Roving tab stop: the picked row, else the first, is the one Tab
-            // lands on; the arrows move within the group. A checkbox group keeps
-            // every row tabbable, as checkboxes are.
+            // Roving tab stop on the picked row, else the first; checkboxes are all tabbable.
             const tabStop = (): boolean =>
               props.multiple ||
               checked() ||

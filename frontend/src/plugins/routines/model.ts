@@ -39,9 +39,8 @@ export interface ScheduledTask {
   upcoming: string[];
   /** How its latest runs ended, newest first. */
   recentRuns: RecentRun[];
-  /** Tool-name scopes (the same vocabulary `ApprovalGrant.tool_name` uses) this
-   *  task's unattended runs are pre-authorized for — seeded into a conversation
-   *  grant at each execution so out-of-scope sensitive actions still park. */
+  /** `ApprovalGrant.tool_name` scopes granted to each unattended run; sensitive actions
+   *  outside them still park. */
   preAuthorized: string[];
   enabled: boolean;
   createdAt: string;
@@ -64,21 +63,13 @@ export interface TaskRun {
   conversationId?: string;
   startedAt: string;
   finishedAt?: string;
-  /** Null while the execution is still live (between the scheduler's
-   *  started-row insert and its finalize) — never null once `finishedAt`
-   *  is set. */
+  /** Null while the execution is live; never null once `finishedAt` is set. */
   outcome: TaskRunOutcome | null;
   summary?: string;
 }
 
-/** One tool a task may pre-authorize, exactly as `GET /tools/approval-scopes`
- *  serves it.
- *
- *  These are the SAME tool-name identifiers the approval-grant surface uses
- *  (`ApprovalGrant.tool_name`) — not a parallel vocabulary. The list is fetched
- *  rather than declared here because the backend derives it from three sources
- *  that change independently, one of which (the operator's own MCP servers and
- *  connectors) doesn't exist until they register it. */
+/** A tool a task may pre-authorize, from `GET /tools/approval-scopes`, named as in
+ *  `ApprovalGrant.tool_name`. Fetched because the operator's MCP servers and connectors add to it. */
 export interface ApprovalScope {
   name: string;
   category: string;

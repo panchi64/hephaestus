@@ -5,9 +5,8 @@ import { useNotifications } from "~/lib/stores/notifications";
 import { NotificationPanel } from "./NotificationPanel";
 import { useNotificationLock } from "./useNotificationLock";
 
-/** The station bar's bell with an unread badge, opening the notification panel. Read
- *  state and dedupe are backend-owned; this renders the store and keeps it on the Private
- *  area's lock. */
+/** The station bar's bell. Read state and dedupe are backend-owned; this renders the store
+ *  and keeps it on the Private area's lock. */
 export function NotificationBell(): JSX.Element {
   const notifications = useNotifications();
   useNotificationLock();

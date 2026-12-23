@@ -1,21 +1,8 @@
-/** Workflows feature data contracts.
- *
- *  A workflow is a **prompt the operator saved under a name they can type**. `/standup`
- *  in the composer puts its template in front of the model for that one turn; nothing
- *  else in the product can reach it, and the model is never told it exists.
- *
- *  That is the whole difference from a skill, and it is worth holding on to while
- *  reading this folder: a skill is written for the *agent* to choose and open, so
- *  publishing one is a trust boundary. A workflow is written for the operator's own
- *  fingers, so `enabled` is a convenience — it keeps a half-written one out of the menu
- *  and means nothing else.
- *
- *  The backend owns every rule below; the types here only describe what it sends back.
- */
+/** A workflow is a prompt run only when the operator types its name; the model never learns it
+ *  exists. So unlike publishing a skill, `enabled` is no trust boundary. */
 
-/** One saved workflow, as its author sees it. There is no summary/detail split: a
- *  workflow is four short fields and a template, so the list ships the whole thing and
- *  the editor opens what it already has. */
+/** There is no summary/detail split: the list ships whole workflows and the editor opens
+ *  what it already has. */
 export interface Workflow {
   id: string;
   /** What the operator types after the slash. Also the uniqueness key. */
@@ -34,11 +21,8 @@ export interface Workflow {
   updatedAt: string;
 }
 
-/* ── Presentation mirrors of the backend's rules ──────────────────────────────
-   Shown so a field goes red before the operator submits. The backend still
-   decides, and its 422 message is what actually renders. Never gate a submit on
-   these — a frontend that refused what the server would have accepted is a
-   second, quieter rulebook. */
+/* Display-only mirrors of the backend's rules: the backend decides and its 422 message
+   renders. Never gate a submit on these. */
 
 export const WORKFLOW_NAME_MAX = 64;
 export const WORKFLOW_TITLE_MAX = 120;
@@ -50,16 +34,8 @@ export const WORKFLOW_BODY_MAX = 8000;
  *  name has, because both are typed after the same slash. */
 export const WORKFLOW_NAME_PATTERN = /^[a-z0-9]([a-z0-9_-]*[a-z0-9])?$/;
 
-/**
- * What the backend will actually store, mirrored so the field does not go red for
- * something the server would have accepted.
- *
- * It normalises rather than refuses, on the grounds that `Stand Up` is what someone
- * writes when they are thinking about the ritual rather than about an identifier, and a
- * leading slash is the obvious mistake to make when the slash appears everywhere else.
- * Checking the raw text against the pattern would mark both of those invalid and then
- * accept them anyway on save — the exact second rulebook these mirrors exist to avoid.
- */
+/** What the backend will store: it normalises `Stand Up` or a leading slash rather than
+ *  refusing, so validate this, not the raw text, or the field goes red on a name that saves. */
 export function normalizeWorkflowName(raw: string): string {
   return raw.trim().replace(/^\/+/, "").toLowerCase().replaceAll(" ", "-");
 }

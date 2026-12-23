@@ -25,12 +25,7 @@ import { TaskRows } from "./TaskRows";
 
 type Section = "transcript" | "brief" | "tasks" | "report" | "changes";
 
-/**
- * One sub-agent: what it was asked, what it is doing, what came of it, and a line to it.
- *
- * What it asks of the operator and the message box stay at the foot whichever section is
- * open, so answering never means finding the right one first.
- */
+/** Its ask and the message box stay at the foot whichever section is open. */
 export function SubagentDetail(props: {
   agent: Subagent;
   /** Every sub-agent of the thread, for going from one to the next. */

@@ -23,20 +23,8 @@ export interface InboxActions {
   onResume?: () => void;
 }
 
-/**
- * **Everything waiting in the conversation's inbox**, listed where the operator can
- * answer for it.
- *
- * It opens from the composer's count chip and is also listed inside the park dock: the
- * dock replaces the composer, so the thread's queued rows are out of the operator's
- * reach, and a message written a minute ago may be what the agent stopped to ask about.
- *
- * The operator's own messages show their words with edit and withdraw. Everything else
- * (a report, an agent's message, a notice) shows what it is, with nothing to change.
- *
- * After a Stop the inbox waits for the operator, and the plate says so with the one
- * action that releases it.
- */
+/** Also listed inside the park dock, which replaces the composer: a queued message may be what
+ *  the agent stopped to ask about. Only the operator's own messages can be changed. */
 export function InboxDock(
   props: {
     inbox: InboxState;

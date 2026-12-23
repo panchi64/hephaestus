@@ -85,15 +85,8 @@ interface Sink {
 }
 
 /**
- * The ambient field (§11.1): a gas giant in the bottom-right corner, ordered-dithered
- * on 2px cells. The canvas covers only the planet's box, one canvas pixel per cell,
- * scaled up hard. Opaque objects occlude it; dialogs sit over it.
- *
- * It draws in a worker on an OffscreenCanvas, so neither the compile nor a draw ever
- * lands on the page's thread; where a worker can't (no WebGL2 there), on the page.
- * Pacing lives in `createFieldLoop`. Without WebGL2 it draws nothing.
- *
- * Decorative, so `aria-hidden` and `pointer-events: none`.
+ * The decorative ambient field (§11.1): a dithered gas giant in the bottom-right corner.
+ * It draws in an OffscreenCanvas worker, falling back to the page; without WebGL2, nothing.
  */
 export function DitherField(props: DitherFieldProps): JSX.Element {
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");

@@ -12,9 +12,8 @@ export interface DotGridProps {
   class?: string;
 }
 
-/** Braille dots on one even grid. Drawn, because a font sets characters further apart than
- *  the dots inside one. Takes the colour of the text around it; decorative, so the caller
- *  says in words what it shows. */
+/** Braille dots on one even grid, drawn because fonts space characters unevenly with them.
+ *  Takes the text colour; decorative, so the caller says in words what it shows. */
 export function DotGrid(props: DotGridProps): JSX.Element {
   const width = () => gridSpan(props.cols);
   const height = () => gridSpan(props.rows);

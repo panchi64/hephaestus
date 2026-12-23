@@ -14,13 +14,8 @@ function spoken(b: BranchState): string {
   return `Review this thread's changes: ${parts.join(", ")}`;
 }
 
-/**
- * A worktree thread's branch and how much it has changed, which opens the Changes surface
- * beside the thread. A thread with no worktree renders nothing: its branch read answers 404.
- *
- * `behind`, how far the base has moved since, is flagged, as it decides whether a merge lands
- * cleanly. The backend sends 0 both for level and for "could not tell".
- */
+/** A thread with no worktree renders nothing: its branch read answers 404.
+ *  The backend sends `behind` 0 both for level and for "could not tell". */
 export function BranchChip(props: {
   branch: () => BranchState | null | undefined;
   onOpen: () => void;

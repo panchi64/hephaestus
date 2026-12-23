@@ -22,11 +22,8 @@ import {
 } from "../data";
 import { threadToast, whileShown } from "../whileShown";
 
-/**
- * What the thread changed in the operator's own project folders, and the way to put it
- * back. Unlike a worktree's branch there is nothing to merge: these edits are already in
- * their working copy, so the decision here is whether to keep them.
- */
+/** Unlike a worktree's branch, these edits are already in the operator's working copy, so
+ *  there is nothing to merge: they are kept or put back. */
 
 const STATUS: Record<ChangedFile["status"], { word: string; tone: TextTone }> =
   {

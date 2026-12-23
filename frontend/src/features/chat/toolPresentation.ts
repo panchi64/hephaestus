@@ -1,6 +1,5 @@
-/** How a `category_tool` call (`backend/tools/catalog.py`) reads in the transcript.
- *  The table is display only, never a gate: an unlisted tool, such as an `external_*`
- *  connector, falls back to its category's glyph and a humanized name. */
+/** How `category_tool` calls (`backend/tools/catalog.py`) read in the transcript. Display
+ *  only, never a gate: an unlisted tool falls back to its category's glyph and name. */
 
 import { sentenceCase } from "~/lib/format";
 import {

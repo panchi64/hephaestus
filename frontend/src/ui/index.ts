@@ -1,13 +1,5 @@
-/**
- * Public surface of the design system. Everything outside `src/ui` imports
- * components and types from here (`~/ui`), never from deep paths.
- *
- * Rules:
- *  - tokens.css is the single source of truth for colors/spacing/type.
- *  - Cosmetic differences are variant props, never forked components.
- *  - No eased/decorative spinners — use LoadingText / EmptyState. Live work shows
- *    WorkPattern beside its words, or Frames where one character fits.
- */
+/** The design system's public surface: code outside `src/ui` imports from `~/ui` only.
+ *  No decorative spinners; live work shows WorkPattern beside words, or Frames. */
 
 // utils
 export { cx, type ClassValue } from "./cx";

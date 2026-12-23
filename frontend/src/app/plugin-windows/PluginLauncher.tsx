@@ -5,9 +5,8 @@ import { createSettled } from "~/lib/settled";
 import { Icon, Menu, StatusCell } from "~/ui";
 import { pluginWindows, windowActions } from "~/lib/stores/pluginWindows";
 
-/** The station bar's launcher for every window the live plugins offer. The list is read
- *  again whenever the menu is opened or a window opens, so a plugin written a moment ago
- *  is in it. */
+/** The station bar's launcher for plugin windows. The list is re-read when the menu or a
+ *  window opens, so a plugin written a moment ago is in it. */
 export function PluginLauncher(): JSX.Element {
   const [revision, setRevision] = createSignal(0);
   const refresh = (): void => {

@@ -5,41 +5,8 @@ import {
   relativeLuminance,
 } from "../theme/contrast";
 
-/**
- * The design system, expressed as something mermaid can be configured with.
- *
- * Mermaid takes **literal colours** — `themeVariables` has no idea what a custom
- * property is, and the sheet `styleDiagram` puts inside the `<svg>` sits in a
- * subtree the cascade reaches but which must still carry its own values for the
- * lightbox (where the same markup is handed to an `<img>` and stops inheriting
- * anything at all). Hephaestus has two themes and per-theme operator accent overrides on
- * top of them, so a hardcoded palette would be wrong two different ways.
- *
- * So the values are *read back out of the cascade* — `getComputedStyle` on
- * `<html>`, which is where every one of those layers has already resolved —
- * and re-emitted as literals. Nothing in here declares a colour of its own; the
- * fallbacks exist only for the case where a property is missing entirely, and
- * they are the Ink shipped values.
- *
- * Four things stock mermaid does that the system forbids, and what is done here
- * instead:
- *
- *   1. **Colour.** Its palette is decorative; a screen at rest is grayscale. The
- *      diagram is built from `surface`/`text` and spends accents only on the one
- *      focused node and on severity — at most two hues, enforced in
- *      `diagramThemeCss`.
- *   2. **Borders.** It strokes every node. Space, then surface value, then the
- *      shadow's ring; a real border is the last resort and a node is not that
- *      case. Nodes are `surface-raised` fills with no stroke at all.
- *   3. **The two voices.** It sets labels in sans. A node in an architecture
- *      diagram is an identifier naming a region — that is `plate`, and an edge
- *      label reporting a condition is `meta`.
- *   4. **Severity by hue.** Caution is a *tint* and alert is a *solid fill*, so
- *      the two separate on luminance and survive any colour vision. The label on
- *      a filled node is chosen by measurement (`legibleOn`), not assumed, because
- *      white on the shipped alert red measures 3.0:1 and black on it measures
- *      6.9:1 — and on Paper that verdict reverses.
- */
+// Mermaid takes literal colours and the lightbox `<img>` inherits none, so each is read off
+// `<html>`. Caution is a tint and alert a solid fill, so severity separates on luminance.
 
 /** Ink's shipped values, used only when a property is missing or unparseable. */
 const FALLBACK = {
@@ -58,8 +25,7 @@ const FALLBACK = {
 
 const MONO_STACK = `"JetBrains Mono", ui-monospace, "SFMono-Regular", monospace`;
 
-/** The resolved palette one diagram is drawn with. Every field is a literal
- *  `#rrggbb`, already through the theme and any operator override. */
+/** One diagram's palette: literal `#rrggbb`, theme and operator overrides applied. */
 export interface DiagramTheme {
   /** The ground a diagram sits on — the panel's body. */
   bg: string;
@@ -81,29 +47,16 @@ export interface DiagramTheme {
   accent: string;
   warn: string;
   alert: string;
-  /** Whether this theme reads as dark, by measurement rather than by name — an
-   *  operator can point `data-theme` wherever they like, and mermaid derives a
-   *  few of its own values from this flag. */
+  /** Measured from the page colour, not the theme's name; mermaid derives values from it. */
   dark: boolean;
 }
 
-/**
- * Edges are **1.5px `mark-dim`**, and deliberately not the `line` token.
- *
- * `line` is a hairline *border* — the rule between two rows, the edge of a
- * frame. An edge in a diagram is not a border: it is the content, the thing the
- * diagram is *about*. Drawn at `line` it disappeared into the group's own frame
- * and the arrowheads stopped being legible at all, which is the defect this
- * comment exists to keep fixed. `mark-dim` clears 3:1 against both the body
- * ground and a node fill in both themes (pinned in `contrast.test.ts`).
- */
+/** Edges are content, drawn in `mark-dim` (3:1, see `contrast.test.ts`): at `line` they
+ *  vanish into a subgraph's frame and the arrowheads are illegible. */
 export const EDGE_WIDTH = "1.5px";
 
-/** The token pairs a diagram's legibility rests on, named so `contrast.test.ts`
- *  can check them against what tokens.css actually declares, in both themes.
- *
- *  The floors are split on purpose: an edge is a graphical object and takes
- *  WCAG 1.4.11's 3:1, a label is text and takes 1.4.3's 4.5:1. */
+/** The token pairs legibility rests on, checked by `contrast.test.ts` in both themes:
+ *  3:1 for edges (WCAG 1.4.11), 4.5:1 for labels (1.4.3). */
 export interface DiagramContrastPair {
   /** What is being measured, for the failure message. */
   what: string;
@@ -137,9 +90,7 @@ export const DIAGRAM_CONTRAST_PAIRS: readonly DiagramContrastPair[] = [
   },
 ];
 
-/** How much of the severity hue a *caution* tint carries. Low enough that the
- *  cell still reads as a node rather than as a filled warning — the fill weight
- *  is the signal, and alert is the solid one. */
+/** The warn hue's share of a caution tint, low enough to stay distinct from solid alert. */
 export const CAUTION_TINT = 0.22;
 
 /** One sRGB channel, linearized (WCAG's transfer function, same as `contrast`). */
@@ -167,18 +118,8 @@ function channels(hex: string): [number, number, number] | null {
 }
 
 /**
- * Mix two colours, **in linear light**, and return the `#rrggbb` result.
- *
- * Done here rather than with `color-mix()` because mermaid needs a literal: a
- * `color-mix(…)` string in `themeVariables` reaches the serialised SVG as text
- * the lightbox's `<img>` has no cascade to resolve it against. Linear rather
- * than a naive channel average, because averaging gamma-encoded values darkens
- * a tint noticeably — mixing 22% amber into near-black the naive way lands
- * somewhere visibly muddier than the same mix on white, and the two themes then
- * stop matching each other.
- *
- * `weight` is how much of `a` survives, 0–1. Returns `b` if either input is not
- * a colour, since the caller's fallback is always the surface it was tinting.
+ * Mixes two colours in linear light (a gamma-space average muddies tints), keeping
+ * `weight` (0–1) of `a`. Returns a literal for mermaid, or `b` if either isn't a colour.
  */
 export function mixHex(a: string, b: string, weight: number): string {
   const ca = channels(a);
@@ -191,15 +132,8 @@ export function mixHex(a: string, b: string, weight: number): string {
   return `#${out.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
 }
 
-/**
- * The most legible of `candidates` on `fill`.
- *
- * A filled severity node cannot assume white text. The shipped Ink alert red
- * measures 3.0:1 against white and 6.9:1 against black; on Paper the alert red
- * measures 5.6:1 against white and 3.8:1 against black. The right answer flips
- * between the two themes, and an operator override can flip it again — so it is
- * measured rather than chosen, every time the theme is read.
- */
+/** The most legible of `candidates` on `fill`. Measured, since the answer for a severity
+ *  fill flips between themes and operator overrides. */
 export function legibleOn(fill: string, candidates: readonly string[]): string {
   let best = candidates[0];
   let bestRatio = -1;
@@ -221,14 +155,8 @@ function readHex(
   return normalizeHex(styles.getPropertyValue(property).trim()) ?? fallback;
 }
 
-/**
- * Read the live palette off `<html>`.
- *
- * `<html>` specifically, and not the diagram's own container: `data-theme` and
- * lives on the root element, the operator's override sheet is written at
- * `html[data-theme]`, and the root is therefore the one node where both layers have
- * already resolved into a single value per token.
- */
+/** Reads the live palette off `<html>`, where `data-theme` and the operator's override
+ *  sheet have both resolved. */
 export function readDiagramTheme(): DiagramTheme {
   if (typeof document === "undefined")
     return {
@@ -263,9 +191,7 @@ export function readDiagramTheme(): DiagramTheme {
   };
 }
 
-/** A value that changes whenever anything a diagram is drawn with changes, so a
- *  rendered SVG can be cached against it and thrown away on a theme, mode or
- *  override change without comparing eleven fields by hand. */
+/** A cache key that changes whenever anything a diagram is drawn with does. */
 export function themeSignature(theme: DiagramTheme): string {
   return [
     theme.bg,
@@ -283,21 +209,13 @@ export function themeSignature(theme: DiagramTheme): string {
   ].join("/");
 }
 
-/**
- * The three emphases a node may carry, in the order they outrank each other.
- *
- * `alert` and `caution` are the severity ladder — a solid fill and a tint of the
- * weight relationship §10.15 gives caution and warning. `focus` is the one node
- * the diagram is *about*, and it is last precisely because it is the one that
- * gets dropped when a diagram would otherwise show three accent hues at once.
- */
+/** Node emphases in rank order (§10.15). `focus` is last, so it is the one dropped when a
+ *  diagram would show three accent hues. */
 export const DIAGRAM_EMPHASES = ["alert", "caution", "focus"] as const;
 export type DiagramEmphasis = (typeof DIAGRAM_EMPHASES)[number];
 
-/** Whichever emphases in `present` fit inside the two-accent budget, by the
- *  ranking above. Anything over the budget still renders emphasized — it falls
- *  back to `line-strong`, which separates on fill weight rather than on hue, so
- *  nothing is silently flattened back to an ordinary node. */
+/** The emphases in `present` that fit the two-accent budget; the rest still render
+ *  emphasized, in `line-strong`. */
 export function budgetedEmphases(
   present: Iterable<string>,
 ): Set<DiagramEmphasis> {
@@ -310,14 +228,8 @@ export function budgetedEmphases(
   return kept;
 }
 
-/**
- * Which class names in a mermaid source ask for an emphasis.
- *
- * Both of the syntaxes that attach a class are recognised — the inline
- * `A["…"]:::alert` form and the standalone `class A,B alert` statement — because
- * the budget above has to be decided *before* the diagram renders, and the
- * rendered SVG is too late to change which hues it spends.
- */
+/** Class names a source attaches, inline (`:::alert`) or by `class` statement. Read from
+ *  the source because the budget is decided before rendering. */
 export function emphasesInSource(source: string): Set<string> {
   const found = new Set<string>();
   for (const match of source.matchAll(/:::\s*([A-Za-z_][\w-]*)/g))
@@ -356,14 +268,10 @@ export const labelMeasurer: NonNullable<InitializeConfig["measurer"]> = {
 export function diagramMermaidConfig(theme: DiagramTheme): InitializeConfig {
   return {
     startOnLoad: false,
-    // The model authors the source. `strict` refuses click bindings and unsafe links.
-    // `hydrateMermaid` sanitizes the result regardless: this is the first of the two
-    // fences, not the only one.
+    // The model authors the source; `strict` refuses click bindings and unsafe links.
     securityLevel: "strict",
     measurer: labelMeasurer,
-    // A parse failure must never paint. Mermaid's built-in error diagram is a
-    // cartoon bomb appended to the page; the caller renders its own quiet
-    // fallback instead.
+    // Otherwise a parse failure appends mermaid's error diagram to the page.
     suppressErrorRendering: true,
     theme: "base",
     darkMode: theme.dark,
@@ -371,8 +279,6 @@ export function diagramMermaidConfig(theme: DiagramTheme): InitializeConfig {
     themeVariables: mermaidThemeVariables(theme),
     flowchart: {
       useMaxWidth: true,
-      // Straight segments. The system's register is engineered, and a splined
-      // edge reads as decoration in a diagram whose whole job is to be exact.
       curve: "linear",
       padding: 10,
       nodeSpacing: 44,
@@ -386,9 +292,7 @@ export function diagramMermaidConfig(theme: DiagramTheme): InitializeConfig {
   };
 }
 
-/** `themeVariables` for mermaid's `base` theme, covering the diagram families a
- *  model actually reaches for. Everything resolves to one of five tokens; the
- *  repetition is mermaid's API surface, not five decisions. */
+/** `themeVariables` for mermaid's `base` theme; the repetition is mermaid's API. */
 export function mermaidThemeVariables(
   theme: DiagramTheme,
 ): Record<string, string> {
@@ -447,25 +351,14 @@ export function mermaidThemeVariables(
     compositeBorder: theme.line,
     classText: theme.nodeText,
 
-    // Mermaid still wants an error palette even with its error diagram
-    // suppressed; point it at the tokens rather than at its own pink.
+    // Mermaid wants an error palette even with its error diagram suppressed.
     errorBkgColor: theme.node,
     errorTextColor: theme.edgeText,
   };
 }
 
-/**
- * The stylesheet a drawn diagram carries (see `styleDiagram`).
- *
- * This is where the four violations are actually closed — `themeVariables` can
- * say what colour a node is, but only CSS can say that it has no stroke, that
- * its label is uppercase mono at `plate`'s tracking, and that an edge is 1.5px.
- *
- * `emphases` is the budget from `budgetedEmphases`: a class inside it gets its
- * hue, and a class outside it gets `line-strong`. Both are fills, so a node the
- * budget demoted is still visibly emphasized — it just stops spending a third
- * accent to say so.
- */
+/** The stylesheet a drawn diagram carries, for what `themeVariables` can't say (stroke,
+ *  type, edge width). A class outside `emphases` is filled `line-strong`. */
 export function diagramThemeCss(
   theme: DiagramTheme,
   emphases: ReadonlySet<DiagramEmphasis>,
@@ -621,44 +514,21 @@ export function styleDiagram(svg: SVGSVGElement, css: string): void {
   svg.append(style);
 }
 
-/* -------------------------------------------------------------------------- */
-/* The reserved second line                                                   */
-/* -------------------------------------------------------------------------- */
-
 /** Lines that are statements about the diagram rather than nodes in it. */
 const NOT_A_NODE_LINE =
   /^[ \t]*(?:%%|---|classDef\b|class\b|style\b|linkStyle\b|click\b|direction\b|subgraph\b|end\b|graph\b|flowchart\b)/;
 
-/** `id` + an opening bracket + a label + the matching closer. The two-character
- *  bracket forms are listed before the one-character ones in both alternations so
- *  `A[[Sub]]` pairs `[[` with `]]` rather than `[` with `]`. The id may not end
- *  in `-`, or `A-->B[x]` would match with `A--` as the id and `B[x` as the
- *  label. A quoted label is tried first, so a label containing `>` or `|`
- *  survives. */
+// Two-character brackets come first so `[[` pairs with `]]`; an id can't end in `-`, or
+// `A-->B[x]` matches `A--`; quoted labels come first so `>` and `|` survive.
 const NODE_LABEL =
   /\b([A-Za-z0-9_](?:[\w-]*[A-Za-z0-9_])?)(\[\[|\(\(|\[\(|\[\/|\[\\|\{\{|\[|\(|\{|>)("(?:[^"\\]|\\.)*"|[^\])}>|\n]*?)(\]\]|\)\)|\)\]|\/\]|\\\]|\}\}|\]|\)|\})/g;
 
-/** The character that holds the reserved line open. A no-break space, not an
- *  entity: a label is SVG `<text>`, and `&nbsp;` there
- *  is six visible characters rather than one invisible one. */
+// A literal no-break space: in an SVG `<text>` label, `&nbsp;` shows as six characters.
 const RESERVED_LINE = " ";
 
 /**
- * Give every node a second line whether or not it uses one.
- *
- * A caution-and-warning cell's rule, applied to a diagram: a cell is the legend and
- * the reason it is lit, and the second line is reserved either way — so a node
- * changing state changes its *contents* and never its size. Without this, a node
- * that gains a severity reason grows by a line and shoves the whole layout
- * sideways, which is the one thing a diagram redrawn mid-run must not do.
- *
- * Only flowcharts are touched. The other families size their boxes from a
- * grammar that has nowhere to put a spare line, and guessing at one would mean
- * editing a sequence diagram's participant list.
- *
- * The caller renders this and **falls back to the original source** if it does
- * not survive — see `drawOnce`. A transform over model-authored text has to be
- * allowed to be wrong.
+ * Reserves a second line on every flowchart node, so one gaining a reason mid-run doesn't
+ * resize the layout. `drawOnce` falls back to the original source if this doesn't render.
  */
 export function reserveSecondLine(source: string): string {
   const firstLine = source
@@ -678,8 +548,7 @@ export function reserveSecondLine(source: string): string {
           const inner = quoted ? label.slice(1, -1) : label;
           if (!inner.trim()) return whole;
           if (inner.includes("<br")) return whole;
-          // An unquoted label carrying a quote cannot be re-quoted without
-          // changing what it says, so it keeps its single line.
+          // An unquoted label holding a quote can't be re-quoted without changing it.
           if (!quoted && inner.includes('"')) return whole;
           return `${id}${open}"${inner}<br/>${RESERVED_LINE}"${close}`;
         },
@@ -688,22 +557,12 @@ export function reserveSecondLine(source: string): string {
     .join("\n");
 }
 
-/** Whether a rendered diagram shows a literal `<br` — the tell that the line
- *  break was taken as text rather than as a break, which would put the markup on
- *  screen instead of reserving a line. Cheaper and far more decisive than
- *  guessing at mermaid's label grammar from the outside. */
+/** A literal `<br` on screen means the line break was taken as text. */
 export function showsLiteralBreak(svg: SVGSVGElement): boolean {
   return (svg.textContent ?? "").includes("<br");
 }
 
-/**
- * Call `onChange` whenever the palette a diagram is drawn with could have moved.
- *
- * `data-theme` (Ink/Paper) is an attribute on `<html>`, and the operator's override
- * sheet is keyed on it, so one observer on the root's attributes covers both layers.
- *
- * Returns the disconnect function.
- */
+/** Calls `onChange` when `data-theme` on `<html>` changes; returns the disconnect. */
 export function observeDiagramTheme(onChange: () => void): () => void {
   if (
     typeof MutationObserver === "undefined" ||

@@ -36,9 +36,7 @@ function Fact(props: { label: string; children: JSX.Element }): JSX.Element {
   );
 }
 
-/** What a thread with nothing said yet shows: what the first message will run with,
- *  and a few commands to start from. Everything here is also a control in the
- *  composer below; this says the values out loud before the first send. */
+/** An empty thread's plate, saying what the first message will run with. */
 export function NewThreadPlate(props: NewThreadPlateProps): JSX.Element {
   useAmbientField();
   const offered = () =>

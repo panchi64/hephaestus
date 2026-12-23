@@ -1,14 +1,5 @@
-/* ============================================================================
-   TAILWIND v4 THEME MAPPING.
-
-   `@theme inline` makes each generated utility reference our own token variable
-   (e.g. `bg-surface` -> `background: var(--surface)`) instead of freezing the
-   value at build time. That is what lets a single [data-theme] swap on <html>
-   re-color the entire app at runtime — the utilities resolve the live token.
-
-   tokens.css owns the values; this file only wires them to utility names and
-   sets the resting defaults.
-   ========================================================================== */
+/* `inline` makes utilities reference the live token instead of freezing its value, so a
+   [data-theme] swap recolors the app at runtime. tokens.css owns the values. */
 
 @theme inline {
   /* ---- colors -> bg-*, text-*, border-* ---- */
@@ -21,9 +12,7 @@
   --color-dim: var(--text-dim);
   --color-mark: var(--mark-dim);
   --color-text: var(--text);
-  /* Prose's own step. Mapped for the sake of conversation content that isn't
-     markdown — the operator's turn beside the answer — and for nothing else; the
-     chrome voice stays `text-text`/`text-dim`. */
+  /* Only for conversation content that isn't markdown; chrome stays `text-text`/`text-dim`. */
   --color-reading: var(--text-reading);
   --color-bright: var(--text-bright);
   --color-accent: var(--accent);
@@ -41,8 +30,7 @@
   --font-sans: var(--font-sans);
   --font-mono: var(--font-mono);
 
-  /* ---- letter spacing -> tracking-label (mono uppercase) / tracking-plate
-         (engraved panel legends) / tracking-tight ---- */
+  /* ---- letter spacing -> tracking-* ---- */
   --tracking-label: var(--tracking-label);
   --tracking-plate: var(--tracking-plate);
   --tracking-tight: var(--tracking-tight);
@@ -64,11 +52,8 @@
   --text-body--line-height: var(--type-body-lh);
   --text-code: var(--type-code-size);
   --text-code--line-height: var(--type-code-lh);
-  /* The reading scale's base, as a utility. This is the ONE step of the prose
-     scale chrome may reach for, and only for conversation CONTENT that isn't
-     markdown — the operator's own turn, and the composer that produces it. Those
-     sit inches from a rendered answer and have to match it; everything else in
-     the interface stays on the chrome scale above. */
+  /* The one prose step chrome may use: the operator's turn and the composer, which have to
+     match a rendered answer. */
   --text-prose: var(--prose-size);
   --text-prose--line-height: var(--prose-lh);
   --text-readout: var(--type-readout-size);

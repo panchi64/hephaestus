@@ -3,9 +3,8 @@ import type { JSX } from "@solidjs/web";
 import { StatusFlag } from "~/ui";
 import { agentState, isAwaitingPublish, type Agent } from "../model";
 
-/** What sets an agent apart from a published, working one: a draft, or a name that
- *  resolves to a higher-precedence agent. `awaiting` also says when an agent-authored
- *  draft is waiting on the operator. */
+/** What sets an agent apart from a published, working one. `awaiting` also flags an
+ *  agent-authored draft that is waiting on the operator. */
 export function AgentStateFlags(props: {
   agent: Agent;
   awaiting?: boolean;

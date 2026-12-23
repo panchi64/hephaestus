@@ -6,9 +6,8 @@ import { type TextTone } from "../primitives/Text";
 export type Status =
   "idle" | "live" | "nominal" | "warn" | "alert" | "info" | "queue";
 
-/** The one Status → accent mapping. Every status indicator (the StatusFlag chip,
- *  the station bar, fallback-chain rows) reads from here so the color of a state
- *  never forks across surfaces. */
+/** The one Status → accent mapping; every status indicator reads it, so a state's colour
+ *  never differs between surfaces. */
 export const statusTone: Record<Status, TextTone> = {
   idle: "dim",
   live: "nominal",
@@ -24,10 +23,8 @@ export interface StatusDotProps {
   status?: Status;
   /** Hard-stepped pulse to signal live activity (cursor-blink family, §8). */
   pulse?: boolean;
-  /** Mark form. `dot` is the inline 6px square that sits beside a label; `square`
-   *  is the 8px block the nav rail uses to flag ambient activity on a row you
-   *  aren't reading — square by default per §2, and larger because it has to be
-   *  legible on its own, with no adjacent text to anchor it. */
+  /** `dot` (default) is a 6px mark beside a label; `square` is 8px, for a mark that has
+   *  to read on its own (§2). */
   shape?: "dot" | "square";
   /** Accessible name. Omit for a mark that merely restates adjacent text (the
    *  default: `aria-hidden`, since §4 already requires a label beside it). */
@@ -35,10 +32,7 @@ export interface StatusDotProps {
   class?: string;
 }
 
-/** The shared state mark: one semantic accent, in the dot or square form. The
- *  single source for every health/status indicator so the state→color mapping
- *  never forks — `bg-current` over the tone's text color keeps mark and label in
- *  sync. */
+/** The shared state mark, coloured by `bg-current` over the tone's text colour. */
 export function StatusDot(props: StatusDotProps): JSX.Element {
   return (
     <span

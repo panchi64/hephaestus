@@ -41,10 +41,8 @@ const STATUS_CLASS: Record<Status, string> = {
   queue: "text-queue",
 };
 
-/**
- * How the thread stands. The order of the cases is precedence:
- * `Disconnected` outranks the run, which is still guarded as in flight with nothing listening.
- */
+/** Case order is precedence: `Disconnected` outranks the run, which is still guarded as in
+ *  flight with nothing listening. */
 export function ComposerHeaderStatus(
   props: ComposerHeaderStatusProps,
 ): JSX.Element {

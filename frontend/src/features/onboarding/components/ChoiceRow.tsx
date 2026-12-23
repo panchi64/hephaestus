@@ -13,9 +13,8 @@ export interface RowOption {
 /** The value a row reads when it is on its default. */
 export const DEFAULT_PICK = "default";
 
-/** One setting on one line: what it is for, and a dropdown showing its current pick.
- *  The menu lists the default first, saying what it means, then each option with its
- *  reason. A pick is written at once. */
+/** One setting on one line with a dropdown, the default listed first. A pick is written
+ *  at once. */
 export function ChoiceRow(props: {
   label: string;
   purpose: JSX.Element;

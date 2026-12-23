@@ -67,14 +67,10 @@ class EmbeddingMixin(StoreCore):
         include_private: bool = True,
         on_progress: ProgressReport | None = None,
     ) -> int:
-        """Best-effort: (re-)embed content-bearing messages whose vector is missing,
-        or — when ``current_model`` is given — was produced by a different model than
-        the one now configured. The latter is the heal path after the operator changes
-        the embedding model: EMB-2 segregates vectors by model, so stale vectors fall
-        back to keyword search until re-embedded into the current space. Returns how
-        many were embedded; without ``include_private`` private threads are embedded all
-        the same but left out of that number. A no-op when the embedder is unavailable, so
-        a backlog stays keyword-searchable until an embedder exists, then this lifts it."""
+        """Embed messages with no vector or, when ``current_model`` is given, one from another
+        model: until then they are found by keyword only. Best-effort. Returns how many were
+        embedded; without ``include_private`` private threads are embedded all the same but
+        left out of that number."""
         if self._embedder is None:
             return 0
 

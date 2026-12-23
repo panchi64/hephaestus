@@ -25,11 +25,8 @@ import {
 import { threadToast, whileShown } from "../whileShown";
 import { PaneToolbar } from "./PaneFrame";
 
-/**
- * A worktree thread's changes, merged or discarded here.
- * Merge is the only action that writes the operator's checkout, so no agent tool can call it.
- * File order, category and risk come from the backend verbatim: never sort or re-band.
- */
+/** Merge is the only action that writes the operator's checkout, so no agent tool can call it.
+ *  File order, category and risk come from the backend verbatim: never sort or re-band. */
 
 // The maps fall back to the raw slug: a value the backend adds later must not render blank.
 const RISK_BAND: Record<string, { label: string; tone: TextTone }> = {

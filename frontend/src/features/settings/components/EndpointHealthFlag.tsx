@@ -2,10 +2,8 @@ import type { JSX } from "@solidjs/web";
 import { StatusFlag } from "~/ui";
 import type { EndpointStatus } from "~/lib/api/models-types";
 
-/** The backend owns the verdict; this maps its `last_status` token to one of the
- *  design system's status accents for the health dot. No re-categorization — a
- *  token→accent presentation map. The one shared mapping so the Settings endpoint
- *  rows never drift. */
+/** The backend owns the verdict; this only maps its `last_status` token to an accent.
+ *  The one shared mapping, so the Settings endpoint rows never drift. */
 export function healthStatus(
   s: EndpointStatus | null,
 ): "nominal" | "alert" | "idle" {

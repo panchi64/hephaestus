@@ -41,9 +41,8 @@ export function wholeNumber(
 export const isBlankOrWhole = (raw: string): boolean =>
   raw.trim() === "" || wholeNumber(raw) !== null;
 
-/** Roles that resolve against an ordered fallback chain (ordered in
- *  `FallbackChainsSection`). `main` is absent: it is single-endpoint. The binding shape
- *  (`RoleBinding`/`RoleBindings`) lives in `~/lib/stores/models`. */
+/** Roles with an ordered fallback chain (`FallbackChainsSection`); `main` is single-endpoint.
+ *  The binding shape lives in `~/lib/stores/models`. */
 export const BINDABLE_ROLES = ["utility", "subagent", "embedding"] as const;
 
 /** The jobs a model can be given, by the backend's role id, as the operator reads them. */
@@ -128,9 +127,8 @@ export interface ReindexStatus {
   total: number;
 }
 
-/** A capability row from `/overview`. For recall, `warn` is keyword-only (no ready
- *  embedder); for web search, `warn` is no usable instance (offline, or the built-in
- *  one not up). */
+/** A capability row from `/overview`. `warn` means keyword-only recall (no ready embedder),
+ *  or no usable web search instance (offline, or the built-in one not up). */
 export interface CapabilityHealth {
   status: "nominal" | "warn" | "alert";
   detail: string;
@@ -143,9 +141,8 @@ export interface WebSearchReadout {
   tone: "nominal" | "warn" | "dim";
 }
 
-/** What web search runs on. An enabled operator instance overrides the built-in
- *  SearXNG; a non-nominal health shows the backend's reason (starting, offline…).
- *  `failed` says the health couldn't be read. */
+/** An enabled operator instance overrides the built-in SearXNG. `failed` says the health
+ *  couldn't be read. */
 export function webSearchReadout(
   health: CapabilityHealth | null,
   ownEnabled: number,
@@ -191,9 +188,8 @@ export interface SearchProviderInput {
   apiKey?: string;
 }
 
-/** The thresholds are fractions (0-1) of the context window: past `autoCompact` earlier turns
- *  are summarized, and the backend refuses a `contextWarn` not below `contextAlert`.
- *  `subagentMaxConcurrent` null means the backend default of 8. */
+/** Thresholds are fractions (0-1) of the context window; the backend refuses a `contextWarn`
+ *  not below `contextAlert`. `subagentMaxConcurrent` null means the backend default of 8. */
 export interface ChatSettings {
   autoCompactEnabled: boolean;
   autoCompactThreshold: number;
@@ -229,9 +225,8 @@ export interface VmState {
   detail: string | null;
 }
 
-/** One tool in the agent's catalog, from the live toolset registry. `name` is the
- *  namespaced `category_tool` name; `enabled: false` withholds it from every run.
- *  Offline mode can withhold web tools without changing `enabled`. */
+/** `name` is the namespaced `category_tool` name. `enabled: false` withholds the tool from
+ *  every run; offline mode can withhold web tools without changing `enabled`. */
 export interface AgentTool {
   name: string;
   category: string;

@@ -16,9 +16,8 @@ export function diffBarLabel(added: number, removed: number): string {
   return `${plural(added, "line")} added, ${removed} removed`;
 }
 
-/** Lines added against removed as a split bar, which gives way to its numbers under the
- *  pointer, when the control around it takes keyboard focus, and where nothing can hover.
- *  Both sit in one cell the numbers size, so the swap moves nothing. */
+/** A split bar that gives way to its numbers on hover, keyboard focus of the control
+ *  around it, or where nothing can hover. The numbers size the cell, so nothing moves. */
 export function DiffBar(props: DiffBarProps): JSX.Element {
   return (
     <Show when={props.added + props.removed > 0}>

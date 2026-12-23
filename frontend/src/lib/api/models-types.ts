@@ -1,10 +1,5 @@
-/** Wire types for the models domain — the backend `/models/*` contract.
- *
- *  One module holds every snake_case DTO and string-literal union the models
- *  surface speaks, so a backend rename is fixed in exactly one place and no two
- *  seams can drift apart. Feature `data.ts` files and the models store import
- *  from here and map to their own camelCase view types; nothing re-declares
- *  these shapes locally. */
+/** Every wire shape of the backend `/models/*` contract, so a rename is fixed in one place.
+ *  Importers map these to their own camelCase views and never re-declare them. */
 
 /* ── Endpoint health tokens ─────────────────────────────────────────────────── */
 
@@ -62,8 +57,7 @@ export interface EndpointModelsDTO {
 
 /* ── Providers ──────────────────────────────────────────────────────────────── */
 
-/** One provider adapter's preset, as `GET /models/providers` returns it — what
- *  the endpoint editor / guided setup prefills from, so the frontend never
+/** A preset from `GET /models/providers`, which forms prefill from so the frontend never
  *  hardcodes a lab's details. */
 export interface ProviderViewDTO {
   id: string;
@@ -86,9 +80,8 @@ export interface RoleViewDTO {
   endpoint_ids: string[];
   model: string | null;
   context_window: number | null;
-  /** True when the backend picked this rather than the operator: `main` with nothing
-   *  bound resolves to the first usable endpoint/model and reports what it resolved
-   *  to. A default, not a pin — it moves when a better endpoint appears. */
+  /** The backend resolved an unbound `main` to the first usable endpoint and model. It is a
+   *  default, not a pin: it moves when a better endpoint appears. */
   implicit: boolean;
 }
 
