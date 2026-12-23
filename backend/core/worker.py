@@ -22,6 +22,13 @@ from core.tasks import STOP_TIMEOUT_S, cancel_and_wait
 logger = logging.getLogger(__name__)
 
 
+class Unflushed(Exception):
+    """The worker stopped with this item still unwritten.
+
+    A write cut off in a thread may land all the same, so this says "perhaps lost".
+    """
+
+
 async def wait_unlocked_or_stop(unlocked: asyncio.Event | None, stopping: asyncio.Event) -> bool:
     """Park until ``unlocked`` or ``stopping`` is set. True: the vault is open, proceed.
     False: stopping while locked, give up.
@@ -46,7 +53,8 @@ class WriteBehindWorker[T]:
 
     ``unlocked`` (the vault's event) gates processing on the vault being open —
     pass it only for handlers that touch the encryption key. ``on_drop`` is
-    called with ``(item, exc)`` when an item exhausts ``max_attempts``.
+    called with ``(item, exc)`` when an item exhausts ``max_attempts``, and with
+    :class:`Unflushed` for each one the worker stops without having written.
     """
 
     def __init__(
@@ -94,7 +102,7 @@ class WriteBehindWorker[T]:
         While lock-gated and locked, processing is parked, so shutdown doesn't block on
         ``join()`` and pending items stay unflushed. The flush is bounded (default
         ``Settings.shutdown_drain_timeout_s``) so a handler stuck on a dead dependency costs
-        seconds, not a hang. Items left at the deadline are logged.
+        seconds, not a hang. Each item left unflushed goes to ``on_drop``.
         """
         self._stopping.set()
         timeout = drain_timeout_s
@@ -120,15 +128,28 @@ class WriteBehindWorker[T]:
         self._task = None
         # Unflushed items hold decrypted content, which must not outlive the stop.
         while not self._queue.empty():
-            _ = self._queue.get_nowait()
+            item = self._queue.get_nowait()
             self._unfinished -= 1
             self._queue.task_done()
+            self._unflushed(item)
+
+    def _unflushed(self, item: T) -> None:
+        if self._on_drop is None:
+            return
+        try:
+            self._on_drop(item, Unflushed(f"{self._name} stopped before writing this"))
+        except Exception:
+            logger.exception("%s: could not report an unflushed item", self._name)
 
     async def _run(self) -> None:
         while True:
             item = await self._queue.get()
             try:
                 await self._process(item)
+            except asyncio.CancelledError:
+                if self._stopping.is_set():
+                    self._unflushed(item)
+                raise
             finally:
                 self._unfinished -= 1
                 self._queue.task_done()
@@ -143,6 +164,7 @@ class WriteBehindWorker[T]:
         while True:
             # Parks without spending retries while locked; gives up only if stopping first.
             if not await self._ready():
+                self._unflushed(item)
                 return
             try:
                 await self._handler(item)

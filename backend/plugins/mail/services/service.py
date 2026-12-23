@@ -601,6 +601,9 @@ class MailService:
         # provider that rotates them (Google does) the loser re-seals a bundle the
         # provider has already invalidated, and the account needs a manual reconnect.
         async with self._transport_locks.holding(account.id):
+            # Read again under the lock: the caller's row predates whatever an earlier
+            # holder re-sealed. An account not stored yet is used as given.
+            account = await self._stored(account.id) or account
             password, access_token = await self._secrets.open_access(account)
             if not password and not access_token:
                 raise MailUnavailableError("this account has no stored credentials")
@@ -638,6 +641,9 @@ class MailService:
             return list(session.exec(query.order_by(col(MailAccount.created_at))).all())
 
         return await in_session(self._engine, work)
+
+    async def _stored(self, account_id: str) -> MailAccount | None:
+        return await in_session(self._engine, lambda session: session.get(MailAccount, account_id))
 
     async def row(self, owner_id: str, account_id: str) -> MailAccount:
         def work(session: Session) -> MailAccount | None:

@@ -69,9 +69,14 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
         ctx.vault,
         channels=default_channels(ctx.services.get(SettingsStore), ctx.vault),
     )
-    await ctx.lifecycle.start("notifications", start=notifications.start, stop=notifications.stop)
+    await notifications.start()
+    # The store's final flush can still raise a save-failure notice, which must reach the disk.
+    ctx.lifecycle.on_stop("notifications", notifications.stop, outlives="conversations")
     save_failures = TaskSet("save-failure notices")
-    ctx.lifecycle.on_stop("save-failure-notices", save_failures.stop)
+    ctx.lifecycle.on_stop("save-failure-notices", save_failures.stop, outlives="conversations")
+    # Before the store stops: it then forgets which deleted threads were private, and an alert
+    # about one would leave the machine with its title.
+    ctx.lifecycle.on_stop("notification-deliveries", notifications.stop_deliveries)
     conversations.set_save_failed_listener(save_failure_reporter(notifications, save_failures))
     notifications.set_private_check(conversations.is_private)
     conversations.on_privacy(lambda threads, _private: notifications.announce_again(threads))

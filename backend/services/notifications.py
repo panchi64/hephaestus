@@ -199,9 +199,14 @@ class NotificationService:
         """Drop one notification from the in-memory cache; the database row stays."""
         _ = self._cache.pop(notification_id)
 
+    async def stop_deliveries(self) -> None:
+        """Send what is queued to the channels and stop sending. Notifications are still
+        recorded until :meth:`stop`."""
+        await self._deliveries.stop()
+
     async def stop(self) -> None:
         await cancel_and_wait(self._rehydrate_task, STOP_TIMEOUT_S)
-        await self._deliveries.stop()
+        await self.stop_deliveries()
         await self._worker.stop()
         # Channels last: the delivery drainer above may still have been using one. A
         # channel that owns an outbound client (push) closes it here; one that borrows
@@ -507,7 +512,7 @@ class NotificationService:
         # A dropped delete keeps its ids in `_pending_deletes`, so `rehydrate` can't
         # bring the rows back for the rest of this process.
         logger.error(
-            "notifications: dropped a %s write for %s after retries: %s",
+            "notifications: dropped a %s write for %s: %s",
             job.op,
             ", ".join(job.ids) if job.op == "delete" else job.id,
             exc,
@@ -541,7 +546,7 @@ class NotificationService:
         in-app record still exists, so this is a degraded reach, not a lost notification
         (`XC-DEG-3`)."""
         logger.error(
-            "notifications: could not reach the operator over %s for %s after retries: %s",
+            "notifications: could not reach the operator over %s for %s: %s",
             delivery.channel.key,
             delivery.view.id,
             exc,

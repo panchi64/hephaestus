@@ -24,7 +24,7 @@ class DrainerMixin(StoreCore):
 
     def set_save_failed_listener(self, listener: Callable[[str], None] | None) -> None:
         """Replace the callback given the conversation id when a write is dropped for good.
-        It runs on the drainer's task, so it must not block."""
+        It runs on the drainer's task or as the store stops, so it must not block."""
         self._save_failed_listener = listener
 
     @override
@@ -156,8 +156,10 @@ class DrainerMixin(StoreCore):
             exc,
         )
         # Terminal: release the pin or the conversation stays resident forever.
+        # A write for a thread deleted since was never going to land, so there is nothing to tell.
+        current = self._cache.get(job.conversation_id) is job.tree
         self._release(job)
-        if self._save_failed_listener is not None:
+        if current and self._save_failed_listener is not None:
             try:
                 self._save_failed_listener(job.conversation_id)
             except Exception:

@@ -62,10 +62,22 @@ class LifecycleRegistry:
         _ = await start()
         self._units.append(_Unit(name, stop))
 
-    def on_stop(self, name: str, stop: StopFn) -> None:
+    def on_stop(self, name: str, stop: StopFn, *, outlives: str | None = None) -> None:
         """Record a stop for something started elsewhere (or needing no start) —
-        a client to close, a supervisor whose children another service brings up."""
-        self._units.append(_Unit(name, stop))
+        a client to close, a supervisor whose children another service brings up.
+
+        ``outlives`` names a unit registered earlier that this one must stop after, for a
+        unit the earlier one calls into while it stops. Raises ``ValueError`` when there is
+        no such unit."""
+        unit = _Unit(name, stop)
+        if outlives is None:
+            self._units.append(unit)
+            return
+        for index, registered in enumerate(self._units):
+            if registered.name == outlives:
+                self._units.insert(index, unit)
+                return
+        raise ValueError(f"{name!r} cannot outlive {outlives!r}, which is not registered")
 
     def track(self, name: str, coro: Coroutine[object, object, None]) -> asyncio.Task[None]:
         """Run a fire-and-forget background coroutine, cancelled (and awaited, so it
@@ -79,8 +91,8 @@ class LifecycleRegistry:
         return task
 
     async def stop_all(self) -> None:
-        """Stop every registered unit, last-registered first. Idempotent — a second
-        call finds nothing left to stop."""
+        """Stop every registered unit, last-registered first except where ``outlives`` moved
+        one. Idempotent — a second call finds nothing left to stop."""
         units, self._units = self._units, []
         for unit in reversed(units):
             try:
