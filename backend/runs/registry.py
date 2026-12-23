@@ -18,6 +18,7 @@ from functools import partial
 from typing import Literal
 from uuid import uuid4
 
+from core.callbacks import Callbacks
 from core.diagnostics import plain_error
 from core.exceptions import DegradedCapabilityError
 from core.tasks import STOP_TIMEOUT_S
@@ -161,6 +162,9 @@ class RunRegistry:
         # `runs/` needn't import `services/` (app.py composes the emit policy). Synchronous
         # and best-effort: see `_fire_terminal`.
         self._on_terminal: Callable[[Run], None] | None = on_terminal
+        self._status_listeners: Callbacks[Run] = Callbacks(
+            "runs: a new status", describe=lambda run: f"run {run.id}"
+        )
         # One inbox per (owner, conversation), outliving every run on it.
         self._inboxes: dict[tuple[str, str], ConversationInbox] = {}
         self._journal: InboxJournal = NO_JOURNAL
@@ -188,6 +192,11 @@ class RunRegistry:
     @property
     def endpoints(self) -> EndpointGate:
         return self._endpoints
+
+    def on_status(self, listener: Callable[[Run], None]) -> None:
+        """Call ``listener`` with each run as it is taken on and as it moves to another
+        status, and again once an ended one is complete."""
+        self._status_listeners.add(listener)
 
     # --- inboxes --------------------------------------------------------------
     def attach_journal(self, journal: InboxJournal) -> None:
@@ -381,6 +390,11 @@ class RunRegistry:
     # --- launch ---------------------------------------------------------------
     def register(self, run: Run) -> None:
         """Track an already-built run without launching a task for it."""
+        self._index(run)
+        run.on_status = self._status_listeners.fire
+        self._status_listeners.fire(run)
+
+    def _index(self, run: Run) -> None:
         replaced = self._runs.get(run.id)
         self._runs[run.id] = run
         key = _thread_key(run)
@@ -467,7 +481,7 @@ class RunRegistry:
             # on resume, so flush first (`_flush_park_cancel`) or the prompt and completed
             # tool calls are dropped.
             run.cancel_requested = True
-            run.status = RunStatus.cancelled
+            run.move_to(RunStatus.cancelled)
             self._flush_park_cancel(run)
             self._forget_park(run.id)
             _ = run.emit(RunEnded(outcome="cancelled"))
@@ -561,7 +575,7 @@ class RunRegistry:
                 await run.task
         if run.status is not RunStatus.awaiting_input:
             return None  # cancelled (or already resumed) while we waited
-        run.status = RunStatus.queued
+        run.move_to(RunStatus.queued)
         self._forget_park(run.id)
         idle = self._inactivity if inactivity_timeout_s is UNSET else inactivity_timeout_s
         run.task = asyncio.create_task(
@@ -592,7 +606,7 @@ class RunRegistry:
                     run.endpoint, run.kind, on_position=lambda position: _queued(run, position)
                 ),
             ):
-                run.status = RunStatus.running
+                run.move_to(RunStatus.running)
                 run.touch()
                 if not resuming:
                     run.started_at = now_utc()
@@ -603,7 +617,7 @@ class RunRegistry:
                     _ = self._journal_park(run)
                     return
                 if not run.is_terminal:
-                    run.status = RunStatus.done
+                    run.move_to(RunStatus.done)
                 self._emit_metrics(run)
                 self._emit(run, _ended(run))
         except RunTimeout as timeout:
@@ -626,13 +640,13 @@ class RunRegistry:
             self._emit(run, _ended(run))
         except asyncio.CancelledError:
             # Recorded as a terminal state rather than propagated, on purpose.
-            run.status = RunStatus.cancelled
+            run.move_to(RunStatus.cancelled)
             self._emit_metrics(run)
             self._emit(run, RunEnded(outcome="cancelled"))
         except Exception as exc:  # orchestrator failures are terminal, not fatal
             logger.warning("run %s failed", run.id, exc_info=True)
-            run.status = RunStatus.error
             run.error = str(exc)
+            run.move_to(RunStatus.error)
             run.stop_cause = run.stop_cause or StopCause.error
             self._emit_metrics(run)
             self._emit(run, RunError(message=str(exc), kind=type(exc).__name__))
@@ -742,6 +756,7 @@ class RunRegistry:
         """Invoke ``on_terminal`` once, synchronously, before the stream closes so it reads an
         accurate ``run.stream.watcher_count`` (see that property). Exceptions are logged
         and swallowed: they must not affect the already-decided outcome."""
+        self._status_listeners.fire(run)
         self._note_stop(run)
         if self._on_terminal is None:
             return

@@ -20,6 +20,7 @@ import {
 } from "~/ui";
 import { plural } from "~/lib/format";
 import { createListView } from "~/lib/list";
+import { useNow } from "~/lib/useNow";
 import type { ChatSummary } from "../model";
 import {
   orderSessions,
@@ -93,6 +94,9 @@ export function SessionList(props: SessionListProps): JSX.Element {
   );
   const split = createMemo(() => splitPrivate(view.items()));
   const privateNesting = createMemo(() => nestSessions(split().privateRows));
+  const now = useNow(60_000);
+  /** Midnight, so the recency headings move on with the date and not with every minute. */
+  const today = createMemo(() => new Date(now()).setHours(0, 0, 0, 0));
   /** Undefined while the projects are still loading. */
   const grouped = createMemo(() => {
     const dirs = props.directories;
@@ -100,6 +104,7 @@ export function SessionList(props: SessionListProps): JSX.Element {
     const all = groupSessions(orderSessions(split().ordinary), {
       directories: dirs,
       pinned: pinnedIds(),
+      now: new Date(today()),
     });
     // To a search, a project with no match is a heading in the way of an answer.
     return {

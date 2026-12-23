@@ -13,6 +13,7 @@ import {
   type RailRowProps,
   type RailRowState,
 } from "~/ui";
+import { useNow } from "~/lib/useNow";
 import { REVEAL_SPEED_MS } from "../data";
 import type { ChatActivity, ChatOutcome } from "../model";
 import { resolveRunState, runStateSpec, type RunState } from "../runState";
@@ -124,10 +125,11 @@ export function SessionRow(props: SessionRowProps): JSX.Element {
     </>
   );
 
+  const now = useNow(60_000);
   // The age only where nothing louder holds the slot.
   const age = () =>
     rowState() === "idle" && props.updatedAt && !props.retitling
-      ? rowAge(props.updatedAt)
+      ? rowAge(props.updatedAt, new Date(now()))
       : undefined;
 
   return (

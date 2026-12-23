@@ -90,17 +90,8 @@ export function createContextMenu(): ContextMenuApi {
   };
 
   const openAtElement = (el: HTMLElement, key?: string): void => {
-    // Re-read per placement pass so the panel stays pinned to the button through a
-    // scroll of the list underneath it — but **only while that button is still in the
-    // document**, and the last good rect stands once it isn't.
-    //
-    // Without the guard the menu teleports. A list that refetches under an open menu
-    // (the rail polls every few seconds while any thread is running) hands `<For>` new
-    // item references, which rebuilds every row; the element captured here is then
-    // detached, `getBoundingClientRect` on a detached node is all zeros, and the panel
-    // relocates to the top-left corner of the window. Freezing beats chasing: the
-    // replacement row is in the same place the old one was, so the stale rect is
-    // still the right answer.
+    // Re-read per placement pass, so the panel follows the button through a scroll. A list
+    // re-read can detach the button, whose rect is then all zeros, so the last one stands.
     let last = el.getBoundingClientRect();
     setAnchor({
       rect: () => {

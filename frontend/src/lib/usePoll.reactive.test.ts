@@ -1,39 +1,20 @@
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { createRoot, createSignal, flush } from "solid-js";
+import { FakeDocument, stubGlobals } from "../../test/fakePage";
 import { usePoll, type PollOptions } from "./usePoll";
 
-class FakeDocument extends EventTarget {
-  visibilityState: "visible" | "hidden" = "visible";
-  show(state: "visible" | "hidden"): void {
-    this.visibilityState = state;
-    this.dispatchEvent(new Event("visibilitychange"));
-  }
-}
-
-const saved = {
-  document: Object.getOwnPropertyDescriptor(globalThis, "document"),
-  window: Object.getOwnPropertyDescriptor(globalThis, "window"),
-};
-const stub = (name: "document" | "window", value: EventTarget): void => {
-  Object.defineProperty(globalThis, name, { value, configurable: true });
-};
-
 let page: FakeDocument;
+let restore: () => void;
 
 beforeEach(() => {
   jest.useFakeTimers();
   page = new FakeDocument();
-  stub("document", page);
-  stub("window", new EventTarget());
+  restore = stubGlobals({ document: page, window: new EventTarget() });
 });
 
 afterEach(() => {
   jest.useRealTimers();
-  for (const name of ["document", "window"] as const) {
-    const was = saved[name];
-    if (was) Object.defineProperty(globalThis, name, was);
-    else Reflect.deleteProperty(globalThis, name);
-  }
+  restore();
 });
 
 function start(options: PollOptions) {

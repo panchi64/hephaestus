@@ -27,6 +27,7 @@ from harness import LifecycleRegistry
 from harness.builtin_plugins import BuiltinPlugins
 from harness.manifest import HarnessContext, ServiceContainer
 from harness.run_terminal import RunTerminalDispatcher
+from harness.thread_list_wiring import follow_thread_list
 from models.artifact import Artifact
 from models.conversation import Conversation
 from models.corpus import CorpusSource
@@ -47,6 +48,7 @@ from services.sealing import seal_legacy_column
 from services.settings_store import SettingsStore, TurnTuning
 from services.standing_changes import StandingChanges
 from services.task_list import ConversationTasks
+from services.thread_list_signal import ThreadListSignal
 from services.traces import TraceStore
 from services.vm import ConversationMachines, GuestWrites, Platform, Previews, ServicesMachine
 from services.vm.egress import EgressGate, UploadGrants
@@ -378,6 +380,12 @@ async def wire_workspace(
             run_terminal.add_sync(sync_hook)
         for hook in runtime.run_terminal:
             run_terminal.add(hook)
+    state.thread_list = ThreadListSignal()
+    # Followed before the read, so a thread a startup task creates meanwhile isn't missed.
+    follow_thread_list(state.thread_list, state)
+    state.thread_list.file(await in_session(engine, _ordinary_threads), False)
+    vault.register_on_lock(state.thread_list.disconnect)
+    lifecycle.on_stop("thread-list-signal", state.thread_list.stop)
     ctx.built.set()
 
     # Right after the runs stop: what a run's end sets off writes through the same stores,

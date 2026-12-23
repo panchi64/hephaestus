@@ -35,6 +35,7 @@ import {
   refreshProjects,
   type Project,
 } from "~/lib/stores/projects";
+import { useSession } from "~/lib/stores/session";
 import {
   setStagedProjectId,
   stagedProjectId,
@@ -51,6 +52,7 @@ import {
   useChatSessions,
   useChatSessionsError,
   useChatSessionsFailed,
+  useSessionsFreshness,
 } from "../data";
 import { useThreadRoute, useThreadView } from "../useThreadRoute";
 import {
@@ -61,22 +63,18 @@ import { refreshUploads } from "~/features/uploads/data";
 import { couldnt } from "../couldnt";
 import { projectMenu } from "../railProjectMenu";
 import { folderStatus, projectsInScope } from "../railProjects";
-import { railActivity } from "../runState";
 import { useRailReveal } from "../useRailReveal";
 import { createRenameConversation } from "./RenameConversationModal";
 import { directoryLabel, useAddDirectory } from "../addDirectory";
-import { usePoll } from "~/lib/usePoll";
 import type { ChatActivity } from "../model";
 import { TURN_LOCK_HINT } from "../turnLock";
 import { withRow, type WorkspaceDirectory } from "../sessionGroups";
 import { CollapsedThreads } from "./CollapsedThreads";
 import { SessionList, type ListFailure } from "./SessionList";
 
-/** A run in a thread the operator left ends with nothing telling this client, so poll. */
-const ACTIVITY_POLL_MS = 3000;
-
 /** The thread list that is the nav rail's body. It is mounted on every route, so it also
- *  carries the thread route, and no chat wiring leaks into the shell. */
+ *  carries the thread route and what keeps the list current, and no chat wiring leaks into
+ *  the shell. */
 export function RecentsRail(props: {
   /** Supplied by the shell: the project scope is app-wide, not chat's. */
   filter?: JSX.Element;
@@ -105,8 +103,8 @@ export function RecentsRail(props: {
   const view = useThreadView();
   const addDirectory = useAddDirectory();
 
-  /** The list plus an echo of this client's own run: the refresh at turn start races the
-   *  backend recording it, and the poll below only runs once a row shows activity. */
+  /** The list plus an echo of this client's own run, which the list may not hold yet: the
+   *  refresh at turn start races the backend recording it. */
   const rows = createMemo(() => {
     const list = sessions();
     const id = currentId();
@@ -167,14 +165,8 @@ export function RecentsRail(props: {
     return undefined;
   });
 
-  // Read off `rows`, so the echo opens the poll too and the poll can then clear it.
-  const anyActive = createMemo(
-    () => rows()?.some((s) => railActivity(s).activity) ?? false,
-  );
-  usePoll(refreshSessions, ACTIVITY_POLL_MS, {
-    while: anyActive,
-    visibleOnly: true,
-  });
+  const session = useSession();
+  useSessionsFreshness(() => session.isAuthenticated);
 
   // Another window can archive, delete or switch projects, and nothing tells this one.
   onSettled(() => {

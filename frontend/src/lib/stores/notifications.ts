@@ -15,6 +15,7 @@ import {
   setReadState,
   upsertOrdered,
 } from "./notificationList";
+import { noteThreadListChange } from "./threadListChanges";
 import {
   streamNotifications,
   type NotificationStreamState,
@@ -185,6 +186,7 @@ export function startNotifications(): void {
   void streamNotifications({
     signal: ac.signal,
     onEvent: handleStreamEvent,
+    onThreadsChanged: noteThreadListChange,
     onStateChange: (state) => {
       setConnectionState(state);
       // The stream replays only what it sent, never a page that failed to load.

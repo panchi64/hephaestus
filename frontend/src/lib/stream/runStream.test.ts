@@ -1,16 +1,7 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import type { RunEvent } from "./events";
+import { FakeDocument } from "../../../test/fakePage";
 import { streamRun } from "./runStream";
-
-/** The slice of `document` the transport reads, with a visibility the test sets. */
-class FakeDocument extends EventTarget {
-  visibilityState: DocumentVisibilityState = "visible";
-
-  show(state: DocumentVisibilityState): void {
-    this.visibilityState = state;
-    this.dispatchEvent(new Event("visibilitychange"));
-  }
-}
 
 interface Connection {
   lastEventId: string | null;

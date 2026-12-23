@@ -16,6 +16,7 @@ import { getToken } from "~/lib/api/token";
 import { handleAuthFailure, isApiError, toApiError } from "~/lib/api/client";
 import { setBackendReachable } from "~/lib/stores/connectivity";
 import { isTerminal, type RunEvent } from "./events";
+import { createFrameSplitter, parseFrame } from "./frame";
 
 export interface RunStreamOptions {
   onEvent: (event: RunEvent) => void;
@@ -86,21 +87,6 @@ function visibility(
   return { reached, stop };
 }
 
-/** Parse one SSE frame (the lines between blank lines) into an event. */
-function parseFrame(frame: string): RunEvent | null {
-  const data = frame
-    .split("\n")
-    .filter((line) => line.startsWith("data:"))
-    .map((line) => line.slice(5).trimStart())
-    .join("\n");
-  if (!data) return null;
-  try {
-    return JSON.parse(data) as RunEvent;
-  } catch {
-    return null;
-  }
-}
-
 export async function streamRun(
   runId: string,
   { onEvent, signal, fromSeq }: RunStreamOptions,
@@ -147,8 +133,7 @@ export async function streamRun(
       setBackendReachable(true); // a live connection — the backend is reachable
 
       const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
+      const framesOf = createFrameSplitter();
       for (;;) {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const result = await Promise.race([
@@ -169,15 +154,11 @@ export async function streamRun(
           endedCleanly = true;
           break;
         }
-        buffer += decoder.decode(value, { stream: true });
-        let sep: number;
-        while ((sep = buffer.indexOf("\n\n")) >= 0) {
-          const frame = buffer.slice(0, sep);
-          buffer = buffer.slice(sep + 2);
+        for (const frame of framesOf(value)) {
           // A chunk can already be read when the signal fires (a thread switch):
           // delivering its frames would fold the old run into whatever is bound now.
           if (signal?.aborted) return;
-          const event = parseFrame(frame);
+          const event = parseFrame<RunEvent>(frame)?.data;
           if (!event) continue;
           // A real frame ends the outage: the budget bounds one, not the run's lifetime.
           failures = 0;

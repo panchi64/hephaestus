@@ -61,7 +61,7 @@ _GATED_IN_HANDLER = {
     "POST /uploads": "a private file is refused while locked",
     "GET /channels/links": "links to private threads left out while locked",
     "GET /notifications": "while locked, one unnamed row stands for private threads that wait",
-    "GET /notifications/stream": "while locked, only that row's changes are sent",
+    "GET /notifications/stream": "while locked, only that row's changes and no private tick",
     "POST /notifications/read": "hidden notices are reached only through that row",
     "POST /notifications/read_all": "hidden notices are reached only through that row",
     "POST /notifications/unread": "hidden notices are reached only through that row",

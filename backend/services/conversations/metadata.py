@@ -68,6 +68,7 @@ class MetadataMixin(StoreCore):
                 conversation.updated_at = datetime.now(UTC)
 
         await in_session(self._engine, work)
+        self._listed(conversation_id)
 
     async def set_title_if_absent(self, conversation_id: str, title: str) -> bool:
         """Set the title only when the conversation has none yet; return whether it
@@ -89,7 +90,10 @@ class MetadataMixin(StoreCore):
             conversation.updated_at = datetime.now(UTC)
             return True
 
-        return await in_session(self._engine, work)
+        applied = await in_session(self._engine, work)
+        if applied:
+            self._listed(conversation_id)
+        return applied
 
     @override
     def _open_work_summary(self, conversation: Conversation) -> str | None:
@@ -124,6 +128,7 @@ class MetadataMixin(StoreCore):
                 conversation.work_summary_at = generated_at
 
         await in_session(self._engine, work)
+        self._listed(conversation_id)
 
     @override
     async def binding(self, conversation_id: str) -> ConversationBinding:
@@ -280,6 +285,7 @@ class MetadataMixin(StoreCore):
                 conversation.agent_name = agent_name
 
         await in_session(self._engine, work)
+        self._listed(conversation_id)
 
     async def is_private(self, conversation_id: str) -> bool:
         """Whether the thread is filed in the Private area, or was when this process deleted
@@ -326,7 +332,7 @@ class MetadataMixin(StoreCore):
             return {member.id for member in family}
 
         moved = await in_session(self._engine, work)
-        self._privacy_changed(moved, private)
+        self._moved(moved, private)
         return moved
 
     async def private_ids(self, owner_id: str) -> frozenset[str]:
@@ -374,7 +380,9 @@ class MetadataMixin(StoreCore):
             conversation.ephemeral = False
             return conversation.parent_id
 
-        return await in_session(self._engine, work)
+        parent_id = await in_session(self._engine, work)
+        self._listed(conversation_id)
+        return parent_id
 
     async def get_compaction_override(self, conversation_id: str) -> bool | None:
         """This conversation's auto-compaction override — ``None`` inherits the operator

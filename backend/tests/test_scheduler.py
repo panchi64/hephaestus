@@ -200,8 +200,7 @@ async def test_once_agent_task_fires_records_the_run_and_self_disables(tmp_path:
     scheduler = SchedulerService(engine, vault, executor, _never_notify)
     await scheduler.start()
     try:
-        await asyncio.sleep(0.2)
-        runs = _list_runs(engine, task_id)
+        runs = await _settled_runs(engine, task_id)
         assert len(runs) == 1
         assert runs[0].outcome == TaskOutcome.OK.value
         assert runs[0].run_id == "run-1"
@@ -237,9 +236,9 @@ async def test_interval_task_recomputes_forward_and_stays_enabled(tmp_path: Path
     scheduler = SchedulerService(engine, vault, executor, _never_notify)
     await scheduler.start()
     try:
-        await asyncio.sleep(0.2)
+        _ = await _settled_runs(engine, task_id)
+        task = await _stamped(engine, task_id)
         assert calls == [task_id]
-        task = _get_task(engine, task_id)
         assert task.enabled is True
         # Anchored on settlement (~now), not left at the stale past next_run_at.
         assert task.next_run_at is not None
@@ -269,9 +268,8 @@ async def test_reminder_task_calls_notify_verbatim_not_the_executor(tmp_path: Pa
     scheduler = SchedulerService(engine, vault, _never_execute, notify)
     await scheduler.start()
     try:
-        await asyncio.sleep(0.2)
+        runs = await _settled_runs(engine, task_id)
         assert notified == [("Take a break", "Stand up and stretch")]
-        runs = _list_runs(engine, task_id)
         assert len(runs) == 1
         assert runs[0].outcome == TaskOutcome.OK.value
     finally:
@@ -291,8 +289,7 @@ async def test_executor_exception_records_error_outcome_without_killing_the_loop
     scheduler = SchedulerService(engine, vault, bad_executor, _never_notify)
     await scheduler.start()
     try:
-        await asyncio.sleep(0.2)
-        runs = _list_runs(engine, task_id)
+        runs = await _settled_runs(engine, task_id)
         assert len(runs) == 1
         assert runs[0].outcome == TaskOutcome.ERROR.value
         assert runs[0].summary_enc is not None
@@ -595,16 +592,15 @@ async def test_vault_locked_mid_execution_parks_finalize_until_unlock(tmp_path: 
     scheduler = SchedulerService(engine, vault, executor, _never_notify)
     await scheduler.start()
     try:
-        await asyncio.sleep(0.2)
+        await _until(lambda: len(_list_runs(engine, task_id)) == 1)
+        await asyncio.sleep(0.2)  # room for a finalize that wasn't parked to show itself
         # Finalize is parked, not dropped: the row exists but isn't finished yet.
         runs = _list_runs(engine, task_id)
         assert len(runs) == 1
         assert runs[0].finished_at is None
 
         _ = await vault.unlock("pw")
-        await asyncio.sleep(0.2)
-
-        [run] = _list_runs(engine, task_id)
+        [run] = await _settled_runs(engine, task_id)
         assert run.outcome == TaskOutcome.OK.value and run.finished_at is not None
         assert run.summary_enc is not None
         assert vault.decrypt_str(run.summary_enc) == "finished while locked"
@@ -638,7 +634,8 @@ async def test_locked_vault_parks_and_fires_at_most_one_catch_up_on_unlock(tmp_p
         assert calls == []  # parked while locked — never touches the encrypted prompt
 
         _ = await vault.unlock("pw")
-        await asyncio.sleep(0.2)
+        _ = await _settled_runs(engine, task_id)
+        await asyncio.sleep(0.2)  # room for a backlog burst to show itself
         assert calls == [task_id]  # exactly one catch-up fire, not a backlog burst
 
         task = _get_task(engine, task_id)

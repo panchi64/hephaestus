@@ -15,6 +15,8 @@ export {
   useSessionArrivals,
 } from "./sessions";
 
+export { useSessionsFreshness } from "./sessionsFreshness";
+
 export { setWorkspaceOpen, workspaceOpen } from "./workspaceCollapse";
 
 export { REVEAL_SPEED_MS, titleReveals } from "./titleReveals";

@@ -76,6 +76,9 @@ class PrivateArea:
         self._checking: int = 0
         self._open_hooks: Callbacks[()] = Callbacks("private area opened")
         self._lock_hooks: AsyncCallbacks[()] = AsyncCallbacks("private area about to lock")
+        self._closed_hooks: Callbacks[()] = Callbacks("private area closed")
+        #: Set from an opening until the closed hooks have heard of its end.
+        self._close_untold: bool = False
 
     def is_unlocked(self) -> bool:
         return self._unlocked_until is not None and self._clock() < self._unlocked_until
@@ -88,6 +91,16 @@ class PrivateArea:
         """Wait for ``hook`` before the operator's lock closes the area, for work that files
         something in it. The lock waits only so long for all of them together."""
         self._lock_hooks.add(hook)
+
+    def on_closed(self, hook: Callable[[], None]) -> None:
+        """Call ``hook`` once each time the area has closed: at once for a lock, and at the
+        next sweep when its window ran out."""
+        self._closed_hooks.add(hook)
+
+    def _tell_closed(self) -> None:
+        if self._close_untold and not self.is_unlocked():
+            self._close_untold = False
+            self._closed_hooks.fire()
 
     async def status(self, owner_id: str) -> PrivateStatus:
         unlocked = self.is_unlocked()
@@ -183,11 +196,13 @@ class PrivateArea:
             await self._container.open()
         self._window = timedelta(minutes=await self.relock_minutes(owner_id))
         self._unlocked_until = self._clock() + self._window
+        self._close_untold = True
         self._open_hooks.fire()
 
     def lock(self) -> None:
         """Close the area; its container unmounts at :meth:`relock` or the next sweep."""
         self._unlocked_until = None
+        self._tell_closed()
 
     async def relock(self) -> None:
         try:
@@ -200,7 +215,9 @@ class PrivateArea:
         await self.sweep()
 
     async def sweep(self) -> None:
-        """Unmount the container of an area that closed, or whose window ran out."""
+        """Unmount the container of an area that closed, or whose window ran out, and tell of
+        the latter."""
+        self._tell_closed()
         if self._container is not None and not self.is_unlocked():
             await self._container.close()
 

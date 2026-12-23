@@ -26,7 +26,7 @@ from services.permissions import DEFAULT_PERMISSION, permission_level
 from services.sealing import open_sealed
 
 from .reading import path_tip
-from .records import ConversationBinding, ConversationSummaryView, ModelChoice
+from .records import ConversationBinding, ConversationSummaryView, ListedChange, ModelChoice
 from .rows import EmbedJob, HydratedRow, PersistJob, defer_fk
 from .sealed import SealedMessage
 from .tree import Node, Tree
@@ -130,6 +130,9 @@ class StoreCore:
         self._attached_listeners: Callbacks[str, set[str]] = Callbacks(
             "conversations: uploads attached", reraise=True
         )
+        self._listed_listeners: Callbacks[ListedChange] = Callbacks(
+            "conversations: the thread list changed"
+        )
         # Private threads deleted by this process, and their owners. What still names one in
         # memory (a run's events, a queued notice) must not read as an ordinary thread's.
         self._deleted_private: dict[str, str] = {}
@@ -157,10 +160,27 @@ class StoreCore:
         """Tell the privacy listeners which side these threads are on, as their rows already
         say. For rows written around the store, as a restored backup's are."""
         if conversation_ids:
-            self._privacy_changed(conversation_ids, private)
+            self._moved(conversation_ids, private)
 
     def _privacy_changed(self, conversation_ids: set[str], private: bool) -> None:
         self._privacy_listeners.fire(conversation_ids, private)
+
+    def _moved(self, conversation_ids: set[str], private: bool) -> None:
+        # Announced on each side of the move: whoever sees only one side lost or gained rows.
+        change = ListedChange(frozenset(conversation_ids))
+        self._listed_listeners.fire(change)
+        try:
+            self._privacy_changed(conversation_ids, private)
+        finally:
+            self._listed_listeners.fire(change)
+
+    def on_listed(self, listener: Callable[[ListedChange], None]) -> None:
+        """Call ``listener`` whenever something the listing shows of a thread changed, once a
+        listing would show it."""
+        self._listed_listeners.add(listener)
+
+    def _listed(self, conversation_id: str) -> None:
+        self._listed_listeners.fire(ListedChange(frozenset((conversation_id,))))
 
     def on_attached(self, listener: Callable[[str, set[str]], None]) -> None:
         """Call ``listener`` with a thread and the uploads its messages were just recorded
@@ -336,6 +356,9 @@ class StoreCore:
         self._owners[conversation_id] = owner_id
         if is_private:
             self._privacy_changed({conversation_id}, True)
+        self._listed_listeners.fire(
+            ListedChange(frozenset((conversation_id,)), "created", private=is_private)
+        )
         return conversation_id
 
     async def exists(self, conversation_id: str, owner_id: str) -> bool:
@@ -459,6 +482,7 @@ class StoreCore:
             await in_session(self._engine, work)
             _ = self._cache.pop(conversation_id, None)
         _ = self._owners.pop(conversation_id, None)
+        self._listed_listeners.fire(ListedChange(frozenset((conversation_id,)), "deleted"))
 
     async def owner_of(self, conversation_id: str) -> str | None:
         """The conversation's owner, memoized: it never changes and this is on the
@@ -485,6 +509,8 @@ class StoreCore:
             return
         self._pending[job.conversation_id] += 1
         self._worker.submit(job)
+        if job.moves_listing:
+            self._listed(job.conversation_id)
         if attached := {uid for row in job.rows for uid in row.attachment_ids}:
             self._attached_listeners.fire(job.conversation_id, attached)
 

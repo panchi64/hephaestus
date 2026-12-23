@@ -184,8 +184,9 @@ export function Sidebar(): JSX.Element {
       }
     >
       {/* Mounted on every route, not only `/chat`, so the conversation list stays put
-          while you look at anything else. One instance in both shapes: its polling,
-          key bindings and private-lock handling must not stop when the rail collapses. */}
+          while you look at anything else. One instance in both shapes: its list
+          subscription, key bindings and private-lock handling must not stop when the rail
+          collapses. */}
       <RecentsRail
         filter={<ProjectSwitcher />}
         collapsed={railCollapsed()}

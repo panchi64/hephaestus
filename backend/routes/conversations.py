@@ -300,12 +300,21 @@ def _live_run(request: Request, conversation_id: str) -> Run | None:
     return deps.registry(request).active_run_for(conversation_id, OPERATOR_ID)
 
 
+def _live_runs(request: Request) -> dict[str, Run]:
+    """conversation id → the live run driving it, in one pass for a whole listing."""
+    return {
+        run.conversation_id: run
+        for run in deps.registry(request).list(OPERATOR_ID)
+        if run.conversation_id is not None and not run.is_terminal
+    }
+
+
 def _outcomes(request: Request) -> dict[str, str]:
     """conversation id → how its most recent finished run ended.
 
-    Built in one pass for a whole listing, since the rail re-reads it on a timer and the
-    registry holds every run, not one thread's. Terminal runs only: a live run is
-    `activity`'s business, and a thread with one in flight still reports the previous one.
+    Built in one pass for a whole listing, since the registry holds every run, not one
+    thread's. Terminal runs only: a live run is `activity`'s business, and a thread with one
+    in flight still reports the previous one.
     """
     latest: dict[str, Run] = {}
     for run in deps.registry(request).list(OPERATOR_ID):
@@ -328,18 +337,13 @@ class _AgentCounts:
     waiting: int = 0
 
 
-async def _agent_counts(request: Request) -> dict[str, _AgentCounts]:
+async def _agent_counts(request: Request, running: dict[str, Run]) -> dict[str, _AgentCounts]:
     """conversation id → its live agents, for the tree's root and for each one's own spawner.
-    One query for a whole listing, since the rail re-reads it on a timer."""
+    One query for a whole listing. ``running`` is :func:`_live_runs`."""
     records = deps.subagent_records(request)
     counts: dict[str, _AgentCounts] = {}
     if records is None:
         return counts
-    running = {
-        run.conversation_id: run
-        for run in deps.registry(request).list(OPERATOR_ID)
-        if run.conversation_id is not None and not run.is_terminal
-    }
     for row in await records.at_work(OPERATOR_ID, running):
         run = running.get(row.child_conversation_id)
         waits = run is not None and awaiting_kind(run) is not None
@@ -524,7 +528,7 @@ async def _detail(
         run=run,
         workspaces=await deps.projects(request).workspace_names(OPERATOR_ID),
         last_outcome=_outcomes(request).get(conversation_id),
-        agents=(await _agent_counts(request)).get(conversation_id),
+        agents=(await _agent_counts(request, _live_runs(request))).get(conversation_id),
     ).model_dump()
     return ConversationDetail.model_validate(
         {
@@ -559,15 +563,15 @@ async def list_conversations(request: Request) -> list[ConversationSummary]:
         visible_projects=await deps.project_scope(request),
         include_private=deps.private_visible(request),
     )
-    # Both resolved once per listing: the rail refreshes on a timer, and a per-row decrypt
-    # would repeat the same few directories.
+    # Each resolved once per listing: a per-row decrypt would repeat the same few directories.
     workspaces = await deps.projects(request).workspace_names(OPERATOR_ID)
     outcomes = _outcomes(request)
-    agents = await _agent_counts(request)
+    running = _live_runs(request)
+    agents = await _agent_counts(request, running)
     return [
         _summary(
             v,
-            run=_live_run(request, v.id),
+            run=running.get(v.id),
             workspaces=workspaces,
             last_outcome=outcomes.get(v.id),
             agents=agents.get(v.id),

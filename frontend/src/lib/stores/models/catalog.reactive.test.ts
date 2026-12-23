@@ -38,6 +38,9 @@ beforeAll(async () => {
         );
       if (path === "/models/endpoints")
         return Promise.resolve(Response.json(endpoints));
+      // Read as the session unlocks, when another test file has loaded the projects store.
+      if (path === "/projects")
+        return Promise.resolve(Response.json({ projects: [], activeId: null }));
       return Promise.resolve(
         Response.json([{ id: "anthropic", display_name: "Anthropic" }]),
       );

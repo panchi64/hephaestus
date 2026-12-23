@@ -9,7 +9,6 @@ import {
   createSignal,
   type Accessor,
 } from "solid-js";
-import { usePoll } from "~/lib/usePoll";
 import { errorText } from "~/ui";
 import { useChatSession } from "./data/conversations";
 import { refreshSessions, useChatSessions } from "./data/sessions";
@@ -20,9 +19,6 @@ import {
   type HistoryStatus,
 } from "./historyStatus";
 import type { ChatSession } from "./model";
-
-/** How often an open, idle thread looks at the list for a run started out of sight. */
-const IDLE_LIST_POLL_MS = 20_000;
 
 export interface HistoryLoad {
   /** Only the open thread's history: the read keeps the previous thread's value across a
@@ -160,6 +156,9 @@ export function watchLateRuns(w: LateRunWatch): void {
   // A run started elsewhere shows in the list's server-derived activity; a re-read gives the
   // reattach its `active_run`. Acts only on a new list, or each read would trigger the next.
   const sessions = useChatSessions();
+  // A list that lands during the history read can name a run that read began too early to
+  // see. Asking for the list again gives the room time to attach to one it did see.
+  let listedWhileLoading = false;
   createEffect(
     () => ({
       list: sessions(),
@@ -168,15 +167,19 @@ export function watchLateRuns(w: LateRunWatch): void {
       attached: w.sending() || w.activeRunId() !== null,
     }),
     ({ list, id, ready, attached }, prev) => {
-      if (!prev || list === prev.list) return;
-      if (!id || !list || !ready || attached) return;
-      if (!list.find((s) => s.id === id)?.activity) return;
-      w.reloadHistory();
+      if (!prev) return;
+      if (id !== prev.id) listedWhileLoading = false;
+      const fresh = list !== prev.list;
+      if (!ready) {
+        listedWhileLoading ||= fresh;
+        return;
+      }
+      const missed = listedWhileLoading;
+      listedWhileLoading = false;
+      if ((!fresh && !missed) || attached) return;
+      if (!list?.find((s) => s.id === id)?.activity) return;
+      if (fresh) w.reloadHistory();
+      else refreshSessions();
     },
   );
-  // The rail polls only while something shows running, so poll slowly here to notice.
-  usePoll(refreshSessions, IDLE_LIST_POLL_MS, {
-    while: () => !!w.currentId() && w.history() === "ready" && !w.sending(),
-    visibleOnly: true,
-  });
 }

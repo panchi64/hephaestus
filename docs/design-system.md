@@ -515,7 +515,7 @@ Bouncing, springs, overshoot, staggered cascades, eased *decorative* spinners, p
 **One stated exception to the ban on staggered cascades: the rail's thread list arriving.** The threads appear one after another, top to bottom, as if the console were reading them out. A heading's words cut on and its hairline draws across; then each row's square cuts on bright and drops to its own colour (machine), its title resolves out of the blur fade as it settles (human), and its readout cuts on last. A list is the one place where order is itself the information, and nothing waits on this one. The limits are what make it allowed:
 
 - 24ms between rows, and the last row in view starts within `--motion-stage` (320ms) however many there are, so a long list tightens its step. Rows below the fold start with the last one in view.
-- It plays once for each thread: when the list first appears, when the Private area opens (that section alone), when a thread comes back from the lock, and for a new thread, alone. A poll, a reorder, a search, a project switched back to, a page change and a lock play nothing.
+- It plays once for each thread: when the list first appears, when the Private area opens (that section alone), when a thread comes back from the lock, and for a new thread, alone. A re-read of the list, a reorder, a search, a project switched back to, a page change and a lock play nothing.
 - It changes paint only. Every row holds its place and takes clicks and keys from the first frame.
 - It plays nothing on a hidden tab or under reduced motion.
 

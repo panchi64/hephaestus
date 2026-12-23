@@ -69,6 +69,7 @@ from services.skills.drafts import SkillDrafts
 from services.skills.platform import PlatformSkills
 from services.subagent_store import SubagentStore
 from services.task_list import ConversationTasks
+from services.thread_list_signal import ThreadListSignal
 from services.tool_policy import CategoryAvailability, effective_disabled_tools
 from services.traces import TraceStore
 from services.uploads import UploadStore
@@ -114,6 +115,7 @@ class AppState(State):
         self.instruction_providers: tuple[InstructionProvider, ...]
         self.prompt_context_providers: tuple[PromptContextProvider, ...]
         self.conversations: ConversationStore
+        self.thread_list: ThreadListSignal
         self.conversation_search: ConversationSearch
         self.corpus: CorpusIndex
         self.models: ModelRegistry

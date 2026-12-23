@@ -9,11 +9,16 @@ const CORS = {
 export const json = (body: unknown, status = 200): Response =>
   Response.json(body, { status, headers: CORS });
 
-/** An event stream that never says anything, so a run stays in flight. */
-export const silentStream = (): Response =>
-  new Response(new ReadableStream({ start() {} }), {
+/** An event stream that says what `start` puts on it. */
+export const eventStream = (
+  start: (controller: ReadableStreamDefaultController<string>) => void,
+): Response =>
+  new Response(new ReadableStream<string>({ start }), {
     headers: { ...CORS, "content-type": "text/event-stream" },
   });
+
+/** One that never says anything, so a run stays in flight. */
+export const silentStream = (): Response => eventStream(() => {});
 
 /** The reads without which the app shows a splash, a sign-in or the walkthrough. */
 export const OPENING: Record<string, unknown> = {

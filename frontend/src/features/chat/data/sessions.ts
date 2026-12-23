@@ -3,7 +3,12 @@
  * shares both, or two of them could disagree about the list or its order.
  */
 
-import { createMemo, createSignal, type Accessor } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  type Accessor,
+} from "solid-js";
 import { createAppRoot } from "~/lib/appRoot";
 import { createArrivalTracker } from "../arrivals";
 import { api } from "~/lib/api";
@@ -52,8 +57,13 @@ interface SessionsRead extends Settled<ChatSummary[]> {
 }
 
 let sessionsRead: SessionsRead | undefined;
+let reading = false;
+/** Whether the list changed after the read in flight began. */
+let outdated = false;
 
 async function fetchSessions(): Promise<ChatSummary[]> {
+  reading = true;
+  outdated = false;
   const rows = await api.get<ConversationSummaryDTO[]>("/conversations");
   return rows.map(toSummary);
 }
@@ -65,6 +75,14 @@ function readSessions(): SessionsRead {
         sessionsRevision();
         return fetchSessions();
       }),
+    );
+    createEffect(
+      read.landed,
+      () => {
+        reading = false;
+        if (outdated) refreshSessions();
+      },
+      { defer: true },
     );
     // The backend leaves private threads out while the area is shut, but the list held here
     // can be older than the lock, and stays if the backend can't be reached.
@@ -121,7 +139,15 @@ export function useSessionArrivals(): Accessor<ReadonlySet<string>> {
   }));
 }
 
-/** Re-read the conversation list (after a turn, rename, or delete). */
+/** Re-read the conversation list (after a turn, rename, or delete), dropping any read in
+ *  flight. */
 export function refreshSessions(): void {
   setSessionsRevision((n) => n + 1);
+}
+
+/** Re-read the list because the backend says it changed, after any read in flight. That one
+ *  is let land: a run of changes that each dropped it would keep the list from updating. */
+export function followSessionsChange(): void {
+  if (reading) outdated = true;
+  else refreshSessions();
 }

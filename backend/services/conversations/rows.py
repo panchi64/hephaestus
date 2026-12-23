@@ -90,6 +90,12 @@ class PersistJob:
     # restored from a backup has another one, and the job is no longer about its messages.
     tree: Tree | None = None
 
+    @property
+    def moves_listing(self) -> bool:
+        """Whether it changes the thread's row in the listing: its count, preview, model or
+        last activity."""
+        return self.kind in ("messages", "active_leaf", "delete")
+
 
 class EmbedJob(NamedTuple):
     """The texts of a stored turn still to be embedded, by message id."""

@@ -159,6 +159,13 @@ class Run:
     # Told the stream's new last seq whenever an event is emitted into the run while it is
     # parked, so the stored row never trails what a client may already have seen.
     on_parked_emit: Callable[[int], None] | None = None
+    # Told of each move to another status, once the run reads as being in it.
+    on_status: Callable[[Run], None] | None = None
+
+    def move_to(self, status: RunStatus) -> None:
+        self.status = status
+        if self.on_status is not None:
+            self.on_status(self)
 
     def touch(self) -> None:
         """Mark activity now — feeds the inactivity watchdog."""
@@ -200,8 +207,8 @@ class Run:
 
     def block(self, detail: str | None = None) -> None:
         """Orchestrator declares it cannot proceed."""
-        self.status = RunStatus.blocked
         self.detail = detail
+        self.move_to(RunStatus.blocked)
 
     def park(self, payload: object | None = None) -> None:
         """Park awaiting operator input (approval); not a terminal state.
@@ -209,8 +216,8 @@ class Run:
         The orchestrator returns after parking; the registry leaves the stream
         open and the slot free until the run is resumed or cancelled.
         """
-        self.status = RunStatus.awaiting_input
         self.parked_payload = payload
+        self.move_to(RunStatus.awaiting_input)
 
     @property
     def messages(self) -> ConversationInbox:

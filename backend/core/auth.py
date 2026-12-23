@@ -48,6 +48,25 @@ def via_api_token(state: State) -> bool:
     return bool(getattr(state, _VIA_API_TOKEN, False))
 
 
+# The request-state key holding what that token may reach.
+_TOKEN_SCOPES = "api_token_scopes"
+
+
+def may_reach(state: State, scope_table: ScopeTable, path: str, method: str = "GET") -> bool:
+    """Whether the gate would let the caller behind ``state`` make another request, for a route
+    that serves part of what ``path`` does."""
+    if not via_api_token(state):
+        return True
+    held: tuple[str, ...] = getattr(state, _TOKEN_SCOPES, ())
+    return _covers(held, scope_table.scope_for_path(path, method))
+
+
+def _covers(held: tuple[str, ...], required: str | None) -> bool:
+    # Deny-by-default: an unclaimed path (`/tokens`, `/vault`, `/shell`) is out of reach for
+    # every token, whatever it carries.
+    return required is not None and required in held
+
+
 # Password guesses and token guesses are the same attack, so they share one limiter under
 # separate key namespaces. Generous enough that a human never meets it and a script does.
 _AUTH_ATTEMPT_RATE_PER_MINUTE = 12.0
@@ -249,7 +268,8 @@ _UNAUTHENTICATED: _Rejection = (401, "Sign in to continue.", [])
 async def _authenticate_api_token(
     state: State, scope: Scope, presented: str | None, scope_table: ScopeTable
 ) -> _Rejection | None:
-    """Try the presented credential as a scoped API token. ``None`` = authenticated.
+    """Try the presented credential as a scoped API token. ``None`` = authenticated, with the
+    token's reach noted on the request's state.
 
     Order matters: the in-memory cache is consulted before the limiter so a working client
     is never throttled, while a guess — which can't be cached — always is, and only then
@@ -272,11 +292,12 @@ async def _authenticate_api_token(
             return _UNAUTHENTICATED
 
     required = scope_table.scope_for_path(_scope_str(scope, "path"), _scope_str(scope, "method"))
-    if required is None or required not in identity.scopes:
-        # Deny-by-default: an unclaimed path (`/tokens`, `/vault`, `/shell`) is out of
-        # reach for every token, whatever it carries.
+    if not _covers(identity.scopes, required):
         return (403, "This token's scopes don't cover this request.", [])
 
+    request_state = cast("dict[str, object]", scope.setdefault("state", {}))
+    request_state[_VIA_API_TOKEN] = True
+    request_state[_TOKEN_SCOPES] = identity.scopes
     await store.touch(identity.token_id)
     return None
 
@@ -320,7 +341,6 @@ class AuthMiddleware:
                 )
                 if rejection is not None:
                     return await _reject(send, *rejection)
-                cast("dict[str, object]", scope.setdefault("state", {}))[_VIA_API_TOKEN] = True
         if not state.vault.is_unlocked:
             return await _reject(send, 423, LOCKED_DETAIL)
         # Unlocked but not yet open (mounting, migrating) or failed to open: nothing the

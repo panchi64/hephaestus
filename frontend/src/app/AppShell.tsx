@@ -76,7 +76,7 @@ export function AppShell(props: { children: JSX.Element }): JSX.Element {
         />
       </Show>
       {/* The one rail, in the page's row or lying over it: it holds the thread list's
-          polling and shortcuts, so it never remounts. Its list owns the scroll. */}
+          subscription and shortcuts, so it never remounts. Its list owns the scroll. */}
       <aside
         ref={(el) => {
           rail = el;

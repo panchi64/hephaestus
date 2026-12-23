@@ -46,6 +46,7 @@ from .records import (
     CompactionPlan,
     ConversationBinding,
     ConversationSummaryView,
+    ListedChange,
     ModelChoice,
     TurnStamps,
 )
@@ -64,6 +65,7 @@ __all__ = [
     "ConversationStore",
     "ConversationSummaryView",
     "ConversationTotals",
+    "ListedChange",
     "ModelChoice",
     "ReplayHistory",
     "TurnStamps",

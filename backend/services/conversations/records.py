@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Literal
 
 from pydantic_ai import ModelMessage
 from pydantic_ai.settings import ThinkingEffort
@@ -13,6 +14,16 @@ from pydantic_ai.settings import ThinkingEffort
 from services.agents.definition import UNRESTRICTED, ToolAccess
 from services.commands.spec import Invocation
 from services.permissions import DEFAULT_PERMISSION, PermissionLevel
+
+
+@dataclass(frozen=True)
+class ListedChange:
+    """Threads whose rows in the listing are no longer what they were."""
+
+    threads: frozenset[str]
+    kind: Literal["created", "changed", "deleted"] = "changed"
+    #: Whether a created thread starts out private; says nothing for the other kinds.
+    private: bool = False
 
 
 @dataclass(frozen=True)

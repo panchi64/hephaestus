@@ -184,10 +184,7 @@ const AGE_LIMIT_MS = 30 * 86_400_000;
 
 /** A rail row's age. Undefined from 30 days on, where the group heading names the month,
  *  and for a stamp that does not parse. */
-export function rowAge(
-  updatedAt: string,
-  now: Date = new Date(),
-): string | undefined {
+export function rowAge(updatedAt: string, now: Date): string | undefined {
   if (now.getTime() - parseInstant(updatedAt) >= AGE_LIMIT_MS) return undefined;
   return compactAge(updatedAt, now);
 }

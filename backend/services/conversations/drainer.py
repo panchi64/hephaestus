@@ -31,7 +31,18 @@ class DrainerMixin(StoreCore):
     async def _persist(self, job: PersistJob) -> None:
         if self._cache.get(job.conversation_id) is not job.tree:
             pass  # Deleted since, and perhaps restored: a held tree leaves the cache no other way.
-        elif job.kind == "messages":
+        else:
+            await self._persist_kind(job)
+            if job.moves_listing:
+                # Told again: the listing reads the last activity from the row just written.
+                self._listed(job.conversation_id)
+        # Deliberately not in a `finally`: a raise here is retried by the worker, and
+        # the conversation must stay pinned across those attempts. A job that exhausts
+        # its retries releases through `_on_drop` instead.
+        self._release(job)
+
+    async def _persist_kind(self, job: PersistJob) -> None:
+        if job.kind == "messages":
             await self._persist_messages(job)
         elif job.kind == "active_leaf":
             await self._persist_active_leaf(job)
@@ -45,10 +56,6 @@ class DrainerMixin(StoreCore):
             await self._persist_block(job)
         elif job.kind == "amend":
             await self._persist_amend(job)
-        # Deliberately not in a `finally`: a raise here is retried by the worker, and
-        # the conversation must stay pinned across those attempts. A job that exhausts
-        # its retries releases through `_on_drop` instead.
-        self._release(job)
 
     async def _persist_messages(self, job: PersistJob) -> None:
         def work(session: Session) -> None:

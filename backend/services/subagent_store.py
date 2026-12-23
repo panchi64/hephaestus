@@ -9,7 +9,7 @@ title: they are the agent's words about the operator's work.
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from datetime import UTC, datetime
 
 from pydantic import TypeAdapter
@@ -17,6 +17,7 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import aliased
 from sqlmodel import Session, col, func, or_, select
 
+from core.callbacks import Callbacks
 from core.db import in_session
 from core.serde import as_utc
 from core.vault import Vault
@@ -40,10 +41,26 @@ _EARLIER_KEPT = 5
 _REPORTS: TypeAdapter[tuple[str, ...]] = TypeAdapter(tuple[str, ...])
 
 
+def _threads_of(row: SubagentRecord) -> frozenset[str]:
+    return frozenset(
+        (row.child_conversation_id, row.parent_conversation_id, row.root_conversation_id)
+    ) - {""}
+
+
 class SubagentStore:
     def __init__(self, db_engine: Engine, vault: Vault) -> None:
         self._db: Engine = db_engine
         self._vault: Vault = vault
+        self._listeners: Callbacks[Collection[str]] = Callbacks("sub-agents changed")
+
+    def on_change(self, listener: Callable[[Collection[str]], None]) -> None:
+        """Call ``listener`` with the threads concerned when an agent is launched, forgotten
+        or moves to another status: its own, its parent's and its tree's root."""
+        self._listeners.add(listener)
+
+    def _changed(self, threads: Collection[str]) -> None:
+        if threads:
+            self._listeners.fire(threads)
 
     async def record(
         self,
@@ -95,11 +112,13 @@ class SubagentStore:
             model_label=model_label,
             model_source=model_source,
         )
+        threads = _threads_of(row)
 
         def work(session: Session) -> None:
             session.add(row)
 
         await in_session(self._db, work)
+        self._changed(threads)
 
     async def settle(
         self,
@@ -117,10 +136,10 @@ class SubagentStore:
         summary_enc = None if summary is None else self._vault.encrypt_str(summary)
         error_enc = None if error is None else self._vault.encrypt_str(error)
 
-        def work(session: Session) -> None:
+        def work(session: Session) -> frozenset[str]:
             row = session.get(SubagentRecord, subagent_id)
             if row is None:
-                return
+                return frozenset()
             row.status = status
             if summary is not None:
                 if row.filed_status is None:
@@ -136,8 +155,9 @@ class SubagentStore:
                 row.context_window = context_window
             row.ended_at = datetime.now(UTC)
             session.add(row)
+            return _threads_of(row)
 
-        await in_session(self._db, work)
+        self._changed(await in_session(self._db, work))
 
     async def hold_report(self, subagent_id: str, *, status: str, summary: str) -> None:
         """Store a filed report that is still to reach the agent's parent, so it outlives this
@@ -231,18 +251,19 @@ class SubagentStore:
         """Mark an agent working again on a new run, after a message woke it. ``standing`` is
         the status it goes back to when that run owes no report."""
 
-        def work(session: Session) -> None:
+        def work(session: Session) -> frozenset[str]:
             row = session.get(SubagentRecord, subagent_id)
             if row is None:
-                return
+                return frozenset()
             row.run_id = run_id
             row.status = "running"
             row.filed_status = None
             row.standing_status = standing
             row.ended_at = None
             session.add(row)
+            return _threads_of(row)
 
-        await in_session(self._db, work)
+        self._changed(await in_session(self._db, work))
 
     async def settle_worktree(self, conversation_id: str, outcome: BranchState) -> None:
         """Record what became of the worktree of the agent whose thread this is."""
@@ -283,16 +304,17 @@ class SubagentStore:
         """Put an agent that ended without reporting back to ``status``, unless its row has
         moved on from ``replacing`` meanwhile."""
 
-        def work(session: Session) -> None:
+        def work(session: Session) -> frozenset[str]:
             row = session.get(SubagentRecord, subagent_id)
             if row is None or row.status != replacing:
-                return
+                return frozenset()
             row.status = status
             row.standing_status = None
             row.ended_at = datetime.now(UTC)
             session.add(row)
+            return _threads_of(row)
 
-        await in_session(self._db, work)
+        self._changed(await in_session(self._db, work))
 
     def _opened(self, sealed: str | None) -> str | None:
         return None if sealed is None else self._vault.decrypt_str(sealed)
@@ -383,13 +405,16 @@ class SubagentStore:
     async def forget(self, subagent_ids: list[str]) -> None:
         """Delete these rows, because the thread above them is gone."""
 
-        def work(session: Session) -> None:
+        def work(session: Session) -> frozenset[str]:
+            threads: set[str] = set()
             for subagent_id in subagent_ids:
                 row = session.get(SubagentRecord, subagent_id)
                 if row is not None:
+                    threads |= _threads_of(row)
                     session.delete(row)
+            return frozenset(threads)
 
-        await in_session(self._db, work)
+        self._changed(await in_session(self._db, work))
 
     async def stranded(self, before: datetime) -> list[SubagentRecord]:
         """Every row spawned ``before`` this process that still says ``running`` with no

@@ -11,7 +11,6 @@ import {
   createMemo,
   createSignal,
   flush,
-  onCleanup,
   type Accessor,
 } from "solid-js";
 import { createAppRoot } from "~/lib/appRoot";
@@ -23,6 +22,7 @@ import {
 } from "~/lib/stores/chatActivity";
 import { markConversationRead } from "~/lib/stores/notifications";
 import { showProject } from "~/lib/stores/projects";
+import { usePageVisible } from "~/lib/usePageVisible";
 import { moveDraft, toast } from "~/ui";
 import { agentToSend } from "~/features/agents/model";
 import { toWindowSpec } from "~/features/plugins/windows";
@@ -441,15 +441,7 @@ export function mainChat(): MainChat {
         void dropGoneDrafts(listed);
     });
     resumeOnReturn(stream);
-    const [pageVisible, setPageVisible] = createSignal(
-      document.visibilityState === "visible",
-    );
-    const onVisible = () =>
-      setPageVisible(document.visibilityState === "visible");
-    document.addEventListener("visibilitychange", onVisible);
-    onCleanup(() =>
-      document.removeEventListener("visibilitychange", onVisible),
-    );
+    const pageVisible = usePageVisible();
     // The rail, the favicon and the ambient field read these from any page.
     createEffect(
       () => stream.sending(),

@@ -26,7 +26,7 @@ const BELL_KINDS: ReadonlySet<NotificationKind> = new Set([
 
 /** How long the open thread's own strike stands in for the thread list's. The list is
  *  re-read when a send starts, usually before the backend has registered the run, so
- *  it reports the start one poll later. */
+ *  it reports the start one read later. */
 const OWN_STRIKE_MS = 30_000;
 
 const strike = (tone: StrikeTone): void => {

@@ -223,6 +223,11 @@ class NotificationService:
         return self._seq
 
     @property
+    def replayable_seq(self) -> int:
+        """The newest event a subscriber can be replayed, 0 when there is none."""
+        return self._buffer[-1].seq if self._buffer else 0
+
+    @property
     def channels(self) -> list[NotificationChannel]:
         """The delivery channels notifications fan out to."""
         return self._channels

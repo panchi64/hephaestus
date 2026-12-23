@@ -6,6 +6,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { useDevServer, waitFor } from "../../../test/devServer";
 import {
   EMPTY_WORKSPACE,
+  eventStream,
   json,
   OPENING,
   useStandInBackend,
@@ -25,13 +26,22 @@ const thread = (id: string, over: object = {}) => ({
 });
 
 let listed = [
-  // Running, so the rail keeps polling.
   thread("a", { activity: "running" }),
   ...["b", "c", "d"].map((id) => thread(id)),
 ];
 let open = false;
 let reads = 0;
 const release = Promise.withResolvers<void>();
+
+let version = 0;
+let changes: ReadableStreamDefaultController<string> | undefined;
+/** Tells the page the list changed, as the backend does on connect and on every change. */
+const announce = (): void =>
+  changes?.enqueue(`event: threads\ndata: {"version":${++version}}\n\n`);
+const relist = (next: typeof listed): void => {
+  listed = next;
+  announce();
+};
 
 useStandInBackend(
   { ...OPENING, ...EMPTY_WORKSPACE },
@@ -43,6 +53,11 @@ useStandInBackend(
         unlocked: open,
         relock_at: null,
         relock_minutes: 15,
+      });
+    if (pathname === "/notifications/stream")
+      return eventStream((controller) => {
+        changes = controller;
+        announce();
       });
     if (pathname !== "/conversations") return undefined;
     await release.promise;
@@ -127,10 +142,11 @@ test("the first list plays top to bottom, moving nothing and taking clicks", asy
 
 test("a re-read, a reorder and a page change play nothing", async () => {
   const before = reads;
-  await waitFor("a poll", async () => reads > before, 8_000, 20);
+  announce();
+  await waitFor("a re-read", async () => reads > before, 8_000, 20);
   expect(await played()).toEqual([]);
 
-  listed = ["a", "d", "b", "c"].map((id) => listed.find((t) => t.id === id)!);
+  relist(["a", "d", "b", "c"].map((id) => listed.find((t) => t.id === id)!));
   await listing("the new order", "adbc");
   expect(await played()).toEqual([]);
 
@@ -154,7 +170,7 @@ test("a search plays nothing, and neither does clearing it", async () => {
 }, 30_000);
 
 test("a new thread plays alone", async () => {
-  listed = [thread("e"), ...listed];
+  relist([thread("e"), ...listed]);
   await listing("the thread", "eadbc");
   expect(await played()).toEqual([["e", "row", 0]]);
 }, 30_000);
