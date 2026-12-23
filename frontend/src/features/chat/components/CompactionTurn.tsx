@@ -1,6 +1,6 @@
 import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Disclosure, Frames, Panel, Text } from "~/ui";
+import { Disclosure, Panel, Text, WorkPattern } from "~/ui";
 import { compactCount } from "~/lib/format";
 import type { SummarySection } from "~/lib/stream";
 import { asCompactionReason, compactionReasonCause } from "../compactionReason";
@@ -27,7 +27,7 @@ export function CompactionTurn(props: { message: ChatMessage }): JSX.Element {
             dense
             flush
             label="Compacting context"
-            meta={<Frames class="shrink-0 text-info" />}
+            meta={<WorkPattern kind="compact" class="text-info" />}
           >
             <div class="divide-line divide-y">
               <Row legend="Compacting">

@@ -34,7 +34,7 @@ export interface ToolEntry extends ToolPresentation {
 }
 
 /** Fallback glyph by category. List every registered category (plugins add theirs). */
-const CATEGORY_ICONS: Record<string, IconName> = {
+export const CATEGORY_ICONS: Record<string, IconName> = {
   ...PLUGIN_CATEGORY_ICONS,
   agents: "agents",
   attachments: "attach",
@@ -516,7 +516,7 @@ export const TOOLS: Record<string, ToolEntry> = {
 
 /** The name's category, or `""`. Guarded because `slice(0, -1)` would read `views` as
  *  the `view` category. */
-function categoryOf(name: string): string {
+export function categoryOf(name: string): string {
   const cut = name.indexOf("_");
   return cut === -1 ? "" : name.slice(0, cut);
 }

@@ -6,7 +6,7 @@ import type {
 } from "~/app/settings-dialog/sections";
 import type { EnvelopeLabel } from "~/features/chat/envelopeLabels";
 import type { ToolEntry } from "~/features/chat/toolPresentation";
-import type { IconName } from "~/ui";
+import type { IconName, WorkKind } from "~/ui";
 
 /** The sections built-in plugins add, by the URL slug that opens each. */
 export type PluginSectionId = "discord";
@@ -35,10 +35,18 @@ export interface BuiltinPluginUi {
   /** Mirrors the backend's `default_enabled`; assumed until the switches load. */
   defaultEnabled?: boolean;
   nav?: PluginPage[];
-  /** Its tool category's glyph and preparing phrase in the transcript. */
-  toolCategory?: { name: string; icon: IconName; preparing: string };
+  /** Its tool category's glyph and preparing phrase in the transcript, and the kind of
+   *  work most of its tools do. */
+  toolCategory?: {
+    name: string;
+    icon: IconName;
+    preparing: string;
+    work: WorkKind;
+  };
   /** Transcript rows for its tools, by namespaced tool name. */
   tools?: Record<string, ToolEntry>;
+  /** The tools whose kind of work differs from the category's. */
+  toolWork?: Record<string, WorkKind>;
   /** How an untrusted part its turns carry is labelled, by the part's source. */
   envelopes?: Record<string, EnvelopeLabel>;
   /** A section it adds to the settings dialog's CONNECTIONS group. */

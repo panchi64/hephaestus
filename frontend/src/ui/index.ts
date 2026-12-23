@@ -5,8 +5,8 @@
  * Rules:
  *  - tokens.css is the single source of truth for colors/spacing/type.
  *  - Cosmetic differences are variant props, never forked components.
- *  - No eased/decorative spinners — use LoadingText / EmptyState. (The one live
- *    "working" indicator is Frames: hard-stepped glyph cycling.)
+ *  - No eased/decorative spinners — use LoadingText / EmptyState. Live work shows
+ *    WorkPattern beside its words, or Frames where one character fits.
  */
 
 // utils
@@ -209,6 +209,8 @@ export { DiffView, type DiffViewProps } from "./components/DiffView";
 export { DiffBar, diffBarLabel, type DiffBarProps } from "./components/DiffBar";
 export { Caret, type CaretProps } from "./components/Caret";
 export { Frames, type FramesProps } from "./components/Frames";
+export { WorkPattern, type WorkPatternProps } from "./components/WorkPattern";
+export { type WorkKind } from "./components/dotPatterns";
 export {
   TypewriterText,
   type TypewriterTextProps,

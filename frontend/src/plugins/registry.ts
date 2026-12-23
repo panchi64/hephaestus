@@ -8,7 +8,7 @@
 import type { EnvelopeLabel } from "~/features/chat/envelopeLabels";
 import type { ToolEntry } from "~/features/chat/toolPresentation";
 import { declarePluginDefaults } from "~/lib/stores/builtinPlugins";
-import type { IconName } from "~/ui";
+import type { IconName, WorkKind } from "~/ui";
 import { discordPlugin } from "./discord/plugin";
 import { mailPlugin } from "./mail/plugin";
 import { routinesPlugin } from "./routines/plugin";
@@ -71,6 +71,16 @@ export const PLUGIN_CATEGORY_PREPARING: Readonly<Record<string, string>> =
       p.toolCategory ? [[p.toolCategory.name, p.toolCategory.preparing]] : [],
     ),
   );
+
+export const PLUGIN_CATEGORY_WORK: Readonly<Record<string, WorkKind>> =
+  Object.fromEntries(
+    BUILTIN_PLUGINS.flatMap((p) =>
+      p.toolCategory ? [[p.toolCategory.name, p.toolCategory.work]] : [],
+    ),
+  );
+
+export const PLUGIN_TOOL_WORK: Readonly<Record<string, WorkKind>> =
+  Object.assign({}, ...BUILTIN_PLUGINS.map((plugin) => plugin.toolWork ?? {}));
 
 export const PLUGIN_ENVELOPES: Readonly<Record<string, EnvelopeLabel>> =
   Object.assign({}, ...BUILTIN_PLUGINS.map((plugin) => plugin.envelopes ?? {}));
